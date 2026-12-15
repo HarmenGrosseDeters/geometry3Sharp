@@ -52,7 +52,6 @@ namespace LigniteDesktop
         /// <summary> Bank m3 dug since the pass started, by terrace index of the station (0 = top terrace); the pass log keeps the split of every pass in <see cref="PassTerraceLog"/>. </summary>
         double[] _passTerraceM3 = new double[8];
         public List<double[]> PassTerraceLog { get; } = new List<double[]>();
-        public double OperatingDownSeconds { get; private set; }
         double[] _phaseAtPassStart = new double[6]; double _downAtPassStart, _blockedAtPassStart;
         public List<PassRecord> PassLog { get; } = new List<PassRecord>();
         double _passTravelStartM; int _passStations;
@@ -66,6 +65,16 @@ namespace LigniteDesktop
         public double StationCrestZ { get; private set; }
         public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
         public bool IsCoalTargeted { get; set; }
+        /// <summary> Availability schedule of this machine; null = nameplate round the clock (the default). Set by the coordinator from its <see cref="AutoMineCoordinator.TimeModel"/>. </summary>
+        public MachineTimeline Timeline { get; set; }
+        /// <summary> Simulated seconds of this machine so far (the clock the timeline is read with). </summary>
+        public double SimClockSeconds => _simClock;
+        /// <summary> Where the simulated time of this machine went: stops by reason, run-up, performance, effective. Empty without a timeline. </summary>
+        public TimeAccount TimeUse { get; } = new TimeAccount();
+        /// <summary> Why the machine is stopped right now, or None. </summary>
+        public DowntimeReason CurrentDowntime => Timeline == null ? DowntimeReason.None : Timeline.ReasonAt(_simClock);
+        double _simClock;
+        double _stepEffectiveSeconds;
 
         /// <summary> Largest gradient (degrees, over <see cref="TerrainPlanner.GradeBaselineM"/> of travel) the crawlers have driven in this run. Contract: never above <see cref="ExcavatorSpec.MaxTravelGradeDeg"/> plus <see cref="TerrainPlanner.GradeToleranceDeg"/>. </summary>
         /// <summary> false = the dozer work under the machine is skipped (tests of the cutting geometry on prepared ground only) </summary>
@@ -120,9 +129,9 @@ namespace LigniteDesktop
         /// <summary> true while the machine is not allowed to dig because the belts in front of it are full (interlock) </summary>
         public bool IsBlockedDownstream { get; private set; }
         /// <summary> true while the machine is stopped (failure or maintenance) </summary>
-        public bool IsDown => Availability != null && !Availability.IsUp;
+        public bool IsDown => Timeline != null ? CurrentDowntime != DowntimeReason.None : Availability != null && !Availability.IsUp;
         public double BlockedSeconds { get; private set; }
-        public double DownSeconds => Availability?.DownSeconds ?? 0.0;
+        public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
         bool _interlocks;
         bool _flowConfigured;
         public bool FlowConfigured => _flowConfigured;
@@ -306,7 +315,6 @@ namespace LigniteDesktop
         }
 
         /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
-        public OperatingTimeModel.Schedule Operating { get; set; }
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
@@ -316,22 +324,27 @@ namespace LigniteDesktop
             foreach (int t in _pendingTouched) touchedTiles.Add(t);
             _pendingTouched.Clear();
             if (Phase == ExcavatorPhase.Blocked) return;
-            // operating time: breakdowns and shift handover stop the machine; the performance factor scales the cutting rate
-            double workFrac = 1.0, perfFactor = 1.0;
-            if (Operating != null) {
-                workFrac = Operating.Advance(simDt);
-                perfFactor = Operating.Model.PerformanceFactor;
-                OperatingDownSeconds += simDt * (1.0 - workFrac); PhaseSeconds[(int)Phase] += simDt * workFrac;
-                if (workFrac <= 0.0) { _activeCuttingContact = false; return; }
-            } else PhaseSeconds[(int)Phase] += simDt;
+            PhaseSeconds[(int)Phase] += simDt;
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
+
+            // time model: the machine only digs while the timeline lets it (nameplate round the clock without one)
+            double clock0 = _simClock;
+            _simClock += Math.Max(0.0, simDt);
+            if (Timeline != null) {
+                var used = Timeline.Account(clock0, _simClock);
+                TimeUse.Add(used);
+                _stepEffectiveSeconds = used.EffectiveSeconds;
+            } else {
+                _stepEffectiveSeconds = Math.Max(0.0, simDt);
+            }
 
             _activeCuttingContact = false;
             Z = store.SampleHeight(Pos.X, Pos.Y);
 
             // 0. Failure or maintenance stop: the machine stands still (no travel, no cutting); the belts keep running and empty out
-            if (Availability != null && simDt > 0f && !Availability.Advance(simDt)) { IsBlockedDownstream = false; return; }
+            // single availability layer: a machine with a Timeline takes its stops from the Timeline only (no stacking with the flow model's MTBF/MTTR)
+            if (Timeline == null && Availability != null && simDt > 0f && !Availability.Advance(simDt)) { IsBlockedDownstream = false; return; }
 
             // 1. Bandruecken downtime: wheel stopped, boom parked clear of the slope
             if (Phase == ExcavatorPhase.Bandruecken || _cooldown > 0f) {
@@ -454,14 +467,13 @@ namespace LigniteDesktop
             BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
 
             double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
-                ? PerformanceFactor * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                ? (Timeline != null ? 1.0 : PerformanceFactor) * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
                 : double.PositiveInfinity;
             _lastCapBankPerSec = capBankPerSec;
 
             if (!double.IsInfinity(capBankPerSec)) {
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                double add = capBankPerSec * Math.Max(0f, simDt) * workFrac * perfFactor;
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + add, maxReserve);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -491,7 +503,7 @@ namespace LigniteDesktop
                 // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
                 if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
                     IsBlockedDownstream = true;
-                    BlockedSeconds += simDt;
+                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt; // a Timeline stop is booked as a stop, not also as blocked
                     if (!double.IsInfinity(capBankPerSec))
                         _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
                     break;
@@ -584,12 +596,12 @@ namespace LigniteDesktop
                             AdvanceSliceIntoFace(store);
                             _slicesSinceBeltShift++;
                             PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0,
-                                (OperatingDownSeconds - _downAtPassStart) / 3600.0, (BlockedSeconds - _blockedAtPassStart) / 3600.0,
+                                (DownSeconds - _downAtPassStart) / 3600.0, (BlockedSeconds - _blockedAtPassStart) / 3600.0,
                                 (PhaseSeconds[(int)ExcavatorPhase.Cutting] - _phaseAtPassStart[(int)ExcavatorPhase.Cutting]) / 3600.0,
                                 (PhaseSeconds[(int)ExcavatorPhase.Positioning] + PhaseSeconds[(int)ExcavatorPhase.SteppingTerrace] - _phaseAtPassStart[(int)ExcavatorPhase.Positioning] - _phaseAtPassStart[(int)ExcavatorPhase.SteppingTerrace]) / 3600.0,
                                 (PhaseSeconds[(int)ExcavatorPhase.Advancing] - _phaseAtPassStart[(int)ExcavatorPhase.Advancing]) / 3600.0,
                                 (PhaseSeconds[(int)ExcavatorPhase.Bandruecken] - _phaseAtPassStart[(int)ExcavatorPhase.Bandruecken]) / 3600.0));
-                            Array.Copy(PhaseSeconds, _phaseAtPassStart, PhaseSeconds.Length); _downAtPassStart = OperatingDownSeconds; _blockedAtPassStart = BlockedSeconds;
+                            Array.Copy(PhaseSeconds, _phaseAtPassStart, PhaseSeconds.Length); _downAtPassStart = DownSeconds; _blockedAtPassStart = BlockedSeconds;
                             _passTravelStartM = TravelledM; _passStations = 0;
                             PassTerraceLog.Add(_passTerraceM3); _passTerraceM3 = new double[8];
                             PassCutBankM3 = 0.0;
@@ -927,11 +939,6 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
-        /// <summary>
-        /// Operating-time schedule of every excavator with shifts (<see cref="OperatingTimeModel"/>). Null by default: up and down times and the performance factor come from the single
-        /// availability layer <see cref="Flow"/> (<see cref="MachineAvailability"/>), so they are not counted twice. Set it only to study shifts; use <see cref="FlowModelOptions.Nameplate"/> beside it.
-        /// </summary>
-        public OperatingTimeModel OperatingModel { get; set; } = null;
 
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
@@ -940,6 +947,8 @@ namespace LigniteDesktop
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
+        /// <summary> Shifts, service, failures, weather and run-up of the excavators; null = all machines at nameplate round the clock (the default). Set before the run starts. </summary>
+        public MineTimeModel TimeModel { get; set; }
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
         readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
@@ -1183,7 +1192,6 @@ namespace LigniteDesktop
                 var b = opt.SelectedBenches[i];
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options) {
-                    Operating = OperatingModel?.NewSchedule($"Bagger_{i + 1}"),
                     IsCoalTargeted = b.CoalBankM3 > b.OverburdenBankM3 * 0.12
                 };
                 unit.SyncGround(store);
@@ -1434,7 +1442,6 @@ namespace LigniteDesktop
                 var stations = passes.SelectMany(p => p.Stations).ToList();
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
-                unit.Operating = OperatingModel?.NewSchedule(unit.Id);
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 Excavators.Add(unit);
@@ -1521,6 +1528,7 @@ namespace LigniteDesktop
             foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
 
             foreach (var ex in Excavators) {
+                if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                 if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
                 ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
@@ -1647,7 +1655,6 @@ namespace LigniteDesktop
                 };
                 var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
                 var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
-                replacement.Operating = first.Operating;
                 replacement.SyncGround(store);
                 Excavators[0] = replacement;
                 RebuildAutoTopology(store, net);

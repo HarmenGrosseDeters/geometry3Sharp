@@ -44,7 +44,7 @@ What the implementation PR must verify itself (the claim of the port is not take
 
 The geodesic family (intrinsic triangulation, FlipOut paths, geodesic Bézier curves, heat and vector heat methods) calls
 the platform libm. Measured with the harness: the result differs between Windows net10, net48 and Linux, and (macOS Apple
-libm) on arm64, in the cases `geodesic.heat`, `geodesic.heat.intrinsic`, `geodesic.path`, `geodesic.vectorheat.logmap`
+libm) on arm64, in the cases `geodesic.heat`, `geodesic.heat.intrinsic`, `geodesic.commonsubdivision`, `geodesic.path`, `geodesic.vectorheat.logmap`
 and the cases fed by them. Linux x64 and Linux arm64 (both glibc) are bit-identical; the remaining spread is only the
 libm, plain arithmetic is identical on every runtime tested.
 

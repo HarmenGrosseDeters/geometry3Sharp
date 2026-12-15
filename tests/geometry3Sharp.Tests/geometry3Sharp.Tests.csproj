@@ -100,10 +100,21 @@
     <Compile Include="..\..\benchmarks\BooleanComparison\Pinches.cs" Link="ThingiContact\Pinches.cs" />
     <Compile Include="..\..\benchmarks\BooleanComparison\InsideOutDiagnostics.cs" Link="ThingiContact\InsideOutDiagnostics.cs" />
   </ItemGroup>
+  <!-- the in-process A/B of Profile.cs (switch ab: side rows, alternation), run by BooleanComparisonProfileAbTests (#2529); needs System.Text.Json, so net10.0 only -->
+  <ItemGroup Condition="'$(UseNuGetG3)' != 'true' And '$(TargetFramework)' == 'net10.0'">
+    <Compile Include="..\..\benchmarks\BooleanComparison\Profile.cs" Link="ThingiContact\Profile.cs" />
+    <Compile Include="..\..\benchmarks\BooleanComparison\Nary.cs" Link="ThingiContact\Nary.cs" />
+    <Compile Include="..\..\benchmarks\BooleanComparison\BenchMesh.cs" Link="ThingiContact\BenchMesh.cs" />
+    <Compile Include="..\..\benchmarks\net48-compare\NetCompat.cs" Link="ThingiContact\NetCompat.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
+    <Compile Remove="BooleanComparisonProfileAbTests.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="ThingiContactTransformTests.cs" />
     <Compile Remove="BooleanComparisonPinchesTests.cs" />
     <Compile Remove="BooleanComparisonInsideOutDiagnosticsTests.cs" />
+    <Compile Remove="BooleanComparisonProfileAbTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="BaselineHarnessTests.cs" />
@@ -156,7 +167,12 @@
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\BooleanHealthLog.cs" Link="LigniteDesktop\BooleanHealthLog.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\CopernicusDem.cs" Link="LigniteDesktop\CopernicusDem.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">
@@ -166,7 +182,12 @@
     <Compile Remove="ConveyorSpreaderTests.cs" />
     <Compile Remove="LigniteFlowCausalityTests.cs" />
     <Compile Remove="MinePlanTests.cs" />
+    <Compile Remove="PitDesignTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="MineTimeModelTests.cs" />
+    <Compile Remove="MineTimeModelValidationTests.cs" />
+    <Compile Remove="BooleanHealthLogTests.cs" />
+    <Compile Remove="CopernicusDemTests.cs" />
     <Compile Remove="DgmGeoTiffImportTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />
   </ItemGroup>

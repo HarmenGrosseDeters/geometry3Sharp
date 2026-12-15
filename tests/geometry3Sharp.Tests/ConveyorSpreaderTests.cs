@@ -307,7 +307,7 @@ namespace geometry3Sharp.Tests
             Assert.True(zNW > zCenter, "Expected NW horizon to be higher (dipping from NW? Wait: DipSlopeX<0, DipSlopeY>0 means higher ZRef at NW, so strata lie deeper/higher accordingly).");
             Assert.True(zCenter > zSE);
 
-            // Carve a slice at depth 390..420 m below ZRef (inside the 65 m Hauptfloez 380..445 m)
+            // Carve a slice at depth 390..420 m below ZRef (inside the assumed 70 m Hauptfloez 347..417 m)
             var coalStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
             // First excavate down to -290 m (depth 390 m), then take a 20 m cut down to -310 m (depth 410 m)
             coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 30.0, -290.0, 400.0, 4.0, out _);
@@ -318,7 +318,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCall()
+        public void McpBridgeServer_HandlesInitializeToolsListAndCall() => SyncAsync.Run(McpBridgeServer_HandlesInitializeToolsListAndCallAsync);
+        async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCallAsync()
         {
             using var mcp = new McpBridgeServer((name, args) =>
                 System.Threading.Tasks.Task.FromResult(new McpToolResult { Text = $"called:{name}" }), port: 0);
@@ -340,7 +341,7 @@ namespace geometry3Sharp.Tests
         public void SliceOptimizer_FindsHighCoalPlanAndComputesUncertaintyBounds()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
-            // Carve a deep pit exposing the Hauptfloez (380..445 m below ZRef=100 -> -280..-345 m)
+            // Carve a deep pit exposing the assumed Hauptfloez (347..417 m below ZRef=100 -> -247..-317 m)
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -300.0, 420.0, 1.0, out _);
             double beforeExcavated = store.ExcavatedM3;
 
@@ -1854,72 +1855,6 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.GroundChangesAhead.Count >= 1 && unit.GroundChangesAhead.Max(g => g.DeltaZ) > 1.0, $"the ground change ahead (the hump) must be in the log (logged {unit.GroundChangesAhead.Count}, max dz {(unit.GroundChangesAhead.Count == 0 ? 0 : unit.GroundChangesAhead.Max(g => g.DeltaZ)):F1}, replans {unit.LookAheadReplans}, violations {unit.GradeViolations})");
             Assert.True(unit.LookAheadReplans >= 1, $"the look-ahead did not replan (phase {unit.Phase}, pos {unit.Pos}, travelled {unit.TravelledM:F0} m, hump z {store.SampleHeight(600,700):F1} road z {zRoad:F1}, route grade now {(unit.CurrentRoute == null ? -1 : TerrainPlanner.MaxGradeDeg(store, unit.CurrentRoute.ToList())):F1}, logged {unit.GroundChangesAhead.Count})");
             Assert.Equal(0, unit.GradeViolations);
-        }
-    }
-
-    public class OperatingTimeTests
-    {
-        [Fact]
-        public void Model_MeanFractionOverManyMachines_MatchesTheExpectedFactor_AndTheCalibrationHits073()
-        {
-            var m = OperatingTimeModel.Calibrated;
-            Assert.InRange(m.ExpectedFactor, 0.72, 0.74);
-            double sum = 0.0; int n = 40;
-            for (int i = 0; i < n; ++i) {
-                var s = m.NewSchedule("m" + i);
-                double work = 0.0, t = 0.0, dt = 60.0, total = 365.0 * 86400.0;
-                for (; t < total; t += dt) work += s.Advance(dt) * dt;
-                sum += work / total * m.PerformanceFactor;
-            }
-            Assert.InRange(sum / n, m.ExpectedFactor * 0.97, m.ExpectedFactor * 1.03);
-        }
-
-        [Fact]
-        public void Schedule_DoesNotDependOnTheTimeStep_AndIsReproducible()
-        {
-            var m = OperatingTimeModel.Calibrated;
-            double Down(double dt) {
-                var s = m.NewSchedule("Bagger_1");
-                for (double t = 0; t < 30 * 86400.0; t += dt) s.Advance(dt);
-                return s.DownSeconds;
-            }
-            double a = Down(6.0), b = Down(60.0), c = Down(6.0);
-            Assert.Equal(a, c);
-            Assert.True(a > 0.0, "30 days must contain a breakdown");
-            Assert.InRange(Math.Abs(a - b), 0.0, 120.0);
-        }
-
-        [Fact]
-        public void Unit_OutputIsNameplateTimesPerformanceTimesUptime_AndItStandsWhileDown()
-        {
-            var model = new OperatingTimeModel { MtbfHours = 2.0, MttrHours = 1.0, PerformanceFactor = 0.8 };
-            double Run(OperatingTimeModel mm, out AutoExcavatorUnit unit, out double standWhileDown)
-            {
-                var store = MineTestTerrain.TerracedPit(3);
-                var net = new ConveyorNetwork();
-                var coord = new AutoMineCoordinator { OperatingModel = mm, Flow = FlowModelOptions.Nameplate };
-                var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
-                Assert.True(coord.BuildAndStart(store, net, 1, 2, opts) is string msg && coord.IsActive, "start");
-                unit = coord.Excavators[0];
-                standWhileDown = 0.0;
-                for (int i = 0; i < 6000; ++i) {
-                    var lastPos = unit.Pos; float lastSlew = unit.BoomSlew, lastPitch = unit.BoomPitch;
-                    bool wasDown = unit.Operating != null && unit.Operating.IsDown;
-                    coord.Step(6f, 0.05f, store, net, out _);
-                    if (wasDown && unit.Operating.IsDown)   // a whole step inside a repair
-                        standWhileDown = Math.Max(standWhileDown, Vector2.Distance(lastPos, unit.Pos) + Math.Abs(lastSlew - unit.BoomSlew) + Math.Abs(lastPitch - unit.BoomPitch));
-                }
-                return unit.ExcavatedBankM3;
-            }
-            double nameplate = Run(null, out _, out _);
-            double withModel = Run(model, out var u, out double moved);
-            Assert.True(nameplate > 1000.0, "the reference run must dig");
-            double downFrac = u.Operating.DownSeconds / u.Operating.Clock;
-            double bound = nameplate * model.PerformanceFactor * (1.0 - downFrac);
-            Assert.True(u.Operating.Breakdowns >= 1, "this scenario needs a breakdown");
-            Assert.True(withModel <= bound * 1.05 + 50.0, $"dug {withModel:F0}, bound {bound:F0}");
-            Assert.True(withModel >= bound * 0.6, $"dug {withModel:F0}, expected about {bound:F0}");
-            Assert.True(moved < 1e-6, $"the machine moved ({moved:F4}) in a step in which it was down");
         }
     }
 

@@ -14,6 +14,7 @@ using gs;
 //   topology      c_chi, c_comps, c_closed of the mesh the position field belongs to
 //   cones         c_idx_sum (the field's index sum; equals c_chi for a consistent field), c_nsing (singular faces), c_min_sing = 4 |chi|,
 //                 c_idx_hist, c_pairs (singular faces with an opposite sign partner within 3 triangle rings)
+//                 c_wrap_ties (face edges whose wrapped field difference is an exact half turn, CrossField.HalfTurnTies)
 //   dislocations  c_burg (non singular triangles whose three integer offsets, brought into one frame by the quarter turns of the
 //                 transport, do not sum to zero: dislocations of the position field), c_burg_reliable (all three links agree to 0.25 s),
 //                 c_k_mismatch (triangles where the sum of the quarter turns disagrees with the field's index: a check of the probe's sign
@@ -41,7 +42,7 @@ internal static class QuadCensus
             r["c_comps"] = m.VertexIndices().Select(v => find(v)).Distinct().Count();
         }
         // ---- cones
-        r["c_idx_sum"] = cf.IndexSum; r["c_nsing"] = cf.SingularFaces.Count; r["c_min_sing"] = 4 * Math.Abs(V - E + F);
+        r["c_idx_sum"] = cf.IndexSum; r["c_wrap_ties"] = cf.HalfTurnTies; r["c_nsing"] = cf.SingularFaces.Count; r["c_min_sing"] = 4 * Math.Abs(V - E + F);
         r["c_idx_hist"] = string.Join(",", cf.IndexHistogram.Select(kv => kv.Key + ":" + kv.Value));
         var sing = new Dictionary<int, int>();
         foreach (int t in cf.SingularFaces) sing[t] = cf.FaceIndex(t);

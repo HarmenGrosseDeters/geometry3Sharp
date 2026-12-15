@@ -1,0 +1,822 @@
+#if NET10_0_OR_GREATER   // the LigniteDesktop sources are linked into the net10.0 test build only (MineWaterTests.cs is removed from net48 in the csproj)
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using g3;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Reference oracles for the groundwater and slope solvers of the lignite demo (docs/design/GEOTECH_ORACLES.md, tolerances pre-registered there).
+    /// NON-CERTIFIED demo solvers: these tests check them against analytic references, they do not make them fit for a mining proof.
+    /// </summary>
+    public class MineGeotechOracleTests
+    {
+        // ---- radial aquifer mesh: rings (geometric radii) x nTheta (periodic) x nz layers, split into Kuhn tets ----
+        sealed class Radial
+        {
+            public TetMesh3 Mesh = new TetMesh3();
+            public double[] Radii = Array.Empty<double>();
+            public int Nr, NTheta, Nz;
+            public double Rw, R, B;
+            public int Id(int i, int j, int k) => (k * (NTheta) + (j % NTheta)) * (Nr + 1) + i;
+        }
+
+        static Radial BuildRadial(double rw, double outerR, int nr, int nTheta, int nz, double thickness)
+        {
+            var m = new Radial { Nr = nr, NTheta = nTheta, Nz = nz, Rw = rw, R = outerR, B = thickness };
+            m.Radii = Enumerable.Range(0, nr + 1).Select(i => rw * Math.Pow(outerR / rw, (double)i / nr)).ToArray();
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 0; i <= nr; ++i) {
+                        double th = 2.0 * Math.PI * j / nTheta;
+                        m.Mesh.Vertices.Add(new Vector3d(m.Radii[i] * Math.Cos(th), m.Radii[i] * Math.Sin(th), thickness * k / nz));
+                    }
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 0; i < nr; ++i)
+                        for (int p = 0; p < 6; ++p) {
+                            int[] cur = { i, j, k };
+                            var v = new int[4];
+                            v[0] = m.Id(cur[0], cur[1], cur[2]);
+                            for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = m.Id(cur[0], cur[1], cur[2]); }
+                            Vector3d a = m.Mesh.Vertices[v[0]], b = m.Mesh.Vertices[v[1]], c = m.Mesh.Vertices[v[2]], d = m.Mesh.Vertices[v[3]];
+                            int vc = v[2], vd = v[3];
+                            if ((b - a).Cross(c - a).Dot(d - a) < 0) { vc = v[3]; vd = v[2]; }
+                            m.Mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+                        }
+            return m;
+        }
+
+        // ---------------- O1 Thiem ----------------
+        [Fact]
+        public void O1_Thiem_SteadyRadialFlow_FluxAndHeads()
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw);
+                    dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR);
+                }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+            Assert.True(conv);
+
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            double qOuter = 0.0, qInner = 0.0;
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) { qOuter += flux[rm.Id(rm.Nr, j, k)]; qInner += flux[rm.Id(0, j, k)]; }
+            Assert.InRange(Math.Abs(qOuter) / qExpected, 0.985, 1.015);
+            Assert.InRange(Math.Abs(qInner) / qExpected, 0.985, 1.015);
+            Assert.True(qOuter * qInner < 0.0);             // what enters at the rim leaves at the well
+
+            foreach (int i in new[] { 8, 16, 24, 32, 40 }) {
+                double hExp = hw + (hR - hw) * Math.Log(rm.Radii[i] / rw) / Math.Log(R / rw);
+                for (int j = 0; j < rm.NTheta; j += 5)
+                    Assert.InRange(Math.Abs(h[rm.Id(i, j, 0)] - hExp), 0.0, 0.01 * (hR - hw));
+            }
+        }
+
+        // ---------------- O2 Theis ----------------
+        [Fact]
+        public void O2_Theis_TransientDrawdown()
+        {
+            double K = 1e-4, b = 20.0, Ss = 1e-5, T = K * b, S = Ss * b, rw = 0.5, R = 6000.0, h0 = 50.0, Q = 0.01;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh;
+            int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(h0); }
+            var src = new double[nv];
+            int nInner = (rm.Nz + 1) * rm.NTheta;
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) src[rm.Id(0, j, k)] = -Q / nInner;
+            var hInit = Enumerable.Repeat(h0, nv).ToArray();
+            double dt = 600.0; int steps = 144;   // 24 h
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead, _ => src, null, null,
+                dt, steps, 1, 0.05, out _, out _, out bool conv);
+            Assert.True(conv);
+            int checks = 0;
+            foreach (int step in new[] { 36, 72, 144 }) {          // 6 h, 12 h, 24 h (history index step-1 = time step*dt)
+                double t = step * dt;
+                foreach (int i in new[] { 16, 24, 32 }) {
+                    double r = rm.Radii[i];
+                    double sRef = Q / (4.0 * Math.PI * T) * MineWater.WellFunction(r * r * S / (4.0 * T * t));
+                    double sNum = h0 - hist[step - 1][rm.Id(i, 0, 0)];
+                    Assert.True(sRef > 1e-4, "reference drawdown must be measurable");
+                    Assert.InRange(sNum / sRef, 0.95, 1.05);
+                    ++checks;
+                }
+            }
+            Assert.Equal(9, checks);
+        }
+
+        // ---------------- O3 infinite slope with parallel seepage ----------------
+        [Theory]
+        [InlineData(20.0, 32.0, 0.0, 0.0)]
+        [InlineData(20.0, 32.0, 0.0, 3.0)]
+        [InlineData(25.0, 30.0, 5.0, 4.0)]
+        [InlineData(15.0, 28.0, 12.0, 6.0)]
+        public void O3_InfiniteSlope_WithParallelSeepage_MatchesAnalytic(double betaDeg, double phiDeg, double cKPa, double waterVerticalM)
+        {
+            double beta = betaDeg * Math.PI / 180.0, tanBeta = Math.Tan(beta), cosB = Math.Cos(beta), sinB = Math.Sin(beta);
+            double gamma = 19.0, gammaW = 9.81, hv = 8.0;    // vertical column height of the sliding layer
+            double u = gammaW * waterVerticalM * cosB * cosB;
+            double fsRef = (cKPa / cosB + (gamma * hv * cosB - u / cosB) * Math.Tan(phiDeg * Math.PI / 180.0)) / (gamma * hv * sinB);
+            var r = SlopeStability3D.EvaluateColumns3D(0, 0, 120, 40, 24, 8,
+                (x, y) => 100.0 - x * tanBeta, (x, y) => 100.0 - x * tanBeta - hv, 0.0,
+                (_, _, _) => (gamma, cKPa, phiDeg), (_, _, _) => u, DesignSituation.Transient_BS_T);
+            Assert.True(r.BishopConverged && r.JanbuConverged);
+            Assert.False(r.FsClamped);
+            Assert.Equal(1.0, r.HovlandFs / fsRef, 4);
+            Assert.Equal(1.0, r.BishopFs / fsRef, 4);
+            Assert.Equal(1.0, r.JanbuFs / fsRef, 4);
+        }
+
+        // ---------------- O4 phi = 0 circle ----------------
+        [Fact]
+        public void O4_UndrainedCircle_MatchesMomentEquilibriumByQuadrature()
+        {
+            double c = 20.0, gamma = 19.0, xc = 8.0, zc = 16.0, Rr = 18.0;
+            Func<double, double> zt = x => x <= 0 ? 10.0 : x >= 20 ? 0.0 : 10.0 - 0.5 * x;
+            Func<double, double> zbCirc = x => { double d = Rr * Rr - (x - xc) * (x - xc); return d <= 0 ? 1e9 : zc - Math.Sqrt(d); };
+            Func<double, double> zb = x => Math.Min(zt(x), zbCirc(x));
+
+            // independent reference: fine quadrature of the arc length and of the overturning moment about the circle centre
+            double len = 0.0, mom = 0.0; int n = 400000; double xa = xc - Rr, xb = xc + Rr, dx = (xb - xa) / n;
+            for (int i = 0; i < n; ++i) {
+                double x = xa + (i + 0.5) * dx, h = zt(x) - zbCirc(x);
+                if (h <= 0) continue;
+                double slope = (x - xc) / Math.Sqrt(Rr * Rr - (x - xc) * (x - xc));   // dz_b/dx
+                len += Math.Sqrt(1.0 + slope * slope) * dx;
+                mom += gamma * h * (x - xc) * dx;
+            }
+            double fsRef = c * len * Rr / -mom;   // the mass lies left of the centre: it turns counter-clockwise, the base moves toward +x
+            Assert.InRange(fsRef, 0.5, 5.0);
+
+            var r = SlopeStability3D.EvaluateColumns3D(-12, 0, 30, 8, 420, 2, (x, y) => zt(x), (x, y) => zb(x), 0.0,
+                (_, _, _) => (gamma, c, 0.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+            Assert.True(r.BishopConverged);
+            Assert.InRange(r.BishopFs / fsRef, 0.99, 1.01);
+            Assert.InRange(r.HovlandFs / fsRef, 0.99, 1.01);
+        }
+
+        // ---------------- O5 vertical cut, FEM SSR characterisation ----------------
+        [Theory]
+        [InlineData(24, 8)]
+        [InlineData(48, 16)]
+        public void O5_VerticalCutInClay_FemSsr_IsInTheReferenceBand(int nx, int nz)
+        {
+            double H = 10.0, cu = 100.0, gamma = 20.0;
+            double fsRef = 3.83 * cu / (gamma * H);
+            var full = BuildBox(nx, 2, nz, 60.0, 10.0, 20.0);
+            var mesh = new TetMesh3();
+            var remap = new Dictionary<int, int>();   // keep only vertices of kept tets: an orphan vertex has no stiffness and makes the system singular
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(full.Vertices[v]); } return m; }
+            foreach (var t in full.Tets) {
+                double cx = 0.25 * (full.Vertices[t.a].x + full.Vertices[t.b].x + full.Vertices[t.c].x + full.Vertices[t.d].x);
+                double cz = 0.25 * (full.Vertices[t.a].z + full.Vertices[t.b].z + full.Vertices[t.c].z + full.Vertices[t.d].z);
+                if (cx > 20.0 && cz > 20.0 - H) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, cu, 0.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var res = SlopeStability3D.EvaluateFemSsr(mesh, props, null);
+            Assert.True(res.Ok, res.Error);
+            Console.WriteLine($"O5 converged={res.Converged} yielded={res.YieldedTets}/{res.TotalTets} deg={res.DegenerateTetCount}");
+            Assert.True(res.Converged);
+            Console.WriteLine($"O5 vertical cut nx={nx}: FEM SSR {res.StrengthReductionFactor:F3}, reference {fsRef:F3}, ratio {res.StrengthReductionFactor / fsRef:F3}");
+            Assert.InRange(res.StrengthReductionFactor / fsRef, 0.6, 1.6);
+        }
+
+
+        // ---------------- E1-E3 elasto-plastic strength reduction, undrained slopes ----------------
+        // Slope of height H, angle beta, depth ratio D (rigid base at D*H below the toe), 2 H behind the crest and 4 H in front of the toe; plane strain by y rollers.
+        static TetMesh3 SlopeMesh(double H, double betaDeg, double D, double cell, out double lx)
+        {
+            double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0);
+            lx = 2 * H + run + 4 * H; double lz = (D + 1.0) * H;
+            int nx = (int)Math.Round(lx / cell), nz = (int)Math.Round(lz / cell);
+            var box = BuildBoxStatic(nx, 2, nz, lx, 2.0 * cell, lz);
+            var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(box.Vertices[v]); } return m; }
+            double xCrest = 2 * H, toeZ = D * H;
+            foreach (var t in box.Tets) {
+                Vector3d a = box.Vertices[t.a], b = box.Vertices[t.b], c = box.Vertices[t.c], d = box.Vertices[t.d];
+                double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
+                double ground = cx <= xCrest ? lz : cx >= xCrest + run ? toeZ : lz - (cx - xCrest) * H / Math.Max(run, 1e-9);
+                if (cz > ground) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            return mesh;
+        }
+
+        static TetMesh3 BuildBoxStatic(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+
+        static double EpFactor(double H, double beta, double D, double cell, double cu, double gamma, double phiDeg = 0.0, double E = 100_000.0, double nu = 0.3, int maxIt = 1000, bool smooth = false, bool p2 = false)
+        {
+            var mesh = SlopeMesh(H, beta, D, cell, out _);
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, cu, phiDeg, E, nu), mesh.Tets.Count).ToList();
+            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null, maxIt, smoothVolumetricStrain: smooth);
+            Assert.True(r.Ok, r.Error);
+            Console.WriteLine($"EP{(p2 ? "-P2" : "")} H={H} beta={beta} D={D} cell={cell} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
+            return r.StrengthReductionFactor;
+        }
+
+        [Fact]
+        public void E_ElastoPlasticSsr_VeryStrongSlope_ReportsALowerBound_NotAFalseFactor()
+        {
+            var mesh = SlopeMesh(10.0, 30.0, 2.0, 5.0, out _);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 1.0e5, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();   // cu 100 MPa: stable at any F < 8
+            foreach (var r in new[] { SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null), SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null) }) {
+                Assert.True(r.Ok, r.Error);
+                Assert.Equal(8.0, r.StrengthReductionFactor, 9);
+                Assert.Contains("lower bound", r.Error);
+            }
+        }
+
+        [Fact]
+        public void E_ElastoPlasticSsr_CoarseSmoke_UndrainedSlope10Deg()
+        {
+            // cheap member of E2 (cell 5 m, about 1 s): the coarse mesh is only required to land in a wide band; the registered 5 % is checked by the Nightly test
+            double fsRef = 6.5 * 40.0 / (20.0 * 10.0);
+            double f = EpFactor(10.0, 10.0, 2.0, 5.0, 40.0, 20.0);   // published D = 3 is 2 H below the toe
+            Assert.InRange(f / fsRef, 0.8, 1.6);
+        }
+
+        // E1 vertical cut: REGISTERED 5 % IS NOT MET. Measured (cell 5 / 2.5 / 1.25 m): 1.160 / 1.046 / 0.992 against 0.766 (+51 / +37 / +30 %), first-order convergence
+        // from above (P1 tets, corner singularity at the toe). The test pins the characterisation (monotone, finest mesh within +35 %) so a regression shows; the oracle stays failed in the doc.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void E1_VerticalCut_ElastoPlasticSsr_ConvergesFromAboveButMissesTheRegisteredTolerance()
+        {
+            double fsRef = 3.83 * 40.0 / (20.0 * 10.0);
+            double f5 = EpFactor(10.0, 90.0, 3.0, 5.0, 40.0, 20.0), f25 = EpFactor(10.0, 90.0, 3.0, 2.5, 40.0, 20.0), f125 = EpFactor(10.0, 90.0, 3.0, 1.25, 40.0, 20.0);
+            Assert.True(f5 > f25 && f25 > f125 && f125 > fsRef);
+            Assert.InRange(f125 / fsRef, 1.0, 1.35);
+            Assert.True(f25 / fsRef > 1.05, "if this fails the solver now meets the registered E1 tolerance on the 2.5 m mesh: update the doc and test");
+        }
+
+
+        // ---------------- C2 coupling: pumping -> Darcy head -> pore pressure -> factor of safety ----------------
+        [Fact]
+        public void C2_PumpingDrawdown_RaisesTheFactorOfSafety_AndTheNumericChainMatchesTheAnalyticThiemChain()
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 30.0, hw = 10.0;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh; int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dn = new List<int>(); var dh = new List<double>();
+            for (int k = 0; k <= 1; ++k) for (int j = 0; j < rm.NTheta; ++j) { dn.Add(rm.Id(0, j, k)); dh.Add(hw); dn.Add(rm.Id(rm.Nr, j, k)); dh.Add(hR); }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dn, dh, new double[nv], null, null, 1, 0.05, out _, out _, out _, out bool conv);
+            Assert.True(conv);
+
+            double HeadNumeric(double r) {   // log-linear between ring nodes on the theta = 0 ray
+                int i = 0; while (i < rm.Nr - 1 && rm.Radii[i + 1] < r) ++i;
+                double w = Math.Log(r / rm.Radii[i]) / Math.Log(rm.Radii[i + 1] / rm.Radii[i]);
+                return (1 - w) * h[rm.Id(i, 0, 0)] + w * h[rm.Id(i + 1, 0, 0)];
+            }
+            double HeadThiem(double r) => hw + (hR - hw) * Math.Log(r / rw) / Math.Log(R / rw);
+
+            double beta = 15.0 * Math.PI / 180.0, tanB = Math.Tan(beta), gamma = 19.0, hv = 6.0;
+            double Fs(Func<double, double> head) => SlopeStability3D.EvaluateColumns3D(20, -40, 80, 40, 120, 16,
+                (x, y) => 36.0 - (x - 20) * tanB, (x, y) => 36.0 - (x - 20) * tanB - hv, 0.0,
+                (_, _, _) => (gamma, 0.0, 30.0),
+                (x, y, zb) => 9.81 * Math.Max(0.0, head(Math.Sqrt(x * x + y * y)) - zb), DesignSituation.Transient_BS_T).BishopFs;
+
+            double fsNumeric = Fs(HeadNumeric), fsAnalytic = Fs(HeadThiem), fsUnpumped = Fs(_ => hR);
+            Console.WriteLine($"C2 FS numeric {fsNumeric:F4} analytic {fsAnalytic:F4} unpumped {fsUnpumped:F4}");
+            Assert.InRange(fsNumeric / fsAnalytic, 0.995, 1.005);
+            Assert.True(fsAnalytic > fsUnpumped + 0.05, "pumping must raise the safety factor");
+        }
+
+
+        // ---------------- E4 c-phi slope: elasto-plastic FE vs an independent Bishop critical-circle search ----------------
+        // 2D simplified Bishop on a polyline ground surface, circles on a grid; written here with no code shared with the solver.
+        static double BishopCriticalFs(Func<double, double> ground, double xMin, double xMax, double zFloor, double gamma, double c, double phiDeg, double zcMin, double zcMax, double step = 1.0, bool clipToDomain = false)
+        {
+            double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0), best = double.MaxValue;
+            for (double xc = xMin; xc <= xMax; xc += step)
+                for (double zc = zcMin; zc <= zcMax; zc += step)
+                    for (double r = step; r <= zc - zFloor; r += 0.5 * step) {
+                        // slices where the circle is below the ground
+                        double xa = xc - r, xb = xc + r; int n = 120; double dx = (xb - xa) / n;
+                        double W = 0, drv = 0; var sl = new List<(double w, double alpha, double b)>();
+                        for (int i = 0; i < n; ++i) {
+                            double x = xa + (i + 0.5) * dx, zb = zc - Math.Sqrt(Math.Max(0.0, r * r - (x - xc) * (x - xc)));
+                            double h = ground(x) - zb;
+                            if (h <= 0 || (clipToDomain && (x < xMin || x > xMax))) continue;
+                            double sinA = (xc - x) / r; double alpha = Math.Asin(Math.Max(-1, Math.Min(1, sinA)));
+                            sl.Add((gamma * h * dx, alpha, dx)); drv += gamma * h * dx * sinA;
+                        }
+                        if (sl.Count < 5 || drv <= 1e-9) continue;
+                        double F = 1.2;
+                        for (int it = 0; it < 50; ++it) {
+                            double num = 0;
+                            foreach (var q in sl) num += (c * q.b + q.w * tanPhi) / (Math.Cos(q.alpha) + Math.Sin(q.alpha) * tanPhi / F) ;
+                            double nf = num / drv; if (Math.Abs(nf - F) < 1e-6) { F = nf; break; } F = nf;
+                        }
+                        if (F > 0 && F < best) best = F;
+                    }
+            return best;
+        }
+
+        [Trait("Category", "Nightly")]   // 20-40 s: the Bishop grid search and the FE bisection
+        [Fact]
+        public void E4_CPhiSlope_ElastoPlasticSsr_AgreesWithIndependentBishopSearch()
+        {
+            double H = 10.0, gamma = 20.0, phi = 25.0, c = 0.05 * gamma * H, betaDeg = 26.565, D = 2.0;
+            double run = H / Math.Tan(betaDeg * Math.PI / 180.0), xCrest = 2 * H, toeZ = D * H, lz = (D + 1) * H;
+            Func<double, double> ground = x => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / run;
+            double fsBishop = BishopCriticalFs(ground, 0.0, xCrest + run + 2 * H, toeZ - D * H * 0.9, gamma, c, phi, lz * 0.8, lz * 3.0);
+            double fsPlain = EpFactor(H, betaDeg, D, 2.5, c, gamma, phi), fsSmooth = EpFactor(H, betaDeg, D, 2.5, c, gamma, phi, smooth: true);
+            Console.WriteLine($"E4 Bishop {fsBishop:F3} FE plain {fsPlain:F3} ({fsPlain / fsBishop:F3}) FE nodal-volume-smoothed {fsSmooth:F3} ({fsSmooth / fsBishop:F3})");
+            // pre-registered: FE more than 7 % below LEM fails; FE above LEM is allowed. Measured: plain is 65 % ABOVE LEM (unsafe side, P1 volumetric locking inflates the mean stress), smoothed 12 % above.
+            Assert.True(fsPlain / fsBishop > 0.93 && fsSmooth / fsBishop > 0.93);
+            Assert.True(fsSmooth < fsPlain, "characterisation: the nodal volumetric smoothing must reduce the locking overestimate");
+            Assert.InRange(fsSmooth / fsBishop, 1.0, 1.25);
+        }
+
+
+        // ---------------- R1 real Hambach profile (DGM1, demo loader; needs network, so it only runs with G3_REAL_TERRAIN=1) ----------------
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void R1_RealHambachProfile_ColumnsAndElastoPlasticFe_AgainstIndependentReferences()
+        {
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // real-data check: run on a runner or with network, see docs/design/GEOTECH_ORACLES.md
+            var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
+            // steepest wall: largest 60 m relief over a 40 m search grid
+            double bestRel = 0, bx = 0, by = 0, dxn = 1, dyn = 0;
+            for (double x = 200; x < store.WidthMetres - 200; x += 40) for (double y = 200; y < store.HeightMetres - 200; y += 40) {
+                double gx = (store.SampleHeight(x + 30, y) - store.SampleHeight(x - 30, y)) / 60.0, gy = (store.SampleHeight(x, y + 30) - store.SampleHeight(x, y - 30)) / 60.0, g = Math.Sqrt(gx * gx + gy * gy);
+                if (g > bestRel) { bestRel = g; bx = x; by = y; dxn = -gx / g; dyn = -gy / g; }
+            }
+            int n = 301; double ds = 2.0;                 // 600 m profile, 2 m spacing, descending toward +s
+            var prof = new double[n];
+            for (int i = 0; i < n; ++i) { double sPos = (i - n / 2) * ds; prof[i] = store.SampleHeight(bx + dxn * sPos, by + dyn * sPos); }
+            for (int pass = 0; pass < 3; ++pass) { var q = (double[])prof.Clone(); for (int i = 1; i < n - 1; ++i) prof[i] = 0.25 * q[i - 1] + 0.5 * q[i] + 0.25 * q[i + 1]; }   // the DEM noise at 1 m is not the question
+            double zHi = prof.Max(), zLo = prof.Min(), relief = zHi - zLo;
+            Console.WriteLine($"R1 profile at ({bx:F0},{by:F0}) max slope {Math.Atan(bestRel) * 180 / Math.PI:F1} deg, relief {relief:F1} m");
+            Assert.True(relief > 15.0, "the steepest wall of the real block must have a usable relief");
+            Func<double, double> ground = x => { double t = Math.Clamp(x / ds, 0, n - 1.000001); int i = (int)t; double w = t - i; return prof[i] * (1 - w) + prof[i + 1] * w; };
+            double gamma = 19.0, c = 400.0, zFloor = zLo - 0.75 * relief;
+
+            // (a) columns vs quadrature, phi = 0, on the best circle of an independent grid search
+            double Lx = (n - 1) * ds, bestFs = double.MaxValue, bxc = 0, bzc = 0, br = 0; int m = 6000;
+            for (double xc = 0; xc <= Lx; xc += 10) for (double zc = zHi; zc <= zHi + 2.5 * relief; zc += 10) for (double r = 10; r <= zc - zFloor; r += 5) {
+                double len = 0, mom = 0, xa = xc - r, dx = 2 * r / m;
+                for (int i = 0; i < m; ++i) {
+                    double x = xa + (i + 0.5) * dx; if (x < 0 || x > Lx) continue;
+                    double zb = zc - Math.Sqrt(Math.Max(0, r * r - (x - xc) * (x - xc))), h = ground(x) - zb; if (h <= 0) continue;
+                    double sl = (x - xc) / Math.Max(1e-9, Math.Sqrt(r * r - (x - xc) * (x - xc))); len += Math.Sqrt(1 + sl * sl) * dx; mom += gamma * h * (x - xc) * dx;
+                }
+                if (-mom <= 1e-6 || len < 20) continue;
+                double fs = c * len * r / -mom; if (fs < bestFs) { bestFs = fs; bxc = xc; bzc = zc; br = r; }
+            }
+            Assert.True(bestFs < 1e8, "no circle found on the real profile");
+            Func<double, double> zbc = x => { double d = br * br - (x - bxc) * (x - bxc); return d <= 0 ? 1e9 : bzc - Math.Sqrt(d); };
+            var cols = SlopeStability3D.EvaluateColumns3D(0, 0, Lx, 20, 1500, 2, (x, y) => ground(x), (x, y) => Math.Min(ground(x), zbc(x)), 0.0,
+                (_, _, _) => (gamma, c, 0.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+            Console.WriteLine($"R1a circle ({bxc:F0},{bzc:F0},r={br:F0}) quadrature FS {bestFs:F3} columns Bishop {cols.BishopFs:F3} Hovland {cols.HovlandFs:F3}");
+            Assert.InRange(cols.BishopFs / bestFs, 0.99, 1.01);
+
+            // (b) elasto-plastic FE (phi = 0) vs independent Bishop critical-circle search on the same profile
+            double cell = Math.Max(5.0, relief / 6.0);
+            int nx = (int)Math.Round(Lx / cell), nz = (int)Math.Round((zHi - zFloor) / cell);
+            var box = BuildBoxStatic(nx, 2, nz, Lx, 2 * cell, zHi - zFloor);
+            var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
+            int Map(int v) { if (!remap.TryGetValue(v, out int mm)) { mm = mesh.Vertices.Count; remap[v] = mm; var vv = box.Vertices[v]; mesh.Vertices.Add(new Vector3d(vv.x, vv.y, vv.z + zFloor)); } return mm; }
+            foreach (var t in box.Tets) {
+                double cx = 0.25 * (box.Vertices[t.a].x + box.Vertices[t.b].x + box.Vertices[t.c].x + box.Vertices[t.d].x), cz = 0.25 * (box.Vertices[t.a].z + box.Vertices[t.b].z + box.Vertices[t.c].z + box.Vertices[t.d].z) + zFloor;
+                if (cz > ground(cx)) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var fe = SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            double fsB = BishopCriticalFs(ground, 0, Lx, zFloor, gamma, c, 0.0, zHi, zHi + 2.5 * relief, step: 20.0, clipToDomain: true);
+            Console.WriteLine($"R1b tets {mesh.Tets.Count}: FE {fe.StrengthReductionFactor:F3} ({fe.SolveMs:F0} ms) vs Bishop search {fsB:F3} ratio {fe.StrengthReductionFactor / fsB:F3}");
+            Assert.True(fe.Ok, fe.Error);
+            // P1: REGISTERED 10 % IS NOT MET (measured +57 %, unsafe side, locking): pinned as a characterisation
+            Assert.InRange(fe.StrengthReductionFactor / fsB, 1.0, 1.8);
+            double lastRatio = 0;
+            foreach (double div in new[] { 6.0, 9.0 }) {
+                double cellP2 = Math.Max(3.0, relief / div);
+                int nx2 = (int)Math.Round(Lx / cellP2), nz2 = (int)Math.Round((zHi - zFloor) / cellP2);
+                var box2 = BuildBoxStatic(nx2, 2, nz2, Lx, 2 * cellP2, zHi - zFloor);
+                var mesh2 = new TetMesh3(); var remap2 = new Dictionary<int, int>();
+                int Map2(int v) { if (!remap2.TryGetValue(v, out int mm)) { mm = mesh2.Vertices.Count; remap2[v] = mm; var vv = box2.Vertices[v]; mesh2.Vertices.Add(new Vector3d(vv.x, vv.y, vv.z + zFloor)); } return mm; }
+                foreach (var t in box2.Tets) {
+                    double cx = 0.25 * (box2.Vertices[t.a].x + box2.Vertices[t.b].x + box2.Vertices[t.c].x + box2.Vertices[t.d].x), cz = 0.25 * (box2.Vertices[t.a].z + box2.Vertices[t.b].z + box2.Vertices[t.c].z + box2.Vertices[t.d].z) + zFloor;
+                    if (cz > ground(cx)) continue;
+                    mesh2.Tets.Add(new Index4i(Map2(t.a), Map2(t.b), Map2(t.c), Map2(t.d)));
+                }
+                var props2 = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh2.Tets.Count).ToList();
+                var fe2 = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh2, props2, null);
+                Assert.True(fe2.Ok, fe2.Error);
+                lastRatio = fe2.StrengthReductionFactor / fsB;
+                Console.WriteLine($"R1c P2 cell {cellP2:F1} m, {mesh2.Tets.Count} tets: FE {fe2.StrengthReductionFactor:F3} ({fe2.SolveMs:F0} ms) ratio {lastRatio:F3}");
+            }
+            Assert.InRange(lastRatio, 0.9, 1.1);   // registered R1b tolerance, now with P2 on the finest mesh
+        }
+
+
+        // grid coordinates from 0 to len with a node at focus: spacing hMin inside +-window of the focus, growing by 25 % of the distance outside, capped at hMax
+        static double[] GradedCoords(double len, double focus, double hMin, double hMax, double window)
+        {
+            var xs = new SortedSet<double> { 0.0, len, focus };
+            double Step(double x) => Math.Min(hMax, hMin + 0.25 * Math.Max(0.0, Math.Abs(x - focus) - window));
+            for (double x = focus; x < len; ) { x += Step(x); if (len - x < 0.3 * hMin) break; xs.Add(Math.Min(x, len)); }
+            for (double x = focus; x > 0; ) { x -= Step(x); if (x < 0.3 * hMin) break; xs.Add(Math.Max(x, 0.0)); }
+            return xs.ToArray();
+        }
+
+        static TetMesh3 SlopeMeshGraded(double H, double betaDeg, double D, double hMin, double hMax, double behindH = 2, double frontH = 4)
+        {
+            double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0);
+            double lx = behindH * H + run + frontH * H, lz = (D + 1.0) * H, xCrest = behindH * H, toeZ = D * H;
+            double[] xs = GradedCoords(lx, xCrest + run, hMin, hMax, H), zs = GradedCoords(lz, toeZ, hMin, hMax, H);
+            if (run > 0) { var set = new SortedSet<double>(xs) { xCrest }; xs = set.ToArray(); }
+            var ys = new[] { 0.0, hMin * 2 };
+            int nx = xs.Length - 1, ny = 1, nz = zs.Length - 1;
+            var box = BuildBoxStatic(nx, ny, nz, 1.0, 1.0, 1.0);   // unit grid, remapped below
+            var mapped = new TetMesh3();
+            foreach (var v in box.Vertices) mapped.Vertices.Add(new Vector3d(xs[(int)Math.Round(v.x * nx)], ys[(int)Math.Round(v.y * ny)], zs[(int)Math.Round(v.z * nz)]));
+            foreach (var t in box.Tets) mapped.Tets.Add(t);
+            var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(mapped.Vertices[v]); } return m; }
+            foreach (var t in mapped.Tets) {
+                Vector3d a = mapped.Vertices[t.a], b = mapped.Vertices[t.b], c = mapped.Vertices[t.c], d = mapped.Vertices[t.d];
+                double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
+                double ground = cx <= xCrest ? lz : cx >= xCrest + run ? toeZ : lz - (cx - xCrest) * H / Math.Max(run, 1e-9);
+                if (cz > ground) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            return mesh;
+        }
+
+        static double EpGraded(double H, double beta, double D, double hMin, double hMax, double c, double gamma, double phiDeg, bool p2, double behindH = 2, double frontH = 4, bool stall = true)
+        {
+            var mesh = SlopeMeshGraded(H, beta, D, hMin, hMax, behindH, frontH);
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, phiDeg, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-3, 0.01, stall) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            Assert.True(r.Ok, r.Error);
+            Console.WriteLine($"GRADED{(p2 ? "-P2" : "-P1")} beta={beta} phi={phiDeg} hMin={hMin} hMax={hMax} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
+            return r.StrengthReductionFactor;
+        }
+
+        // Round 3: quadratic tets on toe-refined meshes (docs/design/GEOTECH_ORACLES.md sections 6 and 7). Nightly: 8-120 s each (about 1000 stress iterations per bisection step).
+        [Trait("Category", "Nightly")]
+        // Published depth factor D (Taylor / Griffiths and Martin) counts from the CREST: D = 1 puts the firm base at the toe level. This file's EpGraded/SlopeMesh take the depth
+        // BELOW THE TOE in units of H, so depthBelowToe = D_published - 1 (docs/design/GEOTECH_ORACLES.md section 9, hypothesis H1, confirmed by the independent Bishop series).
+        [Trait("Category", "Nightly")]
+        [Theory]
+        [InlineData(2.0, 7.9)]     // E3 (published D = 2)
+        [InlineData(3.0, 6.5)]     // E2 (published D = 3)
+        [InlineData(4.0, 6.0)]     // published D = 4
+        public void P2_E2E3_UndrainedSlope10Deg_PublishedDepthFactor_WithinFivePercent(double dPublished, double N)
+        {
+            double fsRef = N * 40.0 / (20.0 * 10.0), depth = dPublished - 1.0;
+            double coarse = EpGraded(10.0, 10.0, depth, 2.5, 5.0, 40.0, 20.0, 0.0, true, 4, 8), fine = EpGraded(10.0, 10.0, depth, 1.25, 5.0, 40.0, 20.0, 0.0, true, 4, 8);   // 4 H behind the crest, 8 H in front of the toe: the deep mechanisms need the room (H4)
+            Assert.InRange(coarse / fsRef, 0.95, 1.05); Assert.InRange(fine / fsRef, 0.95, 1.05);
+            // E5 as registered (finer not farther than coarser + 1 point) is NOT met for published D = 2 (coarse +1.8 %, fine +3.8 %); both meshes are within the 5 % and the mesh-to-mesh change is bounded here
+            Assert.True(Math.Abs(fine - coarse) / fsRef <= 0.03, "mesh-to-mesh change of the factor");
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E1_VerticalCut_ConvergesToTheReference_WhileP1StallsAbove()
+        {
+            double fsRef = 3.83 * 40.0 / (20.0 * 10.0);
+            double f25 = EpGraded(10.0, 90.0, 3.0, 2.5, 5.0, 40.0, 20.0, 0.0, true), f125 = EpGraded(10.0, 90.0, 3.0, 1.25, 5.0, 40.0, 20.0, 0.0, true), f0625 = EpGraded(10.0, 90.0, 3.0, 0.625, 5.0, 40.0, 20.0, 0.0, true);
+            double p1 = EpGraded(10.0, 90.0, 3.0, 1.25, 5.0, 40.0, 20.0, 0.0, false);
+            Assert.True(f25 > f125 && f125 > f0625);
+            Assert.InRange(f0625 / fsRef, 0.95, 1.05);          // E1 registered 5 %
+            Assert.True(p1 / fsRef > 1.2, "P1 at the same mesh stays far above the reference: locking, not the toe singularity");
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E4_CPhiSlope_WithinThreePercentOfIndependentBishop_OnThreeMeshes()
+        {
+            double H = 10.0, gamma = 20.0, phi = 25.0, c = 0.05 * gamma * H, betaDeg = 26.565, D = 2.0;
+            double run = H / Math.Tan(betaDeg * Math.PI / 180.0), xCrest = 2 * H, toeZ = D * H, lz = (D + 1) * H;
+            Func<double, double> ground = x => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / run;
+            double fsBishop = BishopCriticalFs(ground, 0.0, xCrest + run + 2 * H, toeZ - D * H * 0.9, gamma, c, phi, lz * 0.8, lz * 3.0);
+            foreach (double hMin in new[] { 2.5, 1.25, 0.625 }) {
+                double f = EpGraded(H, betaDeg, D, hMin, 5.0, c, gamma, phi, true);
+                Console.WriteLine($"E4-P2 hMin {hMin}: {f:F3} vs Bishop {fsBishop:F3} ({f / fsBishop:F3})");
+                Assert.InRange(f / fsBishop, 0.93, 1.15);       // registered: not more than 7 % below, round 3: not more than 15 % above
+            }
+        }
+
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E3_CandidateCauses_DepthSeries_FeAndBishop()
+        {
+            double H = 10.0, cu = 40.0, gamma = 20.0, beta = 10.0;
+            double run = H / Math.Tan(beta * Math.PI / 180.0);
+            foreach (double D in new[] { 1.0, 1.5, 2.0, 3.0, 4.0 }) {
+                double fe = Environment.GetEnvironmentVariable("G3_SKIP_FE") == "1" ? double.NaN : EpGraded(H, beta, D, 2.5, 5.0, cu, gamma, 0.0, true);
+                double xCrest = 2 * H, toeZ = D * H, lz = (D + 1) * H;
+                Func<double, double> ground = x => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / run;
+                double lx = xCrest + run + 4 * H;
+                double bishop = BishopCriticalFs(ground, 0.0, lx, 0.0, gamma, cu, 0.0, lz * 0.8, lz * 4.0, step: 2.0, clipToDomain: false);
+                Console.WriteLine($"E3SERIES D={D}: N_FE {fe * gamma * H / cu:F2}  N_Bishop {bishop * gamma * H / cu:F2}");
+            }
+        }
+
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_DeepCase_DomainExtentProbe()
+        {
+            foreach (var (b, f) in new[] { (2.0, 4.0), (4.0, 8.0), (6.0, 12.0) }) EpGraded(10.0, 10.0, 3.0, 2.5, 5.0, 40.0, 20.0, 0.0, true, b, f);
+        }
+
+        static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+    }
+
+    /// <summary> Writes our solution of the MODFLOW comparison case C1 (tools/groundwater_oracle) when G3_GW_EXPORT_DIR is set; otherwise only checks that the case solves and is symmetric </summary>
+    public class GroundwaterOracleExport
+    {
+        [Fact]
+        public void CaseC1_ConfinedBoxWithCentralWell_ExportsHeadGrid()
+        {
+            const int N = 51; double dx = 40.0, b = 20.0, K = 1e-4, h0 = 50.0, Q = 0.01;
+            var mesh = BuildBox(N - 1, N - 1, 1, dx * (N - 1), dx * (N - 1), b);
+            int Id(int i, int j, int k) => (k * N + j) * N + i;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dn = new List<int>(); var dh = new List<double>();
+            for (int k = 0; k <= 1; ++k) for (int j = 0; j < N; ++j) for (int i = 0; i < N; ++i)
+                if (i == 0 || j == 0 || i == N - 1 || j == N - 1) { dn.Add(Id(i, j, k)); dh.Add(h0); }
+            var src = new double[mesh.Vertices.Count];
+            src[Id(N / 2, N / 2, 0)] = -Q / 2; src[Id(N / 2, N / 2, 1)] = -Q / 2;
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dn, dh, src, null, null, 1, 0.05, out _, out _, out _, out bool conv);
+            Assert.True(conv);
+            var grid = new double[N][];
+            for (int j = 0; j < N; ++j) { grid[j] = new double[N]; for (int i = 0; i < N; ++i) grid[j][i] = 0.5 * (h[Id(i, j, 0)] + h[Id(i, j, 1)]); }
+            Assert.True(grid[N / 2][N / 2] < h0);
+            Assert.Equal(grid[N / 2][N / 2 + 10], grid[N / 2 + 10][N / 2], 6);   // 4-fold symmetry of the case
+            string dir = Environment.GetEnvironmentVariable("G3_GW_EXPORT_DIR");
+            if (!string.IsNullOrEmpty(dir)) {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "c1.json"),
+                    "{\"headNodeGrid\": [" + string.Join(",", grid.Select(r => "[" + string.Join(",", r.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))) + "]")) + "]}");
+            }
+        }
+
+        static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+    }
+
+    /// <summary> The assumed Hauptfloez table (DgmTileStore.Seam*DepthM): consistency, and the anchor "the real pit floor is in coal" on the real DGM1 block (G3_REAL_TERRAIN=1) </summary>
+    public class AssumedSeamTableTests
+    {
+        [Fact]
+        public void SeamTable_IsOrdered_70mThick_AndMatchesTheLayerTable()
+        {
+            Assert.True(DgmTileStore.SeamRoofDepthM < DgmTileStore.PartingTopDepthM && DgmTileStore.PartingTopDepthM < DgmTileStore.PartingBottomDepthM && DgmTileStore.PartingBottomDepthM < DgmTileStore.SeamBaseDepthM);
+            Assert.Equal(70.0, DgmTileStore.SeamBaseDepthM - DgmTileStore.SeamRoofDepthM, 9);
+            double coal = 0, clayInSeam = 0;
+            foreach (var l in DgmTileStore.LayerTable) {
+                double a = Math.Max(l.d0, DgmTileStore.SeamRoofDepthM), b = Math.Min(l.d1, DgmTileStore.SeamBaseDepthM);
+                if (b > a) { if (l.cls == 3) coal += b - a; else clayInSeam += b - a; }
+            }
+            Assert.Equal(66.0, coal, 9); Assert.Equal(4.0, clayInSeam, 9);
+            Assert.Contains("assumed", DgmTileStore.SeamBasis);
+        }
+
+        [Fact]
+        public void SeamTable_RealPitFloor_LiesInsideTheAssumedSeam()
+        {
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // needs the NRW download
+            var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
+            double zMin = double.MaxValue, bx = 0, by = 0;
+            for (double x = 100; x < store.WidthMetres - 100; x += 20) for (double y = 100; y < store.HeightMetres - 100; y += 20) {
+                double z = store.SampleHeight(x, y); if (z < zMin) { zMin = z; bx = x; by = y; }
+            }
+            double zr = store.LocalHorizonZRef(bx, by), roof = zr - DgmTileStore.SeamRoofDepthM, baseZ = zr - DgmTileStore.SeamBaseDepthM;
+            Console.WriteLine($"pit minimum {zMin:F1} m NHN at ({bx:F0},{by:F0}); assumed seam {roof:F1} .. {baseZ:F1} m NHN (ZRef {store.ZRef:F1})");
+            Assert.InRange(zMin, baseZ, roof);
+        }
+    }
+
+    /// <summary> Geology data interface (docs/design/GEOTECH_ORACLES.md section 10): default behaviour unchanged, assumed model equals the depth table, mesh round trip and import. Meshes are written to a temp dir, none is committed. </summary>
+    public class GeologyInterfaceTests
+    {
+        static DgmTileStore Store() => DgmTileStore.CreateFlatForTest(tiles: 2);
+
+        [Fact]
+        public void SectionMesh_AndBandAccessors_FollowTheLoadedModel()
+        {
+            var st = Store();
+            var a = new System.Numerics.Vector2(100f, 100f); var b = new System.Numerics.Vector2((float)(st.WidthMetres - 100), 120f);
+            var plain = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.True(plain.Positions.Length > 0);
+            st.Geology = GeologyModel.BuildAssumed(st);
+            var viaModel = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.Equal(plain.Positions.Length, viaModel.Positions.Length);
+            for (int i = 0; i < plain.Positions.Length; ++i) {
+                double t = ((plain.Positions[i].X - st.WidthMetres * 0.5) * 0.7 - (plain.Positions[i].Y - st.HeightMetres * 0.5) * 0.7 - 1200.0) / 300.0;
+                if (t > -0.3 && t < 1.3) continue;   // fault ramp smoothed by the 50 m grid
+                Assert.Equal(plain.Positions[i].Z, viaModel.Positions[i].Z, 1);
+            }
+            // a model with a different seam changes the section: raise every horizon by 100 m
+            foreach (var l in st.Geology.Layers) { foreach (var g in new[] { l.Top, l.Base }) if (g != null) for (int k = 0; k < g.Z.Length; ++k) g.Z[k] += 100f; }
+            var shifted = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.True(shifted.Positions.Zip(viaModel.Positions, (p, q) => Math.Abs(p.Z - q.Z)).Max() > 50.0);
+            var seamSurf = GeologySurfaces.Build(st, null, 400.0);   // seam roof follows the (shifted) model
+            var sz = st.Geology.SeamZ(st.WidthMetres * 0.5, st.HeightMetres * 0.5);
+            Assert.Contains(seamSurf.Positions, p => Math.Abs(p.X - st.WidthMetres * 0.5) < 250 && Math.Abs(p.Z - sz.roofZ) < 40);
+            // terrain planner strata: boundaries and classes of the model equal the table's at a point away from the fault
+            double zr = st.LocalHorizonZRef(300, 300);
+            var bnd = st.Geology.StratumBoundaries(300, 300, out var cls);
+            Assert.True(double.IsNegativeInfinity(bnd[0]) && double.IsPositiveInfinity(bnd[^1]));
+            Assert.Equal(bnd.Length - 1, cls.Length);
+            Assert.Equal(4, cls[^1]);
+            // strata equal the table's strata at a point away from the fault, shifted model excluded (use a fresh assumed model)
+            st.Geology = GeologyModel.BuildAssumed(st);
+            var tb = st.Geology.StratumBoundaries(300, 300, out var tc);
+            var zr0 = st.LocalHorizonZRef(300, 300);
+            Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);
+            Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamBaseDepthM)) < 0.5);
+            int iRoof = Array.FindIndex(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);   // ascending boundaries: band k spans b[k]..b[k+1], so the coal band below the roof is iRoof - 1
+            var pt = st.Geology.PartingZ(300, 300);
+            Assert.Equal(zr0 - DgmTileStore.PartingTopDepthM, pt.top, 1); Assert.Equal(zr0 - DgmTileStore.PartingBottomDepthM, pt.bottom, 1);
+            Assert.Equal(3, tc[iRoof - 1]); Assert.NotEqual(3, tc[iRoof]);
+        }
+
+        [Fact]
+        public void DefaultStore_HasNoGeology_AndAccessorsEqualTheDepthTable()
+        {
+            var st = Store();
+            Assert.Null(st.Geology);
+            foreach (var (x, y, z) in new[] { (300.0, 400.0, -100.0), (900.0, 700.0, -300.0), (1200.0, 200.0, -350.0) }) {
+                double zr = st.LocalHorizonZRef(x, y);
+                var sz = st.SeamZ(x, y);
+                Assert.Equal(zr - DgmTileStore.SeamRoofDepthM, sz.roofZ, 9);
+                Assert.Equal(zr - DgmTileStore.SeamBaseDepthM, sz.baseZ, 9);
+                Assert.Equal(66.0, st.CoalThicknessBetween(x, y, zr, zr - 1000), 9);
+                double depth = Math.Max(0, zr - z); int expect = 1;
+                foreach (var l in DgmTileStore.LayerTable) if (depth >= l.d0 && depth < l.d1) { expect = l.cls; break; }
+                Assert.Equal(expect, st.LayerClassAt(x, y, z));
+            }
+        }
+
+        [Fact]
+        public void AssumedModel_MatchesTheDepthTable_AwayFromTheFaultRamp()
+        {
+            var st = Store();
+            var m = GeologyModel.BuildAssumed(st);
+            Assert.Contains(m.Layers, l => l.Name.Contains("Garzweiler")); Assert.Contains(m.Layers, l => l.Name.Contains("Frimmersdorf")); Assert.Contains(m.Layers, l => l.Name.Contains("Zwischenmittel"));
+            int checkedPts = 0;
+            for (double x = 100; x < st.WidthMetres - 100; x += 230)
+                for (double y = 100; y < st.HeightMetres - 100; y += 230) {
+                    double t = ((x - st.WidthMetres * 0.5) * 0.7 - (y - st.HeightMetres * 0.5) * 0.7 - 1200.0) / 300.0;
+                    if (t > -0.3 && t < 1.3) continue;   // bilinear sampling of the 50 m grid smooths the 300 m ramp slightly
+                    double zr = st.LocalHorizonZRef(x, y);
+                    var sz = m.SeamZ(x, y);
+                    Assert.Equal(zr - DgmTileStore.SeamRoofDepthM, sz.roofZ, 2); Assert.Equal(zr - DgmTileStore.SeamBaseDepthM, sz.baseZ, 2);
+                    Assert.Equal(66.0, m.CoalThicknessBetween(x, y, zr + 50, zr - 1000), 2);
+                    var a = new double[5]; var b = new double[5];
+                    m.AccumulateClasses(x, y, zr + 10, zr - 500, a);
+                    st.Geology = null; st.AccumulateClasses(x, y, zr + 10, zr - 500, b);
+                    for (int c = 0; c < 5; ++c) Assert.Equal(b[c], a[c], 2);
+                    for (double z = zr - 5; z > zr - 480; z -= 37) Assert.Equal(st.LayerClassAt(x, y, z), m.ClassAt(x, y, z));
+                    ++checkedPts;
+                }
+            Assert.True(checkedPts > 6);
+        }
+
+        [Fact]
+        public void ExportedMeshes_ImportBack_ToTheSameModel_AndFeedTheStore()
+        {
+            var st = Store();
+            var m = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { FoldAmplitudeM = 8, SecondFaultThrowM = 15 });
+            string dir = Path.Combine(Path.GetTempPath(), "g3geo_" + Guid.NewGuid().ToString("N"));
+            try {
+                string manifest = m.ExportMeshes(dir);
+                var back = GeologyModel.FromManifest(manifest, st.WidthMetres, st.HeightMetres, out string err, out var report);
+                Assert.True(back != null, err);
+                Assert.Equal(m.Layers.Count, back.Layers.Count);
+                Assert.All(report, r => Assert.Contains("100.0 %", r));
+                for (int i = 0; i < m.Layers.Count; ++i) {
+                    Assert.Equal(m.Layers[i].Cls, back.Layers[i].Cls);
+                    Assert.Equal(m.Layers[i].Base == null, back.Layers[i].Base == null);
+                    for (double x = 70; x < st.WidthMetres; x += 333) for (double y = 70; y < st.HeightMetres; y += 333)
+                        Assert.Equal(m.Layers[i].Top.Sample(x, y), back.Layers[i].Top.Sample(x, y), 2);
+                }
+                st.Geology = back;
+                Assert.Same(back, st.Clone().Geology);
+                var sz = st.SeamZ(500, 500);
+                Assert.InRange(sz.roofZ - sz.baseZ, 69.9, 70.1);
+                // a second fault with 15 m throw moves the seam by 15 m across its ramp
+                var plain = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { SecondFaultThrowM = 0 });
+                var faulted = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { SecondFaultThrowM = 15 });
+                double cx = st.WidthMetres * 0.5, cy = st.HeightMetres * 0.5;
+                double far = Math.Min(st.WidthMetres, st.HeightMetres) * 0.45;
+                Assert.Equal(15.0, plain.SeamZ(cx + far, cy + far).roofZ - faulted.SeamZ(cx + far, cy + far).roofZ, 2);
+                Assert.Equal(0.0, plain.SeamZ(cx - far, cy - far).roofZ - faulted.SeamZ(cx - far, cy - far).roofZ, 2);
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        }
+
+        [Fact]
+        public void Import_ClosedSolid_PartialCoverage_AndBadInput()
+        {
+            var st = Store();
+            string dir = Path.Combine(Path.GetTempPath(), "g3geo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try {
+                double w = st.WidthMetres, h = st.HeightMetres;
+                // closed slab (a coal block 30 m thick, z -200..-170) covering the middle of the window only
+                var slab = new TrivialBox3Generator { Box = new Box3d(new Vector3d(w * 0.5, h * 0.5, -185), new Vector3d(w * 0.25, h * 0.25, 15.0)) }.Generate().MakeDMesh();
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(Path.Combine(dir, "coal.obj"), slab, WriteOptions.Defaults).code);
+                var cover = new DMesh3();   // a flat sheet at z=0 covering the whole window as the roof of the sand layer
+                int a = cover.AppendVertex(new Vector3d(-10, -10, 0)), b = cover.AppendVertex(new Vector3d(w + 10, -10, 0)), c = cover.AppendVertex(new Vector3d(w + 10, h + 10, 0)), d = cover.AppendVertex(new Vector3d(-10, h + 10, 0));
+                cover.AppendTriangle(a, b, c); cover.AppendTriangle(a, c, d);
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(Path.Combine(dir, "cover.obj"), cover, WriteOptions.Defaults).code);
+                File.WriteAllText(Path.Combine(dir, "manifest.json"),
+                    "{\"basis\":\"test\",\"cellSizeM\":50,\"layers\":[{\"name\":\"coal\",\"class\":3,\"solid\":\"coal.obj\"},{\"name\":\"sand\",\"class\":1,\"top\":\"cover.obj\"}]}");
+                var m = GeologyModel.FromManifest(Path.Combine(dir, "manifest.json"), w, h, out string err, out var rep);
+                Assert.True(m != null, err);
+                Assert.Contains(rep, r => r.StartsWith("coal.obj") && r.Contains("rest filled"));
+                Assert.Equal(3, m.ClassAt(w * 0.5, h * 0.5, -180));      // inside the slab: first layer wins
+                Assert.Equal(1, m.ClassAt(w * 0.5, h * 0.5, -100));      // sand above the slab
+                Assert.Equal(0, m.ClassAt(w * 0.5, h * 0.5, 5));         // above the column top
+                Assert.Equal(30.0, m.CoalThicknessBetween(w * 0.5, h * 0.5, 0, -400), 1);
+                var acc = new double[5]; m.AccumulateClasses(w * 0.5, h * 0.5, 10, -400, acc);   // overlap: coal wins inside the slab, sand elsewhere, nothing counted twice
+                Assert.Equal(10.0, acc[4], 6); Assert.Equal(30.0, acc[3], 1); Assert.Equal(370.0, acc[1], 1); Assert.Equal(410.0, acc.Sum(), 6);
+                // a gap between two layers counts as class 1
+                var gap = new GeologyModel(); var g1 = new GeoGrid(0, 0, 50, 3, 3); var g2 = new GeoGrid(0, 0, 50, 3, 3); var g3b = new GeoGrid(0, 0, 50, 3, 3);
+                Array.Fill(g1.Z, 0f); Array.Fill(g2.Z, -10f); Array.Fill(g3b.Z, -30f);
+                gap.Layers.Add(new GeoLayer { Name = "a", Cls = 2, Top = g1, Base = g2 }); gap.Layers.Add(new GeoLayer { Name = "b", Cls = 3, Top = g3b });
+                var acc2 = new double[5]; gap.AccumulateClasses(50, 50, 0, -60, acc2);
+                Assert.Equal(10.0, acc2[2], 9); Assert.Equal(20.0, acc2[1], 9); Assert.Equal(30.0, acc2[3], 9);
+                // outside the slab the model extends the nearest slab values (documented fill), not a hole
+                Assert.True(m.CoalThicknessBetween(10, 10, 0, -400) > 29.0);
+                File.WriteAllText(Path.Combine(dir, "bad.json"), "{\"layers\":[{\"name\":\"x\",\"class\":9,\"top\":\"cover.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "bad.json"), w, h, out string e2, out _)); Assert.Contains("class", e2);
+                File.WriteAllText(Path.Combine(dir, "escape.json"), "{\"layers\":[{\"name\":\"x\",\"class\":1,\"top\":\"../cover.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "escape.json"), w, h, out string e4, out _)); Assert.Contains("outside", e4);
+                File.WriteAllText(Path.Combine(dir, "nolayers.json"), "{\"basis\":\"x\"}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "nolayers.json"), w, h, out string e5, out _)); Assert.Contains("layers", e5);
+                File.WriteAllText(Path.Combine(dir, "missing.json"), "{\"layers\":[{\"name\":\"x\",\"class\":1,\"top\":\"nope.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "missing.json"), w, h, out string e3, out _)); Assert.NotNull(e3);
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+    }
+}
+#endif

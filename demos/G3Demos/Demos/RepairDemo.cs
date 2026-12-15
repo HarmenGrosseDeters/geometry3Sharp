@@ -159,7 +159,7 @@ namespace G3Demos.Demos
             g.Add("RepairVolumeIoU / ResultVolumeIoU", $"{MeshCheck.F(robust.RepairVolumeIoU)} / {MeshCheck.F(robust.ResultVolumeIoU)}");
             if (p.MeasureLostArea)
                 g.Add("LostAreaShare", MeshCheck.F(robust.LostAreaShare));
-            if (p.TimeLimitSeconds > 0 && ms > p.TimeLimitSeconds * 1000)
+            if (p.TimeLimitSeconds > 0 && !ok && ms > p.TimeLimitSeconds * 1000)
                 g.Add("time limit", $"{MeshCheck.F(p.TimeLimitSeconds)} s passed: the run was asked to stop (CancelF)", RowState.Warn);
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);

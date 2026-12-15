@@ -1,0 +1,39 @@
+# DRAFT, not active (outside .github/workflows). A new CI workflow is owner-only; see docs/design/GEOTECH_ORACLES.md section 3.
+name: groundwater-oracle-modflow
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch or commit to check out (the workflow does not default to the dispatch branch)"
+        required: true
+        default: master
+permissions:
+  contents: read
+jobs:
+  modflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - run: git rev-parse HEAD
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install flopy numpy
+      - name: Get MODFLOW 6 (black box)
+        run: |
+          mkdir -p "$RUNNER_TEMP/mf/bin"
+          python -c "import flopy.utils; flopy.utils.get_modflow('$RUNNER_TEMP/mf/bin')"
+      - name: Export our heads
+        env:
+          G3_GW_EXPORT_DIR: ${{ runner.temp }}/export
+        run: |
+          mkdir -p "$G3_GW_EXPORT_DIR"
+          dotnet test tests/geometry3Sharp.Tests -c Release --filter "FullyQualifiedName~GroundwaterOracleExport"
+      - name: Compare
+        run: python tools/groundwater_oracle/modflow_compare.py "$RUNNER_TEMP/export/c1.json" "$RUNNER_TEMP/mf/bin/mf6" "$RUNNER_TEMP/mfws"

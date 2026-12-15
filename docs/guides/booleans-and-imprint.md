@@ -30,7 +30,7 @@ This guide covers exact mesh booleans (`ExactMeshBoolean`), lazy boolean chains 
 - **Input / mutability:** Read-only inputs; writes a new `DMesh3` to `Result`.
 - **Guarantees & limits:** Exact predicate and arrangement decisions; coplanar, touching, and nearly coincident faces are handled exactly. Only output coordinates are rounded to `double` (unless `ComputeExactVertices = true` is enabled for exact rational coordinates in `ResultExactVertices`). New vertices inside flat coplanar regions and on straight edges are simplified exactly so repeated booleans do not fragment faces.
 - **Example:** [ExactMeshBooleanExample.cs](../examples/ExactMeshBooleanExample.cs)
-- **Further reading:** [SAFE_ROUNDING.md](../design/SAFE_ROUNDING.md), [BooleanComparison README](../../benchmarks/BooleanComparison/README.md)
+- **Further reading:** [SAFE_ROUNDING.md](../design/SAFE_ROUNDING.md), [BooleanComparison README](../../benchmarks/BooleanComparison/README.md), [Tutorial 4 — Booleans, Contouring & Offsets](tutorials/04-booleans-and-offsets.md)
 
 ### Basic Binary & N-ary Operations
 
@@ -556,7 +556,7 @@ ExactMeshBoolean op = expr.ToBoolean();   // or DMesh3 result = expr.Round();
 - **Input / mutability:** Read-only inputs (repaired on copies if requested); writes new `DMesh3` to `Result`.
 - **Guarantees & limits:** Combines exact boolean (`AllowOpenMeshes = false`, `StrictRounding = true`) with a guarded `Reducer` pass (`PreventSelfIntersections = true`, `MinTriangleQuality = 0.02`, optional certified `MaxDeviation`).
 - **Example:** [SolidBooleanPipelineExample.cs](../examples/SolidBooleanPipelineExample.cs)
-- **Further reading:** [SolidBooleanBenchmark README](../../benchmarks/SolidBooleanBenchmark/README.md)
+- **Further reading:** [SolidBooleanBenchmark README](../../benchmarks/SolidBooleanBenchmark/README.md), [Tutorial 4 — Booleans, Contouring & Offsets](tutorials/04-booleans-and-offsets.md)
 
 ```csharp
 using g3;

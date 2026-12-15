@@ -28,12 +28,67 @@ namespace LigniteDesktop
         public const double DipSlopeY = 0.020;
 
         public static readonly double[] ClassDensity = { 1.8, 1.9, 2.0, 1.3, 1.8 };   // t per m3 in the bank
+        // Hauptfloez (main seam) of the demo, ASSUMED values, metres below the reference horizon (about +92 m NHN on the Hambach block). Published facts only:
+        // the main seam is about 70 m thick (Garzweiler and Frimmersdorf seams compact, Morken split off and not workable; Clostermann 2024, feasibility study for
+        // NEULAND HAMBACH), up to 100 m (de.wikipedia.org/wiki/Tagebau_Hambach, CC BY-SA), the pit floor lies about -280 m NHN with a minimum of about -325 m (DGM1) and is still
+        // in coal. The roof depth is therefore ASSUMED so that the seam (roof about -255 m NHN, base about -325 m NHN) contains the pit floor: this ties the seam to the
+        // pit it is compared with, so a stripping-ratio check against it is a plausibility check, not a validation. The 4 m parting is an assumption, the dip of the
+        // published layers (3 deg north-east) is not modelled (the horizon dip below is the older demo value).
+        public const double SeamRoofDepthM = 347.0, PartingTopDepthM = 372.0, PartingBottomDepthM = 376.0, SeamBaseDepthM = 417.0;
+        public const string SeamBasis = "assumed: main seam 70 m (published ~70 m, up to 100 m), anchored so that the real pit floor is in coal";
+
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
-            (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 405, 3), (405, 409, 2), (409, 445, 3), (445, 1e9, 1)
+            (200, 235, 1), (235, 260, 2), (260, SeamRoofDepthM, 1), (SeamRoofDepthM, PartingTopDepthM, 3), (PartingTopDepthM, PartingBottomDepthM, 2), (PartingBottomDepthM, SeamBaseDepthM, 3), (SeamBaseDepthM, 1e9, 1)
         };
 
         internal static IReadOnlyList<(double d0, double d1, int cls)> LayerTable => Layers;
+
+        /// <summary>
+        /// Optional geology model (layer tops and bases as height grids, normally imported from triangle meshes, see <see cref="GeologyModel"/>).
+        /// <c>null</c> (default) keeps the depth table <see cref="LayerTable"/> below the tilted reference horizon, so behaviour is unchanged.
+        /// </summary>
+        public GeologyModel Geology { get; set; }
+
+        /// <summary> material class (0..4) of the point: from <see cref="Geology"/> if set, else from the depth table </summary>
+        public int LayerClassAt(double x, double y, double z)
+        {
+            if (Geology != null) return Geology.ClassAt(x, y, z);
+            double depth = Math.Max(0.0, LocalHorizonZRef(x, y) - z);
+            foreach (var l in Layers)
+                if (depth >= l.d0 && depth < l.d1) return l.cls;
+            return 1;
+        }
+
+        /// <summary> number of bands of a column: layers of the geology model, or rows of the depth table </summary>
+        public int LayerBandCount => Geology != null ? Geology.Layers.Count : Layers.Length;
+
+        /// <summary> band k of the column at x, y: top and bottom elevation and class (unclipped; the bottom of a last band is far below) </summary>
+        public (double zTop, double zBot, int cls) LayerBand(int k, double x, double y)
+        {
+            if (Geology != null) return Geology.Band(k, x, y);
+            double zref = LocalHorizonZRef(x, y);
+            var l = Layers[k];
+            return (zref - l.d0, zref - l.d1, l.cls);
+        }
+
+        /// <summary> elevation of the seam roof (top of the highest coal layer) and of the seam base (bottom of the lowest coal layer) at x, y </summary>
+        public (double roofZ, double baseZ) SeamZ(double x, double y)
+        {
+            if (Geology != null) return Geology.SeamZ(x, y);
+            double zref = LocalHorizonZRef(x, y);
+            return (zref - SeamRoofDepthM, zref - SeamBaseDepthM);
+        }
+
+        /// <summary> thickness of coal (class 3) between the elevations <paramref name="zBottom"/> and <paramref name="zTop"/> in the column at x, y </summary>
+        public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
+        {
+            if (Geology != null) return Geology.CoalThicknessBetween(x, y, zTop, zBottom);
+            double zref = LocalHorizonZRef(x, y);
+            double d0 = zref - zTop, d1 = zref - zBottom;
+            return Math.Max(0.0, Math.Min(d1, PartingTopDepthM) - Math.Max(d0, SeamRoofDepthM))
+                 + Math.Max(0.0, Math.Min(d1, SeamBaseDepthM) - Math.Max(d0, PartingBottomDepthM));
+        }
 
         /// <summary>
         /// Approximated 3D geological horizon reference surface at (x, y):
@@ -75,7 +130,7 @@ namespace LigniteDesktop
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
-                _zRef = ZRef
+                _zRef = ZRef, Geology = Geology
             };
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -251,6 +306,7 @@ namespace LigniteDesktop
 
         void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
+            if (Geology != null) { Geology.AccumulateClasses(x, y, zTop + 0.0, zBottom + 0.0, targetClasses ?? RemovedByClass, horizonJitterM); return; }
             double zref = LocalHorizonZRef(x, y) + horizonJitterM;
             double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the tilted 3D reference horizon, dTop <= dBot
             double[] dst = targetClasses ?? RemovedByClass;

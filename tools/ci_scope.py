@@ -67,6 +67,10 @@ SHARED = (
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
     "benchmarks/BooleanComparison/Pinches.cs",                 # BooleanComparisonPinchesTests
     "benchmarks/BooleanComparison/InsideOutDiagnostics.cs",    # BooleanComparisonInsideOutDiagnosticsTests
+    "benchmarks/BooleanComparison/Profile.cs",                 # BooleanComparisonProfileAbTests
+    "benchmarks/BooleanComparison/Nary.cs",                    # compiled with Profile.cs
+    "benchmarks/BooleanComparison/BenchMesh.cs",               # compiled with Profile.cs
+    "benchmarks/net48-compare/NetCompat.cs",                   # compiled with Profile.cs
     "demos/G3Demos/Demos/DigChunks.cs",                         # DigChunksTests (the chunked dig engine of the tunnel digger demo)
     "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
     "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
@@ -77,17 +81,22 @@ SHARED = (
     "demos/G3Demos/Demos/TunnelChallenge.cs",                  # TunnelChallengeTests
     "demos/G3Demos/Demos/TunnelShare.cs",                      # TunnelShareTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
+    "demos/LigniteDesktop/BooleanHealthLog.cs",   # compiled into the tests (BooleanHealthLogTests)
     "demos/LigniteDesktop/AutoMineCoordinator.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/CopernicusDem.cs",   # compiled into the tests (CopernicusDemTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/GeologySurfaces.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MachineAvailability.cs",   # compiled into the tests (LigniteFlowCausalityTests)
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/MineTimeModel.cs",   # compiled into the tests (MineTimeModelTests, MinePlanTests, ConveyorSpreaderTests)
     "demos/LigniteDesktop/MinePlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MineWater.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MiningPlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/PitDesign.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/TerrainPlanner.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/G3Demos/Demos/ComplexShapes.cs",

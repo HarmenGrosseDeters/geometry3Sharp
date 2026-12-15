@@ -981,7 +981,8 @@ namespace LigniteDesktop
 
             // Compute exact per-cell & 3D-stratum cut/fill volumes with gs.TerrainCellVolumes
             double zRefCenter = store.LocalHorizonZRef(cx, cy);
-            var boundaries = BuildStratumBoundaries(zRefCenter, out var bandClass);
+            int[] bandClass;
+            var boundaries = store.Geology != null ? store.Geology.StratumBoundaries(cx, cy, out bandClass) : BuildStratumBoundaries(zRefCenter, out bandClass);
             int volN = 12;
             double vW = Math.Max(10.0, grid.X1 - grid.X0), vH = Math.Max(10.0, grid.Y1 - grid.Y0);
             var cellVols = new TerrainCellVolumes(baseTin, finalComposite, grid.X0, grid.Y0, vW / volN, vH / volN, volN, volN) {

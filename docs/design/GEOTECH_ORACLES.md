@@ -1,0 +1,209 @@
+# Geotechnics and groundwater oracles for the lignite demo
+
+> **NOT CERTIFIED.** The solvers in `demos/LigniteDesktop/MineWater.cs` (`DarcyGroundwater`, `SlopeStability3D`) are demo estimates. This note
+> defines how they are checked against references. It does not make them fit for a mining-authority proof (see `SLOPE_STABILITY_NRW.md`).
+
+## 1. Pre-registration (written before the oracle tests were run)
+
+Each oracle has a reference, a tolerance fixed here, and a kill rule: a failed oracle is a defect of the solver (or of the oracle, which then needs a
+cause understood and a note here), never a reason to widen the tolerance silently. Tolerances may only change in a later commit that records the cause.
+
+| ID | Case | Reference | Compared quantity | Tolerance |
+|---|---|---|---|---|
+| O1 | Steady radial flow to a well, confined aquifer, circular outer Dirichlet boundary, inner Dirichlet ring, mesh with log-spaced rings | Thiem: Q = 2 pi T (h_R - h_w) / ln(R / r_w) | well flux Q; head at 5 interior radii | Q within 1.5 %; head within 1 % of the total drawdown |
+| O2 | Transient radial flow, constant pumping rate Q at the inner ring, confined aquifer | Theis: s = Q / (4 pi T) W(u) | drawdown at 3 radii, 3 late times | 5 % of s, but not tighter than 0.5 % of the well drawdown scale |
+| O3 | Infinite slope, planar base, c and phi, water table parallel to the surface | FS = (c + (gamma z cos^2 b - u) tan phi) / (gamma z sin b cos b), u = gamma_w z_w cos^2 b | Hovland, Bishop, Janbu (f0 = 1 for a planar base) | 1e-4 relative |
+| O4 | Undrained (phi = 0) circular slip surface, homogeneous slope, moment equilibrium | FS = c R L / sum(W x_arm), the sum by fine quadrature independent of the solver | Bishop and Hovland 3D columns, plan strip of constant width | 1 % (column discretisation) |
+| O5 | Vertical cut in a phi = 0 clay, plane-strain-like box | stability number N = gamma H / c = 3.83 at FS = 1 (Pastor 1978 / Chen limit analysis range 3.77-3.83), so FS = 3.83 c / (gamma H) | `EvaluateFemSsr` StrengthReductionFactor | characterisation only: band 0.6x to 1.6x of the reference; the measured ratio is reported |
+
+Weakest points, named up front:
+- O1/O2 test the 3D P1 solver on a mesh the test builds, not on the meshes `SolveDarcyForTerrain` generates from terrain. The terrain mesh quality is not covered.
+- O4 checks the moment form on one circle, not the search for the critical surface.
+- O5 is a band, because `EvaluateFemSsr` is a secant-modulus scheme with P1 tets (volumetric locking is expected), not a full elasto-plastic SSR.
+- No reference here is an independent code. MODFLOW as a black box on runners is prepared in section 3 and needs an owner decision (CI edit).
+
+Amendment (same PR, before any result was judged): O6 (hydrostatic pore pressure) is dropped because the head-to-pressure conversion is a private lambda of
+`EvaluateCriticalSlopeForTerrain`, so it cannot be tested without a refactor. C1 (section 3) tolerance is fixed: |dh| <= 3 % of the MODFLOW drawdown at every node with r >= 200 m.
+
+## 2. Results (`MineGeotechOracleTests`, net10.0)
+
+| ID | Result |
+|---|---|
+| O1 Thiem | pass at the registered tolerance (flux and heads) |
+| O2 Theis | pass at 5 % (6 h, 12 h, 24 h; three radii) |
+| O3 infinite slope | pass at 1e-4 for Hovland, Bishop and Janbu, dry and with parallel seepage, c = 0 and c > 0 |
+| O4 phi = 0 circle | pass within 1 % |
+| O5 vertical cut | **FEM SSR = 1.29 (24 x 8 cells) and 1.27 (48 x 16) against a reference of 1.92: 0.66-0.68 x**, inside the 0.6-1.6 band but systematically low (conservative) and independent of the mesh |
+
+Hand mutants (each killed): Bishop ignoring pore pressure (O3), transient storage x 1.3 (O2), plan area instead of base area in the columns (O3, O4).
+
+**Finding on O5, cause understood:** `EvaluateFemSsr` declares failure when 22 % of the tets have yielded or the largest displacement exceeds 1.25 % of the model
+height. These are fixed fractions, so the factor does not converge to the limit-state value when the mesh is refined (0.675 to 0.660). It is a conservative index,
+about one third below the limit-analysis value for this case, not a strength reduction factor in the usual sense. Not changed here: a different failure
+criterion (non-convergence of an elasto-plastic solve) is a model change and an owner/coordinator decision. The UI should call the number an index until then.
+
+
+## 3. MODFLOW 6 black-box comparison (prepared, not enabled)
+
+`tools/groundwater_oracle/` holds a FloPy script that builds the O1/O2-like confined radial case and a two-layer case with one pumping well in
+MODFLOW 6 (USGS, public domain), reads the heads, and compares them with a JSON export from our solver
+(`G3_GW_EXPORT_DIR`, written by `GroundwaterOracleExport`). The workflow that downloads MODFLOW (`flopy.utils.get_modflow`) and runs it is a new CI
+workflow and is owner-only: the draft is `tools/groundwater_oracle/modflow-oracle.workflow.draft.yml` (outside `.github/workflows`, so it does not run).
+Case C1 is steady, confined, square domain with a central well and constant-head rim, MODFLOW cell centres on our mesh nodes; the draft script has not been run (the MODFLOW download is blocked in the cloud session). MODFLOW runs on GitHub runners only, as a black box, and no MODFLOW source is read or ported.
+
+## 4. Round 2 pre-registration (written before the new solver was run)
+
+Decision (coordinator, 2026-12-15): replace the failure rule of `EvaluateFemSsr` by an elasto-plastic strength reduction with a return mapping and non-convergence as
+the failure criterion (Griffiths and Lane 1999, Geotechnique 49(3):387-403). Until it passes the oracles below the current value is shown as an index.
+
+Method as built: P1 tets, constant elastic stiffness (one Cholesky factorisation), initial-stress iteration, strength reduced by F (c/F, tan phi/F), failure when the
+iteration does not converge in 1000 iterations (residual < 1e-3 of the load norm), F found by bisection to 0.01. **Deviation from "Mohr-Coulomb":** the yield surface
+is the Drucker-Prager cone matched to Mohr-Coulomb in plane strain (Davis and Selvadurai), with zero dilation (psi = 0, deviatoric flow, as in Griffiths and Lane). A true
+Mohr-Coulomb corner return is not implemented; the oracles below decide whether this is enough for plane-strain-like slopes. For fully 3D states it is not Mohr-Coulomb.
+
+| ID | Case | Reference | Tolerance |
+|---|---|---|---|
+| E1 | Vertical cut, phi = 0, deep | N = 3.83 (limit analysis bracket 3.77-3.83), FS = N c / (gamma H) | within 5 % |
+| E2 | Undrained slope, beta = 10 deg, depth ratio D = 3 | N = 6.5 (FELA, elasto-plastic FE and Taylor all give 6.5, Griffiths and Martin 2020 Table 2.2), FS = N s_u / (gamma H) | within 5 % |
+| E3 | Same, D = 2 (N = 7.9) | as E2 | within 5 % |
+| E4 | c-phi slope (phi = 25 deg, c/(gamma H) = 0.05, 2:1, D = 2) | independent Bishop critical-circle search written in the test, different code path | within 7 %; FE above LEM allowed, FE more than 7 % below LEM fails |
+| E5 | Mesh convergence of E2 | two meshes (cell size H/4 and H/8) | both within the E2 tolerance and the finer closer to the reference or equal within 1 % |
+| C2 | Coupling: Thiem drawdown (Darcy solve) -> pore pressure u = gamma_w (h - z) -> `EvaluateColumns3D` on a planar slope under the drawdown cone | the same FS with the analytic Thiem head field, and FS(pumped) > FS(unpumped) | 0.5 % between numeric and analytic head chains |
+| R1 | Real Hambach terrain profile (demo loader, DGM1): steepest pit-wall section | phi = 0 circle moment oracle (O4 form) on the real profile, columns vs quadrature; and E4-style elasto-plastic FE vs independent Bishop search on the 2D profile | 1 % and 10 % |
+
+Weakest points, named up front: no oracle covers a true 3D collapse mode; P1 tets can lock under isochoric plastic flow (E5 is the test for it); the matched
+Drucker-Prager surface is exact for plane strain only; E4 compares two approximate methods; R1 uses real geometry but invented strength parameters, so it checks
+the numerics on a real profile, not the mine.
+
+## 5. Round 2 results
+
+| ID | Result |
+|---|---|
+| E2 (beta 10, D 3) | pass: 1.320 against 1.30 on the 2.5 m mesh (+1.5 %) |
+| E3 (beta 10, D 2) | pass, marginal: 1.510 against 1.58 (-4.4 %) |
+| E1 vertical cut | **FAILED at the registered 5 %**: 1.160 / 1.046 / 0.992 on 5 / 2.5 / 1.25 m cells against 0.766 (+51 / +37 / +30 %); converges from above at roughly first order, so the limit is probably still 15-25 % high |
+| E4 c-phi vs Bishop search | registered bound (FE not more than 7 % below LEM) met, but on the **unsafe side**: Bishop 1.62, FE plain 3.10 / 2.67 (+65 %, more iterations do not help: 4000 iterations give 3.10), FE with nodal volume smoothing 1.82 (+12 %) |
+| E5 mesh convergence | done for E1 only (above); E2/E3 not on a second mesh yet |
+| C2 coupling | pass: numeric Darcy chain vs analytic Thiem chain agree (FS 1.8130 both), unpumped FS 0.68, pumped 1.81 |
+| R1 real profile | real DGM1 profile of the steepest wall of the 6 km Hambach block (39 deg, 81 m relief, 300 m section, demo loader): (a) columns vs independent quadrature on the best phi = 0 circle: **pass**, 1.305 against 1.304 (0.1 %); the independent Bishop search agrees with the quadrature (1.301); (b) elasto-plastic FE vs Bishop search: **FAILED at the registered 10 %**, FE 2.04 against 1.30 (+57 %, unsafe side, 13 m cells, 1.7k tets). Gated by `G3_REAL_TERRAIN=1` (needs network); run once here, not yet on a runner |
+
+Cause of E1, as far as understood: P1 tets with isochoric plastic flow lock and the toe corner is a stress singularity; both slow the convergence. A volume-averaged
+nodal strain (option `smoothVolumetricStrain`, off by default) moves E1 down (1.000 / 0.924 / 0.855) but makes E2 and E3 under-predict by 7 % and 16 %, so it is not the default and the
+cause is **not fully understood** for the φ = 0 cases (for φ > 0, E4 shows that smoothing removes most of a large unsafe-side error, which points to locking inflating the mean stress): no mesh fine enough to separate locking from the singularity was affordable (35 s at 15k tets). The next options are quadratic tets, a mixed
+(u, p) element or a true Mohr-Coulomb return; none is built.
+The elasto-plastic cases take 3-35 s, so they are `Nightly` (reason in the tests); a 3 s coarse smoke test runs on every PR.
+
+**Consequence:** the elasto-plastic scheme is not wired into the demo UI. It over-predicts stability for frictional soil by 12-65 % (E4), which is the unsafe direction, so the
+"index" label stays on the existing value and the new solver is a tested building block only. A usable version needs a locking-free element (quadratic tets or mixed u-p) and
+then E1-E5 and R1 again.
+
+## 6. Round 3 pre-registration: quadratic tets (written before the P2 solver was run)
+
+Decision (coordinator, 2026-12-15): replace the locking P1 element in the elasto-plastic strength reduction by quadratic tets (P2, 10 nodes, 4-point Gauss rule) built from
+the same tet mesh. Same oracles as sections 1 and 4, same tolerances: E1 (5 %), E2 (5 %), E3 (5 %), E4 (not more than 7 % below Bishop; **new: also not more than 15 % above**,
+because section 5 showed that "above is allowed" hides the unsafe direction), R1b (10 %). The solver stays unwired until all of them are met.
+
+Mesh-convergence series (pre-registered question: is the remaining error locking or the toe singularity?): vertical cut and c-phi slope on cells H/2, H/4, H/8 (H = 10 m), P1 and P2.
+Reading rule: if the P2 error shrinks with the mesh at a rate of at least 1 and the P1 error does not follow it, locking was the cause; if P2 stalls at the same offset on all meshes the
+cause is not the element and the yield surface or the failure rule is next; if the full mesh is too expensive, refine only in a box around the toe (the series then says so).
+Kill rule: if P2 on H/8 (or the toe-refined mesh) is still more than 10 % above the reference on E1 or E4, report "stopped, cause not understood" and re-check the probe
+against the P1 numbers of section 5 (the P1 results must be reproduced bit for bit by the unchanged P1 path) before anything is concluded.
+
+Weakest points up front: P2 tets are not locking-free in the strict sense (a mixed element would be), only much less prone; the plane-strain-matched Drucker-Prager surface is still
+not Mohr-Coulomb; the stress iteration is the initial-stress method with a fixed elastic stiffness, whose iteration cap defines failure.
+
+## 7. Round 3 results: quadratic tets (`EvaluateFemSsrElastoPlasticP2`, toe-refined meshes, cell sizes in m)
+
+| ID | P1 (section 5) | P2 | Registered | Verdict |
+|---|---|---|---|---|
+| E1 vertical cut (ref 0.766) | 1.015 at 1.25 m (+32 %) | 0.847 / 0.809 / 0.779 at 2.5 / 1.25 / 0.625 m (+10.6 / +5.6 / +1.7 %) | 5 % | **MISSED at the registered resolution** (+5.6 % at H/8 against 5 %); +1.7 % on H/16, which is outside the registered series and therefore not counted as a pass; converges to the reference |
+| E2 beta 10, D 3 (ref 1.30) | 1.320 | 1.289 / 1.282 (-0.8 / -1.4 %) | 5 % | pass |
+| E3 beta 10, D 2 (ref 1.58) | 1.510 | 1.358 / 1.343 (-14 %) | 5 % | **FAILED, cause not understood**: converged on two meshes, insensitive to domain size (4 H to 8 H in front, 2 H to 4 H behind) and to the stall rule; P1 was nearer by locking luck. Re-check the published N for D = 2 and the depth definition before any conclusion |
+| E4 c-phi vs Bishop (1.62) | 2.67 (+65 %) | 1.586 / 1.624 / 1.579 at 2.5 / 1.25 / 0.625 m (-2.1 / +0.3 / -2.5 %) | -7 % / +15 % | pass on three meshes |
+| R1b real profile (600 m section, Bishop 1.331) | 1.586 (+19 %) | 1.381 / 1.411 on 17 / 11 m cells (+3.7 / +6.0 %) | 10 % | pass |
+
+Locking was the cause of the unsafe-side error: P1 stalls above the reference on every refinement, P2 converges. The 300 m section of section 5 had a failed oracle because the independent
+reference circle (radius 340 m) did not fit the domain; with a 600 m section the P1 error is +19 % and the P2 error +6 %. The kill rule of section 6 did not trigger (P2 within 10 % on E1 and E4).
+Not yet done: the elasto-plastic P2 solver stays **unwired** (E3 open); cost is high (8 s to 2 min for 1-10k tets), so all P2 oracles are Nightly.
+
+## 8. Assumed seam table (lignite demo)
+
+`DgmTileStore.SeamRoofDepthM / PartingTopDepthM / PartingBottomDepthM / SeamBaseDepthM` (347 / 372 / 376 / 417 m below the reference horizon) are the single source of the Hauptfloez
+in the layer table, the shader, the slice optimizer, the plan model and the tet block model. **Assumed**, labelled so in code (`SeamBasis`), the UI section and here.
+Facts used (facts only, no table or figure copied): the main seam is about 70 m thick, Garzweiler and Frimmersdorf seams compact and Morken split off and not workable (Clostermann 2024,
+planning and mining-law feasibility study for NEULAND HAMBACH, no licence stated); seams up to 100 m (de.wikipedia.org, Tagebau Hambach, CC BY-SA); the pit floor about -280 m NHN with a
+minimum of about -325 m (DGM1) and still in coal. No open table of seam elevations was found (Geologischer Dienst NRW FGRW 29 is metadata only and flagged non-open; ModGeb3D holds model outlines only).
+The 4 m parting is an assumption, and the published 3 deg north-east dip is not modelled (the horizon dip is the older demo value).
+**Circularity:** the roof is chosen so that the real pit floor lies in coal, so a stripping-ratio or coal-volume check against this seam is a plausibility check, not a validation.
+`AssumedSeamTableTests` checks the table and, with `G3_REAL_TERRAIN=1`, that the pit minimum of the loaded block lies inside the seam (here: minimum -251 m NHN at the window edge, seam -206 .. -276 m NHN
+at that point; the window cuts the pit off, so this block does not reach the -325 m minimum).
+
+## 9. E3 candidate causes (pre-registered before the probe; E3 = beta 10 deg, D = 2, P2 gives N = 6.7 against the published 7.9)
+
+Published (Griffiths and Martin 2020 Table 2.2, beta = 10 deg, N = FS gamma H / s_u): D = 1.0: 14.2, 1.2: 11.9, 1.5: 9.7, 2.0: 7.9, 3.0: 6.5, 4.0: 6.0.
+- **H1 depth definition:** if the published D counts from the crest level (base at (D - 1) H below the toe), then our N at depth ratio D - 1 must match the published N at D. Confirmed if our N(1), N(2), N(3) match the published N(2), N(3), N(4) within 5 %; refuted if they do not.
+- **H2 failure mechanism:** if the critical mechanism of D = 2 is a deep base circle that our solver does not reproduce, then an independent Bishop critical-circle search (circles allowed down to the rigid base) must give N close to 7.9 while FE gives 6.7. If Bishop gives about 6.7, the FE agrees with LEM and the difference is in the reference or its definition.
+- **H3 reference value:** if both FE and the independent Bishop search give about 6.7 for D = 2 and about 6.4-6.5 for D = 3, the published D = 2 value is not reproducible with this geometry and the E3 verdict is "reference not reproduced", to be checked against Taylor's chart before any change to the solver.
+Series: P2, hMin 2.5 m (toe refined), D = 1, 1.5, 2, 3, 4, FE and Bishop. A cause only counts when the same probe reproduces D = 3 (N = 6.5) within 5 %, which it does (E2).
+
+### Section 9 result: E3 resolved (hypothesis H1), and a correction to sections 5 and 7
+
+Probe (P2, hMin 2.5 m, N = FS gamma H / s_u, depth below the toe in units of H): FE N = 8.05 / 7.17 / 6.79 / 6.45 / 6.41 for depth 1 / 1.5 / 2 / 3 / 4, independent Bishop search (phi = 0, circles allowed down to the base)
+N = 7.78 / 6.90 / 6.43 / 5.98 / 5.77. Against the published table (D = 2, 3, 4: 7.9, 6.5, 6.0) the Bishop numbers at depth D - 1 agree within 1.5 %: **H1 confirmed**, the published depth factor D counts from
+the crest (D = 1 puts the base at the toe), as in Taylor's charts; our depth below the toe is D - 1. H2 (a deep base mechanism missed by FE) is refuted: Bishop and FE agree. H3 was not needed.
+**Correction:** the E2/E3 numbers of sections 5 and 7 used depth D below the toe, i.e. the wrong mapping; E2 "passed" at D = 3 by coincidence and E3 "failed" because it was a different problem. With the right mapping
+and room for the deep mechanisms (4 H behind the crest, 8 H in front of the toe; with 2 H / 4 H the depth-3 case is 5 % too high, the domain-extent probe went 1.289, 1.228, 1.221):
+published D = 2: 1.609 / 1.640 on 2.5 / 1.25 m cells against 1.58 (+1.8 / +3.8 %); D = 3: 1.335 / 1.320 against 1.30 (+2.7 / +1.5 %); D = 4: 1.228 / 1.228 against 1.20 (+2.3 %). **E2, E3 and the D = 4 case pass 5 %.**
+Registered E5 clause ("finer not farther than coarser plus 1 point") is not met for D = 2 (the factor rises 1.9 % with refinement, still inside 5 %); noted, not hidden. The P1 numbers of section 5 for E2/E3 are void.
+The domain-extent hypothesis (H4) was added after seeing the data, not pre-registered; it is supported by the three-size probe.
+**Status of the P2 solver:** E2, E3, D = 4, E4 and R1b within their registered tolerances; **E1 and the E5 clause are MISSED at the registered terms** (E1 +5.6 % at H/8; E5 not met for D = 2). Only after-the-fact variants pass: E1 at H/16, and a mesh-to-mesh change of at most 3 % used in the test (a loosening made after seeing the results, recorded here, not a pass of E5). Remaining before wiring it into the UI: speed (8 s to 2 min per case), the Mohr-Coulomb vs matched Drucker-Prager question for fully 3D cases, and a real 3D reference.
+
+## 10. Geology as a data interface (mesh import is the primary path)
+
+No open seam elevation table exists for the Hambach area (section 8), so the demo runs on an ASSUMED geology. The code does not depend on that: the geology is a `GeologyModel` (`demos/LigniteDesktop/GeologySurfaces.cs`) that can be built from triangle meshes, and the assumed model is generated into the same representation. Better data later means replacing files, not code.
+
+**Representation.** A list of layers, each with a material class (0..4, class 3 = coal), a top and an optional base (none = down to the floor). Tops and bases are `GeoGrid`s (regular grid, 50 m cell by default, bilinear sampling). Query API on `DgmTileStore`: `LayerClassAt(x, y, z)`, `SeamZ(x, y)`, `CoalThicknessBetween(x, y, zTop, zBottom)`; the removed-volume accounting (`AccumulateClasses`) uses the same model. The first layer in the list wins where layers overlap; gaps count as class 1, above the column top counts as class 0 (point query) or 4 (volume accounting, as before).
+
+**Import.** `GeologyModel.FromManifest(path, width, height, out error, out report)` reads `manifest.json` and the meshes next to it (OBJ, STL, PLY via the library readers):
+
+```json
+{ "basis": "free text", "cellSizeM": 50,
+  "layers": [ { "name": "Seam A", "class": 3, "top": "seamA_roof.obj", "base": "seamA_floor.obj" },
+              { "name": "Clay lens", "class": 2, "solid": "lens.obj" } ] }
+```
+
+Coordinates are the demo's local frame (x east, y north, z m NHN). A `top` surface is ray-cast vertically onto the grid nodes (highest hit); a closed `solid` gives top = highest and base = lowest z per node (no overhangs). A fault is part of the surfaces: a throw is a step in the mesh, so no separate fault object is needed. The report lists the coverage of each mesh; nodes a mesh does not cover are filled from the nearest covered neighbours (documented, flagged "rest filled" in the report), a base above its top is clamped to zero thickness (reported), a mesh that cannot be read or covers nothing fails the import with a message. Boreholes and gridded rasters are not read (secondary, not needed for the mesh data the owner expects).
+
+**Assumed model.** `GeologyModel.BuildAssumed(store, options)` builds the demo's depth table below the tilted, faulted reference horizon as layers, with the upper coal layer named "Seam Garzweiler (assumed)", the clay parting "Zwischenmittel (assumed)" and the lower coal layer "Seam Frimmersdorf (assumed)" (public facts: the Garzweiler and Frimmersdorf seams are compact at Hambach, Morken is split off and not workable and is therefore not modelled; Clostermann 2024). Options, default off: a gentle fold (amplitude, wavelength) and a second linear fault with a vertical throw. `ExportMeshes(dir)` writes the layers as one OBJ surface per horizon plus a manifest: the file form of the assumed model, used by the round-trip test. No mesh file is committed; the tests write them to a temp directory.
+
+**Default behaviour.** `DgmTileStore.Geology` is null by default and every accessor then uses the depth table of the demo (`DgmTileStore.LayerTable`) exactly as the code did before this section's change (tested against an independent lookup). Note that the table values themselves were changed earlier in this PR (section 8: seam roof 380 to 347 m, parting 405..409 to 372..376 m, base 445 to 417 m below the reference horizon, coal 61 to 66 m), so results differ from master through the table, not through the interface. Consumers that now go through the accessors: removed-volume classes, the three permeability/layer-class sites of the water module, coal per bench in the mine plan, the slice optimiser coal proximity, the synthetic boreholes of the tet block model.
+
+**Where a loaded model is used.** Section meshes (lithology and quality sections), the terrain planner strata, and the seam roof, seam base, parting and Quaternary-base surfaces of `GeologySurfaces.Build` read the model. **Limits (still the depth table):** the GPU shader bands (it needs the grids as textures and a Windows/DX11 run to verify; not testable in the cloud), the bench names of the tet block model, and the analytic position of the water module's fault barrier. Terrain-planner strata are taken from the centre column of the pit only. A custom model shows consistently in sections and numbers, not in the 3D shader.
+
+**Tests** (`GeologyInterfaceTests`): default store equals the table; the assumed model equals the table away from the fault ramp (bilinear sampling smooths the 300 m ramp slightly); export then import reproduces the layer grids within 0.01 m and feeds the store, clone keeps the model; a second fault of 15 m shifts the seam by 15 m on one side only; closed solid, partial coverage fill, overlap and gap accounting, bad class and missing file. Further tests: section meshes follow the model, manifest escape and missing-layers rejection, upper-bound SSR result. Hand mutant killed: swapped barycentric weights in the ray cast. A second mutant (dropped gap remainder) survived the first test version, which exposed a double counting of overlapping layers in the class accounting; fixed by slicing at all layer boundaries, and the overlap and gap assertions now cover it.
+
+## 11. Review of head 81f5113 (separate Sonnet session): what it found and what was done
+
+The review found no blocker in the solvers (return mapping, plane-strain matching, pore-pressure sign, units, initial-stress iteration checked) and no circular reference value. Items and the answer:
+
+- Wording of section 10 on "bit-identical to before": corrected above (the table change is real and intended; the interface itself is neutral).
+- E1 passes the registered 5 % only on the H/16 mesh (hMin 0.625 m), which is outside the registered series H/2, H/4, H/8; at H/8 it is +5.6 %. This is a missed registered tolerance at the registered resolution, reported as such, not a pass. The registered E5 clause (row E5 of section 4) is unchanged and is MISSED for D = 2; the test bounds the mesh-to-mesh change at 3 % instead, a loosening made after seeing the results (section 7), not a pass. Both are post-hoc and stay flagged.
+- E2/E3 rest on post-hoc choices: the depth mapping D-1 (H1, verified by the independent Bishop series) and the domain of 4H behind and 8H in front (H4, found by a domain series). The 5 % tolerance for D = 2/3/4 refers to that domain and to the corrected depth.
+- The P2 stall rule (on by default) is a failure criterion that sections 4 and 6 did not register. It did not change F in the cases where it was checked (section 7); treat it as a stopping heuristic of the solver, not as a registered rule.
+- Bisection upper bound: a slope that is stable at F = 8 used to return about 7.99 as a clean result. Both elasto-plastic solvers now test the upper bound first and report `Ok` with a message that the factor is only a lower bound.
+- `YieldedTets` of the P2 solver counts Gauss points, not tets (TotalTets counts tets): do not read it as a fraction.
+- The relative boundary tolerance (4 % of the height) selects additional base node rows on fine meshes; this is a small systematic in the convergence series and not removed.
+- Manifest import now rejects: cell size outside 1..1000 m, missing `layers`, `class` or `top`/`solid`, mesh paths outside the manifest folder, meshes that cover less than 5 % of the window; a manifest without a coal layer is reported (SeamZ is then NaN and the mine plan sees no coal).
+- `CoalThicknessBetween` used to sum all coal layers while the other queries let the first layer win; it now uses the same accounting as `AccumulateClasses`.
+
+### 10.1 Spec for the missing piece: pit-wall shading from a loaded model (needs Windows/DX11)
+
+Today `PitColor` in `demos/LigniteDesktop/Dx11Viewport.cs` (HLSL string, about lines 224-275) derives `depth = zRefLocal - wp.z` from the analytic horizon (`GeoDip`, 300 m fault ramp) and colours hard-coded depth bands (seam at 347..372 and 376..417 m). A loaded `GeologyModel` is invisible there. Not done in the cloud because the shader cannot be run or looked at there. Task for a lane with a Windows GPU:
+
+1. **Data.** Upload the model's horizons as a `Texture2DArray` (format `R32_FLOAT`, `Nlayers + 1` slices, one slice per distinct horizon; slice 0 = top of layer 0, slice k = base of layer k-1, last slice = floor), one texel per `GeoGrid` node, grid origin and cell size from `GeoGrid.X0/Y0/Cell` (the window is x 0..width, y 0..height, same local frame as `wp`). Add a small constant buffer: `float4 GeoGridInfo` (x0, y0, cell, nLayers), and `float4 LayerColor[32]` (rgb from `ClassColor(cls)` plus the class in w; at most 32 layers, reject larger models with a message). Use a linear sampler with clamp; this reproduces `GeoGrid.Sample` (bilinear, clamped).
+2. **Shader.** If `GeoGridInfo.w > 0` (model loaded, a new `ViewMeta`/constant flag), find the layer k with `slice[k] >= wp.z > slice[k+1]` by a linear scan over the slices (at most 32 fetches), take its colour, keep the existing detail terms (`lines` with `depth` taken as `slice0 - wp.z`, grain, spoil blend). Above slice 0 keep the existing field/dump branch (`depth < 25`, `n.z >= 0.92`). In the seam-thickness mode (`ViewMeta.x` in 0.5..1.5) use `SeamZ` roof and base: pass them as two extra slices (`roofSlice`, `baseSlice` indices in `GeoGridInfo`) instead of the constants 347/417, and `ob = roofZ - wp.z`. Without a model the old code path must stay byte-identical.
+3. **Host code.** Where `GeoDip` is set (about line 1876): build the texture array when `_store.Geology` changes (reference or a version counter on `GeologyModel`; add one), dispose it with the other resources.
+4. **Test scene.** (a) Default store: screenshot must be pixel-identical to before. (b) `GeologyModel.BuildAssumed(store)` loaded: the pit wall bands must match the default image except on the 300 m fault ramp (bilinear 50 m grid) and by at most one texel at band edges. (c) `BuildAssumed(store, new AssumedOptions { FoldAmplitudeM = 20, SecondFaultThrowM = 25 })`: the seam must visibly undulate and show a step at the second fault; compare with the section mesh of `GeologySurfaces.BuildSection` through the same points (z of the coal bands within 0.5 m). (d) A model with a missing coal layer: no exception, wall shows the class colours only.
+Everything else (accessors, sections, surfaces, strata) is already model-driven and tested.
+
+**Owner decision (Harmen, 2026-12-15):** E1 (+5.6 % at the registered H/8 against 5 %) and the E5 clause (D = 2) are accepted as documented limits, still MISSED at the registered terms. Open follow-ups: an H/8 mesh that meets E1 without leaving the registered series (for example a finer toe grading at the same cell count), and a re-derivation of the E5 clause for deep cases with the 4H/8H domain.
