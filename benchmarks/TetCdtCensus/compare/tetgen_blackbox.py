@@ -47,7 +47,8 @@ def main():
         for t in uniq: f.write("3 %d %d %d\n" % tuple(t))
     t0 = time.time()
     try:
-        r = subprocess.run(["tetgen", "-%sQ" % variant, base + ".smesh"], capture_output=True, text=True, timeout=to)
+        quiet = os.environ.get("TETGEN_QUIET", "1") != "0"
+        r = subprocess.run(["tetgen", "-%s%s" % (variant, "Q" if quiet else ""), base + ".smesh"], capture_output=True, text=True, timeout=to)
         rc, status = r.returncode, "OK"
     except subprocess.TimeoutExpired:
         print("%s,%s,TIMEOUT,124,%.1f,%d,0,0,0" % (mid, variant, time.time() - t0, len(verts))); return
@@ -58,7 +59,11 @@ def main():
         nout = int(open(node).readline().split()[0]); ntets = int(open(ele).readline().split()[0])
     else:
         status = "FAIL"
-    print("%s,%s,%s,%d,%.2f,%d,%d,%d,%d" % (mid, variant, status, rc, secs, len(verts), nout, max(0, nout - len(verts)), ntets))
+    msg = ""
+    if not quiet and status == "FAIL":
+        tail = [l.strip() for l in (r.stdout + r.stderr).splitlines() if l.strip()][-3:]
+        msg = "|".join(tail).replace(",", ";").replace('"', "'")[:240]
+    print("%s,%s,%s,%d,%.2f,%d,%d,%d,%d%s" % (mid, variant, status, rc, secs, len(verts), nout, max(0, nout - len(verts)), ntets, ("," + msg) if not quiet else ""))
     if status == "FAIL":
         sys.stderr.write("tetgen rc=%d: %s\n" % (rc, (r.stdout + r.stderr).strip().splitlines()[-1:] ))
 

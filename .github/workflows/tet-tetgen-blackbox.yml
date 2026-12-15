@@ -17,6 +17,12 @@ on:
       timeout_s:
         description: 'Timeout per TetGen run in seconds (10 to 600)'
         default: '120'
+      ids:
+        description: 'all (the 100 models) or failed (the models that failed or timed out in run 49442700865, plus 112544)'
+        default: 'all'
+      quiet:
+        description: 'true: tetgen -Q (default); false: no -Q, the last 3 output lines of a failed run go into the row'
+        default: 'true'
 
 permissions:
   contents: read
@@ -25,6 +31,8 @@ env:
   REF: ${{ inputs.ref || 'master' }}
   SHARDS: ${{ inputs.shards || '4' }}
   TIMEOUT_S: ${{ inputs.timeout_s || '120' }}
+  IDS_SET: ${{ inputs.ids || 'all' }}
+  QUIET: ${{ inputs.quiet || 'true' }}
 
 concurrency:
   group: tet-tetgen-blackbox-${{ github.run_id }}
@@ -52,6 +60,8 @@ jobs:
                   raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
               return int(v)
           n = num("SHARDS", 1, 4); num("TIMEOUT_S", 10, 600)
+          if os.environ["IDS_SET"] not in ("all", "failed") or os.environ["QUIET"] not in ("true", "false"):
+              raise SystemExit("inputs ids (all|failed) and quiet (true|false) must be exact")
           print("matrix=" + json.dumps(list(range(n))))
           PY
       - name: Log the commit
@@ -82,7 +92,7 @@ jobs:
           set +e
           W=$RUNNER_TEMP/bb; mkdir -p "$W" out
           S=benchmarks/TetCdtCensus/compare
-          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets" > out/rows-${{ matrix.shard }}.csv
+          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets,msg" > out/rows-${{ matrix.shard }}.csv
           # canary: unit cube as an STL, written here (no mesh file in the repository)
           python3 - "$W/cube.stl" <<'PY'
           import sys
@@ -96,7 +106,10 @@ jobs:
           if [ "${{ matrix.shard }}" = "0" ]; then
             for var in p pY; do python3 -I $S/tetgen_blackbox.py "$W/cube.stl" cube $var "$TIMEOUT_S" "$W" >> out/rows-${{ matrix.shard }}.csv; done
           fi
-          { cat $S/blackbox-ids.txt; echo 112544; } > "$W/ids.txt"
+          if [ "$IDS_SET" = failed ]; then F=$S/blackbox-failed-ids.txt; else F=$S/blackbox-ids.txt; fi
+          { cat "$F"; echo 112544; } > "$W/ids.txt"
+          if [ "$QUIET" = false ]; then export TETGEN_QUIET=0; fi
+          tetgen -h 2>&1 | head -3 | tee -a "$W/version.txt" || true
           k=0
           for id in $(cat "$W/ids.txt"); do
             case "$id" in ''|*[!0-9]*) echo "bad id $id" >&2; exit 2;; esac
@@ -136,12 +149,13 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p out
-          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets" > out/rows.csv
+          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets,msg" > out/rows.csv
           cat art/bb-*/rows-*.csv | { grep -v '^id,variant' || true; } | sort -t, -k1,1 >> out/rows.csv
           n=$(grep -v '^id,' out/rows.csv | cut -d, -f1 | sort -u | grep -vxE 'cube|112544' | wc -l)
-          echo "ref=$REF models with a row: $n of 100 expected" | tee out/SUMMARY.md
+          exp=100; [ "$IDS_SET" = failed ] && exp=$(wc -l < benchmarks/TetCdtCensus/compare/blackbox-failed-ids.txt)
+          echo "ref=$REF ids=$IDS_SET quiet=$QUIET models with a row: $n of $exp expected" | tee out/SUMMARY.md
           { python3 -I benchmarks/TetCdtCensus/compare/summarize_blackbox.py out/rows.csv -; } | tee -a out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$n" -eq 100 ]
+          [ "$n" -eq "$exp" ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
