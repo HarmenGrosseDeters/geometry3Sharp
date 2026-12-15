@@ -639,7 +639,8 @@ namespace LigniteDesktop
                             PassCutBankM3 = 0.0;
                             int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
                             if (_slicesSinceBeltShift >= slicesPerShift) {
-                                PerformBandruecken(store, net, _slicesSinceBeltShift * _opts.CutDepth);
+                                PerformBandruecken(store, net, (float)_advancedSinceBeltShiftM);   // by what the line really advanced, not the nominal depth
+                                _advancedSinceBeltShiftM = 0.0;
                                 CompletedPasses++;
                                 BeltShiftCount++;
                                 _slicesSinceBeltShift = 0;
@@ -862,27 +863,59 @@ namespace LigniteDesktop
             return (float)(bankM3 * SpreaderAgent.SwellFactor / spec.CapacityLooseM3PerHour * 3600.0);
         }
 
-        void AdvanceSliceIntoFace(DgmTileStore store)
+        /// <summary> metres the bench line and the stands moved into the face since the belt was last shifted (the belt follows what the face really did, not the nominal cut depth) </summary>
+        double _advancedSinceBeltShiftM;
+        /// <summary> passes after which the line could not advance by the full cut depth because the ground ahead was not cut back (the stand would have stood in the slope) </summary>
+        public int FaceAdvanceShortfalls { get; private set; }
+        public double LastFaceAdvanceM { get; private set; }
+
+        /// <summary>
+        /// Moves the bench line and the stand pivots into the face by what the face really retreated, at most the cut depth: every stand's new footprint must lie level with its present stand
+        /// (height range within <see cref="StandRangeLimitM"/>, centre not above the present stand). A pass that cut little leaves the line where it is, so no stand ends in the slope (invariant I6 at the state change). Returns the metres advanced.
+        /// </summary>
+        internal float AdvanceSliceIntoFace(DgmTileStore store)
         {
+            LastFaceAdvanceM = 0.0;
             Vector2 d = BenchLine[BenchLine.Count - 1] - BenchLine[0];
-            if (d.LengthSquared() < 1f) return;
+            if (d.LengthSquared() < 1f) return 0f;
             d = Vector2.Normalize(d);
             // FaceRight=true places the cut face to the right of BenchLine -> advance vector into the face is (d.Y, -d.X)
             Vector2 advanceDir = _opts.FaceRight ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
             float sliceM = Math.Max(1.5f, _opts.CutDepth);
-            Vector2 delta = advanceDir * sliceM;
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
             Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
 
-            for (int i = 0; i < BenchLine.Count; ++i)
-                BenchLine[i] = ClampPt(BenchLine[i] + delta);
+            float adv = sliceM;
+            if (store != null) {
+                double footprintR = (Spec?.Width ?? 46.0) * 0.5;
+                bool Fits(float a)
+                {
+                    for (int i = 0; i < Stations.Count; ++i) {
+                        Vector2 p0 = Stations[i].Pivot, p1 = ClampPt(p0 + advanceDir * a);
+                        if (FootprintRangeM(store, p1, footprintR) > StandRangeLimitM) return false;
+                        if (store.SampleHeight(p1.X, p1.Y) > store.SampleHeight(p0.X, p0.Y) + 0.5) return false;
+                    }
+                    return true;
+                }
+                while (adv > 0.25f && !Fits(adv)) adv -= 0.5f;
+                if (adv <= 0.25f) adv = 0f;
+            }
+            if (adv < sliceM - 1e-3f) ++FaceAdvanceShortfalls;
+            Vector2 delta = advanceDir * adv;
+            if (adv > 0f)
+                for (int i = 0; i < BenchLine.Count; ++i)
+                    BenchLine[i] = ClampPt(BenchLine[i] + delta);
             for (int i = 0; i < Stations.Count; ++i) {
                 var stCopy = Stations[i];
-                stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
-                stCopy.TravelHeading = Wrap(stCopy.TravelHeading + MathF.PI);
+                if (adv > 0f) stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
+                stCopy.TravelHeading = Wrap(stCopy.TravelHeading + MathF.PI);   // the machine reverses along the bench either way
                 Stations[i] = stCopy;
             }
+            if (adv <= 0f) return 0f;
+            _advancedSinceBeltShiftM += adv;
+            LastFaceAdvanceM = adv;
+            return adv;
         }
 
         void PerformBandruecken(DgmTileStore store, ConveyorNetwork net, float totalShiftM)

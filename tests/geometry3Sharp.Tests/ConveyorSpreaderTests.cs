@@ -1523,6 +1523,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, unit.GradeViolations);   // the machine's own books saw nothing: the audit is independent of them
         }
 
+        /// <summary> I6 at the state change: after a pass that cut almost nothing the bench line and the stands advance only by what the face really retreated; no stand ends in the slope. </summary>
+        [Theory]
+        [InlineData(585.0, true)]    // uncut ground 25 m ahead of the stands: the footprint (23 m) allows 2 m
+        [InlineData(900.0, false)]   // the face is far away: the whole cut depth
+        public void I6_APassThatCutNothing_AdvancesTheLineOnlyByTheFaceRetreat(double wallX, bool limited)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > wallX ? 130.0 : 100.0);
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true, CutDepth = 6f, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var line = new List<Vector2> { new Vector2(560f, 400f), new Vector2(560f, 520f) };
+            var stations = new List<Station>();
+            for (int i = 0; i < 3; ++i) stations.Add(new Station { Pivot = new Vector2(560f, 420f + 40f * i), Axis = 0f, Lo = 0.5f, Hi = 0.5f, TravelHeading = 1.57f });
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            float adv = unit.AdvanceSliceIntoFace(store);
+            if (limited) {
+                Assert.True(adv <= 2.0f + 1e-3f, $"advanced {adv} m into uncut ground");
+                Assert.True(unit.FaceAdvanceShortfalls >= 1);
+            } else Assert.Equal(6.0f, adv);
+            foreach (var st in unit.Stations) Assert.True(AutoExcavatorUnit.FootprintRangeM(store, st.Pivot, opts.Spec.Width * 0.5) <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"stand at {st.Pivot} stands in the slope");
+        }
+
         /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>
         [Fact]
         public void I2b_TheBridgeRule_RefusesAMoveThatMakesTheBridgeTooSteep_AndAllowsEverythingElse()
