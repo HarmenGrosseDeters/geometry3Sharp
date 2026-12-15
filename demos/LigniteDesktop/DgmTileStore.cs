@@ -438,14 +438,24 @@ namespace LigniteDesktop
             try {
                 string tag = EarthworkTag;
                 double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
-                foreach (var line in _protectedLines) {
-                    if (line.Count < 2 || !LineInTiles(line, touched) || TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) continue;
-                    // one grading pass can leave a steep stretch (corridor and batter limits): repeat until the line is within the limit, so no observable state is above it
-                    for (int pass = 0; pass < 4; ++pass) {
-                        res.AddRange(TerrainPlanner.GradeBeltLine(this, line));
-                        if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
+                // to a fixed point: repairing one belt changes the ground under others, so a line whose tiles an earlier repair touched is checked again (a line is only re-checked after another line's repair, so an unfixable line costs one round, not six)
+                var dirty = new HashSet<IReadOnlyList<Vector2>>();
+                foreach (var line in _protectedLines) if (line.Count >= 2 && LineInTiles(line, touched)) dirty.Add(line);
+                for (int round = 0; round < 6 && dirty.Count > 0; ++round) {
+                    var next = new HashSet<IReadOnlyList<Vector2>>();
+                    foreach (var line in _protectedLines) {
+                        if (!dirty.Contains(line) || TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) continue;
+                        // one grading pass can leave a steep stretch (corridor and batter limits): repeat until the line is within the limit, so no observable state is above it
+                        var changed = new HashSet<int>();
+                        for (int pass = 0; pass < 4; ++pass) {
+                            var t = TerrainPlanner.GradeBeltLine(this, line);
+                            res.AddRange(t); foreach (int ti in t) changed.Add(ti);
+                            if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
+                        }
+                        ++ProtectedLineRepairs;
+                        foreach (var other in _protectedLines) if (!ReferenceEquals(other, line) && other.Count >= 2 && LineInTiles(other, changed)) next.Add(other);
                     }
-                    ++ProtectedLineRepairs;
+                    dirty = next;
                 }
                 EarthworkTag = tag;
             } finally { _enforcing = false; }
