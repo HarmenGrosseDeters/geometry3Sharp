@@ -122,6 +122,11 @@ namespace gs
         /// </summary>
         public long MaxStoredNodes = 10000000;
         /// <summary>
+        /// Opt-in (#2625): the most stored nodes the retry at the suggested cell (RetryAtSuggestedCell) may use on the sparse grid; 0 (the default) means MaxStoredNodes, so nothing changes unless this is set.
+        /// The retry is one grid a quarter of the cell, so a thin part that the first grid could not prove often needs a band beyond 10 million nodes (about 16 to 35 s and 1.5 GB at 25 million on real models). The halvings keep MaxStoredNodes. The same bounds as MaxStoredNodes apply (2^27 - 16, 2^24 cells per pruning level).
+        /// </summary>
+        public long MaxStoredNodesForRetry = 0;
+        /// <summary>
         /// How often the cell is halved (8 times the nodes each) when nothing was found at the grid but the distances at the nodes cannot exclude a part thinner
         /// than the grid between them (an inset leaving a part thinner than about a cell, #1597): the first grid is the same for every input, and only
         /// that case runs further, while the dense grid stays within MaxGridNodes and MaxRefinementNodes; a halving beyond them runs on the sparse grid (at most min(MaxStoredNodes, MaxRefinementNodes) stored nodes, #2625) only where the dense retry at the suggested cell does not run. 0 (or less) switches it off (NotResolved at once). UsedCellSize is the final cell.
@@ -371,12 +376,12 @@ namespace gs
                     return true;
                 }
                 bool retryDense = GridFits(0.25 * h);
-                if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > MaxStoredNodes))) {
+                if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > (MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes)))) {
                     // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes (MaxStoredNodes on the sparse grid) alone
                     retriedAtSuggested = true; RetriedAtSuggestedCell = true; halvingFailed = false;   // (the verdict of the retry grid is not "limited")
                     refinements = MaxCellRefinements;   // no more halvings from here
                     hPrev = h; lastIsRetry = true; laterGrid = true;
-                    nextSparse = false; sparseLimit = MaxStoredNodes;      // (a grid over MaxGridNodes is the sparse grid by itself)
+                    nextSparse = false; sparseLimit = MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes;      // (a grid over MaxGridNodes is the sparse grid by itself)
                     h *= 0.25;
                     UsedCellSize = h * sInv;
                     if (CancelF()) { fail(Status.Cancelled); return false; }

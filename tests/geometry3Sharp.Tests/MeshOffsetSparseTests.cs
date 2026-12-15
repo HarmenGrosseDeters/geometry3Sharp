@@ -615,6 +615,27 @@ namespace geometry3Sharp.Tests
             AssertSame(plain, o);
         }
 
+        // the opt-in cap of the retry (#2625): a retry grid over MaxStoredNodes is refused by default and runs with MaxStoredNodesForRetry, with the result of the run with room everywhere
+        [Fact]
+        public void MaxStoredNodesForRetry_LetsTheRetryRun_AndDefaultChangesNothing()
+        {
+            var room = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0 };
+            room.Compute();
+            Assert.True(room.RetriedAtSuggestedCell); Assert.True(room.UsedSparseGrid);
+            long n = room.SparseStoredNodes;
+            Assert.True(n > 100);
+            var tight = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1 };
+            tight.Compute();
+            Assert.NotEqual(MeshOffset.Status.Success, tight.ResultStatus);            // the default of the retry is MaxStoredNodes
+            var opt = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = n };
+            opt.Compute();
+            Assert.Equal(MeshOffset.Status.Success, opt.ResultStatus);
+            AssertSame(room, opt);
+            var same = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = n - 1 };
+            same.Compute();
+            Assert.Equal(tight.ResultStatus, same.ResultStatus);
+        }
+
         // a halving whose dense grid is over MaxRefinementNodes (the old verdict: NotResolved, limited) runs on the sparse grid and gives the result of the dense halving with room
         [Fact]
         public void HalvingOverTheDenseBudget_RunsOnTheSparseGrid()
