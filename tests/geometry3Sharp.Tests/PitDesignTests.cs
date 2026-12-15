@@ -615,10 +615,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheDefaultBenchCheck_IsTheLeastFavourableOfTheInSituClasses_SandDecides()
+        {
+            var def = PitSlopeSizing.DefaultBenchFs(new PitDesignParameters());
+            var g = SlopeStability3D.LayerPropsForClass(1);                                            // sand: the weakest face at every angle checked
+            Assert.Equal(PitSlopeSizing.BenchFs(30, 28, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, 0.25), def(-300, 28), 12);
+            Assert.InRange(def(-300, 28), 1.23, 1.25);                                                 // below 1.25 at 28 degrees: only sand (class 1) fails there, the others hold
+            for (int c = 0; c <= 3; ++c) { var h = SlopeStability3D.LayerPropsForClass(c); Assert.True(def(-300, 26) <= PitSlopeSizing.BenchFs(30, 26, h.UnitWeightKNPerM3, h.CohesionKPa, h.FrictionDeg, 0.25) + 1e-12); }
+        }
+
+        [Fact]
         public void StableFaceDeg_IsTheSteepestHoldingAngle_PerMaterialAndHeight()
         {
             double sand30 = PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 1.25);
-            Assert.InRange(sand30, 27, 29);                                                       // sand, wet, 30 m: 28 holds (1.24 at 28.5 is below), 29 does not
+            Assert.Equal(27.5, sand30, 9);                                                       // sand, wet, 30 m: Fs 1.298 at 27, 1.241 at 28, so the 0.5 degree grid gives 27.5 (below 1.25 from 28)
             Assert.True(PitSlopeSizing.BenchFs(30, sand30, 20, 4, 33, 0.25) >= 1.25 && PitSlopeSizing.BenchFs(30, sand30 + 0.5, 20, 4, 33, 0.25) < 1.25);
             Assert.True(PitSlopeSizing.StableFaceDeg(10, -300, z => 1, 0.25, 1.25) > sand30);      // a lower face holds a steeper angle
             Assert.True(PitSlopeSizing.StableFaceDeg(30, -300, z => 3, 0.25, 1.25) > sand30);      // lignite is stronger than sand

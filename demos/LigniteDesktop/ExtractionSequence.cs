@@ -478,7 +478,7 @@ namespace LigniteDesktop
             return 0;
         }
 
-        /// <summary> smallest VALID berm in [ramp width, working berm] with critical Fs >= target (a berm whose design is refused, e.g. by the belt grade, has no Fs and counts as not reached); the ramp width if it already holds; NaN if even the working berm does not give a converged Fs >= target </summary>
+        /// <summary> smallest VALID berm in [ramp width, working berm] with critical Fs >= target (a berm whose design is refused, e.g. by the belt grade, has no Fs and counts as not reached); the ramp width if it already holds; NaN if even the working berm does not give a converged Fs >= target, or if a bench face of the batter is unstable (the design is refused; a batter derived dry cannot be sized wet) </summary>
         public static double MinBerm(PitDesignParameters p, double floorZ, double wallHeightM, Func<double, int> classAtZ, double targetFs, double ru, out double fsAtResult, int columns = 24)
         {
             double lo = p.RampWidthM, hi = PitDesign.WorkingBerm(p, out _, out _);
