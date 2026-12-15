@@ -89,7 +89,15 @@ internal static class QuadConePin
 
     // AddSquare: the cross terms of (sum c x)^2 are 2 c_a c_b x_a x_b, which Add(a, b, c_a c_b) gives (x^T A x counts an off-diagonal twice).
 
-    public static void Run(DMesh3 input, Dictionary<string, object> r, int seamSign = 1)
+    // negative controls (self-test only): deliberately wrong inputs the probe must flag
+    internal sealed class Control
+    {
+        public bool ZeroSeamRotations;   // every seam transition gets k = 0: all cone angles removed (on a sphere no seamless map exists)
+        public bool CutWithoutCones;     // the cut ignores the cones (RequiredVertices empty), the seams keep the field's k
+        public Vector3d? DipoleA, DipoleB; // rotate the field by (arg(p - A) - arg(p - B)) / 4 in the xy plane: a +1/4, -1/4 cone pair
+    }
+
+    public static void Run(DMesh3 input, Dictionary<string, object> r, int seamSign = 1, Control ctl = null)
     {
         var sw = Stopwatch.StartNew();
         DMesh3 m = new DMesh3(input, true, false, false, false);
@@ -129,6 +137,15 @@ internal static class QuadConePin
                     double al = EdgeAngle(e, nrm[g], dir[g]);
                     dir[t] = Math.Cos(al) * e + Math.Sin(al) * nrm[t].Cross(e); has[t] = true; changed = true; break;
                 }
+            }
+        }
+        if (ctl != null && ctl.DipoleA.HasValue) {
+            Vector3d A = ctl.DipoleA.Value, B = ctl.DipoleB.Value;
+            foreach (int t in m.TriangleIndices()) {
+                if (!has[t]) continue;
+                Vector3d c = m.GetTriCentroid(t);
+                double th = (Math.Atan2(c.y - A.y, c.x - A.x) - Math.Atan2(c.y - B.y, c.x - B.x)) / 4;
+                dir[t] = (Math.Cos(th) * dir[t] + Math.Sin(th) * nrm[t].Cross(dir[t])).Normalized;
             }
         }
         int noDir = m.TriangleIndices().Count(t => !has[t]);
@@ -190,7 +207,7 @@ internal static class QuadConePin
         r["cp_cones_pos"] = cp; r["cp_cones_neg"] = cn; r["cp_cones_other"] = co; r["cp_vidx_sum"] = vsum4 / 4.0; r["cp_vidx_res"] = worstRes;
 
         // ---- cut
-        var cut = new MeshDiscCut(m) { RequiredVertices = cones, FeatureWeight = 0 };
+        var cut = new MeshDiscCut(m) { RequiredVertices = ctl != null && ctl.CutWithoutCones ? new List<int>() : cones, FeatureWeight = 0 };
         if (!cut.Compute()) { r["cp_status"] = "cut_failed: " + cut.Error; return; }
         DMesh3 cm = cut.CutMesh; int[] c2v = cut.CutToInputVertex, c2t = cut.CutToInputTriangle;
         r["cp_genus"] = cut.Genus; r["cp_seam_len_rel"] = cut.SeamLength / Math.Max(1e-300, m.GetBounds().DiagonalLength);
@@ -240,6 +257,7 @@ internal static class QuadConePin
                 for (int jj = 0; jj < 3; ++jj) { if (c2v[tv2[jj]] == A) a2 = tv2[jj]; if (c2v[tv2[jj]] == B) b2 = tv2[jj]; }
                 if (a2 < 0 || b2 < 0) continue;
                 int k = Mod4((int)Math.Round((calpha(c2, A, B) - calpha(c, A, B)) / (Math.PI / 2)));
+                if (ctl != null && ctl.ZeroSeamRotations) k = 0;
                 seams.Add((a1, b1, a2, b2, k)); seamHist[k]++;
             }
         }
@@ -335,6 +353,12 @@ internal static class QuadConePin
                 seamErr = Math.Max(seamErr, (d2 - d1).Length / Math.Max(1e-300, Math.Max(d1.Length, d2.Length)));
             }
             double share = totalArea > 0 ? flipArea / totalArea : 0;
+            // area scale spread: log10 of the ratio of the 99th to the 1st percentile of |uv area| / 3D area (conformal distortion near cones)
+            var ratios = uvA.Where(kv => area[c2t[kv.Key]] > 0).Select(kv => Math.Abs(kv.Value) / (2 * area[c2t[kv.Key]])).Where(z => z > 0).OrderBy(z => z).ToList();
+            double spread = ratios.Count > 0 ? Math.Log10(ratios[(int)(0.99 * (ratios.Count - 1))] / ratios[(int)(0.01 * (ratios.Count - 1))]) : double.PositiveInfinity;
+            r[p + "scale_spread"] = spread;
+            // a valid seamless map: the pre-registered flip rule AND the seams met AND not collapsed (degenerate < 1 %)
+            r[p + "valid"] = share < 0.001 && flipped < 0.01 * total && seamErr < 1e-2 && degen < 0.01 * total;
             r[p + "flipped"] = flipped; r[p + "flip_tri_share"] = total > 0 ? flipped / (double)total : 0; r[p + "flip_area_share"] = share;
             r[p + "degen"] = degen; r[p + "mirrored"] = sumUV < 0; r[p + "seam_err"] = seamErr;
             r[p + "ok"] = share < 0.001 && flipped < 0.01 * total;
@@ -395,6 +419,16 @@ internal static class QuadConePin
         return m;
     }
 
+    // an open flat plate w x h in z = 0, n cells along w
+    static DMesh3 Plate(double w, double h, int n)
+    {
+        var m = new DMesh3(); int nx = n, ny = Math.Max(2, (int)(n * h / w));
+        Func<int, int, int> vid = (i, j) => i * (ny + 1) + j;
+        for (int i = 0; i <= nx; ++i) for (int j = 0; j <= ny; ++j) m.AppendVertex(new Vector3d(w * i / nx, h * j / ny, 0));
+        for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) { m.AppendTriangle(vid(i, j), vid(i + 1, j), vid(i + 1, j + 1)); m.AppendTriangle(vid(i, j), vid(i + 1, j + 1), vid(i, j + 1)); }
+        return m;
+    }
+
     // the slab with every vertex moved in the plane of its sheet by up to frac of a grid cell (deterministic), rim vertices along the rim only
     static DMesh3 Jitter(DMesh3 m, double cell, double frac, int seed)
     {
@@ -407,9 +441,62 @@ internal static class QuadConePin
         return o;
     }
 
+    static Dictionary<string, object> RunRow(string name, DMesh3 mesh, Control ctl)
+    {
+        var row = new Dictionary<string, object> { ["case"] = name };
+        Run(mesh, row, 1, ctl);
+        Console.WriteLine(string.Join(" ", row.Select(kv => kv.Key + "=" + kv.Value)));
+        return row;
+    }
+
+    static bool Valid(Dictionary<string, object> row, string mode) { return "ok".Equals(row["cp_status"]) && "ok".Equals(row["cp_" + mode + "_status"]) && (bool)row["cp_" + mode + "_valid"]; }
+    static string Brief(Dictionary<string, object> row)
+    {
+        if (!"ok".Equals(row["cp_status"])) return "status " + row["cp_status"];
+        Func<string, string> one = md => md + " " + row["cp_" + md + "_status"] + (row.ContainsKey("cp_" + md + "_flipped") ? " flipped " + row["cp_" + md + "_flipped"] + " degen " + row["cp_" + md + "_degen"]
+            + " seam err " + Convert.ToDouble(row["cp_" + md + "_seam_err"]).ToString("G3") + " scale spread " + Convert.ToDouble(row["cp_" + md + "_scale_spread"]).ToString("G3") : "");
+        return "cones +" + row["cp_cones_pos"] + "/-" + row["cp_cones_neg"] + ", comb resid " + row["cp_comb_resid"] + "; " + one("lscm") + "; " + one("miq");
+    }
+
+    // negative controls: inputs for which no fold-free seamless map exists by construction (the probe must not call them valid), each beside
+    // its clean twin (which must be valid), so the pair discriminates
+    static void NegativeControls(Action<string, bool, string> check)
+    {
+        var sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh();
+        var one = new HashSet<(int, int, int)> { (0, 0, 0) };
+        var cube = Polycube(one, 8, new Vector3d(1, 1, 1));
+        foreach (var (name, mesh) in new[] { ("sphere", sphere), ("cube", cube) }) {
+            var clean = RunRow(name + "_clean", mesh, null);
+            check("NEG " + name + " clean cones: valid map (lscm and miq)", Valid(clean, "lscm") && Valid(clean, "miq"), Brief(clean));
+            // (1a) all cones removed: k = 0 on every seam; a translational seamless map of a sphere would be a flat metric with cone angles 2 pi n,
+            // which Gauss-Bonnet forbids (sum of the defects must be 4 pi > 0)
+            var k0 = RunRow(name + "_k0", mesh, new Control { ZeroSeamRotations = true });
+            check("NEG " + name + " all cones removed (k = 0): no valid map (lscm and miq)", !Valid(k0, "lscm") && !Valid(k0, "miq"), Brief(k0));
+            // (1b) the cut ignores the cones: the field's cones lie inside the disc, so the combing cannot be consistent and the map not seamless
+            var nc = RunRow(name + "_cut_without_cones", mesh, new Control { CutWithoutCones = true });
+            bool flagged = !"ok".Equals(nc["cp_status"]) || Convert.ToInt32(nc["cp_comb_resid"]) > 0 || (!Valid(nc, "lscm") && !Valid(nc, "miq"));
+            check("NEG " + name + " cut without the cones: flagged (comb residual or no valid map)", flagged, Brief(nc));
+        }
+        // (3) field dislocation on a flat open plate: a +1/4, -1/4 cone pair inserted into the field at distant places
+        var plate = Plate(2, 1, 40);
+        var pc = RunRow("plate_clean", plate, null);
+        var pd = RunRow("plate_dipole", plate, new Control { DipoleA = new Vector3d(0.5, 0.5, 0), DipoleB = new Vector3d(1.5, 0.5, 0) });
+        check("NEG plate clean: no interior cones, valid map", "ok".Equals(pc["cp_status"]) && Convert.ToInt32(pc["cp_cones_pos"]) + Convert.ToInt32(pc["cp_cones_neg"]) == 0 && Valid(pc, "lscm"), Brief(pc));
+        check("NEG plate dipole: the inserted pair is found (+1 and -1 cone)", "ok".Equals(pd["cp_status"]) && Convert.ToInt32(pd["cp_cones_pos"]) == 1 && Convert.ToInt32(pd["cp_cones_neg"]) == 1, Brief(pd));
+        if ("ok".Equals(pd["cp_status"]) && "ok".Equals(pc["cp_status"])) {
+            double sc = Convert.ToDouble(pc["cp_lscm_scale_spread"]), sd = Convert.ToDouble(pd["cp_lscm_scale_spread"]);
+            check("NEG plate dipole: flagged against clean (lscm area scale spread at least 0.3 decades larger, or no valid map)", !Valid(pd, "lscm") || sd > sc + 0.3, "spread clean " + sc.ToString("G3") + " dipole " + sd.ToString("G3") + "; " + Brief(pd));
+            Console.WriteLine("INFO plate dipole: lscm valid " + Valid(pd, "lscm") + ", miq valid " + Valid(pd, "miq") + " (a +-1/4 pair on a flat plate admits a fold-free cone metric; flips are not required)");
+        }
+    }
+
     // --quad-conepin-selftest: the procedural controls of the pre-registration; one row per case. Two kinds of lines: CHECK (sanity of the probe:
     // MIQ identity, combing, seams met, wrong sign caught; a failure sets exit code 1) and EXPECT (the pre-registered expectations of the controls:
     // no flips on sphere, torus, box with a hole; flips on a thin crease plate t/h <= 0.3; reported as MET / NOT MET, not part of the exit code)
+    // NEG lines (CHECK, part of the exit code) are negative controls by construction: a sphere and a cube with all cones removed (k = 0 on every
+    // seam) or a cut that ignores the cones must not give a valid map (they give hundreds of flips), their clean twins must; a +-1/4 field
+    // dipole on a flat plate must be found as two cones and raise the area scale spread. The thin-slab "flips expected" controls are not
+    // negative controls: a slab is a polycube surface, LSCM unfolds it isometrically (scale spread ~1e-10), so a fold-free map exists.
     public static int SelfTest()
     {
         int bad = 0, expMet = 0, expNot = 0;
@@ -451,6 +538,7 @@ internal static class QuadConePin
                 else Console.WriteLine("INFO " + c.name + ": no rotated seam, the sign check does not apply");
             }
         }
+        NegativeControls(check);
         Console.WriteLine("SUMMARY probe checks failed " + bad + "; pre-registered control expectations met " + expMet + ", not met " + expNot);
         return bad == 0 ? 0 : 1;
     }
