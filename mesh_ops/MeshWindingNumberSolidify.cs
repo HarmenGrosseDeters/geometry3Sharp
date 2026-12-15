@@ -170,6 +170,8 @@ namespace gs
         int retryDepth = 0;
         /// <summary> (tests) replaces the exact check of the result: gets the result and the attempt (0 first, 1 at half the cell), returns whether it intersects; the real scenes that do are platform dependent at the margin </summary>
         [ThreadStatic] internal static Func<DMesh3, int, bool> SelfIntersectionVerdictForTests;
+        /// <summary> (tests) a grid node limit of the plain path in place of DualContouring.MaxGridNodes (a static that other tests share); 0: none </summary>
+        [ThreadStatic] internal static long GridNodeLimitForTests;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -400,7 +402,7 @@ namespace gs
                     return false;
             } else {
                 Vector3d n = bounds.Diagonal / cellSize + 16 * Vector3d.One;
-                if (!(n.x * n.y * n.z <= DualContouring.MaxGridNodes))
+                if (!(n.x * n.y * n.z <= (GridNodeLimitForTests > 0 ? GridNodeLimitForTests : DualContouring.MaxGridNodes)))
                     return false;
             }
 
