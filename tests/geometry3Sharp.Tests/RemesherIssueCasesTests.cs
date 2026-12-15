@@ -89,6 +89,9 @@ namespace geometry3Sharp.Tests
 
         // ---- inputs ----
 
+        internal static DMesh3 GridBoxT(Vector3d lo, Vector3d hi, int n) => GridBox(lo, hi, n);
+        internal static DMesh3 CylinderT(double r, double h, int s) => Cylinder(r, h, s);
+        internal static Remesher RemesherT(DMesh3 m, DMesh3 input, double e, double minQuality) => Remesher(m, input, e, minQuality: minQuality);
         static DMesh3 GridBox(Vector3d lo, Vector3d hi, int edgeVertices)
         {
             DMesh3 m = new GridBox3Generator() { Box = new Box3d(0.5 * (lo + hi), 0.5 * (hi - lo)), EdgeVertices = edgeVertices, NoSharedVertices = false }.Generate().MakeDMesh();
