@@ -13,7 +13,7 @@ static partial class Program
     static void ArapCap2(DMesh3 mesh, double diag, ulong seed)
     {
         var total = Stopwatch.StartNew();
-        row["cap_probe"] = "round6";
+        row["cap_probe"] = "round6b";
         bool inputClean = !MeshRepairMetrics.HasSelfIntersections(mesh); row["input_clean"] = inputClean;
         if (!inputClean) { skipped = true; return; }
         double meanEdge = 0; int ec = 0; foreach (int e in mesh.EdgeIndices()) { var ev = mesh.GetEdgeV(e); meanEdge += (mesh.GetVertex(ev.a) - mesh.GetVertex(ev.b)).Length; ++ec; }
@@ -58,27 +58,28 @@ static partial class Program
             sw.Restart(); bool fullClean = CleanMeshC(full.Mesh); long tCheck = sw.ElapsedMilliseconds; row[t + "ms_check"] = tCheck; row[t + "full_clean"] = fullClean;
             if (fullClean) continue;
             // capped trials (20 iterations, cold, 6 steps): the pose at the returned fraction vs the converged pose at the same fraction, and a polish solve
-            {
-                var dc = new ArapMeshDeformer(mesh); dc.Options.MaxIterations = 20; var pc = dc.Prepare(h.Keys);
+            foreach (int cap in new[] { 20, 50, 10 }) {
+                string c = t + "c" + cap + "_";
+                var dc = new ArapMeshDeformer(mesh); dc.Options.MaxIterations = cap; var pc = dc.Prepare(h.Keys);
                 double lo = 0, hi = 1; ArapMeshDeformer.ResultInfo bestR = null;
                 for (int s = 0; s < 6; ++s) {
                     double tm = 0.5 * (lo + hi); var r = dc.Solve(pc, At(tm));
                     if (r.Mesh != null && CleanMeshC(r.Mesh)) { lo = tm; bestR = r; } else hi = tm;
                 }
-                row[t + "c20_frac"] = lo;
+                row[c + "frac"] = lo;
                 if (bestR != null) {
-                    row[t + "c20_energy"] = bestR.Energy; row[t + "c20_status"] = bestR.Status.ToString();
+                    row[c + "energy"] = bestR.Energy; row[c + "status"] = bestR.Status.ToString();
                     var dv = new ArapMeshDeformer(mesh); dv.Options.MaxIterations = 2000;
-                    sw.Restart(); var rv = dv.Compute(At(lo)); row[t + "conv_ms"] = sw.ElapsedMilliseconds;
-                    row[t + "conv_energy"] = rv.Energy; row[t + "conv_status"] = rv.Status.ToString(); row[t + "conv_clean"] = CleanMeshC(rv.Mesh);
+                    sw.Restart(); var rv = dv.Compute(At(lo)); row[c + "conv_ms"] = sw.ElapsedMilliseconds;
+                    row[c + "conv_energy"] = rv.Energy; row[c + "conv_status"] = rv.Status.ToString(); row[c + "conv_clean"] = CleanMeshC(rv.Mesh);
                     // max vertex displacement between the capped pose and the converged pose, in mean edges
                     double dev = 0; foreach (int v in mesh.VertexIndices()) dev = Math.Max(dev, (bestR.Mesh.GetVertex(v) - rv.Mesh.GetVertex(v)).Length);
-                    row[t + "c20_dev_edges"] = dev / meanEdge;
+                    row[c + "dev_edges"] = dev / meanEdge;
                     // polish: 50 more iterations from the capped pose; kept only if clean
                     var dpol = new ArapMeshDeformer(mesh); dpol.Options.MaxIterations = 50; var pp = dpol.Prepare(h.Keys);
                     var init = new Dictionary<int, Vector3d>(); foreach (int v in mesh.VertexIndices()) init[v] = bestR.Mesh.GetVertex(v);
-                    sw.Restart(); var rp = dpol.Solve(pp, At(lo), init); row[t + "pol_ms"] = sw.ElapsedMilliseconds;
-                    row[t + "pol_energy"] = rp.Energy; row[t + "pol_status"] = rp.Status.ToString(); row[t + "pol_clean"] = CleanMeshC(rp.Mesh);
+                    sw.Restart(); var rp = dpol.Solve(pp, At(lo), init); row[c + "pol_ms"] = sw.ElapsedMilliseconds;
+                    row[c + "pol_energy"] = rp.Energy; row[c + "pol_status"] = rp.Status.ToString(); row[c + "pol_clean"] = CleanMeshC(rp.Mesh);
                 }
             }
         }
