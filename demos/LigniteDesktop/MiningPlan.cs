@@ -549,6 +549,17 @@ namespace LigniteDesktop
     /// </summary>
     public sealed class FaceAdvanceModel
     {
+        /// <summary> Sets the cut geometry of <paramref name="o"/> from the model: the slice height is the window (High: HighWindow, Deep: DeepWindow, both: HighWindow = slice minus DeepWindow) and the advance per pass is the cut depth. </summary>
+        public void ApplyTo(MiningOptions o)
+        {
+            if (o == null) return;
+            if (o.Kind == CutKind.High) o.HighWindow = (float)SliceHeightM;
+            else if (o.Kind == CutKind.Deep) o.DeepWindow = (float)SliceHeightM;
+            else o.HighWindow = (float)Math.Max(1.0, SliceHeightM - o.DeepWindow);
+            o.CutDepth = (float)AdvancePerPassM;
+        }
+        /// <summary> Machine travel the model implies per Mm3 of bank volume: one pass of the whole bench length per <see cref="VolumePerPassM3"/> (km per Mm3). </summary>
+        public double ModelTravelKmPerMm3 => BenchLengthM / 1000.0 / VolumePerPassM3 * 1e6;
         public double BenchLengthM { get; set; } = 330.0;
         public double AdvancePerPassM { get; set; } = 6.0;
         /// <summary> range 15 to 30 m </summary>

@@ -2057,6 +2057,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(m.TravelKmPerDay, 1.3, 1.4);
         }
 
+        [Theory]
+        [InlineData(15.0)]
+        [InlineData(20.0)]
+        [InlineData(30.0)]
+        public void ApplyTo_SetsTheCutGeometryFromTheModel(double slice)
+        {
+            var m = new FaceAdvanceModel { SliceHeightM = slice };
+            var high = new MiningOptions { Kind = CutKind.High }; m.ApplyTo(high);
+            Assert.Equal((float)slice, high.HighWindow); Assert.Equal(6f, high.CutDepth);
+            var deep = new MiningOptions { Kind = CutKind.Deep }; m.ApplyTo(deep);
+            Assert.Equal((float)slice, deep.DeepWindow);
+            var both = new MiningOptions { Kind = CutKind.HighDeep, DeepWindow = 8f }; m.ApplyTo(both);
+            Assert.Equal((float)slice - 8f, both.HighWindow);
+            // reference: one pass of the 330 m bench per 39,600 m3 (20 m slice): 8.3 km of machine travel per Mm3
+            Assert.Equal(0.33 / m.VolumePerPassM3 * 1e6, m.ModelTravelKmPerMm3, 6);
+        }
+
         [Fact]
         public void PlannedDumpBenchMove_IsDueAtNinetyPercentOfTheStrip_NotOnlyWhenStuck()
         {

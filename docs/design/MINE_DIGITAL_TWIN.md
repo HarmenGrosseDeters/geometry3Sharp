@@ -107,3 +107,13 @@ Every value below is a named parameter, not a hidden constant. "Public" means fo
 **Results (Hambach, 240 h, breakdown seeds 17 / 101 / 202).** Mined 2.14 / 2.12 / 2.04 Mm3 (before the change 1.17 / 1.28 / 1.25); dump-shift earthwork 0.46 / 0.55 / not logged Mm3 (before 1.3); 0 grade violations; total travel 4.6 km in seed 17 (Bagger_2 3.0 km, Bagger_3 1.2 km, Bagger_1 0.3 km), so the runs stay INVALID under the rule that every machine must drive at least 1 km. In seed 17 the largest earthwork is now the stands (0.54 Mm3 cut), then dump shifts (0.43), roads (0.17) and belts.
 
 **Weakest points.** The three seeds change only the breakdown schedules (same terrain and layout). Bagger_1 is held back by something not yet diagnosed (0.28-0.31 km in all runs). The dozer rate (8,000 m3/h), usable stretch (80 m) and roughness (2 m) are assumptions. Profile grading keeps the crawler grade limit but nothing checks the spoil stability of the regraded track.
+
+## 11. Slice height, travel per Mm3, stands
+
+`FaceAdvanceModel.ApplyTo(MiningOptions)` sets the window (High: `HighWindow`, Deep: `DeepWindow`, both: High = slice minus Deep) and the cut depth (advance per pass) from the model. `ModelTravelKmPerMm3` is the machine travel the model implies per Mm3 of bank volume: one pass of the whole 330 m bench per 39,600 m3 at 20 m, that is 8.3 km per Mm3.
+
+**Run (Hambach, 240 h, seed 17, slice 20 m).** Mined 2.07 Mm3 (slice 30 m: 2.14). Travel per Mm3: 2.15 km overall (Bagger_1 0.45, Bagger_2 3.44, Bagger_3 2.20) against 8.3 in the model. Bagger_1 reached the same station (20 of 24) and drove the same 0.31 km with a one third thinner slice, and dug 686k m3 instead of 722k m3: its volume per station is not proportional to the window, so the slice height is not the lever. The demo's stations are cut by a stationary sweep, while the model has the machine drive the whole bench length on every pass; this difference in the face layout, not the slice, explains the travel gap (a factor of 4 overall, 20 for Bagger_1). Every machine reaching 1 km is therefore still not met (Bagger_1 0.31 km).
+
+**Stands.** The stand planum (a disc of the machine's stand radius, 26 m, at the machine's height) is the largest earthwork, 0.54 Mm3 cut for about 140 stands in this run, about 3.9k m3 per stand. It is booked under `stand`.
+
+**Weakest points.** One seed and one terrain block. The slice effect on volume per station was measured on Bagger_1 only. The model comparison assumes one bench pass per 39,600 m3, taken from the owner's calculation model, not from a source.
