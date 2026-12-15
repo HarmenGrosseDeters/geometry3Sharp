@@ -128,6 +128,19 @@ static partial class Program
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
                 row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                if (st == PolyhedralGeodesicStatus.Ok) {   // diagnostic of #2244 (throwaway branch): power of the check "sigma - Upper > carried xi": emissions it would flag after an injected overshoot of delta x diag
+                    var pe = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS), EmissionLog = new List<(int, double, double, double, double, double)>() };
+                    if (pe.Compute(new[] { s }) == PolyhedralGeodesicStatus.Ok) {
+                        double[] deltas = { 1e-13, 1e-12, 1e-11, 1e-10, 1e-9, 1e-8 }; var flagged = new int[deltas.Length]; int emitted = 0, real = 0;
+                        foreach (var em in pe.EmissionLog) {
+                            double up = ex.Upper[em.Vertex]; if (double.IsNaN(up) || double.IsInfinity(up)) continue;
+                            ++emitted; if (em.Sigma - up > em.Xi) ++real;
+                            for (int k = 0; k < deltas.Length; ++k) if (em.Sigma + deltas[k] * diag - up > em.Xi) ++flagged[k];
+                        }
+                        row["diag2244_emissions"] = emitted; row["diag2244_under_carried"] = real;
+                        for (int k = 0; k < deltas.Length; ++k) row["diag2244_flag_delta_" + deltas[k].ToString("E0", CultureInfo.InvariantCulture)] = flagged[k];
+                    }
+                }
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
