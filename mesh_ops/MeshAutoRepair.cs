@@ -454,7 +454,7 @@ namespace gs
             bool seedCleanAfterCompact = false;
             if (PostRepairCleanup) {
                 MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, InvertedCache = InvertedCache };
-                cleanup.Apply(); stage("cleanup");
+                cleanup.Apply(); stage("cleanup_folds" + cleanup.FixedFolds + "_degen" + cleanup.FixedDegenerate + "_dups" + cleanup.RemovedDuplicates + "_flipped" + cleanup.FlippedComponents + "_bowties" + cleanup.DisconnectedBowties);   // (PROBE of #2602)
                 seedCleanAfterCompact = InvertedCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && Mesh.IsCompact;
             }
                 if (Cancelled()) return false;
