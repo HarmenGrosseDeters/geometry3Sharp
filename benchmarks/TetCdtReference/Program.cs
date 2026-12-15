@@ -48,7 +48,7 @@ namespace TetCdtReference
                     }
                     catch (NotTerminated) { capped++; Console.WriteLine("case " + c + " segment recovery capped"); }
                 }
-                Console.WriteLine("n " + n + " ok " + ok + " (facets present already " + present + ", recovered by cavity " + recoveredAny + ") needs Steiner " + failedFill + " verify-fail " + badVerify + " segment-capped " + capped + " ms " + sw.ElapsedMilliseconds);
+                Console.WriteLine("n " + n + " ok " + ok + " (facets present already " + present + ", recovered by cavity " + recoveredAny + ") failed " + failedFill + " verify-fail " + badVerify + " segment-capped " + capped + " ms " + sw.ElapsedMilliseconds);
                 return 0;
             }
             if (args.Length > 0 && args[0] == "five")

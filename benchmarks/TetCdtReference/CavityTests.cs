@@ -14,7 +14,7 @@ namespace TetCdtReference
         {
             fails = 0;
             Console.WriteLine("commit " + (Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "(local run, not logged)"));
-            Known(); Controls(); Registered(); Orphans(); Prism(); Mutants(); Controls2();
+            Known(); Controls(); Registered(); Orphans(); LargeFacet(); Prism(); Mutants(); Controls2();
             Console.WriteLine(fails == 0 ? "CAVITY SELFTEST OK" : "CAVITY SELFTEST FAILED " + fails);
             return fails;
         }
@@ -88,7 +88,7 @@ namespace TetCdtReference
                 var (cr, seg, bad) = Go(p, s, t);
                 if (cr.Failed.Count > 0) failed++; else if (bad.Count > 0) verify++; else { ok++; if (cr.Recovered > 0) recovered++; else present++; if (capped13.Contains(c)) capOk++; }
             }
-            Check(ok == 200 && failed == 0 && verify == 0, "200 seeded random PLCs (registered generator): all recovered with the facets of segment recovery's points only, checks hold (" + present + " facets already present, " + recovered + " needed the cavity route, " + failed + " need a Steiner point, " + verify + " verify failures, " + sw.ElapsedMilliseconds + " ms)");
+            Check(ok == 200 && failed == 0 && verify == 0, "200 seeded random PLCs (registered generator): all recovered with the facets of segment recovery's points only, checks hold (" + present + " facets already present, " + recovered + " needed the cavity route, " + failed + " failed, " + verify + " verify failures, " + sw.ElapsedMilliseconds + " ms)");
             Check(capOk == 13 && recovered == 49, "the 13 cases at which milestone 2 hit its cap all recover (" + capOk + " of 13); the cavity route works on exactly the " + recovered + " cases where the facet stage of milestone 2 acted (pinned 49)");
         }
 
@@ -104,6 +104,9 @@ namespace TetCdtReference
         {
             var (p, s, t) = OrphanInput();
             var (cr, seg, bad) = Go(p, s, t);
+            var inCell = new HashSet<int>(); foreach (var cell in cr.Cells) foreach (int v in cell) inCell.Add(v);
+            bool allUsed = true; for (int i = 4; i < cr.Points.Count; i++) allUsed &= inCell.Contains(i);
+            Check(allUsed, "orphan input: every point is a vertex of some cell (checked without Verify)");
             Check(cr.Failed.Count == 0 && bad.Count == 0 && cr.Recovered == 1, "a free point whose cells all cross the facet stays a vertex (the input of the review: free points (0,0,1) and (0,0,50) above, a ring of six below): recovered, checks hold (" + string.Join("; ", bad) + ")");
             // a facet pierced by 2 to 5 free edges, 300 seeded cases
             var rnd = new Random(5); int ok = 0, fail = 0, rec = 0; var reasons = new Dictionary<string, int>();
@@ -122,6 +125,17 @@ namespace TetCdtReference
                 catch (NotTerminated) { fail++; }
             }
             Check(fail == 0, "300 seeded facets pierced by 2 to 5 free edges: all recover and verify, no point lost (" + ok + " ok, " + rec + " needed the cavity route, " + fail + " failed" + (reasons.Count > 0 ? ": " + string.Join(", ", reasons.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")");
+        }
+
+        static void LargeFacet()
+        {
+            // review N2: a large facet with an in-plane point near an edge, pierced by one free edge (the fixed super triangle of scale 1000 failed here)
+            foreach (int L in new[] { 200, 2000, 20000 })
+            {
+                var pp = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(L, 0, 0), Pt.Int(0, L, 0), Pt.Int(L / 2, 1, 0), Pt.Int(L / 10, L / 10, 3), Pt.Int(L / 10, L / 10, -3) };
+                var (cr, seg, bad) = Go(pp, new List<(int, int)> { (0, 1), (1, 2), (2, 0) }, new List<(int, int, int)> { (0, 1, 2) });
+                Check(cr.Failed.Count == 0 && bad.Count == 0, "large facet, scale " + L + ": recovers, checks hold (" + string.Join("; ", cr.FailReasons.Concat(bad)) + ")");
+            }
         }
 
         static void Prism()

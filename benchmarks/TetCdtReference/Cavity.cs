@@ -13,7 +13,7 @@ namespace TetCdtReference
     /// edges of the tetrahedralization), (2) removing the tetrahedra whose interior meets the triangle (vertices strictly on both sides of its plane and a section that overlaps the
     /// triangle in positive area; since the triangle's boundary sub-segments are edges, the union of their sections is the triangle), (3) filling the upper and the lower part
     /// of the cavity by exact gift-wrapping from the triangle's 2D triangulation and the cavity boundary (new tetrahedron on a front face with the vertex whose circumsphere
-    /// holds no other candidate). No Steiner points are added: when a side cannot be filled the facet is reported in `Failed` (the route needs a Steiner point there).
+    /// holds no other candidate). No Steiner points are added: when a side cannot be filled the facet is reported in `Failed` (the reason is in FailReasons; some of them mean the route would need a Steiner point, others a defect of the construction).
     /// Checks: every cell positive, the cell volumes add up exactly to the volume of the far tetrahedron, every face is shared by two cells except the far hull, every input
     /// segment sub-segment is an edge, every input triangle is covered by faces. Papers only (Diazzi et al. 2023; Si and Gaertner not read); not their implicit-point
     /// construction.</summary>
@@ -108,8 +108,8 @@ namespace TetCdtReference
                 if (v >= off && !retained.Contains(v) && !onFront.Contains(v) && !extraUp.Contains(v) && !extraDown.Contains(v) && Mutation != CMutant.DropInterior)
                 { int sv = Side(P, a, b, c, v); if (sv > 0) extraUp.Add(v); else if (sv < 0) extraDown.Add(v); else return Why("a vertex in the facet plane inside the cavity"); }
             var newCells = new List<int[]>();
-            if (!Fill(P, upFront, newCells, extraUp)) return Why("upper fill failed");
-            if (!Fill(P, downFront, newCells, extraDown)) return Why("lower fill failed");
+            if (!Fill(P, upFront, newCells, extraUp)) return Why("upper fill: " + LastWhy);
+            if (!Fill(P, downFront, newCells, extraDown)) return Why("lower fill: " + LastWhy);
             // volume of the cavity equals the volume of the new cells
             if (Cmp(Volume(P, removed.Select(i => res.Cells[i])), Volume(P, newCells)) != 0 && Mutation != CMutant.OneSide) return Why("volume mismatch");
             var keep = new List<int[]>();
@@ -374,9 +374,9 @@ namespace TetCdtReference
         static List<(int, int, int)> Triangulate2D(List<Pt> P, List<int> mem, Facets.Facet f, Pt a, Pt b, Pt c)
         {
             var work = new List<Pt>(P);   // super triangle vertices are appended
-            // centroid and a triangle 1000 times larger around it
+            // centroid and a triangle 10^12 times larger around it
             var cen = new Pt(a.X * b.W * c.W + b.X * a.W * c.W + c.X * a.W * b.W, a.Y * b.W * c.W + b.Y * a.W * c.W + c.Y * a.W * b.W, a.Z * b.W * c.W + b.Z * a.W * c.W + c.Z * a.W * b.W, 3 * a.W * b.W * c.W);
-            Pt Far(Pt v) { return Pt.Lerp(cen, v, 1000, 1); }
+            Pt Far(Pt v) { return Pt.Lerp(cen, v, 1000000000000L, 1); }
             int s0 = work.Count; work.Add(Far(a)); work.Add(Far(b)); work.Add(Far(c));
             var tris = new List<(int, int, int)> { (s0, s0 + 1, s0 + 2) };
             foreach (int p in mem)
