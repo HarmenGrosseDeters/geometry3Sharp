@@ -368,10 +368,10 @@ namespace g3.Clipper2
         // Thread-local Clipper64 reuse: Clipper64 owns internal object pools (VertexPoolList, OutPtPoolList,
         // OutRecPoolList, HorzJoinPoolList, Stack<Active>) designed to survive Clear(). Detaching the slot during
         // execution keeps reuse re-entrancy-safe; abandoning the instance on exception avoids poisoning the slot;
-        // ReleaseClipper explicitly resets _using_polytree (which ClipperBase.Clear does not clear) plus
-        // PreserveCollinear and ReverseSolution. Calls above MaxPooledClipperVertices input vertices are not
-        // retained so oversized inputs do not pin large pools on the thread indefinitely (measured on input vertices
-        // to keep vendored Clipper2Lib untouched).
+        // AcquireClipper / ReleaseClipper explicitly reset _using_polytree (which ClipperBase.Clear does not clear).
+        // Retention bound: MaxPooledClipperVertices counts input vertices only (to keep vendored Clipper2Lib untouched);
+        // internal pools also grow with intersection/output counts and stay live for the lifetime of each pool thread
+        // (~2 MB for Vertex nodes alone at the 65,536-vertex input cap).
         [ThreadStatic]
         static Clipper64 t_clipper;
         const int MaxPooledClipperVertices = 65536;
@@ -385,7 +385,7 @@ namespace g3.Clipper2
                 clipper = new Clipper64();
             }
             clipper.PreserveCollinear = preserveCollinear;
-            clipper.ReverseSolution = false;
+            clipper.ReverseSolution = false; // defensive reset to fresh Clipper64 default (no caller currently sets ReverseSolution)
             clipper._using_polytree = false;
             return clipper;
         }
@@ -396,8 +396,6 @@ namespace g3.Clipper2
                 return;
             clipper.Clear();
             clipper._using_polytree = false;
-            clipper.PreserveCollinear = true;
-            clipper.ReverseSolution = false;
             t_clipper = clipper;
         }
 
