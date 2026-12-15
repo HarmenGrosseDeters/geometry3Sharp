@@ -113,23 +113,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ComponentTrees_ReuseGivesTheSameResult()
+        public void ComponentTrees_ReuseOnOneInstance_GivesTheResultOfAFreshOne()
         {
+            // reuse: ComputeStatistics() twice on one instance (the sums of the first run are reset, the vertex id map of the component trees is back to -1 after each
+            // component), then SolveGlobalOrientation() on that same instance, against a fresh instance on a copy
             DMesh3 stack = Stack(out int[] firstTri, out bool[] _);
-            var orient = new MeshRepairOrientation(new DMesh3(stack));
+            DMesh3 reused = new DMesh3(stack);
+            var orient = new MeshRepairOrientation(reused);
             orient.OrientComponents();
             orient.ComputeStatistics();
-            orient.ComputeStatistics();     // twice on one instance: the second run starts from the sums of the first
-            DMesh3 again = new DMesh3(stack);
-            var o2 = new MeshRepairOrientation(again);
+            orient.ComputeStatistics();
+            orient.SolveGlobalOrientation();
+            DMesh3 fresh = new DMesh3(stack);
+            var o2 = new MeshRepairOrientation(fresh);
             o2.OrientComponents();
             o2.SolveGlobalOrientation();
-            DMesh3 once = new DMesh3(stack);
-            var o3 = new MeshRepairOrientation(once);
-            o3.OrientComponents();
-            o3.SolveGlobalOrientation();
+            int reversedShells = 0;
+            for (int k = 0; k < Shells; ++k) {
+                Index3i before = stack.GetTriangle(firstTri[k]), after = fresh.GetTriangle(firstTri[k]);
+                if (after.a != before.a || after.b != before.b || after.c != before.c) reversedShells++;
+            }
+            Assert.True(reversedShells > 0 && reversedShells < Shells, "the fixture must reverse some shells and keep others");
             for (int t = 0; t < stack.MaxTriangleID; ++t)
-                Assert.Equal(once.GetTriangle(t), again.GetTriangle(t));
+                Assert.Equal(fresh.GetTriangle(t), reused.GetTriangle(t));
         }
     }
 }
