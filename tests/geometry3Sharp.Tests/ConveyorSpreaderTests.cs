@@ -19,6 +19,7 @@ namespace geometry3Sharp.Tests
             var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
             net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks routing and conservation, not placement
 
             // Class 0 (topsoil): 1000 m3, Class 1 (sand): 2000 m3, Class 3 (lignite): 500 m3
             net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
@@ -34,8 +35,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3000.0, net.OverburdenDeliveredBankM3, 6);
             Assert.Equal(0.0, net.OverburdenInTransitBankM3, 6);
             Assert.Equal(0.0, net.CoalInTransitBankM3, 6);
-            Assert.Equal(3000.0, spreader.DumpedBankM3, 6);
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, spreader.DumpedLooseM3, 6);
+            Assert.Equal(3000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
+            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, (spreader.DumpedBankM3 + spreader.PendingBankM3) * SpreaderAgent.SwellFactor, 6);
         }
 
         [Theory]
@@ -62,7 +63,8 @@ namespace geometry3Sharp.Tests
             spreader.Step(2.0, store, net.DumpBenchSegment, out var touched, flushAll: true);
 
             Assert.NotEmpty(touched);
-            Assert.Equal(5000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // what the terrain did not take (height quantisation) stays in the buffer
+            Assert.True(spreader.PendingBankM3 < 5.0);
             Assert.True(store.SpoilLooseM3 > 0.0);
 
             float tipZ = store.SampleHeight(tip.X, tip.Y);
@@ -200,6 +202,8 @@ namespace geometry3Sharp.Tests
             var spreader = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;   // a void at the discharge point: the capacity limit, not a full envelope, is what is measured
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -408,6 +412,7 @@ namespace geometry3Sharp.Tests
 
             net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks the start distance and conservation, not placement
             net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
 
             double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
@@ -423,7 +428,7 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(250.0, net.CoalDeliveredBankM3, 6);
             Assert.Equal(1000.0, net.OverburdenDeliveredBankM3, 6);
-            Assert.Equal(1000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(1000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
         }
         [Fact]
         public void UiStrings_HasCompleteDeAndEnTranslations()

@@ -85,6 +85,25 @@ namespace LigniteDesktop
         bool _passWrapped;
         double _passDumpedBankM3;
 
+        /// <summary>
+        /// Size of the receiving buffer of the spreader (BSW bridge hopper plus discharge boom load) in bank m3. When <see cref="PendingBankM3"/> reaches it the
+        /// belt in front holds its material (interlock). ASSUMED value; real hopper volumes are not published.
+        /// </summary>
+        public double BufferBankM3 { get; set; } = DefaultBufferBankM3;
+        public const double DefaultBufferBankM3 = 400.0;
+        /// <summary> true while the spreader can take another packet from the belt </summary>
+        public bool CanReceive => PendingBankM3 < BufferBankM3;
+        /// <summary> optional up/down process; while the machine is down it neither slews, travels nor dumps (null: always available) </summary>
+        public MachineAvailability Availability { get; set; }
+        /// <summary> seconds with material waiting that the spreader could not dump (down, or the envelope at the discharge point is full) </summary>
+        public double StalledSeconds { get; private set; }
+        /// <summary> loose m3 the terrain could not take at the discharge point and that went back into the buffer (it is dumped again after the spreader moved) </summary>
+        public double ReturnedLooseM3 { get; private set; }
+        int _failedAttemptsHere;
+        Vector2 _lastFailedTip;
+        double _failedCooldownS;
+        int _endReversalsWithoutDump;
+
         public bool ConsumePassWrapped()
         {
             if (!_passWrapped) return false;
@@ -105,6 +124,7 @@ namespace LigniteDesktop
             PlacedLooseM3 = 0;
             _passWrapped = false;
             _passDumpedBankM3 = 0;
+            ReturnedLooseM3 = 0; StalledSeconds = 0; _failedCooldownS = 0; _endReversalsWithoutDump = 0; _failedAttemptsHere = 0;
             double minD = dumpBench != null ? Math.Min(40.0, dumpBench.LengthM * 0.2) : 40.0;
             BswDistanceM = minD;
             _targetBswDistM = minD;
@@ -283,7 +303,13 @@ namespace LigniteDesktop
             SyncPoseFromBsw(store, dumpBench);
 
             double targetZ = EffectiveTargetZ();
+            bool down = Availability != null && simDt > 0 && !Availability.Advance(simDt);
             bool hasWork = PendingBankM3 > 0.01;
+            if (down) {
+                if (hasWork) StalledSeconds += simDt;
+                return;
+            }
+            if (_failedCooldownS > 0) _failedCooldownS -= simDt;
             if (!hasWork) {
                 State = SpreaderState.Idle;
             } else if (simDt > 0) {
@@ -329,6 +355,11 @@ namespace LigniteDesktop
             }
 
             double minBatch = flushAll ? 1.0 : 25.0;
+            if (_failedCooldownS > 0 && !flushAll) {
+                // the last dump found no room here: do not try again until the discharge point has moved (or a few minutes passed)
+                if (Vector2.DistanceSquared(DischargeTip, _lastFailedTip) > 4f) _failedCooldownS = 0;
+                else { if (hasWork) StalledSeconds += simDt; return; }
+            }
             _dumpBudgetM3 = Math.Min(_dumpBudgetM3 + CapacityBankM3PerHour * Math.Max(0.0, simDt) / 3600.0, 4.0 * minBatch);
             if (PendingBankM3 >= minBatch && (flushAll || _dumpBudgetM3 >= minBatch)) {
                 double dumpBank = flushAll ? PendingBankM3 : Math.Min(PendingBankM3, _dumpBudgetM3);
@@ -342,11 +373,39 @@ namespace LigniteDesktop
 
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
+                // Causality: spoil the terrain did not take stays in the spreader's buffer (no "deviation" that silently vanishes). It is dumped again
+                // once the discharge point has moved; while the buffer is full the belts in front hold and the excavators stop.
+                double returnedLoose = Math.Max(0.0, looseVol - placedLoose);
+                double returnedBank = returnedLoose / SwellFactor;
+                if (returnedLoose > 1e-9) store.RetractSpoilRequest(returnedLoose);
+                PendingBankM3 += returnedBank;
+                _dumpBudgetM3 += returnedBank;
+                ReturnedLooseM3 += returnedLoose;
                 PlacedLooseM3 += placedLoose;
-                DumpedBankM3 += dumpBank;
-                DumpedLooseM3 += looseVol;
-                _passDumpedBankM3 += dumpBank;
+                DumpedBankM3 += dumpBank - returnedBank;
+                DumpedLooseM3 += looseVol - returnedLoose;
+                _passDumpedBankM3 += dumpBank - returnedBank;
+                if (!flushAll && placedLoose < 0.5 * looseVol) {
+                    _lastFailedTip = tip;
+                    _failedCooldownS = 600.0;
+                    ++_failedAttemptsHere;
+                } else if (placedLoose > 1.0) {
+                    _failedAttemptsHere = 0;
+                    _endReversalsWithoutDump = 0;
+                }
             }
+        }
+
+        /// <summary>
+        /// True when the spreader has run to the end of its belt twice with material waiting and nothing placed since: the bench is full along its
+        /// whole length, so the track must be shifted to a new strip (otherwise the whole mine would stop on a bench that cannot take more).
+        /// </summary>
+        bool StalledPassComplete()
+        {
+            if (PendingBankM3 < 25.0 || _failedAttemptsHere == 0) return false;
+            if (++_endReversalsWithoutDump < 2) return false;
+            _endReversalsWithoutDump = 0;
+            return true;
         }
 
         void ScheduleSmoothAdvance(ConveyorSegment dumpBench, double stepM)
@@ -360,14 +419,14 @@ namespace LigniteDesktop
             if (nextD >= maxD) {
                 _targetBswDistM = maxD;
                 TravelDirection = -1;
-                if (_passDumpedBankM3 >= 25_000.0) {
+                if (_passDumpedBankM3 >= 25_000.0 || StalledPassComplete()) {
                     _passWrapped = true;
                     _passDumpedBankM3 = 0.0;
                 }
             } else if (nextD <= minD) {
                 _targetBswDistM = minD;
                 TravelDirection = 1;
-                if (_passDumpedBankM3 >= 25_000.0) {
+                if (_passDumpedBankM3 >= 25_000.0 || StalledPassComplete()) {
                     _passWrapped = true;
                     _passDumpedBankM3 = 0.0;
                 }
@@ -414,6 +473,14 @@ namespace LigniteDesktop
         public double OnBeltsBankM3 { get; set; }
         public double DiscardedOnRebuildBankM3 { get; set; }
         public double BeltResidualBankM3 { get; set; }
+        /// <summary> part of <see cref="OnBeltsBankM3"/> that waits in belt queues (hoppers, transfer buffers); bounded by the interlock </summary>
+        public double QueuedBankM3 { get; set; }
+        /// <summary> sum of the belt buffer sizes (bank m3), the bound the queues stay near </summary>
+        public double BufferCapacityBankM3 { get; set; }
+        /// <summary> largest amount by which one belt queue exceeds its buffer (bank m3); at most one cut of the feeding machine while the interlock works </summary>
+        public double MaxQueueOverBufferBankM3 { get; set; }
+        /// <summary> everything mined that is held in a bounded buffer now: queues, belts, spreader buffers </summary>
+        public double BufferedBankM3 => OnBeltsBankM3 + SpreaderPendingBankM3;
         public double SpreaderReceivedBankM3 { get; set; }
         public double SpreaderRoutingLossBankM3 { get; set; }
         public double SpreaderPendingBankM3 { get; set; }
@@ -456,6 +523,9 @@ namespace LigniteDesktop
                 r.OverburdenDeliveredBankM3 = net.OverburdenDeliveredBankM3;
                 r.OnBeltsBankM3 = net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3;
                 r.DiscardedOnRebuildBankM3 = net.DiscardedOnRebuildBankM3;
+                r.QueuedBankM3 = net.QueuedBankM3;
+                r.BufferCapacityBankM3 = net.BufferCapacityBankM3;
+                r.MaxQueueOverBufferBankM3 = net.Segments.Count == 0 ? 0.0 : Math.Max(0.0, net.Segments.Max(sg => sg.QueueBankM3 - sg.BufferBankM3));
                 r.BeltResidualBankM3 = r.EnqueuedBankM3 - r.CoalDeliveredBankM3 - r.OverburdenDeliveredBankM3 - r.OnBeltsBankM3 - r.DiscardedOnRebuildBankM3;
                 r.CoalDeliveredTonnes = net.Bunker.TotalDeliveredTonnes;
                 r.BunkerStoredTonnes = net.Bunker.StoredTonnes;
@@ -498,6 +568,8 @@ namespace LigniteDesktop
                    : $"Mined {MinedBankM3:N0} = belts {EnqueuedBankM3:N0} + removed without belt {RemovedWithoutBeltBankM3:N0} + unbooked {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (bank)",
                 de ? $"Band {EnqueuedBankM3:N0} = Kohle {CoalDeliveredBankM3:N0} + Abraum {OverburdenDeliveredBankM3:N0} + unterwegs {OnBeltsBankM3:N0} + beim Umbau verworfen {DiscardedOnRebuildBankM3:N0} + Rest {BeltResidualBankM3:N0} {m3}"
                    : $"Belts {EnqueuedBankM3:N0} = coal {CoalDeliveredBankM3:N0} + OB {OverburdenDeliveredBankM3:N0} + on belts {OnBeltsBankM3:N0} + dropped at rebuild {DiscardedOnRebuildBankM3:N0} + residual {BeltResidualBankM3:N0} {m3}",
+                de ? $"Puffer: Warteschlangen {QueuedBankM3:N0} von {BufferCapacityBankM3:N0} {m3} · auf Bändern {OnBeltsBankM3 - QueuedBankM3:N0}"
+                   : $"Buffers: queues {QueuedBankM3:N0} of {BufferCapacityBankM3:N0} {m3} · on belts {OnBeltsBankM3 - QueuedBankM3:N0}",
                 de ? $"Kippe: empfangen {SpreaderReceivedBankM3:N0} {m3} (Bank) · offen {SpreaderPendingBankM3:N0} · Fehlleitung {SpreaderRoutingLossBankM3:N0}"
                    : $"Dump: received {SpreaderReceivedBankM3:N0} {m3} (bank) · open {SpreaderPendingBankM3:N0} · misrouted {SpreaderRoutingLossBankM3:N0}",
                 de ? $"Kippe lose: angefordert {DumpRequestedLooseM3:N0} · im Gelände {DumpPlacedLooseM3:N0} · Abweichung {DumpDeviationLooseM3:+#,0;-#,0;0} {m3}"
@@ -511,7 +583,7 @@ namespace LigniteDesktop
         /// <summary> Anonymous object for the MCP telemetry. </summary>
         public object ToTelemetry() => new {
             bankM3 = new { mined = MinedBankM3, enqueued = EnqueuedBankM3, removedWithoutBelt = RemovedWithoutBeltBankM3, minedUnbooked = MinedUnbookedBankM3, coalDelivered = CoalDeliveredBankM3,
-                overburdenDelivered = OverburdenDeliveredBankM3, onBelts = OnBeltsBankM3, discardedOnRebuild = DiscardedOnRebuildBankM3, beltResidual = BeltResidualBankM3, spreaderReceived = SpreaderReceivedBankM3,
+                overburdenDelivered = OverburdenDeliveredBankM3, onBelts = OnBeltsBankM3, queued = QueuedBankM3, bufferCapacity = BufferCapacityBankM3, maxQueueOverBuffer = MaxQueueOverBufferBankM3, discardedOnRebuild = DiscardedOnRebuildBankM3, beltResidual = BeltResidualBankM3, spreaderReceived = SpreaderReceivedBankM3,
                 spreaderPending = SpreaderPendingBankM3, spreaderDumped = SpreaderDumpedBankM3, routingLoss = SpreaderRoutingLossBankM3, spreaderResidual = SpreaderResidualBankM3 },
             looseM3 = new { swellFactor = SwellFactor, requested = DumpRequestedLooseM3, placed = DumpPlacedLooseM3, deviation = DumpDeviationLooseM3,
                 pending = DumpPendingLooseM3, residual = DumpResidualLooseM3, terrainReceived = TerrainSpoilLooseM3, terrainRequested = TerrainSpoilRequestedLooseM3 },
