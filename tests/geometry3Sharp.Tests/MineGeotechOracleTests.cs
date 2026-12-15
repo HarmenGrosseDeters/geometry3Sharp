@@ -594,7 +594,7 @@ namespace geometry3Sharp.Tests
                     Console.WriteLine($"E1PROBE3f B D2 hMin {h}: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
             } else if (part == "g") {   // section 14.4: D2 with cap 4000, stall off, criterion B
-                foreach (double h in Environment.GetEnvironmentVariable("G3_E1_H") == "0.3125" ? new[] { 0.3125 } : new[] { 0.625 }) {
+                foreach (double h in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "0.625").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture))) {
                     var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, 2.5, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0);
                     Console.WriteLine($"E1PROBE3g D2 cap4000 B stall-off hMin {h}: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
