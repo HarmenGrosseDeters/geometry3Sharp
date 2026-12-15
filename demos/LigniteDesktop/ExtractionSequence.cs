@@ -378,3 +378,54 @@ namespace LigniteDesktop
         }
     }
 }
+
+namespace LigniteDesktop
+{
+    /// <summary> berm of a final wall from the demo's 3D Simplified Bishop solver (non-certified): the smallest berm whose critical factor of safety reaches the target </summary>
+    public static class PitSlopeSizing
+    {
+        /// <summary> lowest Bishop Fs over nine ellipsoids of the family for the wall of a design with this berm; classAtZ gives the layer class at a height, ru the pore pressure ratio </summary>
+        public static double CriticalFs(PitDesignParameters p, double berm, double floorZ, double wallHeightM, Func<double, int> classAtZ, double ru, int columns = 24)
+        {
+            var q = new PitDesignParameters {
+                BenchHeightM = p.BenchHeightM, BatterDeg = p.BatterDeg, Spec = p.Spec, FinalWall = true, BermWidthM = berm, RampWidthM = p.RampWidthM,
+                FloorZ = floorZ, BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM)),
+                VertexSpacingM = 80   // the sizing looks at the wall profile only: coarse ramp and belt vertices
+            };
+            double R = Math.Max(1200.0, 4.0 * wallHeightM);   // large against the wall height: the wall is nearly straight
+            var d = PitDesign.Create(PitFloor.Ellipse(0, 0, R, R, 64), q);
+            if (!d.Valid) return double.NaN;
+            double H = q.BenchCount * q.BenchHeightM, rimZ = floorZ + H;
+            double run = (q.BenchCount - 1) * d.CycleM + d.WallRunM;
+            double xMid = R + 0.5 * run;
+            double ZTop(double x, double y) => Math.Min(rimZ, d.DesignZ(x, y));
+            double best = double.MaxValue;
+            foreach (double hx in new[] { 0.75, 1.0, 1.5 })
+                foreach (double hz in new[] { 0.6, 0.8, 1.0 }) {
+                    double rx = hx * H, rz = hz * H, cz = floorZ - 0.1 * H + rz;
+                    double SlipZ(double x, double y) { double nx = (x - xMid) / rx, ny = y / rx, r2 = nx * nx + ny * ny; return r2 >= 1.0 ? rimZ + 500.0 : cz - rz * Math.Sqrt(Math.Max(0.0, 1.0 - r2)); }
+                    (double, double, double) Strength(double x, double y, double z) { var g = SlopeStability3D.LayerPropsForClass(classAtZ(z)); return (g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg); }
+                    double U(double x, double y, double z) { var g = SlopeStability3D.LayerPropsForClass(classAtZ(z)); return ru * g.UnitWeightKNPerM3 * Math.Max(0.0, ZTop(x, y) - z); }
+                    var r = SlopeStability3D.EvaluateColumns3D(xMid - rx, -rx, xMid + rx, rx, columns, columns, ZTop, SlipZ, Math.PI, Strength, U, DesignSituation.Permanent_BS_P);
+                    if (r.BishopConverged && r.BishopFs > 0 && r.BishopFs < best) best = r.BishopFs;
+                }
+            return best == double.MaxValue ? double.NaN : best;
+        }
+
+        /// <summary> smallest berm in [ramp width, working berm] with critical Fs >= target; the ramp width if it already holds; NaN if even the working berm does not </summary>
+        public static double MinBerm(PitDesignParameters p, double floorZ, double wallHeightM, Func<double, int> classAtZ, double targetFs, double ru, out double fsAtResult, int columns = 24)
+        {
+            double lo = p.RampWidthM, hi = PitDesign.WorkingBerm(p, out _, out _);
+            double fHi = CriticalFs(p, hi, floorZ, wallHeightM, classAtZ, ru, columns);
+            fsAtResult = fHi;
+            if (!(fHi >= targetFs)) return double.NaN;
+            double fLo = CriticalFs(p, lo, floorZ, wallHeightM, classAtZ, ru, columns);
+            if (fLo >= targetFs) { fsAtResult = fLo; return lo; }
+            for (int i = 0; i < 14; ++i) {
+                double mid = 0.5 * (lo + hi), f = CriticalFs(p, mid, floorZ, wallHeightM, classAtZ, ru, columns);
+                if (f >= targetFs) { hi = mid; fHi = f; } else lo = mid;
+            }
+            fsAtResult = fHi; return hi;
+        }
+    }
+}

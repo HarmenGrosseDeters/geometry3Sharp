@@ -539,6 +539,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SlopeSizing_FsGrowsWithTheBerm_FallsWithPorePressure_AndAnInvalidDesignHasNoFs()
+        {
+            var p = new PitDesignParameters();
+            Func<double, int> sand = z => 1;
+            double f90 = PitSlopeSizing.CriticalFs(p, 90, -300, 300, sand, 0.25, 8), f130 = PitSlopeSizing.CriticalFs(p, 130, -300, 300, sand, 0.25, 8);
+            Assert.True(f90 > 1 && f130 > f90, $"Fs {f90:F2} at 90 m, {f130:F2} at 130 m");
+            Assert.True(PitSlopeSizing.CriticalFs(p, 130, -300, 300, sand, 0.6, 8) < f130);
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 40, -300, 300, sand, 0.25)));        // berm narrower than the ramp: no design, no Fs
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 60, -300, 300, sand, 0.25)));        // slope belts steeper than 16 degrees: the design refuses, no Fs
+        }
+
+        [Fact]
+        public void SlopeSizing_MinBerm_IsTheBeltGradeLimitWhenTheSlopeIsStable_AndNaNWhenNoBermHolds()
+        {
+            var p = new PitDesignParameters();
+            Func<double, int> sand = z => 1;
+            double berm = PitSlopeSizing.MinBerm(p, -300, 300, sand, 1.25, 0.25, out double fs, 8);
+            double beltLimit = p.BenchHeightM / Math.Tan(p.BeltMaxGradeDeg * Math.PI / 180.0) - p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
+            Assert.InRange(berm, beltLimit - 0.5, beltLimit + 1.0);                                  // stable: only the belt grade bounds the berm
+            Assert.True(fs >= 1.25);
+            Assert.True(double.IsNaN(PitSlopeSizing.MinBerm(p, -300, 300, sand, 50.0, 0.25, out _, 8)));   // no berm holds Fs 50
+        }
+
+        [Fact]
         public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);

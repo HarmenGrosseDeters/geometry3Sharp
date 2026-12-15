@@ -88,6 +88,8 @@ namespace LigniteDesktop
         public double BatterDeg = 38.0;
         /// <summary> berm width; 0 = the working minimum derived from the machine (stand-off + half machine width + belt clearance) </summary>
         public double BermWidthM = 0.0;
+        /// <summary> a final (non-working) wall: the working-berm minimum does not apply, the ramp width stays the lower bound </summary>
+        public bool FinalWall;
         public double BeltClearanceM = 8.0;     // assumed: machine side to belt axis
         public double BeltWidthM = 3.0;         // assumed
         public double BermEdgeClearanceM = 4.0; // assumed: belt axis side to the berm's inner edge
@@ -212,8 +214,8 @@ namespace LigniteDesktop
             WallRunM = P.BenchHeightM / TanBatter;
             MinWorkingBermM = WorkingBerm(P, out double stand, out double belt);
             StandOffM = stand; BeltOffsetM = belt;
-            BermWidthM = P.BermWidthM > 0 ? P.BermWidthM : MinWorkingBermM;
-            if (BermWidthM < MinWorkingBermM - 1e-9) Issues.Add($"berm width {BermWidthM:F1} m is below the working minimum {MinWorkingBermM:F1} m");
+            BermWidthM = P.BermWidthM > 0 ? P.BermWidthM : MinWorkingBermM;   // FinalWall without a width: the working berm
+            if (!P.FinalWall && BermWidthM < MinWorkingBermM - 1e-9) Issues.Add($"berm width {BermWidthM:F1} m is below the working minimum {MinWorkingBermM:F1} m");
             if (BermWidthM < P.RampWidthM) Issues.Add("berm narrower than the ramp");
             double inscribed = -Floor.SignedDistance(Floor.Cx, Floor.Cy);
             if (inscribed < BeltOffsetM + 30.0) Issues.Add($"the floor is too small: its inscribed radius {inscribed:F0} m must exceed belt offset + 30 m = {BeltOffsetM + 30.0:F0} m");
