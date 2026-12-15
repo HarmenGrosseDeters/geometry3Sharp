@@ -19,53 +19,175 @@ static partial class Program
     static void Remesh(DMesh3 mesh, double diag, ulong seed)
     {
         if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
-        double target = Math.Max(MeanEdge(mesh), diag / 120);
-        row["target_over_diag"] = target / diag;
+        double target1 = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target1 / diag;
         var topoIn = MeshTopologySummary.Compute(mesh);
-        var sw = Stopwatch.StartNew();
-        foreach (var (name, safe) in new[] { ("default", false), ("safe", true) }) {
-            sw.Restart();
-            DMesh3 res = RemeshOnce(mesh, target, safe, out bool timedOut);
-            row[name + "_ms"] = sw.ElapsedMilliseconds;
-            if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
-            row[name + "_tris"] = res.TriangleCount;
-            bool finite = true;
-            foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
-            if (!finite) { Defect(name + "_nonfinite", 1); continue; }
-            string nc = MeshRobustRepair.NotCleanReason(res, true);
-            if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
-            var topo = MeshTopologySummary.Compute(res);
-            var ch = MeshTopologySummary.Compare(topoIn, topo);
-            if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
-            var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
-            var swh = Stopwatch.StartNew();
-            hd.Compute();
-            if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
-            row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
-            if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
-            if (safe) {
-                DMesh3 res2 = RemeshOnce(mesh, target, true, out bool to2);
-                if (!to2 && !SamePositions(res, res2)) Defect("safe_not_deterministic", 1);
+        // two target edge lengths (the second twice the first), and a refinement target t3_ (diag / 150, only for coarse inputs); three modes: "noguard" (the library default,
+        // MinTriangleQuality 0.2, PreventSelfIntersections false), "guard" (PreventSelfIntersections true: option B of #2664) and "guarded" (GuardedRemesh.Run: option C,
+        // the guard only for a result with a crossing, always rerun in this driver; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
+        // models (by seed) "guarded" runs a second time: the same bits, and the time of the repeat (_ms2) gives a spread of the timings. A small remesh before the first
+        // timed one takes the JIT out of the timing.
+        // untimed warm-up on the model itself at the second target (cheap): the first remesh of a process pays for static tables, the thread pool and the JIT of the paths
+        // this model takes (a box did not warm them: the first mode was 60 times slower than the same mode afterwards)
+        for (int w = 0; w < 3; ++w) RemeshOnce(mesh, 2 * target1, w, out bool _t, out GuardedRemeshStatus _s, out long _g);
+        bool repeat = seed % 4 == 0;
+        row["repeat"] = repeat;
+        var targets = new List<(string, double)> { ("", target1), ("t2_", 2 * target1) };
+        double meanE = MeanEdge(mesh);
+        if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
+        row["t3_refinement"] = targets.Count == 3;
+        int targetIx = 0;
+        foreach (var (pre, target) in targets) {
+            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : pre == "" ? new[] { ("noguard", 0), ("guard", 1), ("guarded", 2), ("budgeted", 3) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
+            int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
+            modes = modes.Skip(rot).Concat(modes.Take(rot)).ToArray();
+            row[pre + "mode_order"] = string.Join(",", modes.Select(m => m.Item1));
+            foreach (var (name0, mode) in modes) {
+                string name = pre + name0;
+                var sw = Stopwatch.StartNew();
+                DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
+                if (mode != 0) row[name + "_work"] = gwork;
+                if (mode >= 2) row[name + "_status"] = gstatus.ToString();
+                row[name + "_ms"] = sw.ElapsedMilliseconds;
+                if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
+                row[name + "_tris"] = res.TriangleCount;
+                bool finite = true;
+                foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
+                if (!finite) { Defect(name + "_nonfinite", 1); continue; }
+                var swc = Stopwatch.StartNew();
+                string nc = MeshRobustRepair.NotCleanReason(res, true);
+                row[name + "_check_ms"] = swc.ElapsedMilliseconds;       // (option C: the final check, then a rerun with the guard if it fails)
+                if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
+                var topo = MeshTopologySummary.Compute(res);
+                var ch = MeshTopologySummary.Compare(topoIn, topo);
+                if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
+                var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+                var swh = Stopwatch.StartNew();
+                hd.Compute();
+                if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
+                row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
+                if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
+                if ((repeat || pre == "" && mode == 3) && mode >= 2) {
+                    sw.Restart();
+                    DMesh3 res2 = RemeshOnce(mesh, target, mode, out bool to2, out GuardedRemeshStatus _, out long _w);
+                    row[name + "_ms2"] = sw.ElapsedMilliseconds;
+                    if (!to2 && !SamePositions(res, res2)) Defect(name0 + "_not_deterministic", 1);
+                }
             }
         }
     }
 
-    static DMesh3 RemeshOnce(DMesh3 input, double target, bool safe, out bool timedOut)
+    // ---------------------------------------------------------------- remesh_ext (#2229)
+    // The pmp-library isotropic remesher (black box, benchmarks/RemeshReference/pmp_remesh.cpp, the executable named by PMP_REMESH) and our Remesher (default recipe
+    // "noguard", and GuardedRemesh with the work budget "budgeted") on the same model at the same target edge length (the first target of the remesh module). Per result:
+    // NotCleanReason, topology change, Hausdorff distance to the input, triangles, time. The pmp tool gets the input as OBJ in a temporary directory that is deleted after.
+    static void RemeshExt(DMesh3 mesh, double diag, ulong seed)
     {
-        DMesh3 m = new DMesh3(input);
-        var r = new Remesher(m);
-        r.SmoothSpeedT = 0.5;
-        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
-        if (safe) r.ApplySafePreset();
-        r.SetTargetEdgeLength(target);
-        var sw = Stopwatch.StartNew();
-        timedOut = false;
-        for (int k = 0; k < 10; ++k) {
-            r.BasicRemeshPass();
-            if (sw.Elapsed.TotalSeconds > budgetS) { timedOut = true; break; }
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        string tool = Environment.GetEnvironmentVariable("PMP_REMESH");
+        if (string.IsNullOrEmpty(tool) || !System.IO.File.Exists(tool)) { refused = "PMP_REMESH not set"; skipped = true; return; }
+        double target = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target / diag;
+        var topoIn = MeshTopologySummary.Compute(mesh);
+        foreach (int w in new[] { 0, 3 }) RemeshOnce(mesh, 2 * target, w, out bool _t, out GuardedRemeshStatus _s, out long _g);      // (warm-up, as in the remesh module)
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pmpref_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dir);
+        try {
+            string inFile = System.IO.Path.Combine(dir, "in.obj"), outFile = System.IO.Path.Combine(dir, "out.obj");
+            StandardMeshWriter.WriteMesh(inFile, mesh, WriteOptions.Defaults);
+            var results = new List<(string, DMesh3)>();
+            // (the order rotates with the seed so that no tool is always the first of its process)
+            string[] order = (seed % 2 == 0) ? new[] { "pmp", "noguard", "budgeted" } : new[] { "noguard", "budgeted", "pmp" };
+            row["order"] = string.Join(",", order);
+            foreach (string name in order) {
+                DMesh3 res = null;
+                var sw = Stopwatch.StartNew();
+                if (name == "pmp") {
+                    var psi = new ProcessStartInfo(tool, $"\"{inFile}\" \"{outFile}\" {target.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} 10 30") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                    using (var proc = Process.Start(psi)) {
+                        // (both streams are read asynchronously: a full pipe would block the tool, and a blocked tool is a false timeout)
+                        var so = new System.Text.StringBuilder(); var se = new System.Text.StringBuilder();
+                        proc.OutputDataReceived += (o, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
+                        proc.ErrorDataReceived += (o, e) => { if (e.Data != null) lock (se) se.AppendLine(e.Data); };
+                        proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                        if (!proc.WaitForExit((int)(budgetS * 1000))) { try { proc.Kill(true); } catch { } row["pmp_timeout"] = true; Defect("pmp_timeout", 1); continue; }
+                        proc.WaitForExit();     // (flushes the async readers)
+                        row["pmp_ms"] = sw.ElapsedMilliseconds;     // (the whole process: read, remesh, write, start-up; the comparison uses pmp_tool_ms)
+                        string outText; lock (so) outText = so.ToString();
+                        foreach (string line in outText.Split('\n')) if (line.StartsWith("pmp_ms ")) row["pmp_tool_ms"] = long.Parse(line.Substring(7).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                        if (proc.ExitCode != 0) { row["pmp_exit"] = proc.ExitCode; Defect("pmp_failed", 1); continue; }
+                    }
+                    res = Load(outFile);
+                    if (res == null || res.TriangleCount == 0) { Defect("pmp_unreadable", 1); continue; }
+                    res = Compact(res);
+                } else {
+                    res = RemeshOnce(mesh, target, name == "noguard" ? 0 : 3, out bool to, out GuardedRemeshStatus st, out long gw);
+                    row[name + "_ms"] = sw.ElapsedMilliseconds;
+                    if (name == "budgeted") row["budgeted_status"] = st.ToString();
+                    if (to) { row[name + "_timeout"] = true; continue; }
+                }
+                row[name + "_tris"] = res.TriangleCount;
+                string nc = MeshRobustRepair.NotCleanReason(res, true);
+                if (nc != "") row[name + "_not_clean"] = Head(nc);
+                var ch = MeshTopologySummary.Compare(topoIn, MeshTopologySummary.Compute(res));
+                if (ch != MeshTopologySummary.Changes.None) row[name + "_topology"] = ch.ToString();
+                var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+                hd.Compute();
+                if (hd.Converged || hd.UpperBound > 0) row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
+                // (minimum and mean triangle quality: MeshRefinerBase.TriangleQuality is not public, use the radius ratio via the edge lengths)
+                double qSum = 0, qMin = 1; int qn = 0;
+                foreach (int t in res.TriangleIndices()) {
+                    Index3i tr = res.GetTriangle(t);
+                    Vector3d a = res.GetVertex(tr.a), b = res.GetVertex(tr.b), c = res.GetVertex(tr.c);
+                    double l0 = a.Distance(b), l1 = b.Distance(c), l2 = c.Distance(a), area = res.GetTriArea(t);
+                    double q = (l0 * l0 + l1 * l1 + l2 * l2) > 0 ? 4 * Math.Sqrt(3) * area / (l0 * l0 + l1 * l1 + l2 * l2) : 0;
+                    qSum += q; qMin = Math.Min(qMin, q); qn++;
+                }
+                row[name + "_quality_mean"] = qn > 0 ? qSum / qn : 0; row[name + "_quality_min"] = qMin;
+                row[name + "_edge_over_target_mean"] = MeanEdge(res) / target;
+            }
+        } finally {
+            try { System.IO.Directory.Delete(dir, true); } catch { }
         }
-        return m;
+    }
+
+    const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
+
+    // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
+    static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
+    {
+        timedOut = false;
+        guardWork = 0;
+        status = GuardedRemeshStatus.Unguarded;
+        var sw = Stopwatch.StartNew();
+        bool to = false;
+        Func<DMesh3, Remesher> make = m => {
+            var r = new Remesher(m);
+            r.SmoothSpeedT = 0.5;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(target);
+            return r;
+        };
+        Action<Remesher> run = r => {
+            for (int k = 0; k < 10; ++k) {
+                r.BasicRemeshPass();
+                if (sw.Elapsed.TotalSeconds > budgetS) { to = true; break; }
+            }
+        };
+        DMesh3 mesh = new DMesh3(input);
+        if (mode == 3) {
+            status = GuardedRemesh.Run(mesh, make, run, 0, BudgetedRerunWork, out guardWork);       // (work budget at the 95th percentile of the reruns of run 49168264521)
+        } else if (mode == 2) {
+            status = GuardedRemesh.Run(mesh, make, run, 0, 0, out guardWork);       // (always rerun here: the size and work limits are simulated from the rows, guard_work and the sizes)
+        } else {
+            Remesher r = make(mesh);
+            r.PreventSelfIntersections = mode == 1;
+            run(r);
+            guardWork = r.GuardWork;
+        }
+        timedOut = to;
+        return mesh;
     }
 
     // ---------------------------------------------------------------- contour

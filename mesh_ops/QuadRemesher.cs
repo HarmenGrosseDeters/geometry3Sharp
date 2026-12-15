@@ -226,6 +226,20 @@ namespace gs
         public double AdaptedEdgeFloor = 0.01;
         /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
         public double AdaptedEdgeLength { get; private set; }
+        /// <summary>
+        /// Opt-in, off by default (#2535, track 5): a closed input that is still refused after everything above is run again with AlignCreases on, one rung of
+        /// <see cref="AlignCreasesLadder"/> (the crease angle in degrees) after the other, each a whole run with its own tiers; the first rung that closes as RemeshedRefusal judges it
+        /// is the result. A result that closes without this tier is unchanged bit for bit; nothing runs if AlignCreases is already on.
+        /// Slow: every rung is a whole run with its own tiers (median 43 s per closed model on the benchmark corpus, up to 144 s, ABC up to 199 s), over the 20 s per input
+        /// of the library rules, and there is no time budget yet (#2809).
+        /// </summary>
+        public bool RetryAlignCreases = false;
+        /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45; 75 closed none of 72 unseen failures and 1 of 163 in sample) </summary>
+        public double[] AlignCreasesLadder = { 60, 45 };
+        /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
+        public bool FeaturePreservingRemeshedCopy = false;
+        /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
+        public double AlignCreasesRung { get; private set; }
 
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
@@ -285,6 +299,21 @@ namespace gs
         /// (Result is in the units of Mesh); after the refinement of a coarse closed input (see Compute()) it refers to the refined copy
         /// </summary>
         public PositionField Positions;
+
+        /// <summary> the two-sided vertex-sampled deviation between <see cref="Result"/> (fan-triangulated) and the input <see cref="Mesh"/>, in units of <see cref="TargetEdgeLength"/>:
+        /// the return value is the maximum of the distances of the result's vertices to the input and of the input's vertices to the result, <paramref name="rms"/> the larger of the two
+        /// RMS values. Vertex samples only, so a lower bound of the Hausdorff distance. -1 and rms -1 without a result (Compute() not run, or no faces). A result of a crease ladder run
+        /// (<see cref="AlignCreasesRung"/> above 0) has deviation in the same range as a default-path result (median 0.3 against 0.8 of the target edge on the 850 Thingi10K list), with a tail above 0.5 </summary>
+        public double ResultDeviation(out double rms)
+        {
+            rms = -1;
+            if (Result == null || Result.FaceCount == 0 || Mesh == null || !(TargetEdgeLength > 0)) return -1;
+            DMesh3 rm = Result.ToDMesh3(out int[] _);
+            var d1 = new MeshDeviation(rm, Mesh) { Sign = MeshDeviation.Signs.Unsigned }; d1.Compute();
+            var d2 = new MeshDeviation(Mesh, rm) { Sign = MeshDeviation.Signs.Unsigned }; d2.Compute();
+            rms = Math.Max(d1.VertexStatistics.RMS, d2.VertexStatistics.RMS) / TargetEdgeLength;
+            return Math.Max(d1.VertexStatistics.MaxAbsolute, d2.VertexStatistics.MaxAbsolute) / TargetEdgeLength;
+        }
 
         public QuadRemesher(DMesh3 mesh) { Mesh = mesh; }
 
@@ -372,7 +401,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -483,6 +512,11 @@ namespace gs
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            // (the opt-in last resort of all: the same input with the field aligned to its creases)
+            if (RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAlignCreasesLadder(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
+            }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
                     + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
@@ -495,6 +529,11 @@ namespace gs
             // the input missing; a Success of a closed input is closed here, by the backstop)
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
                 Coverage(Result, caller, out double cover);
+                // (the crease ladder also takes a closed input whose result is refused for its coverage: no other tier runs for it)
+                if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && TryAlignCreasesLadder(caller, openOf)) {
+                    if (Result != null) openOf(Result);
+                    Coverage(Result, caller, out cover);
+                }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
@@ -691,13 +730,16 @@ namespace gs
         bool TryRemeshedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength);
+            double featureAngle = RemeshedCopyFeatureAngle;
+            RemeshedCopyAngleProbe?.Invoke(featureAngle);
+            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
             double remeshSeconds = sw.Elapsed.TotalSeconds;
             if (copy == null) return false;
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
             second.RemeshRetry = false;
             second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+            second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
             second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
             Adopt(second, caller, remeshSeconds);
@@ -712,7 +754,7 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge;
+            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases; double angleDeg = CreaseAngleDegrees;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -720,6 +762,7 @@ namespace gs
             RemeshRetry = retry;
             RetryFinerScales = finer;
             RetryAdaptedEdge = adapted;
+            AlignCreases = align; RetryAlignCreases = ladder; CreaseAngleDegrees = angleDeg;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -736,6 +779,7 @@ namespace gs
             var second = (QuadRemesher)MemberwiseClone();
             second.TargetEdgeLength = edge;
             second.RetryAdaptedEdge = false;     // (no further level)
+            second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
             second.ComputeCore();
             AdaptedRunProbe?.Invoke(second);
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
@@ -743,6 +787,35 @@ namespace gs
             AdaptedEdgeLength = edge;
             return true;
         }
+
+        /// <summary> The runs of RetryAlignCreases (see there); false (nothing of this instance changes) if no rung closes </summary>
+        bool TryAlignCreasesLadder(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            if (AlignCreasesLadder == null) return false;
+            foreach (double angle in AlignCreasesLadder) {
+                if (!(angle > 0) || double.IsInfinity(angle)) continue;
+                var second = (QuadRemesher)MemberwiseClone();
+                second.AlignCreases = true;
+                second.CreaseAngleDegrees = angle;
+                second.RetryAlignCreases = false;     // (no further level)
+                second.ComputeCore();
+                AlignCreasesRunProbe?.Invoke(second, angle);
+                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
+                Adopt(second, caller, 0);
+                AlignCreasesRung = angle;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary> (tests) the feature angle of the remeshed copy of the retry on a remeshed copy: CreaseAngleDegrees with AlignCreases and FeaturePreservingRemeshedCopy, else -1 (plain copy) </summary>
+        internal double RemeshedCopyFeatureAngle => FeaturePreservingRemeshedCopy && AlignCreases ? CreaseAngleDegrees : -1;
+
+        /// <summary> (tests) called with the feature angle (-1: none) of the remeshed copy of the retry on a remeshed copy; null (default) changes nothing </summary>
+        internal Action<double> RemeshedCopyAngleProbe;
+
+        /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, double> AlignCreasesRunProbe;
 
         /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
         internal Action<QuadRemesher> AdaptedRunProbe;
@@ -784,6 +857,7 @@ namespace gs
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
+                second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
                 second.ComputeCore();
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
@@ -817,7 +891,7 @@ namespace gs
         /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
         /// normalized copy of the mesh.
         /// </summary>
-        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge)
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
@@ -826,6 +900,7 @@ namespace gs
             var work = new DMesh3(mesh);
             var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+            if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);
             for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
             var result = new DMesh3(work, true);

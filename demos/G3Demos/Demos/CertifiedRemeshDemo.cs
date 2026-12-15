@@ -8,6 +8,7 @@ namespace G3Demos.Demos
     {
         public string Shape = "sphere";   // sphere | torus | ellipsoid | roundbox | cube | wedge | uploaded
         public double MaxBallRadius = 0.2;
+        public bool RelativeRadius = false;   // MaxBallRadius is a fraction of the input's largest extent
         public int MaxSamples = 5000;
     }
 
@@ -42,7 +43,8 @@ namespace G3Demos.Demos
         public static DemoResult Compute(CertifiedRemeshParams p, UploadedMesh uploaded = null)
         {
             DMesh3 input = Input(p, uploaded);
-            var op = new CertifiedRemesher { MaxBallRadius = p.MaxBallRadius, MaxSamples = Math.Max(500, Math.Min(20000, p.MaxSamples)) };
+            double radius = DemoOptions.Length(p.MaxBallRadius, p.RelativeRadius, input.GetBounds().MaxDim);
+            var op = new CertifiedRemesher { MaxBallRadius = radius, MaxSamples = Math.Max(500, Math.Min(20000, p.MaxSamples)) };
             var sw = Stopwatch.StartNew(); op.Compute(input); sw.Stop();
             bool certified = op.Status == CertifiedRemesher.ResultStatus.Certified;
             bool ok = certified && op.Result != null && op.Result.TriangleCount > 0 && op.Result.IsClosed() && op.Result.Vertices().All(v => v.IsFinite);
@@ -58,7 +60,7 @@ namespace G3Demos.Demos
              .Add("meaning", meaning, ok ? RowState.Good : RowState.Warn)
              .Add("certificate violations", $"{op.Violations.Total}")
              .Add("input / result triangles", $"{input.TriangleCount} / {op.Result?.TriangleCount ?? 0}")
-             .Add("maximum ball radius", MeshCheck.F(p.MaxBallRadius));
+             .Add("maximum ball radius", MeshCheck.F(radius) + (p.RelativeRadius ? $" ({MeshCheck.F(p.MaxBallRadius)} of the input size)" : ""));
             AxisAlignedBox3d bb = input.GetBounds();
             if (op.Result != null && op.Result.TriangleCount > 0) {
                 // how close the result stays to the input (result vertices to the input surface), relative to the input's size

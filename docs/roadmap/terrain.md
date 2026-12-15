@@ -112,6 +112,7 @@ berms and the GeoTIFF reader are later (owner 2026-11-17, plan parked). The item
 
 ### Done / history
 
+- [x] `TerrainBasins` (`#2788`, `#2704`; design [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md), `#2746`): connected depressions, spill levels and lake volumes as a join tree; a flat of equal height is one unit, so rim shelves are no spill (`#2814`). The single-band float GeoTIFF `HeightGrid` reader is merged (`#2715`) with TIFF LZW compression (`#2784`).
 #### Phase 4 items: showcase domain, slope construction, 2D spatial index
 
 - A showcase domain: terrain / GIS (closed out, owner 2026-11-09) and biomedical / orthotics
