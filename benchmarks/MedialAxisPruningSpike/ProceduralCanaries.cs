@@ -470,5 +470,34 @@ namespace MedialAxisPruningSpike
                 throw new InvalidOperationException($"ExactUnion failed: {op.Status}");
             return op.Result;
         }
+
+        public static ProceduralCanary BuildThinUChannelCanary()
+        {
+            // Contractible C-bracket in [-0.5, +0.5] x [-0.5, +0.5] x [-0.2, +0.2] (Betti1 = 0) with a narrow 0.0010
+            // exterior air slit x in [-0.0005, +0.0005] between two 0.0016-thick flanges (R = 0.0008, tip centers
+            // separated by 0.0026 < 0.0025 * normDiag = 0.00367). Disabling the surface-crossing guard merges across
+            // the slit and closes a fake cycle (Betti1 = 1).
+            DMesh3 leftBar = MakeDenseBox(new Vector3d(0.05, 0.50, 0.20), 4);
+            MeshTransforms.Translate(leftBar, new Vector3d(-0.45, 0.0, 0.0));
+            DMesh3 rightBar = MakeDenseBox(new Vector3d(0.05, 0.50, 0.20), 4);
+            MeshTransforms.Translate(rightBar, new Vector3d(0.45, 0.0, 0.0));
+            DMesh3 bottomBar = MakeDenseBox(new Vector3d(0.45, 0.05, 0.20), 4);
+            MeshTransforms.Translate(bottomBar, new Vector3d(0.0, -0.45, 0.0));
+            DMesh3 topLeft = MakeDenseBox(new Vector3d(0.22475, 0.0008, 0.20), 4);
+            MeshTransforms.Translate(topLeft, new Vector3d(-0.22525, 0.4992, 0.0));
+            DMesh3 topRight = MakeDenseBox(new Vector3d(0.22475, 0.0008, 0.20), 4);
+            MeshTransforms.Translate(topRight, new Vector3d(0.22525, 0.4992, 0.0));
+            DMesh3 m = ExactUnion(leftBar, rightBar, bottomBar, topLeft, topRight);
+            double diag = m.CachedBounds.DiagonalLength;
+            return new ProceduralCanary {
+                Name = "mutant_thin_u_channel",
+                Mesh = m,
+                Delta = 0.01 * diag,
+                ExpectedBetti0 = 1,
+                ExpectedBetti1 = 0,
+                ExpectedBranches = 1,
+                Description = "Thin C-bracket with 0.0010 exterior air slit (surface-crossing guard probe)"
+            };
+        }
     }
 }

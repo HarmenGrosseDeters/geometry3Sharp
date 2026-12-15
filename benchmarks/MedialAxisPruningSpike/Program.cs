@@ -11,9 +11,9 @@ using gs;
 
 namespace MedialAxisPruningSpike
 {
-    static class Program
+    internal static class Program
     {
-        static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+        internal static readonly CultureInfo ci = CultureInfo.InvariantCulture;
 
         static readonly PruningMethod[] AllMethods = {
             PruningMethod.RawVoronoi,
@@ -42,7 +42,7 @@ namespace MedialAxisPruningSpike
             CultureInfo.CurrentCulture = ci;
 
             if (args.Length == 0 || args.Contains("--help")) {
-                Console.WriteLine("Usage: MedialAxisPruningSpike [--self-test] [--mutants] [--canaries] [--canary-csv <path>] [--thingi <dir> --skip 0 --limit 50 --csv <path> [--append] [--summary-md <path>]] [--summarize-csv <csvPath> --summary-md <path>]");
+                Console.WriteLine("Usage: MedialAxisPruningSpike [--self-test] [--mutants] [--canaries] [--canary-csv <path>] [--thingi <dir> --skip 0 --limit 50 --csv <path> [--append] [--summary-md <path>]] [--summarize-csv <csvPath> --summary-md <path>] [--diagnose-r3 <dir> [--out <path>]] [--self-test-sb] [--mutants-sb] [--canaries-sb] [--thingi-sb <dir> ...] [--summarize-csv-sb <csvPath> ...]");
                 return 0;
             }
 
@@ -57,15 +57,33 @@ namespace MedialAxisPruningSpike
                 exitCode |= RunSelfTests();
             if (args.Contains("--mutants"))
                 exitCode |= RunMutants();
+            if (args.Contains("--self-test-sb"))
+                exitCode |= ShrinkingBallRunner.RunSelfTests();
+            if (args.Contains("--mutants-sb"))
+                exitCode |= ShrinkingBallRunner.RunMutants();
 
             string canaryCsvPath = ArgVal("--canary-csv");
             string thingiDir = ArgVal("--thingi");
+            string thingiSbDir = ArgVal("--thingi-sb");
             string summarizeCsvPath = ArgVal("--summarize-csv");
+            string summarizeSbCsvPath = ArgVal("--summarize-csv-sb");
+            string diagnoseR3Dir = ArgVal("--diagnose-r3");
+            if (diagnoseR3Dir != null) {
+                string outPath = ArgVal("--out");
+                exitCode |= Round3Diagnosis.Run(diagnoseR3Dir, outPath);
+            }
             bool runCanaries = args.Contains("--canaries") || thingiDir != null;
             bool canaryGateValid = true;
             if (runCanaries) {
-                canaryGateValid = RunCanaries(canaryCsvPath);
+                canaryGateValid = RunCanaries(canaryCsvPath, useShrinkingBall: false);
                 if (!canaryGateValid)
+                    exitCode |= 1;
+            }
+            bool runCanariesSb = args.Contains("--canaries-sb") || thingiSbDir != null;
+            bool canarySbGateValid = true;
+            if (runCanariesSb) {
+                canarySbGateValid = RunCanaries(canaryCsvPath, useShrinkingBall: true);
+                if (!canarySbGateValid)
                     exitCode |= 1;
             }
 
@@ -75,16 +93,28 @@ namespace MedialAxisPruningSpike
                 string csvPath = ArgVal("--csv");
                 string summaryMdPath = ArgVal("--summary-md");
                 bool append = args.Contains("--append");
-                exitCode |= RunThingiEvaluation(thingiDir, skip, limit, csvPath, append, summaryMdPath, canaryGateValid);
+                exitCode |= RunThingiEvaluation(thingiDir, skip, limit, csvPath, append, summaryMdPath, canaryGateValid, useShrinkingBall: false);
+            }
+            if (thingiSbDir != null) {
+                int skip = int.TryParse(ArgVal("--skip"), NumberStyles.Integer, ci, out int sk) ? Math.Max(0, sk) : 0;
+                int limit = int.TryParse(ArgVal("--limit"), NumberStyles.Integer, ci, out int lm) ? lm : 50;
+                string csvPath = ArgVal("--csv");
+                string summaryMdPath = ArgVal("--summary-md");
+                bool append = args.Contains("--append");
+                exitCode |= RunThingiEvaluation(thingiSbDir, skip, limit, csvPath, append, summaryMdPath, canarySbGateValid, useShrinkingBall: true);
             }
             if (summarizeCsvPath != null) {
                 string summaryMdPath = ArgVal("--summary-md");
-                exitCode |= SummarizeThingiCsv(summarizeCsvPath, summaryMdPath, canaryGateValid);
+                exitCode |= SummarizeThingiCsv(summarizeCsvPath, summaryMdPath, canaryGateValid, useShrinkingBall: false);
+            }
+            if (summarizeSbCsvPath != null) {
+                string summaryMdPath = ArgVal("--summary-md");
+                exitCode |= SummarizeThingiCsv(summarizeSbCsvPath, summaryMdPath, canarySbGateValid, useShrinkingBall: true);
             }
             return exitCode;
         }
 
-        static (string Name, double Scale, Matrix3d Rot, Vector3d Trans, bool IsPow2, int Pow2K)[] GetSimilarityAllFrames() => new[] {
+        internal static (string Name, double Scale, Matrix3d Rot, Vector3d Trans, bool IsPow2, int Pow2K)[] GetSimilarityAllFrames() => new[] {
             ("identity", 1.0, Matrix3d.Identity, Vector3d.Zero, true, 0),
             ("utm", 1.0, Matrix3d.Identity, new Vector3d(632117.25, 5712043.5, 113.75), false, 0),
             ("scale 2^-10", 1.0 / 1024.0, Matrix3d.Identity, Vector3d.Zero, true, -10),
@@ -354,11 +384,14 @@ namespace MedialAxisPruningSpike
             return survived == 0 ? 0 : 1;
         }
 
-        static bool RunCanaries(string canaryCsvPath)
+        internal static bool RunCanaries(string canaryCsvPath, bool useShrinkingBall = false)
         {
-            Console.WriteLine("=== STEP 3 PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ===");
+            Console.WriteLine(useShrinkingBall
+                ? "=== ROUND 3 SHRINKING-BALL PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ==="
+                : "=== STEP 3 PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ===");
             var canaries = ProceduralCanaries.BuildAll();
             var runner = new MedialPruningRunner();
+            var sbExtractor = useShrinkingBall ? new ShrinkingBallMedialExtractor() : null;
 
             StreamWriter csv = null;
             int csvRows = 0;
@@ -423,7 +456,7 @@ namespace MedialAxisPruningSpike
                     var iso1Pts = new Dictionary<PruningMethod, List<Vector3d>>();
 
                     foreach (var (vName, vMesh) in variants) {
-                        var ext = runner.Extract(vMesh);
+                        var ext = sbExtractor != null ? sbExtractor.Extract(vMesh) : runner.Extract(vMesh);
                         var evals = new Dictionary<PruningMethod, PrunedGraphMetrics>();
                         Console.WriteLine($"    [{vName,-5} tris={vMesh.TriangleCount,5} solidB=({ext.InputSolidBetti0},{ext.InputSolidBetti1},{ext.InputSolidBetti2}) pre=({ext.RawPreNodes}N,{ext.RawPreFaces}F,{ext.RawPreBranches}B) -> base=({ext.Nodes.Count}N,{ext.Faces.Count}F) collapse={ext.BaseCollapseMs:F1}ms]");
                         Console.WriteLine("      Method            |    N/  F/ B (S:sm/lg, C-Rc) | Betti   | GT_SpurB | Chmf% /2SHaus% | GT_Loss/Excur%");
@@ -533,7 +566,7 @@ namespace MedialAxisPruningSpike
             return allGateValid;
         }
 
-        sealed class SummaryRow
+        internal sealed class SummaryRow
         {
             public PruningMethod Method;
             public int Nodes, Edges, Faces, Leaves, Junctions, SheetCount, SmallSheets, LargeSheets, CurveBranches, RimChords, Branches;
@@ -541,8 +574,8 @@ namespace MedialAxisPruningSpike
             public double CovFrac, MaxGapDiag, ChamferDiag, HausAToBDiag, HausBToADiag, TwoSidedHausDiag, RuleMs;
         }
 
-        static int RunThingiEvaluation(
-            string dir, int skip, int limit, string csvPath, bool append, string summaryMdPath, bool canaryGateValid)
+        internal static int RunThingiEvaluation(
+            string dir, int skip, int limit, string csvPath, bool append, string summaryMdPath, bool canaryGateValid, bool useShrinkingBall = false)
         {
             if (!Directory.Exists(dir)) {
                 Console.Error.WriteLine($"Thingi10K directory not found: {dir}");
@@ -554,8 +587,11 @@ namespace MedialAxisPruningSpike
                 .Take(limit)
                 .ToArray();
 
-            Console.WriteLine($"=== STEP 3 THINGI10K EVALUATION (canaryGate={(canaryGateValid ? "VALID" : "INVALID")}, skip={skip}, count={files.Length}) ===");
+            Console.WriteLine(useShrinkingBall
+                ? $"=== ROUND 3 SHRINKING-BALL THINGI10K EVALUATION (canaryGate={(canaryGateValid ? "VALID" : "INVALID")}, skip={skip}, count={files.Length}) ==="
+                : $"=== STEP 3 THINGI10K EVALUATION (canaryGate={(canaryGateValid ? "VALID" : "INVALID")}, skip={skip}, count={files.Length}) ===");
             var runner = new MedialPruningRunner { TimeoutSeconds = 20.0 };
+            var sbExtractor = useShrinkingBall ? new ShrinkingBallMedialExtractor() : null;
 
             StreamWriter csvWriter = null;
             int csvRowCount = 0;
@@ -662,7 +698,7 @@ namespace MedialAxisPruningSpike
                             wallTimes.Add(wallMs);
                         }
 
-                        var ext = runner.Extract(vMesh);
+                        var ext = sbExtractor != null ? sbExtractor.Extract(vMesh) : runner.Extract(vMesh);
                         if (ext.TimedOut) timeoutCount++;
                         if (vName == "clean") {
                             extractCleanTimes.Add(ext.ExtractMs);
@@ -772,7 +808,7 @@ namespace MedialAxisPruningSpike
                     extractCleanTimes, collapseCleanTimes, wallTimes,
                     lambda1RuleTimes, flowExclRuleTimes, lambda1TotalTimes, flowExclTotalTimes,
                     preRawClean, preRawIso1, preRawIso2, solidBettiMap, rawVariantBetti,
-                    cleanData, noisyData, iso1Data, iso2Data);
+                    cleanData, noisyData, iso1Data, iso2Data, useShrinkingBall);
 
                 Console.WriteLine();
                 Console.WriteLine(reportText);
@@ -789,7 +825,7 @@ namespace MedialAxisPruningSpike
             }
         }
 
-        static int SummarizeThingiCsv(string csvPath, string summaryMdPath, bool canaryGateValid)
+        internal static int SummarizeThingiCsv(string csvPath, string summaryMdPath, bool canaryGateValid, bool useShrinkingBall = false)
         {
             if (!File.Exists(csvPath)) {
                 Console.Error.WriteLine($"CSV file not found: {csvPath}");
@@ -945,7 +981,7 @@ namespace MedialAxisPruningSpike
                 extractCleanTimes, collapseCleanTimes, wallTimes,
                 lambda1RuleTimes, flowExclRuleTimes, lambda1TotalTimes, flowExclTotalTimes,
                 preRawClean, preRawIso1, preRawIso2, solidBettiMap, rawVariantBetti,
-                cleanData, noisyData, iso1Data, iso2Data);
+                cleanData, noisyData, iso1Data, iso2Data, useShrinkingBall);
 
             Console.WriteLine();
             Console.WriteLine(reportText);
@@ -972,7 +1008,8 @@ namespace MedialAxisPruningSpike
             Dictionary<(string id, PruningMethod m), SummaryRow> cleanData,
             Dictionary<(string id, PruningMethod m), SummaryRow> noisyData,
             Dictionary<(string id, PruningMethod m), SummaryRow> iso1Data,
-            Dictionary<(string id, PruningMethod m), SummaryRow> iso2Data)
+            Dictionary<(string id, PruningMethod m), SummaryRow> iso2Data,
+            bool useShrinkingBall = false)
         {
             var sb = new StringBuilder();
             double medIsoRatio = isoTriRatios.Count > 0 ? Median(isoTriRatios) : 0.0;
@@ -981,7 +1018,9 @@ namespace MedialAxisPruningSpike
             double medTris = triCounts.Count > 0 ? Median(triCounts) : 0;
             double maxTris = triCounts.Count > 0 ? triCounts.Max() : 0;
 
-            sb.AppendLine("# Thingi10K 50-Model Evaluation Summary");
+            sb.AppendLine(useShrinkingBall
+                ? "# Thingi10K 50-Model Evaluation Summary (Round 3 — Sphere-Shrinking Medial Axis)"
+                : "# Thingi10K 50-Model Evaluation Summary");
             sb.AppendLine();
             sb.AppendLine($"- **Canary gate:** `{(canaryGateValid ? "VALID" : "INVALID")}`");
             sb.AppendLine($"- **Dataset & selection:** `{closedCount}/{loadedCount}` closed manifold Thingi10K meshes (`{minTris:F0}`–`{maxTris:F0}` tris, median `{medTris:F0}` tris; seed `20261214`), `delta = 0.01 * diag`, registered `1%` boundary noise (`amp = 1.0 * delta`).");
@@ -998,8 +1037,8 @@ namespace MedialAxisPruningSpike
             sb.AppendLine();
             sb.AppendLine("| Stage / Routine | Median (ms) | p90 (ms) | Max (ms) |");
             sb.AppendLine("|---|---|---|---|");
-            AddTimeLine("Extract (Delaunay + Winding + BaseCollapse)", extractTimes);
-            AddTimeLine("BaseCollapse (within Extract)", collapseTimes);
+            AddTimeLine(useShrinkingBall ? "Extract (ShrinkingBall + Consolidation + 3CellCollapse)" : "Extract (Delaunay + Winding + BaseCollapse)", extractTimes);
+            AddTimeLine(useShrinkingBall ? "Consolidation + 3CellCollapse (within Extract)" : "BaseCollapse (within Extract)", collapseTimes);
             AddTimeLine("Rule only: LambdaMA1x (skeleton baseline)", lambda1RuleTimes);
             AddTimeLine("Rule only: CarriedFlowExcl (0.5x)", flowRuleTimes);
             AddTimeLine("Total Extract + LambdaMA1x", lambda1TotalTimes);
@@ -1139,10 +1178,15 @@ namespace MedialAxisPruningSpike
             sb.AppendLine($"- Evaluated pairs across all Thingi10K variants (`clean`, `1% noisy`, `iso1x`, `iso2x`): `{luneTotalVariants}`.");
             sb.AppendLine($"- Pairs with ANY metric difference: `{luneAnyDiff}/{luneTotalVariants}` (`{luneBranchDiff}` with branch-count delta); `max|dNodes| = {maxNodeDelta}`, `max|dBranches| = {maxBranchDelta}`, `max|dGap/Diag| = {maxGapDelta:E3}`.");
             sb.AppendLine();
+            if (useShrinkingBall) {
+                sb.Append(ShrinkingBallRunner.BuildAdditionalReportSections(
+                    cleanIds, cleanData, noisyData, iso1Data, iso2Data, rawVariantBetti, solidBettiMap,
+                    extractTimes, wallTimes, lambda1TotalTimes, flowTotalTimes));
+            }
             return sb.ToString();
         }
 
-        static double Pct(IEnumerable<double> seq, double q)
+        internal static double Pct(IEnumerable<double> seq, double q)
         {
             var s = seq.OrderBy(x => x).ToList();
             if (s.Count == 0) return 0.0;
@@ -1150,14 +1194,14 @@ namespace MedialAxisPruningSpike
             return s[idx];
         }
 
-        static double Median(IEnumerable<double> seq)
+        internal static double Median(IEnumerable<double> seq)
         {
             var s = seq.OrderBy(x => x).ToList();
             if (s.Count == 0) return 0.0;
             return s.Count % 2 == 1 ? s[s.Count / 2] : 0.5 * (s[s.Count / 2 - 1] + s[s.Count / 2]);
         }
 
-        static DMesh3 LoadStl(string file)
+        internal static DMesh3 LoadStl(string file)
         {
             var builder = new DMesh3Builder();
             IOReadResult rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
@@ -1169,7 +1213,7 @@ namespace MedialAxisPruningSpike
             return m;
         }
 
-        static double ComputeSurfaceArea(DMesh3 m)
+        internal static double ComputeSurfaceArea(DMesh3 m)
         {
             double sum = 0.0;
             foreach (int tid in m.TriangleIndices()) {
@@ -1180,7 +1224,7 @@ namespace MedialAxisPruningSpike
             return sum;
         }
 
-        static DMesh3 RemeshOnce(DMesh3 startMesh, IProjectionTarget projectTarget, double targetEdge, int passes, bool preserveFeatures, out bool timedOut)
+        internal static DMesh3 RemeshOnce(DMesh3 startMesh, IProjectionTarget projectTarget, double targetEdge, int passes, bool preserveFeatures, out bool timedOut)
         {
             var m = new DMesh3(startMesh);
             var r = new Remesher(m);
@@ -1202,7 +1246,7 @@ namespace MedialAxisPruningSpike
             return m;
         }
 
-        static DMesh3 ScaleMeshExact2k(DMesh3 input, int k)
+        internal static DMesh3 ScaleMeshExact2k(DMesh3 input, int k)
         {
             var copy = new DMesh3(input);
             foreach (int vid in copy.VertexIndices()) {
@@ -1212,7 +1256,7 @@ namespace MedialAxisPruningSpike
             return copy;
         }
 
-        static DMesh3 TransformMesh(DMesh3 input, double scale, Matrix3d rot, Vector3d trans)
+        internal static DMesh3 TransformMesh(DMesh3 input, double scale, Matrix3d rot, Vector3d trans)
         {
             var copy = new DMesh3(input);
             foreach (int vid in copy.VertexIndices()) {
@@ -1222,7 +1266,7 @@ namespace MedialAxisPruningSpike
             return copy;
         }
 
-        static DMesh3 PermuteMesh(DMesh3 input, int seed)
+        internal static DMesh3 PermuteMesh(DMesh3 input, int seed)
         {
             var rng = new Random(seed);
             int[] vids = input.VertexIndices().ToArray();
@@ -1247,7 +1291,7 @@ namespace MedialAxisPruningSpike
             return outMesh;
         }
 
-        static ulong FnvHash(string s)
+        internal static ulong FnvHash(string s)
         {
             ulong h = 14695981039346656037UL;
             foreach (char c in s) {

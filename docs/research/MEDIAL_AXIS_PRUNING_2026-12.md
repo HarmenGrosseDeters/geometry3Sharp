@@ -1,6 +1,6 @@
 # Robust Medial Axis & Skeleton Pruning on Noisy Meshes (Literature Study, Z3 Proofs & Step 3 Spike)
 
-Status: Research Track 3, Steps 1–3 (2026-12-14). Covers primary-paper synthesis across 8 domains, Z3 local configuration proofs ([`medial_pruning_flow.py`](../../tools/Z3Pilot/medial_pruning_flow.py)), standalone Step 3 spike ([`MedialAxisPruningSpike`](../../benchmarks/MedialAxisPruningSpike/README.md)), and Z3 frame-tie side search ([`frame_tie_search.py`](../../tools/Z3Pilot/frame_tie_search.py)). Zero library code changed; tracked in [issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782). Verdict: Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518).
+Status: Research Track 3, Steps 1–3 (Rounds 1–3, 2026-12-15). Covers primary-paper synthesis across 8 domains, Z3 local configuration proofs ([`medial_pruning_flow.py`](../../tools/Z3Pilot/medial_pruning_flow.py)), standalone Step 3 spikes ([`MedialAxisPruningSpike`](../../benchmarks/MedialAxisPruningSpike/README.md)), and Z3 frame-tie side search ([`frame_tie_search.py`](../../tools/Z3Pilot/frame_tie_search.py)). Zero library code changed; tracked in [issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782). Verdict: Stopped, cause understood: runtime and branch reduction miss the bars (`48.1%` matched-coverage `SpurB` reduction `< 50%`, `7.97x` `MeshWallThickness(IS)` `> 3x`, `89518` resolved; no pivot, no CI edit for Z3).
 
 This report expands and verifies from full primary papers the initial 2026-12-12 sketch in [ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md](ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md), documents two Z3 refutations of that note, and evaluates the pre-registered kill rule on 9 procedural canaries and 50 closed manifold Thingi10K meshes before any GX library design work.
 
@@ -254,11 +254,49 @@ Noisy `SpurB` below is `max(0, noisy.Branches - clean.Branches)` and `SpurB Pool
 | **3. Homology (`Betti`), `2^k` Scaling & `Similarity.All()`** | `2^k` (`4/4`), perm (`4/4`), `Similarity.All()` (`8/8` structural), `0.0%` break vs `RawVoronoi`; noisy Z3 `b2 > 0` on `2/5` fixtures. | Pruning operator: `0.0%` break vs `RawVoronoi` (`200/200`). End-to-end vs `InputSolidBetti`: **Killed** (`78%/100%/64%/68%` break already on `RawVoronoi`). $\beta_2 > 0$ from unfilled dual 3-cells understood; `rb1 != sb1` is **cause not understood**. | **Stopped, cause not understood (pruning operator PASS vs `RawVoronoi`; `RawVoronoi` vs `InputSolidBetti` fails: $\beta_2 > 0$ voids understood, `rb1 != sb1` incl. `id=89518` cause not understood)** |
 | **4. Runtime (`<= 3x` baseline & `<= 20 s`)** | Sub-second on all 9 procedural canaries (`276 ms` max collapse on clean). | vs `LambdaMA1x`: `1.03x` total / `1.76x` rule-only (**PASS**). vs `MeshWallThickness(IS)`: `4.50x` med / `16.54x` p90, and `1/50` clean (`id=112920`, `25.7 s`) exceeds `20 s` (**Killed**). | **KILL TRIGGERED vs `MeshWallThickness(IS)` & `20 s` max (PASS vs `LambdaMA1x`)** |
 
-### 7.5 Weakest Point & Recommendation for GX Cross-Review
+### 7.5 Weakest Point & Recommendation (Round 2 Raw Delaunay Dual)
 
-- **Overall verdict:** **Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518)** — stop library `mesh_ops/` implementation built on a raw Delaunay dual 2-skeleton. While the Round-2 `ReduceBaseComplex` pre-pass proves clean/remeshed structural known-gain canaries (`0.0%` drift, `81–95%` noise reduction), unconditional Thingi10K testing triggers pre-registered Kill Criteria 1, 2, 3 (end-to-end base Betti), and 4 (`MeshWallThickness` ratio + `id=112920` `25.7 s`).
-- **Weakest point:** The raw interior Delaunay Voronoi 2-skeleton is neither topologically equivalent to the input solid (`78%` clean / `100%` noisy `RawVoronoi` vs `InputSolidBetti` mismatches) nor closed under Type-1 rim peeling without generating small detached sheet islands (`33.1%` pooled noise reduction on Thingi10K, `47.4%` remesh drift). In addition, coupling `O(r^2 * delta)` `SphereLuneVolume` directly with `O(h^2)` per-tet solid-angle footprints introduces tessellation sensitivity on fine patches near thick regions.
-- **Prerequisites before any GX library retry:** Replace raw winding-filtered Delaunay 2-complex extraction with a pocket-free homotopy-guaranteed interior medial complex (e.g., integer voxel cores or filtered polar dual complexes that contract 3-cells as well as 2-cells), enforce rim-connected Type-1 face collapse so peeling cannot mint new small sheet components, and decouple the exclusive-volume flow estimator from `O(h^2)` per-triangle footprint density.
+- **Overall verdict (Round 2 raw Delaunay dual):** **Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518)** — stop library `mesh_ops/` implementation built on a raw Delaunay dual 2-skeleton. Both open Round 2 causes are resolved in Round 3 below (§7.6).
+- **Weakest point (Round 2):** The raw interior Delaunay Voronoi 2-skeleton is neither topologically equivalent to the input solid (`78%` clean / `100%` noisy `RawVoronoi` vs `InputSolidBetti` mismatches) nor closed under Type-1 rim peeling without generating small detached sheet islands (`33.1%` pooled noise reduction on Thingi10K, `47.4%` remesh drift). In addition, coupling `O(r^2 * delta)` `SphereLuneVolume` directly with `O(h^2)` per-tet solid-angle footprints introduces tessellation sensitivity on fine patches near thick regions.
+- **Round 3 scope (executed before any library code):** Diagnose both Round 2 open causes (`r3_failure_diagnosis.txt`), pre-register and evaluate an alternative sphere-shrinking medial axis (`ShrinkingBallMedial.cs`) against the same 4 criteria, canaries, and Thingi50 at `1%` noise + `2x` remesh (§7.6).
+
+### 7.6 Round 3: Failure Diagnosis & Sphere-Shrinking Medial Axis (`#2782`)
+
+#### 7.6.1 Diagnosis of Round 2 Open Causes (`r3_failure_diagnosis.txt`)
+
+- **`RawVoronoi` `iso1x -> iso2x` CAD curvelet drift ([`Round3Diagnosis.cs`](../../benchmarks/MedialAxisPruningSpike/Round3Diagnosis.cs), [`r3_failure_diagnosis.txt`](../../benchmarks/MedialAxisPruningSpike/results/r3_failure_diagnosis.txt)):**
+  - `118916`: `RawBase` `9 -> 54` (`0` vanished / `45` appeared, `45/45` `REPART_ON_SHEET`), `r/hLoc` median `0.28` (`45/45` `r < hLoc`), `Betti` `(1,7,2) -> (1,7,1)`.
+  - `1501547`: `RawBase` `47 -> 192` (`1` vanished / `146` appeared, `146/146` `REPART_ON_SHEET`), `r/hLoc` median `0.49` (`97/146` `r < hLoc`), `Betti` `(1,9,0) -> (1,64,41)`.
+  - `985343`: `RawBase` `497 -> 1421` (`0` vanished / `924` appeared, `924/924` `REPART_ON_SHEET`), `r/hLoc` median `0.07` (`924/924` `r < hLoc`), `Betti` `(1,36,1) -> (1,29,0)`.
+  - Across all 3 models, all `1,115` appeared branches (`45 + 146 + 924`) have `geomAbsent = 0` and `repartitionedWithinTau = 1,115` (`100%` sheet repartitioning where `r < hLoc`).
+- **Model `89518` (`rb1=4 < sb1=5` at `iso2x`, `diag=103.446017`):**
+  - Shortest $H_1$ cycle matching identifies the lost handle as `iso1x L1` (`centroid=(7.318, 29.898, 6.531)`, `len/diag=0.7728`, `rMin=0.8686`, `rMin/hIso2=0.256`; nearest clean loop `L4` has `rMin=0.2306`, `rMin/hIso2=0.068`).
+  - Baseline `iso2x` loses the loop already in `primalTetB=(1,1,0)` and `baseB=(1,4,0)`. Ablations confirm surface under-sampling relative to the dual: `SkipFF` stays `(1,4,0)` (not flood-fill), `MultiPt` gives `(1,7,0)`, `ForceSubdiv2` gives `(1,6,0)`, and both `ForceSubdiv3` and `iso4x` (`hIso4=2.396839`) recover exact `(1,5,0)`.
+
+#### 7.6.2 Sphere-Shrinking Medial Axis Alternative (`ShrinkingBallMedial.cs`)
+
+To eliminate Delaunay dual rim fragmentation, Round 3 pre-registered on `#2782` a Ma–Bae–Choi (2012) sphere-shrinking medial axis extractor ([`ShrinkingBallMedial.cs`](../../benchmarks/MedialAxisPruningSpike/ShrinkingBallMedial.cs), [`ShrinkingBallRunner.cs`](../../benchmarks/MedialAxisPruningSpike/ShrinkingBallRunner.cs)) paired with smooth edge-midpoint seeds, an exact active-set 3D MEB contact circumradius, ball consolidation (`0.25`, swallow `1.05`), winding filtering (`> 0.5`), `GF(2)` homology-preserving 2-cell filling and Whitehead 3-cell collapse, plus the shared `ReduceBaseComplex` and `CarriedFlowExcl` rule. Pre-run gate verified before Thingi50: `--self-test-sb` `ALL PASSED` (`2^k` `4/4`, perm `4/4`, noise, all 4 `Similarity.All()` suites), `--mutants-sb` `8/8 KILLED`, and `--canaries-sb` `CANARY GATE: VALID` (`648` rows).
+
+#### 7.6.3 Round 3 Thingi50 Per-Criterion Scorecard ([`thingi50_sb_summary.md`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_sb_summary.md))
+
+Measured over `50/50` closed manifold Thingi10K meshes (`1044`–`14802` tris, median `3548`; `50/50` closed `iso1x -> iso2x` pairs, ratio med `1.97x`, p90 `2.17x`; `0` timeouts across `3,600` rows in [`thingi50_sb_results.csv`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_sb_results.csv)):
+
+| Criterion (`#2782`) | Canary Result | Round 3 Thingi50 Result (1% Noise / `2x` Remesh) | Verdict |
+|---|---|---|---|
+| **Canary Gate** | `CANARY GATE: VALID` (`[1, 1, 3]` exact `B`, `Betti`, `0.0%` drift, `GT 2S-Haus <= 6%`, `8/8` mutants) | `50/50` closed pairs, `0` dropped remeshes, `0` timeouts | **PASS (Run Valid)** |
+| **1. Spurious Branch Reduction (`>= 50%` vs `LengthPrune` at matched loss)** | `CarriedFlowExcl` beats `LengthPrune` on noisy tube/torus/Y-tube | `61.9%` vs fixed `Len2x`; **`48.1%`** at matched `CovFrac` (95% CI `[23.7%, 68.6%]`; `37W/2T/11L`); `57.2%` at matched `MaxGapDiag` (`37W/4T/9L`) | **MISSES BAR (`48.1% < 50%`)** |
+| **2. `2x` Uniform Isotropic Remesh (`<= 25%` branch drift)** | `0.0%` drift on all 3 structural canaries | `CarriedFlowExcl` **`0.0%` med** / `66.7%` p90 (95% CI `[0.0%, 0.0%]` vs `57.0%` `LenMatched`); `RawVoronoi` `0.0%` / `50.0%`; `118916` `0.0%`, `1501547` `0.0%`, `985343` `4.5%`, `89518` `0.0%` | **PASS** |
+| **3. Homology (`Betti`), `2^k` & `Similarity.All()`** | `2^k` (`4/4`), perm (`4/4`), `Similarity.All()` (`8/8` structural), `0.0%` break vs `RawVoronoi` | Operator `0.0%` vs `RawVoronoi` (`200/200`), `b2=0` (`200/200`), **`89518` resolved** (`(1,5,0)`); `RawVoronoi` vs `InputSolidBetti` breaks drop to `60%/98%/44%/42%` | **Prune PASS; `89518` resolved; `b0`/`b1` pockets remain** |
+| **4. Runtime (`<= 3x` baseline & `<= 20 s`)** | Sub-second on structural canaries | Clean `Extract + CarriedFlowExcl`: med `2127.2 ms`, p90 `5838.3 ms`, max `15284.1 ms <= 20 s`; `1.01x` `Extract + LambdaMA1x`; **`7.97x` `MeshWallThickness(IS)`** (`269.6 ms`, p90 `20.01x`) | **MISSES `3x` BAR (`7.97x > 3x`)** |
+
+- **Additional Round 3 observations:**
+  - `SphereLuneVolume` cancellation fix (`CarriedFlowExcl` vs `CarriedFlowExclLegacyLune`): `0/200` Thingi10K pairs differ (`max|dNodes| = 0`, `max|dBranches| = 0`).
+  - `RawVoronoi` vs `InputSolidBetti` breaks have `b2 = 0` on all `200/200` runs (`clean`: `b0=4, b1>sb1=27, b1<sb1=1 [128344]`; `noisy`: `b0=45, b1>sb1=48, b1<sb1=1 [128344]`; `iso1x`: `b0=12, b1>sb1=13, b1<sb1=2 [116875, 128344]`; `iso2x`: `b0=11, b1>sb1=12, b1<sb1=3 [116875, 128344, 145508]`). Model `128344` (`3,598` tris, signed volume `-3216.99`) yields `0` clean balls because `ShrinkingBallMedial.cs` checks signed `WindingNumber > 0.5` without `Math.Abs` on inward-oriented solids.
+
+#### 7.6.4 Final Verdict & Weakest Point
+
+- **Final verdict:** **Stopped, cause understood: runtime and branch reduction miss the bars** (`48.1%` at matched coverage `< 50%`; `7.97x` `MeshWallThickness(IS)` `> 3x`; max `15.28 s <= 20 s`), with `iso2x` branch drift cut to `0.0%` median and `89518` resolved (`(1,5,0)` across `clean / iso1x / iso2x`). **No pivot and no CI edit for Z3.**
+- **Weakest point:** Matched-coverage branch reduction (`48.1%`, 95% CI `[23.7%, 68.6%]`) rests on `50` Thingi10K models (`10/50` clamped at ladder endpoints, and `1/50` inward-oriented mesh `128344` returning `0` clean shrinking balls due to signed `WindingNumber > 0.5`), while `RawVoronoi` vs `InputSolidBetti` still breaks on `60%/98%/44%/42%` (`b0`/`b1` splits on noisy/thin pockets).
 
 
 ## 8. Side Investigation: Z3 Search for Frame-Dependent Ties in Exact Decisions

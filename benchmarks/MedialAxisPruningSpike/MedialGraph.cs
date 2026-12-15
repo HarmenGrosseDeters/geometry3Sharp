@@ -122,9 +122,18 @@ namespace MedialAxisPruningSpike
         public double BaseCollapseMs;
         public double ExtractMs;
         public bool TimedOut;
+        public int FloodFillFlippedCount;
+        public int MultiPointRejectedNearBaryCount;
+        public int DualFacesRejectedAllDeg2;
+        public int PrimalTetBetti0;
+        public int PrimalTetBetti1;
+        public int PrimalTetBetti2;
         public List<MedialNode> Nodes = new List<MedialNode>();
         public List<MedialEdge> Edges = new List<MedialEdge>();
         public List<MedialFace> Faces = new List<MedialFace>();
+        public List<MedialNode> RawPreNodesList;
+        public List<MedialEdge> RawPreEdgesList;
+        public List<MedialFace> RawPreFacesList;
         public Vector3d[] SamplePositionsNorm;
         public double[] SampleAreasNorm;
     }
@@ -138,6 +147,11 @@ namespace MedialAxisPruningSpike
     {
         public MutantMode Mutant { get; set; } = MutantMode.None;
         public double TimeoutSeconds { get; set; } = 25.0;
+        public bool SkipPocketFloodFill { get; set; } = false;
+        public bool UseMultiPointInteriorTest { get; set; } = false;
+        public int ForceSubdiv { get; set; } = 0;
+        public bool ComputePrimalTetBetti { get; set; } = false;
+        public bool CapturePreComplex { get; set; } = false;
 
         // Per-instance cached reference solely verified to invalidate cleanly across different meshes/stamps/modes.
         DMesh3 lastMesh;
@@ -288,6 +302,8 @@ namespace MedialAxisPruningSpike
                     if (subdiv < 2) subdiv = 2;
                     if (subdiv > 6) subdiv = 6;
                 }
+                if (ForceSubdiv >= 2 && subdiv < ForceSubdiv)
+                    subdiv = ForceSubdiv;
 
                 if (subdiv <= 1) {
                     double share = area / 3.0;
@@ -408,12 +424,24 @@ namespace MedialAxisPruningSpike
                 cellVols[c] = tetVol;
 
                 Vector3d bary = 0.25 * (p0 + p1 + p2 + p3);
-                if (IsPointInside(tree, bary))
-                    isInterior[c] = true;
+                if (IsPointInside(tree, bary)) {
+                    if (UseMultiPointInteriorTest) {
+                        bool c0 = IsPointInside(tree, 0.75 * p0 + 0.25 * bary);
+                        bool c1 = IsPointInside(tree, 0.75 * p1 + 0.25 * bary);
+                        bool c2 = IsPointInside(tree, 0.75 * p2 + 0.25 * bary);
+                        bool c3 = IsPointInside(tree, 0.75 * p3 + 0.25 * bary);
+                        if (c0 && c1 && c2 && c3)
+                            isInterior[c] = true;
+                        else
+                            res.MultiPointRejectedNearBaryCount++;
+                    } else {
+                        isInterior[c] = true;
+                    }
+                }
             }
 
             // Repair trapped internal non-interior pockets when solid has Betti2 == 0 via exterior flood fill from superbox.
-            if (res.InputSolidBetti2 == 0) {
+            if (res.InputSolidBetti2 == 0 && !SkipPocketFloodFill) {
                 var reached = new bool[maxCell];
                 var qInf = new Queue<int>();
                 foreach (int c in dt.CellIndices()) {
@@ -433,8 +461,10 @@ namespace MedialAxisPruningSpike
                     }
                 }
                 foreach (int c in dt.CellIndices()) {
-                    if (isFiniteCell[c] && !isInterior[c] && !reached[c])
+                    if (isFiniteCell[c] && !isInterior[c] && !reached[c]) {
                         isInterior[c] = true;
+                        res.FloodFillFlippedCount++;
+                    }
                 }
             }
 
@@ -475,6 +505,13 @@ namespace MedialAxisPruningSpike
                     foreach (int cDrop in components[ci].Cells)
                         isInterior[cDrop] = false;
                 }
+            }
+
+            if (ComputePrimalTetBetti) {
+                var primalBetti = ComputePrimalTetComplexBetti(dt, isInterior);
+                res.PrimalTetBetti0 = primalBetti.Betti0;
+                res.PrimalTetBetti1 = primalBetti.Betti1;
+                res.PrimalTetBetti2 = primalBetti.Betti2;
             }
 
             var cellRecords = new List<(int CellId, MedialNode Node, Vector3d Bary, Index4i DtVerts, Vector3d[] Pts)>();
@@ -691,8 +728,10 @@ namespace MedialAxisPruningSpike
                         break;
                     }
                 }
-                if (!allDeg2)
+                if (!allDeg2) {
+                    res.DualFacesRejectedAllDeg2++;
                     continue;
+                }
 
                 int startV = int.MaxValue;
                 foreach (int v in vertDeg.Keys)
@@ -759,6 +798,11 @@ namespace MedialAxisPruningSpike
             res.RawPreBetti0 = preTopo.Betti0;
             res.RawPreBetti1 = preTopo.Betti1;
             res.RawPreBetti2 = preTopo.Betti2;
+            if (CapturePreComplex || ComputePrimalTetBetti) {
+                res.RawPreNodesList = new List<MedialNode>(nodesList);
+                res.RawPreEdgesList = new List<MedialEdge>(edgesList);
+                res.RawPreFacesList = new List<MedialFace>(facesList);
+            }
 
             if (Mutant != MutantMode.DisableBaseCollapse) {
                 ReduceBaseComplex(nodesList, edgesList, facesList, Mutant != MutantMode.DisableCanonicalSort,
@@ -773,7 +817,7 @@ namespace MedialAxisPruningSpike
             return res;
         }
 
-        static (int Betti0, int Betti1, int Betti2, bool IsManifold) ComputeInputSolidBetti(DMesh3 mesh)
+        internal static (int Betti0, int Betti1, int Betti2, bool IsManifold) ComputeInputSolidBetti(DMesh3 mesh)
         {
             if (mesh == null || mesh.TriangleCount == 0)
                 return (0, 0, 0, false);
@@ -866,7 +910,7 @@ namespace MedialAxisPruningSpike
             return (b0, b1, b2, isManifold);
         }
 
-        static void ReduceBaseComplex(
+        internal static void ReduceBaseComplex(
             List<MedialNode> rawNodes,
             List<MedialEdge> rawEdges,
             List<MedialFace> rawFaces,
@@ -2844,7 +2888,7 @@ namespace MedialAxisPruningSpike
             }
         }
 
-        readonly struct ComplexTopology
+        internal readonly struct ComplexTopology
         {
             public readonly int Betti0;
             public readonly int Betti1;
@@ -2876,7 +2920,7 @@ namespace MedialAxisPruningSpike
             }
         }
 
-        static ComplexTopology Compute2ComplexTopology(List<MedialNode> normNodes, List<MedialEdge> edges, List<MedialFace> faces)
+        internal static ComplexTopology Compute2ComplexTopology(List<MedialNode> normNodes, List<MedialEdge> edges, List<MedialFace> faces)
         {
             int nV = normNodes.Count;
             if (nV == 0)
@@ -3166,7 +3210,7 @@ namespace MedialAxisPruningSpike
             return new ComplexTopology(b0, Math.Max(0, b1), Math.Max(0, b2), leaves, junctions, sheetCount, smallSheets, largeSheets, curveBranches, rimChords);
         }
 
-        static int[] XorSortedArrays(int[] a, int[] b)
+        internal static int[] XorSortedArrays(int[] a, int[] b)
         {
             var res = new List<int>(a.Length + b.Length);
             int i = 0, j = 0;
@@ -3495,7 +3539,7 @@ namespace MedialAxisPruningSpike
             return Math.Acos(minDot) * (180.0 / Math.PI);
         }
 
-        static int CompareVecLex(Vector3d u, Vector3d v)
+        internal static int CompareVecLex(Vector3d u, Vector3d v)
         {
             int cmp = u.x.CompareTo(v.x);
             if (cmp != 0) return cmp;
@@ -3558,7 +3602,7 @@ namespace MedialAxisPruningSpike
             return -1;
         }
 
-        static bool IsFinite(Vector3d v)
+        internal static bool IsFinite(Vector3d v)
         {
             return !(double.IsNaN(v.x) || double.IsNaN(v.y) || double.IsNaN(v.z)
                   || double.IsInfinity(v.x) || double.IsInfinity(v.y) || double.IsInfinity(v.z));
@@ -3567,6 +3611,499 @@ namespace MedialAxisPruningSpike
         static Vector3d ScaleVec(Vector3d v, int k)
         {
             return new Vector3d(Math.ScaleB(v.x, k), Math.ScaleB(v.y, k), Math.ScaleB(v.z, k));
+        }
+
+        internal static Vector3d ScaleVector(Vector3d v, int k) => ScaleVec(v, k);
+
+        internal enum BranchKind
+        {
+            LargeSheet,
+            SmallSheet,
+            CurveBranch,
+            RimChord
+        }
+
+        internal sealed class BranchRecord
+        {
+            public int Index;
+            public BranchKind Kind;
+            public int FaceCount;
+            public int EdgeCount;
+            public List<int> OrigNodeIds = new List<int>();
+        }
+
+        internal static List<BranchRecord> ExtractBranchDecomposition(
+            List<MedialNode> normNodes, List<MedialEdge> edges, List<MedialFace> faces)
+        {
+            var result = new List<BranchRecord>();
+            int nV = normNodes.Count;
+            if (nV == 0)
+                return result;
+
+            int nE = edges.Count;
+            int nF = faces.Count;
+
+            int[] ufQ = new int[nV];
+            for (int i = 0; i < nV; ++i) ufQ[i] = i;
+            int FindQ(int x) { while (ufQ[x] != x) { ufQ[x] = ufQ[ufQ[x]]; x = ufQ[x]; } return x; }
+
+            foreach (MedialEdge e in edges) {
+                double rA = normNodes[e.A].Radius;
+                double rB = normNodes[e.B].Radius;
+                double maxR = Math.Max(rA, rB);
+                bool contract = (rA == 0.0 || rB == 0.0)
+                    || (maxR > 0 && e.Length <= 0.05 * maxR && Math.Abs(rA - rB) <= 0.05 * maxR);
+                if (contract) {
+                    int ra = FindQ(e.A), rb = FindQ(e.B);
+                    if (ra != rb) ufQ[Math.Max(ra, rb)] = Math.Min(ra, rb);
+                }
+            }
+
+            int[] repToQ = new int[nV];
+            Array.Fill(repToQ, -1);
+            int qVCount = 0;
+            for (int v = 0; v < nV; ++v) {
+                int r = FindQ(v);
+                if (repToQ[r] < 0) repToQ[r] = qVCount++;
+            }
+            int[] vToQ = new int[nV];
+            var qToOrigVerts = new List<int>[qVCount];
+            for (int i = 0; i < qVCount; ++i) qToOrigVerts[i] = new List<int>(1);
+            for (int v = 0; v < nV; ++v) {
+                int qv = repToQ[FindQ(v)];
+                vToQ[v] = qv;
+                qToOrigVerts[qv].Add(v);
+            }
+
+            bool[] origVertHasFace = new bool[nV];
+            bool[] origEdgeHasFace = new bool[nE];
+            bool[] qVertHasFace = new bool[qVCount];
+            int[] ufSheet = new int[qVCount];
+            for (int i = 0; i < qVCount; ++i) ufSheet[i] = i;
+            int FindSheet(int x) { while (ufSheet[x] != x) { ufSheet[x] = ufSheet[ufSheet[x]]; x = ufSheet[x]; } return x; }
+
+            for (int fid = 0; fid < nF; ++fid) {
+                MedialFace f = faces[fid];
+                foreach (int eid in f.EdgeIds) origEdgeHasFace[eid] = true;
+                int[] fVerts = f.VertexIds;
+                if (fVerts.Length == 0) continue;
+                int root = FindSheet(vToQ[fVerts[0]]);
+                foreach (int vid in fVerts) {
+                    origVertHasFace[vid] = true;
+                    int r = FindSheet(vToQ[vid]);
+                    if (r != root) {
+                        int lo = Math.Min(root, r);
+                        int hi = Math.Max(root, r);
+                        ufSheet[hi] = lo;
+                        root = lo;
+                    }
+                }
+            }
+            for (int v = 0; v < nV; ++v)
+                if (origVertHasFace[v]) qVertHasFace[vToQ[v]] = true;
+
+            int[] sheetOfVertex = new int[qVCount];
+            Array.Fill(sheetOfVertex, -1);
+            var rootToSheetId = new Dictionary<int, int>();
+            int sheetCount = 0;
+            for (int qv = 0; qv < qVCount; ++qv) {
+                if (!qVertHasFace[qv]) continue;
+                int r = FindSheet(qv);
+                if (!rootToSheetId.TryGetValue(r, out int sid))
+                    rootToSheetId[r] = sid = sheetCount++;
+                sheetOfVertex[qv] = sid;
+            }
+            int[] sheetFaceCount = new int[sheetCount];
+            var sheetEdgeSets = new HashSet<(int, int)>[sheetCount];
+            var sheetVertLists = new List<int>[sheetCount];
+            for (int sid = 0; sid < sheetCount; ++sid) {
+                sheetEdgeSets[sid] = new HashSet<(int, int)>();
+                sheetVertLists[sid] = new List<int>();
+            }
+            for (int qv = 0; qv < qVCount; ++qv) {
+                int sid = sheetOfVertex[qv];
+                if (sid >= 0) sheetVertLists[sid].AddRange(qToOrigVerts[qv]);
+            }
+            for (int fid = 0; fid < nF; ++fid) {
+                int[] fVerts = faces[fid].VertexIds;
+                if (fVerts.Length == 0) continue;
+                int sid = sheetOfVertex[vToQ[fVerts[0]]];
+                if (sid < 0) continue;
+                sheetFaceCount[sid]++;
+                foreach (int eid in faces[fid].EdgeIds) {
+                    int qa = vToQ[edges[eid].A], qb = vToQ[edges[eid].B];
+                    if (qa != qb)
+                        sheetEdgeSets[sid].Add((Math.Min(qa, qb), Math.Max(qa, qb)));
+                }
+            }
+            for (int sid = 0; sid < sheetCount; ++sid) {
+                result.Add(new BranchRecord {
+                    Index = result.Count,
+                    Kind = sheetFaceCount[sid] < 3 ? BranchKind.SmallSheet : BranchKind.LargeSheet,
+                    FaceCount = sheetFaceCount[sid],
+                    EdgeCount = sheetEdgeSets[sid].Count,
+                    OrigNodeIds = sheetVertLists[sid].Distinct().ToList()
+                });
+            }
+
+            var qEdgeMap = new Dictionary<(int A, int B), int>(Math.Min(nE, 65536));
+            var qEdges = new List<(int A, int B)>();
+            var qEdgeHasFace = new List<bool>();
+            for (int eid = 0; eid < nE; ++eid) {
+                MedialEdge e = edges[eid];
+                int qa = vToQ[e.A], qb = vToQ[e.B];
+                if (qa == qb) continue;
+                var key = (Math.Min(qa, qb), Math.Max(qa, qb));
+                if (!qEdgeMap.TryGetValue(key, out int qEid)) {
+                    qEid = qEdges.Count;
+                    qEdgeMap[key] = qEid;
+                    qEdges.Add(key);
+                    qEdgeHasFace.Add(origEdgeHasFace[eid]);
+                } else if (origEdgeHasFace[eid]) {
+                    qEdgeHasFace[qEid] = true;
+                }
+            }
+
+            var curveAdj = new List<int>[qVCount];
+            for (int eid = 0; eid < qEdges.Count; ++eid) {
+                var (qa, qb) = qEdges[eid];
+                if (!qEdgeHasFace[eid]) {
+                    (curveAdj[qa] ??= new List<int>(2)).Add(qb);
+                    (curveAdj[qb] ??= new List<int>(2)).Add(qa);
+                }
+            }
+
+            var visitedCurveEdges = new HashSet<(int, int)>();
+            void AddCurveBranch(List<int> pathQVerts, int edgeCount, bool isRimChord)
+            {
+                var origIds = new List<int>();
+                var seenO = new HashSet<int>();
+                foreach (int qv in pathQVerts) {
+                    foreach (int ov in qToOrigVerts[qv]) {
+                        if (seenO.Add(ov)) origIds.Add(ov);
+                    }
+                }
+                result.Add(new BranchRecord {
+                    Index = result.Count,
+                    Kind = isRimChord ? BranchKind.RimChord : BranchKind.CurveBranch,
+                    FaceCount = 0,
+                    EdgeCount = edgeCount,
+                    OrigNodeIds = origIds
+                });
+            }
+
+            for (int v = 0; v < qVCount; ++v) {
+                var adjV = curveAdj[v];
+                bool isTerminal = qVertHasFace[v] || adjV == null || adjV.Count != 2;
+                if (!isTerminal || adjV == null || adjV.Count == 0)
+                    continue;
+                foreach (int nb in adjV) {
+                    var key = (Math.Min(v, nb), Math.Max(v, nb));
+                    if (!visitedCurveEdges.Add(key))
+                        continue;
+                    var pathQ = new List<int> { v, nb };
+                    int edgesInPath = 1;
+                    int prev = v, cur = nb;
+                    bool closedSelf = false;
+                    while (!qVertHasFace[cur] && curveAdj[cur] != null && curveAdj[cur].Count == 2) {
+                        var adjCur = curveAdj[cur];
+                        int nxt = adjCur[0] == prev ? adjCur[1] : adjCur[0];
+                        var k2 = (Math.Min(cur, nxt), Math.Max(cur, nxt));
+                        if (!visitedCurveEdges.Add(k2)) {
+                            closedSelf = (nxt == v);
+                            break;
+                        }
+                        edgesInPath++;
+                        pathQ.Add(nxt);
+                        prev = cur;
+                        cur = nxt;
+                    }
+                    bool isRim = !closedSelf && edgesInPath <= 2
+                        && sheetOfVertex[v] >= 0 && sheetOfVertex[v] == sheetOfVertex[cur];
+                    AddCurveBranch(pathQ, edgesInPath, isRim);
+                }
+            }
+            for (int eid = 0; eid < qEdges.Count; ++eid) {
+                if (qEdgeHasFace[eid]) continue;
+                var (qa, qb) = qEdges[eid];
+                var key = (Math.Min(qa, qb), Math.Max(qa, qb));
+                if (!visitedCurveEdges.Add(key))
+                    continue;
+                var pathQ = new List<int> { qa, qb };
+                int edgesInPath = 1;
+                int prev = qa, cur = qb;
+                while (!qVertHasFace[cur] && curveAdj[cur] != null && curveAdj[cur].Count == 2) {
+                    var adjCur = curveAdj[cur];
+                    int nxt = adjCur[0] == prev ? adjCur[1] : adjCur[0];
+                    var k2 = (Math.Min(cur, nxt), Math.Max(cur, nxt));
+                    if (!visitedCurveEdges.Add(k2))
+                        break;
+                    edgesInPath++;
+                    pathQ.Add(nxt);
+                    prev = cur;
+                    cur = nxt;
+                }
+                AddCurveBranch(pathQ, edgesInPath, false);
+            }
+
+            return result;
+        }
+
+        internal static (int Betti0, int Betti1, int Betti2) ComputePrimalTetComplexBetti(Delaunay3 dt, bool[] isInterior)
+        {
+            var vertMap = new Dictionary<int, int>();
+            var edgeMap = new Dictionary<(int, int), int>();
+            var faceMap = new Dictionary<(int, int, int), int>();
+
+            var edgeVerts = new List<(int A, int B)>();
+            var faceVerts = new List<(int A, int B, int C)>();
+            var faceEdges = new List<(int E0, int E1, int E2)>();
+            var tetFaces = new List<(int F0, int F1, int F2, int F3)>();
+
+            int RegVert(int dv)
+            {
+                if (!vertMap.TryGetValue(dv, out int id))
+                    vertMap[dv] = id = vertMap.Count;
+                return id;
+            }
+            int RegEdge(int u, int v)
+            {
+                if (u > v) (u, v) = (v, u);
+                if (!edgeMap.TryGetValue((u, v), out int id)) {
+                    id = edgeVerts.Count;
+                    edgeMap[(u, v)] = id;
+                    edgeVerts.Add((u, v));
+                }
+                return id;
+            }
+            int RegFace(int u, int v, int w)
+            {
+                if (u > v) (u, v) = (v, u);
+                if (v > w) (v, w) = (w, v);
+                if (u > v) (u, v) = (v, u);
+                var key = (u, v, w);
+                if (!faceMap.TryGetValue(key, out int id)) {
+                    id = faceVerts.Count;
+                    faceMap[key] = id;
+                    faceVerts.Add(key);
+                    int e0 = RegEdge(u, v);
+                    int e1 = RegEdge(v, w);
+                    int e2 = RegEdge(u, w);
+                    faceEdges.Add((e0, e1, e2));
+                }
+                return id;
+            }
+
+            foreach (int c in dt.CellIndices()) {
+                if (c < 0 || c >= isInterior.Length || !isInterior[c])
+                    continue;
+                Index4i cv = dt.GetCell(c);
+                int v0 = RegVert(cv.a), v1 = RegVert(cv.b), v2 = RegVert(cv.c), v3 = RegVert(cv.d);
+                int f0 = RegFace(v1, v2, v3);
+                int f1 = RegFace(v0, v2, v3);
+                int f2 = RegFace(v0, v1, v3);
+                int f3 = RegFace(v0, v1, v2);
+                tetFaces.Add((f0, f1, f2, f3));
+            }
+
+            int nV = vertMap.Count;
+            int nE = edgeVerts.Count;
+            int nF = faceVerts.Count;
+            int nT = tetFaces.Count;
+            if (nV == 0)
+                return (0, 0, 0);
+
+            bool[] sV = new bool[nV];
+            bool[] sE = new bool[nE];
+            bool[] sF = new bool[nF];
+            bool[] sT = new bool[nT];
+            Array.Fill(sV, true);
+            Array.Fill(sE, true);
+            Array.Fill(sF, true);
+            Array.Fill(sT, true);
+
+            int[] svDeg = new int[nV];
+            int[] svEdgeXor = new int[nV];
+            for (int eid = 0; eid < nE; ++eid) {
+                var (a, b) = edgeVerts[eid];
+                svDeg[a]++; svEdgeXor[a] ^= eid;
+                svDeg[b]++; svEdgeXor[b] ^= eid;
+            }
+            int[] svFaceCnt = new int[nV];
+            int[] seFaceCnt = new int[nE];
+            int[] seFaceXor = new int[nE];
+            for (int fid = 0; fid < nF; ++fid) {
+                var (va, vb, vc) = faceVerts[fid];
+                svFaceCnt[va]++; svFaceCnt[vb]++; svFaceCnt[vc]++;
+                var (e0, e1, e2) = faceEdges[fid];
+                seFaceCnt[e0]++; seFaceXor[e0] ^= fid;
+                seFaceCnt[e1]++; seFaceXor[e1] ^= fid;
+                seFaceCnt[e2]++; seFaceXor[e2] ^= fid;
+            }
+            int[] sfTetCnt = new int[nF];
+            int[] sfTetXor = new int[nF];
+            for (int tid = 0; tid < nT; ++tid) {
+                var (f0, f1, f2, f3) = tetFaces[tid];
+                sfTetCnt[f0]++; sfTetXor[f0] ^= tid;
+                sfTetCnt[f1]++; sfTetXor[f1] ^= tid;
+                sfTetCnt[f2]++; sfTetXor[f2] ^= tid;
+                sfTetCnt[f3]++; sfTetXor[f3] ^= tid;
+            }
+
+            var qV = new Queue<int>();
+            var qE = new Queue<int>();
+            var qF = new Queue<int>();
+            for (int f = 0; f < nF; ++f) if (sfTetCnt[f] == 1) qF.Enqueue(f);
+            for (int e = 0; e < nE; ++e) if (seFaceCnt[e] == 1) qE.Enqueue(e);
+            for (int v = 0; v < nV; ++v) if (svFaceCnt[v] == 0 && svDeg[v] == 1) qV.Enqueue(v);
+
+            while (qF.Count > 0 || qE.Count > 0 || qV.Count > 0) {
+                while (qF.Count > 0) {
+                    int fid = qF.Dequeue();
+                    if (!sF[fid] || sfTetCnt[fid] != 1) continue;
+                    int tid = sfTetXor[fid];
+                    if (tid < 0 || tid >= nT || !sT[tid]) continue;
+                    sT[tid] = false;
+                    sF[fid] = false;
+
+                    var tf = tetFaces[tid];
+                    void DropFaceFromTet(int f2)
+                    {
+                        sfTetCnt[f2]--;
+                        sfTetXor[f2] ^= tid;
+                        if (sF[f2] && sfTetCnt[f2] == 1) qF.Enqueue(f2);
+                    }
+                    DropFaceFromTet(tf.F0);
+                    DropFaceFromTet(tf.F1);
+                    DropFaceFromTet(tf.F2);
+                    DropFaceFromTet(tf.F3);
+
+                    var fe = faceEdges[fid];
+                    void DropEdgeFromFace(int e2)
+                    {
+                        seFaceCnt[e2]--;
+                        seFaceXor[e2] ^= fid;
+                        if (sE[e2] && seFaceCnt[e2] == 1) qE.Enqueue(e2);
+                    }
+                    DropEdgeFromFace(fe.E0);
+                    DropEdgeFromFace(fe.E1);
+                    DropEdgeFromFace(fe.E2);
+
+                    var fv = faceVerts[fid];
+                    if (--svFaceCnt[fv.A] == 0 && sV[fv.A] && svDeg[fv.A] == 1) qV.Enqueue(fv.A);
+                    if (--svFaceCnt[fv.B] == 0 && sV[fv.B] && svDeg[fv.B] == 1) qV.Enqueue(fv.B);
+                    if (--svFaceCnt[fv.C] == 0 && sV[fv.C] && svDeg[fv.C] == 1) qV.Enqueue(fv.C);
+                }
+                while (qE.Count > 0) {
+                    int eid = qE.Dequeue();
+                    if (!sE[eid] || seFaceCnt[eid] != 1) continue;
+                    int fid = seFaceXor[eid];
+                    if (fid < 0 || fid >= nF || !sF[fid] || sfTetCnt[fid] != 0) continue;
+                    sF[fid] = false;
+                    sE[eid] = false;
+
+                    var (ea, eb) = edgeVerts[eid];
+                    svDeg[ea]--; svEdgeXor[ea] ^= eid;
+                    svDeg[eb]--; svEdgeXor[eb] ^= eid;
+
+                    var fe = faceEdges[fid];
+                    void DropEdge(int e2)
+                    {
+                        seFaceCnt[e2]--;
+                        seFaceXor[e2] ^= fid;
+                        if (sE[e2] && seFaceCnt[e2] == 1) qE.Enqueue(e2);
+                    }
+                    DropEdge(fe.E0);
+                    DropEdge(fe.E1);
+                    DropEdge(fe.E2);
+
+                    var fv = faceVerts[fid];
+                    if (--svFaceCnt[fv.A] == 0 && sV[fv.A] && svDeg[fv.A] == 1) qV.Enqueue(fv.A);
+                    if (--svFaceCnt[fv.B] == 0 && sV[fv.B] && svDeg[fv.B] == 1) qV.Enqueue(fv.B);
+                    if (--svFaceCnt[fv.C] == 0 && sV[fv.C] && svDeg[fv.C] == 1) qV.Enqueue(fv.C);
+                }
+                while (qV.Count > 0) {
+                    int u = qV.Dequeue();
+                    if (!sV[u] || svFaceCnt[u] != 0 || svDeg[u] != 1) continue;
+                    int eid = svEdgeXor[u];
+                    if (eid < 0 || eid >= nE || !sE[eid]) continue;
+                    var (ea, eb) = edgeVerts[eid];
+                    int p = ea == u ? eb : ea;
+                    sV[u] = false;
+                    sE[eid] = false;
+                    svDeg[u]--; svEdgeXor[u] ^= eid;
+                    svDeg[p]--; svEdgeXor[p] ^= eid;
+                    if (sV[p] && svFaceCnt[p] == 0 && svDeg[p] == 1) qV.Enqueue(p);
+                }
+            }
+
+            int vcCount = 0, ecCount = 0, fcCount = 0;
+            int[] uf = new int[nV];
+            for (int v = 0; v < nV; ++v) {
+                uf[v] = v;
+                if (sV[v]) vcCount++;
+            }
+            int FindUf(int x) { while (uf[x] != x) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; }
+            for (int eid = 0; eid < nE; ++eid) {
+                if (!sE[eid]) continue;
+                ecCount++;
+                var (ea, eb) = edgeVerts[eid];
+                int ra = FindUf(ea), rb = FindUf(eb);
+                if (ra != rb) uf[Math.Max(ra, rb)] = Math.Min(ra, rb);
+            }
+            int b0 = 0;
+            for (int v = 0; v < nV; ++v)
+                if (sV[v] && uf[v] == v) b0++;
+
+            int r2 = 0;
+            var basis2 = new Dictionary<int, int[]>();
+            for (int fid = 0; fid < nF; ++fid) {
+                if (!sF[fid]) continue;
+                fcCount++;
+                var fe = faceEdges[fid];
+                var colList = new List<int>(3);
+                if (sE[fe.E0]) colList.Add(fe.E0);
+                if (sE[fe.E1] && !colList.Contains(fe.E1)) colList.Add(fe.E1);
+                if (sE[fe.E2] && !colList.Contains(fe.E2)) colList.Add(fe.E2);
+                colList.Sort();
+                int[] col = colList.ToArray();
+                while (col.Length > 0) {
+                    int piv = col[0];
+                    if (!basis2.TryGetValue(piv, out int[] pivCol)) {
+                        basis2[piv] = col;
+                        r2++;
+                        break;
+                    }
+                    col = XorSortedArrays(col, pivCol);
+                }
+            }
+
+            int r3 = 0;
+            var basis3 = new Dictionary<int, int[]>();
+            for (int tid = 0; tid < nT; ++tid) {
+                if (!sT[tid]) continue;
+                var tf = tetFaces[tid];
+                var colList = new List<int>(4);
+                if (sF[tf.F0]) colList.Add(tf.F0);
+                if (sF[tf.F1] && !colList.Contains(tf.F1)) colList.Add(tf.F1);
+                if (sF[tf.F2] && !colList.Contains(tf.F2)) colList.Add(tf.F2);
+                if (sF[tf.F3] && !colList.Contains(tf.F3)) colList.Add(tf.F3);
+                colList.Sort();
+                int[] col = colList.ToArray();
+                while (col.Length > 0) {
+                    int piv = col[0];
+                    if (!basis3.TryGetValue(piv, out int[] pivCol)) {
+                        basis3[piv] = col;
+                        r3++;
+                        break;
+                    }
+                    col = XorSortedArrays(col, pivCol);
+                }
+            }
+
+            int b1 = Math.Max(0, (ecCount - vcCount + b0) - r2);
+            int b2 = Math.Max(0, (fcCount - r2) - r3);
+            return (b0, b1, b2);
         }
     }
 }
