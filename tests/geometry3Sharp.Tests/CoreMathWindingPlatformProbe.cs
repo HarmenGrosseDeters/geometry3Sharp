@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary> TEMPORARY probe (#2665, branch claude/probe-winding-platform, never merged): which step of the plain solidify gives another verdict on Windows than on Linux for scene 4 of the seeded thin-box sweep. Fails on purpose so that the log shows the numbers. </summary>
-    public class ZzWindingPlatformProbe
+    public class CoreMathWindingPlatformProbe
     {
         static DMesh3 Box(Vector3d c, Vector3d h, Quaterniond q)
         {
