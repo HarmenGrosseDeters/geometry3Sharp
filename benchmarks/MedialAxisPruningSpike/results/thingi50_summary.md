@@ -1,6 +1,7 @@
 # Thingi10K 50-Model Evaluation Summary
 
 - **Canary gate:** `VALID`
+- **Verdict:** Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518).
 - **Dataset & selection:** `50/50` closed manifold Thingi10K meshes (`1044`–`14802` tris, median `3548` tris; seed `20261214`), `delta = 0.01 * diag`, registered `1%` boundary noise (`amp = 1.0 * delta`).
 - **Remesh pairs & timeouts:** `50/50` closed `iso1x -> iso2x` pairs (`iso1x` fail=0, `iso2x` fail=0; triangle ratio median `1.97x`, p90 `2.17x`); timeouts = `0`.
 

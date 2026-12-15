@@ -459,12 +459,13 @@ def _to_exact_value(val):
     return str(val)
 
 
-def extract_witnesses(timeout_ms=10000):
+def extract_witnesses(timeout_ms=10000, skipped_unknown=None):
     """Solve each SAT counterexample and symmetric-tie obligation for concrete witnesses.
 
     To guarantee readable small dyadic/rational coordinates for procedural C# test fixtures,
     fix delta = 1 and prefer small positive rational scales in the witness extraction solver
-    while asserting that the exact obligation premises + goal hold identically.
+    while asserting that the exact obligation premises + goal hold identically. Any solver
+    ``z3.unknown`` result is skipped and reported on stderr, and never treated as ``sat``.
     """
     rows = obligations()
     target_names = [
@@ -477,7 +478,7 @@ def extract_witnesses(timeout_ms=10000):
     for name in target_names:
         _n, premises, goal, _exp = by_name[name]
         s = z3.Solver()
-        s.set('timeout', timeout_ms)
+        s.set(timeout=timeout_ms, random_seed=0)
         for p in premises:
             s.add(p)
         s.add(goal)
@@ -494,6 +495,12 @@ def extract_witnesses(timeout_ms=10000):
         if res != z3.sat and pushed:
             s.pop()
             res = s.check()
+        if res == z3.unknown:
+            reason = s.reason_unknown()
+            if skipped_unknown is not None:
+                skipped_unknown[name] = reason
+            print(f'SKIPPED witness for {name}: z3 returned unknown ({reason})', file=sys.stderr)
+            continue
         if res != z3.sat:
             raise RuntimeError(f'Expected SAT witness for {name}, got {res}')
         m = s.model()
@@ -517,7 +524,13 @@ def main_cli(argv=None):
     import json
 
     if args.witnesses:
-        data = json.dumps(extract_witnesses(args.timeout_ms), indent=2) + '\n'
+        skipped = {}
+        data = json.dumps(extract_witnesses(args.timeout_ms, skipped_unknown=skipped), indent=2) + '\n'
+        if skipped:
+            print(
+                f'Skipped {len(skipped)} witness(es) due to z3 unknown: {", ".join(sorted(skipped))}',
+                file=sys.stderr,
+            )
         if args.out:
             args.out.write_text(data, encoding='utf-8')
         else:

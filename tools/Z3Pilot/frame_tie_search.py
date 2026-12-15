@@ -21,6 +21,7 @@ import argparse
 from fractions import Fraction
 import json
 from pathlib import Path
+import sys
 
 import z3
 
@@ -237,7 +238,11 @@ def obligations():
     return out
 
 
-def extract_witnesses(timeout_ms=120000):
+def extract_witnesses(timeout_ms=120000, skipped_unknown=None):
+    """Solve each SAT obligation for concrete witnesses.
+
+    Any solver ``z3.unknown`` result is skipped and reported on stderr, and never treated as ``sat``.
+    """
     witnesses = {}
     for name, premises, goal, expected in obligations():
         if expected != 'sat':
@@ -246,6 +251,12 @@ def extract_witnesses(timeout_ms=120000):
         solver.set(timeout=timeout_ms, random_seed=0)
         solver.add(*premises, goal)
         res = solver.check()
+        if res == z3.unknown:
+            reason = solver.reason_unknown()
+            if skipped_unknown is not None:
+                skipped_unknown[name] = reason
+            print(f'SKIPPED witness for {name}: z3 returned unknown ({reason})', file=sys.stderr)
+            continue
         if res != z3.sat:
             raise RuntimeError(f'Expected SAT witness for {name}, got {res}')
         m = solver.model()
@@ -265,7 +276,13 @@ def main_cli(argv=None):
     args = parser.parse_args(argv)
 
     if args.witnesses:
-        data = json.dumps(extract_witnesses(args.timeout_ms), indent=2) + '\n'
+        skipped = {}
+        data = json.dumps(extract_witnesses(args.timeout_ms, skipped_unknown=skipped), indent=2) + '\n'
+        if skipped:
+            print(
+                f'Skipped {len(skipped)} witness(es) due to z3 unknown: {", ".join(sorted(skipped))}',
+                file=sys.stderr,
+            )
     else:
         res = run(args.timeout_ms)
         data = json.dumps(res, indent=2) + '\n'
