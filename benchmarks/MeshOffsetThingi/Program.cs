@@ -107,7 +107,7 @@ static class Program
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
         var sw = Stopwatch.StartNew();
-        var op = new MeshOffset(new DMesh3(input), signedDistance);
+        var op = new MeshOffset(new DMesh3(input), signedDistance) { MaxStoredNodes = p == "" ? 25000000 : 10000000 };
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         bool ok = op.Compute();
         row[p + "ms"] = sw.ElapsedMilliseconds;
