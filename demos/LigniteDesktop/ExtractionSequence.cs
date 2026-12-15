@@ -455,6 +455,16 @@ namespace LigniteDesktop
             return (toeZ, batterDeg) => { var g = SlopeStability3D.LayerPropsForClass(classAtZ(toeZ + 0.5 * h)); return BenchFs(h, batterDeg, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, ru); };
         }
 
+        /// <summary> the steepest face angle (degrees, 0.5 degree steps) at which a single face of the given height standing on toeZ holds the target factor of safety in the layers of classAtZ; 0 if none does.
+        /// The hook for cut faces of any machine (the excavator batter, a twin invariant): the same planar check the pit design applies to its benches. </summary>
+        public static double StableFaceDeg(double heightM, double toeZ, Func<double, int> classAtZ, double ru, double targetFs, double fromDeg = 85)
+        {
+            var g = SlopeStability3D.LayerPropsForClass(classAtZ(toeZ + 0.5 * heightM));
+            for (double a = fromDeg; a >= 10; a -= 0.5)
+                if (BenchFs(heightM, a, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, ru) >= targetFs) return a;
+            return 0;
+        }
+
         /// <summary> the largest batter (degrees, 1 degree steps down from the given one) at which every bench of the stair holds the target; 0 if none does </summary>
         public static double MaxStableBatter(PitDesignParameters p, double floorZ, int benchCount, Func<double, int> classAtZ, double ru, double targetFs, double fromDeg = 60)
         {

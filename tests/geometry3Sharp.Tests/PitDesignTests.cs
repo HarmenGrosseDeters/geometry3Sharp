@@ -615,6 +615,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void StableFaceDeg_IsTheSteepestHoldingAngle_PerMaterialAndHeight()
+        {
+            double sand30 = PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 1.25);
+            Assert.InRange(sand30, 27, 29);                                                       // sand, wet, 30 m: 28 holds (1.24 at 28.5 is below), 29 does not
+            Assert.True(PitSlopeSizing.BenchFs(30, sand30, 20, 4, 33, 0.25) >= 1.25 && PitSlopeSizing.BenchFs(30, sand30 + 0.5, 20, 4, 33, 0.25) < 1.25);
+            Assert.True(PitSlopeSizing.StableFaceDeg(10, -300, z => 1, 0.25, 1.25) > sand30);      // a lower face holds a steeper angle
+            Assert.True(PitSlopeSizing.StableFaceDeg(30, -300, z => 3, 0.25, 1.25) > sand30);      // lignite is stronger than sand
+            Assert.Equal(0, PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 50.0));           // nothing holds Fs 50
+        }
+
+        [Fact]
         public void AnUnstableBenchFace_IsRefused_ByTheDesign()
         {
             var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
