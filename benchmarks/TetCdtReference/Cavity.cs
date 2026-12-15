@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, NoConstraint }
+    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, KeepLid }
 
     /// <summary>Milestone 3 of step 1 (pre-registration: issue 2736, "Step 1, milestone 3"): facet recovery by the cavity route. Starting from the Delaunay
     /// tetrahedralization of the segment-recovered points (Dt3, four far points as vertices), every input triangle that is not a face of the tetrahedralization is
@@ -80,6 +80,8 @@ namespace TetCdtReference
             foreach (var t in tri2)
             {
                 var (x, y, z) = t;
+                // a triangle of the facet that is already a face of the tetrahedralization lies between two retained cells (a cell with a face in the plane is not crossed): not part of the cavity
+                if (faces.Contains(Key(x, y, z)) && Mutation != CMutant.KeepLid) continue;
                 // orientation of (x,y,z) with respect to the facet plane: positive side is where Orient(x,y,z,q) > 0; pick the sign from a point of the upper boundary
                 int signUp = SignOfUp(P, x, y, z, up, a, b, c);
                 if (signUp > 0) { upFront.Add((x, y, z)); downFront.Add((x, z, y)); } else { upFront.Add((x, z, y)); downFront.Add((x, y, z)); }
@@ -172,6 +174,7 @@ namespace TetCdtReference
             var front = new Dictionary<(int, int, int), (int, int, int)>();
             foreach (var fc in front0) { var k = Key(fc.Item1, fc.Item2, fc.Item3); if (front.ContainsKey(k)) front.Remove(k); else front[k] = fc; }
             var verts = new SortedSet<int>(front.Values.SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 }));
+            if (Trace) Console.WriteLine("fill start, front " + string.Join(" ", front.Values));
             int guard = 0;
             while (front.Count > 0)
             {
@@ -185,6 +188,7 @@ namespace TetCdtReference
                     var cell = new[] { x, y, z, best };
                     if (!ValidCell(P, cell, front, verts)) continue;
                     var inward = CellFaces(cell).Skip(1).ToList();
+                    if (Trace) Console.WriteLine("place cell " + string.Join(",", cell));
                     outCells.Add(Mutation == CMutant.WrongOrient ? new[] { x, z, y, best } : cell);
                     front.Remove(key);
                     foreach (var nf in inward)

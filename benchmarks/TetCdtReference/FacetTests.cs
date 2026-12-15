@@ -11,6 +11,8 @@ namespace TetCdtReference
         static int fails;
         static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) fails++; }
 
+        public static int NoOp() { return 0; }
+
         public static int Run(string only = null)
         {
             fails = 0;
