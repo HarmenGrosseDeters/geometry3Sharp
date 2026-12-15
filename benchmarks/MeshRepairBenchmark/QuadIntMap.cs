@@ -1,0 +1,36 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using g3;
+using gs;
+
+// Probe of the global rounding spike (#2535, pre-registered in the issue's comment of 2026-12-15 09:39 Berlin onward), stage S1 to S4 on the field of
+// a QuadRemesher run: matching and cones, pairing at 1 h, disc cut, real valued seamless map, flipped faces. SPIKE, env BENCH_QUAD_INTMAP=1, row keys im_*.
+internal static class QuadIntMap
+{
+    public static void Run(PositionField pf, Dictionary<string, object> r)
+    {
+        if (pf == null || pf.Field == null || pf.Mesh == null) { r["im_status"] = "no_position_field"; return; }
+        DMesh3 m = pf.Mesh; CrossField cf = pf.Field; double h = pf.TargetEdgeLength;
+        r["im_tris"] = m.TriangleCount;
+        if (!m.IsClosed() || m.TriangleCount > 400000 || !(h > 0)) { r["im_status"] = !m.IsClosed() ? "not_closed" : (h > 0 ? "too_large" : "no_edge"); return; }
+        var sw = Stopwatch.StartNew();
+        try {
+            var im = new IntegerFieldMatching(m);
+            if (!im.Compute(cf)) { r["im_status"] = "matching_failed"; return; }
+            r["im_s1_ms"] = sw.ElapsedMilliseconds; r["im_cones0"] = im.Cones; r["im_over_res"] = im.OverResidual; r["im_max_res"] = im.MaxIndexResidual; r["im_sing_faces"] = cf.SingularFaces.Count;
+            int plus = 0, minus = 0; foreach (int v in m.VertexIndices()) { if (im.Index[v] == 1) ++plus; else if (im.Index[v] == -1) ++minus; }
+            r["im_plus"] = plus; r["im_minus"] = minus;
+            sw.Restart();
+            r["im_pairs"] = im.PairCones(1.0 * h); r["im_cones1"] = im.Cones; r["im_s2_ms"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+            var sm = new SeamlessMapSolve(im, h);
+            bool ok = sm.Compute();
+            r["im_s34_ms"] = sw.ElapsedMilliseconds;
+            if (!ok) { r["im_status"] = "solve_failed"; r["im_fail"] = sm.Failure ?? ""; return; }
+            r["im_status"] = "ok"; r["im_seam_edges"] = sm.SeamEdgeCount; r["im_classes"] = sm.Classes;
+            r["im_flip_faces"] = sm.FlippedFaces; r["im_flip_area"] = sm.FlippedAreaShare; r["im_seam_res"] = sm.MaxSeamResidual;
+        } catch (Exception ex) { r["im_status"] = "exception"; r["im_fail"] = ex.GetType().Name + ": " + ex.Message; }
+    }
+}
