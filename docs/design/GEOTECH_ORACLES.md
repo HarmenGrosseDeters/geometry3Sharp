@@ -331,3 +331,13 @@ D = 2: hMin 2.5: **1.6168 (+2.3 %)**, 3129 iterations; hMin 1.25: **1.6473 (+4.3
 ### 14.8 Pre-registration (before the run): is the E1 finest value cap-limited too?
 
 The E1 level hMin 0.3125 converged in its last trial at 940 of 1000 iterations (13.5), so the +0.7 % may be low by the cap. Run E1 hMin 0.3125, hMax 2.5, criterion B, cap 4000, stall off. Prediction: F >= 0.7713 (a cap can only lower F) and, if the cap effect is of the size seen for D = 2 (+2 %), F between 0.7713 and 0.80; a value above 0.804 (+5 %) would mean E1 at the finest level fails the registered band and the order-1.6 convergence statement of 13.5 is void.
+
+### 14.9 Result of 14.8 (one run)
+
+E1, hMin 0.3125, hMax 2.5, B, cap 4000, stall off: **F = 0.7713 (+0.7 %)**, 940 iterations: identical to the cap-1000 value. The E1 finest level is not cap-limited (the limit is reached before the cap; the cap-sensitive D = 2 case needs three to four times more iterations). Prediction met; the E1 series of 13.5 and 14.3 and the order-1.6 statement stand.
+
+### 14.10 Summary of the follow-up against the registered terms
+
+- **E1 (5 % at H/8):** met only with hMax 2.5 m (+3.7 % with criterion B, +4.7 % with the old one), missed with the original hMax 5 m (+5.6 %); the series converges to the reference (finest +0.7 %, Richardson about +0.2 %); setting sensitivity is one bisection step with the old criterion and none with B.
+- **E5 (clause on the registered pair 2.5 / 1.25):** missed by one point (+2.3 % then +4.3 %, allowed +3.3 %); all values within the registered 5 %; the earlier -5.9 % was an iteration-cap artefact (cap 1000), cause understood and removed with cap 4000; remaining scatter about 1.5 % between meshes, not explained.
+- **Failure criterion:** B (option, default off) replaces dependence on the iteration count for E1; for D = 2 the cap still matters (3129-3582 of 4000 iterations), so the default of 1000 iterations is too low for slow cases; a cap-free use of B alone is untested. Not done: non-circular LE reference, slab-thickness sweep, failure mechanism plots, preconditioned iterative solver (not needed so far).
