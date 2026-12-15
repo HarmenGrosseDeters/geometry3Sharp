@@ -689,7 +689,7 @@ namespace LigniteDesktop
             double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
             double floor = standZ - deep, window = Math.Max(2.0, high + deep);
             double[] before = (double[])_store.RemovedByClass.Clone();
-            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
+            var touched = _store.Carve(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
                 floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
             var all = new HashSet<int>(touched);
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {

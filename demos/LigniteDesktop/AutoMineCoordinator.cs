@@ -317,7 +317,7 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                var cutTiles = store.CarveSector(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                var cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
                     rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out double removed,
                     maxVolumeM3: double.PositiveInfinity);
 

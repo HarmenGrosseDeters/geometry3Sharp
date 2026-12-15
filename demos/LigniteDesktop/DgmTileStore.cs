@@ -69,8 +69,10 @@ namespace LigniteDesktop
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
-                _zRef = ZRef
+                _zRef = ZRef, DigMode = DigMode
             };
+            c.DigLog = new List<DigCutRecord>(DigLog);
+            if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
             c._shared = new bool[Tiles.Length]; Array.Fill(c._shared, true);
@@ -371,6 +373,91 @@ namespace LigniteDesktop
             }
             ExcavatedM3 += removedM3;
             return new List<int>(touched);
+        }
+
+
+        // ------------------------------------------------------------------ digging mode (exact Boolean or height grid)
+
+        /// <summary> how <see cref="Carve"/> edits the ground; a plan-evaluation clone may switch to the faster <see cref="LigniteDesktop.DigMode.HeightGrid"/> </summary>
+        public DigMode DigMode { get; set; } = DigMode.ExactBoolean;
+
+        /// <summary> the exact chunk solids (source of truth of the ground in the exact mode); created on the first exact cut </summary>
+        public ExactDigWorld ExactWorld { get; private set; }
+
+        /// <summary> one record per <see cref="Carve"/> call (cap <see cref="DigLogLimit"/>: the oldest are dropped) </summary>
+        public List<DigCutRecord> DigLog { get; private set; } = new List<DigCutRecord>();
+        public const int DigLogLimit = 5000;
+        int _digSeq;
+        /// <summary> raised after every logged cut </summary>
+        public event Action<DigCutRecord> DigLogged;
+
+        internal ushort RawCell(int gx, int gy)
+        {
+            int tx = gx / TileSize, ty = gy / TileSize;
+            return Tiles[ty * TilesX + tx][(TileSize - 1 - (gy - ty * TileSize)) * TileSize + (gx - tx * TileSize)];
+        }
+
+        internal double CellHeight(int gx, int gy) => ZMin + (RawCell(gx, gy) >> 1) * ((ZMax - ZMin) / 32767.0);
+
+        internal void AddExcavated(double m3) { ExcavatedM3 += m3; }
+
+        /// <summary> lowers one cell to z (quantised) if that is a real drop; sets the cut flag, books the class volumes. Returns true if written. </summary>
+        internal bool ApplyCutHeight(int gx, int gy, double z, double span, HashSet<int> touched, out double drop)
+        {
+            drop = 0;
+            int tx = gx / TileSize, ty = gy / TileSize, tileIdx = ty * TilesX + tx;
+            int cell = (TileSize - 1 - (gy - ty * TileSize)) * TileSize + (gx - tx * TileSize);
+            double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+            if (z >= cur - 1e-4) return false;
+            int q = Math.Clamp((int)Math.Round((Math.Max(z, ZMin + 1.0) - ZMin) / span * 32767.0), 0, 32767);
+            double stored = ZMin + q * (span / 32767.0);
+            if (stored >= cur) return false;
+            ushort[] tile = WritableTile(tileIdx);
+            drop = cur - stored;
+            AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
+            tile[cell] = (ushort)((q << 1) | 1);
+            touched.Add(tileIdx);
+            return true;
+        }
+
+        /// <summary>
+        /// The excavator cut in the store's <see cref="DigMode"/>: an exact Boolean difference of the chunk solids with the wheel's reach envelope (default), or the
+        /// height-grid cut <see cref="CarveSector"/>. Same arguments and result as CarveSector. If the Boolean is refused or not clean, nothing of it is kept and the cut is
+        /// made on the grid (logged as a fall-back). Every call is logged in <see cref="DigLog"/>. <paramref name="maxVolumeM3"/> limits only the grid cut; the Boolean cut takes the whole envelope.
+        /// </summary>
+        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
+        {
+            var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid };
+            List<int> touched;
+            removedM3 = 0;
+            bool exactTried = false;
+            if (DigMode == DigMode.ExactBoolean && Tiles != null && double.IsInfinity(maxVolumeM3)) {
+                exactTried = true;
+                ExactWorld ??= new ExactDigWorld(this);
+                var set = new HashSet<int>();
+                rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
+                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double grid)) {
+                    rec.GridRemovedM3 = grid;
+                    removedM3 = grid;
+                    Log(rec);
+                    return new List<int>(set);
+                }
+                rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            touched = CarveSector(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, out removedM3, maxVolumeM3);
+            if (!exactTried) rec.Ms = sw.Elapsed.TotalMilliseconds; else rec.Ms += sw.Elapsed.TotalMilliseconds;
+            rec.UsedMode = DigMode.HeightGrid;
+            rec.GridRemovedM3 = removedM3;
+            Log(rec);
+            return touched;
+        }
+
+        void Log(DigCutRecord rec)
+        {
+            DigLog.Add(rec);
+            if (DigLog.Count > DigLogLimit) DigLog.RemoveRange(0, DigLog.Count - DigLogLimit);
+            DigLogged?.Invoke(rec);
         }
 
         /// <summary>
