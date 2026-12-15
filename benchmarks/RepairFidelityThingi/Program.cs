@@ -149,6 +149,20 @@ static class Program
             }
         }) { IsBackground = true };
         poolWatch.Start();
+        // a hang past 150 s in the measures: all managed stacks of this process (dotnet-stack, installed from NuGet into a temp dir; method names only, no geometry), to stderr
+        var stackWatch = new System.Threading.Thread(() => {
+            System.Threading.Thread.Sleep(150000);
+            try {
+                string dir = Path.Combine(Path.GetTempPath(), "dstack");
+                var inst = Process.Start(new ProcessStartInfo("dotnet", "tool install dotnet-stack --tool-path " + dir) { RedirectStandardOutput = true, RedirectStandardError = true });
+                inst.WaitForExit(120000);
+                var rep = Process.Start(new ProcessStartInfo(Path.Combine(dir, "dotnet-stack"), "report -p " + Process.GetCurrentProcess().Id) { RedirectStandardOutput = true, RedirectStandardError = true });
+                string o = rep.StandardOutput.ReadToEnd();
+                rep.WaitForExit(120000);
+                Console.Error.WriteLine("measure_stacks_begin\n" + o + "\nmeasure_stacks_end");
+            } catch (Exception e) { Console.Error.WriteLine("measure_stacks_failed " + e.GetType().Name + " " + e.Message); }
+        }) { IsBackground = true };
+        stackWatch.Start();
         // the reference: an input whose triangles disagree in orientation along some edges has no winding number solid (patches of opposite orientation make the
         // winding number non-integer and the signed volume a sum of both signs); the repair reads it as the one consistent orientation of the surface (up to the
         // global sign, and a closed orientable component has just two), so that is the reference here (OrientComponents, then outward by the signed volume).

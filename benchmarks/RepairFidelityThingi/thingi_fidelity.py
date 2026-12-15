@@ -106,6 +106,12 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             if m:
                 got[0]["apply_done_ms"] = int(m.group(1))
             got[0]["apply_done"] = bool(m)
+            st = re.search(r"measure_stacks_begin(.*?)measure_stacks_end", err, re.S)
+            if st:
+                got[0]["stacks"] = re.sub(r"/\S+", "<path>", st.group(1))[-7000:]
+            fms = re.findall(r"fm_stage (\w+) t=(\d+)", err)
+            if fms:
+                got[0]["fm_stages"] = fms[-6:]
             pools = re.findall(r"measure_pool t_ms=(\d+) threads=(\d+) pending=(\d+) completed=(\d+)", err)
             if pools:
                 got[0]["pool_first"], got[0]["pool_last"] = pools[0], pools[-1]

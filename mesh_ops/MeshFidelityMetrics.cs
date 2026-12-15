@@ -270,14 +270,19 @@ namespace gs
             SurfaceSample[] onRef = sample_surface(reference, SurfaceSamples, rnd, degenerateArea);
             if (onMesh.Length == 0 || onRef.Length == 0)
                 return false;       // only degenerate triangles on one side
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "surfaces", System.Environment.TickCount64);
             var refSurface = new Surface(reference, degenerateArea);
             var meshSurface = new Surface(mesh, degenerateArea);
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "query_mesh", System.Environment.TickCount64);
             query(onMesh, refSurface);
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "query_mesh_done", System.Environment.TickCount64);
             if (CancelF())
                 return fail();
             query(onRef, meshSurface);
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "query_ref_done", System.Environment.TickCount64);
             if (OuterSurface)
                 classify_outer(onRef, refSurface, OuterOffset * size);
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "classify_outer_done", System.Environment.TickCount64);
             if (CancelF())
                 return fail();
 
@@ -347,6 +352,7 @@ namespace gs
             // volume IoUs, of the whole reference's solid and of its outer faces' (own random sequence, so the other
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {
+                System.Console.Error.WriteLine("fm_stage {0} t={1}", "volume_ious", System.Environment.TickCount64);
                 volume_ious(reference, mesh, meshSurface, size, degenerateArea);
                 if (CancelF())
                     return fail();
@@ -434,7 +440,9 @@ namespace gs
             }
             var refTree = new DMeshAABBTree3(oriented, true);
             refTree.FastWindingNumber(Vector3d.Zero);       // cache before parallel use
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "vol_prepare_winding", System.Environment.TickCount64);
             meshSurface.PrepareWinding();
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "vol_iou", System.Environment.TickCount64);
             Func<Vector3d, bool> inMesh = (p) => meshSurface.Winding(p) > 0.5;
             Func<Vector3d, bool> inRef = (p) => refTree.FastWindingNumber(p) > 0.5;
             bool serial = Parallel == false;
@@ -456,6 +464,7 @@ namespace gs
                         VolumeMissing = share;
                 }
             }
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "vol_iou_done", System.Environment.TickCount64);
             if (OuterSurface == false)
                 return;
             double outerArea;
@@ -466,6 +475,7 @@ namespace gs
             OuterFaceShare = area > 0 ? outerArea / area : double.NaN;
             if (outer.TriangleCount == 0)
                 return;
+            System.Console.Error.WriteLine("fm_stage {0} t={1}", "outer_faces_done", System.Environment.TickCount64);
             var outerTree = new DMeshAABBTree3(outer, true);
             outerTree.FastWindingNumber(Vector3d.Zero);
             if (OuterFacesConverged == false)
