@@ -77,6 +77,7 @@ SHARED = (
     "demos/G3Demos/Demos/TunnelChallenge.cs",                  # TunnelChallengeTests
     "demos/G3Demos/Demos/TunnelShare.cs",                      # TunnelShareTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
+    "demos/LigniteDesktop/BooleanHealthLog.cs",   # compiled into the tests (BooleanHealthLogTests)
     "demos/LigniteDesktop/AutoMineCoordinator.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
