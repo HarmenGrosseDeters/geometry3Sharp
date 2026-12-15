@@ -890,7 +890,7 @@ namespace LigniteDesktop
                 bool recult = chosenDumps[j].recult;
                 var agent = new SpreaderAgent {
                     Mode = recult ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
-                    TargetLiftM = recult ? 10.0 : 0.0,
+                    TargetLiftM = recult ? SpreaderAgent.HighDumpLiftM : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 agent.ResetToConveyor(store, seg);
@@ -1093,24 +1093,16 @@ namespace LigniteDesktop
                     // the dump room each of the best-scored candidates really has (fill below the dump height within the boom's reach along the whole bench):
                     // a bench with no room below it fills in minutes, and then the belt interlock stops every excavator feeding it (Hambach 10 km block:
                     // a low-dump bench on the pit floor took 1,670 m3 in all). The best-scored candidate with enough room wins; if none has enough, the roomiest.
-                    List<Vector2> straightLine = null;
-                    bool dumpRight = false;
-                    double bestRoom = -1;
-                    bool bestEnough = false;
-                    var tries = scored.OrderByDescending(c => c.score).Select(c => c.pos).Take(DumpCandidatesMeasured).ToList();
-                    if (tries.Count == 0) tries.Add(seed);
-                    foreach (var cand in tries) {
+                    var choice = ChooseDumpBench(scored, seed, cand => {
                         var line = BuildLevelDumpBenchLine(store, cand, 440f);
                         Vector2 segDir = line[1] - line[0];
                         Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
-                        Vector2 midDump = 0.5f * (line[0] + line[1]);
-                        bool right = ChooseLevelDumpSide(store, midDump, rightSide, recult);
-                        double room = DumpRoomM3(store, line, right, recult);
-                        bool enough = room >= MinDumpRoomM3;
-                        // candidates come in score order: keep the first with enough room; until one is found keep the roomiest
-                        if (bestEnough) break;
-                        if (enough || room > bestRoom) { straightLine = line; dumpRight = right; bestRoom = room; bestEnough = enough; }
-                    }
+                        bool right = ChooseLevelDumpSide(store, 0.5f * (line[0] + line[1]), rightSide, recult);
+                        return (line, right, DumpRoomM3(store, line, right, recult));
+                    });
+                    List<Vector2> straightLine = choice.line;
+                    bool dumpRight = choice.dumpRight;
+                    double bestRoom = choice.roomM3;
                     DumpRoomAtStartM3.Add(bestRoom);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
@@ -1139,7 +1131,7 @@ namespace LigniteDesktop
                 bool recultivationSpreader = chosenDumps[j].recultivate;
                 var agent = new SpreaderAgent {
                     Mode = recultivationSpreader ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
-                    TargetLiftM = recultivationSpreader ? 10.0 : 0.0,
+                    TargetLiftM = recultivationSpreader ? SpreaderAgent.HighDumpLiftM : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 agent.ResetToConveyor(store, seg);
@@ -1377,7 +1369,7 @@ namespace LigniteDesktop
                 var (sid, label, agent, _) = Spreaders[0];
                 if (mode.HasValue) {
                     agent.Mode = mode.Value;
-                    agent.TargetLiftM = mode.Value == DumpMode.Hochschuettung ? 10.0 : 0.0;
+                    agent.TargetLiftM = mode.Value == DumpMode.Hochschuettung ? SpreaderAgent.HighDumpLiftM : 0.0;
                 }
                 agent.DumpToRight = dumpRight;
                 RebuildAutoTopology(store, net, overrideSpreader0Line: straightLine);
@@ -1497,6 +1489,26 @@ namespace LigniteDesktop
         public List<double> DumpRoomAtStartM3 { get; } = new List<double>();
 
         /// <summary>
+        /// Picks a dump bench from scored candidates: the <see cref="DumpCandidatesMeasured"/> best-scored candidates are measured in score order (ties keep
+        /// list order) and the first whose room reaches <see cref="MinDumpRoomM3"/> wins; when none does, the roomiest (the first of equal ones). No candidate:
+        /// <paramref name="seed"/> is measured and taken. <paramref name="measure"/> builds the bench at a candidate and returns its line, dump side and room.
+        /// </summary>
+        public static (List<Vector2> line, bool dumpRight, double roomM3) ChooseDumpBench(IReadOnlyList<(float score, Vector2 pos)> scored, Vector2 seed,
+            Func<Vector2, (List<Vector2> line, bool dumpRight, double roomM3)> measure)
+        {
+            var tries = (scored ?? Array.Empty<(float score, Vector2 pos)>()).OrderByDescending(c => c.score).Select(c => c.pos).Take(DumpCandidatesMeasured).ToList();
+            if (tries.Count == 0) tries.Add(seed);
+            (List<Vector2> line, bool dumpRight, double roomM3) best = default;
+            double bestRoom = double.NegativeInfinity;
+            foreach (var cand in tries) {
+                var m = measure(cand);
+                if (m.roomM3 >= MinDumpRoomM3) return m;
+                if (m.roomM3 > bestRoom) { best = m; bestRoom = m.roomM3; }
+            }
+            return best;
+        }
+
+        /// <summary>
         /// Fill room (loose m3) the spreader of a dump bench along <paramref name="line"/> can reach: the volume between the ground and the dump height (bench
         /// planum, plus <see cref="SpreaderAgent"/>'s high-dump lift for <paramref name="highDump"/>) in the cells within 25 m of the discharge tip, over every
         /// stand along the bench (every 20 m) and every slew angle of the boom (+-50 deg, 100 m, 45 m bridge to the dump side). A 5 m grid, each cell counted
@@ -1512,7 +1524,7 @@ namespace LigniteDesktop
             var zs = new double[9];
             for (int i = 0; i < 9; ++i) { Vector2 p = Vector2.Lerp(a, b, i / 8f); zs[i] = store.SampleHeight(Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0), Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0)); }
             Array.Sort(zs);
-            double target = zs[4] + (highDump ? 10.0 : 0.0);
+            double target = zs[4] + (highDump ? SpreaderAgent.HighDumpLiftM : 0.0);
             const float cell = 5f, rTip = 25f;
             var seen = new HashSet<long>();
             double room = 0;

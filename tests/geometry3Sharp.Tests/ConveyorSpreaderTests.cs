@@ -1268,15 +1268,15 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class DumpRoomTests
     {
-        static DgmTileStore StepStore(double lowZ)
+        static DgmTileStore StepStore(double lowZ, double dz = 0.0)
         {
-            // flat ground at 50 m; east of x = 600 m it lies at lowZ
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            // flat ground at 50 m; east of x = 600 m it lies at lowZ (everything lifted by dz)
+            var store = DgmTileStore.CreateFlatForTest(-300 + dz, 150 + dz, 50 + dz, tiles: 1);
             double span = store.ZMax - store.ZMin;
             var touched = new HashSet<int>();
             for (int y = 0; y < (int)store.HeightMetres; ++y)
                 for (int x = 600; x < (int)store.WidthMetres; ++x)
-                    store.ApplyCutHeight(x, y, lowZ, span, touched, out _, book: false);
+                    store.ApplyCutHeight(x, y, lowZ + dz, span, touched, out _, book: false);
             return store;
         }
 
@@ -1309,6 +1309,74 @@ namespace geometry3Sharp.Tests
             double shallow = AutoMineCoordinator.DumpRoomM3(StepStore(40.0), line, true, false);
             double deep = AutoMineCoordinator.DumpRoomM3(StepStore(20.0), line, true, false);
             Assert.InRange(deep / shallow, 2.9, 3.1);   // 30 m against 10 m below the planum, same cells
+        }
+
+        [Theory]
+        [InlineData(64.0)]
+        [InlineData(-128.0)]
+        public void Room_IsUnchangedWhenTheWholeTerrainIsLifted(double dz)
+        {
+            // The room is measured against the bench's own planum, so it depends on height differences only. A 2^k scale test does not apply: the
+            // demo works in fixed metres (25 m tip radius, 5 m cells, 100 m boom, 10 m high-dump lift), so a scaled terrain is a different mine.
+            var line = new List<Vector2> { new Vector2(500, 300), new Vector2(500, 700) };
+            foreach (bool high in new[] { false, true }) {
+                double at0 = AutoMineCoordinator.DumpRoomM3(StepStore(30.0), line, true, high);
+                double lifted = AutoMineCoordinator.DumpRoomM3(StepStore(30.0, dz), line, true, high);
+                Assert.True(at0 > 0);
+                Assert.True(Math.Abs(lifted - at0) <= 1e-6 * at0, $"high {high}: {at0} vs {lifted}");
+            }
+        }
+
+        static (List<Vector2> line, bool dumpRight, double roomM3) Bench(Vector2 p, double room)
+            => (new List<Vector2> { p, p + new Vector2(0, 400) }, p.X > 0, room);
+
+        [Fact]
+        public void ChooseDumpBench_TakesTheBestScoredWithEnoughRoom_AndMeasuresNoFurther()
+        {
+            var rooms = new Dictionary<Vector2, double> {
+                [new Vector2(1, 0)] = 0.5e6, [new Vector2(2, 0)] = 0.2e6, [new Vector2(3, 0)] = 2.0e6, [new Vector2(4, 0)] = 5.0e6
+            };
+            var scored = new List<(float score, Vector2 pos)> { (1f, new Vector2(1, 0)), (3f, new Vector2(2, 0)), (2f, new Vector2(3, 0)), (0.5f, new Vector2(4, 0)) };
+            var measured = new List<Vector2>();
+            var c = AutoMineCoordinator.ChooseDumpBench(scored, new Vector2(-1, -1), p => { measured.Add(p); return Bench(p, rooms[p]); });
+            // the best-scored candidate (2,0) has too little room; the next in score order (3,0) has enough and wins over the roomier but worse-scored (4,0)
+            Assert.Equal(new Vector2(3, 0), c.line[0]);
+            Assert.Equal(2.0e6, c.roomM3);
+            Assert.Equal(new[] { new Vector2(2, 0), new Vector2(3, 0) }, measured);
+        }
+
+        [Fact]
+        public void ChooseDumpBench_WithoutEnoughRoomAnywhere_TakesTheRoomiest()
+        {
+            var rooms = new Dictionary<Vector2, double> { [new Vector2(1, 0)] = 0.5e6, [new Vector2(2, 0)] = 0.2e6, [new Vector2(3, 0)] = 0.9e6 };
+            var scored = new List<(float score, Vector2 pos)> { (1f, new Vector2(1, 0)), (3f, new Vector2(2, 0)), (2f, new Vector2(3, 0)) };
+            var c = AutoMineCoordinator.ChooseDumpBench(scored, new Vector2(-1, -1), p => Bench(p, rooms[p]));
+            Assert.Equal(new Vector2(3, 0), c.line[0]);
+            Assert.Equal(0.9e6, c.roomM3);
+        }
+
+        [Fact]
+        public void ChooseDumpBench_WithoutCandidates_TakesTheSeed()
+        {
+            var seed = new Vector2(7, 8);
+            var measured = new List<Vector2>();
+            var c = AutoMineCoordinator.ChooseDumpBench(new List<(float, Vector2)>(), seed, p => { measured.Add(p); return Bench(p, 0.0); });
+            Assert.Equal(new[] { seed }, measured);
+            Assert.Equal(seed, c.line[0]);
+        }
+
+        [Fact]
+        public void ChooseDumpBench_MeasuresOnlyTheBestScoredCandidates()
+        {
+            // 20 candidates, score falling with i; only the 18th has enough room, so it lies beyond the measured set and the roomiest of the first 16 wins
+            var scored = Enumerable.Range(0, 20).Select(i => (score: (float)(100 - i), pos: new Vector2(i, 0))).ToList();
+            var measured = new List<Vector2>();
+            var c = AutoMineCoordinator.ChooseDumpBench(scored, new Vector2(-1, -1), p => {
+                measured.Add(p);
+                return Bench(p, p.X == 17 ? 9e6 : p.X == 5 ? 1e6 : 1e5);
+            });
+            Assert.Equal(AutoMineCoordinator.DumpCandidatesMeasured, measured.Count);
+            Assert.Equal(new Vector2(5, 0), c.line[0]);
         }
     }
 }

@@ -104,12 +104,17 @@ namespace geometry3Sharp.Tests
             var used = new HashSet<string>();
             var cut = new double[5];
             cut[materialClass] = 150.0;
+            double fed = 0;
             for (int i = 0; i < 600; ++i) {
-                if (net.CanAcceptCut(null)) net.EnqueueCut(cut);
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(cut); fed += cut[materialClass]; }
                 net.Step(30.0, _ => null);
                 foreach (var s in net.Segments)
                     if (s.Name.StartsWith("Verbindungsband") && s.Packets.Count + s.Queue.Count > 0) used.Add(s.Name);
             }
+            // routing only picks a destination: everything fed is still on the belts or delivered, nothing created or dropped
+            Assert.True(fed > 0);
+            Assert.Equal(fed, net.TotalEnqueuedBankM3, 6);
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
             return used;
         }
 
