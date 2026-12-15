@@ -41,6 +41,15 @@ The NRW OpenGeodata service (dl-de/zero-2-0) serves **one** epoch of DGM1 and DO
 - **Kill rule.** Outside the brackets: report "not understood" first; the checks are (a) a canary tile pair with no mining (a fixed window of farmland: |d| must be below T on 99 % of cells), (b) the same difference code on a procedural pair with a known cut volume must return it within 1 %, (c) the grid alignment (the median of `d` on the canary window must be below 2 m). Only when the canaries pass does a miss count against the model.
 - **Weakest points.** GLO-30 is a surface model from radar: a deep pit gives layover and shadow, so floor heights in the pit may be wrong by tens of metres; forests on the rim are in the surface model but not in the terrain model (a bias of 15 to 25 m, which the canary window must also include); the window is 6 km and cuts the pit; published totals cover the whole mine. The test cannot validate availability or maintenance, only the order of magnitude of the real removal.
 
+## 5a. V1b and V1c with the real fleet (pre-registered 2026-12-15, before they were computed)
+
+New information (Harmen, 2026-12-15, owner-supplied, not independently verified by me): over decades 8 bucket-wheel excavators worked in Hambach (6 of the 240,000 m3/day class, 1 of 200,000, 1 of 100,000), now 7 since the 100,000 class machine was retired in May 2026; 6 spreaders of the 240,000 class. This removes the "fleet size unknown" weak point of V1. Correction: the published 2022 and 2023 volumes are overburden only, and the machines move overburden and coal; the coal volume is added at 1.3 t/m3 (assumed): 2022 about 80 + 19 = 99 Mio m3, 2023 about 65 + 13 = 78 Mio m3.
+
+- **Setup.** Fleet of 8 (historic) with nameplates 6 x 240,000, 200,000, 100,000 bank m3 a day; 20 seeds; defaults of the time model as in section 3 after the fixes of the review of this PR (those fixes are not tuned to any number here); DemandFactor 1.
+- **H1b.** The full-demand capability of the historic fleet lies within a factor 2 of the 2022 total moved (about 99 Mio m3). **Prediction: fails** (the model's capability will be several times the 2022 output, because 2022 was a wind-down year with low demand). The implied demand factor `V_2022 / V_capability` and the per-machine annual figure are reported as numbers, not tested.
+- **H1c.** The same capability lies within a factor 2 of a full-demand year: about 40 Mt coal (about 31 Mio m3) plus 250 to 300 Mio m3 overburden, so about 280 to 330 Mio m3 (weak source, see section 2). Pass if the ratio to 300 Mio m3 is in `[0.5, 2.0]`.
+- **Kill rule and weak points.** A failure of H1b is not a model failure on its own: it is the demand factor. H1c is the check that can fail the model. Both rest on assumed OEE factors; the density, the class nameplates for 100,000 and 200,000 (published as m3 or t a day, bank vs loose open) and the machine count of a given year are unverified.
+
 ## 6. Results
 
 ### 6.1 V1: annual totals (run 2026-12-15, `MineTimeModelValidationTests`)
