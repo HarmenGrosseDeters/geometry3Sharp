@@ -124,6 +124,25 @@ namespace geometry3Sharp.Tests
             Assert.True(kept >= a.VertexCount / 4, $"{name}: {kept} kept");
         }
 
+        // the default budget (#2208's census: 94 % of the real-data runs that ended in WindowLimit at the former 64 windows per vertex end Ok at 4x):
+        // the saddle 101 x 101 needs more than 64 per vertex (GEODESICS.md A.7 note 6) and finishes at the default; a budget of 64 per vertex still ends in WindowLimit
+        [Fact]
+        public void DefaultBudget_Is256PerVertex_AndSolvesTheSaddleThatNeeds64Plus()
+        {
+            Assert.Equal(256, PolyhedralGeodesicDistance.DefaultWindowsPerVertex);
+            DMesh3 m = Grid(101, (x, y) => 0.3 * (x * x - y * y));
+            int src = m.VertexCount / 2;
+            var old = new PolyhedralGeodesicDistance(m) { MaxWindows = 64L * m.VertexCount };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, old.Compute(new[] { src }));
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+            Assert.True(g.Windows > 64L * m.VertexCount && g.Windows <= 256L * m.VertexCount, $"{g.Windows} windows");
+            // reuse: the same instance again, same bits
+            double[] first = (double[])g.Distance.Clone();
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+            for (int v = 0; v < first.Length; ++v) Assert.Equal(BitConverter.DoubleToInt64Bits(first[v]), BitConverter.DoubleToInt64Bits(g.Distance[v]));
+        }
+
         // reuse: a second Compute on one instance gives the same kept set and bits, also after an Ok run and back
         [Fact]
         public void WindowLimit_Reuse_SameBits()
