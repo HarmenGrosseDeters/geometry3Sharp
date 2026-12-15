@@ -710,29 +710,25 @@ namespace LigniteDesktop
                 // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe, sand/gravel (1,4) -> Stuetzkoerper, loess/topsoil (0) -> recultivation.
                 var keys = BswBySpreaderId.Keys.ToList();
                 int n = keys.Count;
-                string chosenSid;
+                // Each class group owns a block [lo, hi) of spreaders and the least loaded spreader of the block takes the packet, so a fleet of
+                // equal machines is used evenly. Three or more: clay and topsoil get max(1, n/4) spreaders each (one each for up to 7 spreaders, so
+                // 6 spreaders give 1 clay, 4 sand/gravel, 1 topsoil), the rest take sand/gravel. Two spreaders: clay stays on the first and topsoil
+                // on the last, and sand/gravel, the bulk support material that may go to either, is shared by both; with a fixed spreader for
+                // sand/gravel that one machine took nearly all the overburden and capped the whole fleet at its nameplate.
+                int lo, hi;
                 if (n < 3) {
-                    // two spreaders: one index per class group (clay first, topsoil last, the rest second)
-                    chosenSid = pkt.MaterialClass switch {
-                        2 => keys[0],
-                        0 => keys[n - 1],
-                        _ => keys[Math.Min(1, n - 1)]
-                    };
+                    lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - 1 : 0;
+                    hi = pkt.MaterialClass == 2 ? 1 : n;
                 } else {
-                    // three or more: each class group owns a block of spreaders: clay and topsoil get max(1, n/4) spreaders each (one each for up to 7 spreaders, so 6 spreaders give 1 clay, 4 sand/gravel, 1 topsoil), the rest take sand/gravel and the
-                    // least loaded spreader of the block takes the packet, so a fleet of equal machines is used evenly
                     int edge = Math.Max(1, n / 4);
-                    int lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
-                    int hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
-                    chosenSid = keys[lo];
-                    double best = double.MaxValue;
-                    for (int k = lo; k < hi; ++k) {
-                        double load = 0;
-                        foreach (var sg in Segments)
-                            if (sg.To == BswBySpreaderId[keys[k]] || (sg.From == BswBySpreaderId[keys[k]] && sg.From != sg.To))
-                                load += sg.QueueBankM3 + sg.LoadBankM3;
-                        if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
-                    }
+                    lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
+                    hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
+                }
+                string chosenSid = keys[lo];
+                double best = double.MaxValue;
+                for (int k = lo; k < hi && hi - lo > 1; ++k) {
+                    double load = SpreaderBeltLoadBankM3(keys[k]);
+                    if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
                 }
                 if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
                     next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
@@ -740,6 +736,17 @@ namespace LigniteDesktop
                 next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
             }
             return next ?? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
+        }
+
+        /// <summary> Bank m3 on the belts into and out of this spreader's BSW (link belt queue and load, bridge); grows when the spreader falls behind </summary>
+        internal double SpreaderBeltLoadBankM3(string spreaderId)
+        {
+            if (!BswBySpreaderId.TryGetValue(spreaderId, out var bsw)) return double.MaxValue;
+            double load = 0;
+            foreach (var sg in Segments)
+                if (sg.To == bsw || (sg.From == bsw && sg.From != sg.To))
+                    load += sg.QueueBankM3 + sg.LoadBankM3;
+            return load;
         }
 
         /// <summary>
