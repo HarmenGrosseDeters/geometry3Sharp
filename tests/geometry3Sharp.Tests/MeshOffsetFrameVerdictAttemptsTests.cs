@@ -26,7 +26,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(300245, "utm")] [InlineData(300236, "rotated, scale 1e-3, utm")]      // (300399 in that frame: MeshOffsetFrameVerdictTests.Seed300399_FarFrame_VerdictAndRepeat)
+        [InlineData(300236, "rotated, scale 1e-3, utm")]      // (300399 in that frame and 300245 in utm: the Slow MeshOffsetFrameVerdictTests.Seed300399_FarFrame_VerdictAndRepeat and Seed300245_FarFrame_VerdictAndRepeat)
         public void FarFrame_RepeatsTheContouring_OriginDoesNot(int seed, string frame)
         {
             Similarity s = Similarity.ByName(frame);
