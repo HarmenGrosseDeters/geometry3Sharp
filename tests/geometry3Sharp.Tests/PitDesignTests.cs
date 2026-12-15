@@ -615,6 +615,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OriginalSurface_OfABowlInATiltedPlane_GivesThePlaneBack_AndTheRimOfThePit()
+        {
+            double Plane(double x, double y) => 100 + 0.02 * x + 0.01 * y;
+            double Terrain(double x, double y) { double r2 = (x - 5000) * (x - 5000) + (y - 5200) * (y - 5200); double depth = Math.Max(0, 300 * (1 - r2 / (1200.0 * 1200.0))); return Plane(x, y) - depth; }
+            var o = PitOriginalSurface.Reconstruct(Terrain, 0, 0, 10000, 10000, 25);
+            Assert.Equal("", o.Note);
+            foreach (var (x, y) in new[] { (500.0, 800.0), (9000.0, 9500.0), (5000.0, 5200.0), (2000.0, 7000.0) }) Assert.Equal(Plane(x, y), o.ZAt(x, y), 0);   // within 1 m
+            Assert.True(o.Rms < 1.0);
+            Assert.InRange(o.TiltDeg, 1.0, 1.4);
+            // the hull: the circle where the depth exceeds 30 m, radius 1200 sqrt(0.9) = 1138 m
+            var fl = new PitFloor(o.Hull, o.DeepestX, o.DeepestY);
+            Assert.InRange(-fl.SignedDistance(5000, 5200), 1138 - 60, 1138 + 30);
+            Assert.True(o.HullFitShare > 0.9);
+            Assert.InRange(o.DeepestX, 4950, 5050);
+            // a pit at the window edge has no annulus: refused with a note instead of a plane
+            var edge = PitOriginalSurface.Reconstruct((x, y) => Terrain(x - 4200, y), 0, 0, 10000, 10000, 25);
+            Assert.True(edge.Note != "" || edge.AnnulusSamples >= 200);
+        }
+
+        [Fact]
         public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);

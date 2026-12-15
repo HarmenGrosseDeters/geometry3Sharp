@@ -533,28 +533,7 @@ namespace LigniteDesktop
                 var floor = new PitFloor(hull, bx, by);
                 var rim = floor; int narrowBenches = 0; double narrowFloorZ = double.NaN;
                 if (narrowDown && seamBaseZ != null && double.IsFinite(seamBaseZ(probe.Cx, probe.Cy))) {
-                    // the hull is the rim at this level: the floor lies the stair's run inside it, at the seam base found over that floor
-                    double zs = seamBaseZ(probe.Cx, probe.Cy); PitFloor nf = null; int nb = 0;
-                    for (int it = 0; it < 6; ++it) {
-                        nb = Math.Max(1, (int)Math.Ceiling((level - zs) / p.BenchHeightM));
-                        double run = (nb - 1) * StairCycle(p) + p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
-                        var inner = OffsetInward(hull, run);
-                        if (inner == null) { nf = null; break; }
-                        PoleOf(inner, cellM, out double ix, out double iy, out double id);
-                        if (id < need) { nf = null; break; }
-                        nf = new PitFloor(inner, ix, iy);
-                        // the seam base over the floor: its minimum at the pole, the centre and the vertices (non-finite samples are ignored)
-                        double zmin = double.PositiveInfinity;
-                        void Sample(double sx, double sy) { double v = seamBaseZ(sx, sy); if (double.IsFinite(v)) zmin = Math.Min(zmin, v); }
-                        Sample(ix, iy); Sample(nf.Cx, nf.Cy); foreach (var v in nf.Vertices) Sample(v.X, v.Y);
-                        if (double.IsInfinity(zmin)) break;                         // no finite sample: keep the centre value
-                        int need2 = Math.Max(1, (int)Math.Ceiling((level - zmin) / p.BenchHeightM));
-                        // the floor of nb benches is wide enough for the seam base found over it; a deeper seam needs more benches (and a smaller floor): go on;
-                        // a shallower one (the smaller floor of the previous step) keeps nb, whose crest then lies at or above the rim, which costs nothing (the design is min(terrain, stair))
-                        if (need2 <= nb) { zs = Math.Min(zs, zmin); break; }
-                        zs = zmin;
-                    }
-                    if (nf == null) continue;
+                    if (!NarrowFloor(hull, level, seamBaseZ, p, cellM, need, probe.Cx, probe.Cy, out var nf, out int nb, out double zs)) continue;
                     floor = nf; narrowBenches = nb; narrowFloorZ = zs; bd = -nf.SignedDistance(nf.Cx, nf.Cy);
                 }
                 int inside = 0, fit = 0;
@@ -577,6 +556,36 @@ namespace LigniteDesktop
             }
             if (best != null) { best.CapBenches(x0, y0, x1, y1, p, minWindowShare); best.Note = $"no level reaches a floor fit of {minFitShare:P0}; best {best.FloorFitShare:P1}"; return best; }
             return new PitFitResult { MinZ = minZ, HighZ = maxZ, Note = "no level gives a floor that holds the machine" };
+        }
+
+        /// <summary> the floor of a narrowing design: the rim hull moved inward by the stair's run, with the seam base found over that floor (see FromTerrain); false if the floor does not hold the machine </summary>
+        public static bool NarrowFloor(IReadOnlyList<(double X, double Y)> hull, double level, Func<double, double, double> seamBaseZ, PitDesignParameters p, double cellM, double need, double cx, double cy,
+            out PitFloor floor, out int benches, out double seamZ)
+        {
+            floor = null; benches = 0; seamZ = double.NaN;
+            double zs = seamBaseZ(cx, cy); PitFloor nf = null; int nb = 0;
+            if (!double.IsFinite(zs)) return false;
+            for (int it = 0; it < 6; ++it) {
+                nb = Math.Max(1, (int)Math.Ceiling((level - zs) / p.BenchHeightM));
+                double run = (nb - 1) * StairCycle(p) + p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
+                var inner = OffsetInward(hull, run);
+                if (inner == null) return false;
+                PoleOf(inner, cellM, out double ix, out double iy, out double id);
+                if (id < need) return false;
+                nf = new PitFloor(inner, ix, iy);
+                // the seam base over the floor: its minimum at the pole, the centre and the vertices (non-finite samples are ignored)
+                double zmin = double.PositiveInfinity;
+                void Sample(double sx, double sy) { double v = seamBaseZ(sx, sy); if (double.IsFinite(v)) zmin = Math.Min(zmin, v); }
+                Sample(ix, iy); Sample(nf.Cx, nf.Cy); foreach (var v in nf.Vertices) Sample(v.X, v.Y);
+                if (double.IsInfinity(zmin)) break;                         // no finite sample: keep the centre value
+                int need2 = Math.Max(1, (int)Math.Ceiling((level - zmin) / p.BenchHeightM));
+                // a deeper seam over the floor needs more benches (and a smaller floor): go on; a shallower one keeps nb, whose crest then lies at or above the rim,
+                // which costs nothing (the design is min(terrain, stair))
+                if (need2 <= nb) { zs = Math.Min(zs, zmin); break; }
+                zs = zmin;
+            }
+            if (nf == null) return false;
+            floor = nf; benches = nb; seamZ = zs; return true;
         }
 
         static double StairCycle(PitDesignParameters p) => p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0) + (p.BermWidthM > 0 ? p.BermWidthM : PitDesign.WorkingBerm(p, out _, out _));
@@ -620,6 +629,9 @@ namespace LigniteDesktop
             double area2 = 0; for (int i = 0; i < cur.Count; ++i) { var u = cur[i]; var v = cur[(i + 1) % cur.Count]; area2 += u.X * v.Y - v.X * u.Y; }
             return area2 > 1e-6 ? cur : null;
         }
+
+        /// <summary> convex hull (counter-clockwise) of a point set </summary>
+        public static List<(double X, double Y)> HullOf(IEnumerable<(double X, double Y)> pts) => ConvexHull(pts.ToList()).Select(q => (q.Item1, q.Item2)).ToList();
 
         static List<(double, double)> ConvexHull(List<(double X, double Y)> pts)
         {

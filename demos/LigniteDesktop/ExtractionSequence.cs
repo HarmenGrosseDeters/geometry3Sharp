@@ -474,3 +474,93 @@ namespace LigniteDesktop
         }
     }
 }
+
+namespace LigniteDesktop
+{
+    /// <summary> reconstruction of the pre-mining surface of a pit as a plane fitted to the ground around it (non-certified): the reference for life-of-mine figures </summary>
+    public sealed class PitOriginalSurface
+    {
+        public double A, B, C;                 // z = A x + B y + C
+        public double Rms, TiltDeg, RimLevel;
+        public int AnnulusSamples, RegionCells;
+        public double HullFitShare;            // share of the hull's cells that lie more than the depth threshold below the plane
+        public List<(double X, double Y)> Hull;
+        public double DeepestX, DeepestY;
+        public string Note = "";
+        public double ZAt(double x, double y) => A * x + B * y + C;
+
+        public static PitOriginalSurface Reconstruct(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, double depthThresholdM = 30.0, double trim = 0.2)
+        {
+            int nx = (int)Math.Floor((x1 - x0) / cellM), ny = (int)Math.Floor((y1 - y0) / cellM);
+            var z = new double[nx * ny]; double zmin = double.MaxValue; int seed = -1;
+            for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                double v = terrain(x0 + (i + 0.5) * cellM, y0 + (j + 0.5) * cellM);
+                if (double.IsNaN(v) || double.IsInfinity(v)) v = double.MaxValue;
+                z[i + j * nx] = v; if (v < zmin) { zmin = v; seed = i + j * nx; }
+            }
+            var res = new PitOriginalSurface();
+            if (seed < 0) { res.Note = "no data"; return res; }
+            double sx = x0 + (seed % nx + 0.5) * cellM, sy = y0 + (seed / nx + 0.5) * cellM;
+            res.DeepestX = sx; res.DeepestY = sy;
+            double radius = 1500.0; bool havePlane = false;
+            var region = new List<int>();
+            for (int round = 0; round < 4; ++round) {
+                // plane from the annulus [radius + 300, radius + 2300] around the deepest cell (trimmed least squares)
+                var pts = new List<(double x, double y, double z)>();
+                for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                    double zz = z[i + j * nx]; if (zz == double.MaxValue) continue;
+                    double px = x0 + (i + 0.5) * cellM, py = y0 + (j + 0.5) * cellM, r = Math.Sqrt((px - sx) * (px - sx) + (py - sy) * (py - sy));
+                    if (r >= radius + 300 && r <= radius + 2300) pts.Add((px, py, zz));
+                }
+                res.AnnulusSamples = pts.Count;
+                if (pts.Count < 200) { res.Note = $"annulus has only {pts.Count} samples: the pit is too close to the window edge"; return res; }
+                var keep = pts;
+                for (int pass = 0; pass < 2; ++pass) {
+                    FitPlane(keep, out double a, out double b, out double c);
+                    res.A = a; res.B = b; res.C = c;
+                    var resid = pts.Select(p => (p, e: p.z - (a * p.x + b * p.y + c))).OrderBy(t => t.e).ToList();
+                    int cut = (int)(trim * resid.Count);
+                    keep = resid.Skip(cut).Take(resid.Count - 2 * cut).Select(t => t.p).ToList();
+                }
+                FitPlane(keep, out double a2, out double b2, out double c2); res.A = a2; res.B = b2; res.C = c2;
+                res.Rms = Math.Sqrt(keep.Sum(p => { double e = p.z - (a2 * p.x + b2 * p.y + c2); return e * e; }) / keep.Count);
+                res.TiltDeg = Math.Atan(Math.Sqrt(a2 * a2 + b2 * b2)) * 180.0 / Math.PI;
+                havePlane = true;
+                // the pit region: connected to the deepest cell, more than the threshold below the plane
+                var inRegion = new bool[nx * ny]; var q = new Queue<int>(); q.Enqueue(seed); inRegion[seed] = true; region.Clear(); double rmax = 0;
+                while (q.Count > 0) {
+                    int cidx = q.Dequeue(); int i = cidx % nx, j = cidx / nx; region.Add(cidx);
+                    double px = x0 + (i + 0.5) * cellM, py = y0 + (j + 0.5) * cellM; rmax = Math.Max(rmax, Math.Sqrt((px - sx) * (px - sx) + (py - sy) * (py - sy)));
+                    for (int k = 0; k < 4; ++k) {
+                        int ii = i + (k == 0 ? 1 : k == 1 ? -1 : 0), jj = j + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+                        int cc = ii + jj * nx; double zz = z[cc]; if (inRegion[cc] || zz == double.MaxValue) continue;
+                        double qx = x0 + (ii + 0.5) * cellM, qy = y0 + (jj + 0.5) * cellM;
+                        if (a2 * qx + b2 * qy + c2 - zz > depthThresholdM) { inRegion[cc] = true; q.Enqueue(cc); }
+                    }
+                }
+                if (Math.Abs(rmax - radius) < cellM) break;
+                radius = rmax;
+            }
+            if (!havePlane) return res;
+            res.RegionCells = region.Count;
+            var cells = region.Select(c => (x0 + (c % nx + 0.5) * cellM, y0 + (c / nx + 0.5) * cellM)).ToList();
+            res.Hull = PitFit.HullOf(cells);
+            res.RimLevel = res.ZAt(sx, sy);
+            // hull fit: share of the hull's cells that are in the pit (hull cell count by the area formula)
+            double area2 = 0; for (int i = 0; i < res.Hull.Count; ++i) { var u = res.Hull[i]; var v = res.Hull[(i + 1) % res.Hull.Count]; area2 += u.X * v.Y - v.X * u.Y; }
+            double hullCells = 0.5 * Math.Abs(area2) / (cellM * cellM);
+            res.HullFitShare = hullCells > 0 ? Math.Min(1.0, res.RegionCells / hullCells) : 0;
+            return res;
+        }
+
+        static void FitPlane(List<(double x, double y, double z)> p, out double a, out double b, out double c)
+        {
+            double mx = p.Average(t => t.x), my = p.Average(t => t.y), mz = p.Average(t => t.z);
+            double sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0;
+            foreach (var t in p) { double dx = t.x - mx, dy = t.y - my, dz = t.z - mz; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; sxz += dx * dz; syz += dy * dz; }
+            double det = sxx * syy - sxy * sxy;
+            a = det > 1e-12 ? (sxz * syy - syz * sxy) / det : 0; b = det > 1e-12 ? (syz * sxx - sxz * sxy) / det : 0; c = mz - a * mx - b * my;
+        }
+    }
+}
