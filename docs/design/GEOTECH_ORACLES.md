@@ -414,3 +414,18 @@ Candidate causes and what would confirm them (each run changes only one thing):
 Decision rule: a cause counts as found only if one change moves the hMin 2.5 value to at most 1.629 (within +5 % of Spencer) and the same change applied at hMin 1.25 does so too. If neither C1 nor C2 does, the verdict is "cause not understood", the overshoot stays flagged, and the next step is the plastic-flow locking test (selective integration or a mixed element, a separate design). Order: hMin 2.5 first for both; hMin 1.25 only for a cause that works.
 
 Weakest point: C1 and C2 are the cheap, obvious levers; the true cause may be the mesh-direction dependence of the tet discretisation (no probe here), which these runs cannot see.
+
+### 17.1 Results: cause of the D = 2 overshoot (one run each; canary reproduced: baseline 1.6320 at hMin 2.5)
+
+| Change (one at a time) | hMin 2.5 (base 1.6320, +5.2 % over Spencer) | hMin 1.25 (base 1.6625, +7.2 %) |
+|---|---|---|
+| residual tolerance 1e-4 | 1.6092 (+3.7 %), 3331 it | 1.6396 (+5.7 %), 2118 it |
+| residual tolerance 1e-5 | 1.6016 (+3.2 %), 3859 it | not run |
+| Poisson ratio 0.2 | 1.6244 (+4.7 %) | 1.6549 (+6.7 %) |
+| Poisson ratio 0.45 | 1.6473 (+6.2 %), 3644 it | not run |
+
+C1 (convergence tolerance): the registered 2 % drop at hMin 2.5 is missed by a hair at 1e-5 (-1.9 %), the direction is right (-1.4 % at 1e-4). C2 (Poisson ratio): F rises by 1.4 % from nu 0.2 to 0.45, which meets the registered 1 % threshold for "locking", but the effect shrinks at the finer mesh (-0.5 % at hMin 1.25 for nu 0.2). By decision rule 17 (a cause must bring both meshes to at most 1.629): **neither does, the cause is NOT understood.** Both are partial contributions: the tolerance of 1e-3 costs about 1.5 to 2 %, a high Poisson ratio about 1 %. Remaining at hMin 1.25 with the best of both single changes: +5.7 %. Unexplained and notable: F rises from hMin 2.5 to 1.25 (1.6320 to 1.6625) while it should fall with refinement; the finer toe region lets the solver reach a state the coarse one cannot, or the loose tolerance hides it; not resolved. Next step is the plastic-flow locking test (selective integration or a mixed element), a separate design. The default residual tolerance of the solver stays 1e-3; lowering it (a loosening-direction-neutral, cost-raising change) is an owner-visible default change and not made here.
+
+### 17.2 Circle search for steep exits, and what it cannot do
+
+The old circle family only allowed arcs inside plus or minus 90 degrees of the lowest point (centre above the crest) and took the first two ground crossings. Rewritten: a general arc (any angle) found by bisection on the ground crossings, moment factor by Green's theorem on the boundary, 12 Nelder-Mead starts. On E5 it reproduces 1.5719 (before 1.5724, independent script 1.5725), so the E5 circle value is now computed by two different integrations. Vertical-cut canary (c) is **retired as unmet**: the circle search finds 0.93 against the exact 0.766 (+22 %), and the polyline search gives anything between 0.33 and 1.0 depending on the starting circle (the lowest value is below the rigorous lower bound 0.728, i.e. Spencer with free polylines is not valid for steep bases). Consequence: the Spencer reference is validated for the 10 degree slope only (circle canary, independent script, planar closed form); the E5 non-circular value 1.5508 rests on those, not on a steep-slope canary, and its ratio to the circle (-1.3 %) is the only evidence that the polyline search is sane there. A steep-slope reference stays open.

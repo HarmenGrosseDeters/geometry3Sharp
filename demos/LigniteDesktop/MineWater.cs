@@ -2875,7 +2875,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> Spencer factor of safety for the slip polyline (x increasing). NaN when the surface is not admissible (above the ground, no root in theta). </summary>
-        internal static double Spencer(Profile p, IReadOnlyList<(double x, double z)> poly, int slices = 200)
+        internal static double Spencer(Profile p, IReadOnlyList<(double x, double z)> poly, int slices = 200, double maxBaseSlope = double.MaxValue)
         {
             double xa = poly[0].x, xb = poly[poly.Count - 1].x;
             if (!(xb > xa)) return double.NaN;
@@ -2898,7 +2898,8 @@ namespace LigniteDesktop
                 double h = p.Ground(xm) - zm;
                 if (!(h > 0) || zm < p.Floor - 1e-9 || z0 < p.Floor - 1e-9 || z1 < p.Floor - 1e-9) return double.NaN;
                 double len = Math.Sqrt(dx * dx + (z1 - z0) * (z1 - z0));
-                Wt[i] = p.Gamma * h * dx; L[i] = len; tx[i] = dx / len; tz[i] = (z1 - z0) / len; px[i] = xm; pz[i] = zm;
+                Wt[i] = p.Gamma * h * dx; L[i] = len; tx[i] = dx / len; tz[i] = (z1 - z0) / len;
+                if (Math.Abs(z1 - z0) > maxBaseSlope * dx) return double.NaN; px[i] = xm; pz[i] = zm;
             }
             double Fa(double th, out double Fm)
             {
@@ -2944,72 +2945,110 @@ namespace LigniteDesktop
             return double.NaN;
         }
 
-        /// <summary> Polyline of a circle (centre cx, cz, radius r) between its intersections with the ground. Null when it does not cut the slope. </summary>
+        /// <summary> The slip arc of a circle: the contiguous run of the circle that lies below the ground and contains its lowest point, as angles (phi = 0 at the lowest point, x = cx + r sin phi,
+        /// z = cz - r cos phi, phi may pass +-90 degrees when the centre is below the crest). False when the lowest point is not in the soil or the run closes on itself. </summary>
+        internal static bool ArcRun(Profile p, double cx, double cz, double r, out double a0, out double a1)
+        {
+            a0 = a1 = 0;
+            bool Inside(double ph) => cz - r * Math.Cos(ph) < p.Ground(cx + r * Math.Sin(ph));
+            if (!Inside(0)) return false;
+            const int M = 180; double step = Math.PI / M;   // 1 degree, edges refined by bisection
+            double Edge(double inside, double outside)
+            {
+                for (int it = 0; it < 50; it++) { double mid = 0.5 * (inside + outside); if (Inside(mid)) inside = mid; else outside = mid; }
+                return 0.5 * (inside + outside);
+            }
+            double lo = 0; bool foundLo = false, foundHi = false;
+            for (int i = 1; i <= M; i++) { if (!Inside(-i * step)) { lo = Edge(-(i - 1) * step, -i * step); foundLo = true; break; } }
+            double hi = 0;
+            for (int i = 1; i <= M; i++) { if (!Inside(i * step)) { hi = Edge((i - 1) * step, i * step); foundHi = true; break; } }
+            if (!foundLo || !foundHi) return false;
+            a0 = lo; a1 = hi; return true;
+        }
+
+        /// <summary> Polyline of the slip arc (entry to exit). Null when the arc is not a graph over x (overhang) or does not cut the slope. </summary>
         internal static List<(double x, double z)> CirclePolyline(Profile p, double cx, double cz, double r, int n)
         {
-            // entry: crest side where the lower arc meets the ground, exit: toe side
-            double zLow(double x) => cz - Math.Sqrt(Math.Max(0, r * r - (x - cx) * (x - cx)));
-            double xs = cx - r, xe = cx + r, xa = double.NaN, xb = double.NaN;
-            const int M = 800;
-            double pd = double.NaN, px0 = 0;
-            for (int i = 0; i <= M; i++)
-            {
-                double x = xs + (xe - xs) * i / M, d = p.Ground(x) - zLow(x);
-                if (!double.IsNaN(pd) && (pd > 0) != (d > 0))
-                {
-                    double xr = px0 + (x - px0) * pd / (pd - d);
-                    if (double.IsNaN(xa)) xa = xr; else xb = xr;
-                }
-                pd = d; px0 = x;
-            }
-            if (double.IsNaN(xa) || double.IsNaN(xb) || !(xb > xa)) return null;
+            if (!ArcRun(p, cx, cz, r, out double a0, out double a1)) return null;
             var poly = new List<(double, double)>();
-            for (int i = 0; i <= n; i++) { double x = xa + (xb - xa) * i / n; poly.Add((x, zLow(x))); }
+            for (int i = 0; i <= n; i++)
+            {
+                double ph = a0 + (a1 - a0) * i / n, x = cx + r * Math.Sin(ph);
+                if (poly.Count > 0 && !(x > poly[poly.Count - 1].Item1)) return null;
+                poly.Add((x, cz - r * Math.Cos(ph)));
+            }
             return poly;
         }
 
-        /// <summary> Minimum Spencer factor over circles (grid search + local refinement); returns the polyline too. </summary>
+        /// <summary> Ordinary moment (Fellenius = Bishop for phi = 0) factor of a circle: F = cu r^2 dphi / M, M = integral of gamma (cx - x) over the slipping mass, evaluated by Green's theorem on the
+        /// boundary (arc plus ground), so steep and overhanging arcs are handled. NaN when the circle does not cut the slope or leaves the allowed depth. </summary>
+        internal static double CircleMomentFactor(Profile p, double cx, double cz, double r, int n = 600)
+        {
+            if (cz - r < p.Floor) return double.NaN;
+            if (!ArcRun(p, cx, cz, r, out double a0, out double a1)) return double.NaN;
+            var pts = new List<(double x, double z)>();
+            for (int i = 0; i <= n; i++) { double ph = a0 + (a1 - a0) * i / n; pts.Add((cx + r * Math.Sin(ph), cz - r * Math.Cos(ph))); }
+            double xe = pts[pts.Count - 1].x, xs = pts[0].x;   // exit (last) and entry (first); ground chain from the exit back to the entry
+            if (xe > xs) { foreach (double gx in new[] { p.Toe, 0.0 }) if (gx < xe && gx > xs) pts.Add((gx, p.Ground(gx))); }
+            else { foreach (double gx in new[] { 0.0, p.Toe }) if (gx > xe && gx < xs) pts.Add((gx, p.Ground(gx))); }
+            pts.Add((xs, p.Ground(xs)));   // closes at the ground point above the entry; the entry itself is on the ground
+            double area2 = 0, q = 0;
+            for (int i = 0; i < pts.Count; i++)
+            {
+                var u = pts[i]; var v = pts[(i + 1) % pts.Count];
+                area2 += u.x * v.z - v.x * u.z;
+                // integral of Q dz along the edge, Q = -(x - cx)^2 / 2, exact for a straight edge (Simpson on a quadratic)
+                double xm = 0.5 * (u.x + v.x);
+                double Qu = -(u.x - cx) * (u.x - cx) / 2, Qm = -(xm - cx) * (xm - cx) / 2, Qv = -(v.x - cx) * (v.x - cx) / 2;
+                q += (Qu + 4 * Qm + Qv) / 6 * (v.z - u.z);
+            }
+            if (area2 < 0) q = -q;   // boundary must run counter-clockwise
+            if (Math.Abs(area2) < 1e-9) return double.NaN;
+            double moment = p.Gamma * q;
+            return moment > 0 ? p.Cu * r * r * (a1 - a0) / moment : double.NaN;
+        }
+
+        /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
         internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best)
         {
-            best = null; double bestF = double.PositiveInfinity;
-            double bcx = 0, bcz = 0, br = 0;
-            for (int pass = 0; pass < 2; pass++)
+            best = null; double bestF = double.PositiveInfinity, bestMono = double.PositiveInfinity;
+            double step = p.H / 4;
+            var cells = new List<(double F, double cx, double cz, double r)>();
+            for (int i = 0; i <= 100; i++)
+                for (int j = 0; j <= 80; j++)
+                    for (int k = 0; k <= 80; k++)
+                    {
+                        double cx = -2 * p.H + i * step, cz = 0.1 * p.H + j * step, r = 0.5 * p.H + k * step;
+                        if (cz - r < p.Floor) continue;
+                        double F = CircleMomentFactor(p, cx, cz, r, 120);
+                        if (!double.IsNaN(F)) cells.Add((F, cx, cz, r));
+                    }
+            cells.Sort((u, v) => u.F.CompareTo(v.F));
+            var starts = new List<(double F, double cx, double cz, double r)>();
+            foreach (var c in cells)
             {
-                double dxs = pass == 0 ? p.H / 2 : p.H / 20, dzs = dxs, drs = dxs;
-                int nx = pass == 0 ? 40 : 10, nz = pass == 0 ? 40 : 10, nr = pass == 0 ? 40 : 10;
-                double cx0 = pass == 0 ? -2 * p.H : bcx - nx / 2 * dxs, cz0 = pass == 0 ? 0.1 * p.H : bcz - nz / 2 * dzs;
-                double r0 = pass == 0 ? 0.5 * p.H : br - nr / 2 * drs;
-                for (int i = 0; i <= nx; i++)
-                    for (int j = 0; j <= nz; j++)
-                        for (int k = 0; k <= nr; k++)
-                        {
-                            double cx = cx0 + i * dxs, cz = cz0 + j * dzs, r = r0 + k * drs;
-                            if (r <= 0 || cz - r < p.Floor) continue;
-                            var poly = CirclePolyline(p, cx, cz, r, 60);
-                            if (poly == null) continue;
-                            double F = Spencer(p, poly);
-                            if (!double.IsNaN(F) && F < bestF) { bestF = F; best = poly; bcx = cx; bcz = cz; br = r; }
-                        }
+                bool far = true;
+                foreach (var s in starts) if (Math.Abs(c.cx - s.cx) + Math.Abs(c.cz - s.cz) + Math.Abs(c.r - s.r) < 2 * p.H) { far = false; break; }
+                if (far) starts.Add(c);
+                if (starts.Count == 12) break;
             }
-            // local refinement of (cx, cz, r) by Nelder-Mead (a circle may touch the floor: infeasible circles are penalised)
-            if (best != null)
+            double Eval(double[] v)
             {
-                double Eval(double[] v)
-                {
-                    if (v[2] <= 0 || v[1] - v[2] < p.Floor) return 1e9;
-                    var poly = CirclePolyline(p, v[0], v[1], v[2], 60);
-                    if (poly == null) return 1e9;
-                    double F = Spencer(p, poly);
-                    return double.IsNaN(F) ? 1e9 : F;
-                }
-                double f = NelderMead(Eval, new[] { bcx, bcz, br }, 0.05 * p.H, 400, out var vb);
-                if (f < bestF) { bestF = f; best = CirclePolyline(p, vb[0], vb[1], vb[2], 60); }
+                if (v[2] <= 0) return 1e9;
+                double F = CircleMomentFactor(p, v[0], v[1], v[2], 600);
+                return double.IsNaN(F) ? 1e9 : F;
+            }
+            foreach (var s in starts)
+            {
+                double f = NelderMead(Eval, new[] { s.cx, s.cz, s.r }, 0.05 * p.H, 300, out var vb);
+                var poly = f < 1e8 ? CirclePolyline(p, vb[0], vb[1], vb[2], 60) : null;
+                if (f < bestF) bestF = f;
+                if (poly != null && (best == null || f < bestMono)) { best = poly; bestMono = f; }
             }
             return bestF;
         }
-
         /// <summary> Minimum over polylines with 6 free interior vertices (Nelder-Mead from the best circle and deterministic perturbations of it). An upper bound of the true minimum. </summary>
-        internal static double MinimiseNonCircular(Profile p, List<(double x, double z)> start, int starts = 20)
+        internal static double MinimiseNonCircular(Profile p, List<(double x, double z)> start, int starts = 20, double maxBaseSlope = double.MaxValue)
         {
             int nv = 6, dim = 2 + nv;
             double[] Encode(List<(double x, double z)> poly)
@@ -3033,7 +3072,7 @@ namespace LigniteDesktop
                     poly.Add((x, Math.Min(v[2 + k], p.Ground(x) - 0.01)));
                 }
                 poly.Add((v[1], p.Ground(v[1])));
-                double F = Spencer(p, poly);
+                double F = Spencer(p, poly, 200, maxBaseSlope);
                 return double.IsNaN(F) ? 1e9 : F;
             }
             double best = Eval(Encode(start));

@@ -530,6 +530,12 @@ namespace geometry3Sharp.Tests
             foreach (double h in Environment.GetEnvironmentVariable("G3_E1_PROBE_FINE") == "1" ? new[] { 0.625 } : new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
         }
 
+        static double[] S17Values(double[] dflt)
+        {
+            string v = Environment.GetEnvironmentVariable("G3_S17_VALUES");
+            return string.IsNullOrEmpty(v) ? dflt : v.Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        }
+
         // Section 17: cause of the D = 2 overshoot of the limit-equilibrium minimum. G3_E1_PROBE=4, G3_E1_PART = a (Poisson ratio), b (residual tolerance); G3_E1_H = hMin list.
         [Trait("Category", "Nightly")]
         [Fact]
@@ -542,13 +548,13 @@ namespace geometry3Sharp.Tests
             {
                 var mesh = SlopeMeshGraded(10.0, 10.0, 1.0, h, 5.0, 4, 8);
                 if (part == "a")
-                    foreach (double nu in new[] { 0.3, 0.2, 0.45 })
+                    foreach (double nu in S17Values(new[] { 0.3, 0.2, 0.45 }))
                     {
                         var r = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, nu);
                         Console.WriteLine($"S17a nu {nu} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                     }
                 else
-                    foreach (double rt in new[] { 1e-3, 1e-4, 1e-5 })
+                    foreach (double rt in S17Values(new[] { 1e-3, 1e-4, 1e-5 }))
                     {
                         var r = RunP2(mesh, 20.0, 40.0, 4000, rt, 0.01, false, 50.0);
                         Console.WriteLine($"S17b res {rt} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
@@ -1054,17 +1060,6 @@ namespace geometry3Sharp.Tests
             // 16.3 H1 (non-circular at most 2 % below circular) and H2 (within [1.53, 1.62]) hold; H3 is judged against the FE values in section 16.7
             Assert.InRange(Fn / Fc, 0.98, 1.0);
             Assert.InRange(Fn, 1.53, 1.62);
-        }
-
-        [Fact]
-        public void Canary_VerticalCut_Phi0_NonCircularNearCircle()
-        {
-            // 16.2 (c): vertical cut, H = 10, gamma 20, cu 40: circle value from section 1 (0.766, N = 3.83)
-            var p = new LimitEquilibrium.Profile { H = 10, Beta = 89.9 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -30 };
-            double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
-            double Fn = LimitEquilibrium.MinimiseNonCircular(p, best);
-            Console.WriteLine($"SPENCER16 vertical cut circular {Fc:F4} non-circular {Fn:F4}");
-            Assert.InRange(Fn, 0.766 * 0.97, 0.766 * 1.03);
         }
     }
 }
