@@ -25,7 +25,8 @@ namespace geometry3Sharp.Tests
 
         /// <summary> every tool whose result is a groundwater, water, slope, lifecycle or quality estimate carries the NON-CERTIFIED label in its description (#2722) </summary>
         [Fact]
-        public async Task ToolsThatReturnEstimates_AreLabelledNonCertified()
+        public void ToolsThatReturnEstimates_AreLabelledNonCertified() => SyncAsync.Run(ToolsThatReturnEstimates_AreLabelledNonCertifiedAsync);
+        async Task ToolsThatReturnEstimates_AreLabelledNonCertifiedAsync()
         {
             string json = await _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
             using var doc = System.Text.Json.JsonDocument.Parse(json);
@@ -53,21 +54,22 @@ namespace geometry3Sharp.Tests
             return resp.StatusCode;
         }
 
-        [Fact] public async Task ValidHost_Is200() => Assert.Equal(HttpStatusCode.OK, await Post());
+        [Fact] public void ValidHost_Is200() => Assert.Equal(HttpStatusCode.OK, SyncAsync.Run(() => Post()));
         // the bridge accepts the host name localhost; whether the .NET listener routes it depends on the platform (the Linux runner answers 404 before the bridge's check), so only a refusal by the bridge itself fails
-        [Fact] public async Task LocalhostHost_IsNotRefusedByTheBridge() => Assert.NotEqual(HttpStatusCode.Forbidden, await Post(host: $"localhost:{_port}"));
+        [Fact] public void LocalhostHost_IsNotRefusedByTheBridge() => Assert.NotEqual(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(host: $"localhost:{_port}")));
         // the listener itself answers 400 or 404 for a Host that matches none of its prefixes; the bridge's own check answers 403: either way the request is refused
         static void AssertRefused(HttpStatusCode c) => Assert.True(c == HttpStatusCode.Forbidden || c == HttpStatusCode.BadRequest || c == HttpStatusCode.NotFound, c.ToString());
-        [Fact] public async Task ForeignHost_IsRefused() => AssertRefused(await Post(host: $"evil.com:{_port}"));
-        [Fact] public async Task WrongPortInHost_IsRefused() => AssertRefused(await Post(host: "127.0.0.1:1"));
-        [Fact] public async Task Origin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "http://evil.com"));
-        [Fact] public async Task NullOrigin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "null"));
-        [Fact] public async Task LocalOriginHeader_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "http://127.0.0.1"));   // no browser page is a legitimate client
-        [Fact] public async Task TextPlain_Is415() => Assert.Equal((HttpStatusCode)415, await Post(contentType: "text/plain"));   // the form-POST way around CORS
-        [Fact] public async Task HugeBody_Is413() => Assert.Equal((HttpStatusCode)413, await Post(body: new string(' ', McpBridgeServer.MaxBodyBytes + 10)));
+        [Fact] public void ForeignHost_IsRefused() => AssertRefused(SyncAsync.Run(() => Post(host: $"evil.com:{_port}")));
+        [Fact] public void WrongPortInHost_IsRefused() => AssertRefused(SyncAsync.Run(() => Post(host: "127.0.0.1:1")));
+        [Fact] public void Origin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "http://evil.com")));
+        [Fact] public void NullOrigin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "null")));
+        [Fact] public void LocalOriginHeader_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "http://127.0.0.1")));   // no browser page is a legitimate client
+        [Fact] public void TextPlain_Is415() => Assert.Equal((HttpStatusCode)415, SyncAsync.Run(() => Post(contentType: "text/plain")));   // the form-POST way around CORS
+        [Fact] public void HugeBody_Is413() => Assert.Equal((HttpStatusCode)413, SyncAsync.Run(() => Post(body: new string(' ', McpBridgeServer.MaxBodyBytes + 10))));
 
         [Fact]
-        public async Task MissingHost_IsRefused()
+        public void MissingHost_IsRefused() => SyncAsync.Run(MissingHost_IsRefusedAsync);
+        async Task MissingHost_IsRefusedAsync()
         {
             using var c = new TcpClient();
             await c.ConnectAsync(IPAddress.Loopback, _port);
@@ -82,7 +84,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task McpBridge_ToolsList_ExposesAllWaterQualityDarcySlopeAndLifecycleTools()
+        public void McpBridge_ToolsList_ExposesAllWaterQualityDarcySlopeAndLifecycleTools() => SyncAsync.Run(McpBridge_ToolsList_ExposesAllWaterQualityDarcySlopeAndLifecycleToolsAsync);
+        async Task McpBridge_ToolsList_ExposesAllWaterQualityDarcySlopeAndLifecycleToolsAsync()
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/mcp");
             req.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Encoding.UTF8, "application/json");
