@@ -10,13 +10,14 @@ namespace geometry3Sharp.Tests
     /// gs.CrossField face indices when an edge's field difference minus its transport is an exact half turn (+-pi): the two
     /// faces of the edge must count it with opposite signs, so the ties cancel in the index sum (Poincare-Hopf, sum = chi).
     /// The wrap used to map both +pi and -pi to +pi; on a voxel box with a hole and AlignCreases the 16 tied face edges
-    /// made the index sum 1 instead of chi = 0.
+    /// made the index sum 1 instead of chi = 0. This file uses only API the base library has, so its tests run against the base
+    /// (CrossFieldWrapOddTests holds the ones that need the new internals).
     /// </summary>
     public class CrossFieldHalfTurnTieTests
     {
-        static int EulerCharacteristic(DMesh3 m) => m.VertexCount - m.EdgeCount + m.TriangleCount;
+        internal static int EulerCharacteristic(DMesh3 m) => m.VertexCount - m.EdgeCount + m.TriangleCount;
 
-        static CrossField Run(DMesh3 m)
+        internal static CrossField Run(DMesh3 m)
         {
             var cf = new CrossField(m) { AlignCreases = true };
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
@@ -50,29 +51,6 @@ namespace geometry3Sharp.Tests
             var cf = Run(m);
             CheckResult(cf);
             Assert.Equal((double)EulerCharacteristic(m), cf.IndexSum);
-            // the case does exercise the tie rule (16 tied face edges, 8 edges, on this mesh)
-            Assert.True(cf.HalfTurnTies > 0 && cf.HalfTurnTies % 2 == 0, "ties " + cf.HalfTurnTies);
-        }
-
-        [Fact]
-        public void WrapOdd_IsOdd_AndEqualsTheOldWrapAwayFromTies()
-        {
-            Assert.Equal(Math.PI, CrossField.WrapOdd(Math.PI));
-            Assert.Equal(-Math.PI, CrossField.WrapOdd(-Math.PI));
-            Assert.Equal(Math.PI, CrossField.WrapOdd(3 * Math.PI));
-            Assert.Equal(-Math.PI, CrossField.WrapOdd(-3 * Math.PI));
-            var rnd = new Random(7);
-            for (int k = 0; k < 2000; ++k) {
-                double a = (rnd.NextDouble() - 0.5) * 40;
-                double w = CrossField.WrapOdd(a);
-                Assert.Equal(BitConverter.DoubleToInt64Bits(-w), BitConverter.DoubleToInt64Bits(CrossField.WrapOdd(-a)));
-                Assert.True(w > -Math.PI && w < Math.PI);
-                // the old rule (-pi, pi]: the same bits wherever no step lands on -pi
-                double o = a;
-                while (o > Math.PI) o -= 2 * Math.PI;
-                while (o <= -Math.PI) o += 2 * Math.PI;
-                Assert.Equal(BitConverter.DoubleToInt64Bits(o), BitConverter.DoubleToInt64Bits(w));
-            }
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
@@ -88,7 +66,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal((double)EulerCharacteristic(m), cf.IndexSum);
             if (s.IsExact) {
                 // scaling by a power of two: the same angles and ties bit for bit, so the same face indices
-                Assert.Equal(cfBase.HalfTurnTies, cf.HalfTurnTies);
                 foreach (int v in m.VertexIndices())
                     Assert.Equal(BitConverter.DoubleToInt64Bits(cfBase.VertexAngle(v)), BitConverter.DoubleToInt64Bits(cf.VertexAngle(v)));
                 foreach (int t in m.TriangleIndices()) Assert.Equal(cfBase.FaceIndex(t), cf.FaceIndex(t));
@@ -99,7 +76,6 @@ namespace geometry3Sharp.Tests
         static void AssertSame(CrossField x, CrossField y)
         {
             Assert.Equal(x.Iterations, y.Iterations);
-            Assert.Equal(x.HalfTurnTies, y.HalfTurnTies);
             Assert.Equal(BitConverter.DoubleToInt64Bits(x.IndexSum), BitConverter.DoubleToInt64Bits(y.IndexSum));
             foreach (int v in x.Mesh.VertexIndices())
                 Assert.Equal(BitConverter.DoubleToInt64Bits(x.VertexAngle(v)), BitConverter.DoubleToInt64Bits(y.VertexAngle(v)));
