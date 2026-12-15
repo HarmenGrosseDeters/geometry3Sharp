@@ -237,6 +237,8 @@ Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status`
 
 `BacktrackTrialIterations` (default 0: the trials use `MaxIterations`) limits the iterations of each trial; 20 halves the cost on real meshes (about 3.5x instead of 7x a plain solve) while the check still guarantees the returned mesh, but the returned pose is then less converged and its `Status` is `MaxIterations`.
 
+The mesh a backtrack returns is certified clean, not always the converged ARAP pose at its fraction: on Thingi10K the converged pose at the returned fraction is itself clean in 79.5 % of the cases with the default 50 iterations per trial and in 63.7 % with 20 (#2708). Raise `MaxIterations` if the pose quality matters more than the time.
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)
