@@ -67,7 +67,11 @@ static class Program
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
+            var stages = MiteredOffsetHooks.StageProbe.Attach(op);
             bool ok = op.Compute();
+            row["stage_partition"] = stages.Partition; row["stage_normals"] = stages.Normals; row["stage_flags"] = stages.PlaneFlags; row["stage_pieces"] = stages.Pieces;
+            row["patches"] = stages.Patches; row["active_patches"] = stages.ActivePatches; row["piece_tris"] = stages.PieceTriangles;
+            { var c = MiteredOffsetHooks.RunCounters(op); row["boolean_pieces"] = c.pieces; row["convex_fell_back"] = c.convexFellBack; row["small_runs"] = c.smallRuns; row["thin_runs"] = c.thinRuns; }
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
