@@ -1711,7 +1711,24 @@ namespace g3 {
         // at s, so the pair meets only at s
         /// <summary>TEMPORARY profile (#2229): pair tests by [shared vertices 0..3][0 filter, 1 plane shortcut, 2 exact]</summary>
         public static long[,] PairStats = new long[4, 3];
+        /// <summary>TEMPORARY profile: sampled (every 16th call) ticks and sample counts per shared-vertex class</summary>
+        public static long[] PairTicks = new long[4], PairSamples = new long[4];
+        static int pairCallCounter;
         internal static bool pair_intersects(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
+        {
+            if ((System.Threading.Interlocked.Increment(ref pairCallCounter) & 15) != 0)
+                return pair_intersects_impl(ia, ref A, ib, ref B);
+            int ns = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    if (ia[i] == ib[j]) ns++;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            bool r = pair_intersects_impl(ia, ref A, ib, ref B);
+            System.Threading.Interlocked.Add(ref PairTicks[ns], System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+            System.Threading.Interlocked.Increment(ref PairSamples[ns]);
+            return r;
+        }
+        static bool pair_intersects_impl(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
         {
             int nShared = 0, sa = -1, sb = -1;
             for (int i = 0; i < 3; ++i)

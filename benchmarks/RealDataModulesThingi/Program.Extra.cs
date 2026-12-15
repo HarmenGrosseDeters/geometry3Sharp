@@ -100,6 +100,7 @@ static partial class Program
             row[n + "tris"] = m.TriangleCount;
             if (guard) {
                 for (int a = 0; a < 4; ++a) for (int b = 0; b < 3; ++b) { row[n + "pairs_s" + a + "_" + new[] { "filter", "plane", "exact" }[b]] = Remesher.PairStats[a, b]; Remesher.PairStats[a, b] = 0; }
+                for (int a = 0; a < 4; ++a) { row[n + "pairticks_s" + a] = Remesher.PairTicks[a]; row[n + "pairsamples_s" + a] = Remesher.PairSamples[a]; Remesher.PairTicks[a] = 0; Remesher.PairSamples[a] = 0; }
                 row[n + "check_ms"] = ms(r.TicksCheck); row[n + "grid_ms"] = ms(r.TicksGrid); row[n + "moves_ms"] = ms(r.TicksMoves);
                 row[n + "check_calls"] = r.CallsCheck; row[n + "work"] = r.GuardWork;
             }
