@@ -134,17 +134,7 @@ static class Program
         return 1;
     }
 
-    internal static DMesh3 Load(string meshFile)
-    {
-        DMesh3Builder builder = new DMesh3Builder();
-        IOReadResult rr = StandardMeshReader.ReadFile(meshFile, ReadOptions.Defaults, builder);
-        if (rr.code != IOCode.Ok || builder.Meshes.Count == 0)
-            return null;
-        DMesh3 a = builder.Meshes[0];
-        for (int i = 1; i < builder.Meshes.Count; ++i)
-            MeshEditor.Append(a, builder.Meshes[i]);
-        return a;
-    }
+    internal static DMesh3 Load(string meshFile) => BenchMesh.Load(meshFile);
 
     static int Export(string meshFile, string dir, bool operandsOnly)
     {
