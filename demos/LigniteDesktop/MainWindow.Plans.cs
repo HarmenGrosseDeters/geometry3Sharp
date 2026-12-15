@@ -60,12 +60,14 @@ namespace LigniteDesktop
             HighSlider.Value = o.HighWindow; DeepSlider.Value = o.DeepWindow; BatterSlider.Value = o.BatterDeg; TerraceSlider.Value = o.Terraces;
             BothCheck.IsChecked = o.BothDirections;
             AutoExcCountSlider.Value = p.Excavators; AutoSpreaderCountSlider.Value = p.Spreaders;
-            _marks.Clear(); _marks.AddRange(MinePlan.ToVectors(p.PathMarks));
-            _dumpMarks.Clear(); _dumpMarks.AddRange(MinePlan.ToVectors(p.DumpMarks));
-            _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
-            _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
-            _water = p.Water; _waterContour = null;
-            _lastDarcyResult = null; _lastWaterMetrics = null;
+            using (_simWorker?.AcquireExclusive()) {
+                _marks.Clear(); _marks.AddRange(MinePlan.ToVectors(p.PathMarks));
+                _dumpMarks.Clear(); _dumpMarks.AddRange(MinePlan.ToVectors(p.DumpMarks));
+                _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
+                _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
+                _water = p.Water; _waterContour = null;
+                _lastDarcyResult = null; _lastWaterMetrics = null;
+            }
             Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
             _selectedWellIndex = (_water?.Wells.Count ?? 0) > 0 ? 0 : -1;
             _selectedPumpIndex = (_water?.Pumps.Count ?? 0) > 0 ? 0 : -1;

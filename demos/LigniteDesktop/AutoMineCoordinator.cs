@@ -354,12 +354,14 @@ namespace LigniteDesktop
                 ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
                 : rOut;
 
-            // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
-            // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
-            // thin-shaving quantization loss) and exact signed capacity accounting.
+            // Advance the cutting front strip-by-strip cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
+            // thin-shaving quantization loss) and exact signed capacity accounting. In ExactBoolean mode coalesce strips
+            // into wider (~3.4-9.2 deg) wedges for fewer sequential Booleans and smoother curved faces.
+            float minStripRad = store.DigMode == DigMode.ExactBoolean ? 0.06f : 0.025f;
+            float maxStripRad = store.DigMode == DigMode.ExactBoolean ? 0.16f : 0.14f;
             float stripRad = double.IsInfinity(_digBudgetBankM3)
-                ? 0.14f
-                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
+                ? maxStripRad
+                : Math.Clamp(minStripRad * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), minStripRad, maxStripRad);
             float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
             int maxStrips = 32;
 
@@ -384,16 +386,19 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                // ground above the wheel's reach inside this strip: the cut would leave it hanging over the cut (refused). Skip the strip like air; the face
-                // above the reach needs a machine on a higher bench (counted, shown in the dig summary)
+                // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
+                // radius back before the wall instead of skipping the whole angular wedge (which would leave thin
+                // radial fins between adjacent cuts). Skip only when even the inner clearance would overhang.
                 double removed = 0.0;
                 List<int> cutTiles;
-                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) {
+                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
                 } else
                     cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                        rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
                         maxVolumeM3: double.PositiveInfinity);
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
@@ -412,7 +417,7 @@ namespace LigniteDesktop
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rCutOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -506,6 +511,42 @@ namespace LigniteDesktop
             double r2 = rOut * rOut - rIn * rIn;
             double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
             return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
+        }
+
+        /// <summary>
+        /// Resolves the largest outer cut radius in [rIn + 2 m, rDesiredOut] that does not trigger
+        /// <see cref="ExactDigWorld.CertainlyOverhangs"/>. When an excavator sits in front of a tall bench
+        /// whose crest rises above the wheel's reach, pulling back the outer radius cuts the reachable
+        /// shelf cleanly instead of skipping the whole angular wedge and leaving thin radial fins.
+        /// Returns -1 when even the minimum reachable radius would overhang.
+        /// </summary>
+        public static double ResolveSafeReachWithoutOverhang(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
+        {
+            if (store == null)
+                return rDesiredOut;
+            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, rDesiredOut, floorZ, window, tanBatter))
+                return rDesiredOut;
+
+            double rMin = rIn + 2.0;
+            if (rDesiredOut <= rMin)
+                return -1.0;
+            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, rMin, floorZ, window, tanBatter))
+                return -1.0;
+
+            double good = rMin;
+            double bad = rDesiredOut;
+            for (int iter = 0; iter < 8; ++iter) {
+                double mid = 0.5 * (good + bad);
+                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, mid, floorZ, window, tanBatter))
+                    bad = mid;
+                else
+                    good = mid;
+            }
+            // Back off slightly from the 1 m grid boundary so sub-metre interpolation between samples
+            // at the foot of a tall wall does not trigger an exact-Boolean overhang refusal.
+            return Math.Max(rMin, good - 1.5);
         }
 
         static float MoveToward(float current, float target, float maxDelta)

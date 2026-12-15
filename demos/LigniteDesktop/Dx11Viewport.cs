@@ -712,6 +712,20 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
         }
 
+        /// <summary>
+        /// Uploads a precomputed tile height/delta slice prepared on the background simulation thread
+        /// without performing any CPU-side delta calculation on the DirectX 11 render thread.
+        /// </summary>
+        public void UploadPreparedTileSlice(int tileIdx, ushort[] heights, short[] delta, bool hasDelta)
+        {
+            if (_heightArray == null || heights == null) return;
+            _ctx.UpdateSubresource(heights.AsSpan(), _heightArray, (uint)tileIdx, (uint)(DgmTileStore.TileSize * 2), 0);
+            if (_deltaArray != null && delta != null && (hasDelta || _deltaTouched.Contains(tileIdx))) {
+                _ctx.UpdateSubresource(delta.AsSpan(), _deltaArray, (uint)tileIdx, (uint)(DgmTileStore.TileSize * 2), 0);
+                if (hasDelta) _deltaTouched.Add(tileIdx); else _deltaTouched.Remove(tileIdx);
+            }
+        }
+
         /// <summary> the height change of a tile against the original DGM for the difference view (CPU side in DgmTileStore.ComputeDeltaTile) </summary>
         void UpdateDeltaSlice(int idx)
         {

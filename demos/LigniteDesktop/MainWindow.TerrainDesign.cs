@@ -19,13 +19,15 @@ namespace LigniteDesktop
         /// <summary> bakes a design into the live DEM, keeps the undo record and updates the viewport; the message says what changed </summary>
         string BakeDesign(CertifiedSlopeReport rep)
         {
-            var r = TerrainBake.Bake(_store, rep, rep.IsMixed ? "mixed platform" : (rep.IsCut ? "certified cut" : "certified fill"));
-            if (r.Tiles.Count > 0) {
-                _terrainEdits.Push(r.Edit);
-                Viewport.UpdateTileSlices(r.Tiles);
-                UpdateTelemetry();
+            using (_simWorker?.AcquireExclusive()) {
+                var r = TerrainBake.Bake(_store, rep, rep.IsMixed ? "mixed platform" : (rep.IsCut ? "certified cut" : "certified fill"));
+                if (r.Tiles.Count > 0) {
+                    _terrainEdits.Push(r.Edit);
+                    Viewport.UpdateTileSlices(r.Tiles);
+                    UpdateTelemetry();
+                }
+                return r.Summary();
             }
-            return r.Summary();
         }
 
         void UndoTerrainEdit_Click(object sender, RoutedEventArgs e) => Say(UndoTerrainEdit());
@@ -34,11 +36,13 @@ namespace LigniteDesktop
         {
             if (_store == null) return "Load terrain first.";
             if (_running || _auto.IsActive) return "Stop simulation before modifying terrain.";
-            var tiles = _terrainEdits.UndoLast(_store, out string label);
-            if (tiles == null) return "Nothing to undo.";
-            Viewport.UpdateTileSlices(tiles);
-            UpdateTelemetry();
-            return $"Undid {label}.";
+            using (_simWorker?.AcquireExclusive()) {
+                var tiles = _terrainEdits.UndoLast(_store, out string label);
+                if (tiles == null) return "Nothing to undo.";
+                Viewport.UpdateTileSlices(tiles);
+                UpdateTelemetry();
+                return $"Undid {label}.";
+            }
         }
 
         McpToolResult ExecuteUndoTerrainEditTool()
