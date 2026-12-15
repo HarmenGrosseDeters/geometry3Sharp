@@ -62,14 +62,38 @@ namespace geometry3Sharp.Tests
             _out.WriteLine(r1.ToString());
             Assert.True(r1.Clean, r1.Reason);
             Assert.True(r1.ChunksCut >= 4);
-            Assert.True(r1.CutterShifts > 0, "the aligned cutter must have been moved off the seam planes");
             Assert.Equal(0, r1.SeamMismatches);
             Assert.True(r1.SeamMaxHeightDelta < 0.02, "seam height delta " + r1.SeamMaxHeightDelta);
+            // the seam faces are real (the cut reaches 35 m on a 50 m ground) and identical on all four shared planes around the corner
+            var w = store.ExactWorld;
+            foreach (var (a, b, xAxis) in new[] { ((7, 7), (8, 7), true), ((7, 8), (8, 8), true), ((7, 7), (7, 8), false), ((8, 7), (8, 8), false) }) {
+                DMesh3 ma = w.ChunkMesh(a.Item1, a.Item2), mb = w.ChunkMesh(b.Item1, b.Item2);
+                Assert.True(ExactDigWorld.SeamsAgree(ma, mb, xAxis, 512.5, out string d), d);
+                var (verts, area2) = ExactDigWorld.SeamFace(ma, xAxis, 512.5);
+                Assert.True(verts.Count > 4 && area2 > 0);
+                Assert.Contains(verts, q => Math.Abs(q.Item2 - 35.0) < 1e-9);   // the cut floor reaches the seam
+            }
             store.Carve(540.0, 512.5, Math.PI, 0.7, 0.7, 0.0, 30.0, 28.0, 30.0, 1.2, out _);
             var r2 = store.DigLog[^1];
             _out.WriteLine(r2.ToString());
             Assert.True(r2.Clean, r2.Reason);
             Assert.Equal(0, r2.SeamMismatches);
+        }
+
+        [Fact]
+        public void SeamCheck_DetectsAChunkCutByADifferentCutter()
+        {
+            // mutant of the seam contract: the right chunk is cut by a cutter 1 micrometre off; the seam faces must then disagree
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var w = new ExactDigWorld(store);
+            DMesh3 a = w.ChunkMesh(0, 0), b = w.ChunkMesh(1, 0);
+            DMesh3 c0 = ExactDigWorld.BuildCutter(64.5, 30.0, Math.PI / 2, 0.6, 0.6, 0.0, 20.0, 40.0, 20.0, 1.0, -300);
+            DMesh3 c1 = new DMesh3(c0); MeshTransforms.Translate(c1, new Vector3d(0, 1e-6, 0));
+            foreach (var c in new[] { c0, c1 }) if (ExactDigWorld.SignedVolume(c) < 0) c.ReverseOrientation();
+            DMesh3 Cut(DMesh3 m, DMesh3 cutter) { var op = new ExactMeshBoolean(m, cutter, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; Assert.True(op.Compute()); return op.Result; }
+            DMesh3 ra = Cut(a, c0), rb = Cut(b, c0), rbMut = Cut(b, c1);
+            Assert.True(ExactDigWorld.SeamsAgree(ra, rb, true, 64.5, out string d), d);
+            Assert.False(ExactDigWorld.SeamsAgree(ra, rbMut, true, 64.5, out _));
         }
 
         [Fact]

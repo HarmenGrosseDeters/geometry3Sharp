@@ -40,21 +40,17 @@ namespace LigniteDesktop
         public int SeamMismatches;
         /// <summary> largest difference (m) between the two chunks' top heights at a shared border cell </summary>
         public double SeamMaxHeightDelta;
-        /// <summary> times the cutter was translated by 8 micrometres to keep its vertices off the chunk seam planes </summary>
-        public int CutterShifts;
+        /// <summary> phase times (ms): until all chunk Booleans and checks are done; the slowest single chunk Boolean; the slowest check </summary>
+        public double BooleanMs, BooleanMsMax, CheckMsMax;
+        /// <summary> chunks whose result has triangles below 1e-12 of the squared chunk diagonal (exact slivers; not a defect, counted) </summary>
+        public int ChunksWithTinyTriangles;
+        /// <summary> edits of the rounding repair over all cut chunks, and the crossing pairs the rounding made before it </summary>
+        public long RepairEdits, RoundingCrossings;
+        /// <summary> chunks rebuilt from the height grid before this cut because something else (a grid cut, a dump) changed the grid under them, cascades included </summary>
+        public int ChunksResynced;
         public bool Clean => !FellBack && Reason.Length == 0;
         public override string ToString() =>
             $"cut #{Seq} {UsedMode}{(FellBack ? " (fell back: " + Reason + ")" : "")} chunks={ChunksCut} {Ms:F0} ms tris {TrisBefore}->{TrisAfter} exact={ExactRemovedM3:F1} analytic={AnalyticSweepM3:F1} grid={GridRemovedM3:F1} m3 overhang={OverhangCells}";
-    }
-
-    static class SeamListExt
-    {
-        public static bool SequenceEqualTo(this List<(double, double)> a, List<(double, double)> b)
-        {
-            if (a.Count != b.Count) return false;
-            for (int i = 0; i < a.Count; ++i) if (a[i] != b[i]) return false;
-            return true;
-        }
     }
 
     /// <summary>
@@ -70,6 +66,8 @@ namespace LigniteDesktop
     public sealed class ExactDigWorld
     {
         public static int ChunkCells = 64;   // tunable for experiments only
+        /// <summary> exact self-intersection check of every cut chunk (the rounding of the exact points to doubles could in principle make one) </summary>
+        public static bool CheckSelfIntersections = true;
 
         sealed class Chunk
         {
@@ -85,6 +83,9 @@ namespace LigniteDesktop
         public ExactDigWorld(DgmTileStore store) { _store = store; }
 
         public int ChunkCount => _chunks.Count;
+
+        /// <summary> the current solid of chunk (cx, cy), built from the grid if needed (tests and diagnostics) </summary>
+        internal DMesh3 ChunkMesh(int cx, int cy) => Get(cx, cy).Mesh;
         public int TotalTriangles { get { long n = 0; foreach (var c in _chunks.Values) n += c.Mesh.TriangleCount; return (int)Math.Min(int.MaxValue, n); } }
 
         /// <summary> a copy for a cloned store; chunk solids are never modified in place, so they are shared </summary>
@@ -151,15 +152,42 @@ namespace LigniteDesktop
             return new Chunk { Mesh = m, Hash = HashCells(x0, x1, y0, y1) };
         }
 
-        /// <summary> the chunk for (cx, cy), rebuilt from the grid if the grid changed under it </summary>
+        /// <summary> chunks rebuilt from the grid because the grid changed under them or under a neighbour (see <see cref="Get"/>), since the world was made </summary>
+        public long ResyncedChunks { get; private set; }
+
+        /// <summary>
+        /// The chunk for (cx, cy). If the grid changed under a chunk that exists (a grid cut, a fall-back, a dump), the chunk is rebuilt from the grid, which
+        /// drops its 3D detail. Its seams then follow the grid, while a neighbour that was cut keeps its exact seam: every existing neighbour whose shared seam
+        /// no longer agrees (<see cref="SeamsAgree"/>) is rebuilt from the grid as well, and so on, so the chunks never disagree on a seam. Counted in
+        /// <see cref="ResyncedChunks"/>.
+        /// </summary>
         Chunk Get(int cx, int cy)
         {
             Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
             long k = Key(cx, cy);
             if (_chunks.TryGetValue(k, out var c) && c.Hash == HashCells(x0, x1, y0, y1)) return c;
-            c = Build(cx, cy);
-            _chunks[k] = c;
-            return c;
+            if (c == null) { c = Build(cx, cy); _chunks[k] = c; return c; }
+            var queue = new Queue<(int, int)>();
+            queue.Enqueue((cx, cy));
+            var done = new HashSet<long>();
+            while (queue.Count > 0) {
+                var (ax, ay) = queue.Dequeue();
+                if (!done.Add(Key(ax, ay))) continue;
+                Chunk nc = Build(ax, ay);
+                _chunks[Key(ax, ay)] = nc;
+                ++ResyncedChunks;
+                if (Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) Console.WriteLine($"resync chunk ({ax},{ay}) from the grid");
+                Range(ax, ay, out _, out int ax1, out _, out int ay1);
+                Range(ax, ay, out int ax0, out _, out int ay0, out _);
+                foreach (var (bx, by, xAxis, v, mineFirst) in new[] {
+                    (ax + 1, ay, true, ax1 + 0.5, true), (ax - 1, ay, true, ax0 + 0.5, false),
+                    (ax, ay + 1, false, ay1 + 0.5, true), (ax, ay - 1, false, ay0 + 0.5, false) }) {
+                    if (done.Contains(Key(bx, by)) || !_chunks.TryGetValue(Key(bx, by), out var nb)) continue;
+                    bool agree = mineFirst ? SeamsAgree(nc.Mesh, nb.Mesh, xAxis, v, out _) : SeamsAgree(nb.Mesh, nc.Mesh, xAxis, v, out _);
+                    if (!agree) queue.Enqueue((bx, by));
+                }
+            }
+            return _chunks[k];
         }
 
         // ------------------------------------------------------------------ cutter
@@ -230,36 +258,6 @@ namespace LigniteDesktop
             return mesh;
         }
 
-        const double SeamTol = 1e-7;
-
-        static bool OnSeamPlane(DMesh3 m)
-        {
-            double c = ChunkCells;
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(vid);
-                double fx = (p.x - 0.5) / c, fy = (p.y - 0.5) / c;
-                if (Math.Abs(fx - Math.Round(fx)) * c < SeamTol || Math.Abs(fy - Math.Round(fy)) * c < SeamTol) return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Two chunks are cut by two independent Booleans, so a cutter vertex or face exactly on a seam plane (x or y = k * ChunkCells + 0.5, which a 1 m grid and
-        /// round machine positions hit all the time) would be imprinted by one chunk and only touched by the other. Simulation of simplicity: the cutter is translated by a
-        /// few 2^-17 m (8 micrometres) steps until no vertex lies within 1e-7 m of a seam plane; the cut volume changes by far less than the grid quantum.
-        /// Returns the number of shifts (0 in the generic case).
-        /// </summary>
-        static int AvoidSeamPlanes(DMesh3 cutter)
-        {
-            int n = 0;
-            while (n < 8 && OnSeamPlane(cutter)) {
-                ++n;
-                double d = n * Math.Pow(2, -17);
-                MeshTransforms.Translate(cutter, new Vector3d(d, d * 0.618, 0));
-            }
-            return n;
-        }
-
         public static double SignedVolume(DMesh3 mesh)
         {
             double vol = 0.0;
@@ -277,7 +275,7 @@ namespace LigniteDesktop
         /// (<paramref name="rec"/>.Reason tells why); otherwise the grid is updated, <paramref name="touchedTiles"/> lists the tiles written and true is returned.
         /// </summary>
         internal bool TryCut(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
-            DigCutRecord rec, HashSet<int> touchedTiles, out double gridRemovedM3, bool fullCheck = false)
+            DigCutRecord rec, HashSet<int> touchedTiles, out double gridRemovedM3)
         {
             gridRemovedM3 = 0;
             var sw = Stopwatch.StartNew();
@@ -285,7 +283,6 @@ namespace LigniteDesktop
             if (cutter == null) { rec.Reason = "empty cutter"; return false; }
             double sv = SignedVolume(cutter);
             if (sv < 0) { cutter.ReverseOrientation(); }
-            rec.CutterShifts = AvoidSeamPlanes(cutter);
             AxisAlignedBox3d cb = cutter.GetBounds();
             double floor = Math.Max(floorZ, _store.ZMin + 1.0);
 
@@ -294,6 +291,7 @@ namespace LigniteDesktop
             if (ix1 < ix0 || iy1 < iy0) { rec.Reason = "outside terrain"; return false; }
 
             // chunks the cutter meets whose ground reaches above the cutter floor
+            double quantum = Math.Max(1.0, _store.ZMax - _store.ZMin) / 32767.0;
             var work = new List<(int cx, int cy)>();
             for (int cy = iy0 / ChunkCells; cy <= iy1 / ChunkCells; ++cy)
                 for (int cx = ix0 / ChunkCells; cx <= ix1 / ChunkCells; ++cx) {
@@ -302,30 +300,83 @@ namespace LigniteDesktop
                     for (int y = Math.Max(y0, iy0); y <= Math.Min(y1, iy1); ++y)
                         for (int x = Math.Max(x0, ix0); x <= Math.Min(x1, ix1); ++x)
                             maxH = Math.Max(maxH, _store.CellHeight(x, y));
-                    if (maxH > floor + 0.02) work.Add((cx, cy));
+                    // the grid is the rounded view of the chunk top (half a quantum below at most): a chunk is skipped only if no material can reach above the floor,
+                    // else a cutter crossing a seam would cut one side and not the other
+                    if (maxH + quantum > floor) work.Add((cx, cy));
                 }
             if (work.Count == 0) { rec.UsedMode = DigMode.ExactBoolean; rec.Ms = sw.Elapsed.TotalMilliseconds; return true; }
 
+            long resyncBefore = ResyncedChunks;
             var chunks = new Chunk[work.Count];
-            for (int i = 0; i < work.Count; ++i) chunks[i] = Get(work[i].cx, work[i].cy);
+            for (int i = 0; i < work.Count; ++i) Get(work[i].cx, work[i].cy);
+            for (int i = 0; i < work.Count; ++i) chunks[i] = _chunks[Key(work[i].cx, work[i].cy)];   // (a later Get can have resynced an earlier one)
+            rec.ChunksResynced = (int)(ResyncedChunks - resyncBefore);
 
+            if (Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
+                Console.WriteLine($"cut #{rec.Seq}: chunks " + string.Join(" ", work));
+                int pre = CountSeamMismatches(work, Array.ConvertAll(chunks, c => c.Mesh));
+                if (pre > 0) Console.WriteLine($"  input already has {pre} seam mismatches");
+            }
             var results = new DMesh3[work.Count];
             var errors = new string[work.Count];
             var before = new double[work.Count];
             var after = new double[work.Count];
+            var msBool = new double[work.Count];
+            var msCheck = new double[work.Count];
+            var tiny = new bool[work.Count];
+            var repairCounts = new long[2];
             Parallel.For(0, work.Count, i => {
                 try {
+                    var t0 = Stopwatch.StartNew();
                     before[i] = SignedVolume(chunks[i].Mesh);
-                    var op = new ExactMeshBoolean(chunks[i].Mesh, cutter, ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
+                    // Rounding: ExactMeshBoolean's SafeRounding repairs each chunk on its own (it contracts edges of up to 1e-5 of the diagonal), so two
+                    // chunks could keep different vertices on their shared seam plane (seen on real terrain: one seam vertex moved 0.5 mm in one chunk).
+                    // Instead the result is the nearest double of every exact point, and the same repair runs with the chunk's seam-plane vertices
+                    // fixed hard: a seam vertex is an exact point of features both chunks share (their seam faces, their top edge on the seam, the
+                    // cutter), so both round it to the same double, and no edit moves or removes it.
+                    var op = new ExactMeshBoolean(chunks[i].Mesh, cutter, ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
                     bool ok = op.Compute();
+                    msBool[i] = t0.Elapsed.TotalMilliseconds;
                     if (!ok || op.Result == null) { errors[i] = $"boolean {op.Status}: {op.Error}"; return; }
-                    if (!op.RoundingClean) { errors[i] = "rounding not clean"; return; }
-                    string nc = MeshRobustRepair.NotCleanReason(op.Result, fullCheck);
-                    if (nc.Length > 0) { errors[i] = nc; return; }
-                    results[i] = op.Result;
-                    after[i] = SignedVolume(op.Result);
+                    Range(work[i].cx, work[i].cy, out int sx0, out int sx1, out int sy0, out int sy1);
+                    DMesh3 res = op.Result;
+                    double px0 = sx0 + 0.5, px1 = sx1 + 0.5, py0 = sy0 + 0.5, py1 = sy1 + 0.5;
+                    var repair = new MeshRoundingRepair(res) {
+                        SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                        FixedVertexF = v => { Vector3d q = res.GetVertex(v); return q.x == px0 || q.x == px1 || q.y == py0 || q.y == py1; }
+                    };
+                    repair.Apply();
+                    // clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (exact; touching at shared
+                    // positions, which the exact result has where the cutter grazes the ground, is no crossing). Degenerate slivers the fixed seam vertices keep
+                    // (area below 1e-12 of the squared diagonal) are exact pieces of the solid, not defects: counted only.
+                    var defects = MeshRobustRepair.FindDefects(res, false);
+                    tiny[i] = repair.RemainingDegenerate > 0;
+                    defects &= ~MeshRobustRepair.Defects.DegenerateTriangles;
+                    msCheck[i] = t0.Elapsed.TotalMilliseconds - msBool[i];
+                    string why = defects != MeshRobustRepair.Defects.None ? MeshRobustRepair.DescribeDefects(defects)
+                        : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
+                        : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
+                    if (why.Length > 0) {
+                        errors[i] = why;
+                        if (Environment.GetEnvironmentVariable("G3_DIG_DUMP_SI") is string dd && !System.IO.Directory.Exists(dd)) {
+                            System.IO.Directory.CreateDirectory(dd);
+                            StandardMeshWriter.WriteMesh(System.IO.Path.Combine(dd, "cutter.obj"), cutter, WriteOptions.Defaults);
+                            StandardMeshWriter.WriteMesh(System.IO.Path.Combine(dd, "chunk.obj"), chunks[i].Mesh, WriteOptions.Defaults);
+                        }
+                        return;
+                    }
+                    lock (repairCounts) { repairCounts[0] += repair.Collapses + repair.Flips + repair.Moves + repair.Zips; repairCounts[1] += repair.InitialIntersections; }
+                    results[i] = res;
+                    after[i] = SignedVolume(res);
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
+            for (int i = 0; i < work.Count; ++i) {
+                rec.BooleanMsMax = Math.Max(rec.BooleanMsMax, msBool[i]);
+                rec.CheckMsMax = Math.Max(rec.CheckMsMax, msCheck[i]);
+                if (tiny[i]) ++rec.ChunksWithTinyTriangles;
+            }
+            rec.BooleanMs = sw.Elapsed.TotalMilliseconds;
+            rec.RepairEdits = repairCounts[0]; rec.RoundingCrossings = repairCounts[1];
             for (int i = 0; i < work.Count; ++i)
                 if (errors[i] != null) { rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; return false; }
 
@@ -375,6 +426,18 @@ namespace LigniteDesktop
 
             rec.SeamMaxHeightDelta = seamDelta;
             rec.SeamMismatches = CountSeamMismatches(work, results);
+            if (rec.SeamMismatches > 0 && Environment.GetEnvironmentVariable("G3_DIG_DUMP") is string dumpDir && !System.IO.File.Exists(System.IO.Path.Combine(dumpDir, "cutter.obj"))) {
+                System.IO.Directory.CreateDirectory(dumpDir);
+                StandardMeshWriter.WriteMesh(System.IO.Path.Combine(dumpDir, "cutter.obj"), cutter, WriteOptions.Defaults);
+                for (int i = 0; i < work.Count; ++i)
+                    StandardMeshWriter.WriteMesh(System.IO.Path.Combine(dumpDir, $"chunk_{work[i].cx}_{work[i].cy}.obj"), chunks[i].Mesh, WriteOptions.Defaults);
+            }
+            if (rec.SeamMismatches > 0) {
+                // never commit a crack: the cut is rejected (and logged) like a refused Boolean
+                rec.Reason = $"seam mismatch on {rec.SeamMismatches} shared plane(s)";
+                rec.Ms = sw.Elapsed.TotalMilliseconds;
+                return false;
+            }
 
             // overhang detection: a ray from just above the bottom must hit the top surface first
             for (int i = 0; i < work.Count; ++i) {
@@ -424,68 +487,64 @@ namespace LigniteDesktop
             return true;
         }
 
-        static List<(double, double)> Plane(DMesh3 m, bool xAxis, double v)
+        /// <summary>
+        /// The seam faces of a chunk solid on the plane x = <paramref name="v"/> (<paramref name="xAxis"/>) or y = v: the triangles whose three vertices lie exactly on the plane.
+        /// Returns the sorted in-plane coordinates of their vertices and their total area (twice the area, summed exactly per triangle in double).
+        /// </summary>
+        public static (List<(double, double)> verts, double area2) SeamFace(DMesh3 m, bool xAxis, double v)
         {
-            var l = new List<(double, double)>();
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(vid);
-                if ((xAxis ? p.x : p.y) == v) l.Add(xAxis ? (p.y, p.z) : (p.x, p.z));
+            var set = new HashSet<(double, double)>();
+            double area2 = 0;
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                double ca = xAxis ? a.x : a.y, cb = xAxis ? b.x : b.y, cc = xAxis ? c.x : c.y;
+                if (ca != v || cb != v || cc != v) continue;
+                (double, double) P(Vector3d p) => xAxis ? (p.y, p.z) : (p.x, p.z);
+                var pa = P(a); var pb = P(b); var pc = P(c);
+                set.Add(pa); set.Add(pb); set.Add(pc);
+                area2 += Math.Abs((pb.Item1 - pa.Item1) * (pc.Item2 - pa.Item2) - (pb.Item2 - pa.Item2) * (pc.Item1 - pa.Item1));
             }
+            var l = new List<(double, double)>(set);
             l.Sort();
-            return l;
-        }
-
-        // 2D segments (in plane coordinates) of the mesh edges that lie in the plane
-        static List<((double, double) a, (double, double) b)> PlaneEdges(DMesh3 m, bool xAxis, double v)
-        {
-            var l = new List<((double, double), (double, double))>();
-            foreach (int eid in m.EdgeIndices()) {
-                Index2i ev = m.GetEdgeV(eid);
-                Vector3d p = m.GetVertex(ev.a), q = m.GetVertex(ev.b);
-                if ((xAxis ? p.x : p.y) == v && (xAxis ? q.x : q.y) == v)
-                    l.Add((xAxis ? (p.y, p.z) : (p.x, p.z), xAxis ? (q.y, q.z) : (q.x, q.z)));
-            }
-            return l;
-        }
-
-        static bool OnSegments(List<((double, double) a, (double, double) b)> segs, (double, double) q)
-        {
-            foreach (var (a, b) in segs) {
-                double dx = b.Item1 - a.Item1, dy = b.Item2 - a.Item2, len2 = dx * dx + dy * dy;
-                if (len2 == 0) continue;
-                double t = ((q.Item1 - a.Item1) * dx + (q.Item2 - a.Item2) * dy) / len2;
-                if (t < -1e-12 || t > 1 + 1e-12) continue;
-                double ex = a.Item1 + t * dx - q.Item1, ey = a.Item2 + t * dy - q.Item2;
-                if (ex * ex + ey * ey < 1e-18) return true;
-            }
-            return false;
+            return (l, area2);
         }
 
         /// <summary>
-        /// Check of the shared seam planes of the cut chunks: both sides must have the same vertices bit for bit, except vertices of one side that lie on a seam edge of the
-        /// other (a cutter vertex exactly on the seam plane is imprinted by one chunk and only touched by the other; the surface is the same, no crack).
-        /// Counts the planes where a vertex of one side is neither a vertex of the other side nor on one of its seam edges.
+        /// True if two chunk solids agree on their shared seam plane: their seam faces (<see cref="SeamFace"/>) have the same vertices bit for bit and the same area.
+        /// Both chunks are cut by the same cutter and their seam faces were the same polygon before, so the exact results must give the same polygon again; a
+        /// difference is a crack or an overlap in the ground. A vertex of a non-seam face that only touches the plane (a cutter edge lying on it whose solid side is
+        /// in one chunk only) is no seam vertex: the other chunk has no material there.
         /// </summary>
+        public static bool SeamsAgree(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail)
+        {
+            var (va, aa) = SeamFace(a, xAxis, v);
+            var (vb, ab) = SeamFace(b, xAxis, v);
+            detail = "";
+            if (Math.Abs(aa - ab) > 1e-9 * Math.Max(1.0, Math.Max(aa, ab))) detail = $"seam area {0.5 * aa} vs {0.5 * ab} m2";
+            var sb = new HashSet<(double, double)>(vb);
+            foreach (var q in va) if (!sb.Contains(q)) { detail += $" vertex {q} only on the first side"; break; }
+            var sa = new HashSet<(double, double)>(va);
+            foreach (var q in vb) if (!sa.Contains(q)) { detail += $" vertex {q} only on the second side"; break; }
+            detail = detail.Trim();
+            return detail.Length == 0;
+        }
+
+        /// <summary> counts the shared seam planes between two cut chunks where <see cref="SeamsAgree"/> fails </summary>
         int CountSeamMismatches(List<(int cx, int cy)> work, DMesh3[] results)
         {
             var idx = new Dictionary<long, int>();
             for (int i = 0; i < work.Count; ++i) idx[Key(work[i].cx, work[i].cy)] = i;
+            bool dbg = Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null;
             int bad = 0;
-            bool Compare(DMesh3 ma, DMesh3 mb, bool xAxis, double v)
-            {
-                var pa = Plane(ma, xAxis, v); var pb = Plane(mb, xAxis, v);
-                if (pa.SequenceEqualTo(pb)) return true;
-                var sa = new HashSet<(double, double)>(pa); var sb = new HashSet<(double, double)>(pb);
-                List<((double, double) a, (double, double) b)> ea = null, eb = null;
-                bool dbg = Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null;
-                foreach (var q in pa) if (!sb.Contains(q)) { eb ??= PlaneEdges(mb, xAxis, v); if (!OnSegments(eb, q)) { if (dbg) Console.WriteLine($"plane {(xAxis?'x':'y')}={v} only A {q} ({pa.Count} vs {pb.Count})"); return false; } }
-                foreach (var q in pb) if (!sa.Contains(q)) { ea ??= PlaneEdges(ma, xAxis, v); if (!OnSegments(ea, q)) { if (dbg) Console.WriteLine($"plane {(xAxis?'x':'y')}={v} only B {q} ({pa.Count} vs {pb.Count})"); return false; } }
-                return true;
-            }
             for (int i = 0; i < work.Count; ++i) {
-                Range(work[i].cx, work[i].cy, out int x0, out int x1, out int y0, out int y1);
-                if (idx.TryGetValue(Key(work[i].cx + 1, work[i].cy), out int j) && x1 < MaxSampleX && !Compare(results[i], results[j], true, x1 + 0.5)) ++bad;
-                if (idx.TryGetValue(Key(work[i].cx, work[i].cy + 1), out int k) && y1 < MaxSampleY && !Compare(results[i], results[k], false, y1 + 0.5)) ++bad;
+                Range(work[i].cx, work[i].cy, out _, out int x1, out _, out int y1);
+                if (x1 < MaxSampleX && idx.TryGetValue(Key(work[i].cx + 1, work[i].cy), out int j) && !SeamsAgree(results[i], results[j], true, x1 + 0.5, out string d1)) {
+                    ++bad; if (dbg) Console.WriteLine($"seam x={x1 + 0.5}: {d1}");
+                }
+                if (y1 < MaxSampleY && idx.TryGetValue(Key(work[i].cx, work[i].cy + 1), out int k) && !SeamsAgree(results[i], results[k], false, y1 + 0.5, out string d2)) {
+                    ++bad; if (dbg) Console.WriteLine($"seam y={y1 + 0.5}: {d2}");
+                }
             }
             return bad;
         }

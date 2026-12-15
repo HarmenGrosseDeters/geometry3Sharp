@@ -72,6 +72,8 @@ namespace LigniteDesktop
                 _zRef = ZRef, DigMode = DigMode
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
+            c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
+            c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -388,6 +390,25 @@ namespace LigniteDesktop
         public List<DigCutRecord> DigLog { get; private set; } = new List<DigCutRecord>();
         public const int DigLogLimit = 5000;
         int _digSeq;
+
+        /// <summary> running totals over all <see cref="Carve"/> calls (not capped like the log): cuts made by the Boolean, cuts made on the grid by request, and
+        /// cuts where the Boolean was refused or not clean and the grid took over (each one is a Boolean failure to look at, never a silent success) </summary>
+        public long ExactCuts { get; private set; }
+        public long GridCuts { get; private set; }
+        public long FallbackCuts { get; private set; }
+        public string LastFallbackReason { get; private set; } = "";
+        public double ExactCutMsTotal { get; private set; }
+        public double ExactCutMsMax { get; private set; }
+
+        /// <summary> one line for the UI and the logs </summary>
+        public string DigSummary()
+        {
+            string s = $"{DigMode}: {ExactCuts} exact cuts";
+            if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
+            if (GridCuts > 0) s += $", {GridCuts} grid cuts";
+            if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";
+            return s;
+        }
         /// <summary> raised after every logged cut </summary>
         public event Action<DigCutRecord> DigLogged;
 
@@ -455,6 +476,10 @@ namespace LigniteDesktop
 
         void Log(DigCutRecord rec)
         {
+            if (rec.FellBack) { ++FallbackCuts; LastFallbackReason = rec.Reason; }
+            else if (rec.UsedMode == DigMode.ExactBoolean) { ++ExactCuts; ExactCutMsTotal += rec.Ms; ExactCutMsMax = Math.Max(ExactCutMsMax, rec.Ms); }
+            else ++GridCuts;
+            if (rec.FellBack) System.Diagnostics.Trace.WriteLine("LigniteDesktop: Boolean cut fell back to the grid: " + rec);
             DigLog.Add(rec);
             if (DigLog.Count > DigLogLimit) DigLog.RemoveRange(0, DigLog.Count - DigLogLimit);
             DigLogged?.Invoke(rec);
