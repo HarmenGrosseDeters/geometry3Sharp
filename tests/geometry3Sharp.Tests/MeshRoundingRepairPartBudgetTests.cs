@@ -38,9 +38,9 @@ namespace geometry3Sharp.Tests
             return all;
         }
 
-        static MeshRoundingRepair Repair(DMesh3 m, long budget, int parts, double partDefects = 0)
+        static MeshRoundingRepair Repair(DMesh3 m, long budget, int parts, double partTris = 0)
         {
-            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 0, PairTestsMaxParts = parts, PairTestsPartDefects = partDefects };
+            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 0, PairTestsMaxParts = parts, PairTestsPartTriangles = partTris };
             r.Apply();
             return r;
         }
@@ -100,9 +100,9 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(a, b, c);
         }
 
-        static MeshRoundingRepair Scaled(DMesh3 m, int parts, double scale, double growth, double partDefects = 0)
+        static MeshRoundingRepair Scaled(DMesh3 m, int parts, double scale, double growth, double partTris = 0)
         {
-            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = 1000000, PairTestsDefectScale = scale, PairTestsMaxGrowth = growth, PairTestsMaxParts = parts, PairTestsPartDefects = partDefects };
+            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = 1000000, PairTestsDefectScale = scale, PairTestsMaxGrowth = growth, PairTestsMaxParts = parts, PairTestsPartTriangles = partTris };
             r.Apply();
             return r;
         }
@@ -147,8 +147,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Copies(Defective(), 1);
             for (int i = 0; i < 7; ++i)
                 AddSpeck(m, 100 + 10 * i);
-            long whole = Repair(Copies(Defective(), 1), 5000000, 8, 5000).PairBudget;
-            long withSpecks = Repair(m, 5000000, 8, 5000).PairBudget;
+            long whole = Repair(Copies(Defective(), 1), 5000000, 8, 1000).PairBudget;
+            long withSpecks = Repair(m, 5000000, 8, 1000).PairBudget;
             Assert.True(withSpecks >= whole && withSpecks < whole + whole / 100, whole + " " + withSpecks);
             Assert.Equal(8 * 5000000L, Repair(m, 5000000, 8, 0).PairBudget);
         }
@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
         {
             (DMesh3 m, Func<int, int> pointId, int[] apex) = ExactBooleanContactCountTests.Cones(3, twoEach: false);
             AddSpeck(m, 100);
-            var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 0, PairTestsPartDefects = 0, SharedPositionsTouch = true, PointIdF = pointId };
+            var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0, SharedPositionsTouch = true, PointIdF = pointId };
             r.Apply();
             Assert.Equal(1, r.InitialFalseContacts);
             Assert.Equal(2 * 1000000L, r.PairBudget);
@@ -170,13 +170,13 @@ namespace geometry3Sharp.Tests
         public void TheBudget_IsTheSameForPowerOfTwoScales()
         {
             DMesh3 two = Copies(Defective(), 2);
-            long b = Repair(two, 5000000, 8, 5000).PairBudget;
+            long b = Repair(two, 5000000, 8, 1000).PairBudget;
             foreach (int k in new[] { -7, -1, 3, 10 }) {
                 var t = new DMesh3(two);
                 double f = Math.Pow(2, k);
                 foreach (int v in t.VertexIndices())
                     t.SetVertex(v, t.GetVertex(v) * f);
-                Assert.Equal(b, Repair(t, 5000000, 8, 5000).PairBudget);
+                Assert.Equal(b, Repair(t, 5000000, 8, 1000).PairBudget);
             }
         }
 
@@ -184,7 +184,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ApplyTwice_GivesTheSameBudget()
         {
-            var r = new MeshRoundingRepair(new DMesh3(Copies(Defective(), 2))) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartDefects = 0 };
+            var r = new MeshRoundingRepair(new DMesh3(Copies(Defective(), 2))) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0 };
             r.Apply();
             long first = r.PairBudget;
             r.MaxPairTests = 5000000;
