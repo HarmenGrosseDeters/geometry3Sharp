@@ -99,6 +99,60 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // the hub case: a pyramid of 66 sides (its bottom center and its apex have 66 edges, at least MeshRepairMetrics.DefaultHubDegree)
+        // whose bottom lies on the top of a hard-fixed slab, tilted by -8 ulps per unit. The cluster move takes the center (a hub) with the
+        // rim; the hub index, the hub batch, the star filter and the added star would see it as one point (they know only movedV, movedV2)
+        internal static DMesh3 HubPyramidOnSlab(out int slabVertices, out int[] centerApex)
+        {
+            var m = new DMesh3();
+            Slab(m, -1, 1, -1, 1, 1, -1, 0);
+            slabVertices = m.MaxVertexID;
+            centerApex = Pyramid(m, new Vector3d(0.25, -0.3, 0), 0.4, 66, 0.3, -8 * Ulp1);
+            return m;
+        }
+
+        // the pyramid on the open sheet (PyramidOnSheet) and a tetrahedron inside it whose first vertex (a larger id) is at the position of
+        // the pyramid's first rim vertex (SharedPositionsTouch: they touch there uncounted). Lifted off the sheet, the bottom crosses the
+        // tetrahedron near that position: real intersections, which the canonical ids must not take for the shared vertex (the rim vertex
+        // moved, it is no longer at the tetrahedron's vertex). The tetrahedron is to be hard-fixed (its vertices from tetFirst on)
+        internal static DMesh3 PyramidOnSheetTetInside(out int tetFirst, out int[] centerApex)
+        {
+            var m = new DMesh3();
+            Sheet(m);
+            var center = new Vector3d(0.25, -0.3, 0);
+            centerApex = Pyramid(m, center, 0.4, 7, 0.3, 0);
+            Vector3d p = m.GetVertex(centerApex[1] + 1), inward = (center - p).Normalized;
+            Vector3d side = inward.Cross(Vector3d.AxisZ).Normalized;
+            int t0 = m.AppendVertex(p);
+            int t1 = m.AppendVertex(p + 0.1 * inward + 0.03 * side + new Vector3d(0, 0, 0.01));
+            int t2 = m.AppendVertex(p + 0.1 * inward - 0.03 * side + new Vector3d(0, 0, 0.01));
+            int t3 = m.AppendVertex(p + 0.12 * inward + new Vector3d(0, 0, 0.04));
+            m.AppendTriangle(t0, t2, t1); m.AppendTriangle(t0, t1, t3); m.AppendTriangle(t0, t3, t2); m.AppendTriangle(t1, t2, t3);
+            tetFirst = t0;
+            return m;
+        }
+
+        // a tetrahedron with its apex at apex (pointing down) and its top b, c, d; its vertex ids into ids
+        internal static void Tet(DMesh3 m, Vector3d apex, Vector3d b, Vector3d c, Vector3d d, List<int> ids)
+        {
+            int a0 = m.AppendVertex(apex), b0 = m.AppendVertex(b), c0 = m.AppendVertex(c), d0 = m.AppendVertex(d);
+            m.AppendTriangle(a0, c0, b0); m.AppendTriangle(a0, d0, c0); m.AppendTriangle(a0, b0, d0); m.AppendTriangle(b0, c0, d0);
+            ids.AddRange(new[] { a0, b0, c0, d0 });
+        }
+
+        // a slab [0, 4] x [0, 1] x [0, 1] (16 by 16 cells) and two tetrahedra P (at x = 1) and Q (at x = 3) that poke 0.3 into its top
+        internal static DMesh3 TwoTetsInSlab(out int slabVertices, out List<int> P, out List<int> Q)
+        {
+            var m = new DMesh3();
+            Slab(m, 0, 4, 0, 1, 16, 0, 1);
+            slabVertices = m.MaxVertexID;
+            P = new List<int>();
+            Q = new List<int>();
+            Tet(m, new Vector3d(1, 0.5, 0.7), new Vector3d(0.7, 0.3, 1.2), new Vector3d(1.3, 0.35, 1.2), new Vector3d(0.95, 0.8, 1.2), P);
+            Tet(m, new Vector3d(3.13, 0.53, 0.7), new Vector3d(2.7, 0.3, 1.2), new Vector3d(3.3, 0.35, 1.2), new Vector3d(2.95, 0.8, 1.2), Q);
+            return m;
+        }
+
         // a tetrahedron that pokes depth into a box (MeshRoundingRepairDiagnosticsTests)
         internal static DMesh3 PokedBox(double depth)
         {
@@ -125,6 +179,14 @@ namespace geometry3Sharp.Tests
                 return (m, r => { r.FixedHard = true; r.FixedVertexF = v => v < n; });
             },
             ["pyramid on sheet"] = () => (PyramidOnSheet(out _, out _), null),
+            ["hub pyramid on slab"] = () => {
+                DMesh3 m = HubPyramidOnSlab(out int n, out _);
+                return (m, r => { r.FixedHard = true; r.FixedVertexF = v => v < n; });
+            },
+            ["tet inside pyramid on sheet"] = () => {
+                DMesh3 m = PyramidOnSheetTetInside(out int t0, out _);
+                return (m, r => { r.SharedPositionsTouch = true; r.FixedHard = true; r.FixedVertexF = v => v >= t0; });
+            },
             ["pyramid on sheet, shared positions"] = () => (PyramidOnSheet(out _, out _), r => r.SharedPositionsTouch = true),
             ["cluster one round"] = () => (Raw(SafeRoundingDegenerateInputTests.Make(Family.Cluster, 20, 3, 8)), r => { r.SharedPositionsTouch = true; r.MaxSearchRounds = 1; }),
             ["collinear"] = () => (SafeRoundingDegenerateInputTests.Make(Family.Collinear, 0, 1, 9), r => r.SharedPositionsTouch = true),
