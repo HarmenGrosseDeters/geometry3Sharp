@@ -107,16 +107,51 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        // the groups with most defects count, not the smallest (kills "sort ascending")
+        // the groups that add most count, not the smallest (kills "sort ascending"): big group 2 M (scale half its defects), specks M each
         [Fact]
-        public void TheGroupsWithMostDefects_Count_WhenCapped()
+        public void TheGroupsThatAddMost_Count_WhenCapped()
         {
             DMesh3 m = Copies(Defective(), 1);
             AddSpeck(m, 100);
             AddSpeck(m, 200);
             long M = 1000000;
-            Assert.Equal(4 * M + M, Scaled(m, 2, 1, 4).PairBudget);
-            Assert.Equal(4 * M + 2 * M, Scaled(m, 8, 1, 4).PairBudget);
+            MeshRoundingRepair one = Scaled(Copies(Defective(), 1), 8, 1e9, 4);
+            double scale = (one.InitialDegenerate + one.InitialIntersections) / 2.0;        // the big group gets 2 M
+            long big = Scaled(Copies(Defective(), 1), 8, scale, 4).PairBudget;
+            Assert.InRange(big, 2 * M - 1, 2 * M + 1);
+            Assert.Equal(big + M, Scaled(m, 2, scale, 4).PairBudget);
+            Assert.Equal(big + 2 * M, Scaled(m, 8, scale, 4).PairBudget);
+        }
+
+        // the ceiling of one group is the ceiling of the sum (MaxPairTests times PairTestsMaxGrowth): five defective parts do not get 5 M
+        [Fact]
+        public void TheSum_IsCappedAtTheOldCeiling()
+        {
+            DMesh3 five = Copies(Defective(), 5);
+            Assert.Equal(4 * 1000000L, Scaled(five, 8, 0, 4).PairBudget);
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, 0, 1).PairBudget);
+        }
+
+        // a part counts in proportion to its triangles, not its defects (kills weighting by defects): a strip of 1200 triangles with one degenerate one
+        [Fact]
+        public void APartCounts_ByItsTriangles()
+        {
+            DMesh3 m = Copies(Defective(), 1);
+            int w = 600;
+            var strip = new int[2 * (w + 1)];
+            for (int i = 0; i <= w; ++i) {
+                strip[2 * i] = m.AppendVertex(new Vector3d(100 + i, 0, 0));
+                strip[2 * i + 1] = m.AppendVertex(new Vector3d(100 + i, 1, 0));
+            }
+            for (int i = 0; i < w; ++i) {
+                m.AppendTriangle(strip[2 * i], strip[2 * i + 2], strip[2 * i + 3]);
+                m.AppendTriangle(strip[2 * i], strip[2 * i + 3], strip[2 * i + 1]);
+            }
+            int c = m.AppendVertex(new Vector3d(98, 0, 0));
+            m.AppendTriangle(strip[0], c, strip[2]);        // collinear: one degenerate triangle on the bottom edge
+            long M = 1000000;
+            // (1000 triangles and more: full share, so both parts add their M)
+            Assert.Equal(2 * M, Scaled(m, 8, 0, 4, 1000).PairBudget);
         }
 
         // never below the budget of all defects as one group (kills dropping the Max): three one-defect groups, two counted
@@ -150,10 +185,10 @@ namespace geometry3Sharp.Tests
             long whole = Repair(Copies(Defective(), 1), 5000000, 8, 1000).PairBudget;
             long withSpecks = Repair(m, 5000000, 8, 1000).PairBudget;
             Assert.True(withSpecks >= whole && withSpecks < whole + whole / 100, whole + " " + withSpecks);
-            Assert.Equal(8 * 5000000L, Repair(m, 5000000, 8, 0).PairBudget);
+            Assert.Equal(4 * 5000000L, Repair(m, 5000000, 8, 0).PairBudget);
         }
 
-        // a false contact is a defect of its group (kills dropping its count): one contact of three cones in three parts, one speck
+        // a false contact is a defect of every part it touches (kills dropping its count): one contact of three cones in three parts, one speck
         [Fact]
         public void AFalseContact_IsADefectOfItsPart()
         {
@@ -162,7 +197,7 @@ namespace geometry3Sharp.Tests
             var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0, SharedPositionsTouch = true, PointIdF = pointId };
             r.Apply();
             Assert.Equal(1, r.InitialFalseContacts);
-            Assert.Equal(2 * 1000000L, r.PairBudget);
+            Assert.Equal(4 * 1000000L, r.PairBudget);   // three parts touch the contact, plus the speck
         }
 
         // the budget is the same for the 2^k scales (the defects counted are the same)
@@ -180,16 +215,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a second Apply on one instance gives the same budget
+        // a second Apply on one instance gives the budget of a fresh instance on the same mesh
         [Fact]
-        public void ApplyTwice_GivesTheSameBudget()
+        public void ApplyTwice_GivesTheBudgetOfAFreshInstance()
         {
-            var r = new MeshRoundingRepair(new DMesh3(Copies(Defective(), 2))) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0 };
+            DMesh3 start = Copies(Defective(), 2);
+            var r = new MeshRoundingRepair(new DMesh3(start)) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0 };
             r.Apply();
-            long first = r.PairBudget;
-            r.MaxPairTests = 5000000;
+            var mid = new DMesh3(r.Mesh);
             r.Apply();
-            Assert.True(r.PairBudget == first || r.PairBudget == 5000000L, first + " " + r.PairBudget);
+            var fresh = new MeshRoundingRepair(mid) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0 };
+            fresh.Apply();
+            Assert.Equal(fresh.PairBudget, r.PairBudget);
         }
     }
 }
