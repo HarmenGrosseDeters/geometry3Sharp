@@ -18,10 +18,10 @@ Audit of 2026-11-30 of what the user guides promise, against the tests that chec
 | bound / certified | 33 | 0 | 0 | 0 |
 | frame invariance | 38 | 0 | 0 | 0 |
 | determinism / reuse | 18 | 1 | 0 | 0 |
-| contract / status | 114 | 1 | 0 | 1 |
-| cost | 0 | 1 | 9 | 3 |
+| contract / status | 114 | 0 | 0 | 2 |
+| cost | 0 | 0 | 10 | 3 |
 | prose / advice | 0 | 0 | 0 | 5 |
-| **Total** | 245 | 3 | 9 | 9 |
+| **Total** | 245 | 1 | 10 | 10 |
 
 ## 3. Claims
 
@@ -128,7 +128,7 @@ Audit of 2026-11-30 of what the user guides promise, against the tests that chec
 | MeshGeodesicDistance: the intrinsic Delaunay mesh and the split of obtuse boundary edges on by default, IntrinsicRefine opt-in | `distances` | contract / status | tested | `GuideGeodesicsClaimsTests.Guide_MeshGeodesicDistance_Defaults` (2026-12-01); guide text corrected (the boundary split) |
 | PolyhedralGeodesicDistance: window propagation in double, about 5e-15 relative on the tested families (measured, not certified; slivers 1e-8) | `distances` | bound / certified | tested | `PolyhedralGeodesicDistanceTests.Family_AgreesWithTheCertifiedOracle` (5e-15 relative plus 5e-16 of the extent); guide text corrected (it read as a guarantee) |
 | The intrinsic and geodesic math uses CoreMath: bit-identical across operating systems, CPUs and runtimes | `distances` | determinism / reuse | gap | `tools/DeterminismHarness/Cases.cs` geodesic cases, run by `.github/workflows/determinism.yml` (linux x64 / arm64, windows arm64); not pinned in a test method; IntrinsicCommonSubdivision has no harness case |
-| Refinement statuses: InsertionLimitReached (Delaunay, triangles may stay below minAngle, capped boundary splits may leave negative weights); Incomplete (an insertion failed, bad triangles or negative weights remain) | `refinement` | contract / status | gap | InsertionLimitReached: `IntrinsicRefinementTests.Refine_InsertionLimit_ReportsStatus`; not pinned: Incomplete (no procedural input known that reaches it); guide text corrected (Incomplete was only a circumcenter on a vertex, 2026-12-01) |
+| Refinement statuses: InsertionLimitReached (Delaunay, triangles may stay below minAngle, capped boundary splits may leave negative weights); Incomplete (an insertion failed, bad triangles or negative weights remain) | `refinement` | contract / status | not testable | InsertionLimitReached: `IntrinsicRefinementTests.Refine_InsertionLimit_ReportsStatus`; Incomplete: defensive status of insertion failures (D <= 0, walk out of steps, circumcenter on a vertex); a scan of 1200 refinements (400 sheared and jittered grids with aspect up to 1000, minAngle 20, 28 and 30) gave Success every time, so no procedural input reaches it (2026-12-15); guide text corrected (Incomplete was only a circumcenter on a vertex, 2026-12-01) |
 | EnableIntegerCoordinates: before the first flip or insertion; later false and nothing changes; once on, it returns true | `integer-coords` | contract / status | tested | `IntrinsicIntegerCoordinatesTests.Enable_OnlyBeforeTheFirstChange`; guide text corrected (once on) |
 | UVAtlas: DistortionLimitExceeded, with Compute() false, when charts exceed the limits (MaxCharts reached or a chart that cannot be split, eg SingleChart); AtlasMesh still set and overlap-free; UVs in [0, 1]^2 with Pack, the default | `atlas` | contract / status | tested | `GuideGeodesicsClaimsTests.Guide_Atlas_DistortionLimitExceeded_StillGivesAnOverlapFreePackedAtlas` (2026-12-01), `UVAtlasTests.Atlas_StatusCodes`; guide text corrected (only MaxCharts, Compute's false and Pack were not said), `UVAtlasPaddingTests` (#2075), `UVAtlasScaleTests` (#2084) |
 | ParameterizationResult has Status, UV and Distortion (a ParameterizationDistortion); BoundaryFirstFlattening's modes: minimal area distortion, disk, target scale factors, target angles | `parameterisation` | contract / status | tested | `GuideGeodesicsClaimsTests.Guide_BoundaryModes_AndTheResultFields` (2026-12-01), `ParameterizationTests.BFF_TargetAngles_Rectangle`; guide text corrected (the field is Distortion; the modes) |
