@@ -562,6 +562,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Section 18: volumetric-locking test. G3_E1_PROBE=5, G3_E1_H = hMin list, G3_S17_VALUES unused. Prints option off (canary) and on.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_D2_VolumetricAverage_LockingTest_Section18()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "5") return;
+            double spencer = 1.5508;
+            foreach (double h in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "2.5").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                bool e1 = Environment.GetEnvironmentVariable("G3_S18_E1") == "1";   // canary with rigorous bounds: vertical cut F in [0.728, 0.766]
+                var mesh = e1 ? SlopeMeshGraded(10.0, 90.0, 3.0, h, 2.5) : SlopeMeshGraded(10.0, 10.0, 1.0, h, 5.0, 4, 8);
+                foreach (bool on in (Environment.GetEnvironmentVariable("G3_S18_ONLY_ON") == "1" ? new[] { true } : new[] { false, true }))
+                {
+                    var r = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, on);
+                    Console.WriteLine($"S18{(e1 ? "E1" : "")} volAvg={on} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            }
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_VolumetricAverage_VerticalCut_LandsInTheRigorousBand_WhereTheStandardElementOvershoots()
+        {
+            // vertical cut (E1): exact N is between 3.64 and 3.83, F in [0.728, 0.766]; at hMin 1.25 the standard P2 element gives 0.7941 (+3.7 % over the upper bound), the averaged-volume element 0.7332
+            var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 1.25, 2.5);
+            var std = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, false);
+            var avg = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
+            Console.WriteLine($"S18 E1 hMin 1.25 standard {std.f:F4} averaged {avg.f:F4}");
+            Assert.InRange(std.f, 0.7941 - 0.0076, 0.7941 + 0.0076);   // canary: the standard element reproduces the earlier value
+            Assert.InRange(avg.f, 0.728 * 0.99, 0.766 * 1.01);
+        }
+
         // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).
         static TetMesh3 Subdivide8(TetMesh3 m)
         {
@@ -589,10 +621,10 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1, double nu = 0.3)
+        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1, double nu = 0.3, bool volAvg = false)
         {
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, nu), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise, volAvg);
             Assert.True(r.Ok || r.IterationLimited, r.Error);   // a refusal for the cap is printed, not asserted: the probes of sections 13/14 deliberately run capped criteria
             if (!r.Ok) Console.WriteLine("RUNP2 " + r.Error);
             return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);

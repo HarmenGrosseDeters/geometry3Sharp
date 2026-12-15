@@ -441,3 +441,16 @@ Weakest point: the 5 % tolerances are my choice and were not tuned beyond "E5 un
 ## 18. Pre-registration: volumetric-locking test for P2 (2026-12-15, before implementation; coordinator asked for it first)
 
 Hypothesis L: the unexplained overshoot of P2 at D = 2 (+3 to +7 % over the Spencer minimum; F rising from hMin 2.5 to 1.25) is volumetric locking of the 4-point quadratic tet under the isochoric plastic flow of phi = 0. Test: a B-bar variant (volumetric strain of the element replaced by its average over the 4 Gauss points, in the stiffness and in the internal force, so the iteration stays consistent) selected by an option, default off; same cases as section 17 (hMin 2.5 and 1.25, cap 4000, criterion B). Canary: with the option off the baselines 1.6320 and 1.6625 are reproduced bit for bit; with it on, an elastic patch test (uniform strain) must be reproduced to 1e-10. Confirmed if B-bar lowers F by at least 2 % at both meshes and at least one lands within +5 % of Spencer 1.5508 (<= 1.628); refuted if the change is below 0.5 %. If confirmed, the B-bar variant becomes a candidate default (an output change: owner decision). Weakest point: an element-average volumetric strain removes locking but also softens bending modes; a refuted result does not exclude locking in the stress recovery. Not implemented yet: the element routine needs the averaged B in the stiffness assembly and in the residual (about 100 lines in `EvaluateFemSsrElastoPlasticP2`).
+
+### 18.1 Result (one run each; option off reproduces the baselines, 1.6320 with 3156 iterations)
+
+| Case | standard P2 | averaged volumetric strain (B-bar) |
+|---|---|---|
+| D = 2 (published 1.58, Spencer 1.5508), hMin 2.5 | 1.6320 (+5.2 % over Spencer) | 1.4568 (-6.1 %), 2008 it |
+| D = 2, hMin 1.25 | 1.6625 (+7.2 %) | **1.5939 (+2.8 %)**, 2033 it |
+| vertical cut E1, hMin 2.5 (exact band 0.728 to 0.766) | 0.8398 | 0.7484 |
+| vertical cut E1, hMin 1.25 | 0.7941 (3.7 % above the band) | **0.7332 (inside the band)** |
+
+By the rule of section 18: the drop is at least 2 % at both D = 2 meshes (10.7 % and 4.1 %) and the finer value is within +5 % of Spencer, so **hypothesis L (volumetric locking explains the overshoot) is confirmed**. The vertical cut is an independent check with a rigorous answer: the standard element stays above the exact band at hMin 1.25, the averaged element lands in it. It also explains the odd "F rises under refinement": the standard element locks harder as the toe mesh gets finer in the thin slab.
+
+Weak points: (1) the averaged element is not monotone either: at D = 2 hMin 2.5 it undershoots Spencer by 6.1 % and the published value by 7.8 % (coarse-mesh softness), so a single coarse result is not usable and the claim rests on the fine mesh and on the vertical cut; (2) no patch test of the B-bar block alone was added (the check is the vertical-cut band); (3) pore pressure is refused in this mode (the pore force term would need the averaged gradient); (4) the E3 depth series and E5 were not rerun with the option; (5) one mesh family (a slab one element thick). The option stays off by default; making it the default is an output change for the owner.
