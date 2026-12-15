@@ -68,6 +68,36 @@ namespace g3
             diagAcceptedBefore = diagRec.Accepted;
         }
 
+        // ... on the degenerate triangle t in the round of the joint stage: searched in that round (no longer left unsearched by its budget)
+        void diag_begin_joint(int t, int round)
+        {
+            diag_begin(t, -1);
+            diagRec.UnsearchedRounds &= ~(1 << round);
+        }
+
+        // the joint stage stopped on its own budget at bad[from] in the round: the degenerate triangles from there on that the round would
+        // have searched (bad, not in an inside-out component) are left unsearched in it. Read only: the stage's memo of the inside-out
+        // components is read, not written (a scratch memo for those it has not met)
+        void diag_unsearched(List<int> bad, int from, int round, Dictionary<int, bool> insideOut)
+        {
+            Dictionary<int, bool> scratch = null;
+            bool any = false;
+            for (int i = from; i < bad.Count; ++i) {
+                int t = bad[i];
+                if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
+                    continue;
+                bool inside;
+                if (insideOut.TryGetValue(t, out inside) == false)
+                    inside = in_inside_out_component(t, scratch ?? (scratch = new Dictionary<int, bool>()));
+                if (inside)
+                    continue;
+                diag.Degenerate(diag_key(Mesh.GetTriangle(t))).UnsearchedRounds |= 1 << round;
+                any = true;
+            }
+            if (any)
+                diag.JointBudgetStops++;
+        }
+
         // ... on the contact the rounding made at p
         void diag_begin_contact(Vector3d p)
         {
@@ -142,7 +172,11 @@ namespace g3
         {
             if (Mesh.IsVertex(v) == false || componentOf == null || v >= componentOf.Length)
                 return double.NaN;
-            return room_at(v) / maxLength_of(v);
+            // (a bound of 0, or none: no share of it is left; not 0 / 0 or a negative room over 0)
+            double bound = maxLength_of(v);
+            if (!(bound > 0))
+                return 0;
+            return room_at(v) / bound;
         }
 
         void diag_geometry(RepairDiagnostics.Entry e, Index3i t)
@@ -183,7 +217,7 @@ namespace g3
                     diag.Degenerates.TryGetValue(diag_key(tv), out rec);
                     diag_geometry(e, tv);
                 }
-                diag.Add(e, rec, diag.JointBudgetStops > 0);
+                diag.Add(e, rec);
             }
             foreach (Index2i p in pairs) {
                 var e = new RepairDiagnostics.Entry { Kind = RepairDiagnostics.DefectKind.Intersection, T0 = p.a, T1 = p.b };
@@ -194,7 +228,7 @@ namespace g3
                     diag_geometry(e, ta);
                     diag_geometry(e, tb);
                 }
-                diag.Add(e, rec, false);
+                diag.Add(e, rec);
             }
             if (contacts != null)
                 foreach (List<int> g in contacts) {
@@ -203,7 +237,7 @@ namespace g3
                     diag.Contacts.TryGetValue(key(Mesh.GetVertex(g[0])), out rec);
                     foreach (int v in g)
                         diag_room_of(e, v);
-                    diag.Add(e, rec, false);
+                    diag.Add(e, rec);
                 }
         }
     }
@@ -213,8 +247,8 @@ namespace g3
     /// triangles, or the position of a contact) the outcome of every evaluation made for it, and at the end, per defect left, one cause:
     ///   Undone (c): an edit made for it removed it, and it is back (the same triangles by their vertices; or the same contact position)
     ///   LimitReached (d): an evaluation for it hit the effort limit (MaxEvaluationsPerDefect, MaxPairTests, or the joint stage's own
-    ///     budget); or nothing else was recorded for it and the repair stopped at the limit (for a degenerate triangle also: the joint stage
-    ///     stopped on its budget)
+    ///     budget), or the joint stage's budget ended a round before it searched this degenerate triangle in that round (and no later run
+    ///     of that round searched it); or nothing else was recorded for it and the repair stopped at the limit
     ///   NewDefect (b): an evaluation within the bound was rejected because the edit adds a defect (a degenerate triangle, an
     ///     intersection beyond those it removes, a fold, a contact)
     ///   NoGain (b): evaluations within the bound were rejected only because the edit removes nothing (the defect stays, none is added;
@@ -242,6 +276,8 @@ namespace g3
             public long NewDefect, NoGain, ProbeRejected;
             /// <summary> evaluations stopped by the limit; accepted edits; accepted edits after which the defect was gone </summary>
             public int Limit, Accepted, Fixed;
+            /// <summary> the rounds of the joint stage (bit r: round r) whose budget ended before it searched this degenerate triangle </summary>
+            public int UnsearchedRounds;
         }
 
         /// <summary> a defect left after the repair </summary>
@@ -270,7 +306,8 @@ namespace g3
         public double Diagonal = double.NaN;
         /// <summary> the repair's EvaluationLimitReached and StoppedByPairTests </summary>
         public bool EvaluationLimitReached, StoppedByPairTests;
-        /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent </summary>
+        /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent (a summary: the
+        /// triangles it left are those with DefectRecord.UnsearchedRounds) </summary>
         public long JointBudgetStops;
 
         internal DefectRecord Degenerate((int, int, int) k) { return get(Degenerates, k); }
@@ -299,7 +336,7 @@ namespace g3
         {
             if (r != null) {
                 if (r.Fixed > 0) return Cause.Undone;
-                if (r.Limit > 0) return Cause.LimitReached;
+                if (r.Limit > 0 || r.UnsearchedRounds != 0) return Cause.LimitReached;
                 if (r.NewDefect > 0) return Cause.NewDefect;
                 if (r.NoGain + r.ProbeRejected > 0) return Cause.NoGain;
                 if (r.Drift + r.NoRoom > 0) return Cause.NoCandidateInBound;
@@ -307,10 +344,10 @@ namespace g3
             return stoppedAtLimit ? Cause.LimitReached : Cause.NotAttempted;
         }
 
-        internal void Add(Entry e, DefectRecord r, bool stoppedByStage)
+        internal void Add(Entry e, DefectRecord r)
         {
             e.Record = r;
-            e.Cause = Classify(r, EvaluationLimitReached || stoppedByStage);
+            e.Cause = Classify(r, EvaluationLimitReached);
             counts[(int)e.Kind, (int)e.Cause]++;
             Remaining.Add(e);
         }
@@ -357,9 +394,9 @@ namespace g3
             var inv = CultureInfo.InvariantCulture;
             foreach (Entry e in Remaining) {
                 DefectRecord r = e.Record ?? new DefectRecord();
-                yield return string.Format(inv, "{0} {1} t={2},{3} short={4:G4} long={5:G4} area={6:G4} room={7:G4} attempts={8} no_room={9} drift={10} new_defect={11} no_gain={12} probe={13} limit={14} accepted={15} fixed={16}",
+                yield return string.Format(inv, "{0} {1} t={2},{3} short={4:G4} long={5:G4} area={6:G4} room={7:G4} attempts={8} no_room={9} drift={10} new_defect={11} no_gain={12} probe={13} limit={14} accepted={15} fixed={16} unsearched_rounds={17}",
                     new object[] { KindNames[(int)e.Kind], CauseNames[(int)e.Cause], e.T0, e.T1, e.ShortestEdge, e.LongestEdge, e.Area, e.Room,
-                        r.Attempts, r.NoRoom, r.Drift, r.NewDefect, r.NoGain, r.ProbeRejected, r.Limit, r.Accepted, r.Fixed });
+                        r.Attempts, r.NoRoom, r.Drift, r.NewDefect, r.NoGain, r.ProbeRejected, r.Limit, r.Accepted, r.Fixed, r.UnsearchedRounds });
             }
         }
     }
