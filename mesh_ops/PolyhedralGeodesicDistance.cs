@@ -560,7 +560,7 @@ namespace g3
 
         double LowerKey(in Window w) => FMin(w, w.B0, w.B1);
 
-        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] };
+        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] , new long[40] };
         public static bool DiagOn;
         static double DiagExt; static void DiagAdd(int k, double v) { int b = 0; if (v > 0) { double q = v / DiagExt; int ex = (int)((BitConverter.DoubleToInt64Bits(q) >> 52) & 0x7FF) - 1023; b = Math.Max(1, Math.Min(39, 20 + (int)Math.Floor(ex * 0.30103))); } System.Threading.Interlocked.Increment(ref DiagHist[k][b]); }
         void Add(ref Window win)
@@ -1075,6 +1075,11 @@ namespace g3
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
             var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
+            if (DiagOn && w.Xi <= xiCap && w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi > xiCap) {
+                double[] tv = { open, dHop, pinXi, Math.Max(w.Sy, 0), cEps }; int bi = 0; for (int q = 1; q < 5; ++q) if (tv[q] > tv[bi]) bi = q;
+                System.Threading.Interlocked.Increment(ref DiagHist[8][bi]); DiagAdd(9, tv[bi]); DiagAdd(10 - 0, len);
+                if (open >= dHop) System.Threading.Interlocked.Increment(ref DiagHist[8][10 + (open > 0.5 * len ? 1 : 0)]);
+            }
             if (DiagOn) { DiagAdd(1, open); DiagAdd(2, dHop); DiagAdd(3, pinXi + Math.Max(w.Sy, 0) + cEps); DiagAdd(4, w.Xi); }
             Finish(ref cw2, e2, s2);
         }
