@@ -1415,6 +1415,18 @@ namespace geometry3Sharp.Tests
             else Assert.True(range > AutoExcavatorUnit.StandRangeLimitM, $"canary: without the protection the belt grading must tilt the stand (range {range:F2} m)");
         }
 
+        /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>
+        [Fact]
+        public void I2b_TheBridgeRule_RefusesAMoveThatMakesTheBridgeTooSteep_AndAllowsEverythingElse()
+        {
+            double lim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0) * SpreaderAgent.BridgeLengthM;   // height difference at the limit
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + lim - 0.5, 100.0, 100.0, 100.0));        // a bridge just inside the limit
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(100.0 + lim + 0.5, 100.0, 100.0, 100.0));       // just above the limit, and steeper than now
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(100.0, 100.0 + lim + 0.5, 100.0, 100.0));       // the other way round
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + lim + 0.5, 100.0, 100.0 + lim + 2.0, 100.0));   // already steeper than the new one: moving on does not make it worse
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(100.0 + lim + 3.0, 100.0, 100.0 + lim + 2.0, 100.0));  // would be steeper than the present one
+        }
+
         /// <summary> I2b at the point of change: where the ground beside the bench rises so that the bridge to the spreader would exceed the belt limit, the spreader does not drive on. </summary>
         [Fact]
         public void I2b_TheSpreaderDoesNotDriveWhereItsBridgeWouldBeTooSteep()

@@ -413,6 +413,14 @@ namespace LigniteDesktop
         /// <summary> Most earthwork (m3, estimated) one dump bench move may do (named parameter, ASSUMED: no public figure). Bounds the dozer work per move; with 20 m deviation and no bound the moves booked more fill than the mine excavated. </summary>
         public double MaxShiftEarthworkM3 { get; set; } = 400_000.0;
 
+        /// <summary> I2b: a move that would make the bridge between the BSW and the spreader steeper than the belt limit (plus tolerance) is refused, unless the bridge is already steeper than the new one would be. </summary>
+        internal static bool BridgeMoveAllowed(double candSpZ, double candBswZ, double spZ, double bswZ)
+        {
+            double bridgeTan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+            double incNew = Math.Abs(candSpZ - candBswZ) / Math.Max(1.0, BridgeLengthM), incCur = Math.Abs(spZ - bswZ) / Math.Max(1.0, BridgeLengthM);
+            return !(incNew > bridgeTan && incNew > incCur);
+        }
+
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
@@ -447,9 +455,7 @@ namespace LigniteDesktop
             if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
                 return false;
             // invariant I2b at the point of change: the bridge between the BSW and the spreader never gets steeper than the belt limit (a move that would make it steeper is refused)
-            double bridgeTan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
-            double incNew = Math.Abs(candSpZ - candBswZ) / Math.Max(1.0, BridgeLengthM), incCur = Math.Abs(Z - BswZ) / Math.Max(1.0, BridgeLengthM);
-            if (incNew > bridgeTan && incNew > incCur) return false;
+            if (!BridgeMoveAllowed(candSpZ, candBswZ, Z, BswZ)) return false;
             return true;
         }
 
