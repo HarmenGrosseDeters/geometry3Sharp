@@ -116,9 +116,10 @@ jobs:
           cmake --build "$BLD" -j"$(nproc)"
           LIBS=$(find "$BLD" \( -name libpmp.a -o -name libpmp.so \))      # (pmp builds a shared library by default)
           [ -n "$LIBS" ] && [ "$(echo "$LIBS" | wc -l)" = 1 ] || { echo "expected exactly one libpmp.a or libpmp.so, got: $LIBS"; exit 1; }
-          EIGEN=$(find "$SRC" -type d -name Eigen -path '*eigen*' | head -n 1)
-          [ -n "$EIGEN" ] || { echo "Eigen headers not found in the pmp source"; exit 1; }
-          g++ -O2 -std=c++17 -I"$SRC/src" -I"$BLD" -I"$(dirname "$EIGEN")" benchmarks/RemeshReference/pmp_remesh.cpp -o "$RUNNER_TEMP/pmp_remesh" "$LIBS" -Wl,-rpath,"$(dirname "$LIBS")" -lpthread
+          EDENSE=$(find "$SRC" "$BLD" -type f -path '*/Eigen/Dense' | head -n 1)      # (the Eigen that pmp's CMake found or fetched; the directory that contains Eigen/)
+          [ -n "$EDENSE" ] || { echo "Eigen/Dense not found in the pmp source or build"; exit 1; }
+          EIGEN_INC="$(dirname "$(dirname "$EDENSE")")"; echo "Eigen include: $EIGEN_INC"
+          g++ -O2 -std=c++17 -I"$SRC/src" -I"$BLD" -I"$EIGEN_INC" benchmarks/RemeshReference/pmp_remesh.cpp -o "$RUNNER_TEMP/pmp_remesh" "$LIBS" -Wl,-rpath,"$(dirname "$LIBS")" -lpthread
           rc=0; "$RUNNER_TEMP/pmp_remesh" > /dev/null 2>&1 || rc=$?
           [ "$rc" = 1 ] || { echo "the tool without arguments should exit with 1, got $rc"; exit 1; }
           python3 -I benchmarks/RemeshReference/canary.py "$RUNNER_TEMP/pmp_remesh" "$RUNNER_TEMP/canary"
