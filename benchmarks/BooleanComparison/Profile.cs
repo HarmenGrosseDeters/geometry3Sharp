@@ -251,6 +251,12 @@ static class Profile
                             System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, boolean.RoundingClean, rr.RemainingDegenerate, rr.RemainingIntersections, rr.RemainingFalseContacts,
                             rr.EvaluationLimitReached, rr.StoppedByPairTests, rr.MaxDrift, rr.MaxLength, rr.RemovedComponents, MeshRobustRepair.NotCleanReason(boolean.Result)));
                     }
+                    // (#1047) the terms of IsClean, to name why a run with no remaining defect is not clean: numbers only
+                    if (ok && boolean.Rounding != null && Environment.GetEnvironmentVariable("BOOLCMP_QUALITY_LINE") != "0") {
+                        var rr3 = boolean.Rounding;
+                        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "diag clean_terms {0} | {1} | is_clean {2} | removed_resolvable {3} | scale_disparity {4} | scale_not_finite {5} | outside_range {6} | removed_components {7}",
+                            System.IO.Path.GetFileName(c), run.Key, rr3.IsClean, rr3.RemovedResolvable, rr3.ScaleDisparity, rr3.ScaleNotFinite, rr3.OutsideRange, rr3.RemovedComponents));
+                    }
                     // (#1630) effort of the rounding next to its time, and the largest vertex degree of the result (a hub is a high degree): numbers only
                     if (ok && boolean.Rounding != null && Environment.GetEnvironmentVariable("BOOLCMP_QUALITY_LINE") != "0") {
                         var rr2 = boolean.Rounding; int maxDeg = 0;
