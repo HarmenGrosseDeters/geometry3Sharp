@@ -202,7 +202,7 @@ static class Program
         Index2i ov = m.GetEdgeOpposingV(eid);
         Vector3d p0 = m.GetVertex(m.GetEdgeV(eid).a);
         bool convex = (m.GetVertex(ov.b) - p0).Dot(n1) < 0;
-        return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
+        return ang < 1 ? "flat " + ang.ToString("0.000", ci) : (convex ? "convex " : "concave ") + Math.Round(ang, ang < 10 ? 2 : 0);
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)
