@@ -73,7 +73,7 @@ namespace G3Demos.Demos
                 if (p.ShowCrossField) {
                     field = new CrossField(input) {
                         CurvatureAlignment = p.CurvatureAlignment,
-                        AlignCreases = p.PreserveCreases,
+                        AlignCreases = p.PreserveCreases && !p.PureQuads,
                         CreaseAngleDegrees = p.CreaseAngle
                     };
                     field.Compute();
@@ -82,7 +82,7 @@ namespace G3Demos.Demos
                     Field = field != null && field.Status == CrossFieldStatus.Success ? field : null,
                     TargetEdgeLength = targetEdge,
                     PureQuads = p.PureQuads,
-                    PreserveCreases = p.PreserveCreases,
+                    PreserveCreases = p.PreserveCreases && !p.PureQuads,   // the library refuses the combination (InvalidInput): the pure-quad repair does not keep the feature curves
                     CreaseAngleDegrees = p.CreaseAngle,
                     SizeAdaptation = p.SizeAdaptation,
                     CurvatureAlignment = p.CurvatureAlignment
@@ -99,6 +99,8 @@ namespace G3Demos.Demos
                 g.Check("Status == Success", qr.Success, "Success", qr.Status.ToString());
                 if (!string.IsNullOrEmpty(qr.Error)) g.Add("Error", qr.Error, RowState.Bad);
                 g.Add("FieldStatus", qr.FieldStatus.ToString());
+                if (p.PureQuads && p.PreserveCreases)
+                    g.Add("PreserveCreases", "ignored: not combined with PureQuads (the pure-quad repair does not keep the feature curves)", RowState.Warn);
                 if (p.PureQuads)
                     g.Add("PureQuadStatus", qr.PureQuadStatus.ToString(), qr.PureQuadStatus == PureQuadStatus.Success ? RowState.Good : RowState.Warn);
                 if (p.SizeAdaptation != SizeAdaptationMode.Off)

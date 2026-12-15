@@ -499,6 +499,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
@@ -539,7 +540,7 @@ namespace LigniteDesktop
                 locLine + waterNote + "\n" +
                 $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
                 $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
-                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
+                $"3D FEM SSR (index, not a limit-state factor): Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
             SlopeMetricsText.BringIntoView();
         }
 
@@ -590,6 +591,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs

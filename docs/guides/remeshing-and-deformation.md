@@ -231,11 +231,17 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 | `g3.BiharmonicMeshDeformer` | Minimizes squared cotangent Laplacian, exact handle positions, equivariant under similarity transforms, bounded by `MaxMatrixContributions` | No (use `ArapMeshDeformer` for large rotations) | [BIHARMONIC_DEFORMATION.md](../design/BIHARMONIC_DEFORMATION.md) |
 | `g3.LaplacianMeshDeformer` | Basic uniform-weight Laplacian deformation via CG solve | No | — |
 
-Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check).
+Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check). For ill-conditioned sliver meshes, `BiharmonicMeshDeformer` escalates from normal equations to an un-squared Schur / sparse QR solve gated by forward-error checks, or returns `LinearSolveFailed` cleanly instead of silent inaccuracy.
 
 `ArapMeshDeformer` has no contact term: a deformation of a few edge lengths often makes the surface cross itself, also when the solve converged (about half of the one-step motions on a Thingi10K sample; [measurement](../research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md)). `Options.CheckSelfIntersections = true` runs the exact check on the returned mesh and reports `ResultInfo.SelfIntersections` (`Clean`, `Intersects`, or `InputIntersects` when the input already intersects); the cost is about 2 % of a solve and the default (off) changes nothing.
 
 `Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions and `Success` means converged at the scaled handles; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
+
+`BacktrackTrialIterations` (default 0: the trials use `MaxIterations`) limits the iterations of each trial; 20 halves the cost on real meshes (about 3.5x instead of 7x a plain solve) while the check still guarantees the returned mesh, but the returned pose is then less converged and its `Status` is `MaxIterations` unless the trial converged earlier. A positive value replaces `MaxIterations` for the trials, also upwards.
+
+The mesh a backtrack returns is certified clean, not always the converged ARAP pose at its fraction: on Thingi10K the converged pose at the returned fraction is itself clean in 79.5 % of the cases with the default 50 iterations per trial and in 63.7 % with 20 (#2708). Raise `MaxIterations` if the pose quality matters more than the time.
+
+`Options.EnergyTolerance` (default 0, off) adds an energy-based stop: the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With `MaxIterations = 200`, a tolerance of 1e-6 reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the default 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
 
 ---
 

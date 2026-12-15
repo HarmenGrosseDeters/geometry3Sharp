@@ -168,12 +168,12 @@ namespace geometry3Sharp.Tests
         // star Inward and sheet DoubleSided keep master hashes bit-for-bit; Outward convex box and star tips are re-pinned
         // for C1 strictly-convex corners (same triangle counts, unrounded SymDiff <= 8*ulp*area, containment oracle passes).
         [Theory]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xF1E1E06D5314450AUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x5BD8425EC8B9940BUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0x7D85FD6DA0E9393DUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x4A2261B6B28C7053UL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x79C5C24E5BD2E3C5UL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0xC71B673A9EB7CC81UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xD431A472B33F8606UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x3D492670F87F258BUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0xC6334B6108B141FDUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x079B81672959BFC4UL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0xA2A3D7D5385203DDUL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0xD2CE7FB2F56D7ADDUL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0x8A5C9665055FC247UL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x8F7512EBBF307823UL)]
         public void FromATenThousandthOfTheDiagonal_PinnedHashesMatchBaseline(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
@@ -187,8 +187,8 @@ namespace geometry3Sharp.Tests
 
         // a box with a separate tiny box (edge e of the diagonal, 2 units away): the default run succeeds cleanly (re-pinned for C1).
         [Theory]
-        [InlineData(3e-6, 1e-5, 24, 0xC52846E6070E842DUL)]
-        [InlineData(3e-5, 3e-6, 24, 0x2746CFF8596EA529UL)]
+        [InlineData(3e-6, 1e-5, 24, 0x7F2EC1404BB2D1F1UL)]
+        [InlineData(3e-5, 3e-6, 24, 0xBCEB230A04B68C51UL)]
         public void BoxWithATinyBox_DefaultRunSucceeds_MatchesPinnedHashes(double e, double relative, int triangles, ulong hash)
         {
             DMesh3 mesh = BoxWithTinyBox(e);

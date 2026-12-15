@@ -19,6 +19,10 @@ on:
       epsilons:
         description: 'TerrainGridTin epsilons in metres, space separated (up to 4 numbers)'
         default: '0.1 0.5'
+      memprofile:
+        description: 'Also run the memory attribution (a fresh process, phase by phase: working set, live managed bytes, GC heap; #2704). Off by default'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +33,7 @@ env:
   REF: ${{ inputs.ref || 'master' }}
   TILES_KM: ${{ inputs.tiles_km || '3' }}
   EPSILONS: ${{ inputs.epsilons || '0.1 0.5' }}
+  MEMPROFILE: ${{ inputs.memprofile && 'true' || 'false' }}
 
 # Dispatches of the same ref queue instead of cancelling each other.
 concurrency:
@@ -107,10 +112,44 @@ jobs:
                   open(os.path.join(out, name), "wb").write(data)
                   print("fetched", name, len(data), "bytes")
           PY
+      - name: Memory attribution (opt-in, fresh process before the check)
+        if: env.MEMPROFILE == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll memprofile "$RUNNER_TEMP/tiles" $EPSILONS | tee memprofile-nrw.txt
+          { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Check (canary first, then the tiles)
         shell: bash
         run: |
           set -o pipefail
+          if [ "$MEMPROFILE" = "true" ]; then
+            # opt-in (#2704): the original check with phase markers (MEMTRACE) and a gcdump of the process the first time its resident set passes the threshold
+            export MEMTRACE=1
+            export DOTNET_ROLL_FORWARD=Major
+            dotnet tool install --global dotnet-gcdump >/dev/null 2>&1 || echo "dotnet-gcdump not installable: phase markers only"
+            export PATH="$PATH:$HOME/.dotnet/tools"
+            # shellcheck disable=SC2086
+            dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS > basins-nrw.txt &
+            pid=$!
+            dumped=0
+            while kill -0 "$pid" 2>/dev/null; do
+              rss=$(awk '/VmRSS/ {print int($2/1024)}' "/proc/$pid/status" 2>/dev/null || echo 0)
+              if [ "$dumped" -lt 2 ] && [ "${rss:-0}" -gt "$((900 + dumped * 300))" ] && command -v dotnet-gcdump >/dev/null; then
+                dumped=$((dumped + 1))
+                echo "gcdump $dumped at rss ${rss} MB" >> memprofile-nrw.txt
+                dotnet-gcdump collect -p "$pid" -o "$RUNNER_TEMP/peak$dumped.gcdump" >> memprofile-nrw.txt 2>&1 || true
+                dotnet-gcdump report "$RUNNER_TEMP/peak$dumped.gcdump" 2>&1 | head -40 >> memprofile-nrw.txt || true
+              fi
+              sleep 1
+            done
+            wait "$pid" && code=0 || code=$?
+            cat basins-nrw.txt; grep -E "trace:|attribution|gcdump|perf pass" basins-nrw.txt >> memprofile-nrw.txt || true
+            { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit "$code"
+          fi
           # shellcheck disable=SC2086
           dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS | tee basins-nrw.txt
           { echo '```'; cat basins-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -118,4 +157,7 @@ jobs:
         if: always()
         with:
           name: basins-nrw-log
-          path: basins-nrw.txt
+          path: |
+            basins-nrw.txt
+            memprofile-nrw.txt
+          if-no-files-found: ignore
