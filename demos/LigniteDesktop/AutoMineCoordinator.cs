@@ -216,10 +216,11 @@ namespace LigniteDesktop
             Z = store.SampleHeight(Pos.X, Pos.Y);
 
             // 0. Failure or maintenance stop: the machine stands still (no travel, no cutting); the belts keep running and empty out
-            if (Availability != null && simDt > 0f && !Availability.Advance(simDt)) return;
+            if (Availability != null && simDt > 0f && !Availability.Advance(simDt)) { IsBlockedDownstream = false; return; }
 
             // 1. Bandruecken downtime: wheel stopped, boom parked clear of the slope
             if (Phase == ExcavatorPhase.Bandruecken || _cooldown > 0f) {
+                IsBlockedDownstream = false;
                 Phase = ExcavatorPhase.Bandruecken;
                 float parkPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 4.0);
                 BoomPitch = MoveToward(BoomPitch, parkPitch, 0.045f * simDt);
@@ -614,6 +615,10 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
+        /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
+        public const int MaxExcavators = 8;
+        /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
+        public const int MaxSpreaders = 6;
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
@@ -766,7 +771,7 @@ namespace LigniteDesktop
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
 
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
             var pitMask = BuildPrimaryPitMask(store);
             Vector2 pitFloor = pitMask.PitFloor;
             const float step = 120f;
@@ -887,8 +892,8 @@ namespace LigniteDesktop
             _spreaderShiftCountById.Clear();
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
-            excavatorCount = Math.Clamp(excavatorCount, 1, 4);
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
 
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);

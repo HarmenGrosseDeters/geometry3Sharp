@@ -57,7 +57,7 @@ namespace LigniteDesktop
         /// <summary> Moves the machine's own clock forward by <paramref name="simDt"/> seconds (any step size, state changes are exact) and returns whether it is up at the end </summary>
         public bool Advance(double simDt)
         {
-            double left = Math.Max(0.0, simDt);
+            double left = double.IsFinite(simDt) ? Math.Max(0.0, simDt) : 0.0;
             if (MttrHours <= 0.0) { UpSeconds += left; return true; }
             while (left > 0) {
                 double part = Math.Min(left, _remainingS);

@@ -703,14 +703,33 @@ namespace LigniteDesktop
             if (pkt.MaterialClass == 3) return CoalSegment;
             ConveyorSegment next = null;
             if (BswBySpreaderId.Count > 1) {
-                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe (index 0),
-                // sand/gravel (1,4) -> Stuetzkoerper (index 1 % N), loess/topsoil (0) -> recultivation (last)
+                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe, sand/gravel (1,4) -> Stuetzkoerper, loess/topsoil (0) -> recultivation.
                 var keys = BswBySpreaderId.Keys.ToList();
-                string chosenSid = pkt.MaterialClass switch {
-                    2 => keys[0],
-                    0 => keys[keys.Count - 1],
-                    _ => keys[Math.Min(1, keys.Count - 1)]
-                };
+                int n = keys.Count;
+                string chosenSid;
+                if (n < 3) {
+                    // two spreaders: one index per class group (clay first, topsoil last, the rest second)
+                    chosenSid = pkt.MaterialClass switch {
+                        2 => keys[0],
+                        0 => keys[n - 1],
+                        _ => keys[Math.Min(1, n - 1)]
+                    };
+                } else {
+                    // three or more: each class group owns a block of spreaders (1/4 clay, 1/4 topsoil, the rest sand/gravel, the largest share) and the
+                    // least loaded spreader of the block takes the packet, so a fleet of equal machines is used evenly
+                    int edge = Math.Max(1, n / 4);
+                    int lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
+                    int hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
+                    chosenSid = keys[lo];
+                    double best = double.MaxValue;
+                    for (int k = lo; k < hi; ++k) {
+                        double load = 0;
+                        foreach (var sg in Segments)
+                            if (sg.To == BswBySpreaderId[keys[k]] || (sg.From == BswBySpreaderId[keys[k]] && sg.From != sg.To))
+                                load += sg.QueueBankM3 + sg.LoadBankM3;
+                        if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
+                    }
+                }
                 if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
                     next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
             } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {

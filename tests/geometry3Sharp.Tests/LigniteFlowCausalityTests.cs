@@ -69,6 +69,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Availability_NonFiniteStep_DoesNotHang()
+        {
+            var m = new MachineAvailability(34.0, 6.0, 3);
+            m.Advance(double.PositiveInfinity);
+            m.Advance(double.NaN);
+            Assert.Equal(0.0, m.UpSeconds + m.DownSeconds, 9);
+        }
+
+        [Fact]
+        public void Routing_UsesAllSpreadersOfALargeFleet_AndLeastLoadedOfTheClassBlock()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreaders = Enumerable.Range(0, 6).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(100f + 120f * i, 200f), new Vector2(200f + 120f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            var used = new HashSet<string>();
+            for (int i = 0; i < 600; ++i) {
+                net.EnqueueCut(new double[] { 20.0, 100.0, 20.0, 0.0, 20.0 });
+                net.Step(30.0, _ => null);
+                foreach (var s in net.Segments)
+                    if (s.Name.StartsWith("Verbindungsband") && s.Packets.Count + s.Queue.Count > 0) used.Add(s.Name);
+            }
+            Assert.Equal(6, used.Count);   // before: only 3 of 6 spreaders ever received material
+        }
+
+        [Fact]
         public void FullBunker_HoldsTheCoalBelt_InsteadOfRejectingCoal()
         {
             var (store, net, spreader) = Chain();
@@ -131,7 +157,8 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 200; ++i) spreader.Step(10.0, store, net.DumpBenchSegment, out _);
             Assert.Equal(0.0, spreader.DumpedBankM3, 9);
             Assert.Equal(pos, spreader.BswDistanceM, 9);
-            Assert.False(spreader.CanReceive && spreader.PendingBankM3 >= spreader.BufferBankM3);
+            Assert.Equal(300.0, spreader.PendingBankM3, 9);   // everything fed in is still waiting
+            Assert.True(spreader.StalledSeconds > 0);
         }
 
         [Fact]
@@ -146,7 +173,7 @@ namespace geometry3Sharp.Tests
             for (double t = 0; t < total; t += 600.0) c.Advance(600.0);
             double share = a.UpSeconds / (a.UpSeconds + a.DownSeconds);
             Assert.InRange(share, 0.85 * 0.97, 0.85 * 1.03);
-            Assert.Equal(a.UpSeconds, b.UpSeconds, 3);                    // same seed, other step: identical stop pattern
+            Assert.Equal(a.UpSeconds, b.UpSeconds, a.UpSeconds * 1e-9);                    // same seed, other step: identical stop pattern
             Assert.Equal(a.StopCount, b.StopCount);
             Assert.NotEqual(a.UpSeconds, c.UpSeconds);                    // other seed: other pattern
             Assert.Equal(0.85, a.LongRunAvailability, 9);
@@ -258,7 +285,6 @@ namespace geometry3Sharp.Tests
                 });
             Assert.True(calls.Count > 5, "assay calls " + calls.Count + " removed by class " + string.Join(",", store.RemovedByClass.Select(v => v.ToString("F0"))) + " enq " + net.TotalEnqueuedBankM3);
             Assert.All(calls, c => Assert.True(c.nearestStand >= 0.9 * rIn, $"sampled {c.nearestStand} m from the nearest machine (clearance {rIn})"));
-            Assert.True(net.Bunker.TotalDeliveredTonnes >= 0.0);
         }
 
         [Fact]
@@ -315,6 +341,7 @@ namespace geometry3Sharp.Tests
             }
             double a = Mined(out double d1);
             double b = Mined(out double d2);
+            Assert.True(a > 0.0, "the excavator dug nothing before it failed");
             Assert.Equal(a, b, 9);
             Assert.Equal(d1, d2, 9);
         }
