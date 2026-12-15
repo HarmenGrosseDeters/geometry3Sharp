@@ -104,6 +104,8 @@ static class Program
             if (Math.Abs(conn - (double)pl) > 1e-9 * (double)pl) Fail("bowl: connected volume differs from plane volume");
         }
         Terraces();
+        RimFlat(true);
+        { double w = 0, ow = 0; var pg = new double[300 * 300]; for (int i = 0; i < pg.Length; ++i) pg[i] = Math.Sin(i % 300 * 0.05) * 10 + Math.Cos(i / 300 * 0.07) * 8; PerfOne("procedural 300 x 300", new HeightGrid(pg, 300, 300, 0, 0, 1).BuildMesh(), ref w, ref ow); }
 
         Console.WriteLine("canary: random rimmed terrain against the brute-force oracle");
         var rnd = new Random(7);
@@ -130,14 +132,15 @@ static class Program
     }
 
     // a pit whose rim contains a flat {a, b} at height 5 where a (lower vertex id) has no lower neighbour and b touches the pit: the real spill is 10 (the walls), a merge with the rim flat is no spill
-    static void RimFlat()
+    static void RimFlat(bool asCanary = false)
     {
         double[] zs = { 10, 9, 5, 5, 0, 8, 10 };
         var m = new DMesh3();
         for (int j = 0; j <= 2; ++j) for (int i = 0; i <= 6; ++i) m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
         for (int j = 0; j < 2; ++j) for (int i = 0; i < 6; ++i) { int a = j * 7 + i, bb = a + 1, c = bb + 7, d = a + 7; m.AppendTriangle(a, bb, c); m.AppendTriangle(a, c, d); }
         var b = new TerrainBasins { Terrain = m }; b.Compute();
-        foreach (var n in b.Nodes.Where(n => n.IsLeaf && !n.IsOutside)) Console.WriteLine($"  leaf v{n.MinVertex} min {n.MinHeight} spill {n.SpillLevel} depth {n.Depth}");
+        foreach (var n in b.Nodes.Where(n => n.IsLeaf && !n.IsOutside)) Console.WriteLine($"  rim-shelf canary: leaf v{n.MinVertex} min {n.MinHeight} spill actual {n.SpillLevel} (expected 10), leaves {b.LeafCount} (expected 1)");
+        if (asCanary && (b.LeafCount != 1 || b.Nodes.Single(n => n.IsLeaf && !n.IsOutside).SpillLevel != 10.0)) Fail("rim-shelf canary: the pit must spill at 10 and be the only leaf");
     }
 
     // pits at x = 1, 3, 5, 7 (depths 0, -2, -1, -3) in a row of ridges 4 (between 1 and 3), 6 (3 and 5), 2 (5 and 7), rim 10: the spill order is known by hand
@@ -206,6 +209,24 @@ static class Program
         }
     }
 
+    // the two basins that the first tie-free run found wrong (old library: spill vertex on a shelf), re-checked by location (the minimum vertex, world coordinates)
+    static void KnownShelfBasins(string tile, DMesh3 mesh)
+    {
+        var known = new Dictionary<string, (double x, double y, double oldSpill)> {
+            ["dgm1_32_324_5643_1_nw_2022.tif"] = (324156, 5643294, 108.88999938964844),
+            ["dgm1_32_325_5643_1_nw_2022.tif"] = (325880, 5643334, -19.59000015258789),
+        };
+        if (!known.TryGetValue(tile, out var k)) return;
+        int v = mesh.VertexIndices().FirstOrDefault(u => { var p = mesh.GetVertex(u); return Math.Abs(p.x - k.x) < 0.01 && Math.Abs(p.y - k.y) < 0.01; });
+        var b = new TerrainBasins { Terrain = mesh }; b.Compute();
+        var o = new Oracle(mesh);
+        int leaf = b.NodeAtLevel(v, mesh.GetVertex(v).z + 1e-6);
+        TerrainBasinNode nd = b.Nodes[leaf];
+        double truth = o.SpillLevelFlatAware(nd.MinVertex);
+        Console.WriteLine($"    known shelf basin at ({k.x:F0}, {k.y:F0}) in {tile}: spill now {nd.SpillLevel:R}, tie-free oracle {truth:R}, old library {k.oldSpill:R}");
+        if (nd.MinVertex != v || nd.SpillLevel != truth) Fail($"known shelf basin at ({k.x}, {k.y}): spill {nd.SpillLevel} against the tie-free oracle {truth} (min vertex ok: {nd.MinVertex == v})");
+    }
+
     // no-data: a real tile with masked cells (patches of 30 x 30 around the basins' region and 3000 single cells), the same checks against the oracle; a vertex with a NaN height is refused
     static void MaskedTile(string name, HeightGrid grid)
     {
@@ -223,21 +244,38 @@ static class Program
         if (!refused) Fail("NaN vertex accepted");
     }
 
+    static void PerfOne(string label, DMesh3 m, ref double worst, ref double ownWorst)
+    {
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        double baseWs = Process.GetCurrentProcess().WorkingSet64 / 1048576.0;   // grid + mesh (+ garbage of earlier cases, collected above) loaded, before the call
+        long allocBefore = GC.GetTotalAllocatedBytes(true);
+        double peakSample = baseWs; bool stop = false;
+        var sampler = new System.Threading.Thread(() => { var pr = Process.GetCurrentProcess(); while (!stop) { pr.Refresh(); peakSample = Math.Max(peakSample, pr.WorkingSet64 / 1048576.0); System.Threading.Thread.Sleep(2); } });
+        sampler.Start();
+        var b = new TerrainBasins { Terrain = m }; b.Compute();
+        { var pr = Process.GetCurrentProcess(); pr.Refresh(); peakSample = Math.Max(peakSample, pr.WorkingSet64 / 1048576.0); }
+        stop = true; sampler.Join();
+        double allocMb = (GC.GetTotalAllocatedBytes(true) - allocBefore) / 1048576.0;
+        double own = peakSample - baseWs;
+        if (own > ownWorst) ownWorst = own;
+        double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0; worst = Math.Max(worst, peak);
+        Console.WriteLine($"  perf pass {label}: {m.VertexCount} vertices, TerrainBasins' own working-set growth during Compute {own:F0} MB (sampled every 2 ms; baseline {baseWs:F0} MB), allocated {allocMb:F0} MB, process peak working set {peak:F0} MB");
+        if (allocMb > 500.0) Fail($"{label}: Compute allocated {allocMb:F0} MB, above the 500 MB rule");
+    }
+
     // a clean memory figure: before any oracle exists, Compute on every tile and variant, process peak working set after each (grid, mesh and TerrainBasins only)
     static void PerfPass(string[] files, List<double> eps)
     {
-        double worst = 0;
+        double worst = 0, ownWorst = 0;
+        string label0(string p, string v) => Path.GetFileName(p) + " " + v;
         foreach (string path in files) {
             var res = HeightGridReader.ReadGeoTiffFile(path); if (res.Status != HeightGridStatus.Ok) continue;
             var meshes = new List<(string, DMesh3)> { ("plain", res.Grid.BuildMesh()) };
             foreach (double e in eps) { var tin = new TerrainGridTin { Grid = res.Grid, Epsilon = e }; if (tin.Compute()) meshes.Add(("tin eps " + e, tin.Result)); }
-            foreach (var (nm, m) in meshes) {
-                var b = new TerrainBasins { Terrain = m }; b.Compute();
-                double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0; worst = Math.Max(worst, peak);
-                Console.WriteLine($"  perf pass {Path.GetFileName(path)} {nm}: {m.VertexCount} vertices, process peak working set {peak:F0} MB");
-            }
+            foreach (var (nm, m) in meshes) PerfOne(Path.GetFileName(path) + " " + nm, m, ref worst, ref ownWorst);
         }
-        Console.WriteLine($"  perf pass: worst process peak working set {worst:F0} MB (input grid + mesh + TerrainBasins, no oracle)");
+        Console.WriteLine($"  perf pass: worst process peak working set {worst:F0} MB (input grid + mesh + TerrainBasins, no oracle); worst working-set growth of TerrainBasins' own Compute {ownWorst:F0} MB. The 500 MB rule is judged on the library's own figures (growth and allocated bytes), the process peak is reported beside it.");
+        if (ownWorst > 500.0) Fail($"TerrainBasins' own working-set growth {ownWorst:F0} MB exceeds the 500 MB rule");
     }
 
     // two east-west neighbouring tiles: the merged grid against the two separate runs. A lake that is closed in a separate run (it does not reach the tile border) must be the same
@@ -302,7 +340,9 @@ static class Program
         if (res.Status != HeightGridStatus.Ok) { Fail(name + ": read " + res.Status + " " + res.Message); return; }
         HeightGrid grid = res.Grid;
         Console.WriteLine($"{name}: {grid.NX} x {grid.NY}, {grid.ValidNodeCount()} valid nodes");
-        Check(name + " plain", grid.BuildMesh(), 6, 50, 1);
+        var plainMesh = grid.BuildMesh();
+        Check(name + " plain", plainMesh, 6, 50, 1);
+        KnownShelfBasins(name, plainMesh);
         if (!scalingDone) { scalingDone = true; Scaling(grid); MaskedTile(name, grid); }
         foreach (double e in eps) {
             var tin = new TerrainGridTin { Grid = grid, Epsilon = e };
