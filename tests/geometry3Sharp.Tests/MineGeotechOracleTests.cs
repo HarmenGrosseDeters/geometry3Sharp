@@ -584,6 +584,15 @@ namespace geometry3Sharp.Tests
                     var r = RunP2(mesh, 20.0, 40.0, cap, 1e-3, 0.01, stall, x);
                     Console.WriteLine($"E1PROBE3e B X={x} cap={cap} stall={stall}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms");
                 }
+            } else if (part == "f") {   // section 14.2: series with criterion B (X = 50)
+                foreach (double h in new[] { 2.5, 1.25, 0.625, 0.3125 }) {
+                    var r = RunP2(SlopeMeshGraded(10.0, 90.0, 3.0, h, 2.5), 20.0, 40.0, 1000, 1e-3, 0.01, true, 50.0);
+                    Console.WriteLine($"E1PROBE3f B E1 hMin {h}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+                foreach (double h in new[] { 2.5, 1.25, 0.625, 0.3125 }) {
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, 2.5, 4, 8), 20.0, 40.0, 1000, 1e-3, 0.01, true, 50.0);
+                    Console.WriteLine($"E1PROBE3f B D2 hMin {h}: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
             } else if (part == "d") {
                 var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, 0.3125, 2.5, 4, 8), 20.0, 40.0);
                 Console.WriteLine($"E1PROBE3d D2 hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
