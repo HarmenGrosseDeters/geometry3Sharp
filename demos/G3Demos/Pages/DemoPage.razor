@@ -254,6 +254,7 @@
                 @if (mp.Mode == "simplify") {
                     <label>Target fraction: @mp.ReduceFraction.ToString("F2", CultureInfo.InvariantCulture)
                         <input type="range" min="0.05" max="0.9" step="0.05" @bind="mp.ReduceFraction" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <label class="check"><input type="checkbox" @bind="mp.PairCoincidentVertices" @bind:after="Changed" /> PairCoincidentVertices (collapse across the seams of a soup; one-sided deviation bound)</label>
                     <label>MaxDeviation / diag (0 = off): @mp.MaxDeviationRel.ToString("F4", CultureInfo.InvariantCulture)
                         <input type="range" min="0" max="0.03" step="0.001" @bind="mp.MaxDeviationRel" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label class="check"><input type="checkbox" @bind="mp.SafePreset" @bind:after="Changed" /> PreventSelfIntersections</label>
