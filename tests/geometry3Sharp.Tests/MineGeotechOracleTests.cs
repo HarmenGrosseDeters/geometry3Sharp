@@ -1,0 +1,262 @@
+#if NET10_0_OR_GREATER   // the LigniteDesktop sources are linked into the net10.0 test build only (MineWaterTests.cs is removed from net48 in the csproj)
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Reference oracles for the groundwater and slope solvers of the lignite demo (docs/design/GEOTECH_ORACLES.md, tolerances pre-registered there).
+    /// NON-CERTIFIED demo solvers: these tests check them against analytic references, they do not make them fit for a mining proof.
+    /// </summary>
+    public class MineGeotechOracleTests
+    {
+        // ---- radial aquifer mesh: rings (geometric radii) x nTheta (periodic) x nz layers, split into Kuhn tets ----
+        sealed class Radial
+        {
+            public TetMesh3 Mesh = new TetMesh3();
+            public double[] Radii = Array.Empty<double>();
+            public int Nr, NTheta, Nz;
+            public double Rw, R, B;
+            public int Id(int i, int j, int k) => (k * (NTheta) + (j % NTheta)) * (Nr + 1) + i;
+        }
+
+        static Radial BuildRadial(double rw, double outerR, int nr, int nTheta, int nz, double thickness)
+        {
+            var m = new Radial { Nr = nr, NTheta = nTheta, Nz = nz, Rw = rw, R = outerR, B = thickness };
+            m.Radii = Enumerable.Range(0, nr + 1).Select(i => rw * Math.Pow(outerR / rw, (double)i / nr)).ToArray();
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 0; i <= nr; ++i) {
+                        double th = 2.0 * Math.PI * j / nTheta;
+                        m.Mesh.Vertices.Add(new Vector3d(m.Radii[i] * Math.Cos(th), m.Radii[i] * Math.Sin(th), thickness * k / nz));
+                    }
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 0; i < nr; ++i)
+                        for (int p = 0; p < 6; ++p) {
+                            int[] cur = { i, j, k };
+                            var v = new int[4];
+                            v[0] = m.Id(cur[0], cur[1], cur[2]);
+                            for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = m.Id(cur[0], cur[1], cur[2]); }
+                            Vector3d a = m.Mesh.Vertices[v[0]], b = m.Mesh.Vertices[v[1]], c = m.Mesh.Vertices[v[2]], d = m.Mesh.Vertices[v[3]];
+                            int vc = v[2], vd = v[3];
+                            if ((b - a).Cross(c - a).Dot(d - a) < 0) { vc = v[3]; vd = v[2]; }
+                            m.Mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+                        }
+            return m;
+        }
+
+        // ---------------- O1 Thiem ----------------
+        [Fact]
+        public void O1_Thiem_SteadyRadialFlow_FluxAndHeads()
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw);
+                    dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR);
+                }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+            Assert.True(conv);
+
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            double qOuter = 0.0, qInner = 0.0;
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) { qOuter += flux[rm.Id(rm.Nr, j, k)]; qInner += flux[rm.Id(0, j, k)]; }
+            Assert.InRange(Math.Abs(qOuter) / qExpected, 0.985, 1.015);
+            Assert.InRange(Math.Abs(qInner) / qExpected, 0.985, 1.015);
+            Assert.True(qOuter * qInner < 0.0);             // what enters at the rim leaves at the well
+
+            foreach (int i in new[] { 8, 16, 24, 32, 40 }) {
+                double hExp = hw + (hR - hw) * Math.Log(rm.Radii[i] / rw) / Math.Log(R / rw);
+                for (int j = 0; j < rm.NTheta; j += 5)
+                    Assert.InRange(Math.Abs(h[rm.Id(i, j, 0)] - hExp), 0.0, 0.01 * (hR - hw));
+            }
+        }
+
+        // ---------------- O2 Theis ----------------
+        [Fact]
+        public void O2_Theis_TransientDrawdown()
+        {
+            double K = 1e-4, b = 20.0, Ss = 1e-5, T = K * b, S = Ss * b, rw = 0.5, R = 6000.0, h0 = 50.0, Q = 0.01;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh;
+            int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(h0); }
+            var src = new double[nv];
+            int nInner = (rm.Nz + 1) * rm.NTheta;
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) src[rm.Id(0, j, k)] = -Q / nInner;
+            var hInit = Enumerable.Repeat(h0, nv).ToArray();
+            double dt = 600.0; int steps = 144;   // 24 h
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead, _ => src, null, null,
+                dt, steps, 1, 0.05, out _, out _, out bool conv);
+            Assert.True(conv);
+            int checks = 0;
+            foreach (int step in new[] { 36, 72, 144 }) {          // 6 h, 12 h, 24 h (history index step-1 = time step*dt)
+                double t = step * dt;
+                foreach (int i in new[] { 16, 24, 32 }) {
+                    double r = rm.Radii[i];
+                    double sRef = Q / (4.0 * Math.PI * T) * MineWater.WellFunction(r * r * S / (4.0 * T * t));
+                    double sNum = h0 - hist[step - 1][rm.Id(i, 0, 0)];
+                    Assert.True(sRef > 1e-4, "reference drawdown must be measurable");
+                    Assert.InRange(sNum / sRef, 0.95, 1.05);
+                    ++checks;
+                }
+            }
+            Assert.Equal(9, checks);
+        }
+
+        // ---------------- O3 infinite slope with parallel seepage ----------------
+        [Theory]
+        [InlineData(20.0, 32.0, 0.0, 0.0)]
+        [InlineData(20.0, 32.0, 0.0, 3.0)]
+        [InlineData(25.0, 30.0, 5.0, 4.0)]
+        [InlineData(15.0, 28.0, 12.0, 6.0)]
+        public void O3_InfiniteSlope_WithParallelSeepage_MatchesAnalytic(double betaDeg, double phiDeg, double cKPa, double waterVerticalM)
+        {
+            double beta = betaDeg * Math.PI / 180.0, tanBeta = Math.Tan(beta), cosB = Math.Cos(beta), sinB = Math.Sin(beta);
+            double gamma = 19.0, gammaW = 9.81, hv = 8.0;    // vertical column height of the sliding layer
+            double u = gammaW * waterVerticalM * cosB * cosB;
+            double fsRef = (cKPa / cosB + (gamma * hv * cosB - u / cosB) * Math.Tan(phiDeg * Math.PI / 180.0)) / (gamma * hv * sinB);
+            var r = SlopeStability3D.EvaluateColumns3D(0, 0, 120, 40, 24, 8,
+                (x, y) => 100.0 - x * tanBeta, (x, y) => 100.0 - x * tanBeta - hv, 0.0,
+                (_, _, _) => (gamma, cKPa, phiDeg), (_, _, _) => u, DesignSituation.Transient_BS_T);
+            Assert.True(r.BishopConverged && r.JanbuConverged);
+            Assert.False(r.FsClamped);
+            Assert.Equal(1.0, r.HovlandFs / fsRef, 4);
+            Assert.Equal(1.0, r.BishopFs / fsRef, 4);
+            Assert.Equal(1.0, r.JanbuFs / fsRef, 4);
+        }
+
+        // ---------------- O4 phi = 0 circle ----------------
+        [Fact]
+        public void O4_UndrainedCircle_MatchesMomentEquilibriumByQuadrature()
+        {
+            double c = 20.0, gamma = 19.0, xc = 8.0, zc = 16.0, Rr = 18.0;
+            Func<double, double> zt = x => x <= 0 ? 10.0 : x >= 20 ? 0.0 : 10.0 - 0.5 * x;
+            Func<double, double> zbCirc = x => { double d = Rr * Rr - (x - xc) * (x - xc); return d <= 0 ? 1e9 : zc - Math.Sqrt(d); };
+            Func<double, double> zb = x => Math.Min(zt(x), zbCirc(x));
+
+            // independent reference: fine quadrature of the arc length and of the overturning moment about the circle centre
+            double len = 0.0, mom = 0.0; int n = 400000; double xa = xc - Rr, xb = xc + Rr, dx = (xb - xa) / n;
+            for (int i = 0; i < n; ++i) {
+                double x = xa + (i + 0.5) * dx, h = zt(x) - zbCirc(x);
+                if (h <= 0) continue;
+                double slope = (x - xc) / Math.Sqrt(Rr * Rr - (x - xc) * (x - xc));   // dz_b/dx
+                len += Math.Sqrt(1.0 + slope * slope) * dx;
+                mom += gamma * h * (x - xc) * dx;
+            }
+            double fsRef = c * len * Rr / -mom;   // the mass lies left of the centre: it turns counter-clockwise, the base moves toward +x
+            Assert.InRange(fsRef, 0.5, 5.0);
+
+            var r = SlopeStability3D.EvaluateColumns3D(-12, 0, 30, 8, 420, 2, (x, y) => zt(x), (x, y) => zb(x), 0.0,
+                (_, _, _) => (gamma, c, 0.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+            Assert.True(r.BishopConverged);
+            Assert.InRange(r.BishopFs / fsRef, 0.99, 1.01);
+            Assert.InRange(r.HovlandFs / fsRef, 0.99, 1.01);
+        }
+
+        // ---------------- O5 vertical cut, FEM SSR characterisation ----------------
+        [Theory]
+        [InlineData(24, 8)]
+        [InlineData(48, 16)]
+        public void O5_VerticalCutInClay_FemSsr_IsInTheReferenceBand(int nx, int nz)
+        {
+            double H = 10.0, cu = 100.0, gamma = 20.0;
+            double fsRef = 3.83 * cu / (gamma * H);
+            var full = BuildBox(nx, 2, nz, 60.0, 10.0, 20.0);
+            var mesh = new TetMesh3();
+            var remap = new Dictionary<int, int>();   // keep only vertices of kept tets: an orphan vertex has no stiffness and makes the system singular
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(full.Vertices[v]); } return m; }
+            foreach (var t in full.Tets) {
+                double cx = 0.25 * (full.Vertices[t.a].x + full.Vertices[t.b].x + full.Vertices[t.c].x + full.Vertices[t.d].x);
+                double cz = 0.25 * (full.Vertices[t.a].z + full.Vertices[t.b].z + full.Vertices[t.c].z + full.Vertices[t.d].z);
+                if (cx > 20.0 && cz > 20.0 - H) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, cu, 0.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var res = SlopeStability3D.EvaluateFemSsr(mesh, props, null);
+            Assert.True(res.Ok, res.Error);
+            Console.WriteLine($"O5 converged={res.Converged} yielded={res.YieldedTets}/{res.TotalTets} deg={res.DegenerateTetCount}");
+            Assert.True(res.Converged);
+            Console.WriteLine($"O5 vertical cut nx={nx}: FEM SSR {res.StrengthReductionFactor:F3}, reference {fsRef:F3}, ratio {res.StrengthReductionFactor / fsRef:F3}");
+            Assert.InRange(res.StrengthReductionFactor / fsRef, 0.6, 1.6);
+        }
+
+        static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+    }
+
+    /// <summary> Writes our solution of the MODFLOW comparison case C1 (tools/groundwater_oracle) when G3_GW_EXPORT_DIR is set; otherwise only checks that the case solves and is symmetric </summary>
+    public class GroundwaterOracleExport
+    {
+        [Fact]
+        public void CaseC1_ConfinedBoxWithCentralWell_ExportsHeadGrid()
+        {
+            const int N = 51; double dx = 40.0, b = 20.0, K = 1e-4, h0 = 50.0, Q = 0.01;
+            var mesh = BuildBox(N - 1, N - 1, 1, dx * (N - 1), dx * (N - 1), b);
+            int Id(int i, int j, int k) => (k * N + j) * N + i;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dn = new List<int>(); var dh = new List<double>();
+            for (int k = 0; k <= 1; ++k) for (int j = 0; j < N; ++j) for (int i = 0; i < N; ++i)
+                if (i == 0 || j == 0 || i == N - 1 || j == N - 1) { dn.Add(Id(i, j, k)); dh.Add(h0); }
+            var src = new double[mesh.Vertices.Count];
+            src[Id(N / 2, N / 2, 0)] = -Q / 2; src[Id(N / 2, N / 2, 1)] = -Q / 2;
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dn, dh, src, null, null, 1, 0.05, out _, out _, out _, out bool conv);
+            Assert.True(conv);
+            var grid = new double[N][];
+            for (int j = 0; j < N; ++j) { grid[j] = new double[N]; for (int i = 0; i < N; ++i) grid[j][i] = 0.5 * (h[Id(i, j, 0)] + h[Id(i, j, 1)]); }
+            Assert.True(grid[N / 2][N / 2] < h0);
+            Assert.Equal(grid[N / 2][N / 2 + 10], grid[N / 2 + 10][N / 2], 6);   // 4-fold symmetry of the case
+            string dir = Environment.GetEnvironmentVariable("G3_GW_EXPORT_DIR");
+            if (!string.IsNullOrEmpty(dir)) {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "c1.json"),
+                    "{\"headNodeGrid\": [" + string.Join(",", grid.Select(r => "[" + string.Join(",", r.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture))) + "]")) + "]}");
+            }
+        }
+
+        static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+    }
+}
+#endif
