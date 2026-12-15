@@ -87,14 +87,28 @@ def load_rows(paths):
                         pass
     return rows
 
+def host_info():
+    # (the machine of this job: CPU model, cores, runner image; no paths, no names)
+    cpu = ""
+    try:
+        with open("/proc/cpuinfo") as f:
+            for l in f:
+                if l.startswith("model name"):
+                    cpu = l.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+    return {"host_cpu": cpu, "host_cores": os.cpu_count(), "host_image": os.environ.get("ImageVersion", ""), "host_os": os.environ.get("ImageOS", "")}
+
 def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
-    for c in load_cases(cases):
+    # (PROBE of #2818, never merged: each case runs twice in the same job, with the parallel and the serial fidelity metrics, so the arms share the host and the time)
+    for c, arm in [(dict(c0, case=c0["case"] + "-" + a), a) for c0 in load_cases(cases) for a in ("par", "ser")]:
         if c["case"] in done:
             continue
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout, env=dict(os.environ, G3_FM_ARM=arm))
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
@@ -120,6 +134,7 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
                 got[0]["last_measure_stage"], got[0]["last_measure_stage_ms"] = stages[-1][0], int(stages[-1][1])
         r = got[0]
         r.update({"case": c["case"], "id": c["id"], "mode": c["mode"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+        r.update(host_info()); r["arm"] = arm
         with open(out, "a") as f:
             f.write(json.dumps(r) + "\n")
         print("row| " + json.dumps(r), flush=True)
