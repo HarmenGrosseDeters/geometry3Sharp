@@ -227,7 +227,9 @@ namespace geometry3Sharp.Tests
         }
 
         // the adaptive path (#2665, Thingi10K 38498: a contour that verifies as free, the cleanup made 8 intersecting pairs): the verdict is forced, so the cases are cheap (24 cells) and the same on every platform
+        // Slow: the refining scene runs the adaptive contour three times (first attempt, retry, fresh reference run), about 5 s; a coarser scene does not refine and the retry-cell mutant survives
         [Fact]
+        [Trait("Category", "Slow")]
         public void Adaptive_CleanedResultIsChecked_AndTheRetryHalvesTheRequestedCell()
         {
             DMesh3 scene = Scene(RefiningAdaptiveScene);
