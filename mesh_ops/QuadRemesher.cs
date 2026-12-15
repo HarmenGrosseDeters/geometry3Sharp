@@ -230,6 +230,8 @@ namespace gs
         /// Opt-in, off by default (#2535, track 5): a closed input that is still refused after everything above is run again with AlignCreases on, one rung of
         /// <see cref="AlignCreasesLadder"/> (the crease angle in degrees) after the other, each a whole run with its own tiers; the first rung that closes as RemeshedRefusal judges it
         /// is the result. A result that closes without this tier is unchanged bit for bit; nothing runs if AlignCreases is already on.
+        /// Slow: every rung is a whole run with its own tiers (median 43 s per closed model on the benchmark corpus, up to 144 s, ABC up to 199 s), over the 20 s per input
+        /// of the library rules, and there is no time budget yet (#2809).
         /// </summary>
         public bool RetryAlignCreases = false;
         /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45; 75 closed none of 72 unseen failures and 1 of 163 in sample) </summary>
@@ -728,7 +730,9 @@ namespace gs
         bool TryRemeshedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, FeaturePreservingRemeshedCopy && AlignCreases ? CreaseAngleDegrees : -1);
+            double featureAngle = RemeshedCopyFeatureAngle;
+            RemeshedCopyAngleProbe?.Invoke(featureAngle);
+            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
             double remeshSeconds = sw.Elapsed.TotalSeconds;
             if (copy == null) return false;
             var second = (QuadRemesher)MemberwiseClone();
@@ -803,6 +807,12 @@ namespace gs
             }
             return false;
         }
+
+        /// <summary> (tests) the feature angle of the remeshed copy of the retry on a remeshed copy: CreaseAngleDegrees with AlignCreases and FeaturePreservingRemeshedCopy, else -1 (plain copy) </summary>
+        internal double RemeshedCopyFeatureAngle => FeaturePreservingRemeshedCopy && AlignCreases ? CreaseAngleDegrees : -1;
+
+        /// <summary> (tests) called with the feature angle (-1: none) of the remeshed copy of the retry on a remeshed copy; null (default) changes nothing </summary>
+        internal Action<double> RemeshedCopyAngleProbe;
 
         /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
         internal Action<QuadRemesher, double> AlignCreasesRunProbe;

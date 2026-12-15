@@ -242,5 +242,64 @@ namespace geometry3Sharp.Tests
             a1.RetryAlignCreases = false; a1.Compute();
             Assert.Equal(0.0, a1.AlignCreasesRung); Assert.Equal(QuadRemeshStatus.NoFaces, a1.Status);
         }
+
+        // a closed result that covers the input but has the wrong Euler characteristic (the good result plus a separate closed cube: 4 instead of 2) is refused by every rung
+        static DPolyMesh WithExtraCube(DPolyMesh good)
+        {
+            var r = new DPolyMesh();
+            for (int v = 0; v < good.VertexCount; ++v) r.AppendVertex(good.GetVertex(v));
+            // (the vertex ids of a freshly built DPolyMesh are dense, as the result's: faces are copied with the same ids)
+            for (int f = 0; f < good.FaceCount; ++f) {
+                var ids = new List<int>();
+                for (int k = 0; k < good.FaceVertexCount(f); ++k) ids.Add(good.GetFaceVertex(f, k));
+                r.AppendFace(ids, 0);
+            }
+            DPolyMesh cube = Cube(); int o = r.VertexCount;
+            for (int v = 0; v < cube.VertexCount; ++v) r.AppendVertex(cube.GetVertex(v));
+            for (int f = 0; f < cube.FaceCount; ++f) {
+                var ids = new List<int>();
+                for (int k = 0; k < cube.FaceVertexCount(f); ++k) ids.Add(cube.GetFaceVertex(f, k) + o);
+                r.AppendFace(ids, 0);
+            }
+            return r;
+        }
+
+        [Fact]
+        public void Ladder_RefusesARungWithTheWrongEulerCharacteristic()
+        {
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            DPolyMesh bad = WithExtraCube(Good(m, edge).Result);
+            Assert.Equal(4, PolyMeshMetrics.Compute(bad).EulerCharacteristic);
+            string why = QuadRemesher.RemeshedRefusal(bad, m, null);
+            Assert.NotNull(why); Assert.StartsWith("Euler characteristic 4 instead of 2", why);
+            QuadRemesher q = Ladder(m, edge, (second, a) => { second.Status = QuadRemeshStatus.Success; second.Result = WithExtraCube(Good(m, edge).Result); });
+            q.Compute();
+            Assert.Equal(QuadRemeshStatus.NoFaces, q.Status);
+            Assert.Equal(0.0, q.AlignCreasesRung);
+        }
+
+        // the feature angle of the remeshed copy is the crease angle only with AlignCreases and FeaturePreservingRemeshedCopy; otherwise the plain copy (-1)
+        [Theory]
+        [InlineData(true, true, 60.0)]
+        [InlineData(true, false, -1.0)]
+        [InlineData(false, true, -1.0)]
+        [InlineData(false, false, -1.0)]
+        public void RemeshedCopyFeatureAngle_FollowsTheOptions(bool align, bool preserve, double expected)
+        {
+            var q = new QuadRemesher(SlabIn()) { AlignCreases = align, CreaseAngleDegrees = 60, FeaturePreservingRemeshedCopy = preserve };
+            Assert.Equal(expected, q.RemeshedCopyFeatureAngle);
+        }
+
+        // and the retry on a remeshed copy passes it to the copy (reached here without AlignCreases: the slab is refused by the first run, so the copy is made; with the option off the angle is -1)
+        [Fact]
+        public void RemeshedCopyRetry_PassesThePlainAngleWithoutAlignCreases()
+        {
+            DMesh3 m = SlabIn();
+            var angles = new List<double>();
+            var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = SlabEdge(m), FeaturePreservingRemeshedCopy = true, RemeshedCopyAngleProbe = a => angles.Add(a) };
+            q.Compute();
+            Assert.NotEmpty(angles);
+            Assert.All(angles, a => Assert.Equal(-1.0, a));
+        }
     }
 }
