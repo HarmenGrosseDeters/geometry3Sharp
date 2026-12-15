@@ -272,6 +272,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TrialIterations_AboveMaxIterationsRaisesTheTrialBudget()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var h);
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 5; d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = 30;
+            var res = d.Compute(h);
+            Assert.InRange(res.HandleFraction, 0.01, 0.99);
+            Assert.Equal(30, res.Iterations);   // the trials replace MaxIterations (5), also upwards
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(res.Mesh));
+        }
+
+        [Fact]
+        public void TrialIterations_BacktrackStepsAreStillValidated()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            foreach (int steps in new[] { 0, 21 }) {
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackSteps = steps; d.Options.BacktrackTrialIterations = 5;
+                Assert.Equal(ArapMeshDeformer.Status.InvalidInput, d.Compute(Handles(mesh, 0.1 * gap)).Status);
+            }
+        }
+
+        [Fact]
         public void TrialIterations_NegativeIsInvalidOnlyWhenBacktracking()
         {
             DMesh3 mesh = TwoCubes(out double gap);

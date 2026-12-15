@@ -40,7 +40,7 @@ namespace g3
             public int BacktrackSteps = 6;
             /// <summary>
             /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
-            /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value limits the trials to that many iterations. A trial only has
+            /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value sets the iteration limit of each trial to that many, replacing <see cref="MaxIterations"/> for the trials in either direction (a value above <see cref="MaxIterations"/> gives the trials a larger budget than the first solve). A trial only has
             /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
             /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
             /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
