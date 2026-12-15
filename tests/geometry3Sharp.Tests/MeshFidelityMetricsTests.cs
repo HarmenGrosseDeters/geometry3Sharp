@@ -891,6 +891,32 @@ namespace geometry3Sharp.Tests
             Assert.True(f.VolumeIoU < 0.99, $"{n}: {f.VolumeIoU}");
         }
 
+        [Fact]
+        public void OuterFaces_CancelIsAskedBetweenRounds()
+        {
+            // #2818: the classification of the outer faces runs up to MaxOuterFaceRounds rounds, each a tree build and 8 winding numbers per face left; CancelF was asked
+            // only between the stages of Compute, so a cancel during the rounds was not seen until they were all done (more than 14 minutes on a 424k face reference).
+            // 15 stacked layers need many rounds; a cancel once 2 rounds are done stops the third before it starts
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            DMesh3 reference = new DMesh3(box);
+            for (int l = 0; l < 15; ++l)
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 15), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
+            var full = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false };
+            Assert.True(full.Compute());
+            Assert.True(full.OuterFaceRounds > 3, $"{full.OuterFaceRounds} rounds");
+            MeshFidelityMetrics f = null;
+            int mostRounds = 0;     // (a cancelled Compute() clears its outputs, so the rounds are read where the cancel is asked)
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                CancelF = () => { mostRounds = Math.Max(mostRounds, f.OuterFaceRounds); return f.OuterFaceRounds >= 2; } };
+            Assert.False(f.Compute());
+            Assert.Equal(2, mostRounds);
+            // not cancelled: the same result as before, bit for bit
+            var again = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false, CancelF = () => false };
+            Assert.True(again.Compute());
+            Assert.Equal(full.OuterVolumeIoU, again.OuterVolumeIoU);
+            Assert.Equal(full.OuterFaceRounds, again.OuterFaceRounds);
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void OuterVolumeIoU_NotConverged_NaN()

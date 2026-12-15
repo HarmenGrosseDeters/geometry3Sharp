@@ -30,6 +30,8 @@ namespace LigniteDesktop
         public double StoredTonnes { get; private set; }
         public double TotalDeliveredTonnes { get; private set; }
         public double TotalPowerPlantDrawTonnes { get; private set; }
+        /// <summary> tonnes that arrived but did not fit into the bunker (capacity); part of <see cref="TotalDeliveredTonnes"/>, never stored </summary>
+        public double RejectedTonnes { get; private set; }
         public double PowerPlantDrawTPerH { get; set; } = 4500.0;
         public double MeanCalorificMJPerKg { get; private set; } = 10.8;
         public double MeanAshPercent { get; private set; } = 5.2;
@@ -44,6 +46,7 @@ namespace LigniteDesktop
             StoredTonnes = 0.0;
             TotalDeliveredTonnes = 0.0;
             TotalPowerPlantDrawTonnes = 0.0;
+            RejectedTonnes = 0.0;
             MeanCalorificMJPerKg = 10.8;
             MeanAshPercent = 5.2;
             MeanSulphurPercent = 0.35;
@@ -62,8 +65,13 @@ namespace LigniteDesktop
                 MeanSulphurPercent = (MeanSulphurPercent * prev + sulphurPct * tonnes) / next;
             }
             StoredTonnes = Math.Min(CapacityTonnes, next);
+            RejectedTonnes += next - StoredTonnes;
+            
             TotalDeliveredTonnes += tonnes;
         }
+
+        /// <summary> true if a delivery of <paramref name="bankM3"/> coal still fits into the bunker; if not, the coal belt holds the material (the plant draw frees room over time) </summary>
+        public bool CanAccept(double bankM3, double densityTPerM3 = 1.3) => StoredTonnes + bankM3 * Math.Max(0.1, densityTPerM3) <= CapacityTonnes + 1e-9;
 
         public void StepDraw(double simDt)
         {
@@ -124,6 +132,28 @@ namespace LigniteDesktop
         public Queue<BeltPacket> Queue { get; } = new Queue<BeltPacket>();
         double _admitBudgetM3;
 
+        /// <summary>
+        /// Size of the buffer in front of this belt (hopper car, transfer chute and the loading skip) in bank m3. When the queue holds this much,
+        /// the feeding machine must stop (interlock) instead of piling material up without limit. ASSUMED value: the real hopper volumes are not published.
+        /// </summary>
+        public double BufferBankM3 { get; set; } = DefaultBufferBankM3;
+        /// <summary> assumed buffer in front of a belt: about 2 minutes at the belt capacity (8,000 bank m3/h) </summary>
+        public const double DefaultBufferBankM3 = 250.0;
+        /// <summary> bank m3 waiting in <see cref="Queue"/> (kept up to date by every enqueue and dequeue) </summary>
+        public double QueueBankM3 { get; private set; }
+        /// <summary> true while the queue holds at least <see cref="BufferBankM3"/>: nothing more may be put in front of this belt </summary>
+        public bool IsBufferFull => QueueBankM3 >= BufferBankM3;
+        /// <summary> bank m3 lying on the belt itself </summary>
+        public double LoadBankM3 { get { double s = 0; foreach (var p in Packets) s += p.BankVolumeM3; return s; } }
+        /// <summary> most material the belt can carry at once: capacity per hour / belt speed, times its length, plus 10 % and 2 m3 of margin (bank m3) </summary>
+        public double MaxLoadBankM3 => MaxLoadFor(0.0);
+        /// <summary> as <see cref="MaxLoadBankM3"/> for a time step of <paramref name="simDt"/> seconds: a packet admitted in a step may spend up to one more step on the belt, so the bound grows by one step of flow (keeps the throughput independent of the step) </summary>
+        public double MaxLoadFor(double simDt) => 1.1 * CapacityBankM3PerHour / 3600.0 * (LengthM / Math.Max(0.1, BeltSpeedMs) + Math.Max(0.0, simDt)) + 2.0;
+        /// <summary> seconds in which a packet was held at the end of this belt because the next stage was full </summary>
+        public double BlockedSeconds { get; internal set; }
+        /// <summary> largest queue seen (bank m3); the interlock keeps it near <see cref="BufferBankM3"/> plus one cut </summary>
+        public double PeakQueueBankM3 { get; private set; }
+
         /// <summary> Puts material on the belt at its tail end; it waits in <see cref="Queue"/> if the belt is at capacity </summary>
         public void Offer(BeltPacket p) => OfferAt(p, 0.0);
 
@@ -132,22 +162,31 @@ namespace LigniteDesktop
         {
             p.DistanceM = Math.Clamp(startDistM, 0.0, LengthM);
             Queue.Enqueue(p);
+            QueueBankM3 += p.BankVolumeM3;
+            if (QueueBankM3 > PeakQueueBankM3) PeakQueueBankM3 = QueueBankM3;
         }
 
         /// <summary> Admits queued material onto the belt for <paramref name="simDt"/> seconds at no more than the capacity (packets are split, bank volume is kept) </summary>
         public void Admit(double simDt)
         {
-            _admitBudgetM3 = Math.Min(_admitBudgetM3 + CapacityBankM3PerHour * simDt / 3600.0, Math.Max(CapacityBankM3PerHour * simDt / 3600.0, 1.0));
-            while (Queue.Count > 0 && _admitBudgetM3 > 1e-9) {
+            double rate = CapacityBankM3PerHour * simDt / 3600.0;
+            _admitBudgetM3 = Math.Min(_admitBudgetM3 + rate, Math.Max(rate, 1.0));
+            // a belt that is full of material (the head is held by a full next stage) takes nothing more
+            double room = MaxLoadFor(simDt) - LoadBankM3;
+            double budget = Math.Min(_admitBudgetM3, Math.Max(0.0, room));
+            double used = 0;
+            while (Queue.Count > 0 && budget - used > 1e-9) {
                 var p = Queue.Peek();
-                if (p.BankVolumeM3 <= _admitBudgetM3) {
-                    _admitBudgetM3 -= p.BankVolumeM3;
+                double avail = budget - used;
+                if (p.BankVolumeM3 <= avail) {
+                    used += p.BankVolumeM3;
+                    QueueBankM3 -= p.BankVolumeM3;
                     Queue.Dequeue();
                     Packets.Add(p);
                 } else {
                     var part = new BeltPacket {
                         MaterialClass = p.MaterialClass,
-                        BankVolumeM3 = _admitBudgetM3,
+                        BankVolumeM3 = avail,
                         DistanceM = p.DistanceM,
                         TargetSpreaderId = p.TargetSpreaderId,
                         HasAssay = p.HasAssay,
@@ -155,11 +194,14 @@ namespace LigniteDesktop
                         AshPercent = p.AshPercent,
                         SulphurPercent = p.SulphurPercent
                     };
-                    p.BankVolumeM3 -= _admitBudgetM3;
-                    _admitBudgetM3 = 0;
+                    p.BankVolumeM3 -= avail;
+                    QueueBankM3 -= avail;
+                    used += avail;
                     Packets.Add(part);
                 }
             }
+            if (Queue.Count == 0) QueueBankM3 = 0.0;
+            _admitBudgetM3 -= used;
             if (Queue.Count == 0 && _admitBudgetM3 > 0) _admitBudgetM3 = Math.Min(_admitBudgetM3, 1.0);
         }
 
@@ -268,12 +310,24 @@ namespace LigniteDesktop
         public List<Vector2> TransferStations { get; } = new List<Vector2>();
 
         public double TotalEnqueuedBankM3 { get; private set; }
+        /// <summary> bank m3 that was still on the belts or in their queues when the topology was rebuilt and so left the network </summary>
+        public double DiscardedOnRebuildBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
         public double OverburdenDeliveredBankM3 { get; private set; }
         public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
         public int FlopGateSwitchCount { get; private set; }
         public double CoalDilutionPercent { get; private set; }
         public CoalBunkerState Bunker { get; } = new CoalBunkerState();
+        /// <summary>
+        /// Starts a new run on the network just built: the run counters (enqueued, delivered, dropped at rebuild, dilution) go back to zero. The bunker is a stock that
+        /// carries over and keeps its own cumulative books, so it is not reset here.
+        /// </summary>
+        public void ResetRunCounters()
+        {
+            TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
+            _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
+        }
+
         double _totalCutCoalForDilution;
         double _totalMixedObInCoalCuts;
 
@@ -349,6 +403,8 @@ namespace LigniteDesktop
             Vector2? coalBunkerPos = null,
             Vector2? bandverteilerPos = null)
         {
+            // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
+            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
             Nodes.Clear();
             Segments.Clear();
             FaceSegmentsById.Clear();
@@ -638,6 +694,66 @@ namespace LigniteDesktop
 
         public void Step(double simDt, SpreaderAgent spreader) => Step(simDt, _ => spreader);
 
+        /// <summary>
+        /// Next belt after the Bandverteiler for this packet (coal to the bunker belt, overburden to a Kippstrossenband by class or target), null when
+        /// the packet is not at a distributor.
+        /// </summary>
+        ConveyorSegment ResolveAtBandverteiler(BeltPacket pkt)
+        {
+            if (pkt.MaterialClass == 3) return CoalSegment;
+            ConveyorSegment next = null;
+            if (BswBySpreaderId.Count > 1) {
+                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe, sand/gravel (1,4) -> Stuetzkoerper, loess/topsoil (0) -> recultivation.
+                var keys = BswBySpreaderId.Keys.ToList();
+                int n = keys.Count;
+                string chosenSid;
+                if (n < 3) {
+                    // two spreaders: one index per class group (clay first, topsoil last, the rest second)
+                    chosenSid = pkt.MaterialClass switch {
+                        2 => keys[0],
+                        0 => keys[n - 1],
+                        _ => keys[Math.Min(1, n - 1)]
+                    };
+                } else {
+                    // three or more: each class group owns a block of spreaders (1/4 clay, 1/4 topsoil, the rest sand/gravel, the largest share) and the
+                    // least loaded spreader of the block takes the packet, so a fleet of equal machines is used evenly
+                    int edge = Math.Max(1, n / 4);
+                    int lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
+                    int hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
+                    chosenSid = keys[lo];
+                    double best = double.MaxValue;
+                    for (int k = lo; k < hi; ++k) {
+                        double load = 0;
+                        foreach (var sg in Segments)
+                            if (sg.To == BswBySpreaderId[keys[k]] || (sg.From == BswBySpreaderId[keys[k]] && sg.From != sg.To))
+                                load += sg.QueueBankM3 + sg.LoadBankM3;
+                        if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
+                    }
+                }
+                if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
+                    next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
+            } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
+                next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
+            }
+            return next ?? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
+        }
+
+        /// <summary>
+        /// True while the Strossenband of this excavator has room for another cut (its queue is below the buffer). An excavator must not dig while
+        /// this is false: the belt chain downstream is full or stopped, so the material would have nowhere to go.
+        /// </summary>
+        public bool CanAcceptCut(string excavatorId)
+        {
+            string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault() ?? "";
+            ConveyorSegment faceSeg = !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
+            return faceSeg == null || !faceSeg.IsBufferFull;
+        }
+
+        /// <summary> Total bank m3 waiting in all belt queues (hoppers and transfer buffers); bounded by the sum of the buffers plus one cut per feeding machine </summary>
+        public double QueuedBankM3 => Segments.Sum(s => s.QueueBankM3);
+        /// <summary> Sum of the buffer sizes of all belts (bank m3) </summary>
+        public double BufferCapacityBankM3 => Segments.Where(s => s.From != s.To).Sum(s => s.BufferBankM3);
+
         public void Step(double simDt, Func<string, SpreaderAgent> resolveSpreader)
         {
             if (simDt <= 0 || Segments.Count == 0) return;
@@ -648,51 +764,57 @@ namespace LigniteDesktop
                 if (seg.From == seg.To) continue;
                 seg.Admit(simDt);
                 double advance = seg.BeltSpeedMs * simDt;
-                for (int i = seg.Packets.Count - 1; i >= 0; --i) {
+                // Packets are kept in admission order, so index 0 is the head. A packet that reaches the end waits there until the next stage can take it.
+                for (int i = 0; i < seg.Packets.Count; ++i) {
                     var p = seg.Packets[i];
                     p.DistanceM += advance;
-                    if (p.DistanceM >= seg.LengthM) {
-                        seg.Packets.RemoveAt(i);
-                        arrivals.Add((seg, p));
-                    }
+                    if (p.DistanceM >= seg.LengthM) arrivals.Add((seg, p));
                 }
             }
 
             bool sawCoalAtBv = false, sawObAtBv = false;
+            var held = new HashSet<ConveyorSegment>();
             foreach (var (seg, pkt) in arrivals) {
+                // a held packet keeps the order of the belt: nothing behind it may pass
+                if (held.Contains(seg)) { pkt.DistanceM = seg.LengthM; continue; }
+                ConveyorSegment next = null;
+                bool accepted = true;
                 switch (seg.To.Kind) {
                     case ConveyorNodeKind.FaceDriveStation:
-                        var sammel = Segments.FirstOrDefault(s => s.From == seg.To && s.To == Bandverteiler);
-                        if (sammel != null)
-                            sammel.Offer(pkt);
+                        next = Segments.FirstOrDefault(s => s.From == seg.To && s.To == Bandverteiler);
+                        accepted = next == null || !next.IsBufferFull;
+                        break;
+                    case ConveyorNodeKind.Bandverteiler:
+                        next = ResolveAtBandverteiler(pkt);
+                        accepted = next == null || !next.IsBufferFull;
+                        break;
+                    case ConveyorNodeKind.CoalBunker:
+                        accepted = Bunker.CanAccept(pkt.BankVolumeM3);
+                        break;
+                    case ConveyorNodeKind.TripperCarBsw:
+                        next = BridgeBySpreaderId.Values.FirstOrDefault(b => b.From == seg.To) ?? BswBridgeSegment;
+                        accepted = next == null || !next.IsBufferFull;
+                        break;
+                    case ConveyorNodeKind.Spreader:
+                        var spr = resolveSpreader?.Invoke(seg.To.Id);
+                        accepted = spr == null || spr.CanReceive;
+                        break;
+                }
+                if (!accepted) {
+                    pkt.DistanceM = seg.LengthM;
+                    held.Add(seg);
+                    seg.BlockedSeconds += simDt;
+                    continue;
+                }
+                seg.Packets.Remove(pkt);
+                switch (seg.To.Kind) {
+                    case ConveyorNodeKind.FaceDriveStation:
+                        next?.Offer(pkt);
                         break;
 
                     case ConveyorNodeKind.Bandverteiler:
-                        ConveyorSegment next = null;
-                        if (pkt.MaterialClass == 3) {
-                            sawCoalAtBv = true;
-                            next = CoalSegment;
-                        } else {
-                            sawObAtBv = true;
-                            if (BswBySpreaderId.Count > 1) {
-                                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe (index 0),
-                                // sand/gravel (1,4) -> Stuetzkoerper (index 1 % N), loess/topsoil (0) -> recultivation (last)
-                                var keys = BswBySpreaderId.Keys.ToList();
-                                string chosenSid = pkt.MaterialClass switch {
-                                    2 => keys[0],
-                                    0 => keys[keys.Count - 1],
-                                    _ => keys[Math.Min(1, keys.Count - 1)]
-                                };
-                                if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
-                                    next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
-                            } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
-                                next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
-                            }
-                            next ??= Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
-                        }
-                        if (next != null) {
-                            next.Offer(pkt);
-                        }
+                        if (pkt.MaterialClass == 3) sawCoalAtBv = true; else sawObAtBv = true;
+                        next?.Offer(pkt);
                         break;
 
                     case ConveyorNodeKind.CoalBunker:
@@ -704,10 +826,7 @@ namespace LigniteDesktop
                         break;
 
                     case ConveyorNodeKind.TripperCarBsw:
-                        var bridge = BridgeBySpreaderId.Values.FirstOrDefault(b => b.From == seg.To) ?? BswBridgeSegment;
-                        if (bridge != null) {
-                            bridge.Offer(pkt);
-                        }
+                        next?.Offer(pkt);
                         break;
 
                     case ConveyorNodeKind.Spreader:

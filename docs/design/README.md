@@ -136,6 +136,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [TERRAIN.md](TERRAIN.md) | Certified slope construction and daylighting on TINs (`TerrainSlopeDesign`) |
 | [TERRAIN_DGM_TO_TIN.md](TERRAIN_DGM_TO_TIN.md) | Certified DGM-to-TIN simplification with breaklines (`TerrainGridTin`) |
+| [TERRAIN_BASINS.md](TERRAIN_BASINS.md) | Proposal (#2704): connected basins, spill levels and volumes per basin on a TIN, join tree, pre-registered real-data check |
 | [TERRAIN_RAMPS.md](TERRAIN_RAMPS.md) | Access ramps as design geometry (`SlopeRamp`) |
 | [TERRAIN_SECTORS.md](TERRAIN_SECTORS.md) | Sector polygons and exterior distance |
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
@@ -158,6 +159,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [CONTOURING_BLOCK_CERTIFICATE.md](CONTOURING_BLOCK_CERTIFICATE.md) | Proof step: class S on box-shaped blocks (Theorem 8), the cell shape of the smooth certificate (Lemma 7.1), what a lattice or marching-tetrahedra certificate still needs |
 | [DC_ADAPTIVE_SIMPLIFICATION.md](DC_ADAPTIVE_SIMPLIFICATION.md) | Adaptive octree simplification for `DualContouring` |
 | [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) | Intersection-free dual contouring (face-vertex fans) |
+| [FWN_OPEN_PROPAGATION_BOUND.md](FWN_OPEN_PROPAGATION_BOUND.md) | Certified order-3 / order-4 `FastWindingNumber` error bound (`B_signed3_split2`) and open-mesh sign propagation in `WindingNumberOctree` (`#2427`, PR #2712) |
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
 | [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md) | Design note: the tip loss of `MeshOffset` closings at acute convex edges (#2191), four options, refinement inside the sparse band, recommendation |
@@ -175,6 +177,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | Document | Topic |
 |---|---|
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
+| [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
@@ -211,3 +214,4 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
+| [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |

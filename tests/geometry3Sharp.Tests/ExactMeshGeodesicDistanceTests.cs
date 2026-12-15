@@ -1964,17 +1964,17 @@ namespace geometry3Sharp.Tests
         // (they may differ where C3 deduplicates windows, see ValidateControlB).
         public static IEnumerable<object[]> MasterPins()
         {
-            yield return new object[] { "A1a", 224, "987B7D696A1342CD2405B8F321F4FD58622801586188C07BCBFD5E4FF048D14E", 0 };
-            yield return new object[] { "A1c", 6996, "3BD21C7A72DB8AAC9B45A3B9F23D6C805A1ECF32D3E5C741171521014F6BA99D", 0 };
-            yield return new object[] { "A1d", 1520, "E37DBD8699A07472138426607FFF03E0AE46CE902C9E76222E64D2FB82220C5E", 0 };
-            yield return new object[] { "C3", 1555, "9C64EFF347D13E64E58EC0371E2C1F182537B480F33FE2A6C3DC4594309769EC", 0 };
-            yield return new object[] { "L1", 57870, "228F3DA03CFC80A290F6CB58E89E612FCBD6CB6672D0C54EDF77FF8044A0965A", 0 };
-            yield return new object[] { "L2", 80563, "186A8397C408E5F1542B8801400FE6629B54CAEE5C10189F68353CB12383FC2A", 1 };
-            yield return new object[] { "L3", 11563, "D49AAF02CE5046C92062BA232D8E4A1CC0F4A8B82FF6B5C44756B74588C223E5", 0 };
-            yield return new object[] { "S1", 3482, "67E5DF6E5A1A907CD939FDBE7E573F6EF0BC55060542D38A5654219D1EF1712B", 0 };
-            yield return new object[] { "MG1", 151999, "729322FF2CE17D389F10463DCC548C54FA25671D25D4E57B07A086AE11EFB72E", 1 };
-            yield return new object[] { "MG2", 92217, "A95B7F26E8D603AFB23B9E34AC2870FB26EA41613CE1FF5D3F56DCB81D49AC8E", 0 };
-            yield return new object[] { "L4", 30062, "6D38427E6D2BE873C93B0E3A0481C16939955CC87DD19CD1F2F323DA230208BD", 0 };
+            yield return new object[] { "A1a", 224, "C61F9F247E2825170EC7095F3E336A08A0458A9286552BA031D6D8D83C430024", 0 };
+            yield return new object[] { "A1c", 6996, "ADAEB6A287CC565CDF2805FFF5A5DD3D92CDFA7E0C4D9C8763EF2DA1A6BDB8AC", 0 };
+            yield return new object[] { "A1d", 1518, "E252D4A240360DDD68CC1219820AD6F2C9F44624436F4FBD40FACCC92C785BD5", 0 };
+            yield return new object[] { "C3", 1555, "C5AC74295EC08AB356AEE3E5FB42F5747471CA65EF3A76B8826615B99E909169", 0 };
+            yield return new object[] { "L1", 57870, "C0824BA039166383A59A871BE1435925B8F5E01D987BED0E511EA04D7586BB06", 0 };
+            yield return new object[] { "L2", 80563, "727C3810D458052603922F8F93841BA2387B0C25D31D740FEC5078132A9956C0", 1 };
+            yield return new object[] { "L3", 11563, "2D21D9FACAA44F9FA10909D82052CF0D263AF3BC0C710D90BC843C514B7EDD83", 0 };
+            yield return new object[] { "S1", 3482, "37D40D80A58042A6977057F1CF3629B1E7C217EAAF9E3988387D908A77BAECE0", 0 };
+            yield return new object[] { "MG1", 151998, "15C37B0E5FBAD67A7F511EE3805F4A27A94ED5A8109A5DA7F1848250E0E4CCC5", 1 };
+            yield return new object[] { "MG2", 92217, "EC4ED1BD93E5611785B93043E776CE85D05764849BA3158D2F0581CC49BB5CF6", 0 };
+            yield return new object[] { "L4", 30062, "AB537ED44312ADC0BB9B372D418362D3F1D9D2CD8EB51DB2FFD549346D07A2BF", 0 };
         }
 
         static DMesh3 MakeStackedSliverPoly(int nx, int ny, int nSliverRows, double dySliver, double dxTiny, double zCurve)
@@ -2257,6 +2257,205 @@ namespace geometry3Sharp.Tests
                 });
                 Assert.True(ExactMeshGeodesicDistance.BvhConsistentForTests(rows), $"round {round}");
             }
+        }
+
+        // ------------------------------------------------------------------ PlaceVec (vector projection) vs the law of cosines
+
+        public static IEnumerable<object[]> PlaceVecMeshes()
+        {
+            yield return new object[] { "plane", 0 };
+            yield return new object[] { "saddle", 1 };
+            yield return new object[] { "strip", 2 };
+            yield return new object[] { "bowl", 3 };
+        }
+
+        static (DMesh3 mesh, int src) PlaceVecMesh(int k)
+        {
+            switch (k) {
+                case 0: return (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.0, false), 40);
+                case 1: return (Grid(-10, -10, 10, 10, 21, 21, (x, y) => 0.05 * (x * x - y * y), false), 220);
+                case 2: return (ThinStripSaddleMesh(), 3 * 21 + 10);
+                default: return (Grid(-6, -6, 6, 6, 19, 19, (x, y) => 0.1 * (x * x + y * y), true), 180);
+            }
+        }
+
+        /// <summary>
+        /// Both placements enclose the same exact distances: per vertex the intervals overlap, the polyhedral distance is inside,
+        /// PlaceVec is never wider than the law of cosines (it only removes the cancellation), a power-of-two scaling gives the
+        /// same bits, and a reused instance matches a fresh one.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(PlaceVecMeshes))]
+        public void PlaceVec_EnclosesTheSameDistances_NoWider_Pow2AndReuse(string name, int k)
+        {
+            var (mesh, src) = PlaceVecMesh(k);
+            var old = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
+            var pv = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, old.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pv.Compute(new[] { src }));
+            double slack = 1e-9 * mesh.CachedBounds.DiagonalLength;
+            var poly = new PolyhedralGeodesicDistance(mesh);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, poly.Compute(new[] { src }));
+            foreach (int v in mesh.VertexIndices()) {
+                Assert.True(pv.Lower[v] <= old.Upper[v] && old.Lower[v] <= pv.Upper[v], $"{name} vertex {v}: disjoint intervals");
+                Assert.True(pv.Upper[v] - pv.Lower[v] <= old.Upper[v] - old.Lower[v] + slack, $"{name} vertex {v}: wider than the law of cosines");
+                Assert.True(pv.Lower[v] <= poly.Distance[v] + 1e-6 * mesh.CachedBounds.DiagonalLength && pv.Upper[v] >= poly.Distance[v] - 1e-6 * mesh.CachedBounds.DiagonalLength, $"{name} vertex {v}: polyhedral outside");
+            }
+            foreach (int e in new[] { -10, 10 }) {
+                double f = e > 0 ? (double)(1L << e) : 1.0 / (1L << -e);
+                var m2 = new DMesh3(mesh);
+                foreach (int v in m2.VertexIndices()) m2.SetVertex(v, mesh.GetVertex(v) * f);
+                var g2 = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000 };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g2.Compute(new[] { src }));
+                Assert.Equal(pv.Windows, g2.Windows);
+                foreach (int v in mesh.VertexIndices()) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pv.Lower[v] * f), BitConverter.DoubleToInt64Bits(g2.Lower[v]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pv.Upper[v] * f), BitConverter.DoubleToInt64Bits(g2.Upper[v]));
+                }
+            }
+            var fresh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, fresh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pv.Compute(new[] { src }));
+            foreach (int v in mesh.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.Lower[v]), BitConverter.DoubleToInt64Bits(pv.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.Upper[v]), BitConverter.DoubleToInt64Bits(pv.Upper[v]));
+            }
+        }
+
+        /// <summary> The placement of the third vertex is the exact frame position: x = (B-A).(C-A)/L, y = |(B-A)x(C-A)|/L (a sliver with the apex far along the edge). </summary>
+        [Fact]
+        public void PlaceVec_Placement_OfASliver_MatchesTheClosedForm()
+        {
+            // triangle (0,0,0), (1,0,0), (0.5, 1e-9, 0.0): placed in the frame of edge (0,1): x = 0.5, y = 1e-9
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0, 0, 0)); m.AppendVertex(new Vector3d(1, 0, 0)); m.AppendVertex(new Vector3d(0.5, 1e-9, 0));
+            m.AppendVertex(new Vector3d(0.5, -1.0, 0));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3);
+            var g = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000 };
+            Assert.True(g.UsePlaceVec, "vector projection (met with the law of cosines) is the default");
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { 0 }));
+            double d2 = Math.Sqrt(0.25 + 1e-18);
+            Assert.True(g.Lower[2] <= d2 && g.Upper[2] >= d2);
+            Assert.True(g.Upper[2] - g.Lower[2] < 1e-12, $"width {g.Upper[2] - g.Lower[2]:E2}");
+            var legacy = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000, UsePlaceVec = false };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, legacy.Compute(new[] { 0 }));
+            Assert.True(g.Upper[3] - g.Lower[3] <= legacy.Upper[3] - legacy.Lower[3] + 1e-15);
+            // the improvement itself: on the sliver the default's y is far narrower than the law of cosines' (cancellation of two squares near 1)
+            var def = ExactMeshGeodesicDistance.PlaceForTests(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 1e-9, 0), 0);
+            var cos = ExactMeshGeodesicDistance.PlaceForTests(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 1e-9, 0), 2);
+            Assert.True((def.Y.Hi - def.Y.Lo) * 1e3 <= cos.Y.Hi - cos.Y.Lo, $"y width {def.Y.Hi - def.Y.Lo:E2} against the law of cosines' {cos.Y.Hi - cos.Y.Lo:E2}");
+        }
+
+        /// <summary> The meet of two enclosures: the intersection; touching inputs give a point, disjoint ones the hull; the whole line is absorbed. </summary>
+        [Fact]
+        public void Meet_IsTheIntersection_TheHullWhenDisjoint_AndAbsorbsTheWholeLine()
+        {
+            var m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(1.5, 3));
+            Assert.Equal(1.5, m.Lo); Assert.Equal(2.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1.5, 3), new ExactInterval(1, 2));
+            Assert.Equal(1.5, m.Lo); Assert.Equal(2.0, m.Hi);
+            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(2.0) + 1);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(2, 3));
+            Assert.Equal(2.0, m.Lo); Assert.Equal(2.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(next, 3));
+            Assert.Equal(1.0, m.Lo); Assert.Equal(3.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(double.NegativeInfinity, double.PositiveInfinity), new ExactInterval(1, 2));
+            Assert.Equal(1.0, m.Lo); Assert.Equal(2.0, m.Hi);
+        }
+
+        // exact check that [lo, hi] holds q = d / sqrt(s) for the exact dyadic numbers d (numerator, signed) and s (> 0): no square roots
+        static bool HoldsRatioSqrt(ExactInterval iv, ExactDyadic d, ExactDyadic s, bool nonNegative)
+        {
+            ExactDyadic lo = ExactDyadic.Of(iv.Lo), hi = ExactDyadic.Of(iv.Hi);
+            ExactDyadic d2 = d * d;
+            // q = d / sqrt(s) >= lo and <= hi, by cases on the signs (squares compare |lo| sqrt(s) with |d|)
+            bool geLo = lo.Sign <= 0 ? (d.Sign >= 0 || ExactDyadic.Compare(lo * lo * s, d2) >= 0)
+                                     : (d.Sign > 0 && ExactDyadic.Compare(lo * lo * s, d2) <= 0);
+            bool leHi = hi.Sign >= 0 ? (d.Sign <= 0 || ExactDyadic.Compare(hi * hi * s, d2) >= 0)
+                                     : (d.Sign < 0 && ExactDyadic.Compare(hi * hi * s, d2) <= 0);
+            if (nonNegative && iv.Lo < 0) return false;
+            return geLo && leHi;
+        }
+
+        /// <summary>
+        /// The placement of the third vertex is a rigorous enclosure of the exact frame position (x = (B-A).(C-A)/L, y = |(B-A)x(C-A)|/L),
+        /// checked against exact dyadic arithmetic for random triangles, slivers, far-from-origin points and scales 2^-120..2^120 and (every fifth case) 2^240..2^290 and their inverses, for
+        /// the default (meet), for PlaceVec alone and for the law of cosines alone; the default is never wider than the law of cosines
+        /// and has y.Lo >= 0. Kills sloppy rounding, a point-valued divisor and a collapsed interval.
+        /// </summary>
+        [Fact]
+        public void Placement_IsARigorousEnclosure_OfTheExactFramePosition_AndNeverWiderThanTheLawOfCosines()
+        {
+            var rnd = new Random(2773);
+            double U(double lo, double hi) => lo + (hi - lo) * rnd.NextDouble();
+            int checkedCases = 0;
+            for (int i = 0; i < 1500; ++i) {
+                double sc = Math.Pow(2, rnd.Next(-120, 121)); if (i % 5 == 4) sc = Math.Pow(2, rnd.Next(0, 2) == 0 ? rnd.Next(240, 290) : -rnd.Next(240, 290));
+                double off = rnd.Next(3) == 0 ? U(-1e3, 1e3) : 0.0;
+                var A = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
+                var Bv = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
+                Vector3d AB = Bv - A;
+                // C: on the line AB at parameter t plus a (possibly tiny) perpendicular offset: slivers
+                double t = U(-0.5, 1.5), eps = new[] { 1.0, 1e-3, 1e-6, 1e-9 }[rnd.Next(4)];
+                Vector3d perp = AB.Cross(new Vector3d(U(-1, 1), U(-1, 1), U(-1, 1))); if (perp.LengthSquared < 1e-30 * sc * sc) continue;
+                var C = A + AB * t + perp.Normalized * (eps * AB.Length);
+                if (!CheckPlacement(A, Bv, C, $"case {i}")) continue;
+                ++checkedCases;
+            }
+            Assert.True(checkedCases > 1000, $"only {checkedCases} cases");
+        }
+
+        // the placement of C in the frame of the edge A-B against exact dyadic arithmetic (default and PlaceVec alone) and against the law of cosines; false when degenerate
+        static bool CheckPlacement(Vector3d A, Vector3d Bv, Vector3d C, string label)
+        {
+                ExactDyadic[] ab = { ExactDyadic.Of(Bv.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(Bv.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(Bv.z) - ExactDyadic.Of(A.z) };
+                ExactDyadic[] ac = { ExactDyadic.Of(C.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(C.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(C.z) - ExactDyadic.Of(A.z) };
+                ExactDyadic dot = ab[0] * ac[0] + ab[1] * ac[1] + ab[2] * ac[2];
+                ExactDyadic s = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                ExactDyadic n0 = ab[1] * ac[2] - ab[2] * ac[1], n1 = ab[2] * ac[0] - ab[0] * ac[2], n2 = ab[0] * ac[1] - ab[1] * ac[0];
+                ExactDyadic n2sum = n0 * n0 + n1 * n1 + n2 * n2;
+                if (s.Sign <= 0 || n2sum.Sign <= 0) return false;
+                var cos = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, 2);
+                foreach (int which in new[] { 0, 1 }) {
+                    var r = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, which);
+                    Assert.True(HoldsRatioSqrt(r.X, dot, s, false), $"{label} which {which}: x {r.X.Lo:R}..{r.X.Hi:R} does not hold the exact x");
+                    // y^2 = n2sum / s: y = sqrt(n2sum) / sqrt(s) - check y.Lo^2 s <= n2sum <= y.Hi^2 s
+                    ExactDyadic ylo = ExactDyadic.Of(r.Y.Lo), yhi = ExactDyadic.Of(r.Y.Hi);
+                    Assert.True(r.Y.Lo <= 0 || ExactDyadic.Compare(ylo * ylo * s, n2sum) <= 0, $"{label} which {which}: y.Lo {r.Y.Lo:R} above the exact y");
+                    Assert.True(r.Y.Hi >= 0 && ExactDyadic.Compare(yhi * yhi * s, n2sum) >= 0, $"{label} which {which}: y.Hi {r.Y.Hi:R} below the exact y");
+                    if (which == 0) {
+                        Assert.True(r.Y.Lo >= 0, $"{label}: y.Lo {r.Y.Lo:R} < 0");
+                        Assert.True(r.X.Hi - r.X.Lo <= cos.X.Hi - cos.X.Lo && r.Y.Hi - r.Y.Lo <= cos.Y.Hi - cos.Y.Lo, $"{label}: wider than the law of cosines");
+                    }
+                }
+            return true;
+        }
+
+        /// <summary> Inputs that killed hand mutants of the division (x / L.Hi, y / L.Hi): a point-valued divisor excludes the exact value when the dot product's and L's slacks are of one size. </summary>
+        [Fact]
+        public void Placement_PinnedInputs_ThatExcludeAPointValuedDivisor()
+        {
+            Assert.True(CheckPlacement(new Vector3d(0, 0, 0), new Vector3d(2.032337834142306, 0, 0), new Vector3d(0.48484632767962665, 1.585128303799145E-07, 0), "x/L.Hi killer"));
+            Assert.True(CheckPlacement(new Vector3d(0, 0, 0), new Vector3d(1.9523177809791257, 0.48473508793848336, 0.011759754639589115), new Vector3d(3.9754980020110953, 0.016309284074259592, 5.363855931361532E-08), "y/L.Hi killer"));
+        }
+
+        /// <summary> At huge and tiny scales the default is accepted wherever the law of cosines is (PlaceVec alone squares the cross product, about L^4, and overflowed at 2^260). </summary>
+        [Theory]
+        [InlineData(255)] [InlineData(260)] [InlineData(300)] [InlineData(-260)] [InlineData(-300)]
+        public void PlaceVec_DoesNotRefuseWhereTheLawOfCosinesAccepts_AtExtremeScales(int k)
+        {
+            var (mesh, src) = (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.05 * (x * x - y * y), false), 40);
+            double f = Math.Pow(2, k);
+            var m2 = new DMesh3(mesh);
+            foreach (int v in m2.VertexIndices()) m2.SetVertex(v, mesh.GetVertex(v) * f);
+            var legacy = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000, UsePlaceVec = false };
+            var pv = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000 };
+            var rl = legacy.Compute(new[] { src });
+            var rp = pv.Compute(new[] { src });
+            Assert.Equal(rl, rp);
+            if (rl == ExactMeshGeodesicDistance.Result.Ok)
+                foreach (int v in m2.VertexIndices())
+                    Assert.True(pv.Upper[v] - pv.Lower[v] <= legacy.Upper[v] - legacy.Lower[v] + 1e-12 * pv.Upper[v], $"vertex {v}");
         }
     }
 }

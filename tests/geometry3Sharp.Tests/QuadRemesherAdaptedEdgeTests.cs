@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Refused() => new[] { new object[] { 2.0, 24, 0.04 }, new object[] { 2.0, 32, 0.06 }, new object[] { 4.0, 32, 0.08 } };
 
         // a box 100 x 100 x z of n x n quads per large face, split into triangles (a closed sphere-like mesh: Euler characteristic 2)
-        static DMesh3 Slab(double z, int n)
+        internal static DMesh3 Slab(double z, int n)
         {
             const double x = 100, y = 100;
             var m = new DMesh3(); var vid = new Dictionary<(int, int, int), int>();
@@ -27,14 +27,14 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static QuadRemesher Run(DMesh3 m, double edge, bool adapted, bool parallel = true, double floor = 0.01)
+        internal static QuadRemesher Run(DMesh3 m, double edge, bool adapted, bool parallel = true, double floor = 0.01)
         {
             var q = new QuadRemesher(m) { TargetEdgeLength = edge, RetryAdaptedEdge = adapted, AdaptedEdgeFloor = floor, Parallel = parallel };
             q.Compute();
             return q;
         }
 
-        static ulong HashOf(QuadRemesher q) => q.Result == null ? 0UL : QuadBooleanScenarioShapes.Hash(q.Result);
+        internal static ulong HashOf(QuadRemesher q) => q.Result == null ? 0UL : QuadBooleanScenarioShapes.Hash(q.Result);
 
         [Fact]
         public void TheOptionIsOffByDefault() => Assert.False(new QuadRemesher(Slab(4.0, 16)).RetryAdaptedEdge);

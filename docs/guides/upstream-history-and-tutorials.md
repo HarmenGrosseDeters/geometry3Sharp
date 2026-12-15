@@ -23,6 +23,7 @@ The [Then and Now series](tutorials/README.md) revisits those topics using compi
 
 - [Tutorial 1 — Mesh Creation, File I/O, and Spatial Queries](tutorials/01-mesh-creation-and-queries.md) ([Tutorial01MeshCreationAndQueriesExample.cs](../examples/Tutorial01MeshCreationAndQueriesExample.cs))
 - [Tutorial 2 — Mesh Simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`)](tutorials/02-mesh-simplification.md) ([Tutorial02MeshSimplificationExample.cs](../examples/Tutorial02MeshSimplificationExample.cs))
+- [Tutorial 3 — Remeshing, Quality, Adaptive Sizing, and Repair](tutorials/03-remeshing-and-repair.md) ([Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs))
 
 ## Related Upstream & Community Branches
 

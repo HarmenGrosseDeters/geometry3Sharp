@@ -40,6 +40,12 @@ namespace LigniteDesktop
         /// models the NW regional dip of the Lower Rhine Basin and an Erftsprung-style fault throw.
         /// </summary>
         public double LocalHorizonZRef(double x, double y)
+            => LocalHorizonZRefUnshifted(x, y) + GeologyHorizonShiftM;
+
+        /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
+        public double GeologyHorizonShiftM { get; set; }
+
+        double LocalHorizonZRefUnshifted(double x, double y)
         {
             double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
@@ -67,7 +73,7 @@ namespace LigniteDesktop
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
-                ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3,
+                ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _zRef = ZRef
             };
@@ -97,6 +103,48 @@ namespace LigniteDesktop
                 _zRef = flatZ
             };
         }
+        /// <summary>
+        /// Packs full 1 m tiles (north row first, <see cref="TileSize"/> x <see cref="TileSize"/> floats each, index = ty * tilesX + tx with ty counted from the south)
+        /// into a store whose south-west corner is at easting <paramref name="e0Km"/> * 1000, northing <paramref name="n0Km"/> * 1000. Same height range, headroom and packing as the NRW download.
+        /// Samples that are NaN, infinite or outside -1000..9000 m are no data and are packed as the lowest height plus the headroom.
+        /// </summary>
+        internal static DgmTileStore FromRasterTiles(int tilesX, int tilesY, float[][] raw, int e0Km, int n0Km, string description)
+        {
+            int total = tilesX * tilesY;
+            if (tilesX < 1 || tilesY < 1 || raw == null || raw.Length != total) throw new ArgumentException("tile count does not match the rasters");
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            foreach (float[] r in raw) {
+                if (r == null || r.Length != TileSize * TileSize) throw new ArgumentException("every tile must be " + TileSize + " x " + TileSize);
+                for (int k = 0; k < r.Length; ++k) {
+                    float v = r[k];
+                    if (!float.IsNaN(v) && !float.IsInfinity(v) && v > -1000 && v < 9000) {
+                        if (v < zMin) zMin = v;
+                        if (v > zMax) zMax = v;
+                    }
+                }
+            }
+            if (zMin > zMax) { zMin = 0; zMax = 100; }
+            zMin -= 30.0;   // headroom for deep cuts below the pit floor
+            zMax += 60.0;   // headroom for spoil heaps
+            double span = Math.Max(1.0, zMax - zMin);
+            var packed = new ushort[total][];
+            for (int idx = 0; idx < total; ++idx) {
+                float[] src = raw[idx];
+                var dst = new ushort[src.Length];
+                for (int k = 0; k < src.Length; ++k) {
+                    float v = src[k];
+                    double z = (!float.IsNaN(v) && !float.IsInfinity(v) && v > -1000 && v < 9000) ? v : zMin + 30;
+                    dst[k] = (ushort)(Math.Clamp((int)Math.Round((z - zMin) / span * 32767.0), 0, 32767) << 1);
+                }
+                packed[idx] = dst;
+            }
+            return new DgmTileStore {
+                TilesX = tilesX, TilesY = tilesY, ZMin = zMin, ZMax = zMax,
+                OriginEasting = e0Km * 1000.0, OriginNorthing = n0Km * 1000.0, Tiles = packed,
+                Summary = $"{description}, {zMin + 30:F1}..{zMax - 60:F1} m NHN"
+            };
+        }
+
         public int TilesY { get; private set; }
         public double WidthMetres => TilesX * (double)TileSize;
         public double HeightMetres => TilesY * (double)TileSize;
@@ -110,7 +158,12 @@ namespace LigniteDesktop
         /// <summary> removed volume (bank m3) per material class </summary>
         public double[] RemovedByClass { get; } = new double[5];
         /// <summary> loose volume piled up as spoil (m3) </summary>
+        /// <summary> bank m3 removed that never goes on a belt: manual carves without the conveyor, and slope-design cuts (see <see cref="NoteRemovedWithoutBelt"/>); part of <see cref="ExcavatedM3"/> </summary>
+        public double RemovedWithoutBeltM3 { get; private set; }
+        public void NoteRemovedWithoutBelt(double bankM3) { if (bankM3 > 0 && !double.IsNaN(bankM3) && !double.IsInfinity(bankM3)) RemovedWithoutBeltM3 += bankM3; }
         public double SpoilLooseM3 { get; private set; }
+        /// <summary> loose volume (m3) that dump calls asked for; <see cref="SpoilLooseM3"/> is what the terrain received, the difference is a reported deviation of the mass balance </summary>
+        public double SpoilRequestedLooseM3 { get; private set; }
 
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
@@ -190,6 +243,9 @@ namespace LigniteDesktop
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
+        /// <summary> adds the bank volume of the column x, y between zBottom and zTop (1 m x 1 m) to <paramref name="dst"/> per material class </summary>
+        public void AccumulateClasses(double x, double y, double zTop, double zBottom, double[] dst) => AddToClasses(x, y, zTop, zBottom, dst);
+
         void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
             double zref = LocalHorizonZRef(x, y) + horizonJitterM;
@@ -253,15 +309,43 @@ namespace LigniteDesktop
         /// <paramref name="maxWindow"/> metres per column), beyond rOut the face leans back at the batter slope (tan of the angle) - this is what makes the
         /// face a crescent when the sweep radius is fixed and the face is straight. The cut cells get the flag bit.
         /// </summary>
-        public List<int> CarveSector(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3)
+        public List<int> CarveSector(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
         {
             removedM3 = 0;
             var touched = new HashSet<int>();
-            if (Tiles == null) return new List<int>();
+            if (Tiles == null || maxVolumeM3 <= 0.0) return new List<int>();
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
             double span = Math.Max(1.0, ZMax - ZMin);
+
+            double scaleFrac = 1.0;
+            if (!double.IsInfinity(maxVolumeM3)) {
+                double rawTotal = 0.0;
+                for (int y = y0; y <= y1; ++y) {
+                    double dy = (y + 0.5) - py;
+                    int ty = y / TileSize;
+                    int row = TileSize - 1 - (y - ty * TileSize);
+                    for (int x = x0; x <= x1; ++x) {
+                        double dx = (x + 0.5) - px;
+                        double r = Math.Sqrt(dx * dx + dy * dy);
+                        if (r < rIn || r > rMax) continue;
+                        double ang = Wrap(Math.Atan2(dy, dx) - axis);
+                        if (ang < -lo || ang > hi) continue;
+                        int tx = x / TileSize;
+                        ushort[] tile = Tiles[ty * TilesX + tx];
+                        if (tile == null) continue;
+                        double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
+                        double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
+                        if (cur <= allowed + 0.02) continue;
+                        double nh = Math.Max(Math.Max(allowed, cur - maxWindow), ZMin + 1.0);
+                        if (nh < cur) rawTotal += cur - nh;
+                    }
+                }
+                if (rawTotal <= 0.0) return new List<int>();
+                if (rawTotal > maxVolumeM3) scaleFrac = maxVolumeM3 / rawTotal;
+            }
+
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - py;
                 int ty = y / TileSize;
@@ -279,12 +363,15 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
                     if (cur <= allowed + 0.02) continue;
-                    double nh = Math.Max(allowed, cur - maxWindow);
-                    nh = Math.Max(nh, ZMin + 1.0);
+                    double targetNh = Math.Max(Math.Max(allowed, cur - maxWindow), ZMin + 1.0);
+                    double nh = scaleFrac < 1.0 ? cur - (cur - targetNh) * scaleFrac : targetNh;
                     if (nh >= cur) continue;
-                    removedM3 += cur - nh;
-                    AddToClasses(x + 0.5, y + 0.5, cur, nh);
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (stored >= cur) continue;
+                    removedM3 += cur - stored;
+                    AddToClasses(x + 0.5, y + 0.5, cur, stored);
+                    tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
@@ -297,8 +384,14 @@ namespace LigniteDesktop
         /// (in reality the Verladebruecke and the belt carry it to the dump). The cells are flagged like freshly cut ground so the new material is shown.
         /// </summary>
         public List<int> DumpHeap(double cx, double cy, double volume, double tanRepose, out double heightM)
+            => DumpHeap(cx, cy, volume, tanRepose, out heightM, out _);
+
+        /// <summary> As above; <paramref name="placedLooseM3"/> is the volume the terrain really received (stored heights after quantisation, 1 cell = 1 m2). </summary>
+        public List<int> DumpHeap(double cx, double cy, double volume, double tanRepose, out double heightM, out double placedLooseM3)
         {
             heightM = 0;
+            placedLooseM3 = 0;
+            if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
             if (Tiles == null || volume < 1.0) return new List<int>();
             heightM = Math.Pow(3.0 * volume * tanRepose * tanRepose / Math.PI, 1.0 / 3.0);
@@ -321,12 +414,20 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double nh = Math.Min(ZMax, cur + (heightM - d * tanRepose));
                     if (nh <= cur) continue;
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    placedLooseM3 += ZMin + q * (span / 32767.0) - cur;
+                    tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
-            SpoilLooseM3 += volume;
+            SpoilLooseM3 += placedLooseM3;
             return new List<int>(touched);
+        }
+
+        /// <summary> Takes back part of a dump request that the terrain could not place and the caller keeps in its buffer, so the request books count only what is finally dumped </summary>
+        public void RetractSpoilRequest(double looseM3)
+        {
+            if (looseM3 > 0) SpoilRequestedLooseM3 = Math.Max(0.0, SpoilRequestedLooseM3 - looseM3);
         }
 
         /// <summary>
@@ -335,20 +436,62 @@ namespace LigniteDesktop
         /// matching real Absetzer Kippenaufbau instead of a pointed cone.
         /// </summary>
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose)
+            => DumpTerrace(cx, cy, targetZ, volume, tanRepose, out _);
+
+        /// <summary>
+        /// Deposits up to <paramref name="volume"/> m3 of loose spoil as an engineered flat-topped dump terrace
+        /// capped at <paramref name="targetZ"/> with a <paramref name="tanRepose"/> outer batter slope.
+        /// Solves monotonically for the exact fill parameter so <paramref name="placedLooseM3"/> matches
+        /// <paramref name="volume"/> (within 16-bit height quantization) whenever void is available, and never overfills.
+        /// Any remaining unplaced volume (when the local void below the repose-capped envelope is smaller than
+        /// <paramref name="volume"/>) is reported by the caller as a mass-balance deviation.
+        /// </summary>
+        public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
         {
+            placedLooseM3 = 0;
+            if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
             if (Tiles == null || volume < 0.5) return new List<int>();
-            // Estimate plateau radius needed for this volume given average fill depth at (cx, cy)
-            double curC = SampleHeight(cx, cy);
-            double avgFill = Math.Max(2.0, targetZ - curC);
-            double rTop = Math.Clamp(Math.Sqrt(volume / (Math.PI * avgFill)), 8.0, 55.0);
-            double rMax = Math.Min(160.0, rTop + Math.Max(8.0, avgFill / Math.Max(0.2, tanRepose)));
+
+            double tanR = Math.Max(0.15, tanRepose);
+            double capZ = Math.Min(ZMax, targetZ);
             double span = Math.Max(1.0, ZMax - ZMin);
+            double curC = SampleHeight(cx, cy);
+            const double rTopMax = 55.0;
+
+            // Probe 8 compass directions to measure the actual downhill pit drop so the repose skirt
+            // always lands cleanly on the pit floor instead of being chopped off vertically at rMax.
+            double zMinDownhill = curC;
+            for (int k = 0; k < 8; ++k) {
+                double ang = k * (Math.PI * 0.25);
+                double ca = Math.Cos(ang), sa = Math.Sin(ang);
+                foreach (double rd in new[] { 25.0, 55.0, 90.0 }) {
+                    double px = Math.Clamp(cx + ca * rd, 1.0, WidthMetres - 1.0);
+                    double py = Math.Clamp(cy + sa * rd, 1.0, HeightMetres - 1.0);
+                    double zh = SampleHeight(px, py);
+                    if (zh < zMinDownhill) zMinDownhill = zh;
+                }
+            }
+
+            double rConeEst = Math.Pow(3.0 * volume / (Math.PI * tanR), 1.0 / 3.0);
+            double dropNeeded = Math.Max(6.0, capZ - Math.Min(curC, zMinDownhill));
+            double rSkirtNeeded = dropNeeded / tanR;
+            double rMax = (curC < capZ - 1.5 && volume < 1500.0 && (curC - zMinDownhill) < 4.0)
+                ? Math.Clamp(rConeEst * 2.4 + 10.0, 18.0, 110.0)
+                : Math.Clamp(rTopMax + rSkirtNeeded + 10.0, 28.0, 155.0);
 
             int x0 = Math.Max(0, (int)Math.Floor(cx - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(cx + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(cy - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(cy + rMax + 1));
-            double placed = 0;
+            int nx = x1 - x0 + 1, ny = y1 - y0 + 1;
+            if (nx <= 0 || ny <= 0) return new List<int>();
 
+            // Cache active cells (d < rMax && cur < capZ) and track outer-ring minimum height for the zero-cliff boundary cap
+            var actX = new List<int>(nx * ny / 2);
+            var actY = new List<int>(nx * ny / 2);
+            var actCur = new List<double>(nx * ny / 2);
+            var actDist = new List<double>(nx * ny / 2);
+            double zMinLocal = capZ;
+            double zMinBoundary = capZ;
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - cy;
                 int ty = y / TileSize;
@@ -357,20 +500,199 @@ namespace LigniteDesktop
                     double dx = (x + 0.5) - cx;
                     double d = Math.Sqrt(dx * dx + dy * dy);
                     if (d >= rMax) continue;
-                    double maxZ = d <= rTop ? targetZ : targetZ - (d - rTop) * tanRepose;
+                    int tx = x / TileSize;
+                    ushort[] tile = Tiles[ty * TilesX + tx];
+                    if (tile == null) continue;
+                    double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
+                    if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
+                    if (cur >= capZ) continue;
+                    if (cur < zMinLocal) zMinLocal = cur;
+                    actX.Add(x);
+                    actY.Add(y);
+                    actCur.Add(cur);
+                    actDist.Add(d);
+                }
+            }
+            if (actCur.Count == 0) return new List<int>();
+
+            double pCone = Math.Max(0.0, capZ - zMinLocal);
+            // Zero-cliff invariant: at d = rMax, env(rMax) = zMinLocal + pMax - rMax * tanR <= zMinBoundary so no boundary cell ever forms a vertical drop
+            double pBoundaryCap = Math.Max(0.0, (zMinBoundary - zMinLocal) + rMax * tanR);
+            double pMax = Math.Min(pCone + rTopMax * tanR, pBoundaryCap);
+            if (pMax <= 1e-6) return new List<int>();
+
+            int count = actCur.Count;
+            double VolumeAt(double p)
+            {
+                double sum = 0.0;
+                double baseCrown = zMinLocal + p;
+                for (int k = 0; k < count; ++k) {
+                    double env = baseCrown - actDist[k] * tanR;
+                    if (env > capZ) env = capZ;
+                    double gain = env - actCur[k];
+                    if (gain > 0.0) sum += gain;
+                }
+                return sum;
+            }
+
+            double maxVol = VolumeAt(pMax);
+            if (maxVol <= 1e-6) return new List<int>();
+
+            double pBest = pMax;
+            if (maxVol > volume) {
+                double lo = 0.0, hi = pMax;
+                for (int it = 0; it < 16; ++it) {
+                    double mid = 0.5 * (lo + hi);
+                    if (VolumeAt(mid) < volume) lo = mid; else hi = mid;
+                }
+                pBest = 0.5 * (lo + hi);
+            }
+
+            double finalCrown = zMinLocal + pBest;
+            double placed = 0.0;
+            for (int k = 0; k < count; ++k) {
+                double env = finalCrown - actDist[k] * tanR;
+                if (env > capZ) env = capZ;
+                double cur = actCur[k];
+                if (env <= cur) continue;
+                int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);
+                double stored = ZMin + q * (span / 32767.0);
+                if (stored <= cur) continue;
+                int x = actX[k], y = actY[k];
+                int tx = x / TileSize, ty = y / TileSize;
+                int tileIdx = ty * TilesX + tx;
+                ushort[] tile = WritableTile(tileIdx);
+                int row = TileSize - 1 - (y - ty * TileSize);
+                placed += stored - cur;
+                tile[row * TileSize + (x - tx * TileSize)] = (ushort)((q << 1) | 1);
+                touched.Add(tileIdx);
+            }
+            placedLooseM3 = placed;
+            SpoilLooseM3 += placed;
+            return new List<int>(touched);
+        }
+
+        // ---- terrain edits with undo and the original surface (for the cut/fill difference map) ----
+
+        /// <summary> the terrain as it was loaded (copy-on-write clone, constant time); null until <see cref="CaptureOriginal"/> </summary>
+        public DgmTileStore Original { get; private set; }
+
+        /// <summary> remember the current terrain as the original surface of the difference map (call once after loading) </summary>
+        public void CaptureOriginal() { Original = Clone(); }
+
+        TerrainEdit _recording;
+
+        /// <summary> start recording the cell writes of the next terrain operations; <see cref="EndEdit"/> returns the undo record </summary>
+        public void BeginEdit(string label)
+        {
+            if (_recording != null) throw new InvalidOperationException("an edit is already recording");
+            _recording = new TerrainEdit(this, label) {
+                ExcavatedBefore = ExcavatedM3, SpoilBefore = SpoilLooseM3, RemovedBefore = (double[])RemovedByClass.Clone()
+            };
+        }
+
+        /// <summary> the undo record of the edit since <see cref="BeginEdit"/>; null when no cell changed </summary>
+        public TerrainEdit EndEdit()
+        {
+            var e = _recording;
+            _recording = null;
+            if (e == null || e.CellCount == 0) return null;
+            e.ExcavatedDelta = ExcavatedM3 - e.ExcavatedBefore;
+            e.SpoilDelta = SpoilLooseM3 - e.SpoilBefore;
+            e.RemovedDelta = new double[RemovedByClass.Length];
+            for (int i = 0; i < e.RemovedDelta.Length; ++i) e.RemovedDelta[i] = RemovedByClass[i] - e.RemovedBefore[i];
+            e.RemovedBefore = null;
+            return e;
+        }
+
+        /// <summary>
+        /// Undo one edit: puts back the cells it wrote (and only those, so later work elsewhere stays) and takes its volumes off the statistics.
+        /// Returns the tiles that changed (for the viewport). The edit must be the latest one over its cells (the history undoes last in, first out).
+        /// </summary>
+        public List<int> Undo(TerrainEdit e)
+        {
+            if (e == null || !ReferenceEquals(e.Store, this)) throw new ArgumentException("edit belongs to another store");
+            if (e.Undone) return new List<int>();
+            var touched = new HashSet<int>();
+            for (int i = e.CellCount - 1; i >= 0; --i) {
+                ushort[] t = WritableTile(e.Tile[i]);
+                t[e.Cell[i]] = e.Old[i];
+                touched.Add(e.Tile[i]);
+            }
+            ExcavatedM3 -= e.ExcavatedDelta;
+            SpoilLooseM3 -= e.SpoilDelta;
+            for (int i = 0; i < RemovedByClass.Length; ++i) RemovedByClass[i] -= e.RemovedDelta[i];
+            e.Undone = true;
+            return new List<int>(touched);
+        }
+
+        /// <summary>
+        /// Fills <paramref name="dst"/> (TileSize^2, same layout as the tile) with the height change since <see cref="Original"/> in quantisation steps
+        /// (current minus original; one step is (ZMax - ZMin) / 32767 m). Returns false and leaves zeros when the tile is untouched.
+        /// </summary>
+        public bool ComputeDeltaTile(int idx, short[] dst)
+        {
+            Array.Clear(dst, 0, dst.Length);
+            if (Original == null || ReferenceEquals(Tiles[idx], Original.Tiles[idx])) return false;
+            ushort[] cur = Tiles[idx], org = Original.Tiles[idx];
+            bool any = false;
+            for (int i = 0; i < cur.Length; ++i) {
+                int d = (cur[i] >> 1) - (org[i] >> 1);
+                if (d != 0) { dst[i] = (short)d; any = true; }
+            }
+            return any;
+        }
+
+        /// <summary> height difference (m) below which a design cell counts as equal to the design terrain </summary>
+        public const double DesignTerrainEps = 0.01;
+
+        /// <summary>
+        /// Sets the cells whose centre lies inside <paramref name="polygon"/> (XY, metres) to the level <paramref name="z"/>: a pit floor or a dump platform
+        /// (the region inside the toe of a TerrainSlopeDesign is the caller's design, so the design's surface does not contain it).
+        /// <paramref name="mode"/> -1 only lowers (cut), +1 only raises (fill), 0 sets exactly. Books the volumes like <see cref="ApplyCertifiedTin"/>.
+        /// </summary>
+        public List<int> ApplyPlatform(IReadOnlyList<Vector2> polygon, double z, int mode, out double removedM3, out double filledM3)
+        {
+            removedM3 = 0.0; filledM3 = 0.0;
+            var touched = new HashSet<int>();
+            if (Tiles == null || polygon == null || polygon.Count < 3) return new List<int>();
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (var p in polygon) { minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X); minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y); }
+            int x0 = Math.Max(0, (int)Math.Floor(minX)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(maxX));
+            int y0 = Math.Max(0, (int)Math.Floor(minY)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(maxY));
+            double span = Math.Max(1.0, ZMax - ZMin);
+            z = Math.Clamp(z, ZMin + 0.5, ZMax - 0.5);
+            ushort q = (ushort)((Math.Clamp((int)Math.Round((z - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+            double zq = ZMin + (q >> 1) * (span / 32767.0);
+            int n = polygon.Count;
+            for (int y = y0; y <= y1; ++y) {
+                double py = y + 0.5;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x) {
+                    double px = x + 0.5;
+                    bool inside = false;
+                    for (int i = 0, j = n - 1; i < n; j = i++) {
+                        Vector2 a = polygon[i], b = polygon[j];
+                        if ((a.Y > py) != (b.Y > py) && px < (b.X - a.X) * (py - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+                    }
+                    if (!inside) continue;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
-                    ushort[] tile = WritableTile(tileIdx);
                     int cell = row * TileSize + (x - tx * TileSize);
-                    double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
-                    if (cur >= maxZ) continue;
-                    double nh = Math.Min(ZMax, maxZ);
-                    placed += nh - cur;
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                    if (mode < 0 && zq >= cur) continue;
+                    if (mode > 0 && zq <= cur) continue;
+                    if (Math.Abs(zq - cur) <= 0.02) continue;
+                    ushort[] tile = WritableTile(tileIdx);
+                    _recording?.Add(tileIdx, cell, tile[cell]);
+                    if (zq < cur) { removedM3 += cur - zq; AddToClasses(px, py, cur, zq); } else filledM3 += zq - cur;
+                    tile[cell] = q;
                     touched.Add(tileIdx);
                 }
             }
-            SpoilLooseM3 += placed > 0 ? placed : volume;
+            ExcavatedM3 += removedM3;
+            SpoilLooseM3 += filledM3;
             return new List<int>(touched);
         }
 
@@ -378,8 +700,12 @@ namespace LigniteDesktop
         /// Samples heights from a certified <c>geometry3Sharp</c> TIN (e.g. <c>TerrainSlopeDesign.Composite</c>)
         /// over its XY footprint using <see cref="TriangleQuadtree2d"/>, updating 1 m grid cells, stratum cut accounting,
         /// and spoil fill volumes. Optionally merges a bench/berm shell (<paramref name="extraShell"/>) using min (cut) or max (fill).
+        /// With <paramref name="designTerrain"/> (the TIN the design was made on) the TIN is only the surface of the design, not of the ground:
+        /// a cell where the design lies below that TIN is cut (the lower of the DEM and the design stays), where it lies above it is filled (the higher stays),
+        /// and where it equals it the 1 m DEM is left alone. So <paramref name="composite"/> may be just the replaced patch (CompositeKinds.Replacement)
+        /// and a mixed (Auto) design cuts and fills in one apply.
         /// </summary>
-        public List<int> ApplyCertifiedTin(DMesh3 composite, out double removedM3, out double filledM3, DMesh3 extraShell = null, bool isCut = true)
+        public List<int> ApplyCertifiedTin(DMesh3 composite, out double removedM3, out double filledM3, DMesh3 extraShell = null, bool isCut = true, DMesh3 designTerrain = null)
         {
             removedM3 = 0.0;
             filledM3 = 0.0;
@@ -395,6 +721,17 @@ namespace LigniteDesktop
             }
             if (ti == 0) return new List<int>();
             var qt = TriangleQuadtree2d.Over(tris, parallelBuild: false);
+
+            TriangleQuadtree2d refQt = null;
+            if (designTerrain != null && designTerrain.TriangleCount > 0) {
+                var rTris = new Triangle3d[designTerrain.TriangleCount];
+                int ri = 0;
+                foreach (int tid in designTerrain.TriangleIndices()) {
+                    designTerrain.GetTriVertices(tid, ref a, ref b, ref c);
+                    rTris[ri++] = new Triangle3d(a, b, c);
+                }
+                refQt = TriangleQuadtree2d.Over(rTris, parallelBuild: false);
+            }
 
             TriangleQuadtree2d shellQt = null;
             if (extraShell != null && extraShell.TriangleCount > 0) {
@@ -434,9 +771,15 @@ namespace LigniteDesktop
                     int tileIdx = ty * TilesX + tx;
                     int cell = row * TileSize + (x - tx * TileSize);
                     double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                    if (refQt != null && refQt.TryGetHeight(pt, out double rh, tolerance: 0.0)) {
+                        if (nh < rh - DesignTerrainEps) nh = Math.Min(nh, cur);
+                        else if (nh > rh + DesignTerrainEps) nh = Math.Max(nh, cur);
+                        else continue;
+                    }
                     if (Math.Abs(nh - cur) <= 0.02) continue;
 
                     ushort[] tile = WritableTile(tileIdx);
+                    _recording?.Add(tileIdx, cell, tile[cell]);
                     if (nh < cur) {
                         removedM3 += cur - nh;
                         AddToClasses(px, py, cur, nh);
@@ -449,6 +792,7 @@ namespace LigniteDesktop
             }
 
             ExcavatedM3 += removedM3;
+            RemovedWithoutBeltM3 += removedM3;
             SpoilLooseM3 += filledM3;
             return new List<int>(touched);
         }
@@ -629,6 +973,148 @@ namespace LigniteDesktop
                 OriginEasting = e0 * 1000.0, OriginNorthing = n0 * 1000.0, Tiles = tiles,
                 Summary = $"NRW DGM1 Hambach {tilesKm}x{tilesKm} km (from the packed cache, 1.0 m native, {total:N0} Mio. points), {zMin + 30:F1}..{zMax - 60:F1} m NHN"
             };
+        }
+    }
+
+    /// <summary>
+    /// The cells one terrain edit wrote (tile, cell, old raw value) and the volumes it booked, so that the edit can be undone
+    /// (<see cref="DgmTileStore.Undo"/>) without touching what was done elsewhere afterwards.
+    /// </summary>
+    public sealed class TerrainEdit
+    {
+        public DgmTileStore Store { get; }
+        public string Label { get; }
+        internal int[] Tile = new int[1024];
+        internal int[] Cell = new int[1024];
+        internal ushort[] Old = new ushort[1024];
+        public int CellCount { get; private set; }
+        public bool Undone { get; internal set; }
+        internal double ExcavatedBefore, SpoilBefore, ExcavatedDelta, SpoilDelta;
+        internal double[] RemovedBefore, RemovedDelta;
+
+        internal TerrainEdit(DgmTileStore store, string label) { Store = store; Label = label ?? ""; }
+
+        internal void Add(int tile, int cell, ushort old)
+        {
+            if (CellCount == Tile.Length) {
+                Array.Resize(ref Tile, CellCount * 2);
+                Array.Resize(ref Cell, CellCount * 2);
+                Array.Resize(ref Old, CellCount * 2);
+            }
+            Tile[CellCount] = tile; Cell[CellCount] = cell; Old[CellCount] = old;
+            ++CellCount;
+        }
+    }
+
+    /// <summary> Last-in-first-out undo of terrain edits (bounded). </summary>
+    public sealed class TerrainEditHistory
+    {
+        readonly List<TerrainEdit> _edits = new List<TerrainEdit>();
+        public int Capacity { get; }
+        public TerrainEditHistory(int capacity = 16) { Capacity = Math.Max(1, capacity); }
+        public int Count => _edits.Count;
+        public string TopLabel => _edits.Count > 0 ? _edits[_edits.Count - 1].Label : null;
+
+        public void Push(TerrainEdit e)
+        {
+            if (e == null) return;
+            _edits.Add(e);
+            if (_edits.Count > Capacity) _edits.RemoveAt(0);
+        }
+
+        public void Clear() => _edits.Clear();
+
+        /// <summary> undoes the latest edit; the changed tiles, or null when there is nothing to undo </summary>
+        public List<int> UndoLast(DgmTileStore store, out string label)
+        {
+            label = null;
+            while (_edits.Count > 0) {
+                var e = _edits[_edits.Count - 1];
+                _edits.RemoveAt(_edits.Count - 1);
+                if (!ReferenceEquals(e.Store, store)) continue;   // an edit of a terrain that was replaced
+                label = e.Label;
+                return store.Undo(e);
+            }
+            return null;
+        }
+    }
+
+    /// <summary> What <see cref="TerrainBake.Bake"/> did: the changed tiles (for the viewport), the volumes and the undo record. </summary>
+    public sealed class BakeResult
+    {
+        public List<int> Tiles = new List<int>();
+        public double RemovedM3, FilledM3;
+        /// <summary> the part of the volumes that is the floor / platform inside the toe </summary>
+        public double FloorRemovedM3, FloorFilledM3;
+        /// <summary> null when no cell changed </summary>
+        public TerrainEdit Edit;
+        /// <summary> one line for the user; says so when the bake changed nothing </summary>
+        public string Summary() => Edit == null || Tiles.Count == 0
+            ? "Nothing changed: the terrain already matches the design."
+            : $"Baked into the 1 m DEM: excavated {RemovedM3:N0} m³ (floor {FloorRemovedM3:N0}), filled {FilledM3:N0} m³ (platform {FloorFilledM3:N0}). Undo is available.";
+    }
+
+    /// <summary> Geometry helpers of baking a certified design into the DEM (no DirectX). </summary>
+    public static class TerrainBake
+    {
+        /// <summary> test hook (per thread): behave as if <see cref="JoinReplacement"/> returned null </summary>
+        [ThreadStatic] internal static bool ForceJoinFailure;
+
+        /// <summary>
+        /// Bakes a certified design into the 1 m DEM: a single-stage design writes only its patch (CompositeKinds.Replacement) against the TIN it was made on
+        /// (cut where it is below, fill where it is above, the DEM elsewhere untouched); a multi-bench design writes its composite. Returns the undo record.
+        /// </summary>
+        public static BakeResult Bake(DgmTileStore store, CertifiedSlopeReport rep, string label = "certified slope")
+        {
+            var res = new BakeResult();
+            if (store == null || rep == null || !rep.Ok || rep.CompositeTin == null) return res;
+            store.BeginEdit(label);
+            try {
+                if (rep.PatchTin != null && rep.BaseTin != null) {
+                    res.Tiles = store.ApplyCertifiedTin(rep.PatchTin, out res.RemovedM3, out res.FilledM3, designTerrain: rep.BaseTin);
+                    // the region inside the toe is not part of the design: the floor (cut), the platform (fill) or both (mixed)
+                    var floor = store.ApplyPlatform(rep.ToePolygon, rep.ToeZ, rep.IsMixed ? 0 : (rep.IsCut ? -1 : 1), out double fr, out double ff);
+                    res.RemovedM3 += fr; res.FilledM3 += ff;
+                    res.FloorRemovedM3 = fr; res.FloorFilledM3 = ff;
+                    foreach (int t in floor) if (!res.Tiles.Contains(t)) res.Tiles.Add(t);
+                } else
+                    res.Tiles = store.ApplyCertifiedTin(rep.CompositeTin, out res.RemovedM3, out res.FilledM3, rep.ShellTin, rep.IsCut);
+            } finally {
+                res.Edit = store.EndEdit();
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// The full composite of a <c>CompositeKinds.Replacement</c> design: the terrain triangles that were not replaced plus the replacement,
+        /// joined at the vertices <paramref name="terrainCompositeVertices"/> names. Null when the join is not a manifold mesh (the caller then
+        /// builds the design with CompositeKinds.Full).
+        /// </summary>
+        public static DMesh3 JoinReplacement(DMesh3 terrain, DMesh3 replacement, IReadOnlyCollection<int> replacedTerrainTriangles, int[] terrainCompositeVertices)
+        {
+            if (terrain == null || replacement == null || terrainCompositeVertices == null) return null;
+            var res = new DMesh3();
+            var rmap = new Dictionary<int, int>();
+            foreach (int v in replacement.VertexIndices()) rmap[v] = res.AppendVertex(replacement.GetVertex(v));
+            var tmap = new int[terrain.MaxVertexID];
+            Array.Fill(tmap, -1);
+            var replaced = new HashSet<int>(replacedTerrainTriangles);
+            int Map(int v)
+            {
+                if (tmap[v] >= 0) return tmap[v];
+                int cv = v < terrainCompositeVertices.Length ? terrainCompositeVertices[v] : -1;
+                return tmap[v] = cv >= 0 ? rmap[cv] : res.AppendVertex(terrain.GetVertex(v));
+            }
+            foreach (int t in terrain.TriangleIndices()) {
+                if (replaced.Contains(t)) continue;
+                Index3i tv = terrain.GetTriangle(t);
+                if (res.AppendTriangle(Map(tv.a), Map(tv.b), Map(tv.c)) < 0) return null;
+            }
+            foreach (int t in replacement.TriangleIndices()) {
+                Index3i tv = replacement.GetTriangle(t);
+                if (res.AppendTriangle(rmap[tv.a], rmap[tv.b], rmap[tv.c]) < 0) return null;
+            }
+            return res;
         }
     }
 }

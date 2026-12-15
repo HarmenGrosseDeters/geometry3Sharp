@@ -50,6 +50,8 @@ namespace g3
         internal bool DisableBvhForTests;
         /// <summary> Test hook: after each window's query and leaf refresh, recompute every BVH node from its items and throw if a stored node differs (a stale bound would prune a needed candidate). </summary>
         internal bool ValidateBvhForTests;
+        /// <summary> Place the third vertex of a triangle by exact vector projection (default). false: the law of cosines of the earlier versions (test and comparison only). </summary>
+        internal bool UsePlaceVec = true;
         internal int Compactions;
         internal int BvhRebuilds;
 
@@ -600,7 +602,50 @@ namespace g3
         }
 
         // position of c in the frame of the edge (a at the origin, b on +x), on the side y > 0
+        // x = (B-A).(C-A) / L and y = |(B-A) x (C-A)| / L from the vertex coordinates: the law of cosines below subtracts nearly equal
+        // squares on slivers (cancellation: the enclosure of y grows by up to 1e7 and inflates every disk unfolded through the triangle).
+        P2 PlaceVec(int a, int b, int c, ExactInterval L)
+        {
+            Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b), pc = Mesh.GetVertex(c);
+            ExactInterval bx = I(pb.x) - I(pa.x), by = I(pb.y) - I(pa.y), bz = I(pb.z) - I(pa.z);
+            ExactInterval cx = I(pc.x) - I(pa.x), cy = I(pc.y) - I(pa.y), cz = I(pc.z) - I(pa.z);
+            ExactInterval x = (bx * cx + by * cy + bz * cz) / L;
+            ExactInterval nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+            ExactInterval y = Sqrt(Sq(nx) + Sq(ny) + Sq(nz)) / L;
+            return new P2(x, y);
+        }
+
+        // both enclosures hold the exact coordinate, so their meet does too: never wider than either, the law-of-cosines range at huge and
+        // tiny scales (PlaceVec squares the cross product, about L^4, which overflows earlier and underflows to y.Lo = -4.9e-324),
+        // and y >= 0 as before. An empty meet cannot happen for two rigorous enclosures; then the hull (ExactInterval holds no NaN bound: a failed
+        // operation gives the whole line, which the meet absorbs).
+        internal static ExactInterval Meet(ExactInterval a, ExactInterval b)
+        {
+            double lo = Math.Max(a.Lo, b.Lo), hi = Math.Min(a.Hi, b.Hi);
+            return lo <= hi ? new ExactInterval(lo, hi) : new ExactInterval(Math.Min(a.Lo, b.Lo), Math.Max(a.Hi, b.Hi));
+        }
+
         P2 Place(int a, int b, int c, ExactInterval L)
+        {
+            if (UsePlaceVec) {
+                P2 v = PlaceVec(a, b, c, L), c0 = PlaceCosines(a, b, c, L);
+                return new P2(Meet(v.X, c0.X), Meet(v.Y, c0.Y));
+            }
+            return PlaceCosines(a, b, c, L);
+        }
+
+        /// <summary> Test hook: the placement of vertex 2 in the frame of the edge (0, 1) of the three given points; which = 0 the default (meet), 1 PlaceVec alone, 2 the law of cosines alone. </summary>
+        internal static (ExactInterval X, ExactInterval Y) PlaceForTests(Vector3d a, Vector3d b, Vector3d c, int which)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(a); m.AppendVertex(b); m.AppendVertex(c);
+            var g = new ExactMeshGeodesicDistance(m);
+            ExactInterval L = g.Len(0, 1);
+            P2 r = which == 1 ? g.PlaceVec(0, 1, 2, L) : which == 2 ? g.PlaceCosines(0, 1, 2, L) : g.Place(0, 1, 2, L);
+            return (r.X, r.Y);
+        }
+
+        P2 PlaceCosines(int a, int b, int c, ExactInterval L)
         {
             ExactInterval la = Len(a, c), lb = Len(b, c);
             ExactInterval x = (Sq(la) - Sq(lb) + Sq(L)) / (I(2) * L);

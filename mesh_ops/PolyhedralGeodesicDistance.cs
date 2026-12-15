@@ -26,7 +26,7 @@ namespace g3
     /// approximation on any mesh <see cref="gs.MeshGeodesicDistance"/> (the heat method).</para>
     /// <para><b>Limits.</b> (1) Windows per vertex grow with the grid width on meshes with many saddle vertices: on the saddle 0.3 (x^2 - y^2) the final windows are
         /// essentially all needed (each is the minimum of its edge somewhere; GEODESICS.md A.7 note 11), about 0.8 to 0.9 per vertex and grid width (64 at about 78 x 78 vertices, about 120 at 141 x 141,
-        /// about 270 at 317 x 317). Such a mesh needs an explicit <see cref="MaxWindows"/> beyond about 78 x 78 vertices; at the default budget of 64 per vertex the run ends with
+        /// about 270 at 317 x 317). Such a mesh needs an explicit <see cref="MaxWindows"/> beyond about 290 x 290 vertices (about 78 x 78 at the former default of 64 per vertex); at the former default budget of 64 per vertex (256 now) the run ended with
         /// <see cref="PolyhedralGeodesicStatus.WindowLimit"/> (after about 13 s at 317 x 317). Fine convex meshes grow too: a MarchingCubes sphere of 17 000
         /// vertices (CubeSize 1/30 of the radius) needs about 69 per vertex (71 before #1792). (2) On meshes whose triangles have an aspect ratio beyond about 10^5 (a strip of
         /// height 1e-6 against a length of 1 with several rows) the run ends with <see cref="PolyhedralGeodesicStatus.WindowLimit"/> or, where a vertex stays
@@ -59,8 +59,10 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound with the known gap of #2244), NaN elsewhere </summary>
+        /// <summary> the limit on the windows created; 0 means 256 x the vertex count (64 before #2208's census). Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound with the known gap of #2244), NaN elsewhere </summary>
         public long MaxWindows = 0;
+        /// <summary> the default budget when MaxWindows is 0: windows per vertex (256 since #2208's census: 94 % of the real-data runs that ended in WindowLimit at 64 per vertex end Ok at 256) </summary>
+        public const long DefaultWindowsPerVertex = 256;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
@@ -208,7 +210,7 @@ namespace g3
             }
             extent = Down(Math.Max(bounds.Max.x - bounds.Min.x, Math.Max(bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z)));
             cEps = 16 * Eps * extent; delta = 1e-12 * extent; xiCap = 1e-6 * extent;
-            maxWindows = Math.Min(MaxWindows > 0 ? MaxWindows : 64L * Mesh.VertexCount, 1L << 30);   // window ids and the heap are int
+            maxWindows = Math.Min(MaxWindows > 0 ? MaxWindows : DefaultWindowsPerVertex * Mesh.VertexCount, 1L << 30);   // window ids and the heap are int
             maxValence = 0;
             vx = new double[n]; vy = new double[n]; vz = new double[n];
             foreach (int v in Mesh.VertexIndices()) { Vector3d p = InFrame(Mesh.GetVertex(v)); vx[v] = p.x; vy[v] = p.y; vz[v] = p.z; maxValence = Math.Max(maxValence, Mesh.GetVtxEdgeCount(v)); }
@@ -260,7 +262,8 @@ namespace g3
                     sideRightS[s] = rf2 < 0 ? -1 : SideOf(re, rf2);
                 }
             }
-            int firstChunk = (int)Math.Min(ChunkSize, maxWindows + 2L * maxValence + 2);
+            // (the first chunk is sized by the former default of 64 per vertex: a larger default budget does not make small runs allocate more; the chunk grows as before)
+            int firstChunk = (int)Math.Min(ChunkSize, (MaxWindows > 0 ? maxWindows : Math.Min(maxWindows, 64L * Mesh.VertexCount)) + 2L * maxValence + 2);
             wchunks = new Window[1][] { new Window[firstChunk] }; nchunks = new int[1][] { new int[firstChunk] }; pchunks = new int[1][] { new int[firstChunk] };
             wcount = 0; hn = 0;
 

@@ -13,10 +13,15 @@ namespace gs
     /// Much closer to the true surface distance than Dijkstra along mesh edges (which zigzags), and the
     /// matrices are reused for further sources.
     ///
-    /// Accuracy (tests on planes, discs, cylinders and terrain): about 2% of the distance plus half the mean
-    /// edge length; near the sources the distance is smoothed over a few edge lengths. Near open boundaries,
-    /// and for sources on the boundary, allow 2% plus one mean edge length: the boundary condition of the heat
-    /// flow (the average of the Neumann and Dirichlet solutions, Crane et al.) is only an approximation there.
+    /// Accuracy on smooth, nearly-uniform meshes (planes, discs, cylinders and terrain): about 2% of the distance
+    /// plus half the mean edge length (curved surfaces such as a coarse unit sphere can reach ~3.5% before converging);
+    /// near the sources the distance is smoothed over a few edge lengths. Near open boundaries, and for sources on
+    /// the boundary, allow 2% plus one mean edge length: the boundary condition of the heat flow (the average of the
+    /// Neumann and Dirichlet solutions, Crane et al.) is only an approximation there.
+    /// On general CAD meshes with extreme edge-length ratios, the default unrefined solve can underestimate distances across
+    /// long faces (enable <see cref="IntrinsicRefine"/> to insert intrinsic Steiner points); on thin walls, close sheets,
+    /// creases or high-genus parts, single-step heat diffusion can smooth across features (use <see cref="PolyhedralGeodesicDistance"/>
+    /// when the exact polyhedral surface metric is required).
     /// Regular grids whose diagonals all point the same way are anisotropic and the least accurate;
     /// alternating diagonals or irregular triangulations do better. Computed relative to the mesh
     /// center, so UTM coordinates are fine (edge lengths are differences of nearby points). Each connected component is measured from its own sources;

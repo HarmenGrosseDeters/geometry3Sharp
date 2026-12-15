@@ -230,6 +230,7 @@ namespace g3.Examples
 
         public static UtmAndBoundaryReport InspectClassicVsUtmAndBoundary()
         {
+            // <snippet:utm-and-boundary>
             DMesh3 originSphere = CreateSphere(16, Vector3d.Zero);
             DMesh3 utmSphere = CreateSphere(16, UtmOffset);
             int inputTris = originSphere.TriangleCount;
@@ -254,6 +255,7 @@ namespace g3.Examples
             DMesh3 plateDefault = CreateBumpedOpenPlate(8);
             var rDefault = new Reducer(plateDefault);
             rDefault.ReduceToTriangleCount(32);
+            // </snippet:utm-and-boundary>
 
             double BoundaryDrift(DMesh3 m)
             {
@@ -289,6 +291,7 @@ namespace g3.Examples
 
         public static DeviationReport CompareOneSidedVsTwoSidedDeviation(double maxDeviation = 0.05)
         {
+            // <snippet:deviation-bounds>
             DMesh3 input = CreateSpikedBox();
             double inMaxZ = input.CachedBounds.Max.z;
 
@@ -303,6 +306,7 @@ namespace g3.Examples
                 MaxDeviation = maxDeviation,
                 MaxDeviationTwoSided = true
             }.ReduceToTriangleCount(12);
+            // </snippet:deviation-bounds>
 
             double DirectedHausdorffUpper(DMesh3 from, DMesh3 to)
             {
@@ -348,6 +352,7 @@ namespace g3.Examples
 
         public static SelfIntersectionReport CompareSelfIntersectionGuard()
         {
+            // <snippet:self-intersection-guard>
             DMesh3 input = CreateThinGapUChannel();
 
             DMesh3 unsafeMesh = new DMesh3(input);
@@ -360,6 +365,7 @@ namespace g3.Examples
             new Reducer(safeMesh) {
                 PreventSelfIntersections = true
             }.ReduceToTriangleCount(36);
+            // </snippet:self-intersection-guard>
 
             return new SelfIntersectionReport {
                 InputTriangles = input.TriangleCount,
@@ -387,6 +393,7 @@ namespace g3.Examples
             var sw = new Stopwatch();
 
             for (int pass = 0; pass < warmupRuns + timedRuns; ++pass) {
+                // <snippet:partitioned-reducer>
                 serialOut = new DMesh3(input);
                 sw.Restart();
                 new Reducer(serialOut) { PreventSelfIntersections = true }.ReduceToMaxQuadricError(maxQuadricError);
@@ -408,6 +415,7 @@ namespace g3.Examples
                 partParOut = prN.Reduce(input, maxQuadricError);
                 double pNMs = sw.Elapsed.TotalMilliseconds;
                 usedPartition = prN.UsedPartition;
+                // </snippet:partitioned-reducer>
 
                 if (pass >= warmupRuns) {
                     int k = pass - warmupRuns;

@@ -65,6 +65,7 @@ models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids on
 `.github/workflows/quad-reference.yml` (manual, GitHub-hosted runners) runs `QuadRemesher` and the black-box binaries of Instant Meshes and QuadriFlow on the same 850 models, with the target `area / edge²` quads and
 `BENCH_REPAIR=quadprep` (writes the input as OBJ) and `BENCH_REPAIR=quadeval` (judges a polygon OBJ: closed, manifold, the input's Euler characteristic) so that one judge decides for every tool. `mesh_range 0:20` is the smoke run.
 Rows go to the data branch `runs/quad-reference`; `python3 quad_reference.py report <dir>` prints success, quad share, irregular vertices, corner and aspect percentiles and time by size class and genus.
+`.github/workflows/quad-quadwild.yml` (manual, GitHub-hosted runners) adds QuadWild (GPL-3, the Bi-MDF fork `cgg-bern/quadwild-bimdf`, pinned; built and run as a black box on the runner only, no source read or committed, no binary uploaded) as the MIQ-family reference: tool `quadwild` of `quad_reference.py`, same target and judge; QuadWild has only `scaleFact`, so the driver calibrates it from a first pass (`scaleFact = sqrt(F1 / target)`, rows `qw_faces_pass1`, `qw_scale`), and a canary (`quad_reference.py canary`, procedural sphere and box) fails the job on a missing or open result. Rows go to `runs/quad-quadwild`.
 
 ## Quality metrics
 Each metric is counted before and after the repair:

@@ -23,6 +23,8 @@ namespace G3Demos.Demos
         // MeshOffset
         public string OffsetShape = "box";      // box | l-bracket | flange | torus | uploaded
         public double Distance = 0.1;           // offset distance (negative: inset)
+        public bool RelativeDistance = false;   // Distance is a fraction of the model's largest extent
+        public double TimeLimitSeconds = 0;     // 0 = none; else MeshOffset.CancelF turns true after this time
         public double RelativeCellSize = 0.25;
         public double RotateDeg = 0;            // rotation about z
         // contouring
@@ -110,11 +112,12 @@ namespace G3Demos.Demos
                             Shapes.Transform(src, v => new Vector3d(v.x * c.x - v.y * c.y, v.x * c.y + v.y * c.x, v.z));
                         }
                         Shapes.Transform(src, v => v * s);
-                        var op = new MeshOffset(src, p.Distance * s) { RelativeCellSize = p.RelativeCellSize };
+                        double dist = DemoOptions.Length(p.Distance, p.RelativeDistance, src.GetBounds().MaxDim / s);
+                        var op = new MeshOffset(src, dist * s) { RelativeCellSize = p.RelativeCellSize, CancelF = DemoOptions.TimeLimit(p.TimeLimitSeconds, sw) };
                         r.Ok = op.Compute();
                         r.Mesh = op.Result; r.Status = op.ResultStatus.ToString();
                         if (p.OffsetShape == "box") {
-                            double d = p.Distance, a = 2 * A, b = 2 * B, cc = 2 * C;
+                            double d = dist, a = 2 * A, b = 2 * B, cc = 2 * C;
                             r.Expected = (d >= 0
                                 ? a * b * cc + 2 * (a * b + b * cc + a * cc) * d + Math.PI * (a + b + cc) * d * d + 4.0 / 3 * Math.PI * d * d * d
                                 : Math.Max(0, a + 2 * d) * Math.Max(0, b + 2 * d) * Math.Max(0, cc + 2 * d)) * s * s * s;
@@ -122,8 +125,11 @@ namespace G3Demos.Demos
                         }
                         r.Group = new StatusGroup($"MeshOffset ({p.OffsetShape})")
                             .Add("Status", op.ResultStatus.ToString(), r.Ok ? RowState.Good : RowState.Bad)
+                            .Add("distance", $"{MeshCheck.F(dist)}{(p.RelativeDistance ? $" ({MeshCheck.F(p.Distance)} of the model size)" : "")}")
                             .Add("UsedCellSize", MeshCheck.F(op.UsedCellSize))
                             .Add("BandCertified / BandDeviation", $"{op.BandCertified} / {MeshCheck.F(op.BandDeviation)}", op.BandCertified ? RowState.Good : RowState.Warn)
+                            .Add("SuggestedCellSize / RefinementLimited", $"{(op.SuggestedCellSize > 0 ? MeshCheck.F(op.SuggestedCellSize / s) : "-")} / {op.RefinementLimited}",
+                                op.ResultStatus == MeshOffset.Status.NotResolved ? RowState.Warn : RowState.Info)
                             .Add("UncertifiedTriangles", op.UncertifiedTriangles.ToString(), op.UncertifiedTriangles > 0 ? RowState.Warn : RowState.Info)
                             .Check("SelfIntersectionFree", op.SelfIntersectionFree)
                             .Add("NonManifoldTriangles", op.NonManifoldTriangles.ToString(), op.NonManifoldTriangles > 0 ? RowState.Bad : RowState.Info);

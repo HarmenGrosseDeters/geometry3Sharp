@@ -6,6 +6,15 @@ using G3Demos.Demos;
 
 namespace LigniteDesktop
 {
+    public enum ExcavatorPhase
+    {
+        Positioning,
+        Cutting,
+        SteppingTerrace,
+        Advancing,
+        Bandruecken
+    }
+
     public sealed class AutoExcavatorUnit
     {
         public string Id { get; }
@@ -28,12 +37,58 @@ namespace LigniteDesktop
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
+        public ExcavatorPhase Phase { get; private set; } = ExcavatorPhase.Positioning;
+        public bool IsCuttingNow => Phase == ExcavatorPhase.Cutting && _activeCuttingContact;
+        public int TerraceIndex { get; private set; }
+        public int TerraceCount { get; private set; } = 1;
+        public double ActiveTerraceFloorZ { get; private set; }
+        public double ActiveTerraceTopZ { get; private set; }
+        public double StationCrestZ { get; private set; }
+        public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
+        public bool IsCoalTargeted { get; set; }
 
+        /// <summary> up/down process of this machine, null while the flow model is not configured or availability is off </summary>
+        public MachineAvailability Availability { get; private set; }
+        /// <summary> share of the published peak capacity reached while up and not blocked; 1 = nameplate </summary>
+        public double PerformanceFactor { get; private set; } = 1.0;
+        /// <summary> true while the machine is not allowed to dig because the belts in front of it are full (interlock) </summary>
+        public bool IsBlockedDownstream { get; private set; }
+        /// <summary> true while the machine is stopped (failure or maintenance) </summary>
+        public bool IsDown => Availability != null && !Availability.IsUp;
+        public double BlockedSeconds { get; private set; }
+        public double DownSeconds => Availability?.DownSeconds ?? 0.0;
+        bool _interlocks;
+        bool _flowConfigured;
+        public bool FlowConfigured => _flowConfigured;
+
+        /// <summary> Applies the flow settings (interlock, availability, performance factor) to this machine; done once per machine by the coordinator </summary>
+        public void ConfigureFlow(FlowModelOptions o)
+        {
+            o ??= FlowModelOptions.Nameplate;
+            _flowConfigured = true;
+            _interlocks = o.Interlocks;
+            PerformanceFactor = Math.Clamp(o.ExcavatorPerformanceFactor, 0.05, 1.0);
+            Availability = o.UseAvailability
+                ? new MachineAvailability(o.ExcavatorMtbfHours, o.ExcavatorMttrHours, MachineAvailability.SeedFromId(Id) ^ (o.Seed * 0x2545F4914F6CDD1DUL))
+                : null;
+        }
+
+        readonly List<double> _terraceFloors = new List<double>();
         float _slewDir = 1f;
-        bool _advancing;
-        float _sweepSeconds;   // simulated time of the current sweep
-        public float CooldownSeconds => _cooldown;
-        float _cooldown;       // remaining time the machine needs to dig off the last cut at its capacity
+        int _stationDir = 1;
+        float _cutFrontSlew;
+        float _stripStartSlew;
+        double _lastStripVol;
+        double _digBudgetBankM3;
+        double _lastCapBankPerSec;
+        int _slicesSinceBeltShift;
+        bool _terracesInitialized;
+        bool _hasEverPositioned;
+        bool _activeCuttingContact;
+        public float CooldownSeconds => _cooldown + (_digBudgetBankM3 < 0.0 && _lastCapBankPerSec > 0.0 && !double.IsInfinity(_lastCapBankPerSec)
+            ? (float)(-_digBudgetBankM3 / _lastCapBankPerSec)
+            : 0f);
+        float _cooldown;       // remaining downtime (e.g. Bandruecken) before next crawler advance
         MiningOptions _opts;
 
         public AutoExcavatorUnit(string id, string label, string spreaderId, ExcavatorSpec spec, List<Vector2> benchLine, List<Station> stations, MiningOptions opts)
@@ -48,100 +103,379 @@ namespace LigniteDesktop
             if (stations.Count > 0) {
                 Pos = stations[0].Pivot;
                 Yaw = stations[0].TravelHeading;
+                float axisRel0 = Wrap(stations[0].Axis - Yaw);
+                BoomSlew = axisRel0 - stations[0].Lo;
+                _cutFrontSlew = BoomSlew;
+                _stripStartSlew = BoomSlew;
             } else if (benchLine.Count > 0) {
                 Pos = benchLine[0];
             }
         }
 
+        /// <summary>
+        /// Exact inverse kinematics for the Dx11Viewport bucket-wheel boom:
+        /// returns the Y-rotation angle (rad, negative = boom lifted UP, positive = dipped DOWN)
+        /// that places the bucket wheel bottom cleanly on <paramref name="terraceFloorZ"/>.
+        /// </summary>
+        public static float ComputeBoomPitchForTerrace(ExcavatorSpec spec, double standZ, double terraceFloorZ)
+        {
+            double reach = spec?.Reach ?? 85.0;
+            double wheel = spec?.Wheel ?? 21.6;
+            double dx = Math.Max(10.0, reach - 4.0);
+            double dz0 = wheel * 0.5 + 1.0 - 30.0;
+            double R = Math.Sqrt(dx * dx + dz0 * dz0);
+            double alpha0 = Math.Atan2(dz0, dx);
+            double targetHubRelZ = (terraceFloorZ - standZ) + wheel * 0.5 + 0.5;
+            double sinArg = Math.Clamp((targetHubRelZ - 30.0) / R, -0.58, 0.58);
+            return (float)Math.Clamp(alpha0 - Math.Asin(sinArg), -0.46, 0.34);
+        }
+
         public void SyncGround(DgmTileStore store)
         {
-            if (store != null) Z = store.SampleHeight(Pos.X, Pos.Y);
+            if (store == null) return;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+            if (Stations.Count > 0) {
+                Station st = Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)];
+                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
+            }
+        }
+
+        void SetupStationTerraces(DgmTileStore store, Station st, bool snapPose)
+        {
+            double standZ = store.SampleHeight(Pos.X, Pos.Y);
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+            double deep = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
+            double floorZ = standZ - deep;
+            double maxTopZ = standZ + high;
+
+            // Sample actual terrain crest across this station's cut sector so terraces always start at the real top of the face
+            double rIn = MiningPlan.ClearanceRadius(_opts);
+            double rOut = MiningPlan.OuterRadius(_opts);
+            double zCrest = floorZ;
+            const int angSteps = 11, radSteps = 7;
+            for (int ia = 0; ia < angSteps; ++ia) {
+                double a = st.Axis - st.Lo + (st.Lo + st.Hi) * ((double)ia / (angSteps - 1));
+                double ca = Math.Cos(a), sa = Math.Sin(a);
+                for (int ir = 0; ir < radSteps; ++ir) {
+                    double r = rIn + (rOut - rIn) * ((double)ir / (radSteps - 1));
+                    double px = Pos.X + ca * r;
+                    double py = Pos.Y + sa * r;
+                    if (px < 1.0 || py < 1.0 || px >= store.WidthMetres - 1.0 || py >= store.HeightMetres - 1.0) continue;
+                    double h = store.SampleHeight(px, py);
+                    if (h > zCrest) zCrest = h;
+                }
+            }
+            zCrest = Math.Clamp(zCrest, floorZ, maxTopZ);
+
+            // Real BWE top-down terrace height (Scheibenhöhe ≈ 0.50 * wheel diameter, ~10.8 m for Bagger 288)
+            double hSlice = Math.Clamp((Spec?.Wheel ?? 21.6) * 0.50, 7.0, 12.0);
+            int nTerraces = _opts.Terraces > 1
+                ? Math.Clamp(_opts.Terraces, 1, 6)
+                : (zCrest - floorZ <= 1.0 ? 1 : Math.Clamp((int)Math.Ceiling((zCrest - floorZ) / hSlice), 1, 5));
+
+            _terraceFloors.Clear();
+            double stepH = (zCrest - floorZ) / nTerraces;
+            for (int k = 0; k < nTerraces; ++k) {
+                double tf = (k == nTerraces - 1) ? floorZ : zCrest - (k + 1) * stepH;
+                _terraceFloors.Add(tf);
+            }
+
+            TerraceIndex = 0;
+            TerraceCount = _terraceFloors.Count;
+            StationCrestZ = zCrest;
+            ActiveTerraceTopZ = zCrest;
+            ActiveTerraceFloorZ = _terraceFloors[0];
+            _terracesInitialized = true;
+
+            float axisRel = Wrap(st.Axis - Yaw);
+            float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
+            _cutFrontSlew = _slewDir > 0 ? lo : hi;
+            _stripStartSlew = _cutFrontSlew;
+            _lastStripVol = 0.0;
+            _activeCuttingContact = false;
+
+            float targetPitch = ComputeBoomPitchForTerrace(Spec, standZ, ActiveTerraceFloorZ);
+            if (snapPose) {
+                BoomSlew = _cutFrontSlew;
+                BoomPitch = targetPitch;
+                _hasEverPositioned = true;
+                Phase = ExcavatorPhase.Cutting;
+            } else {
+                Phase = ExcavatorPhase.Positioning;
+            }
         }
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
-            WheelSpin += realDt * 4.5f;
             if (Stations.Count == 0 || store == null) return;
             if (StationIndex >= Stations.Count) StationIndex = 0;
-
             Station st = Stations[StationIndex];
-            if (_advancing) {
+
+            _activeCuttingContact = false;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+
+            // 0. Failure or maintenance stop: the machine stands still (no travel, no cutting); the belts keep running and empty out
+            if (Availability != null && simDt > 0f && !Availability.Advance(simDt)) { IsBlockedDownstream = false; return; }
+
+            // 1. Bandruecken downtime: wheel stopped, boom parked clear of the slope
+            if (Phase == ExcavatorPhase.Bandruecken || _cooldown > 0f) {
+                IsBlockedDownstream = false;
+                Phase = ExcavatorPhase.Bandruecken;
+                float parkPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 4.0);
+                BoomPitch = MoveToward(BoomPitch, parkPitch, 0.045f * simDt);
+                _cooldown -= simDt;
+                if (_cooldown <= 0f) {
+                    _cooldown = 0f;
+                    Phase = ExcavatorPhase.Advancing;
+                }
+                return;
+            }
+
+            // 2. Crawler travel between stations: realistic speed (7.2 m/min), smooth turning radius, world-stabilized boom
+            if (Phase == ExcavatorPhase.Advancing) {
+                float travelPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 3.0);
+                BoomPitch = MoveToward(BoomPitch, travelPitch, 0.045f * simDt);
+
                 Vector2 diff = st.Pivot - Pos;
                 float dist = diff.Length();
-                float step = MathF.Min(dist, 0.12f * simDt);
-                if (dist > 0.5f) {
-                    Yaw = MathF.Atan2(diff.Y, diff.X);
+                if (dist > 1.0f) {
+                    float desiredYaw = MathF.Atan2(diff.Y, diff.X);
+                    float yawDelta = Wrap(desiredYaw - Yaw);
+                    float maxTurn = MathF.Max(0.002f, 0.025f * simDt);
+                    float appliedYaw = Math.Clamp(yawDelta, -maxTurn, maxTurn);
+                    Yaw = Wrap(Yaw + appliedYaw);
+                    // Compensate BoomSlew for crawler turn so the 83 m boom stays steady in world space
+                    BoomSlew = Wrap(BoomSlew - appliedYaw);
+
+                    float alignFactor = MathF.Max(0.25f, MathF.Cos(MathF.Min(MathF.Abs(yawDelta), MathF.PI * 0.5f)));
+                    float step = MathF.Min(dist, 0.12f * alignFactor * simDt);
                     Pos += Vector2.Normalize(diff) * step;
+                    Z = store.SampleHeight(Pos.X, Pos.Y);
+                    return;
                 }
-                if (dist <= 1.0f) {
-                    Pos = st.Pivot;
-                    Yaw = st.TravelHeading;
-                    _advancing = false;
-                    BoomSlew = Wrap(st.Axis - Yaw) - st.Lo;
-                    _slewDir = 1f;
+
+                // Final station alignment: smooth yaw turn to st.TravelHeading without whipping the boom
+                Pos = st.Pivot;
+                float finalYawDiff = Wrap(st.TravelHeading - Yaw);
+                float alignStep = MathF.Max(0.004f, 0.03f * simDt);
+                if (MathF.Abs(finalYawDiff) > alignStep) {
+                    float dYaw = Math.Clamp(finalYawDiff, -alignStep, alignStep);
+                    Yaw = Wrap(Yaw + dYaw);
+                    BoomSlew = Wrap(BoomSlew - dYaw);
+                    Z = store.SampleHeight(Pos.X, Pos.Y);
+                    return;
                 }
+                BoomSlew = Wrap(BoomSlew - finalYawDiff);
+                Yaw = st.TravelHeading;
+                _digBudgetBankM3 = 0.0;
+                SetupStationTerraces(store, st, snapPose: false);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
                 return;
             }
 
-            if (_cooldown > 0f) {
-                // the cut is dug off at no more than the machine's capacity: wait for the rest of the time before the crawler step
-                _cooldown -= simDt;
-                if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
-                Z = store.SampleHeight(Pos.X, Pos.Y);
-                return;
-            }
-            _sweepSeconds += simDt;
+            // Initialize top-down terraces only once the machine is actually stationed (never overwrite Advancing/Bandruecken!)
+            if (!_terracesInitialized)
+                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
 
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
-            BoomSlew += _slewDir * 0.035f * simDt;
-            BoomPitch = _opts.Kind == CutKind.Deep ? -0.18f : 0.14f;
+            float targetPitch = ComputeBoomPitchForTerrace(Spec, Z, ActiveTerraceFloorZ);
 
-            bool finishedSweep = (_slewDir > 0 && BoomSlew >= hi) || (_slewDir < 0 && BoomSlew <= lo);
-            if (finishedSweep) {
-                BoomSlew = Math.Clamp(BoomSlew, lo, hi);
-                _slewDir = -_slewDir;
+            // 3. Boom hoist & empty slew positioning (top terrace start or terrace step-down, shortest slew path)
+            if (Phase == ExcavatorPhase.Positioning || Phase == ExcavatorPhase.SteppingTerrace) {
+                WheelSpin -= MathF.Min(realDt * 1.2f, MathF.Max(realDt * 0.25f, simDt * 0.08f));
+                BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
+                BoomSlew = _cutFrontSlew - Wrap(_cutFrontSlew - BoomSlew);
+                BoomSlew = MoveToward(BoomSlew, _cutFrontSlew, 0.018f * simDt);
+                if (MathF.Abs(BoomPitch - targetPitch) <= 0.015f && MathF.Abs(BoomSlew - _cutFrontSlew) <= 0.015f) {
+                    BoomPitch = targetPitch;
+                    BoomSlew = _cutFrontSlew;
+                    _stripStartSlew = _cutFrontSlew;
+                    _lastStripVol = 0.0;
+                    _hasEverPositioned = true;
+                    Phase = ExcavatorPhase.Cutting;
+                }
+                return;
+            }
 
-                double standZ = store.SampleHeight(Pos.X, Pos.Y);
-                double high = _opts.Kind == CutKind.Deep ? 0 : _opts.HighWindow;
-                double deep = _opts.Kind == CutKind.High ? 0 : _opts.DeepWindow;
-                double floor = standZ - deep, window = Math.Max(2.0, high + deep);
+            // 4. Active top-down terrace cutting: overshot upward wheel spin (negative Y-rot) + exact volume-paced sweep front
+            WheelSpin -= MathF.Min(realDt * 7.5f, MathF.Max(realDt * 1.1f, simDt * 0.35f));
+            BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
+
+            double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
+                ? PerformanceFactor * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            _lastCapBankPerSec = capBankPerSec;
+
+            if (!double.IsInfinity(capBankPerSec)) {
+                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0f, simDt), maxReserve);
+            } else {
+                _digBudgetBankM3 = double.PositiveInfinity;
+            }
+
+            double window = Math.Max(1.0, ActiveTerraceTopZ - ActiveTerraceFloorZ + 1.0);
+            double rIn = MiningPlan.ClearanceRadius(_opts);
+            double rOut = MiningPlan.OuterRadius(_opts);
+            double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+            double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
+            double stationFloorZ = Z - deepWin;
+            // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
+            double rTerraceOut = tanB > 0.05
+                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
+                : rOut;
+
+            // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
+            // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
+            // thin-shaving quantization loss) and exact signed capacity accounting.
+            float stripRad = double.IsInfinity(_digBudgetBankM3)
+                ? 0.14f
+                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
+            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
+            int maxStrips = 32;
+
+            IsBlockedDownstream = false;
+            while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
+                // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
+                if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
+                    IsBlockedDownstream = true;
+                    BlockedSeconds += simDt;
+                    if (!double.IsInfinity(capBankPerSec))
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
+                    break;
+                }
+                bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);
+                if (reachedEnd) break;
+
+                float prevFront = _cutFrontSlew;
+                float nextFront = Math.Clamp(prevFront + _slewDir * stripRad, lo, hi);
+                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
+                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                var cutTiles = store.CarveSector(Pos.X, Pos.Y, st.Axis, st.Lo, st.Hi,
-                    MiningPlan.InnerRadius(_opts), MiningPlan.OuterRadius(_opts),
-                    floor, window, Math.Tan(_opts.BatterDeg * Math.PI / 180.0), out double removed);
+                var cutTiles = store.CarveSector(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out double removed,
+                    maxVolumeM3: double.PositiveInfinity);
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
-                if (removed > 0.1) {
+
+                if (removed > 0.05) {
+                    _activeCuttingContact = true;
+                    _stripStartSlew = prevFront;
+                    _cutFrontSlew = nextFront;
+                    _lastStripVol = removed;
+                    if (!double.IsInfinity(_digBudgetBankM3))
+                        _digBudgetBankM3 -= removed;
+
                     ExcavatedBankM3 += removed;
                     PassCutBankM3 += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
+                    // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? coalAssayFn(Pos.X, Pos.Y, standZ)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
                         : null;
-                    net.EnqueueCut(delta, Id, AssignedSpreaderId,
+                    net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
+                } else {
+                    // Empty air in this strip: glide across at realistic empty-slew speed without hoarding cut budget
+                    float stepRad = MathF.Abs(nextFront - prevFront);
+                    _stripStartSlew = prevFront;
+                    _cutFrontSlew = nextFront;
+                    _lastStripVol = 0.0;
+                    if (!double.IsInfinity(capBankPerSec))
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
+                    airBudgetRad -= stepRad;
+                    if (airBudgetRad <= 0f) break;
                 }
+            }
 
-                int nextIdx = (StationIndex + 1) % Stations.Count;
-                float extraDowntime = 0f;
-                if (nextIdx == 0 && PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
-                    PerformBandruecken(store, net);
-                    CompletedPasses++;
-                    BeltShiftCount++;
-                    PassCutBankM3 = 0.0;
-                    extraDowntime = BandrueckenDowntimeSeconds;
+            // Smooth monotonic visual BoomSlew tracking (zero backward jitter while chewing off a strip)
+            if (_digBudgetBankM3 < 0.0 && _lastStripVol > 0.05) {
+                _activeCuttingContact = true;
+                float frac = Math.Clamp(1f - (float)(-_digBudgetBankM3 / _lastStripVol), 0f, 1f);
+                float targetVis = _stripStartSlew + (_cutFrontSlew - _stripStartSlew) * frac;
+                BoomSlew = _slewDir > 0
+                    ? Math.Clamp(MathF.Max(BoomSlew, targetVis), lo, hi)
+                    : Math.Clamp(MathF.Min(BoomSlew, targetVis), lo, hi);
+            } else {
+                BoomSlew = Math.Clamp(_cutFrontSlew, lo, hi);
+            }
+
+            bool finishedSweep = ((_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f))
+                              && _digBudgetBankM3 >= -0.05;
+            if (finishedSweep) {
+                BoomSlew = Math.Clamp(_cutFrontSlew, lo, hi);
+                _slewDir = -_slewDir;
+
+                if (TerraceIndex + 1 < TerraceCount) {
+                    // Step DOWN to the next horizontal terrace (Scheibe) at the same station
+                    TerraceIndex++;
+                    ActiveTerraceTopZ = ActiveTerraceFloorZ;
+                    ActiveTerraceFloorZ = _terraceFloors[TerraceIndex];
+                    _cutFrontSlew = BoomSlew;
+                    _stripStartSlew = BoomSlew;
+                    _lastStripVol = 0.0;
+                    Phase = ExcavatorPhase.SteppingTerrace;
+                } else {
+                    // All top-down terraces finished at this station -> advance to the next station along the bench
+                    int nextIdx = StationIndex + _stationDir;
+                    float extraDowntime = 0f;
+                    if (nextIdx < 0 || nextIdx >= Stations.Count) {
+                        _stationDir = -_stationDir;
+                        if (PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
+                            // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
+                            AdvanceSliceIntoFace(store);
+                            _slicesSinceBeltShift++;
+                            PassCutBankM3 = 0.0;
+                            int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
+                            if (_slicesSinceBeltShift >= slicesPerShift) {
+                                PerformBandruecken(store, net, _slicesSinceBeltShift * _opts.CutDepth);
+                                CompletedPasses++;
+                                BeltShiftCount++;
+                                _slicesSinceBeltShift = 0;
+                                extraDowntime = BandrueckenDowntimeSeconds;
+                            }
+                            nextIdx = Math.Clamp(StationIndex, 0, Stations.Count - 1);
+                        } else {
+                            nextIdx = Math.Clamp(StationIndex + _stationDir, 0, Stations.Count - 1);
+                        }
+                    }
+                    StationIndex = nextIdx;
+                    _terracesInitialized = false;
+                    _cooldown = extraDowntime;
+                    Phase = _cooldown > 0f ? ExcavatorPhase.Bandruecken : ExcavatorPhase.Advancing;
                 }
-                StationIndex = nextIdx;
-                _cooldown = MathF.Max(0f, MinDigSeconds(removed, Spec) - _sweepSeconds) + extraDowntime;
-                _sweepSeconds = 0f;
-                if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        /// <summary>
+        /// Samples <paramref name="assayFn"/> at the volume centroid of the ring sector the bucket wheel just cut: radius (2/3)(rOut^3 - rIn^3)/(rOut^2 - rIn^2)
+        /// from the stand along <paramref name="worldAngle"/>, half way up the cut window.
+        /// </summary>
+        public static (double cal, double ash, double sul)? WheelAssay(Func<double, double, double, (double cal, double ash, double sul)?> assayFn,
+            Vector2 stand, float worldAngle, double rIn, double rOut, double floorZ, double window)
+        {
+            var (x, y, z) = WheelPoint(stand, worldAngle, rIn, rOut, floorZ, window);
+            return assayFn(x, y, z);
+        }
+
+        /// <summary> Volume centroid of a ring sector cut by the wheel: the point where the coal quality of the cut is sampled </summary>
+        public static (double x, double y, double z) WheelPoint(Vector2 stand, double worldAngle, double rIn, double rOut, double floorZ, double window)
+        {
+            double r2 = rOut * rOut - rIn * rIn;
+            double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
+            return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
+        }
+
+        static float MoveToward(float current, float target, float maxDelta)
+        {
+            if (MathF.Abs(target - current) <= maxDelta) return target;
+            return current + MathF.Sign(target - current) * maxDelta;
         }
 
         /// <summary> Shortest time (s) in which a machine of this spec can dig <paramref name="bankM3"/> of bank volume: the material swells by SpreaderAgent.SwellFactor and the loose volume per hour is bounded by the spec's capacity. </summary>
@@ -151,15 +485,15 @@ namespace LigniteDesktop
             return (float)(bankM3 * SpreaderAgent.SwellFactor / spec.CapacityLooseM3PerHour * 3600.0);
         }
 
-        void PerformBandruecken(DgmTileStore store, ConveyorNetwork net)
+        void AdvanceSliceIntoFace(DgmTileStore store)
         {
             Vector2 d = BenchLine[BenchLine.Count - 1] - BenchLine[0];
             if (d.LengthSquared() < 1f) return;
             d = Vector2.Normalize(d);
             // FaceRight=true places the cut face to the right of BenchLine -> advance vector into the face is (d.Y, -d.X)
             Vector2 advanceDir = _opts.FaceRight ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
-            float shiftM = Math.Clamp(_opts.CutDepth * 2f, 8f, 14f);
-            Vector2 delta = advanceDir * shiftM;
+            float sliceM = Math.Max(1.5f, _opts.CutDepth);
+            Vector2 delta = advanceDir * sliceM;
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
             Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
@@ -169,10 +503,16 @@ namespace LigniteDesktop
             for (int i = 0; i < Stations.Count; ++i) {
                 var stCopy = Stations[i];
                 stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
+                stCopy.TravelHeading = Wrap(stCopy.TravelHeading + MathF.PI);
                 Stations[i] = stCopy;
             }
-            // ShiftFaceConveyor uses left normal (-d.Y, d.X): pass -shiftM when advancing right, +shiftM when advancing left
-            net?.ShiftFaceConveyor(store, Id, _opts.FaceRight ? -shiftM : shiftM);
+        }
+
+        void PerformBandruecken(DgmTileStore store, ConveyorNetwork net, float totalShiftM)
+        {
+            if (totalShiftM <= 0.1f) return;
+            // ShiftFaceConveyor uses left normal (-d.Y, d.X): pass -shift when advancing right, +shift when advancing left
+            net?.ShiftFaceConveyor(store, Id, _opts.FaceRight ? -totalShiftM : totalShiftM);
         }
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2f * MathF.PI; while (a < -MathF.PI) a += 2f * MathF.PI; return a; }
@@ -217,7 +557,7 @@ namespace LigniteDesktop
             return _inPitOrRim[ix, iy];
         }
 
-        public Vector2 FindRimPivot(DgmTileStore store, Vector2 fallback)
+        public Vector2 FindRimPivot(DgmTileStore store, Vector2 fallback, Vector2? lateralPivotDir = null)
         {
             if (!HasPit || store == null) return fallback;
             float maxRimM = MathF.Min(950f, MathF.Min(_w, _h) * 0.14f);
@@ -226,6 +566,9 @@ namespace LigniteDesktop
             float bestScore = float.MinValue;
             Vector2 best = fallback;
             bool foundFlatRim = false;
+            Vector2 prefDir = lateralPivotDir.HasValue && lateralPivotDir.Value.LengthSquared() > 1e-4f
+                ? Vector2.Normalize(lateralPivotDir.Value)
+                : Vector2.Normalize(new Vector2(-1f, -1f));
 
             for (int iy = 0; iy < _ny; ++iy) {
                 for (int ix = 0; ix < _nx; ++ix) {
@@ -246,9 +589,11 @@ namespace LigniteDesktop
                     float slopeDeg = MathF.Atan(MathF.Sqrt(gx * gx + gy * gy)) * 180f / MathF.PI;
                     if (slopeDeg > 10f) continue;
 
-                    float swPref = -((x - PitFloor.X) + (y - PitFloor.Y)) / Math.Max(200f, PitRadiusM);
+                    Vector2 fromPit = new Vector2(x - PitFloor.X, y - PitFloor.Y);
+                    Vector2 dirFromPit = fromPit.LengthSquared() > 1f ? Vector2.Normalize(fromPit) : prefDir;
+                    float dirPref = Vector2.Dot(dirFromPit, prefDir) * 2.5f;
                     float distM = distCells * _cellSize;
-                    float score = swPref - slopeDeg * 0.2f - MathF.Abs(distM - 350f) * 0.003f;
+                    float score = dirPref - slopeDeg * 0.2f - MathF.Abs(distM - 350f) * 0.003f;
                     if (score > bestScore) { bestScore = score; best = new Vector2(x, y); foundFlatRim = true; }
                 }
             }
@@ -260,7 +605,7 @@ namespace LigniteDesktop
                     float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
                     float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
                     float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
-                    float score = -((x - PitFloor.X) + (y - PitFloor.Y));
+                    float score = Vector2.Dot(new Vector2(x - PitFloor.X, y - PitFloor.Y), prefDir);
                     if (score > bestScore) { bestScore = score; best = new Vector2(x, y); }
                 }
             }
@@ -270,17 +615,37 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
+        /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
+        public const int MaxExcavators = 8;
+        /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
+        public const int MaxSpreaders = 6;
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
         readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
+        readonly HashSet<SpreaderAgent> _spreaderFlowApplied = new HashSet<SpreaderAgent>();
 
         public int GetSpreaderShiftCount(string spreaderId) =>
             !string.IsNullOrEmpty(spreaderId) && _spreaderShiftCountById.TryGetValue(spreaderId, out int c) ? c : 0;
 
         public void Stop() => IsActive = false;
+
+        /// <summary> True after <see cref="Stop"/> while the machines still exist: belts and spreaders stand still (nothing is delivered), they are not handed to the manual spreader. </summary>
+        public bool FreezesBelts => HasMachines && !IsActive;
+
+        /// <summary> Terrain counters at the start of the current run; the mass balance of a run is measured against it. </summary>
+        public MassBalanceBaseline RunBaseline { get; private set; }
+
+        /// <summary> Material-flow settings (interlocks, availability, performance factor); applied to each machine on its first step. Default: causal model with assumed values. </summary>
+        public FlowModelOptions Flow { get; set; } = new FlowModelOptions();
+
+        void BeginRun(DgmTileStore store, ConveyorNetwork net)
+        {
+            net.ResetRunCounters();
+            RunBaseline = MassBalanceBaseline.Capture(store);
+        }
 
         public void Clear()
         {
@@ -289,6 +654,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            _spreaderFlowApplied.Clear();
         }
 
         /// <summary>
@@ -405,7 +771,7 @@ namespace LigniteDesktop
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
 
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
             var pitMask = BuildPrimaryPitMask(store);
             Vector2 pitFloor = pitMask.PitFloor;
             const float step = 120f;
@@ -417,16 +783,24 @@ namespace LigniteDesktop
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
-                    if (slopeDeg <= 14f && z < store.ZRef - 30f && z > pitMask.MinZ + 10f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
+                    if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > pitMask.MinZ + 10f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
-            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(550f, 550f));
+            Vector2 optBenchCenter = new Vector2(
+                opt.SelectedBenches.Average(b => b.BenchLine[0].X),
+                opt.SelectedBenches.Average(b => b.BenchLine[0].Y));
+            Vector2 miningDir = Vector2.DistanceSquared(optBenchCenter, pitFloor) > 100f
+                ? Vector2.Normalize(optBenchCenter - pitFloor)
+                : Vector2.UnitX;
+            Vector2 lateralPivotDir = new Vector2(-miningDir.Y, miningDir.X);
+            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(550f, 550f), lateralPivotDir);
 
             bool hasDumpZone = dumpZone != null && dumpZone.Count >= 3;
+            float minBenchDumpSep = MathF.Min(650f, MathF.Max(220f, pitMask.PitRadiusM * 1.15f));
             var chosenDumps = new List<(List<Vector2> line, bool recult, bool dumpRight)>();
             for (int j = 0; j < spreaderCount; ++j) {
                 bool recult = spreaderCount > 1 && j == spreaderCount - 1;
-                Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
+                Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (220f * (j - 0.5f));
                 if (hasDumpZone) {
                     var (c, maj, min, _, halfMin) = PolygonFrame(dumpZone);
                     float t = spreaderCount == 1 ? 0f : -0.6f + 1.2f * j / (spreaderCount - 1);
@@ -442,22 +816,22 @@ namespace LigniteDesktop
                 } else {
                     float bestScore = float.MinValue;
                     foreach (var d in dumpCandidates) {
-                        if (opt.SelectedBenches.Any(b => Vector2.Distance(b.BenchLine[0], d.pos) < 650f)) continue;
-                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < 550f)) continue;
+                        if (opt.SelectedBenches.Any(b => Vector2.Distance(b.BenchLine[0], d.pos) < minBenchDumpSep)) continue;
+                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(550f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
                         if (distPit < 150f) continue;
-                        Vector2 toPit = Vector2.Normalize(pitFloor - d.pos);
+                        Vector2 fromPit = Vector2.Normalize(d.pos - pitFloor);
+                        float oppBonus = Vector2.Dot(fromPit, -miningDir) * 35f; // prefer Innenkippe opposite Abbauseite
+                        Vector2 toPit = -fromPit;
                         float drop = d.z - store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
-                        float score = recult ? -d.slopeDeg * 4f - MathF.Abs(drop) * 1.5f : MathF.Min(drop, 40f) * 2.5f - d.slopeDeg * 3.5f;
+                        float score = oppBonus + (recult ? -d.slopeDeg * 4f - MathF.Abs(drop) * 1.5f : MathF.Min(drop, 40f) * 2.5f - d.slopeDeg * 3.5f);
                         if (score > bestScore) { bestScore = score; seed = d.pos; }
                     }
-                    var contour = TraceContourLine(store, seed, 440f, 110f);
-                    var line = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    var line = BuildLevelDumpBenchLine(store, seed, 440f);
                     Vector2 segDir = line[1] - line[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
-                    bool dumpRight = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f)
-                                  <= store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
+                    bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
                     chosenDumps.Add((line, recult, dumpRight));
                 }
             }
@@ -478,7 +852,7 @@ namespace LigniteDesktop
                 bool recult = chosenDumps[j].recult;
                 var agent = new SpreaderAgent {
                     Mode = recult ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
-                    TargetLiftM = recult ? 4.0 : -3.0,
+                    TargetLiftM = recult ? 10.0 : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 agent.ResetToConveyor(store, seg);
@@ -490,12 +864,15 @@ namespace LigniteDesktop
             for (int i = 0; i < opt.SelectedBenches.Count; ++i) {
                 var b = opt.SelectedBenches[i];
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
-                var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options);
+                var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options) {
+                    IsCoalTargeted = b.CoalBankM3 > b.OverburdenBankM3 * 0.12
+                };
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 Excavators.Add(unit);
             }
 
+            BeginRun(store, net);
             IsActive = true;
             return opt.Summary;
         }
@@ -515,8 +892,8 @@ namespace LigniteDesktop
             _spreaderShiftCountById.Clear();
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
-            excavatorCount = Math.Clamp(excavatorCount, 1, 4);
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
 
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);
@@ -537,11 +914,14 @@ namespace LigniteDesktop
                     float slopeDeg = MathF.Atan(grad.Length()) * 180f / MathF.PI;
                     if (slopeDeg >= 20f && slopeDeg <= 68f && z < store.ZRef - 8f)
                         benchCandidates.Add((new Vector2(x, y), z, slopeDeg, grad));
-                    else if (slopeDeg <= 14f && z < store.ZRef - 30f && z > minZ + 10f)
+                    else if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > minZ + 10f)
                         dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
-            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(margin + 200f, margin + 200f));
+            // Derive the pit's mining advance axis (Abbauseite vs opposite Innenkippe) and lateral rim pivot (Drehpunkt)
+            Vector2 miningDir = ComputeMiningAdvanceAxis(benchCandidates, pitFloor);
+            Vector2 lateralPivotDir = new Vector2(-miningDir.Y, miningDir.X);
+            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(margin + 200f, margin + 200f), lateralPivotDir);
 
             // Order mining bench candidates by elevation diversity (upper overburden -> mid -> deep coal)
             bool hasExcZone = excZone != null && excZone.Count >= 3;
@@ -570,6 +950,8 @@ namespace LigniteDesktop
                 (float)(store.ZRef - 190.0),
                 minZ + 30f
             };
+            float minExcSep = MathF.Min(650f, MathF.Max(180f, pitMask.PitRadiusM * 0.9f));
+            float minBenchDumpSep = MathF.Min(700f, MathF.Max(220f, pitMask.PitRadiusM * 1.15f));
 
             if (hasExcZone && filteredBenches.Count > 0) {
                 // Partition the user's excavation polygon into excavatorCount strips along its major axis
@@ -596,12 +978,17 @@ namespace LigniteDesktop
             } else {
                 for (int i = 0; i < excavatorCount; ++i) {
                     float targetZ = targetBands[i % targetBands.Length];
-                    Vector2 seed = new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
+                    Vector2 seed = filteredBenches.Count > 0
+                        ? pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f))
+                        : new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
+                    seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
                     if (!pitMask.ContainsOrNearRim(seed.X, seed.Y)) seed = pitFloor;
                     float bestScore = float.MinValue;
                     foreach (var c in filteredBenches) {
-                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < 650f)) continue;
-                        float score = c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
+                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < minExcSep)) continue;
+                        Vector2 fromPit = Vector2.DistanceSquared(c.pos, pitFloor) > 1f ? Vector2.Normalize(c.pos - pitFloor) : miningDir;
+                        float sideBonus = Vector2.Dot(fromPit, miningDir) * 28f; // group excavators on Abbauseite
+                        float score = sideBonus + c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
                         if (score > bestScore) { bestScore = score; seed = c.pos; }
                     }
                     var line = TraceContourLine(store, seed, 450f, 80f);
@@ -614,7 +1001,7 @@ namespace LigniteDesktop
                 }
             }
 
-            // Pick contour-aligned dump benches on the Innenkippe or strictly inside dumpZone
+            // Pick contour-aligned dump benches on the opposite Innenkippe or strictly inside dumpZone
             var chosenDumps = new List<(List<Vector2> line, bool recultivate, bool dumpRight)>();
             if (hasDumpZone && filteredDumps.Count > 0) {
                 var (polyCenter, majorAxis, minorAxis, halfMaj, halfMin) = PolygonFrame(dumpZone);
@@ -639,38 +1026,36 @@ namespace LigniteDesktop
             } else {
                 for (int j = 0; j < spreaderCount; ++j) {
                     bool recult = spreaderCount > 1 && j == spreaderCount - 1;
-                    Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
+                    Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.75f) + lateralPivotDir * (220f * (j - 0.5f));
+                    seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
                     float bestScore = float.MinValue;
                     foreach (var d in filteredDumps) {
-                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < 700f)) continue;
-                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < 600f)) continue;
+                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < minBenchDumpSep)) continue;
+                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(600f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
                         if (distPit < 150f) continue;
-                        Vector2 toPit = Vector2.Normalize(pitFloor - d.pos);
+                        Vector2 fromPit = Vector2.Normalize(d.pos - pitFloor);
+                        float oppBonus = Vector2.Dot(fromPit, -miningDir) * 38f; // place spreaders on opposite Innenkippe hemisphere
+                        Vector2 toPit = -fromPit;
                         float zAhead = store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
                         float dropTowardPit = d.z - zAhead;
 
                         float score;
                         if (recult) {
                             if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
-                            score = -d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
+                            score = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
                         } else {
                             if (dropTowardPit < 8f) continue;
-                            score = MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
+                            score = oppBonus + MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
                         }
                         if (score > bestScore) { bestScore = score; seed = d.pos; }
                     }
 
-                    var contour = TraceContourLine(store, seed, 440f, 110f);
-                    var straightLine = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    var straightLine = BuildLevelDumpBenchLine(store, seed, 440f);
                     Vector2 segDir = straightLine[1] - straightLine[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
-                    float zR = store.SampleHeight(midDump.X + rightSide.X * 110f, midDump.Y + rightSide.Y * 110f);
-                    float zL = store.SampleHeight(midDump.X - rightSide.X * 110f, midDump.Y - rightSide.Y * 110f);
-                    bool dumpRight = recult
-                        ? MathF.Abs(zR - store.SampleHeight(midDump.X, midDump.Y)) <= MathF.Abs(zL - store.SampleHeight(midDump.X, midDump.Y))
-                        : zR <= zL;
+                    bool dumpRight = ChooseLevelDumpSide(store, midDump, rightSide, recult);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
             }
@@ -698,7 +1083,7 @@ namespace LigniteDesktop
                 bool recultivationSpreader = chosenDumps[j].recultivate;
                 var agent = new SpreaderAgent {
                     Mode = recultivationSpreader ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
-                    TargetLiftM = recultivationSpreader ? 4.0 : -3.0,
+                    TargetLiftM = recultivationSpreader ? 10.0 : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 agent.ResetToConveyor(store, seg);
@@ -721,8 +1106,8 @@ namespace LigniteDesktop
                     HighWindow = (float)Math.Min(baseOpts.HighWindow, spec.MaxBench),
                     DeepWindow = baseOpts.DeepWindow,
                     BatterDeg = baseOpts.BatterDeg,
-                    Terraces = 1,
-                    TopDown = false,
+                    Terraces = 0,
+                    TopDown = true,
                     BothDirections = true,
                     Spec = spec
                 };
@@ -735,6 +1120,7 @@ namespace LigniteDesktop
                 Excavators.Add(unit);
             }
 
+            BeginRun(store, net);
             IsActive = true;
             string modeStr = (hasExcZone || hasDumpZone) ? "Halbautomatik" : "Auto-Betrieb";
             return $"{modeStr} aktiv: {Excavators.Count} Bagger · {Spreaders.Count} Absetzer · Bandverteiler -> Kohle/Kippe.";
@@ -813,6 +1199,7 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
 
             foreach (var ex in Excavators) {
+                if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
                 ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
@@ -820,19 +1207,242 @@ namespace LigniteDesktop
             net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
             foreach (var (sid, _, agent, bench) in Spreaders) {
+                if (!_spreaderFlowApplied.Contains(agent)) {
+                    _spreaderFlowApplied.Add(agent);
+                    agent.Availability = Flow.UseAvailability
+                        ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
+                        : null;
+                }
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
                 if (agent.ConsumePassWrapped()) {
-                    // Retreat the dump conveyor away from the active pit void after a full bench lift
-                    float shift = agent.DumpToRight ? 24f : -24f;
-                    net.ShiftDumpConveyor(store, sid, shift);
-                    agent.SyncPoseFromBsw(store, bench);
-                    _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                    if (agent.Mode == DumpMode.Hochschuettung) {
+                        // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
+                        float retreatShift = agent.DumpToRight ? 24f : -24f;
+                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                            net.ShiftDumpConveyor(store, sid, retreatShift);
+                            agent.RefreshBenchPlanum(store, bench);
+                            agent.SyncPoseFromBsw(store, bench);
+                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                        }
+                    } else {
+                        // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
+                        float forwardShift = agent.DumpToRight ? -24f : 24f;
+                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
+                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
+                            net.ShiftDumpConveyor(store, sid, forwardShift);
+                            agent.RefreshBenchPlanum(store, bench);
+                            agent.SyncPoseFromBsw(store, bench);
+                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                        }
+                    }
                 }
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
             touchedTiles.AddRange(touched);
+        }
+
+        /// <summary>
+        /// Computes the unit direction from <paramref name="pitFloor"/> toward the steepest virgin multi-bench side
+        /// (Abbauseite) so excavators deploy on the mining front and spreaders deploy on the opposite Innenkippe.
+        /// </summary>
+        public static Vector2 ComputeMiningAdvanceAxis(
+            IReadOnlyList<(Vector2 pos, float z, float slopeDeg, Vector2 grad)> benchCandidates,
+            Vector2 pitFloor)
+        {
+            if (benchCandidates == null || benchCandidates.Count == 0) return Vector2.UnitX;
+            var top = benchCandidates.OrderByDescending(c => c.slopeDeg).Take(32).ToList();
+            Vector2 acc = Vector2.Zero;
+            foreach (var c in top) {
+                Vector2 d = c.pos - pitFloor;
+                if (d.LengthSquared() < 100f) continue;
+                acc += Vector2.Normalize(d) * MathF.Max(1f, c.slopeDeg - 15f);
+            }
+            return acc.LengthSquared() > 1e-3f ? Vector2.Normalize(acc) : Vector2.UnitX;
+        }
+
+        /// <summary>
+        /// Places or relocates a contour-aligned excavator bench (or updates excavator 0 of an active/parked auto fleet)
+        /// at <paramref name="point"/>, facing uphill into the adjacent slope.
+        /// </summary>
+        public (List<Vector2> benchLine, bool faceRight) RelocateExcavator(
+            DgmTileStore store, ConveyorNetwork net, Vector2 point, MiningOptions baseOpts)
+        {
+            var contour = TraceContourLine(store, point, 420f, 80f);
+            Vector2 dir = contour[contour.Count - 1] - contour[0];
+            Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
+            Vector2 mid = contour[contour.Count / 2];
+            bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
+                          >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
+
+            if (HasMachines && Excavators.Count > 0 && net != null) {
+                var first = Excavators[0];
+                var opts = new MiningOptions {
+                    Method = MiningMethod.FullBlockParallel,
+                    Kind = baseOpts?.Kind ?? first.Options.Kind,
+                    FaceRight = faceRight,
+                    Slices = 1,
+                    Pendel = true,
+                    SweepTotalDeg = baseOpts?.SweepTotalDeg ?? 80f,
+                    CutDepth = baseOpts?.CutDepth ?? 6f,
+                    HighWindow = (float)Math.Min(baseOpts?.HighWindow ?? 24f, first.Spec.MaxBench),
+                    DeepWindow = baseOpts?.DeepWindow ?? 8f,
+                    BatterDeg = baseOpts?.BatterDeg ?? 38f,
+                    Terraces = 0,
+                    TopDown = true,
+                    BothDirections = true,
+                    Spec = first.Spec
+                };
+                var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
+                var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
+                replacement.SyncGround(store);
+                Excavators[0] = replacement;
+                RebuildAutoTopology(store, net);
+            }
+            return (contour, faceRight);
+        }
+
+        /// <summary>
+        /// Places or relocates a contour-aligned dump bench (Kippstrossenband + Absetzer) at <paramref name="point"/>,
+        /// oriented downhill into the pit void for Tiefschuettung (or level for Hochschuettung).
+        /// </summary>
+        public (List<Vector2> dumpLine, bool dumpRight) RelocateSpreader(
+            DgmTileStore store, ConveyorNetwork net, Vector2 point, DumpMode? mode = null)
+        {
+            var straightLine = BuildLevelDumpBenchLine(store, point, 440f);
+            Vector2 segDir = straightLine[1] - straightLine[0];
+            Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+            Vector2 mid = 0.5f * (straightLine[0] + straightLine[1]);
+            bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, mode == DumpMode.Hochschuettung);
+
+            if (HasMachines && Spreaders.Count > 0 && net != null) {
+                var (sid, label, agent, _) = Spreaders[0];
+                if (mode.HasValue) {
+                    agent.Mode = mode.Value;
+                    agent.TargetLiftM = mode.Value == DumpMode.Hochschuettung ? 10.0 : 0.0;
+                }
+                agent.DumpToRight = dumpRight;
+                RebuildAutoTopology(store, net, overrideSpreader0Line: straightLine);
+                if (net.DumpBenchBySpreaderId.TryGetValue(sid, out var newBench)) {
+                    agent.ResetToConveyor(store, newBench);
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                    Spreaders[0] = (sid, label, agent, newBench);
+                }
+            }
+            return (straightLine, dumpRight);
+        }
+
+        void RebuildAutoTopology(DgmTileStore store, ConveyorNetwork net, List<Vector2> overrideSpreader0Line = null)
+        {
+            var excInputs = Excavators.Select(e => (e.Id, e.Pos, (IReadOnlyList<Vector2>)e.BenchLine, e.Options.FaceRight)).ToList();
+            var spInputs = new List<(string id, IReadOnlyList<Vector2> dumpLine)>();
+            for (int j = 0; j < Spreaders.Count; ++j) {
+                var (sid, _, _, bench) = Spreaders[j];
+                IReadOnlyList<Vector2> pts = (j == 0 && overrideSpreader0Line != null)
+                    ? overrideSpreader0Line
+                    : (bench?.Points ?? new List<Vector2>());
+                spInputs.Add((sid, pts));
+            }
+            Vector2? bv = net.Bandverteiler?.Position;
+            Vector2? cb = net.CoalBunker?.Position;
+            net.BuildMultiTopology(store, excInputs, spInputs, cb, bv);
+            for (int j = 0; j < Spreaders.Count; ++j) {
+                var (sid, label, agent, _) = Spreaders[j];
+                if (net.DumpBenchBySpreaderId.TryGetValue(sid, out var newBench)) {
+                    agent.RefreshBenchPlanum(store, newBench);
+                    agent.SyncPoseFromBsw(store, newBench);
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                    Spreaders[j] = (sid, label, agent, newBench);
+                }
+            }
+            foreach (var ex in Excavators) {
+                ex.SyncGround(store);
+                net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+            }
+        }
+
+        /// <summary>
+        /// Builds a straight, strictly level Kippstrossenband (dump bench conveyor) through <paramref name="seed"/>
+        /// by sweeping 18 straight orientations and marching outward only while elevation stays within
+        /// +/- <paramref name="maxHeightDevM"/> and terrain slope stays &lt;= <paramref name="maxSlopeDeg"/>,
+        /// so a crawler-mounted spreader never climbs or descends a bench slope.
+        /// </summary>
+        public static List<Vector2> BuildLevelDumpBenchLine(
+            DgmTileStore store,
+            Vector2 seed,
+            float desiredLenM = 440f,
+            float maxHeightDevM = 3.5f,
+            float maxSlopeDeg = 7.0f)
+        {
+            float w = (float)(store?.WidthMetres ?? 10000);
+            float h = (float)(store?.HeightMetres ?? 10000);
+            Vector2 s = new Vector2(Math.Clamp(seed.X, 80f, w - 80f), Math.Clamp(seed.Y, 80f, h - 80f));
+            if (store == null) return new List<Vector2> { s - new Vector2(desiredLenM * 0.5f, 0f), s + new Vector2(desiredLenM * 0.5f, 0f) };
+
+            float seedZ = store.SampleHeight(s.X, s.Y);
+            float halfMax = MathF.Max(60f, desiredLenM * 0.5f);
+            const float stepM = 15f;
+
+            (Vector2 a, Vector2 b, float len) Search(float hTol, float sDeg)
+            {
+                double maxTan = Math.Tan(sDeg * Math.PI / 180.0);
+                Vector2 bestA = s, bestB = s;
+                float bestLen = -1f;
+                for (int k = 0; k < 18; ++k) {
+                    float ang = k * (MathF.PI / 18f);
+                    var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                    float Walk(float sign)
+                    {
+                        float dist = 0f;
+                        for (float d = stepM; d <= halfMax; d += stepM) {
+                            Vector2 p = s + dir * (sign * d);
+                            if (p.X < 70f || p.Y < 70f || p.X > w - 70f || p.Y > h - 70f) break;
+                            float z = store.SampleHeight(p.X, p.Y);
+                            if (MathF.Abs(z - seedZ) > hTol) break;
+                            if (store.Gradient(p.X, p.Y, 10.0) > maxTan) break;
+                            dist = d;
+                        }
+                        return dist;
+                    }
+                    float dPos = Walk(1f), dNeg = Walk(-1f);
+                    float len = dPos + dNeg;
+                    if (len > bestLen) {
+                        bestLen = len;
+                        bestA = s - dir * dNeg;
+                        bestB = s + dir * dPos;
+                    }
+                }
+                return (bestA, bestB, bestLen);
+            }
+
+            var res = Search(maxHeightDevM, maxSlopeDeg);
+            if (res.len < 90f) {
+                var relaxed = Search(maxHeightDevM + 2.0f, maxSlopeDeg + 2.5f);
+                if (relaxed.len > res.len) res = relaxed;
+            }
+            if (res.len < 40f) {
+                // Tight local shelf: follow exact local contour tangent for a compact 80 m bench
+                float zx1 = store.SampleHeight(s.X + 15f, s.Y), zx0 = store.SampleHeight(s.X - 15f, s.Y);
+                float zy1 = store.SampleHeight(s.X, s.Y + 15f), zy0 = store.SampleHeight(s.X, s.Y - 15f);
+                var g = new Vector2((zx1 - zx0) / 30f, (zy1 - zy0) / 30f);
+                var dir = g.LengthSquared() > 1e-6f ? Vector2.Normalize(new Vector2(-g.Y, g.X)) : Vector2.UnitX;
+                return new List<Vector2> { s - dir * 40f, s + dir * 40f };
+            }
+            return new List<Vector2> { res.a, res.b };
+        }
+
+        static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
+        {
+            float zMid = store.SampleHeight(mid.X, mid.Y);
+            float zCrawlR = store.SampleHeight(mid.X + rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y + rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
+            float zCrawlL = store.SampleHeight(mid.X - rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y - rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
+            bool crawlROk = MathF.Abs(zCrawlR - zMid) <= 6.0f;
+            bool crawlLOk = MathF.Abs(zCrawlL - zMid) <= 6.0f;
+            if (crawlROk != crawlLOk) return crawlROk;
+            float zR = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f);
+            float zL = store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
+            return recult ? MathF.Abs(zR - zMid) <= MathF.Abs(zL - zMid) : zR <= zL;
         }
 
         public static List<Vector2> TraceContourLine(DgmTileStore store, Vector2 start, float totalLength, float stepLen)
