@@ -522,12 +522,23 @@ namespace LigniteDesktop
     /// </summary>
     public static class MineInvariants
     {
+        /// <summary>
+        /// I3: no undercut or overhang in the terrain. Enforced in the dig itself (<see cref="ExactDigWorld"/> refuses a cut whose result would leave ground hanging over it; the height-field
+        /// dig cannot make one); this is the independent state check of every chunk built so far (<see cref="ExactDigWorld.WorldOverhangColumns"/>, columns whose vertical line crosses the solid more than once).
+        /// </summary>
+        public static string NoOverhang(DgmTileStore store)
+        {
+            if (store?.ExactWorld == null) return null;
+            int n = store.ExactWorld.WorldOverhangColumns();
+            return n == 0 ? null : $"{n} 1 m2 columns of the terrain have empty space under ground";
+        }
+
         /// <summary> Runs every check; <paramref name="hours"/> is the simulated time the machines have run. </summary>
         public static List<InvariantViolation> Check(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net, double hours)
         {
             var list = new List<InvariantViolation>();
             void Add(string id, string msg) { if (msg != null) list.Add(new InvariantViolation(id, msg)); }
-            Add("I1", CrawlerGrade(coord));
+            Add("I1", CrawlerGrade(coord) ?? CrawlerGradeOnTheGround(coord, store));
             Add("I2", BeltGeometry(net, store));
             Add("I2b", BridgeIncline(net, store));
             Add("I9", RoadAndRampEarthwork(coord, store));
@@ -536,6 +547,7 @@ namespace LigniteDesktop
             Add("I6", StandOnPlanum(coord));
             Add("I7", FiniteNonNegative(store));
             Add("I8", SpoilPlaced(coord));
+            Add("I3", NoOverhang(store));
             return list;
         }
 
@@ -547,6 +559,29 @@ namespace LigniteDesktop
                 double crossLim = (u.Spec?.MaxTravelCrossSlopeDeg ?? u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
                 if (u.GradeViolations > 0 || u.MaxCrawlerGradeDeg > lim) return $"{u.Id}: grade {u.MaxCrawlerGradeDeg:F2} deg, {u.GradeViolations} violations (limit {lim:F2})";
                 if (u.MaxCrossSlopeDeg > crossLim) return $"{u.Id}: cross slope {u.MaxCrossSlopeDeg:F2} deg (limit {crossLim:F2})";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// I1 independent of the machine's own bookkeeping: the grade of the path the machine has just driven, measured on the terrain as it is now (every pair of positions 0.5 to 1 baseline apart).
+        /// Weak point: ground changed behind the machine after it passed (belt grading, dozers) shows here too.
+        /// </summary>
+        public static string CrawlerGradeOnTheGround(AutoMineCoordinator coord, DgmTileStore store) => CrawlerGradeOnTheGround(coord.Excavators, store);
+        public static string CrawlerGradeOnTheGround(AutoExcavatorUnit unit, DgmTileStore store) => CrawlerGradeOnTheGround(new[] { unit }, store);
+        static string CrawlerGradeOnTheGround(IEnumerable<AutoExcavatorUnit> units, DgmTileStore store)
+        {
+            foreach (var u in units) {
+                double lim = (u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                var t = u.RecentTravel;
+                double baseline = TerrainPlanner.GradeBaselineM;
+                for (int i = 0; i < t.Count; ++i)
+                    for (int j = i + 1; j < t.Count; ++j) {
+                        double ds = t[j].arc - t[i].arc;
+                        if (ds < baseline * 0.5 || ds > baseline + 1e-9) continue;
+                        double g = Math.Atan(Math.Abs(store.SampleHeight(t[j].pos.X, t[j].pos.Y) - store.SampleHeight(t[i].pos.X, t[i].pos.Y)) / ds) * 180.0 / Math.PI;
+                        if (g > lim) return $"{u.Id}: {g:F2} deg over {ds:F1} m on the ground it has just driven (limit {lim:F2})";
+                    }
             }
             return null;
         }

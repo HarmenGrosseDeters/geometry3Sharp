@@ -707,6 +707,8 @@ namespace LigniteDesktop
             if (stepLen <= 0f) return;
             _arc += stepLen;
             TravelledM += stepLen;
+            _recentTravel.Add((_arc, Pos));
+            while (_recentTravel.Count > 2 && _arc - _recentTravel[0].arc > 2.0 * TerrainPlanner.GradeBaselineM + 2.0) _recentTravel.RemoveAt(0);
             _trail.Add((_arc, Z));
             while (_trail.Count > 2 && _arc - _trail[0].arc > TerrainPlanner.GradeBaselineM * 1.5) _trail.RemoveAt(0);
             double cur = 0.0;
@@ -722,6 +724,9 @@ namespace LigniteDesktop
             TravelGradeHistM[Math.Min(HistBins - 1, (int)(cur / 0.5))] += stepLen;
         }
         float _lastStepLen;
+        readonly List<(double arc, Vector2 pos)> _recentTravel = new List<(double arc, Vector2 pos)>();
+        /// <summary> where the machine has just driven (the last two baselines of its path), for the independent grade audit of <see cref="MineInvariants.CrawlerGrade"/> </summary>
+        public IReadOnlyList<(double arc, Vector2 pos)> RecentTravel => _recentTravel;
 
         /// <summary>
         /// Sends the machine to station <paramref name="index"/> now (a relocation: it drives there like between two stations, with route planning, road building and the per-step grade check),

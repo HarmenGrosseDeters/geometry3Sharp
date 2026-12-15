@@ -1290,7 +1290,9 @@ namespace geometry3Sharp.Tests
                     }
                     raw[ty * tiles + tx] = r;
                 }
-            return DgmTileStore.FromRasterTiles(tiles, tiles, raw, 0, 0, "procedural test terrain");
+            var store = DgmTileStore.FromRasterTiles(tiles, tiles, raw, 0, 0, "procedural test terrain");
+            store.DigMode = DigMode.HeightGrid;   // the mine tests are about the chain, not the cut: they dig on the grid (the exact dig has its own tests, ExactDigTests)
+            return store;
         }
 
         /// <summary>
@@ -1474,6 +1476,51 @@ namespace geometry3Sharp.Tests
             Assert.False(unit.TravelStepAllowed(store, new Vector2(unit.Pos.X + 2.5f, unit.Pos.Y), new Vector2(1f, 0f), 2.5f, out string why), "the step onto the wall must be refused");
             Assert.Contains("gradient", why);
             Assert.True(unit.TravelStepAllowed(store, new Vector2(unit.Pos.X - 2.5f, unit.Pos.Y), new Vector2(-1f, 0f), 2.5f, out _), "level ground behind is fine");
+        }
+
+        /// <summary> I3: a cut that would leave ground hanging over it is refused by the dig itself, and the independent state check of the whole terrain stays clean. </summary>
+        [Fact]
+        public void I3_ACutUnderGroundTheWheelCannotReach_IsRefused_AndNoOverhangExists()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            // flat ground at 50 m; a cut whose floor is 40 m and whose window is 5 m would run under 5 m of ground: a tunnel, not a bench
+            store.Carve(501.0, 482.5, Math.PI / 2, 0.2, 0.2, 20.0, 40.0, 40.0, 5.0, 0.0, out _);
+            var rec = store.DigLog[^1];
+            Assert.True(rec.Refused, "a cut under ground the wheel cannot reach must be refused: " + rec);
+            Assert.Null(MineInvariants.NoOverhang(store));
+            Assert.Equal(50.0, store.CellHeight(501, 500), 1);   // nothing changed
+            // a bench the wheel can reach (window above the ground) is cut and leaves no overhang either
+            store.Carve(501.0, 482.5, Math.PI / 2, 0.2, 0.2, 20.0, 40.0, 45.0, 10.0, 0.0, out _);
+            Assert.False(store.DigLog[^1].Refused, store.DigLog[^1].ToString());
+            Assert.Null(MineInvariants.NoOverhang(store));
+        }
+
+        /// <summary> I1 measured on the terrain, not on the machine's own books: ground raised under the path it has just driven shows up even though the machine booked nothing. </summary>
+        [Fact]
+        public void I1_TheAuditOfTheDrivenPath_SeesGroundThatIsSteeperThanTheMachineBooked()
+        {
+            double tanHill = Math.Tan(2.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 400.0 - tanHill * x);
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = b.CapacityLooseM3PerHour, MaxTravelGradeDeg = 3.18, MaxTravelCrossSlopeDeg = 30.0 };
+            var opts = Opts(); opts.Spec = spec;
+            var line = new List<Vector2> { new Vector2(600f, 400f), new Vector2(600f, 1200f) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(600f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f },
+                new Station { Pivot = new Vector2(600f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f } };
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 20000 && unit.Phase != ExcavatorPhase.Advancing; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            for (int i = 0; i < 200 && unit.RecentTravel.Count < 6; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.True(unit.RecentTravel.Count >= 6, "the machine must have driven");
+            Assert.Null(MineInvariants.CrawlerGradeOnTheGround(unit, store));
+            var p = unit.RecentTravel[unit.RecentTravel.Count - 1].pos;
+            store.GradeCorridor(new List<Vector2> { p }, new List<double> { store.SampleHeight(p.X, p.Y) + 12.0 }, 3.0, 0.5, 0.5, out _, out _);
+            Assert.NotNull(MineInvariants.CrawlerGradeOnTheGround(unit, store));
+            Assert.Equal(0, unit.GradeViolations);   // the machine's own books saw nothing: the audit is independent of them
         }
 
         /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>
@@ -2350,8 +2397,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PassLog_CountsStationsMetresAndVolumeOfEachBenchPass_AgainstAHandCount()
         {
-            // a plateau (90 m) east of x = 640 on flat ground (60 m); three stations 40 m apart along the bench, facing east
-            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 640.0 ? 90.0 : 60.0);
+            // a plateau (80 m) east of x = 640 on flat ground (60 m): a 20 m bench, within the reach of the wheel (the exact dig planner skips strips under ground the wheel cannot reach); three stations 40 m apart along the bench, facing east
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 640.0 ? 80.0 : 60.0);
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = true, CutDepth = 6f };
             var line = new List<Vector2> { new Vector2(560f, 400f), new Vector2(560f, 520f) };
             var stations = new List<Station>();
