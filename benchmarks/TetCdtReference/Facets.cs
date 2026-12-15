@@ -212,6 +212,15 @@ namespace TetCdtReference
         public static List<string> Verify(IList<Pt> input, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris, FacetResult r)
         {
             var bad = Recovery.Verify(input, segs, new RecoveryResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount });
+            // every Steiner point lies on its input segment (checked above, per chain) or inside a closed input triangle
+            var onChain = new HashSet<int>(r.Chains.SelectMany(c => c));
+            for (int i = r.InputCount; i < r.Points.Count; i++)
+            {
+                if (onChain.Contains(i)) continue;
+                bool inFacet = false;
+                foreach (var t in tris) { var ff = MakeFacet(input, t); if (Locate(r.Points, r.Points[ff.A], r.Points[ff.B], r.Points[ff.C], ff.E, r.Points[i]) > 0) { inFacet = true; break; } }
+                if (!inFacet) bad.Add("Steiner point " + i + " lies on no segment and in no input triangle");
+            }
             var orders = new List<IList<int>> { null, Enumerable.Range(0, r.Points.Count).Reverse().ToList() };
             var dts = orders.Select(o => new Dt3(r.Points, o)).ToList();
             for (int t = 0; t < tris.Count; t++)

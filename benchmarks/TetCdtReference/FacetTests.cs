@@ -258,34 +258,35 @@ namespace TetCdtReference
                 foreach (FMutant m in Enum.GetValues(typeof(FMutant)))
                 {
                     if (m == FMutant.None) continue;
-                    Facets.Mutation = m; bool killed = false;
+                    Facets.Mutation = m; bool killed = false; string why = "";
                     try
                     {
                         // the known-gain case, the acute triangle and two pinned random polyhedra
                         var pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(4, 0, 0), Pt.Int(0, 4, 0), Pt.Int(4, 4, 0), Pt.Int(2, 2, 1) };
                         var segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; var tris = new List<(int, int, int)> { (0, 1, 2) };
                         var r = Facets.Run(pts, segs, tris);
-                        killed |= Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0));
+                        if (Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0))) { killed = true; why += " known-gain"; }
                         pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(6, 0, 0), Pt.Int(0, 8, 0), Pt.Int(3, 4, 5) };
                         r = Facets.Run(pts, segs, tris);
-                        killed |= r.Steiner != 0;
+                        if (r.Steiner != 0) { killed = true; why += " tie-case"; }
                         pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(10, 0, 0), Pt.Int(3, 8, 0), Pt.Int(5, 3, 1) };
                         r = Facets.Run(pts, segs, tris);
-                        killed |= Facets.Verify(pts, segs, tris, r).Count != 0 || r.Points.Skip(r.InputCount).Any(p => p.Equals(new Pt(80, 43, 0, 16)));
+                        if (Facets.Verify(pts, segs, tris, r).Count != 0 || r.Points.Skip(r.InputCount).Any(p => p.Equals(new Pt(80, 43, 0, 16)))) { killed = true; why += " acute-triangle"; }
                         var rnd = new Random(2026); var hulls = new List<(List<Pt>, List<(int, int, int)>)>();
                         for (int c = 0; c < 3; c++) hulls.Add(RandomHull(rnd));
                         if (!killed) foreach (int c in new[] { 0, 2 })
                         {
                             var (pp, tt) = hulls[c]; var ss = EdgesOf(tt);
                             int cp = Recovery.Cap; Recovery.Cap = 40;
-                            try { var rr = Facets.Run(pp, ss, tt); killed |= Facets.Verify(pp, ss, tt, rr).Count != 0 || rr.Steiner != Pinned.First(q => q.c == c).steiner; }
+                            try { var rr = Facets.Run(pp, ss, tt); if (Facets.Verify(pp, ss, tt, rr).Count != 0 || rr.Steiner != Pinned.First(q => q.c == c).steiner) { killed = true; why += " polyhedron " + c; } }
                             finally { Recovery.Cap = cp; }
                             if (killed) break;
                         }
                     }
-                    catch (Exception) { killed = true; }
-                    finally { Facets.Mutation = FMutant.None; }
-                    Check(killed, "hand mutant " + m + " is killed");
+                    catch (NotTerminated) { killed = true; why += " cap"; }
+                    catch (Facets.Unresolved) { killed = true; why += " unresolved"; }
+                    finally { Facets.Mutation = FMutant.None; }   // any other exception is a defect of the test and fails the run
+                    Check(killed, "hand mutant " + m + " is killed by:" + why);
                 }
             }
             finally { Recovery.Cap = savedCap; }
