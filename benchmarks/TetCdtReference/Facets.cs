@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum FMutant { None, Skip, Centroid, NoSegCheck, OffPlaneBlind, TieAlwaysEncroached }
+    public enum FMutant { None, Skip, Centroid, NoSegCheck, OffPlaneBlind, TieAlwaysEncroached, AlwaysRefine }
 
     /// <summary>Facet recovery of the reference CDT (milestone 2; pre-registration: issue 2736, "Step 1, milestone 2"): the classical conforming-Delaunay
     /// route (Shewchuk 2002, Terminator/Pyramid facet rule, papers only). Per input triangle the points that lie in the closed triangle are
@@ -97,6 +97,7 @@ namespace TetCdtReference
             foreach (var f in facets)
                 foreach (var (x, y) in new[] { (f.A, f.B), (f.B, f.C), (f.C, f.A) })
                     if (!segs.Any(s => (s.u == x && s.v == y) || (s.u == y && s.v == x))) throw new InvalidPlc("a triangle edge is not an input segment");
+            CheckPlc(input, segs, tris);
             for (;;)
             {
                 Recovery.Fix(st);
@@ -104,6 +105,42 @@ namespace TetCdtReference
             }
             var r = Recovery.Finish(st);
             return new FacetResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount };
+        }
+
+        /// <summary>Exact PLC check for integer input: no input segment meets an input triangle except in a vertex that is an endpoint of the segment and a vertex of the
+        /// triangle, or along an edge of the triangle that the segment is. Since every triangle edge is an input segment, this covers a segment piercing a facet and two
+        /// triangles crossing. A segment lying in the plane of a triangle (not its edge) is rejected when an endpoint is inside the closed triangle or the segment crosses an edge
+        /// of it in its interior; two coplanar triangles that overlap without a vertex of one inside the other (a star of David) are not detected: stated limit.</summary>
+        public static void CheckPlc(IList<Pt> pts, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris)
+        {
+            foreach (var t in tris)
+            {
+                var f = MakeFacet(pts, t);
+                Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
+                BigInteger nx = f.E.X - a.X, ny = f.E.Y - a.Y, nz = f.E.Z - a.Z;
+                var vert = new HashSet<int> { f.A, f.B, f.C };
+                foreach (var (u, v) in segs)
+                {
+                    if (vert.Contains(u) && vert.Contains(v)) continue;   // an edge of the triangle
+                    Pt pu = pts[u], pv = pts[v];
+                    BigInteger du = (pu.X - a.X) * nx + (pu.Y - a.Y) * ny + (pu.Z - a.Z) * nz, dv = (pv.X - a.X) * nx + (pv.Y - a.Y) * ny + (pv.Z - a.Z) * nz;
+                    if (du.Sign * dv.Sign > 0) continue;   // strictly on one side
+                    if (du.IsZero && dv.IsZero)
+                    {
+                        int lu = Locate(pts, a, b, c, f.E, pu), lv = Locate(pts, a, b, c, f.E, pv);
+                        bool uVert = vert.Contains(u), vVert = vert.Contains(v);
+                        if ((lu == 2 || lv == 2) || (lu > 0 && !uVert && lv > 0 && !vVert) || (lu > 0 && lv > 0 && !(uVert || vVert)))
+                            throw new InvalidPlc("segment " + u + "-" + v + " lies in triangle " + f.A + "," + f.B + "," + f.C);
+                        continue;   // coplanar segments crossing an edge from outside are not detected (stated limit)
+                    }
+                    Pt x;
+                    if (du.IsZero) x = pu; else if (dv.IsZero) x = pv; else x = Pt.Lerp(pu, pv, du, du - dv);
+                    if (Locate(pts, a, b, c, f.E, x) == 0) continue;
+                    // meeting point inside the closed triangle: allowed only at a shared endpoint that is a vertex of the triangle
+                    bool shared = (x.Equals(pu) && vert.Contains(u)) || (x.Equals(pv) && vert.Contains(v));
+                    if (!shared) throw new InvalidPlc("segment " + u + "-" + v + " meets triangle " + f.A + "," + f.B + "," + f.C + " at " + x);
+                }
+            }
         }
 
         /// <summary>One facet step: finds the first encroached triple (facets and triples in index order) and acts on it. Returns false when none is encroached.</summary>
@@ -114,6 +151,14 @@ namespace TetCdtReference
             Dt3 d1 = null, d2 = null;
             foreach (var f in facets)
             {
+                // stop rule: a facet whose area is already covered, in both insertion orders, by faces of the tetrahedralization is recovered; refining it further
+                // only adds points (a convex hull in general position never lacks a facet). Only facets that are missing get refined.
+                if (Mutation != FMutant.AlwaysRefine)
+                {
+                    if (d1 == null) { d1 = new Dt3(pts); d2 = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                    var c1 = Coverage(pts, f, d1); var c2 = Coverage(pts, f, d2);
+                    if (Cmp(c1.sum, c1.total) == 0 && Cmp(c2.sum, c2.total) == 0) continue;
+                }
                 Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
                 var members = Enumerable.Range(0, pts.Count).Where(i => Locate(pts, a, b, c, f.E, pts[i]) > 0).ToList();
                 var isMember = new HashSet<int>(members);
@@ -173,20 +218,22 @@ namespace TetCdtReference
                                 3 * pts[i].W * pts[j].W * pts[k].W);
             else centre = Circumcentre(pts[i], pts[j], pts[k]);
             bool inside = Locate(pts, pts[f.A], pts[f.B], pts[f.C], f.E, centre) == 2;
+            if (Recovery.Trace) Console.WriteLine("facet " + f.A + "," + f.B + "," + f.C + " encroached triple " + i + "," + j + "," + k + " centre inside " + inside + " " + centre);
             if (!inside || Mutation != FMutant.NoSegCheck)
             {
                 // a sub-segment (of any input segment) that the centre encroaches is split instead; prefer the facet's own boundary when the centre is outside
                 for (int s = 0; s < st.Chains.Count; s++)
                     for (int m = 0; m + 1 < st.Chains[s].Count; m++)
                         if (InDiametral(pts[st.Chains[s][m]], pts[st.Chains[s][m + 1]], centre)) { Recovery.SplitSub(st, s, m); return; }
-                // an obtuse sub-triangle: its apex is strictly inside the open diametral ball of its longest edge, a sub-segment that the milestone 1 rule may
-                // have accepted as a tetrahedralization edge although it is not a Gabriel edge; the lemma of the facet rule needs that encroachment, so it is split here
+                // an obtuse sub-triangle: its apex is strictly inside the open diametral ball of its longest edge, a sub-segment that the milestone 1 rule may have accepted as
+                // a tetrahedralization edge although it is not a Gabriel edge; the lemma of the facet rule needs that encroachment. Only the three vertices of the triple count
+                // (a wider scan splits every non-Gabriel sub-segment next to the facet and runs into a descent at the input vertex).
                 if (!inside)
                     for (int s = 0; s < st.Chains.Count; s++)
                         for (int m = 0; m + 1 < st.Chains[s].Count; m++)
                         {
                             Pt u = pts[st.Chains[s][m]], v = pts[st.Chains[s][m + 1]];
-                            for (int q = 0; q < pts.Count; q++)
+                            foreach (int q in new[] { i, j, k })
                                 if (q != st.Chains[s][m] && q != st.Chains[s][m + 1] && InDiametral(u, v, pts[q])) { Recovery.SplitSub(st, s, m); return; }
                         }
                 if (!inside) throw new Unresolved("circumcentre " + centre + " of (" + pts[i] + ", " + pts[j] + ", " + pts[k] + ") is outside facet (" + pts[f.A] + ", " + pts[f.B] + ", " + pts[f.C] + ") and encroaches no sub-segment; chains " + string.Join(" ", st.Chains.Select(ch => "[" + string.Join(",", ch) + "]")) + " points " + pts.Count);
@@ -221,33 +268,47 @@ namespace TetCdtReference
                 foreach (var t in tris) { var ff = MakeFacet(input, t); if (Locate(r.Points, r.Points[ff.A], r.Points[ff.B], r.Points[ff.C], ff.E, r.Points[i]) > 0) { inFacet = true; break; } }
                 if (!inFacet) bad.Add("Steiner point " + i + " lies on no segment and in no input triangle");
             }
-            var orders = new List<IList<int>> { null, Enumerable.Range(0, r.Points.Count).Reverse().ToList() };
-            var dts = orders.Select(o => new Dt3(r.Points, o)).ToList();
+            var dts = new List<Dt3> { new Dt3(r.Points), new Dt3(r.Points, Enumerable.Range(0, r.Points.Count).Reverse().ToList()) };
             for (int t = 0; t < tris.Count; t++)
             {
                 var f = MakeFacet(input, tris[t]);
-                Pt a = r.Points[f.A], b = r.Points[f.B], c = r.Points[f.C];
-                var mem = new HashSet<int>(Enumerable.Range(0, r.Points.Count).Where(i => Locate(r.Points, a, b, c, f.E, r.Points[i]) > 0));
-                int axis = DominantAxis(a, b, c);
-                var total = Area2(a, b, c, axis);
                 for (int o = 0; o < dts.Count; o++)
                 {
-                    var sum = (BigInteger.Zero, BigInteger.One);
-                    var seen = new HashSet<(int, int, int)>();
-                    foreach (var cell in dts[o].Cells)
-                        foreach (var fc in new[] { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } })
-                        {
-                            int x = cell[fc[0]] - 4, y = cell[fc[1]] - 4, z = cell[fc[2]] - 4;
-                            if (x < 0 || y < 0 || z < 0 || !mem.Contains(x) || !mem.Contains(y) || !mem.Contains(z)) continue;
-                            var key = Sorted(x, y, z);
-                            if (!seen.Add(key)) continue;
-                            sum = Add(sum, Area2(r.Points[x], r.Points[y], r.Points[z], axis));
-                        }
-                    if (Cmp(sum, total) != 0) bad.Add("triangle " + t + ", order " + o + ": the faces inside it cover area " + sum.Item1 + "/" + sum.Item2 + " of " + total.Item1 + "/" + total.Item2);
+                    if (VerifyMutation == VMutant.OneOrder && o == 1) continue;
+                    var (sum, total) = Coverage(r.Points, f, dts[o]);
+                    bool ok = VerifyMutation == VMutant.AcceptBelow ? Cmp(sum, total) <= 0 : Cmp(sum, total) == 0;
+                    if (!ok) bad.Add("triangle " + t + ", order " + o + ": the faces inside it cover area " + sum.Item1 + "/" + sum.Item2 + " of " + total.Item1 + "/" + total.Item2);
                 }
             }
             return bad;
         }
+        /// <summary>Exact area (twice, projected) of the faces of the tetrahedralization that lie inside the closed facet, and the area of the facet.</summary>
+        static ((BigInteger, BigInteger) sum, (BigInteger, BigInteger) total) Coverage(List<Pt> pts, Facet f, Dt3 dt)
+        {
+            Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
+            var mem = new HashSet<int>(Enumerable.Range(0, pts.Count).Where(i => Locate(pts, a, b, c, f.E, pts[i]) > 0));
+            int axis = DominantAxis(a, b, c);
+            var sum = (BigInteger.Zero, BigInteger.One);
+            var seen = new HashSet<(int, int, int)>();
+            foreach (var cell in dt.Cells)
+                foreach (var fc in new[] { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } })
+                {
+                    int x = cell[fc[0]] - 4, y = cell[fc[1]] - 4, z = cell[fc[2]] - 4;
+                    if (x < 0 || y < 0 || z < 0 || !mem.Contains(x) || !mem.Contains(y) || !mem.Contains(z)) continue;
+                    if (!seen.Add(Sorted(x, y, z))) continue;
+                    sum = Add(sum, Area2(pts[x], pts[y], pts[z], axis));
+                }
+            return (sum, Area2(a, b, c, axis));
+        }
+        /// <summary>True when Verify reports at least one failure for the given points (used as a negative control: an unrecovered facet must be flagged).</summary>
+        public static bool VerifyFails(IList<Pt> input, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris, List<Pt> points, List<List<int>> chains, int inputCount)
+        {
+            return Verify(input, segs, tris, new FacetResult { Points = points, Chains = chains, InputCount = inputCount }).Count > 0;
+        }
+
+        public enum VMutant { None, AcceptBelow, OneOrder }
+        public static VMutant VerifyMutation = VMutant.None;
+
         static (int, int, int) Sorted(int x, int y, int z)
         {
             if (x > y) (x, y) = (y, x); if (y > z) (y, z) = (z, y); if (x > y) (x, y) = (y, x);

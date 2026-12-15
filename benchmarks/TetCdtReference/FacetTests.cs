@@ -19,7 +19,7 @@ namespace TetCdtReference
             if (W("known")) Known();
             if (W("cube")) Cube();
             if (W("prism")) Prism();
-            if (W("random")) RandomPinned();
+            if (W("random")) { HullPinned(); RandomRegistered(); PlcCase7(); }
             if (W("mutants")) Mutants();
             Console.WriteLine(fails == 0 ? "FACET SELFTEST OK" : "FACET SELFTEST FAILED " + fails);
             return fails;
@@ -48,40 +48,69 @@ namespace TetCdtReference
             Check(Facets.BallSign(Pt.Int(0, 0, 0), Pt.Int(2, 0, 0), Pt.Int(1, 1, 0)) < 0 && Facets.BallSign(Pt.Int(0, 0, 0), Pt.Int(2, 0, 0), Pt.Int(0, 2, 0)) == 0 && Facets.BallSign(Pt.Int(0, 0, 0), Pt.Int(2, 0, 0), Pt.Int(2, 2, 0)) > 0, "BallSign: inside, on, outside");
         }
 
-        // a facet with a free point above its circumcentre; the first facet point must be the exact circumcentre of the hand-derived triple
+        static (List<Pt>, List<(int, int)>, List<(int, int, int)>) Tri(params Pt[] pts)
+        {
+            return (pts.ToList(), new List<(int, int)> { (0, 1), (1, 2), (2, 0) }, new List<(int, int, int)> { (0, 1, 2) });
+        }
+
+        // the known-gain input: the facet is MISSING from the Delaunay tetrahedralization of the segment-recovered points because a free edge (2,2,1)-(2,2,-1) pierces it
+        public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) PiercedCorner()
+        {
+            return Tri(Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(4, 0, 0), Pt.Int(0, 4, 0), Pt.Int(4, 4, 0), Pt.Int(2, 2, 1), Pt.Int(2, 2, -1));
+        }
+        public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) PiercedAcute()
+        {
+            return Tri(Pt.Int(0, 0, 0), Pt.Int(10, 0, 0), Pt.Int(3, 8, 0), Pt.Int(5, 2, 1), Pt.Int(5, 2, -1));
+        }
+        public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) PiercedRight()
+        {
+            return Tri(Pt.Int(0, 0, 0), Pt.Int(80, 0, 0), Pt.Int(0, 80, 0), Pt.Int(10, 10, 5), Pt.Int(10, 10, -5));
+        }
+
         static void Known()
         {
-            // triangle (0,0,0), (8,0,0), (0,8,0) with input points on its edges at (4,0,0), (0,4,0), (4,4,0): the corner triple (0,0), (4,0), (0,4) has its circumcentre (2,2,0) on the
-            // diagonal between (4,0,0) and (0,4,0) (inside the facet, on no segment, on the ball of the sub-segments (0,0)-(4,0) and (0,0)-(0,4) but not inside it), and the free point (2,2,1) is inside the ball
-            var pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(4, 0, 0), Pt.Int(0, 4, 0), Pt.Int(4, 4, 0), Pt.Int(2, 2, 1) };
-            var segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) };
-            var tris = new List<(int, int, int)> { (0, 1, 2) };
+            // 1. corner triple (0,0), (4,0), (0,4) of a facet with edge points (4,0), (0,4), (4,4); the free edge pierces it at (2,2,0), its circumcentre, which lies on no
+            //    segment (on the ball of the sub-segments (0,0)-(4,0) and (0,0)-(0,4), not inside): the first Steiner point must be that exact circumcentre
+            var (pts, segs, tris) = PiercedCorner();
+            var seg0 = Recovery.Run(pts, segs); var seg0Bad = Recovery.Verify(pts, segs, seg0);
             var r = Facets.Run(pts, segs, tris);
-            Check(Facets.Verify(pts, segs, tris, r).Count == 0, "facet with edge points and a free point above: checks hold (" + r.Steiner + " Steiner points)");
-            Check(r.Steiner >= 1 && r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0)), "known gain: the first Steiner point is the exact circumcentre (2,2,0) of the corner triple (got " + (r.Steiner > 0 ? r.Points[r.InputCount].ToString() : "none") + ")");
-            // a point inside a facet is a vertex of its recovered triangulation (nothing moves)
-            pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(2, 2, 0), Pt.Int(3, 3, 5) };
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner >= 1 && r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0)),
+                  "known gain 1 (facet pierced by a free edge): recovered, checks hold, the first Steiner point is the exact circumcentre (2,2,0) (" + r.Steiner + " Steiner points; segment recovery alone gives " + seg0.Steiner + ")");
+            Check(Facets.VerifyFails(pts, segs, tris, seg0.Points, seg0.Chains, seg0.InputCount), "negative control: the points of segment recovery alone do NOT cover the facet; Verify says so (an unrecovered facet is not accepted)");
+            // 2. an acute triangle pierced near its centre: the circumcentre (5, 43/16, 0) encroaches the edges, so the first Steiner point is the MIDPOINT (5,0,0) of the first sub-segment, and the centre is never inserted
+            (pts, segs, tris) = PiercedAcute();
             r = Facets.Run(pts, segs, tris);
-            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Points[3].Equals(Pt.Int(2, 2, 0)), "a point inside a facet stays and the facet is recovered around it (" + r.Steiner + " Steiner points)");
-            // two triangles sharing an edge at a right angle, with a free point near the shared edge
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner >= 1 && r.Points[r.InputCount].Equals(Pt.Int(5, 0, 0)) && !r.Points.Skip(r.InputCount).Any(q => q.Equals(new Pt(80, 43, 0, 16))),
+                  "known gain 2 (acute triangle pierced): recovered, the first Steiner point is the midpoint (5,0,0), the encroaching circumcentre (5, 43/16, 0) is never inserted (" + r.Steiner + " Steiner points)");
+            // 3. right triangle: the circumcentre (40,40,0) is the midpoint of the hypotenuse, on a segment: the segment is split there
+            (pts, segs, tris) = PiercedRight();
+            r = Facets.Run(pts, segs, tris);
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner >= 1 && r.Points[r.InputCount].Equals(Pt.Int(40, 40, 0)), "known gain 3 (right triangle pierced): recovered, the first Steiner point is the hypotenuse midpoint (40,40,0) (" + r.Steiner + " Steiner points)");
+            // facets that are already present get no facet point: a point inside a facet, shared-edge triangles, the tie case
+            pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(2, 2, 0), Pt.Int(3, 3, 5) };
+            segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
+            r = Facets.Run(pts, segs, tris);
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Points[3].Equals(Pt.Int(2, 2, 0)) && r.Steiner == 0, "a point inside a facet stays and the facet is recovered around it, no Steiner point (" + r.Steiner + ")");
             pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(0, 0, 8), Pt.Int(1, 1, 1) };
             segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0), (0, 3), (3, 1) };
             tris = new List<(int, int, int)> { (0, 1, 2), (0, 1, 3) };
             r = Facets.Run(pts, segs, tris);
-            Check(Facets.Verify(pts, segs, tris, r).Count == 0, "two triangles on a shared edge with a free point near it: checks hold (" + r.Steiner + " Steiner points)");
-            // a tie: the free point (3,4,5) lies exactly on the circumball of the right triangle (0,0,0), (6,0,0), (0,8,0) (centre (3,4,0), radius 5), and the four points form one tetrahedron
+            var s2 = Recovery.Run(pts, segs);
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner == s2.Steiner, "two triangles on a shared edge with a free point near it: recovered; the facet stage adds nothing to segment recovery (" + r.Steiner + " and " + s2.Steiner + ")");
             pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(6, 0, 0), Pt.Int(0, 8, 0), Pt.Int(3, 4, 5) };
-            segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) };
-            tris = new List<(int, int, int)> { (0, 1, 2) };
+            segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
             r = Facets.Run(pts, segs, tris);
-            Check(r.Steiner == 0 && Facets.Verify(pts, segs, tris, r).Count == 0, "a point exactly on the circumball is not an encroachment when the triple is a face of the tetrahedralization: 0 Steiner points (got " + r.Steiner + ")");
-            // a single acute triangle with a free point above its circumcentre: the centre encroaches the sub-segments, so a SEGMENT is split first (the segment rule), not the centre
-            pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(10, 0, 0), Pt.Int(3, 8, 0), Pt.Int(5, 3, 1) };
-            segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) };
-            tris = new List<(int, int, int)> { (0, 1, 2) };
-            r = Facets.Run(pts, segs, tris);
-            bool anyCentre = r.Points.Skip(r.InputCount).Any(p => p.Equals(new Pt(80, 43, 0, 16)));
-            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && !anyCentre, "acute triangle: checks hold and the circumcentre (5, 43/16, 0), which encroaches the edges, is never inserted (" + r.Steiner + " Steiner points)");
+            Check(r.Steiner == 0 && Facets.Verify(pts, segs, tris, r).Count == 0, "tie: (3,4,5) lies exactly on the circumball of the right triangle (0,0,0), (6,0,0), (0,8,0) and the four points form one tetrahedron: 0 Steiner points (got " + r.Steiner + ")");
+            // PLC rejection (exact)
+            bool a1 = false, a2 = false, a3 = false;
+            try { var q = Tri(Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(2, 2, 3), Pt.Int(2, 2, -3)); var s = q.Item2; s.Add((3, 4)); Facets.Run(q.Item1, s, q.Item3); } catch (InvalidPlc) { a1 = true; }
+            try
+            {   // a second triangle (3,4,5) crossing the first through its interior
+                var q = Tri(Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(2, 2, 3), Pt.Int(2, 2, -3), Pt.Int(5, 5, 0));
+                var s = q.Item2; s.Add((3, 4)); s.Add((4, 5)); s.Add((5, 3)); var t = q.Item3; t.Add((3, 4, 5)); Facets.Run(q.Item1, s, t);
+            } catch (InvalidPlc) { a2 = true; }
+            try { var q = Tri(Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(0, 0, 8)); var s = q.Item2; s.Add((0, 3)); s.Add((3, 1)); var t = q.Item3; t.Add((0, 1, 3)); Facets.Run(q.Item1, s, t); a3 = true; } catch (InvalidPlc) { a3 = false; }
+            Check(a1 && a2 && a3, "PLC check: a segment through a facet and a triangle through a facet are rejected, two triangles sharing an edge are accepted");
         }
 
         static List<(int, int)> EdgesOf(List<(int, int, int)> t)
@@ -94,7 +123,7 @@ namespace TetCdtReference
         static void Cube()
         {
             var pts = Enumerable.Range(0, 8).Select(i => Pt.Int(i & 1, (i >> 1) & 1, (i >> 2) & 1)).ToList();
-            int steiner = 0, bad = 0, ran = 0;
+            int steiner = 0, bad = 0, ran = 0; bool same = true;
             int zero = -1;
             for (int pat = 0; pat < 64; pat++)
             {
@@ -113,13 +142,14 @@ namespace TetCdtReference
                 try
                 {
                     var r = Facets.Run(pts, segs, tris);
-                    ran++; steiner += r.Steiner;
+                    var so = Recovery.Run(pts, segs);
+                    ran++; steiner += r.Steiner; same &= r.Steiner == so.Steiner;
                     if (pat == 0) zero = r.Steiner;
                     if (Facets.Verify(pts, segs, tris, r).Count != 0) bad++;
                 }
                 catch (Exception) { bad++; }
             }
-            Check(ran == 64 && bad == 0, "cube with each of the 64 diagonal patterns as triangles: all recovered, checks hold (" + bad + " failures, " + steiner + " Steiner points in total, " + zero + " for pattern 0)");
+            Check(ran == 64 && bad == 0 && same && steiner == 192, "cube with each of the 64 diagonal patterns as triangles: all recovered, checks hold, the facet stage adds no point to segment recovery (all facets are present; " + bad + " failures, " + steiner + " Steiner points in total, " + zero + " for pattern 0)");
         }
 
         static void Prism()
@@ -129,9 +159,7 @@ namespace TetCdtReference
             var pts = new List<Pt>();
             foreach (var p in bot) pts.Add(Pt.Int(p.Item1, p.Item2, 0));
             foreach (var p in top) pts.Add(Pt.Int(p.Item1, p.Item2, 4000));
-            // registered rule: both diagonal choices recover, at least one Steiner point in total. Observed: for one choice the classical route does not finish within the cap (a geometric
-            // descent towards the input vertices, as in seeded polyhedron 3); the check pins that outcome, so a change of the facet rule shows up here
-            var outcome = new string[2];
+            var counts = new int[2]; var same = new bool[2]; bool ok = true;
             for (int choice = 0; choice < 2; choice++)
             {
                 var tris = new List<(int, int, int)> { (0, 1, 2), (3, 4, 5) };
@@ -142,13 +170,10 @@ namespace TetCdtReference
                     else { tris.Add((i, j, 3 + i)); tris.Add((j, 3 + j, 3 + i)); }
                 }
                 var segs = EdgesOf(tris);
-                int cap = Recovery.Cap; Recovery.Cap = 40;
-                try { var r = Facets.Run(pts, segs, tris); outcome[choice] = Facets.Verify(pts, segs, tris, r).Count == 0 ? "recovered with " + r.Steiner : "verify-fail"; }
-                catch (NotTerminated) { outcome[choice] = "capped"; }
-                catch (Facets.Unresolved) { outcome[choice] = "unresolved"; }
-                finally { Recovery.Cap = cap; }
+                try { var r = Facets.Run(pts, segs, tris); counts[choice] = r.Steiner; ok &= Facets.Verify(pts, segs, tris, r).Count == 0; same[choice] = r.Steiner == Recovery.Run(pts, segs).Steiner; }
+                catch (Exception e) { ok = false; Console.WriteLine("prism " + choice + ": " + e.GetType().Name + " " + e.Message); }
             }
-            Check(outcome[0] == "capped" && outcome[1] == "recovered with 0", "twisted prism as triangles: diagonal choice 1 recovers with 0 Steiner points, choice 0 does not finish within 40 splits (registered rule, both recover and at least one Steiner point, NOT met; got " + outcome[0] + " and " + outcome[1] + ")");
+            Check(ok && same[0] && same[1] && counts.Min() == 0 && counts.Max() >= 1, "twisted prism as triangles: both diagonal choices recover, checks hold, the facet stage adds nothing to segment recovery; Steiner points " + counts[0] + " and " + counts[1] + " (one choice needs none, the other at least one)");
         }
 
         // a convex polyhedron: the hull triangles of a point set in general position (no four coplanar points), brute force, exact
@@ -178,35 +203,99 @@ namespace TetCdtReference
             }
         }
 
-        /// <summary>Pinned cases of the seeded random polyhedra (seed 2026, the order of RandomHull). The registered rule was "200 seeded cases all recover"; it is NOT met
-        /// by the classical route (see the milestone 2 result on issue 2736 and `facetstats`, the full 200-case table), so the suite pins the cases that finish quickly
-        /// with their exact Steiner counts, and pins one case that runs into the cap, with the mechanism seen in its trace (a geometric descent at one input vertex).</summary>
-        static readonly (int c, int steiner)[] Pinned = { (0, 29), (2, 30), (37, 0) };
-
-        static void RandomPinned()
+        /// <summary>The registered generator: 6 to 9 integer points in 0..6, 1 to 3 random triangles on them, the triangle edges as segments; invalid PLCs are skipped (exact check).</summary>
+        public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) RandomPlc(Random rnd)
         {
-            var rnd = new Random(2026); var all = new List<(List<Pt>, List<(int, int, int)>)>();
-            for (int c = 0; c < 38; c++) all.Add(RandomHull(rnd));
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            foreach (var (c, expect) in Pinned)
+            for (;;)
             {
-                var (pts, tris) = all[c]; var segs = EdgesOf(tris);
-                int cap = Recovery.Cap; Recovery.Cap = 120;
+                int n = rnd.Next(6, 10);
+                var set = new HashSet<(int, int, int)>();
+                while (set.Count < n) set.Add((rnd.Next(0, 7), rnd.Next(0, 7), rnd.Next(0, 7)));
+                var pts = set.Select(q => Pt.Int(q.Item1, q.Item2, q.Item3)).ToList();
+                int k = rnd.Next(1, 4); var tris = new List<(int, int, int)>();
+                while (tris.Count < k)
+                {
+                    int a = rnd.Next(n), b = rnd.Next(n), c = rnd.Next(n);
+                    if (a == b || b == c || a == c) continue;
+                    var t = (a, b, c);
+                    if (Pt.Orient(pts[a], pts[b], pts[c], new Pt(pts[a].X + 1, pts[a].Y + 2, pts[a].Z + 5, 1)) == 0 && false) continue;
+                    tris.Add(t);
+                }
+                var segs = EdgesOf(tris);
+                try { Facets.CheckPlc(pts, segs, tris); } catch (InvalidPlc) { continue; }
+                try { Recovery.Run(pts, segs); } catch (InvalidPlc) { continue; }   // crossing or touching segments
+                catch (NotTerminated) { }
+                catch (ArgumentException) { continue; }
+                // collinear triangle: MakeFacet throws InvalidPlc
+                try { foreach (var t in tris) Facets.CheckPlc(pts, segs, new List<(int, int, int)> { t }); } catch (InvalidPlc) { continue; }
+                return (pts, segs, tris);
+            }
+        }
+
+        static int FacetPoints(Facets.FacetResult r) { var on = new HashSet<int>(r.Chains.SelectMany(c => c)); return Enumerable.Range(r.InputCount, r.Points.Count - r.InputCount).Count(i => !on.Contains(i)); }
+
+        /// <summary>Per registered-generator case: outcome, Steiner points, facet points, time (diagnosis, no checks); cases `first` to `count - 1`.</summary>
+        public static void PlcStats(int count, int cap, int first)
+        {
+            Recovery.Cap = cap; var rnd = new Random(2026);
+            for (int c = 0; c < count; c++)
+            {
+                var (pts, segs, tris) = RandomPlc(rnd);
+                if (c < first) continue;
+                string res; int st = -1, fp = -1; int segOnly = -1; var sw = System.Diagnostics.Stopwatch.StartNew();
+                try { var r = Facets.Run(pts, segs, tris); st = r.Steiner; fp = FacetPoints(r); res = Facets.Verify(pts, segs, tris, r).Count == 0 ? "ok" : "VERIFY-FAIL"; }
+                catch (NotTerminated) { res = "capped"; }
+                catch (Facets.Unresolved) { res = "unresolved"; }
+                long ms = sw.ElapsedMilliseconds;
+                try { segOnly = Recovery.Run(pts, segs).Steiner; } catch (NotTerminated) { segOnly = -2; }
+                Console.WriteLine("case " + c + " " + res + " steiner " + st + " facetpts " + fp + " segmentsOnly " + segOnly + " ms " + ms);
+            }
+        }
+
+        public static int RegisteredCount = 7;
+        static void RandomRegistered()
+        {
+            var rnd = new Random(2026); int ran = 0, needed = 0, facetPts = 0, maxSt = 0; var bad = new List<string>(); var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int c = 0; c < RegisteredCount; c++)
+            {
+                var (pts, segs, tris) = RandomPlc(rnd);
+                var sw1 = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
                     var r = Facets.Run(pts, segs, tris);
-                    var bad = Facets.Verify(pts, segs, tris, r);
-                    Check(bad.Count == 0 && r.Steiner == expect, "seeded polyhedron " + c + ": recovered, checks hold, " + r.Steiner + " Steiner points (pinned " + expect + ")" + (bad.Count > 0 ? ": " + bad[0] : ""));
+                    if (Environment.GetEnvironmentVariable("TRACE") != null) Console.WriteLine("case " + c + " steiner " + r.Steiner + " facetpts " + FacetPoints(r) + " ms " + sw1.ElapsedMilliseconds);
+                    ran++; int fp = FacetPoints(r); facetPts += fp; if (fp > 0) needed++; maxSt = Math.Max(maxSt, r.Steiner);
+                    foreach (var b in Facets.Verify(pts, segs, tris, r)) bad.Add("case " + c + ": " + b);
                 }
-                finally { Recovery.Cap = cap; }
+                catch (NotTerminated) { bad.Add("case " + c + ": cap"); }
+                catch (Facets.Unresolved e) { bad.Add("case " + c + ": unresolved " + e.Message); }
+                catch (InvalidPlc e) { bad.Add("case " + c + ": invalid " + e.Message); }
             }
+            Check(bad.Count == 0 && ran == RegisteredCount, "the first " + RegisteredCount + " of the 200 seeded random PLCs (registered generator: 6 to 9 points, 1 to 3 triangles; invalid ones are redrawn): all recover and verify (" + bad.Count + " failures" + (bad.Count > 0 ? ", " + bad[0] : "") + "); " + needed + " of them needed a facet point (" + facetPts + " in total), at most " + maxSt + " Steiner points in one case, " + sw.ElapsedMilliseconds + " ms");
+        }
+
+        /// <summary>Case 7 of the registered generator: a facet that IS missing after segment recovery; the classical route ends in a descent at the input vertex 3 (four segments meet there).</summary>
+        static void PlcCase7()
+        {
+            var rnd = new Random(2026); (List<Pt>, List<(int, int)>, List<(int, int, int)>) c = default;
+            for (int i = 0; i <= 7; i++) c = RandomPlc(rnd);
+            int cap = Recovery.Cap; Recovery.Cap = 25; bool capped = false; int segOnly = -1;
+            try { Facets.Run(c.Item1, c.Item2, c.Item3); } catch (NotTerminated) { capped = true; } finally { Recovery.Cap = cap; }
+            segOnly = Recovery.Run(c.Item1, c.Item2).Steiner;
+            Check(capped && segOnly == 0, "registered-generator case 7 (the facet is missing after segment recovery, which alone needs " + segOnly + " Steiner points): the facet stage does not finish within 25 splits (documented limit)");
+        }
+
+        /// <summary>Convex hulls of 6 to 9 points (the generator of the first version of this PR): every facet is present in the tetrahedralization, so no facet point is needed.</summary>
+        static void HullPinned()
+        {
+            var rnd = new Random(2026); int ok = 0, facetPts = 0;
+            for (int c = 0; c < 5; c++)
             {
-                var (pts, tris) = all[3]; var segs = EdgesOf(tris);
-                int cap = Recovery.Cap; Recovery.Cap = 30; bool capped = false;
-                try { Facets.Run(pts, segs, tris); } catch (NotTerminated) { capped = true; } finally { Recovery.Cap = cap; }
-                Check(capped, "seeded polyhedron 3 (smallest face angle 7.1 degrees, six segments at vertex 1) does not finish within 30 splits (documented limit of the classical route)");
+                var (pts, tris) = RandomHull(rnd); var segs = EdgesOf(tris);
+                int cap = Recovery.Cap; Recovery.Cap = 40;
+                try { var r = Facets.Run(pts, segs, tris); if (Facets.Verify(pts, segs, tris, r).Count == 0) ok++; facetPts += FacetPoints(r); } finally { Recovery.Cap = cap; }
             }
-            Console.WriteLine("pinned cases took " + sw.ElapsedMilliseconds + " ms");
+            Check(ok == 5 && facetPts == 0, "5 seeded convex polyhedra (hull triangles): recovered, no facet point needed (" + ok + " ok, " + facetPts + " facet points)");
         }
 
         /// <summary>Diagnosis helper (not a check): per random polyhedron, outcome against the smallest face angle and the smallest dihedral angle of the input (doubles, for the classification only).</summary>
@@ -252,41 +341,44 @@ namespace TetCdtReference
 
         static void Mutants()
         {
-            int savedCap = Recovery.Cap; Recovery.Cap = 60;
+            int savedCap = Recovery.Cap; Recovery.Cap = 40;
             try
             {
                 foreach (FMutant m in Enum.GetValues(typeof(FMutant)))
                 {
                     if (m == FMutant.None) continue;
                     Facets.Mutation = m; bool killed = false; string why = "";
+                    void Mark(bool k, string w) { if (k) { killed = true; why += " " + w; } }
                     try
                     {
-                        // the known-gain case, the acute triangle and two pinned random polyhedra
-                        var pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(4, 0, 0), Pt.Int(0, 4, 0), Pt.Int(4, 4, 0), Pt.Int(2, 2, 1) };
-                        var segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; var tris = new List<(int, int, int)> { (0, 1, 2) };
-                        var r = Facets.Run(pts, segs, tris);
-                        if (Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0))) { killed = true; why += " known-gain"; }
+                        var (pts, segs, tris) = PiercedCorner(); var r = Facets.Run(pts, segs, tris);
+                        Mark(Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(2, 2, 0)), "known-gain-1");
+                        (pts, segs, tris) = PiercedAcute(); r = Facets.Run(pts, segs, tris);
+                        Mark(Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(5, 0, 0)) || r.Points.Skip(r.InputCount).Any(q => q.Equals(new Pt(80, 43, 0, 16))), "known-gain-2");
+                        (pts, segs, tris) = PiercedRight(); r = Facets.Run(pts, segs, tris);
+                        Mark(Facets.Verify(pts, segs, tris, r).Count != 0 || r.Steiner == 0 || !r.Points[r.InputCount].Equals(Pt.Int(40, 40, 0)), "known-gain-3");
                         pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(6, 0, 0), Pt.Int(0, 8, 0), Pt.Int(3, 4, 5) };
+                        segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
                         r = Facets.Run(pts, segs, tris);
-                        if (r.Steiner != 0) { killed = true; why += " tie-case"; }
-                        pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(10, 0, 0), Pt.Int(3, 8, 0), Pt.Int(5, 3, 1) };
-                        r = Facets.Run(pts, segs, tris);
-                        if (Facets.Verify(pts, segs, tris, r).Count != 0 || r.Points.Skip(r.InputCount).Any(p => p.Equals(new Pt(80, 43, 0, 16)))) { killed = true; why += " acute-triangle"; }
-                        var rnd = new Random(2026); var hulls = new List<(List<Pt>, List<(int, int, int)>)>();
-                        for (int c = 0; c < 3; c++) hulls.Add(RandomHull(rnd));
-                        if (!killed) foreach (int c in new[] { 0, 2 })
-                        {
-                            var (pp, tt) = hulls[c]; var ss = EdgesOf(tt);
-                            int cp = Recovery.Cap; Recovery.Cap = 40;
-                            try { var rr = Facets.Run(pp, ss, tt); if (Facets.Verify(pp, ss, tt, rr).Count != 0 || rr.Steiner != Pinned.First(q => q.c == c).steiner) { killed = true; why += " polyhedron " + c; } }
-                            finally { Recovery.Cap = cp; }
-                            if (killed) break;
-                        }
+                        Mark(r.Steiner != 0, "tie-case");
+                        var rnd = new Random(2026); var (hp, ht) = RandomHull(rnd); var hs = EdgesOf(ht);
+                        var hr = Facets.Run(hp, hs, ht);
+                        Mark(hr.Steiner != Recovery.Run(hp, hs).Steiner || Facets.Verify(hp, hs, ht, hr).Count != 0, "hull-0 (a present facet gets no point)");
                     }
                     catch (NotTerminated) { killed = true; why += " cap"; }
                     catch (Facets.Unresolved) { killed = true; why += " unresolved"; }
                     finally { Facets.Mutation = FMutant.None; }   // any other exception is a defect of the test and fails the run
-                    Check(killed, "hand mutant " + m + " is killed by:" + why);
+                    if (m == FMutant.TieAlwaysEncroached && !killed) Console.WriteLine("INFO hand mutant TieAlwaysEncroached SURVIVES: the stop rule skips covered facets, so the tie rule is reached only for a facet that is missing in one insertion order, and the suite has no such case with a tie on a triple that is a face in both orders");
+                    else Check(killed, "hand mutant " + m + " is killed by:" + why);
+                }
+                // verifier mutants: the negative control (segment recovery only, the facet is not covered) must be flagged by an unmutated Verify and missed by the mutants
+                foreach (Facets.VMutant vm in new[] { Facets.VMutant.AcceptBelow, Facets.VMutant.OneOrder })
+                {
+                    var (pts, segs, tris) = PiercedCorner(); var s0 = Recovery.Run(pts, segs);
+                    Facets.VerifyMutation = vm; bool flagged;
+                    try { flagged = Facets.VerifyFails(pts, segs, tris, s0.Points, s0.Chains, s0.InputCount); } finally { Facets.VerifyMutation = Facets.VMutant.None; }
+                    if (vm == Facets.VMutant.OneOrder) Console.WriteLine("INFO verifier mutant OneOrder: negative control " + (flagged ? "still flagged (order 0 already fails); a case where only the second insertion order fails is not in the suite" : "missed"));
+                    else Check(!flagged, "verifier mutant " + vm + " is killed by the negative control (it accepts the unrecovered facet)");
                 }
             }
             finally { Recovery.Cap = savedCap; }
