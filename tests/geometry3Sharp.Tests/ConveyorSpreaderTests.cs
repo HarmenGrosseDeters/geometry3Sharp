@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using LigniteDesktop;
 using Xunit;
 
@@ -1267,6 +1269,283 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(maxSpoilSlopeDeg <= 36.0,
                 $"DumpTerrace created a steep vertical curtain ({maxSpoilSlopeDeg:F1} deg vs 24 deg repose)!");
+        }
+
+        [Fact]
+        public void SimulationWorker_RunsStepsOnBackgroundThread_WithoutBlockingCaller_AndPrecomputesDirtyTiles()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CaptureOriginal();
+            int callerThreadId = Environment.CurrentManagedThreadId;
+            int stepThreadId = -1;
+            int activeInStep = 0;
+            using var stepStarted = new ManualResetEventSlim(false);
+            using var releaseStep = new ManualResetEventSlim(false);
+            bool active = true;
+
+            using var worker = new SimulationWorker<string>(
+                isActive: () => active,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    Interlocked.Increment(ref activeInStep);
+                    try {
+                        stepThreadId = Environment.CurrentManagedThreadId;
+                        stepStarted.Set();
+                        releaseStep.Wait(2000);
+                        // Carve a small pit on the background thread and report modified tile(s)
+                        var tiles = store.CarveSector(500.0, 500.0, 0.0, 0.5, 0.5, 25.0, 55.0, 72.0, 16.0, 0.8, out _);
+                        foreach (int t in tiles) touched.Add(t);
+                    } finally {
+                        Interlocked.Decrement(ref activeInStep);
+                    }
+                },
+                buildSnapshot: (includeOverlay, ver, ovVer, stepMs) => $"snap-{ver}");
+
+            Assert.NotEqual(callerThreadId, worker.WorkerThreadId);
+
+            // Feed frame timing while the worker is blocked in its step: render thread must stay non-blocking
+            worker.NotifyRenderFrame(0.016f, 40f);
+            Assert.True(stepStarted.Wait(2000), "Worker did not start simulation step on background thread.");
+
+            var sw = Stopwatch.StartNew();
+            worker.NotifyRenderFrame(0.016f, 40f);
+            var midSnap = worker.LatestSnapshot;
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds < 25,
+                $"NotifyRenderFrame/LatestSnapshot stalled caller thread for {sw.ElapsedMilliseconds} ms.");
+
+            // Release the simulated slow step and wait for snapshot + precomputed dirty tile
+            releaseStep.Set();
+            Assert.True(SpinWait.SpinUntil(() => worker.CompletedTicks >= 1 && worker.LatestSnapshot != null, 3000),
+                "Worker did not publish a snapshot after step completion.");
+            Assert.Equal(worker.WorkerThreadId, stepThreadId);
+            Assert.NotEqual(callerThreadId, stepThreadId);
+            Assert.StartsWith("snap-", worker.LatestSnapshot);
+
+            // Dirty tile slice must have been precomputed with heights and delta buffers on the worker thread
+            Assert.True(worker.TryDequeueTileSlice(out var slice), "Expected a precomputed dirty tile slice.");
+            Assert.NotNull(slice.Heights);
+            Assert.Equal(DgmTileStore.TileSize * DgmTileStore.TileSize, slice.Heights.Length);
+            Assert.NotNull(slice.Delta);
+            Assert.True(slice.HasDelta, "Expected non-zero cut delta computed on background thread.");
+            worker.RecycleTileSlice(slice);
+
+            // AcquireExclusive must pause the worker cleanly (re-entrant) with zero overlap against stepSimulation
+            using (worker.AcquireExclusive()) {
+                using (worker.AcquireExclusive()) {
+                    Assert.Equal(0, Volatile.Read(ref activeInStep));
+                    long ticksAtLock = worker.CompletedTicks;
+                    worker.NotifyRenderFrame(0.05f, 40f);
+                    Thread.Sleep(40);
+                    Assert.Equal(ticksAtLock, worker.CompletedTicks);
+                }
+            }
+
+            // Resuming after AcquireExclusive must process queued frames again
+            long beforeResume = worker.CompletedTicks;
+            worker.NotifyRenderFrame(0.05f, 40f);
+            Assert.True(SpinWait.SpinUntil(() => worker.CompletedTicks > beforeResume, 2000),
+                "Worker did not resume stepping after AcquireExclusive was released.");
+            active = false;
+        }
+
+        [Fact]
+        public void AutoExcavator_ResolveSafeReachWithoutOverhang_PullsBackBeforeTallWall_InsteadOfLeavingRadialFin()
+        {
+            // Bench at z = 70 m: reachable lower shelf (z = 85 m, within 28 m reach top at 98 m) up to x = 572 m,
+            // rising into an unreachable tall wall (z = 120 m, 22 m above cut top) beyond x = 576 m.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DigMode = DigMode.ExactBoolean;
+            int n = DgmTileStore.TileSize;
+            ushort qShelf = (ushort)Math.Round((85.0 - store.ZMin) / (store.ZMax - store.ZMin) * 65535.0);
+            ushort qWall = (ushort)Math.Round((120.0 - store.ZMin) / (store.ZMax - store.ZMin) * 65535.0);
+            for (int y = 400; y <= 600; ++y) {
+                for (int x = 520; x < 576; ++x)
+                    store.Tiles[0][y * n + x] = qShelf;
+                for (int x = 576; x <= 680; ++x)
+                    store.Tiles[0][y * n + x] = qWall;
+            }
+            store.CaptureOriginal();
+
+            double px = 500.0, py = 500.0;
+            double axis = 0.0, halfArc = 0.08;
+            double rIn = 22.0, rDesiredOut = 92.0;
+            double floorZ = 70.0, window = 28.0; // cutTop = 98 m < 120 m wall, > 85 m shelf
+            double tanBatter = Math.Tan(38.0 * Math.PI / 180.0);
+
+            // Without pullback, the desired outer reach touches the 120 m wall and triggers CertainlyOverhangs
+            Assert.True(ExactDigWorld.CertainlyOverhangs(store, px, py, axis, halfArc, halfArc, rIn, rDesiredOut, floorZ, window, tanBatter));
+
+            // ResolveSafeReachWithoutOverhang pulls back before the tall wall instead of skipping the whole wedge
+            double rSafe = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, px, py, axis, halfArc, halfArc, rIn, rDesiredOut, floorZ, window, tanBatter);
+            Assert.True(rSafe > rIn + 2.0 && rSafe < rDesiredOut,
+                $"Expected safe pulled-back reach in ({rIn + 2.0}, {rDesiredOut}), got {rSafe:F2} m.");
+            Assert.False(ExactDigWorld.CertainlyOverhangs(store, px, py, axis, halfArc, halfArc, rIn, rSafe, floorZ, window, tanBatter));
+
+            // Carve in ExactBoolean mode at the pulled-back reach: substantial volume removed, zero refusals, zero overhangs
+            store.Carve(px, py, axis, halfArc, halfArc, rIn, rSafe, floorZ, window, tanBatter, out double removed);
+            Assert.True(removed > 200.0, $"Expected pulled-back strip to remove shelf material, got {removed:F1} m3.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+
+            // When the tall wall starts right at the excavator clearance (r <= rIn + 2), returns -1 (truly unreachable)
+            for (int y = 400; y <= 600; ++y)
+                for (int x = 510; x < 576; ++x)
+                    store.Tiles[0][y * n + x] = qWall;
+            double rBlocked = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, px, py, axis, halfArc, halfArc, rIn, rDesiredOut, floorZ, window, tanBatter);
+            Assert.True(rBlocked < 0.0, $"Expected -1 when tall wall starts at clearance, got {rBlocked:F2} m.");
+        }
+
+        [Fact]
+        public void AutoExcavator_ExactBoolean_SkipsEmptyAirStripsWithoutRunningBooleans()
+        {
+            // Flat bench at z = 70 m with nothing above standZ: High-cut sweeps across empty air must not invoke ExactMeshBoolean.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DigMode = DigMode.ExactBoolean;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 28f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 38f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+            var line = new List<Vector2> { new Vector2(490f, 450f), new Vector2(490f, 550f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", opts.Spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 40; ++i)
+                unit.Step(30.0f, 0.05f, store, net, touched);
+
+            Assert.Equal(0, store.ExactCuts);
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0.0, store.ExcavatedM3);
+        }
+
+        [Fact]
+        public void BuildStraightExcavatorBenchLine_PlacesCrawlersOnFlatBenchFacingReachableUphillWall()
+        {
+            // Flat lower working bench (Sohle) at z = 50 m for x <= 560, 35 deg slope rising 25 m from x = 560..596,
+            // flat upper plateau at z = 75 m for x >= 596 (reachable by Bagger 288 MaxBench = 38.9 m).
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            store.DigMode = DigMode.ExactBoolean;
+            int n = DgmTileStore.TileSize;
+            for (int y = 0; y < n; ++y) {
+                for (int x = 560; x < n; ++x) {
+                    double z = x >= 596 ? 75.0 : 50.0 + 25.0 * (x - 560.0) / 36.0;
+                    store.Tiles[0][y * n + x] = (ushort)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 65535.0);
+                }
+            }
+            store.CaptureOriginal();
+
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 38f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            // Seed right on the steep 35 deg mid-slope at x = 578 (old TraceContourLine kept the machine on the slope!)
+            var line = AutoMineCoordinator.BuildStraightExcavatorBenchLine(
+                store, new Vector2(578f, 500f), opts, out bool faceRight, out float qScore, desiredLenM: 360f);
+
+            Assert.Equal(2, line.Count);
+            Assert.True(Vector2.Distance(line[0], line[1]) >= 200f, "Expected long straight bench line.");
+            Assert.True(qScore > 100f, $"Expected high strict-bench score, got {qScore:F1}.");
+
+            opts.FaceRight = faceRight;
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 5);
+
+            double standOff = MiningPlan.StandOff(opts);
+            foreach (var st in stations) {
+                float zStand = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                float slopeDeg = MathF.Atan(store.Gradient(st.Pivot.X, st.Pivot.Y, 12.0)) * 180f / MathF.PI;
+                Assert.True(Math.Abs(zStand - 50.0) <= 2.5,
+                    $"Station pivot ({st.Pivot.X:F0},{st.Pivot.Y:F0}) should be on 50 m flat Sohle, got z={zStand:F1} m.");
+                Assert.True(slopeDeg <= 6.0f,
+                    $"Station pivot ({st.Pivot.X:F0},{st.Pivot.Y:F0}) sits on steep slope {slopeDeg:F1} deg.");
+
+                double fx = st.Pivot.X + Math.Cos(st.Axis) * standOff;
+                double fy = st.Pivot.Y + Math.Sin(st.Axis) * standOff;
+                float zFace = store.SampleHeight(fx, fy);
+                Assert.True(zFace >= 68.0f,
+                    $"Excavator at ({st.Pivot.X:F0},{st.Pivot.Y:F0}) must face uphill wall (>=68 m), got zFace={zFace:F1} m.");
+            }
+
+            // Carve at station 0 in ExactBoolean mode: clean full-height bench cut, zero refusals, zero overhangs
+            var s0 = stations[0];
+            store.Carve(s0.Pivot.X, s0.Pivot.Y, s0.Axis, 0.35, 0.35,
+                MiningPlan.ClearanceRadius(opts), MiningPlan.OuterRadius(opts),
+                store.SampleHeight(s0.Pivot.X, s0.Pivot.Y), opts.HighWindow,
+                Math.Tan(opts.BatterDeg * Math.PI / 180.0), out double removed);
+            Assert.True(removed > 3000.0, $"Expected full bench cut > 3000 m3, got {removed:F1} m3.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+    }
+
+    /// <summary>
+    /// The fill room of a dump bench (AutoMineCoordinator.DumpRoomM3), by which Auto Mode chooses its dump benches: a low-dump bench with no ground below
+    /// its planum within the boom's reach has no room (Hambach 10 km block: such a bench on the pit floor took 1,670 m3 in all, then the full spreader
+    /// stopped every excavator through the belt interlock).
+    /// </summary>
+    public class DumpRoomTests
+    {
+        static DgmTileStore StepStore(double lowZ)
+        {
+            // flat ground at 50 m; east of x = 600 m it lies at lowZ
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            double span = store.ZMax - store.ZMin;
+            var touched = new HashSet<int>();
+            for (int y = 0; y < (int)store.HeightMetres; ++y)
+                for (int x = 600; x < (int)store.WidthMetres; ++x)
+                    store.ApplyCutHeight(x, y, lowZ, span, touched, out _, book: false);
+            return store;
+        }
+
+        [Fact]
+        public void LowDump_HasRoomOnlyTowardsLowerGround()
+        {
+            var store = StepStore(30.0);
+            var line = new List<Vector2> { new Vector2(500, 300), new Vector2(500, 700) };   // along +y: the right side is +x, towards the step
+            double toStep = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: false);
+            double away = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: false, highDump: false);
+            Assert.Equal(0.0, away);
+            // the tips reach x = 545 + 100 cos(50 deg) .. 645 m, plus 25 m: about 400 m x 70 m of the low ground at 20 m below the planum
+            Assert.InRange(toStep, 0.3e6, 1.0e6);
+        }
+
+        [Fact]
+        public void LowDump_OnALevelFloor_HasNoRoom_HighDumpHasItsLift()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var line = new List<Vector2> { new Vector2(500, 300), new Vector2(500, 700) };
+            Assert.Equal(0.0, AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: false));
+            double high = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: true);
+            Assert.True(high > 0, $"{high}");
+        }
+
+        [Fact]
+        public void Room_GrowsWithTheDepthBelowThePlanum()
+        {
+            var line = new List<Vector2> { new Vector2(500, 300), new Vector2(500, 700) };
+            double shallow = AutoMineCoordinator.DumpRoomM3(StepStore(40.0), line, true, false);
+            double deep = AutoMineCoordinator.DumpRoomM3(StepStore(20.0), line, true, false);
+            Assert.InRange(deep / shallow, 2.9, 3.1);   // 30 m against 10 m below the planum, same cells
         }
     }
 

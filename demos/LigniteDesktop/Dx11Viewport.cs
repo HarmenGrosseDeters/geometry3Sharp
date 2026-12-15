@@ -712,6 +712,20 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
         }
 
+        /// <summary>
+        /// Uploads a precomputed tile height/delta slice prepared on the background simulation thread
+        /// without performing any CPU-side delta calculation on the DirectX 11 render thread.
+        /// </summary>
+        public void UploadPreparedTileSlice(int tileIdx, ushort[] heights, short[] delta, bool hasDelta)
+        {
+            if (_heightArray == null || heights == null) return;
+            _ctx.UpdateSubresource(heights.AsSpan(), _heightArray, (uint)tileIdx, (uint)(DgmTileStore.TileSize * 2), 0);
+            if (_deltaArray != null && delta != null && (hasDelta || _deltaTouched.Contains(tileIdx))) {
+                _ctx.UpdateSubresource(delta.AsSpan(), _deltaArray, (uint)tileIdx, (uint)(DgmTileStore.TileSize * 2), 0);
+                if (hasDelta) _deltaTouched.Add(tileIdx); else _deltaTouched.Remove(tileIdx);
+            }
+        }
+
         /// <summary> the height change of a tile against the original DGM for the difference view (CPU side in DgmTileStore.ComputeDeltaTile) </summary>
         void UpdateDeltaSlice(int idx)
         {
@@ -730,6 +744,11 @@ float4 PSMain(PSIn i) : SV_TARGET
             RebuildExcavatorMeshes();
         }
 
+        List<ExcavatorPose> _targetAutoExcPoses = new List<ExcavatorPose>();
+        List<SpreaderPose> _targetSpreaderPoses = new List<SpreaderPose>();
+
+        public void SetConveyorFlow(bool hasFlow) => _hasActiveFlow = hasFlow;
+
         public void SetMachinePoses(
             bool showHeroExcavator,
             IReadOnlyList<ExcavatorPose> autoExcavators,
@@ -738,10 +757,51 @@ float4 PSMain(PSIn i) : SV_TARGET
             IReadOnlyList<BridgePose> bridges)
         {
             ShowHeroExcavator = showHeroExcavator;
-            _autoExcPoses = autoExcavators != null ? new List<ExcavatorPose>(autoExcavators) : new List<ExcavatorPose>();
-            _spreaderPoses = spreaders != null ? new List<SpreaderPose>(spreaders) : new List<SpreaderPose>();
+            _targetAutoExcPoses = autoExcavators != null ? new List<ExcavatorPose>(autoExcavators) : new List<ExcavatorPose>();
+            _targetSpreaderPoses = spreaders != null ? new List<SpreaderPose>(spreaders) : new List<SpreaderPose>();
+            if (_autoExcPoses.Count != _targetAutoExcPoses.Count)
+                _autoExcPoses = new List<ExcavatorPose>(_targetAutoExcPoses);
+            if (_spreaderPoses.Count != _targetSpreaderPoses.Count)
+                _spreaderPoses = new List<SpreaderPose>(_targetSpreaderPoses);
             _hopperPoses = hoppers != null ? new List<HopperPose>(hoppers) : new List<HopperPose>();
             _bridgePoses = bridges != null ? new List<BridgePose>(bridges) : new List<BridgePose>();
+        }
+
+        void InterpolateMachinePoses(float dt)
+        {
+            float k = 1f - MathF.Exp(-12f * dt);
+            for (int i = 0; i < _autoExcPoses.Count && i < _targetAutoExcPoses.Count; ++i) {
+                var c = _autoExcPoses[i];
+                var t = _targetAutoExcPoses[i];
+                if (Vector2.DistanceSquared(c.Pos, t.Pos) > 1600f) {
+                    _autoExcPoses[i] = t;
+                    continue;
+                }
+                Vector2 pos = Vector2.Lerp(c.Pos, t.Pos, k);
+                double z = c.Z + (t.Z - c.Z) * k;
+                float yaw = WrapAngle(c.Yaw + WrapAngle(t.Yaw - c.Yaw) * k);
+                float slew = WrapAngle(c.BoomSlew + WrapAngle(t.BoomSlew - c.BoomSlew) * k);
+                float pitch = c.BoomPitch + (t.BoomPitch - c.BoomPitch) * k;
+                float spin = c.WheelSpin + dt * (t.IsCutting ? 4.5f : 0.8f);
+                _autoExcPoses[i] = new ExcavatorPose(pos, z, yaw, slew, pitch, spin, t.IsCutting);
+            }
+            for (int i = 0; i < _spreaderPoses.Count && i < _targetSpreaderPoses.Count; ++i) {
+                var c = _spreaderPoses[i];
+                var t = _targetSpreaderPoses[i];
+                if (Vector2.DistanceSquared(c.Pos, t.Pos) > 1600f) {
+                    _spreaderPoses[i] = t;
+                    continue;
+                }
+                Vector2 pos = Vector2.Lerp(c.Pos, t.Pos, k);
+                double z = c.Z + (t.Z - c.Z) * k;
+                float yaw = WrapAngle(c.Yaw + WrapAngle(t.Yaw - c.Yaw) * k);
+                float slew = WrapAngle(c.BoomSlew + WrapAngle(t.BoomSlew - c.BoomSlew) * k);
+                float pitch = c.BoomPitch + (t.BoomPitch - c.BoomPitch) * k;
+                Vector2 bswPos = Vector2.Lerp(c.BswPos, t.BswPos, k);
+                double bswZ = c.BswZ + (t.BswZ - c.BswZ) * k;
+                float bswHdg = WrapAngle(c.BswHeading + WrapAngle(t.BswHeading - c.BswHeading) * k);
+                _spreaderPoses[i] = new SpreaderPose(pos, z, yaw, slew, pitch, bswPos, bswZ, bswHdg);
+            }
         }
 
         public void PlaceExcavator(double x, double y, float yaw)
@@ -1595,6 +1655,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
             UpdateCamera(dt);
             UpdateExcavator(dt);
+            InterpolateMachinePoses(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
             _beltAnimTime += dt;
             OnFrameTick?.Invoke(sdt);
@@ -1688,9 +1749,11 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_store == null) return;
             float c = MathF.Cos(ExcYaw), s = MathF.Sin(ExcYaw);
             float x = (float)ExcX, y = (float)ExcY;
-            float zf = _store.SampleHeight(x + c * 24, y + s * 24), zb = _store.SampleHeight(x - c * 24, y - s * 24);
-            float zl = _store.SampleHeight(x - s * 20, y + c * 20), zr = _store.SampleHeight(x + s * 20, y - c * 20);
-            float tp = MathF.Atan2(zf - zb, 48f), tr = MathF.Atan2(zl - zr, 40f);
+            float zf = _store.SampleHeight(x + c * 12f, y + s * 12f), zb = _store.SampleHeight(x - c * 12f, y - s * 12f);
+            float zl = _store.SampleHeight(x - s * 10f, y + c * 10f), zr = _store.SampleHeight(x + s * 10f, y - c * 10f);
+            // BWE hydraulic 3-point undercarriage leveling keeps operating tilt within ~3 deg (never tilts into cut face)
+            float tp = Math.Clamp(MathF.Atan2(zf - zb, 24f), -0.055f, 0.055f);
+            float tr = Math.Clamp(MathF.Atan2(zl - zr, 20f), -0.055f, 0.055f);
             float a = 1f - MathF.Exp(-4f * dt);
             ExcPitch += (tp - ExcPitch) * a;
             ExcRoll += (tr - ExcRoll) * a;
@@ -1765,12 +1828,14 @@ float4 PSMain(PSIn i) : SV_TARGET
                     float epitch = 0f, eroll = 0f;
                     if (_store != null) {
                         float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
-                        float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
-                        float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
-                        float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
-                        float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
-                        epitch = MathF.Atan2(zf - zb, 48f);
-                        eroll = MathF.Atan2(zl - zr, 40f);
+                        // Sample inner crawler pad and clamp to BWE hydraulic leveling limit (~3.15 deg)
+                        // so adjacent bench cuts never tilt the 13,000 t machine into the pit.
+                        float zf = _store.SampleHeight(ep.Pos.X + c * 12f, ep.Pos.Y + s * 12f);
+                        float zb = _store.SampleHeight(ep.Pos.X - c * 12f, ep.Pos.Y - s * 12f);
+                        float zl = _store.SampleHeight(ep.Pos.X - s * 10f, ep.Pos.Y + c * 10f);
+                        float zr = _store.SampleHeight(ep.Pos.X + s * 10f, ep.Pos.Y - c * 10f);
+                        epitch = Math.Clamp(MathF.Atan2(zf - zb, 24f), -0.055f, 0.055f);
+                        eroll = Math.Clamp(MathF.Atan2(zl - zr, 20f), -0.055f, 0.055f);
                     }
                     DrawExcavatorAt(shadowPass, ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, epitch, eroll, ep.BoomSlew, ep.BoomPitch, ep.WheelSpin);
                 }

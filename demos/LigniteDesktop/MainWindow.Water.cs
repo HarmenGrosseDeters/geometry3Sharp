@@ -194,18 +194,21 @@ namespace LigniteDesktop
             double rate = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, 350.0), 0.0, 20000.0);
             double start = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, -365.0), -36500.0, 36500.0);
 
-            int num = w.Wells.Count + 1;
-            w.Wells.Add(new WaterWell {
-                Name = $"W{num}",
-                X = Math.Clamp(p.X, -1e7, 1e7),
-                Y = Math.Clamp(p.Y, -1e7, 1e7),
-                DepthM = depth,
-                ScreenTopM = top,
-                ScreenBottomM = bot,
-                QM3PerH = rate,
-                StartDay = start
-            });
-            _selectedWellIndex = w.Wells.Count - 1;
+            int num;
+            using (_simWorker?.AcquireExclusive()) {
+                num = w.Wells.Count + 1;
+                w.Wells.Add(new WaterWell {
+                    Name = $"W{num}",
+                    X = Math.Clamp(p.X, -1e7, 1e7),
+                    Y = Math.Clamp(p.Y, -1e7, 1e7),
+                    DepthM = depth,
+                    ScreenTopM = top,
+                    ScreenBottomM = bot,
+                    QM3PerH = rate,
+                    StartDay = start
+                });
+                _selectedWellIndex = w.Wells.Count - 1;
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -247,7 +250,9 @@ namespace LigniteDesktop
             if (_running || _loading) return;
             if (_water == null || _selectedWellIndex < 0 || _selectedWellIndex >= _water.Wells.Count) return;
             int removed = _selectedWellIndex;
-            _water.Wells.RemoveAt(removed);
+            using (_simWorker?.AcquireExclusive()) {
+                _water.Wells.RemoveAt(removed);
+            }
             foreach (var p in _water.Pumps) {
                 if (p.WellIndex == removed) p.WellIndex = -1;
                 else if (p.WellIndex > removed) p.WellIndex--;

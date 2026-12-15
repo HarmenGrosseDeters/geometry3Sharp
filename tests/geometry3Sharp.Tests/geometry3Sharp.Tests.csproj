@@ -175,6 +175,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SimulationWorker.cs" Link="LigniteDesktop\SimulationWorker.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">
     <Compile Remove="TerrainDistanceMetricTests.cs" />

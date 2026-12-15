@@ -512,14 +512,20 @@ namespace LigniteDesktop
                 ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
                 : rOut;
 
-            // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
-            // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
-            // thin-shaving quantization loss) and exact signed capacity accounting.
+            // Advance the cutting front strip-by-strip cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
+            // thin-shaving quantization loss) and exact signed capacity accounting. In ExactBoolean mode keep each cut
+            // smoothly sized (~300-1100 m3, adapted via AnalyticSweep) so single cuts never surge past conveyor
+            // interlock buffers and freeze the excavator downstream.
+            bool exactMode = store.DigMode == DigMode.ExactBoolean;
+            float minStripRad = exactMode ? 0.045f : 0.025f;
+            float maxStripRad = exactMode ? 0.22f : 0.14f;
             float stripRad = double.IsInfinity(_digBudgetBankM3)
-                ? 0.14f
-                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
-            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
-            int maxStrips = 32;
+                ? maxStripRad
+                : Math.Clamp(minStripRad * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / (exactMode ? 60.0 : 120.0))), minStripRad, maxStripRad);
+            float airBudgetRad = MathF.Max(stripRad, (exactMode ? 0.08f : 0.022f) * simDt);
+            // In ExactBoolean mode run at most 1 Boolean per excavator per worker tick so pose/tile
+            // snapshots publish at ~8-15 Hz while the DX11 render thread interpolates smoothly at 60 FPS.
+            int maxStrips = exactMode ? 1 : 32;
 
             IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
@@ -542,17 +548,53 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                // ground above the wheel's reach inside this strip: the cut would leave it hanging over the cut (refused). Skip the strip like air; the face
-                // above the reach needs a machine on a higher bench (counted, shown in the dig summary)
+                // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
+                // radius back before the wall instead of skipping the whole angular wedge (which would leave thin
+                // radial fins between adjacent cuts). Skip only when even the inner clearance would overhang.
                 double removed = 0.0;
                 List<int> cutTiles;
-                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) {
+                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                double estVol = (exactMode && rCutOut >= 0.0)
+                    ? ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rCutOut, ActiveTerraceFloorZ, window, tanB)
+                    : 0.0;
+                // Adaptively trim oversized wedges (> 1100 m3) so a single Boolean never dumps a 6,000 m3 surge into the belt buffer
+                if (exactMode && rCutOut >= 0.0 && estVol > 1100.0 && MathF.Abs(nextFront - prevFront) > 0.035f) {
+                    float shrink = Math.Clamp((float)(850.0 / estVol), 0.22f, 0.85f);
+                    float trimmedSpan = MathF.Max(0.035f, MathF.Abs(nextFront - prevFront) * shrink);
+                    nextFront = Math.Clamp(prevFront + _slewDir * trimmedSpan, lo, hi);
+                    a0 = MathF.Min(prevFront, nextFront) - 0.003f;
+                    a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                    midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                    halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
+                    rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                    estVol = rCutOut >= 0.0
+                        ? ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                            rIn, rCutOut, ActiveTerraceFloorZ, window, tanB)
+                        : 0.0;
+                }
+                if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
-                } else
+                } else if (exactMode && estVol < 2.0) {
+                    // Empty air or sub-2 m3 crumb: skip the 3D ExactMeshBoolean call (~30-70 ms saved per strip)
+                    cutTiles = new List<int>();
+                } else {
+                    long refusedBefore = store.RefusedCuts;
                     cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                        rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
                         maxVolumeM3: double.PositiveInfinity);
+                    if (exactMode && store.RefusedCuts > refusedBefore && rCutOut > rIn + 6.0) {
+                        // Sub-metre terrain between 1 m grid samples grazed cutTop: pull back 5 m and retry once
+                        // so the reachable bench in front of the tall wall is cut cleanly instead of leaving an uncut slice.
+                        rCutOut = Math.Max(rIn + 2.0, rCutOut - 5.0);
+                        cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                            rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                            maxVolumeM3: double.PositiveInfinity);
+                    }
+                }
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 
@@ -572,7 +614,7 @@ namespace LigniteDesktop
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rCutOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -848,6 +890,42 @@ namespace LigniteDesktop
             double r2 = rOut * rOut - rIn * rIn;
             double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
             return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
+        }
+
+        /// <summary>
+        /// Resolves the largest outer cut radius in [rIn + 2 m, rDesiredOut] that does not trigger
+        /// <see cref="ExactDigWorld.CertainlyOverhangs"/>. When an excavator sits in front of a tall bench
+        /// whose crest rises above the wheel's reach, pulling back the outer radius cuts the reachable
+        /// shelf cleanly instead of skipping the whole angular wedge and leaving thin radial fins.
+        /// Returns -1 when even the minimum reachable radius would overhang.
+        /// </summary>
+        public static double ResolveSafeReachWithoutOverhang(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
+        {
+            if (store == null)
+                return rDesiredOut;
+            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, rDesiredOut, floorZ, window, tanBatter))
+                return rDesiredOut;
+
+            double rMin = rIn + 2.0;
+            if (rDesiredOut <= rMin)
+                return -1.0;
+            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, rMin, floorZ, window, tanBatter))
+                return -1.0;
+
+            double good = rMin;
+            double bad = rDesiredOut;
+            for (int iter = 0; iter < 8; ++iter) {
+                double mid = 0.5 * (good + bad);
+                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo, hi, rIn, mid, floorZ, window, tanBatter))
+                    bad = mid;
+                else
+                    good = mid;
+            }
+            // Back off from the 1 m grid boundary so sub-metre interpolation between samples
+            // at the foot of a tall wall does not trigger an exact-Boolean overhang refusal.
+            return Math.Max(rMin, good - 3.0);
         }
 
         static float MoveToward(float current, float target, float maxDelta)
@@ -1318,6 +1396,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            DumpRoomAtStartM3.Clear();
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
             excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
@@ -1326,7 +1405,7 @@ namespace LigniteDesktop
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);
             const float step = 80f;
-            float margin = 350f;
+            float margin = MathF.Min(350f, MathF.Min((float)store.WidthMetres, (float)store.HeightMetres) * 0.14f);
             var benchCandidates = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
             Vector2 pitFloor = pitMask.PitFloor;
@@ -1404,28 +1483,52 @@ namespace LigniteDesktop
                     chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
                 }
             } else {
+                var probeOpts = baseOpts ?? new MiningOptions();
                 for (int i = 0; i < excavatorCount; ++i) {
                     float targetZ = targetBands[i % targetBands.Length];
-                    Vector2 seed = filteredBenches.Count > 0
-                        ? pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f))
-                        : new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
-                    seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
-                    if (!pitMask.ContainsOrNearRim(seed.X, seed.Y)) seed = pitFloor;
-                    float bestScore = float.MinValue;
+                    // Pre-rank Abbauseite slope candidates near targetZ, then evaluate straight level working benches
+                    // (flat Sohle under crawlers, reachable single-bench cut wall topping out <= MaxBench, level Strossenband behind).
+                    var rankedSeeds = new List<(Vector2 pos, float preScore)>();
                     foreach (var c in filteredBenches) {
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < minExcSep)) continue;
                         Vector2 fromPit = Vector2.DistanceSquared(c.pos, pitFloor) > 1f ? Vector2.Normalize(c.pos - pitFloor) : miningDir;
-                        float sideBonus = Vector2.Dot(fromPit, miningDir) * 28f; // group excavators on Abbauseite
-                        float score = sideBonus + c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
-                        if (score > bestScore) { bestScore = score; seed = c.pos; }
+                        float sideBonus = Vector2.Dot(fromPit, miningDir) * 35f;
+                        // Prefer realistic single-bench faces (22-45 deg) over extreme vertical/corner ravines
+                        float slopeFit = 25f - MathF.Abs(c.slopeDeg - 34f);
+                        float preScore = sideBonus + slopeFit - MathF.Abs(c.z - targetZ) * 0.40f;
+                        rankedSeeds.Add((c.pos, preScore));
                     }
-                    var line = TraceContourLine(store, seed, 450f, 80f);
-                    Vector2 dir = line[line.Count - 1] - line[0];
-                    Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
-                    Vector2 mid = line[line.Count / 2];
-                    bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
-                                  >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
-                    chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
+                    rankedSeeds.Sort((a, b) => b.preScore.CompareTo(a.preScore));
+
+                    List<Vector2> bestLine = null;
+                    bool bestFaceRight = true;
+                    float bestBenchScore = float.MinValue;
+                    int evalLimit = Math.Min(64, rankedSeeds.Count);
+                    var tried = new List<Vector2>();
+                    for (int k = 0; k < rankedSeeds.Count && tried.Count < evalLimit; ++k) {
+                        Vector2 cand = rankedSeeds[k].pos;
+                        if (tried.Any(t => Vector2.DistanceSquared(t, cand) < 120f * 120f)) continue;
+                        tried.Add(cand);
+                        var line = BuildStraightExcavatorBenchLine(store, cand, probeOpts, out bool fr, out float qScore);
+                        Vector2 mid = 0.5f * (line[0] + line[line.Count - 1]);
+                        if (chosenBenches.Any(b => Vector2.Distance(0.5f * (b.line[0] + b.line[b.line.Count - 1]), mid) < minExcSep))
+                            continue;
+                        float totalScore = qScore + rankedSeeds[k].preScore * 2.0f;
+                        if (totalScore > bestBenchScore) {
+                            bestBenchScore = totalScore;
+                            bestLine = line;
+                            bestFaceRight = fr;
+                        }
+                    }
+
+                    if (bestLine == null) {
+                        Vector2 fallbackSeed = pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f));
+                        fallbackSeed = new Vector2(Math.Clamp(fallbackSeed.X, 140f, (float)store.WidthMetres - 140f), Math.Clamp(fallbackSeed.Y, 140f, (float)store.HeightMetres - 140f));
+                        if (!pitMask.ContainsOrNearRim(fallbackSeed.X, fallbackSeed.Y)) fallbackSeed = pitFloor;
+                        bestLine = BuildStraightExcavatorBenchLine(store, fallbackSeed, probeOpts, out bestFaceRight, out _);
+                    }
+                    Vector2 bestMid = 0.5f * (bestLine[0] + bestLine[bestLine.Count - 1]);
+                    chosenBenches.Add((bestLine, store.SampleHeight(bestMid.X, bestMid.Y), bestFaceRight));
                 }
             }
 
@@ -1456,7 +1559,7 @@ namespace LigniteDesktop
                     bool recult = spreaderCount > 1 && j == spreaderCount - 1;
                     Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.75f) + lateralPivotDir * (220f * (j - 0.5f));
                     seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
-                    float bestScore = float.MinValue;
+                    var scored = new List<(float score, Vector2 pos)>();
                     foreach (var d in filteredDumps) {
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < minBenchDumpSep)) continue;
                         if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(600f, minBenchDumpSep))) continue;
@@ -1476,14 +1579,31 @@ namespace LigniteDesktop
                             if (dropTowardPit < 8f) continue;
                             score = oppBonus + MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
                         }
-                        if (score > bestScore) { bestScore = score; seed = d.pos; }
+                        scored.Add((score, d.pos));
                     }
 
-                    var straightLine = BuildLevelDumpBenchLine(store, seed, 440f);
-                    Vector2 segDir = straightLine[1] - straightLine[0];
-                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
-                    Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
-                    bool dumpRight = ChooseLevelDumpSide(store, midDump, rightSide, recult);
+                    // the dump room each of the best-scored candidates really has (fill below the dump height within the boom's reach along the whole bench):
+                    // a bench with no room below it fills in minutes, and then the belt interlock stops every excavator feeding it (Hambach 10 km block:
+                    // a low-dump bench on the pit floor took 1,670 m3 in all). The best-scored candidate with enough room wins; if none has enough, the roomiest.
+                    List<Vector2> straightLine = null;
+                    bool dumpRight = false;
+                    double bestRoom = -1;
+                    bool bestEnough = false;
+                    var tries = scored.OrderByDescending(c => c.score).Select(c => c.pos).Take(DumpCandidatesMeasured).ToList();
+                    if (tries.Count == 0) tries.Add(seed);
+                    foreach (var cand in tries) {
+                        var line = BuildLevelDumpBenchLine(store, cand, 440f);
+                        Vector2 segDir = line[1] - line[0];
+                        Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                        Vector2 midDump = 0.5f * (line[0] + line[1]);
+                        bool right = ChooseLevelDumpSide(store, midDump, rightSide, recult);
+                        double room = DumpRoomM3(store, line, right, recult);
+                        bool enough = room >= MinDumpRoomM3;
+                        // candidates come in score order: keep the first with enough room; until one is found keep the roomiest
+                        if (bestEnough) break;
+                        if (enough || room > bestRoom) { straightLine = line; dumpRight = right; bestRoom = room; bestEnough = enough; }
+                    }
+                    DumpRoomAtStartM3.Add(bestRoom);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
             }
@@ -1523,6 +1643,9 @@ namespace LigniteDesktop
             for (int i = 0; i < excavatorCount; ++i) {
                 var (line, _, faceRight) = chosenBenches[i];
                 var spec = baseOpts?.Spec ?? ExcavatorSpec.Presets[i % ExcavatorSpec.Presets.Length];
+                // Size HighWindow up to spec.MaxBench (~38.9 m for Bagger 288) when the chosen real bench crest
+                // rises between baseOpts.HighWindow and spec.MaxBench so the full bench cuts cleanly without overhang pullback.
+                float targetHighWin = (float)Math.Min(Math.Max(baseOpts.HighWindow, spec.MaxBench - 1.0), spec.MaxBench);
                 var opts = new MiningOptions {
                     Method = MiningMethod.FullBlockParallel,
                     Kind = baseOpts.Kind,
@@ -1531,7 +1654,7 @@ namespace LigniteDesktop
                     Pendel = true,
                     SweepTotalDeg = 80f,
                     CutDepth = 6f,
-                    HighWindow = (float)Math.Min(baseOpts.HighWindow, spec.MaxBench),
+                    HighWindow = targetHighWin,
                     DeepWindow = baseOpts.DeepWindow,
                     BatterDeg = baseOpts.BatterDeg,
                     Terraces = 0,
@@ -1635,7 +1758,12 @@ namespace LigniteDesktop
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
 
-            net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
+            // Step conveyor network and spreaders in bounded <= 20 s substeps so large time-lapse ticks drain
+            // belt queues smoothly without stalling excavator interlocks or jumping spreader dumps.
+            int flowSubs = Math.Clamp((int)MathF.Ceiling(simDt / 20f), 1, 16);
+            float flowDt = simDt / flowSubs;
+            for (int fs = 0; fs < flowSubs; ++fs) {
+                net.Step(flowDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
@@ -1644,7 +1772,7 @@ namespace LigniteDesktop
                         ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
                         : null;
                 }
-                agent.Step(simDt, store, bench, out var dt);
+                agent.Step(flowDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
                 bool planned = agent.PlannedShiftDue(StripCapacityLooseM3(bench.LengthM));
                 bool stuck = agent.IsStuckForShift || planned;
@@ -1685,8 +1813,8 @@ namespace LigniteDesktop
                             agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     }
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 }
-                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
             foreach (int t in _dumpPlanumTouched) touched.Add(t);
@@ -1823,6 +1951,185 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Builds a straight, level excavator bench plan (2-point face line + <paramref name="faceRight"/>) near
+        /// <paramref name="seed"/>: steps downhill from a sloped seed onto the flat working bench (Sohle), then
+        /// sweeps 18 straight compass headings to find the longest level crawler corridor facing uphill into a
+        /// reachable single-bench cut wall (topping out &lt;= MaxBench across the batter crest) with a level
+        /// Strossenband corridor behind the machine.
+        /// </summary>
+        public static List<Vector2> BuildStraightExcavatorBenchLine(
+            DgmTileStore store,
+            Vector2 seed,
+            MiningOptions opts,
+            out bool faceRight,
+            out float qualityScore,
+            float desiredLenM = 420f)
+        {
+            faceRight = true;
+            qualityScore = 0f;
+            float w = (float)(store?.WidthMetres ?? 10000);
+            float h = (float)(store?.HeightMetres ?? 10000);
+            var o = opts ?? new MiningOptions();
+            float standOff = MiningPlan.StandOff(o);
+            float rOut = MiningPlan.OuterRadius(o);
+            float maxBench = (float)(o.Spec?.MaxBench ?? 38.88);
+            float highWin = MathF.Min(MathF.Max(o.HighWindow, maxBench - 1f), maxBench);
+            float tanB = MathF.Tan(Math.Clamp(o.BatterDeg, 25f, 75f) * MathF.PI / 180f);
+            float crestDist = rOut + (tanB > 0.1f ? highWin / tanB : 0f);
+            float pad = MathF.Min(150f, MathF.Min(w, h) * 0.12f);
+            Vector2 s = new Vector2(Math.Clamp(seed.X, pad, w - pad), Math.Clamp(seed.Y, pad, h - pad));
+            if (store == null)
+                return new List<Vector2> { s - new Vector2(desiredLenM * 0.5f, 0f), s + new Vector2(desiredLenM * 0.5f, 0f) };
+
+            float SlopeDegAt(Vector2 p) => MathF.Atan(store.Gradient(p.X, p.Y, 12.0)) * 180f / MathF.PI;
+            bool InBounds(Vector2 p, float m) => p.X >= m && p.Y >= m && p.X <= w - m && p.Y <= h - m;
+
+            // Step 1: If seed lies on a steep slope face, walk downhill onto the flat working bench (Sohle) at its toe.
+            Vector2 standSeed = s;
+            float zx1 = store.SampleHeight(s.X + 25f, s.Y), zx0 = store.SampleHeight(s.X - 25f, s.Y);
+            float zy1 = store.SampleHeight(s.X, s.Y + 25f), zy0 = store.SampleHeight(s.X, s.Y - 25f);
+            Vector2 grad = new Vector2((zx1 - zx0) / 50f, (zy1 - zy0) / 50f);
+            if (grad.LengthSquared() > 1e-5f) {
+                Vector2 downDir = -Vector2.Normalize(grad);
+                float bestStandScore = float.MinValue;
+                for (float d = 0f; d <= 150f; d += 10f) {
+                    Vector2 p = s + downDir * d;
+                    if (!InBounds(p, pad)) break;
+                    float slp = SlopeDegAt(p);
+                    float zP = store.SampleHeight(p.X, p.Y);
+                    Vector2 fPt = p - downDir * standOff;
+                    Vector2 cPt = p - downDir * crestDist;
+                    Vector2 bPt = p + downDir * 24f;
+                    if (!InBounds(fPt, 40f) || !InBounds(bPt, 40f)) continue;
+                    float rise = store.SampleHeight(fPt.X, fPt.Y) - zP;
+                    float crestRise = InBounds(cPt, 20f) ? store.SampleHeight(cPt.X, cPt.Y) - zP : rise;
+                    float beltDiff = MathF.Abs(store.SampleHeight(bPt.X, bPt.Y) - zP);
+                    bool crestReachable = crestRise <= maxBench - 1.0f;
+                    // Never prefer empty flat plateau (rise < 4 m) over a flat working bench facing a real wall
+                    float wallScore = rise < 4f
+                        ? -150f
+                        : (crestReachable ? 110f : (rise <= maxBench + 10f ? 65f : 35f));
+                    float sc = (slp <= 8.5f ? 55f : 0f) - slp * 3.0f
+                             + wallScore
+                             - MathF.Min(beltDiff, 20f) * 2.0f;
+                    if (sc > bestStandScore) {
+                        bestStandScore = sc;
+                        standSeed = p;
+                    }
+                }
+            }
+
+            float standZ = store.SampleHeight(standSeed.X, standSeed.Y);
+            float standSeedSlope = SlopeDegAt(standSeed);
+            float halfMax = MathF.Max(80f, desiredLenM * 0.5f);
+            const float stepM = 20f;
+
+            (Vector2 pA, Vector2 pB, Vector2 faceDir, bool fr, float len, float score) Search(
+                float maxStandDev, float maxStandSlope, float maxBeltDev, float maxBeltSlope,
+                float minRise, float maxFaceRise, float maxCrestRise)
+            {
+                Vector2 bestA = standSeed, bestB = standSeed, bestFace = Vector2.UnitY;
+                bool bestFr = true;
+                float bestLen = -1f, bestScore = float.MinValue;
+
+                for (int k = 0; k < 18; ++k) {
+                    float ang = k * (MathF.PI / 18f);
+                    var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                    var right = new Vector2(dir.Y, -dir.X);
+
+                    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+                        bool frCandidate = sideIdx == 0;
+                        Vector2 fDir = frCandidate ? right : -right;
+                        Vector2 f0 = standSeed + fDir * standOff;
+                        Vector2 c0 = standSeed + fDir * crestDist;
+                        if (!InBounds(f0, 40f)) continue;
+                        float rise0 = store.SampleHeight(f0.X, f0.Y) - standZ;
+                        float crest0 = InBounds(c0, 20f) ? store.SampleHeight(c0.X, c0.Y) - standZ : rise0;
+                        if (rise0 < minRise || rise0 > maxFaceRise || crest0 > maxCrestRise) continue;
+
+                        float Walk(float sign, out float riseSum, out int count)
+                        {
+                            float dist = 0f;
+                            riseSum = 0f;
+                            count = 0;
+                            for (float d = stepM; d <= halfMax; d += stepM) {
+                                Vector2 p = standSeed + dir * (sign * d);
+                                Vector2 fPt = p + fDir * standOff;
+                                Vector2 cPt = p + fDir * crestDist;
+                                Vector2 mPt = p + fDir * (standOff * 0.60f);
+                                Vector2 bPt = p - fDir * 22f;
+                                if (!InBounds(p, 80f) || !InBounds(fPt, 40f) || !InBounds(bPt, 40f)) break;
+                                float zP = store.SampleHeight(p.X, p.Y);
+                                if (MathF.Abs(zP - standZ) > maxStandDev) break;
+                                if (SlopeDegAt(p) > maxStandSlope) break;
+                                float zB = store.SampleHeight(bPt.X, bPt.Y);
+                                if (MathF.Abs(zB - zP) > maxBeltDev || SlopeDegAt(bPt) > maxBeltSlope) break;
+                                float zM = store.SampleHeight(mPt.X, mPt.Y);
+                                if (zM < zP - 3.5f) break; // do not reach across a pit drop-off
+                                float rH = store.SampleHeight(fPt.X, fPt.Y) - zP;
+                                float cH = InBounds(cPt, 20f) ? store.SampleHeight(cPt.X, cPt.Y) - zP : rH;
+                                if (rH < minRise || rH > maxFaceRise || cH > maxCrestRise) break;
+                                dist = d;
+                                riseSum += rH;
+                                ++count;
+                            }
+                            return dist;
+                        }
+
+                        float dPos = Walk(1f, out float rSumP, out int cntP);
+                        float dNeg = Walk(-1f, out float rSumN, out int cntN);
+                        float len = dPos + dNeg;
+                        if (len < stepM) continue;
+                        float avgRise = (rise0 + rSumP + rSumN) / (1 + cntP + cntN);
+                        float riseMult = (avgRise >= 12f && avgRise <= maxBench - 2f) ? 1.50f : 0.90f;
+                        float sc = len * riseMult - standSeedSlope * 6f;
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestLen = len;
+                            bestA = standSeed - dir * dNeg;
+                            bestB = standSeed + dir * dPos;
+                            bestFace = fDir;
+                            bestFr = frCandidate;
+                        }
+                    }
+                }
+                return (bestA, bestB, bestFace, bestFr, bestLen, bestScore);
+            }
+
+            // Strict single-bench search: flat Sohle (<= 9 deg), reachable bench crest (<= MaxBench) across full batter
+            var res = Search(4.0f, 9.0f, 7.0f, 13f, 6.0f, maxBench - 1f, maxBench + 1.0f);
+            if (res.len < 80f) {
+                // Relaxed search for steeper or multi-bench walls / compact synthetic test pits
+                var relaxed = Search(7.5f, 15f, 12f, 22f, 3.0f, 260f, 260f);
+                if (relaxed.len > res.len) {
+                    res = relaxed;
+                    res.score *= 0.35f; // strongly prefer fully reachable single benches whenever available
+                }
+            }
+
+            if (res.len >= 40f) {
+                faceRight = res.fr;
+                qualityScore = res.score;
+                return new List<Vector2> { res.pA + res.faceDir * standOff, res.pB + res.faceDir * standOff };
+            }
+
+            // Final fallback: short straight tangent along local contour, strictly facing uphill
+            Vector2 tanDir = grad.LengthSquared() > 1e-6f ? Vector2.Normalize(new Vector2(-grad.Y, grad.X)) : Vector2.UnitX;
+            Vector2 rightVec = new Vector2(tanDir.Y, -tanDir.X);
+            float zR = store.SampleHeight(Math.Clamp(standSeed.X + rightVec.X * standOff, 10f, w - 10f), Math.Clamp(standSeed.Y + rightVec.Y * standOff, 10f, h - 10f));
+            float zL = store.SampleHeight(Math.Clamp(standSeed.X - rightVec.X * standOff, 10f, w - 10f), Math.Clamp(standSeed.Y - rightVec.Y * standOff, 10f, h - 10f));
+            faceRight = zR >= zL;
+            Vector2 fFallback = faceRight ? rightVec : -rightVec;
+            Vector2 p0 = standSeed - tanDir * 70f + fFallback * standOff;
+            Vector2 p1 = standSeed + tanDir * 70f + fFallback * standOff;
+            qualityScore = -50f;
+            return new List<Vector2> {
+                new Vector2(Math.Clamp(p0.X, 40f, w - 40f), Math.Clamp(p0.Y, 40f, h - 40f)),
+                new Vector2(Math.Clamp(p1.X, 40f, w - 40f), Math.Clamp(p1.Y, 40f, h - 40f))
+            };
+        }
+
+        /// <summary>
         /// Builds a straight, strictly level Kippstrossenband (dump bench conveyor) through <paramref name="seed"/>
         /// by sweeping 18 straight orientations and marching outward only while elevation stays within
         /// +/- <paramref name="maxHeightDevM"/> and terrain slope stays &lt;= <paramref name="maxSlopeDeg"/>,
@@ -1890,6 +2197,55 @@ namespace LigniteDesktop
                 return new List<Vector2> { s - dir * 40f, s + dir * 40f };
             }
             return new List<Vector2> { res.a, res.b };
+        }
+
+        /// <summary> loose m3 of fill room a dump bench must offer to be chosen before a better-scored one without it (about two weeks of one spreader's share) </summary>
+        public const double MinDumpRoomM3 = 1.5e6;
+        /// <summary> how many of the best-scored dump candidates get their room measured </summary>
+        public const int DumpCandidatesMeasured = 16;
+        /// <summary> measured fill room (loose m3) of each spreader's dump bench when Auto Mode started (<see cref="DumpRoomM3"/>) </summary>
+        public List<double> DumpRoomAtStartM3 { get; } = new List<double>();
+
+        /// <summary>
+        /// Fill room (loose m3) the spreader of a dump bench along <paramref name="line"/> can reach: the volume between the ground and the dump height (bench
+        /// planum, plus <see cref="SpreaderAgent"/>'s high-dump lift for <paramref name="highDump"/>) in the cells within 25 m of the discharge tip, over every
+        /// stand along the bench (every 20 m) and every slew angle of the boom (+-50 deg, 100 m, 45 m bridge to the dump side). A 5 m grid, each cell counted
+        /// once. An estimate of the room, not of the repose-capped terrace shape DgmTileStore.DumpTerrace builds.
+        /// </summary>
+        public static double DumpRoomM3(DgmTileStore store, IReadOnlyList<Vector2> line, bool dumpRight, bool highDump)
+        {
+            if (store == null || line == null || line.Count < 2) return 0;
+            Vector2 a = line[0], b = line[line.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 1f) return 0;
+            Vector2 dir = (b - a) / len, right = new Vector2(dir.Y, -dir.X), n = dumpRight ? right : -right;
+            var zs = new double[9];
+            for (int i = 0; i < 9; ++i) { Vector2 p = Vector2.Lerp(a, b, i / 8f); zs[i] = store.SampleHeight(Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0), Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0)); }
+            Array.Sort(zs);
+            double target = zs[4] + (highDump ? 10.0 : 0.0);
+            const float cell = 5f, rTip = 25f;
+            var seen = new HashSet<long>();
+            double room = 0;
+            float yaw = MathF.Atan2(n.Y, n.X);
+            for (float d = MathF.Min(20f, len * 0.1f); d <= len - MathF.Min(20f, len * 0.1f) + 1e-3f; d += 20f) {
+                Vector2 stand = a + dir * d + n * (float)SpreaderAgent.BridgeLengthM;
+                for (int k = -5; k <= 5; ++k) {
+                    float ang = yaw + k * (10f * MathF.PI / 180f);
+                    Vector2 tip = stand + new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * (float)SpreaderAgent.BoomLengthM;
+                    int cx0 = (int)MathF.Floor((tip.X - rTip) / cell), cx1 = (int)MathF.Floor((tip.X + rTip) / cell);
+                    int cy0 = (int)MathF.Floor((tip.Y - rTip) / cell), cy1 = (int)MathF.Floor((tip.Y + rTip) / cell);
+                    for (int cy = cy0; cy <= cy1; ++cy)
+                        for (int cx = cx0; cx <= cx1; ++cx) {
+                            float x = (cx + 0.5f) * cell, y = (cy + 0.5f) * cell;
+                            if ((x - tip.X) * (x - tip.X) + (y - tip.Y) * (y - tip.Y) > rTip * rTip) continue;
+                            if (x < 1f || y < 1f || x > store.WidthMetres - 1.0 || y > store.HeightMetres - 1.0) continue;
+                            if (!seen.Add(((long)cy << 32) | (uint)cx)) continue;
+                            double z = store.SampleHeight(x, y);
+                            if (z < target) room += (target - z) * cell * cell;
+                        }
+                }
+            }
+            return room;
         }
 
         static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
