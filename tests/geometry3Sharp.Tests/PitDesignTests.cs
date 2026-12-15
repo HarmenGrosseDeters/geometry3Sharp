@@ -504,6 +504,40 @@ namespace geometry3Sharp.Tests
             Assert.InRange(maxR, rimR - run - 3 * cell, rimR - run + 3 * cell);
         }
 
+        static double WideBowl(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+
+        [Fact]
+        public void Fit_Narrowing_SamplesTheSeamBaseOverTheFloor_NotAtTheCentre_AndIgnoresNonFiniteSamples()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            // a seam that dips toward +x: the deepest base over the floor lies at its +x end
+            var dip = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520 - 0.05 * (x - 3000), narrowDown: true);
+            Assert.NotNull(dip.Floor);
+            double minOver = dip.Floor.Vertices.Min(v => -520 - 0.05 * (v.X - 3000));
+            Assert.True(dip.DesignFloorZ <= minOver + 1e-6, $"design floor {dip.DesignFloorZ} not at or below the seam base over the floor {minOver}");
+            Assert.True(dip.DesignFloorZ < -520 - 1);                                               // deeper than the centre value
+            Assert.True(dip.UncappedBenchCount * p.BenchHeightM >= dip.ContourLevel - dip.DesignFloorZ - 1e-9);   // the stair reaches the rim
+            // a NaN base at part of the floor does not poison the result
+            var nan = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => x < 2900 ? double.NaN : -520, narrowDown: true);
+            Assert.NotNull(nan.Floor); Assert.True(double.IsFinite(nan.DesignFloorZ));
+            // a NaN base at the centre means no seam: no narrowing
+            var none = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN, narrowDown: true);
+            Assert.True(double.IsFinite(none.DesignFloorZ) || none.Floor == null);
+        }
+
+        [Fact]
+        public void Fit_Narrowing_NeverRaisesTheFloorAboveTheRim_AndRefusesRimsThatLeaveTheWindow()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            var above = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -100, narrowDown: true);
+            Assert.NotNull(above.Floor);
+            Assert.Equal(above.ContourLevel, above.DesignFloorZ, 9);                                // a seam base above the rim level: the floor stays at the rim
+            // a seam so deep that no rim inside the 4 km window can hold the stair: no floor, instead of a rim that is cut by the window
+            var deep = PitFit.FromTerrain(WideBowl, 1000, 1000, 5000, 5000, cell, p, 0.9, 0.9, (x, y) => -1000, narrowDown: true);
+            Assert.Null(deep.Floor);
+            Assert.Contains("holds the machine", deep.Note);
+        }
+
         [Fact]
         public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
         {

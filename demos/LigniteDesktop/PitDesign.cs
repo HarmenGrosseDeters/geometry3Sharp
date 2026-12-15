@@ -416,7 +416,7 @@ namespace LigniteDesktop
     public sealed class PitFitResult
     {
         public PitFloor Floor;
-        /// <summary> FloorZ = the contour level of the floor outline; the design floor is <see cref="DesignFloorZ"/> (use that one for PitDesignParameters.FloorZ) </summary>
+        /// <summary> FloorZ = the contour level of the floor outline (with narrowDown: the level of the rim, whose floor lies inside it); the design floor is <see cref="DesignFloorZ"/> (use that one for PitDesignParameters.FloorZ) </summary>
         public double FloorZ, ContourLevel, MinZ, HighZ, InscribedM;
         /// <summary> height of the design floor: the contour level, or lower when a seam base is given (the design then deepens the floor to the seam base) </summary>
         public double DesignFloorZ;
@@ -467,6 +467,7 @@ namespace LigniteDesktop
         /// at the first level where the largest inscribed circle holds the machine's stand-off and belt (belt offset + 60 m).
         /// </summary>
         public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9, Func<double, double, double> seamBaseZ = null, bool narrowDown = false)
+            // narrowDown (needs seamBaseZ): the flooded hull is taken as the rim, the floor lies the stair's run inside it; a rim that reaches the window edge is not accepted. Without seamBaseZ it only adds the edge rule.
         {
             p ??= new PitDesignParameters();
             int nx = (int)Math.Floor((x1 - x0) / cellM), ny = (int)Math.Floor((y1 - y0) / cellM);
@@ -516,10 +517,10 @@ namespace LigniteDesktop
                 if (bd < need) continue;
                 var floor = new PitFloor(hull, bx, by);
                 var rim = floor; int narrowBenches = 0; double narrowFloorZ = double.NaN;
-                if (narrowDown && seamBaseZ != null) {
+                if (narrowDown && seamBaseZ != null && double.IsFinite(seamBaseZ(probe.Cx, probe.Cy))) {
                     // the hull is the rim at this level: the floor lies the stair's run inside it, at the seam base found over that floor
                     double zs = seamBaseZ(probe.Cx, probe.Cy); PitFloor nf = null; int nb = 0;
-                    for (int it = 0; it < 6 && double.IsFinite(zs); ++it) {
+                    for (int it = 0; it < 6; ++it) {
                         nb = Math.Max(1, (int)Math.Ceiling((level - zs) / p.BenchHeightM));
                         double run = (nb - 1) * StairCycle(p) + p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
                         var inner = OffsetInward(hull, run);
@@ -527,9 +528,15 @@ namespace LigniteDesktop
                         PoleOf(inner, cellM, out double ix, out double iy, out double id);
                         if (id < need) { nf = null; break; }
                         nf = new PitFloor(inner, ix, iy);
-                        double zmin = Math.Min(seamBaseZ(ix, iy), seamBaseZ(nf.Cx, nf.Cy));
-                        foreach (var v in nf.Vertices) zmin = Math.Min(zmin, seamBaseZ(v.X, v.Y));
-                        if (!double.IsFinite(zmin) || Math.Abs(zmin - zs) < 1e-6 || (int)Math.Ceiling((level - zmin) / p.BenchHeightM) == nb) { zs = Math.Min(zs, zmin); break; }
+                        // the seam base over the floor: its minimum at the pole, the centre and the vertices (non-finite samples are ignored)
+                        double zmin = double.PositiveInfinity;
+                        void Sample(double sx, double sy) { double v = seamBaseZ(sx, sy); if (double.IsFinite(v)) zmin = Math.Min(zmin, v); }
+                        Sample(ix, iy); Sample(nf.Cx, nf.Cy); foreach (var v in nf.Vertices) Sample(v.X, v.Y);
+                        if (double.IsInfinity(zmin)) break;                         // no finite sample: keep the centre value
+                        int need2 = Math.Max(1, (int)Math.Ceiling((level - zmin) / p.BenchHeightM));
+                        // the floor of nb benches is wide enough for the seam base found over it; a deeper seam needs more benches (and a smaller floor): go on;
+                        // a shallower one (the smaller floor of the previous step) keeps nb, whose crest then lies at or above the rim, which costs nothing (the design is min(terrain, stair))
+                        if (need2 <= nb) { zs = Math.Min(zs, zmin); break; }
                         zs = zmin;
                     }
                     if (nf == null) continue;
