@@ -16,11 +16,11 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> InputNames() { return ClusterMoveFixtures.InputNames(); }
         public static IEnumerable<object[]> BooleanCases() { return ClusterMoveFixtures.BooleanCases(); }
 
-        static MeshRoundingRepair Repair(string name, out DMesh3 mesh, bool cluster, bool diag, bool check = false, bool keep = false)
+        static MeshRoundingRepair Repair(string name, out DMesh3 mesh, bool cluster, bool diag, bool check = false, bool keep = false, bool contact = true)
         {
             MeshRoundingRepair.CheckOnThisThread = check;
             try {
-                return ClusterMoveFixtures.Repair(name, out mesh, r => { r.ClusterMove = cluster; r.CollectDiagnostics = diag; r.CollectClusterCandidates = keep; });
+                return ClusterMoveFixtures.Repair(name, out mesh, r => { r.ClusterMove = cluster; r.CollectDiagnostics = diag; r.CollectClusterCandidates = keep; r.CollectContact = contact; });
             } finally {
                 MeshRoundingRepair.CheckOnThisThread = false;
             }
@@ -51,6 +51,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ClusterMoveFixtures.Fingerprint(off, mOff), ClusterMoveFixtures.Fingerprint(keep, mKeep));
             Assert.Equal(Stage(off), Stage(keep));
             Assert.Equal(Lines(on.Diagnostics), Lines(keep.Diagnostics));
+            // (and without the near-contact measurement, MeshRoundingRepairClusterContactTests; not in check mode, where a fourth run of the
+            // hub pyramid would pass the 5 s of a test)
+            if (check == false) {
+                MeshRoundingRepair noContact = Repair(name, out DMesh3 mNoContact, cluster, diag: true, contact: false);
+                Assert.Equal(ClusterMoveFixtures.Fingerprint(off, mOff), ClusterMoveFixtures.Fingerprint(noContact, mNoContact));
+                Assert.Equal(Stage(off), Stage(noContact));
+            }
             Assert.NotNull(on.Diagnostics);
             // (no proposal of the stage left in place: every later position read is the mesh's)
             Assert.False(on.ClusterProposalLeftOpen);
