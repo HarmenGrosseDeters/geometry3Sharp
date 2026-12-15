@@ -557,6 +557,7 @@ namespace gs
             int[] done_redo = OuterFaceIncremental ? new int[reference.MaxTriangleID] : null;
             while (left.Count > 0 && OuterFaceRounds < MaxOuterFaceRounds) {
                 OuterFaceRounds++;
+                long probeT0 = System.Diagnostics.Stopwatch.GetTimestamp(), probeRedo0 = OuterFaceRedoFaces; double probeRedoMs = 0; int probePasses = 0;
                 int[] cand = left.ToArray();
                 // per face: outer; a double layer (no jump at any test point); the lowest mean winding number of its points
                 bool[] outer = new bool[cand.Length], twin = new bool[cand.Length];
@@ -646,6 +647,7 @@ namespace gs
                         for (int i = 0; i < cand.Length; ++i) if (redo[i] && done_redo[cand[i]] != OuterFaceRounds) list.Add(i);
                         if (list.Count == 0)
                             break;
+                        probePasses++; long probeR0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         OuterFaceRedoFaces += list.Count;
                         int[] items = list.ToArray();
                         gParallel.BlockStartEnd(0, items.Length - 1, (start, end) => {
@@ -653,6 +655,7 @@ namespace gs
                                 judge(items[q]);
                         }, 64, serial);
                         foreach (int i in items) done_redo[cand[i]] = OuterFaceRounds;
+                        probeRedoMs += (System.Diagnostics.Stopwatch.GetTimestamp() - probeR0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                     }
                 }
                 double maxMean = double.NegativeInfinity;
@@ -674,7 +677,7 @@ namespace gs
                     OuterFacesConverged = true;
                     break;
                 }
-                { long h = 1469598103934665603L; for (int i = 0; i < cand.Length; ++i) h = (h ^ (outer[i] ? 1 : twin[i] ? 2 : 3) ^ ((long)cand[i] << 2)) * 1099511628211L; System.Console.Error.WriteLine("fm_round " + OuterFaceRounds + " cand=" + cand.Length + " removed=" + removed + " left=" + left.Count + " h=" + h.ToString("x") + " t=" + System.Environment.TickCount64); }   // (PROBE of #2818)
+                { long h = 1469598103934665603L; for (int i = 0; i < cand.Length; ++i) h = (h ^ (outer[i] ? 1 : twin[i] ? 2 : 3) ^ ((long)cand[i] << 2)) * 1099511628211L; System.Console.Error.WriteLine("fm_round " + OuterFaceRounds + " cand=" + cand.Length + " removed=" + removed + " left=" + left.Count + " h=" + h.ToString("x") + " t=" + System.Environment.TickCount64 + " redo=" + (OuterFaceRedoFaces - probeRedo0) + " passes=" + probePasses + " redoms=" + (long)probeRedoMs + " judgems=" + (long)((System.Diagnostics.Stopwatch.GetTimestamp() - probeT0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency)); }   // (PROBE of #2818)
                 removedByRound.Add(removed);
                 if (removedByRound.Count >= OuterFaceStallRounds) {
                     long recent = 0;
