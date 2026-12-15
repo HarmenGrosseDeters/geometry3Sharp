@@ -21,6 +21,8 @@ It also keeps a reached distance that is at most 16 Eps of the extent above the 
 
 On flat thin strips (aspect ratio beyond about 1e5) the keep test holds almost nowhere, since the windows' error bounds grow to the strip's length. The chord rule keeps every reached vertex there (2622 of 2622 on the strip family, 27 before). On curved strips it keeps those whose geodesic is the straight distance (1148 of 2507). The run still ends in `WindowLimit` there. Where two sources lie within that tolerance of a kept vertex, its `NearestSource` can differ from the one a complete run reports, as at any tie.
 
+`MeshGeodesicDistance` achieves about `2 % + 0.5 * meanEdge` on smooth, nearly uniform meshes away from sources and cut loci. Two CAD regimes fall outside that envelope (#2750): on strongly graded meshes with tiny fillets next to coarse flat faces, `heat` can fall well below the straight-line distance (enable `IntrinsicRefine = true`); on thin walls, coils, sharp creases, or high-genus shapes, fixed-time diffusion oversmooths (`5–40 %`, possibly above Dijkstra). Use `PolyhedralGeodesicDistance` when guaranteed metric bounds are required.
+
 All intrinsic and geodesic math uses correctly rounded `CoreMath` elementary functions, so results are meant to be bit-identical across operating systems, CPUs, and .NET runtimes; the cross-platform determinism harness (`tools/DeterminismHarness`) checks the geodesic cases, no test method pins it.
 
 ---
