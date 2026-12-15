@@ -170,11 +170,15 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           # the latest earlier scheduled run that finished successfully; its artifact `report` holds its rows (artifacts expire after 90 days: then there is nothing to compare)
-          PREV=$(gh api "repos/$REPO/actions/workflows/real-data-scanned-sets.yml/runs?event=schedule&status=success&per_page=10" --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].id // empty")
-          if [ -z "$PREV" ]; then echo "No earlier successful scheduled run: nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          set -o pipefail
+          shopt -s nullglob
+          PREV=$(gh api "repos/$REPO/actions/workflows/real-data-scanned-sets.yml/runs?event=schedule&status=success&per_page=10" --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].id // empty") || PREV=""   # (a failed API call is "nothing to compare", not a red report)
+          if [ -z "$PREV" ]; then echo "No earlier successful scheduled run (or the run list could not be read): nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
           mkdir -p prev
-          gh run download "$PREV" --repo "$REPO" --name report --dir prev || { echo "The previous scheduled run $PREV has no downloadable report (expired?): nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
-          { echo "Previous scheduled run: $PREV"; echo; python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py compare --previous prev/art/rows-*.jsonl --current art/rows-*.jsonl; } | tee -a report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          gh run download "$PREV" --repo "$REPO" --name report --dir prev || { echo "The previous scheduled run $PREV has no downloadable report (expired, or the download failed; see the log above): nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          P=(prev/art/rows-*.jsonl); C=(art/rows-*.jsonl)
+          if [ ${#P[@]} -eq 0 ] || [ ${#C[@]} -eq 0 ]; then echo "The previous report ($PREV) or this run has no rows: nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          { echo "Previous scheduled run: $PREV"; echo; python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py compare --previous "${P[@]}" --current "${C[@]}"; } | tee -a report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

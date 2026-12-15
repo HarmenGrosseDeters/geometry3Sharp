@@ -151,6 +151,23 @@ class Compare(unittest.TestCase):
             self.assertIn("new failure-like cases: 1: a-repair", t)
             self.assertIn("no longer failure-like: 1: b-repair", t)
 
+    def test_a_row_without_a_case_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            rows = [("a-repair", "ok", {})]
+            prev = self.write(d, "p.jsonl", rows); cur = self.write(d, "c.jsonl", rows)
+            for p in (prev, cur):
+                with open(p, "a") as f:
+                    f.write(json.dumps({"id": "x", "module": "repair", "verdict": "refused"}) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(s.compare([prev], [cur]), 0)
+            self.assertIn("1 cases in both", out.getvalue())
+
+    def test_the_compare_step_stops_on_errors_and_handles_an_empty_glob(self):
+        t = Workflow.text(self)
+        step = t[t.index("Against the previous scheduled run"):]
+        self.assertIn("set -o pipefail", step)
+        self.assertIn("shopt -s nullglob", step)
+
     def test_no_common_cases_is_said_not_hidden(self):
         with tempfile.TemporaryDirectory() as d:
             prev = self.write(d, "p.jsonl", [("a-repair", "ok", {})]); cur = self.write(d, "c.jsonl", [("z-repair", "ok", {})])

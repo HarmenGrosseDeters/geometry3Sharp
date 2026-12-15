@@ -235,7 +235,7 @@ FAILURE_LIKE = ("refused", "defects", "exception", "timeout", "process failed", 
 def case_rows(paths):
     seen = {}
     for r in tm.load_rows(paths):
-        if r.get("id") != CANARY:
+        if r.get("case") is not None and r.get("id") != CANARY:      # (a row without a case cannot be matched between two runs)
             seen.setdefault(r.get("case"), r)
     return seen
 
