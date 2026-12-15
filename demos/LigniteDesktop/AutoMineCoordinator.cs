@@ -104,6 +104,11 @@ namespace LigniteDesktop
         public double LastStandRangeM { get; private set; }
         public double MaxStandRangeM { get; private set; }
         public const double StandRangeLimitM = 1.5;
+        /// <summary> where the first stand above the range limit was found (diagnostic) </summary>
+        public string WorstStandNote { get; private set; }
+        /// <summary> stands that had to be levelled again on arrival because the ground under them had changed since the move was planned </summary>
+        public int StandRegrades { get; private set; }
+        public double LastRegradeAfterM { get; private set; }
         /// <summary> Stations skipped because no route within the grade limit could be found or built. </summary>
         public int BlockedStations { get; private set; }
         public string BlockedReason { get; private set; } = "";
@@ -248,10 +253,18 @@ namespace LigniteDesktop
         {
             LastStandRangeM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
             MaxStandRangeM = Math.Max(MaxStandRangeM, LastStandRangeM);
+            if (LastStandRangeM > StandRangeLimitM + 1e-6 && WorstStandNote == null) WorstStandNote = $"stand {StationIndex + 1}/{Stations.Count} at ({Pos.X:F0},{Pos.Y:F0}) range {LastStandRangeM:F2} m, phase {Phase}, access roads {AccessRoadsBuilt}, ramps {RampsBuilt}, pivot dist {(Stations.Count > 0 ? Vector2.Distance(Pos, Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)].Pivot) : 0):F1} m";
         }
 
         void SetupStationTerraces(DgmTileStore store, Station st, bool snapPose)
         {
+            // I6 at arrival: the stand was graded when the move was planned, but other machines (spreaders, dozer work, another excavator's cut) may have changed the ground under the pivot since.
+            // The dozers level it again before the machine cuts; the work is booked as stand earthwork.
+            if (GradeStands && FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5) > StandRangeLimitM) {
+                GradeStand(store, Pos, store.SampleHeight(Pos.X, Pos.Y));
+                ++StandRegrades;
+                LastRegradeAfterM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            }
             NoteStand(store);
             double standZ = store.SampleHeight(Pos.X, Pos.Y);
             double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
