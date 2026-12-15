@@ -550,6 +550,7 @@ namespace gs
             }
             DMesh3 copy = new DMesh3(reference, false, MeshComponents.None);
             Func<Vector3d, double> winding = referenceTree.FastWindingNumber;
+            DMeshAABBTree3 probeTree = referenceTree;
             OuterFaceRounds = 0;
             OuterFacesConverged = left.Count == 0;
             var removedByRound = new List<int>();
@@ -655,6 +656,22 @@ namespace gs
                                 judge(items[q]);
                         }, 64, serial);
                         foreach (int i in items) done_redo[cand[i]] = OuterFaceRounds;
+                        if (pass == 0) {   // (PROBE of #2818: the points summed exactly per face, redo faces against the others, 256 each)
+                            long sr = 0, so = 0; int nr = 0, no = 0;
+                            int stepR = Math.Max(1, items.Length / 256), stepO = Math.Max(1, cand.Length / 256);
+                            for (int q = 0; q < items.Length; q += stepR) {
+                                int tid = cand[items[q]]; Vector3d a0 = Vector3d.Zero, b0 = Vector3d.Zero, c0 = Vector3d.Zero; reference.GetTriVertices(tid, ref a0, ref b0, ref c0);
+                                Vector3d dd = offset * MeshAnalysisNormals.TriNormal(reference, tid); Vector3d pc = (a0 + b0 + c0) / 3;
+                                sr += probeTree.FastWindingExactTriangleCount(pc + dd) + probeTree.FastWindingExactTriangleCount(pc - dd); nr++;
+                            }
+                            for (int i = 0; i < cand.Length; i += stepO) {
+                                if (redo[i]) continue;
+                                int tid = cand[i]; Vector3d a0 = Vector3d.Zero, b0 = Vector3d.Zero, c0 = Vector3d.Zero; reference.GetTriVertices(tid, ref a0, ref b0, ref c0);
+                                Vector3d dd = offset * MeshAnalysisNormals.TriNormal(reference, tid); Vector3d pc = (a0 + b0 + c0) / 3;
+                                so += probeTree.FastWindingExactTriangleCount(pc + dd) + probeTree.FastWindingExactTriangleCount(pc - dd); no++;
+                            }
+                            System.Console.Error.WriteLine("fm_exact round=" + OuterFaceRounds + " redo_mean=" + (nr > 0 ? sr / (2.0 * nr) : -1).ToString("F1") + " other_mean=" + (no > 0 ? so / (2.0 * no) : -1).ToString("F1") + " nr=" + nr + " no=" + no);
+                        }
                         probeRedoMs += (System.Diagnostics.Stopwatch.GetTimestamp() - probeR0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
                     }
                 }
@@ -689,6 +706,7 @@ namespace gs
                 var tree = new DMeshAABBTree3(copy, true);
                 tree.FastWindingNumber(Vector3d.Zero);      // cache before parallel use
                 winding = tree.FastWindingNumber;
+                probeTree = tree;
             }
             var removedIds = new List<int>();
             foreach (int tid in reference.TriangleIndices())

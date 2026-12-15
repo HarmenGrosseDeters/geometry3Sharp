@@ -110,6 +110,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
         try:
             p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout, env=dict(os.environ, G3_FM_ARM=("par" if arm == "noavx" else arm), **({"DOTNET_EnableAVX512F": "0"} if arm == "noavx" else {})))
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+            ex = re.findall(r"fm_exact round=\d+ redo_mean=\S+ other_mean=\S+ nr=\d+ no=\d+", p.stderr or "")
+            if got and ex:
+                got[0]["fm_exact"] = ex[:70]
             rr = re.findall(r"fm_round (\d+) cand=(\d+) removed=(\d+) left=(\d+) h=(\w+) t=(\d+)( redo=\d+ passes=\d+ redoms=\d+ judgems=\d+)?", p.stderr or "")
             if got and rr:
                 got[0]["fm_rounds"] = [" ".join(y for y in x if y) for x in rr[:70]]
@@ -126,6 +129,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             st = re.search(r"measure_stacks_begin(.*?)measure_stacks_end", err, re.S)
             if st:
                 got[0]["stacks"] = re.sub(r"/\S+", "<path>", st.group(1))[-7000:]
+            ex = re.findall(r"fm_exact round=\d+ redo_mean=\S+ other_mean=\S+ nr=\d+ no=\d+", err)
+            if ex:
+                got[0]["fm_exact"] = ex[:70]
             rr = re.findall(r"fm_round (\d+) cand=(\d+) removed=(\d+) left=(\d+) h=(\w+) t=(\d+)( redo=\d+ passes=\d+ redoms=\d+ judgems=\d+)?", err)
             if rr:
                 got[0]["fm_rounds"] = [" ".join(y for y in x if y) for x in rr[:70]]
