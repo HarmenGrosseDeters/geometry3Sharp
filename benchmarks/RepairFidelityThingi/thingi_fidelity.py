@@ -98,8 +98,17 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             got = [{"verdict": "timeout", "timeout_s": timeout}]
+            # the tool's stderr marker after Apply() (bytes or str on a timeout): a timeout with a marker is a slow measure, one without it a slow Apply()
+            err = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+            m = re.search(r"apply_done ms=(\d+)", err)
+            if m:
+                got[0]["apply_done_ms"] = int(m.group(1))
+            got[0]["apply_done"] = bool(m)
+            stages = re.findall(r"measure_stage (\w+) t_ms=(\d+)", err)
+            if stages:
+                got[0]["last_measure_stage"], got[0]["last_measure_stage_ms"] = stages[-1][0], int(stages[-1][1])
         r = got[0]
         r.update({"case": c["case"], "id": c["id"], "mode": c["mode"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
         with open(out, "a") as f:

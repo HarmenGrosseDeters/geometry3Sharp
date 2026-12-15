@@ -2181,8 +2181,8 @@ namespace gs
         internal static bool WedgeApexShiftConsistentEnabled = false;
         /// <summary> Probe switch (#2363, default off): the legacy convex corner polyhedron is clipped in the absolute work frame (the plane rhs of a shifted patch exact there), as the wedges are, instead of the normalized frame. </summary>
         internal static bool CornerAbsoluteFrameEnabled = false;
-        /// <summary> Probe switch (#2764, default off): the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the whole operation sees the same input for every order of the input triangles. Not combined with face provenance. </summary>
-        internal bool CanonicalInputOrderEnabled = false;
+        /// <summary> Default on (#2764): the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
+        public bool CanonicalInputOrderEnabled = true;
 
         /// <summary>
         /// One shifted plane per offset plane (#2363, the per-plane face rule): the faces of a patch of nearly coplanar faces share one canonical normal, but their

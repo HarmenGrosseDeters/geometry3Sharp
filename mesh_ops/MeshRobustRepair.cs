@@ -471,10 +471,9 @@ namespace gs
         /// <summary> the solidify fallback, if it ran (for its statistics); null otherwise </summary>
         public MeshWindingNumberSolidify Solidify;
         /// <summary>
-        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason): Apply() also returns
-        /// true with an unclean solidify result when the alpha wrap is off or failed. Set by every successful Apply()
-        /// from the checks it ran anyway (the repair, exact resolve and wrap results are clean by the checks or by
-        /// construction).
+        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason).
+        /// Every Apply() that returns true leaves ResultReason == "" and NotCleanReason(Mesh, CheckSelfIntersections) == "";
+        /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
         public string ResultReason = "";
         /// <summary> why the solidify result was not used ("" if it was or did not run) </summary>
@@ -482,8 +481,9 @@ namespace gs
         /// <summary> true if the result is the alpha wrap (last resort) </summary>
         public bool UsedAlphaWrap;
         /// <summary>
-        /// why the alpha wrap result was not used ("" if it was or did not run): its Status and Error, eg a result that
-        /// misses the guarantees (then the solidify result is used, or Apply() returns false)
+        /// why the alpha wrap result was not accepted ("" if accepted or did not run): its Status and Error, a coarse/part-not-kept
+        /// guard (then the solidify result is judged), or NotCleanReason if the wrap itself was not clean (then the wrap stays in
+        /// Mesh with UsedAlphaWrap true, ResultReason = WrapReason, and Apply() returns false)
         /// </summary>
         public string WrapReason = "";
         /// <summary> the alpha wrap fallback, if it ran; null otherwise </summary>
@@ -583,10 +583,12 @@ namespace gs
         /// Repair, check, and solidify if needed (see class comment). On success Mesh is the result.
         /// </summary>
         /// <returns>
-        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite), or if
-        /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed; Mesh is then not replaced. Also false with
+        /// true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "" (a clean repaired mesh in Mesh).
+        /// false if cancelled, if the input is empty, if its diagonal is not finite (ResultReason ScaleNotFinite) or coordinates are out of range (OutsideRange), if
+        /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
+        /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
         /// LostFarPart, LostSeparatePart (a closed part) or LostFarOpenPart (an open part), the result in Mesh, if a separable part of an input
-        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh). true otherwise, also for an unclean solidify result (when the wrap is off or failed): check ResultReason.
+        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity.
         /// </returns>
         public bool Apply()
         {
@@ -946,6 +948,8 @@ namespace gs
         internal bool PassThroughFellBack { get; private set; }
         /// <summary> (tests) called with the result of the others before it is checked against the passed parts (the geometry of the solidify and the wrap grows by about a cell) </summary>
         internal Action<DMesh3> PassThroughTestHook;
+        /// <summary> (tests) called with the wrapped mesh in apply_core right before the AlphaWrap clean check </summary>
+        internal Action<DMesh3> AfterAlphaWrapTestHook;
         bool passThroughOff;
 
         /// <summary> (tests, benchmarks: an A/B in one build) Apply() without the final lost-part check (MeshRobustRepairLostParts) </summary>
@@ -965,8 +969,7 @@ namespace gs
         // apply_checked, then the final lost-part check (MeshRobustRepairLostParts, F1 of docs/design/ROBUST_REPAIR_SCALE_FREE_STUDY.md): a
         // separable part of the input that the result does not reach, judged against the part's own size, makes Apply() false. Reasons: an open
         // part LostFarOpenPart; a closed part LostFarPart where the input's components lie far apart compared to their size (the far-part
-        // switch, global_scale_share > 0: the meaning of LostFarPart), else LostSeparatePart. A ResultReason the stages set (eg an unclean
-        // solidify) is kept after it ("; "). The earlier cleanups and checks judge sizes against the scene or the largest component, so a small
+        // switch, global_scale_share > 0: the meaning of LostFarPart), else LostSeparatePart. The earlier cleanups and checks judge sizes against the scene or the largest component, so a small
         // part could be lost with true. The parts are taken before the repair, which changes the mesh in place
         bool apply_reported()
         {
@@ -1222,8 +1225,10 @@ namespace gs
                 if (ok) {
                     // the union is judged as a whole: the degenerate area of NotCleanReason is relative to all triangles, which a part far
                     // away from the rest can make too large (the parts are unchanged, but the union is not clean by that criterion). Then the
-                    // input is repaired as a whole as before; only if that fails too, the union is returned, reported as ScaleDisparity
-                    if (ResultReason == "" && NotCleanReason(Mesh, CheckSelfIntersections) != "") {
+                    // input is repaired as a whole as before; only if that fails too, the union is returned, reported as ScaleDisparity (or
+                    // the defect reason itself if the union failed a non-degenerate check)
+                    string unionReason = not_clean_reason(Mesh, CheckSelfIntersections);
+                    if (unionReason != "") {
                         DMesh3 union = Mesh;
                         Mesh = original;
                         reset_outputs_keeping_attempt();
@@ -1237,7 +1242,7 @@ namespace gs
                         }
                         Mesh = union;       // (the diagnostics are those of the failed repair as a whole)
                         PassedThroughTriangles = passedTriangles;
-                        ResultReason = ScaleDisparity;
+                        ResultReason = unionReason == "degenerate triangles" ? ScaleDisparity : unionReason;
                         return false;
                     }
                 }
@@ -1858,6 +1863,7 @@ namespace gs
                 Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
                     GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
                     NestingCheck = false,       // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    RetryOnSelfIntersections = false,   // (#2665: the repair judges the contour itself and reads its own unclean reasons; unchanged here)
                     SkipFinalGapCheck = true    // (the repair does not read HiddenGapEdges / HiddenWallEdges)
                 };
                 solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
@@ -1992,6 +1998,14 @@ namespace gs
                     Mesh = wrapped;
                     UsedAlphaWrap = true;
                     angle_stats(wrapped, out AlphaWrapMinAngleDegrees, out AlphaWrapMaxAngleDegrees, out AlphaWrapShareAbove170);
+                    AfterAlphaWrapTestHook?.Invoke(wrapped);
+                    // (#2733) Apply() returns true only when NotCleanReason(Mesh, CheckSelfIntersections) is empty
+                    string wrapClean = not_clean_reason(wrapped, CheckSelfIntersections);
+                    if (wrapClean != "") {
+                        WrapReason = wrapClean;
+                        ResultReason = wrapClean;
+                        return false;
+                    }
                     // a wrap of both sides of a surface that is no solid (an open sheet, holes the fill did not close) is a thin shell around it: a
                     // clean mesh, but no repair of the input (#1575). Detected, not repaired: the shell stays in Mesh
                     if (is_thin_shell(wrapped, AlphaWrap.UsedOffset, wrapFrom, reference)) {
@@ -2019,8 +2033,9 @@ namespace gs
             Mesh = Solidify.Result;
             UsedSolidify = true;
             ResultReason = SolidifyReason;
-            // a part replaced by a blob or a speck is no repair of it (the owner's rule: no silent loss of a part): false, the result in Mesh
-            return solidifyCoarse == false;
+            // a part replaced by a blob or a speck, or an unclean solidify result (eg self-intersections when the wrap is off, failed, or
+            // rejected), is not a clean repair (#2733): return false, keeping the result in Mesh and the reason in ResultReason
+            return solidifyCoarse == false && ResultReason == "";
         }
 
         // the cell the per-part guard judges a solidify result with: the coarse cell (with local refinement only the cells around thin walls and gaps
@@ -2044,8 +2059,8 @@ namespace gs
         /// <summary>
         /// WrapReason when the alpha wrap is not taken because it does not keep a part of the input that is small against alpha (#1882, #1930): the
         /// guard of SolidifyTooCoarse with alpha for the cell size (a part whose diagonal spans fewer than 16 alpha: its volume in the wrap differs from
-        /// its own by more than 25 %, or the wrap merges it with another part). Then the solidify result is judged as when the wrap fails (Apply() can
-        /// be true). Only with MinVolumeIoU &gt; 0; for 2 parts or more and up to 4096 components (the WrapTooCoarse guard stops at 64, and runs only above
+        /// its own by more than 25 %, or the wrap merges it with another part). Then the solidify result is judged as when the wrap fails (Apply() is
+        /// true only if the finished solidify is clean and not coarse; otherwise false with ResultReason = SolidifyReason). Only with MinVolumeIoU &gt; 0; for 2 parts or more and up to 4096 components (the WrapTooCoarse guard stops at 64, and runs only above
         /// the ratio 13)
         /// </summary>
         public const string WrapPartNotKept = "wrap rejected: a part of the input that is small against alpha is merged with another part or its volume is not kept";
@@ -2083,16 +2098,14 @@ namespace gs
         /// <summary>
         /// ResultReason of an Apply() that is false because an open part of the input is not in the result, where parts lie apart (a
         /// separable part: components whose bounding boxes, padded by 1e-3 of their own diagonals, meet no other part's; the result does
-        /// not reach it within a quarter of the part's own diagonal, see MeshRobustRepairLostParts). The result stays in Mesh. Any earlier
-        /// ResultReason follows after "; "
+        /// not reach it within a quarter of the part's own diagonal, see MeshRobustRepairLostParts). The result stays in Mesh
         /// </summary>
         public const string LostFarOpenPart = "scale disparity: an open part of the input is lost (parts apart compared to their size)";
         /// <summary>
         /// ResultReason of an Apply() that is false because a closed separable part of the input (see LostFarOpenPart) is not in the result,
         /// where the components do not lie far apart in the sense of LostFarPart (which is reported there). "Far apart" is the far-part
         /// switch of LostFarPart: two or more components and a triangle below the degenerate area of NotCleanReason, relative to all
-        /// triangles (also a sliver of the large part sets it), not a distance. The result stays in Mesh. Any earlier ResultReason follows
-        /// after "; "
+        /// triangles (also a sliver of the large part sets it), not a distance. The result stays in Mesh
         /// </summary>
         public const string LostSeparatePart = "a separate part of the input is lost (the result does not reach it)";
         /// <summary>
@@ -2302,7 +2315,7 @@ namespace gs
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half
         /// of the shell around it, so that the solid with the inner shell as a cavity differs from the union by more than half: the input is
         /// ambiguous (a hollow body whose inner wall has the wrong orientation, or an insert that fills its housing), and the repair does not decide it
-        /// silently. The result is the union and stays in Mesh. Any earlier ResultReason follows after "; "
+        /// silently. The result is the union and stays in Mesh
         /// </summary>
         public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
@@ -3001,7 +3014,7 @@ namespace gs
         internal bool SkipSolidifyForTests;
 
         /// <summary> ResultReason when the alpha wrap is a thin shell around the input's surface, which has a solid (volume of the reference more than twice the wrap's): holes wider than alpha that the fill did not close let the ball pass, and the wrap covers both sides of the surface. Apply() is false, the shell is in Mesh </summary>
-        public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid)";
+        public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid; a smaller WrapRelativeAlpha (a larger alpha) closes wider holes, or close the holes first, eg ConfigureRepair with MeshAutoRepair.HoleFillMode)";
         /// <summary> the shell test: the volume of the wrap is at most this many times area * offset (a wrap of both sides of a sheet has volume = area * offset: 2 * offset thick, the area counted on both sides; a solid has the volume of its size) </summary>
         internal const double ThinShellVolumeFactor = 2;
 
@@ -3275,9 +3288,9 @@ namespace gs
                     var first = resolve.Rounding;
                     int edits = 0;
                     if (separated.Count == 0) {
-                        // (the cleanup and CollapseSlivers above can add intersections: then counted below, as the
-                        // count of MeshRepairMetrics)
-                        if (editedAfterRounding == false)
+                        // (the cleanup and CollapseSlivers above can add intersections, and ScaleNotFinite / OutsideRange
+                        // skip the scan with RemainingIntersections == 0: then counted below by MeshRepairMetrics)
+                        if (editedAfterRounding == false && first.ScaleNotFinite == false && first.OutsideRange == false)
                             si = first.RemainingIntersections;
                     } else {
                         // (all of the mesh: the edits at the former contacts, which the safe rounding must not
@@ -3306,7 +3319,8 @@ namespace gs
                         edits = rounding.Collapses + rounding.Flips + rounding.Moves + rounding.Zips + rounding.VertexRemovals + rounding.RemovedTriangles;
                         if (edits > 0)
                             res = new DMesh3(res, true);
-                        si = rounding.RemainingIntersections;
+                        if (rounding.ScaleNotFinite == false && rounding.OutsideRange == false)
+                            si = rounding.RemainingIntersections;
                     }
                     ExactRoundingEdits.Add(new Index2i(first.Collapses + first.Flips + first.Moves + first.Zips + first.VertexRemovals + first.RemovedTriangles, edits));
                 }

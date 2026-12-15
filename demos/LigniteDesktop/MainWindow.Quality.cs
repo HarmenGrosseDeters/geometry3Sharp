@@ -45,6 +45,7 @@ namespace LigniteDesktop
                 }
                 Section_Changed(null, null);
                 UpdateQualityUi(model);
+                if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
                 QualityExpander?.BringIntoView();
                 if (model != null && model.Ok)
                     Say($"Tet block model ready (synthetic demo data): {model.RemainingTotalTonnes / 1e6:F1} Mt remaining in ground ({model.RemainingRecords.Count} tets).");
@@ -78,7 +79,7 @@ namespace LigniteDesktop
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine("SYNTHETIC DEMO DATA — procedural boreholes, not a certified resource estimate.");
+            sb.AppendLine("NON-CERTIFIED / SYNTHETIC DEMO DATA — procedural boreholes, not a resource estimate.");
             sb.AppendLine(m.Ok ? "Status: OK" : $"Status: FAILED ({m.Status}: {m.Error})");
             sb.AppendLine($"Seed {m.Seed} · Boreholes {m.Boreholes.Count} · Density {m.DensityTPerM3.ToString("F2", CultureInfo.InvariantCulture)} t/m³ in bank (assumed; MJ/kg as-received)");
             sb.AppendLine($"Whole seam: {(m.WholeTotalTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt (surface {(m.WholeSurfaceVolumeM3 / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mm³, {m.WholeRecords.Count} tets)");
@@ -126,7 +127,7 @@ namespace LigniteDesktop
                     status = m.Status.ToString(),
                     error = m.Error,
                     synthetic = true,
-                    disclaimer = "Synthetic demo data from procedural boreholes; not a certified resource estimate.",
+                    disclaimer = "NON-CERTIFIED / synthetic demo data from procedural boreholes; not a resource estimate.",
                     densityTPerM3 = m.DensityTPerM3,
                     seed = m.Seed,
                     boreholes = m.Boreholes.Count,

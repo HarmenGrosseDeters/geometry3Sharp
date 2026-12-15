@@ -19,6 +19,7 @@ namespace geometry3Sharp.Tests
             var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
             net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks routing and conservation, not placement
 
             // Class 0 (topsoil): 1000 m3, Class 1 (sand): 2000 m3, Class 3 (lignite): 500 m3
             net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
@@ -34,8 +35,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3000.0, net.OverburdenDeliveredBankM3, 6);
             Assert.Equal(0.0, net.OverburdenInTransitBankM3, 6);
             Assert.Equal(0.0, net.CoalInTransitBankM3, 6);
-            Assert.Equal(3000.0, spreader.DumpedBankM3, 6);
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, spreader.DumpedLooseM3, 6);
+            Assert.Equal(3000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
+            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, (spreader.DumpedBankM3 + spreader.PendingBankM3) * SpreaderAgent.SwellFactor, 6);
         }
 
         [Theory]
@@ -62,7 +63,8 @@ namespace geometry3Sharp.Tests
             spreader.Step(2.0, store, net.DumpBenchSegment, out var touched, flushAll: true);
 
             Assert.NotEmpty(touched);
-            Assert.Equal(5000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // what the terrain did not take (height quantisation) stays in the buffer
+            Assert.True(spreader.PendingBankM3 < 5.0);
             Assert.True(store.SpoilLooseM3 > 0.0);
 
             float tipZ = store.SampleHeight(tip.X, tip.Y);
@@ -200,6 +202,8 @@ namespace geometry3Sharp.Tests
             var spreader = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;   // a void at the discharge point: the capacity limit, not a full envelope, is what is measured
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -303,7 +307,7 @@ namespace geometry3Sharp.Tests
             Assert.True(zNW > zCenter, "Expected NW horizon to be higher (dipping from NW? Wait: DipSlopeX<0, DipSlopeY>0 means higher ZRef at NW, so strata lie deeper/higher accordingly).");
             Assert.True(zCenter > zSE);
 
-            // Carve a slice at depth 390..420 m below ZRef (inside the 65 m Hauptfloez 380..445 m)
+            // Carve a slice at depth 390..420 m below ZRef (inside the assumed 70 m Hauptfloez 347..417 m)
             var coalStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
             // First excavate down to -290 m (depth 390 m), then take a 20 m cut down to -310 m (depth 410 m)
             coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 30.0, -290.0, 400.0, 4.0, out _);
@@ -314,7 +318,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCall()
+        public void McpBridgeServer_HandlesInitializeToolsListAndCall() => SyncAsync.Run(McpBridgeServer_HandlesInitializeToolsListAndCallAsync);
+        async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCallAsync()
         {
             using var mcp = new McpBridgeServer((name, args) =>
                 System.Threading.Tasks.Task.FromResult(new McpToolResult { Text = $"called:{name}" }), port: 0);
@@ -336,7 +341,7 @@ namespace geometry3Sharp.Tests
         public void SliceOptimizer_FindsHighCoalPlanAndComputesUncertaintyBounds()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
-            // Carve a deep pit exposing the Hauptfloez (380..445 m below ZRef=100 -> -280..-345 m)
+            // Carve a deep pit exposing the assumed Hauptfloez (347..417 m below ZRef=100 -> -247..-317 m)
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -300.0, 420.0, 1.0, out _);
             double beforeExcavated = store.ExcavatedM3;
 
@@ -408,6 +413,7 @@ namespace geometry3Sharp.Tests
 
             net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks the start distance and conservation, not placement
             net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
 
             double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
@@ -423,7 +429,7 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(250.0, net.CoalDeliveredBankM3, 6);
             Assert.Equal(1000.0, net.OverburdenDeliveredBankM3, 6);
-            Assert.Equal(1000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(1000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
         }
         [Fact]
         public void UiStrings_HasCompleteDeAndEnTranslations()
@@ -438,7 +444,9 @@ namespace geometry3Sharp.Tests
         public void AutoBandruecken_ShiftsFaceConveyorAndBenchAfterFullPass()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            // a 10 m deep pit: the face above the stand is within the 12 m high window (a cut under a higher face would leave ground overhanging and is
+            // refused, owner rule 2026-12-15; the unit would then skip every strip)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 70.0, 120.0, 0.8, out _);
             var net = new ConveyorNetwork();
             var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
             var fastTestSpec = new G3Demos.Demos.ExcavatorSpec {
@@ -530,6 +538,134 @@ namespace geometry3Sharp.Tests
             double minLen = dz / Math.Tan(6.0 * Math.PI / 180.0);
             Assert.True(TerrainPlanner.PathLength(route) >= minLen * 0.95, $"Ramp path {TerrainPlanner.PathLength(route):F0} m too short for dZ={dz:F1} m at 6 deg.");
         }
+
+        [Fact]
+        public void DumpTerrace_ConservesVolumeWithoutOverfill_AndBuildsFlatReposeTerrace()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 60.0);
+            // Carve a wide 20 m deep pit (floor 40 m -> cap 60 m): a full 24 deg cone takes ~42,200 m3
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, 40.0, 30.0, 2.0, out _);
+            double tanRepose = Math.Tan(24.0 * Math.PI / 180.0);
+
+            // Small batch (250 m3) must NOT overfill to a 50,000 m3 frustum hill
+            store.DumpTerrace(500.0, 500.0, 60.0, 250.0, tanRepose, out double placedSmall);
+            Assert.InRange(placedSmall, 240.0, 260.0);
+            Assert.True(store.SampleHeight(500.0, 500.0) <= 60.05f);
+
+            // Large batch (120,000 m3 > 42,200 m3 cone) fills up to a flat horizontal 60 m plateau without exceeding requested volume
+            store.DumpTerrace(500.0, 500.0, 60.0, 120_000.0, tanRepose, out double placedLarge);
+            Assert.InRange(placedLarge, 117_000.0, 121_500.0);
+            Assert.InRange(store.SampleHeight(500.0, 500.0), 59.5f, 60.05f);
+            Assert.InRange(store.SampleHeight(508.0, 500.0), 59.5f, 60.05f);
+            // Outer slope must respect angle of repose (never steeper than tanRepose + small quantization tolerance)
+            for (int r = 10; r <= 90; r += 5) {
+                double slope = Math.Abs(store.SampleHeight(500.0 + r, 500.0) - store.SampleHeight(500.0 + r + 5.0, 500.0)) / 5.0;
+                Assert.True(slope <= tanRepose + 0.12, $"Outer dump slope {slope:F2} exceeded repose {tanRepose:F2} at r={r}");
+            }
+        }
+
+        [Fact]
+        public void SpreaderAgent_SmoothCrawlerTravel_NeverTeleportsAndReversesAtBeltEnd()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var dumpLine = new List<Vector2> { new Vector2(200f, 300f), new Vector2(460f, 300f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine);
+            var spreader = new SpreaderAgent { Mode = DumpMode.Tiefschuettung, TargetLiftM = 0.0, DumpToRight = true };
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            double lockedPlanum = spreader.BenchPlanumZ;
+            double maxJumpPerTick = 0.0;
+            bool sawReverse = false;
+            double prevDist = spreader.BswDistanceM;
+
+            for (int i = 0; i < 1600; ++i) {
+                if (i % 10 == 0) spreader.ReceiveOverburden(1, 300.0);
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+                double jump = Math.Abs(spreader.BswDistanceM - prevDist);
+                if (jump > maxJumpPerTick) maxJumpPerTick = jump;
+                prevDist = spreader.BswDistanceM;
+                if (spreader.TravelDirection < 0) sawReverse = true;
+            }
+
+            Assert.True(maxJumpPerTick <= spreader.CrawlerSpeedMs * 2.0 + 0.05,
+                $"Spreader teleported {maxJumpPerTick:F2} m in a single 2 s tick (max allowed {spreader.CrawlerSpeedMs * 2.0:F2} m).");
+            Assert.True(sawReverse, "Expected spreader to reach the end of the dump belt and reverse smoothly (Pendelbetrieb).");
+            Assert.Equal(lockedPlanum, spreader.BenchPlanumZ, 6);
+        }
+
+        [Fact]
+        public void ExcavatorBlockCut_CutsIncrementallyClearsInnerRingAndAvoidsWideStationCusps()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Create a straight bench wall at x >= 490 rising to z = 95 m, plus a 6 m toe island at x = 455 (inside old 55 m InnerRadius!)
+            store.DumpTerrace(550.0, 500.0, 95.0, 500_000.0, 1.5, out _);
+            store.DumpHeap(455.0, 500.0, 800.0, 0.8, out _);
+            float islandBefore = store.SampleHeight(455.0, 500.0);
+            Assert.True(islandBefore > 72.0f, $"Expected test toe island > 72 m, got {islandBefore}");
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Spec = b
+            };
+            var line = new List<Vector2> { new Vector2(490f, 455f), new Vector2(490f, 545f) };
+            var passes = MiningPlan.Build(line, opts);
+            var stations = passes.SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 5, $"Expected overlapping station spacing <= 18 m, got only {stations.Count} stations.");
+            for (int i = 0; i + 1 < stations.Count; ++i)
+                Assert.True(Vector2.Distance(stations[i].Pivot, stations[i + 1].Pivot) <= 20f);
+
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", b, line, stations, opts);
+            var touched = new HashSet<int>();
+
+            // Verify incremental cutting starts during the very first sweep (before station 0 completes)
+            for (int i = 0; i < 60 && unit.StationIndex == 0; ++i)
+                unit.Step(2.0f, 0.05f, store, net, touched);
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "Expected incremental carving during the first boom sweep.");
+
+            // Complete the first pass across all stations and verify the inner-ring toe island (r = 35 m < InnerRadius) is cleared
+            for (int i = 0; i < 12000; ++i)
+                unit.Step(4.0f, 0.05f, store, net, touched);
+            float islandAfter = store.SampleHeight(455.0, 500.0);
+            Assert.True(islandAfter < islandBefore - 1.5f, $"Expected inner-ring toe island to be cleared ({islandBefore:F1} -> {islandAfter:F1} m).");
+        }
+
+        [Fact]
+        public void AutoMineCoordinator_SeparatesMiningAndDumpSides_AndRelocatesCleanly()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 90.0);
+            // Asymmetric pit: steep virgin wall on East (+X around x=720), flatter stepped terrace on West (-X around x=300)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 220.0, 10.0, 90.0, 1.4, out _);
+            store.CarveSector(320.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 170.0, 45.0, 55.0, 0.35, out _);
+
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            coord.BuildAndStart(store, net, 2, 1, opts);
+
+            Assert.Equal(2, coord.Excavators.Count);
+            Assert.Single(coord.Spreaders);
+            Assert.Equal(DumpMode.Tiefschuettung, coord.Spreaders[0].agent.Mode);
+            Assert.Equal(0.0, coord.Spreaders[0].agent.TargetLiftM, 6);
+
+            // Relocate excavator and spreader explicitly and verify deterministic updates
+            coord.RelocateExcavator(store, net, new Vector2(680f, 520f), opts);
+            Assert.InRange(Vector2.Distance(coord.Excavators[0].BenchLine[0], new Vector2(680f, 520f)), 0f, 5f);
+
+            coord.RelocateSpreader(store, net, new Vector2(280f, 480f), DumpMode.Hochschuettung);
+            Assert.Equal(DumpMode.Hochschuettung, coord.Spreaders[0].agent.Mode);
+            Assert.InRange(Vector2.Distance(coord.Spreaders[0].dumpBench.Points[0], new Vector2(280f, 480f)), 0f, 5f);
+        }
     }
 
     /// <summary> Mass balance of the mine demo: what was requested for the dump versus what the terrain actually received. </summary>
@@ -571,7 +707,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> The gap that motivated the balance: without room at the tip nothing reaches the terrain, yet the old counters booked the full request as dumped and as spoil. </summary>
         [Fact]
-        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheRequestIsAReportedDeviation()
+        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheSpoilStaysInTheSpreader()
         {
             var (store, net, spreader) = Rig(pit: false);
             var before = Snapshot(store);
@@ -582,9 +718,13 @@ namespace geometry3Sharp.Tests
             double measured = SummedHeightGain(store, before);
             Assert.Equal(measured, spreader.PlacedLooseM3, 0);
             Assert.Equal(measured, store.SpoilLooseM3, 0);
-            Assert.Equal(5000.0 * SpreaderAgent.SwellFactor, store.SpoilRequestedLooseM3, 6);
+            // what the terrain could not take is no longer a lost "deviation": it went back into the buffer and the request books only count what was dumped
+            Assert.Equal(spreader.DumpedLooseM3, store.SpoilRequestedLooseM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);
+            Assert.True(spreader.PendingBankM3 > 1000.0, "the unplaced spoil must wait in the spreader");
+            Assert.True(spreader.ReturnedLooseM3 > 1000.0);
             Assert.Equal(spreader.DumpedLooseM3 - measured, spreader.DumpDeviationLooseM3, 0);
-            Assert.True(spreader.DumpDeviationLooseM3 > 1000.0, "the unplaced request must show up as a deviation");
+            Assert.True(Math.Abs(spreader.DumpDeviationLooseM3) < 0.02 * 5000.0 * SpreaderAgent.SwellFactor);
         }
 
         [Fact]
@@ -640,7 +780,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3500.0, end.EnqueuedBankM3, 6);
             Assert.Equal(500.0, end.CoalDeliveredBankM3, 6);
             Assert.Equal(3000.0, end.SpreaderReceivedBankM3, 6);
-            Assert.Equal(0.0, end.SpreaderPendingBankM3, 6);
+            Assert.Equal(3000.0, end.SpreaderDumpedBankM3 + end.SpreaderPendingBankM3, 6);   // what the small pit could not take waits in the spreader
             Assert.Equal(0.0, end.SpreaderRoutingLossBankM3, 6);
             Assert.Equal(500.0 * 1.3, end.CoalDeliveredTonnes, 6);
             // the pit was carved by hand without the belt: booked as removed without belt, nothing unbooked except the synthetic enqueue
@@ -649,7 +789,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(store.ExcavatedM3, end.RemovedWithoutBeltBankM3, 6);
             Assert.Equal(-3500.0, end.MinedUnbookedBankM3, 6);   // enqueued without a carve in the store: shown, not hidden
             // bank, loose and tonnes stay separate quantities
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
+            Assert.Equal(end.SpreaderDumpedBankM3 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
             Assert.Equal(end.DumpRequestedLooseM3 - end.DumpPlacedLooseM3, end.DumpDeviationLooseM3, 9);
         }
 
@@ -780,6 +920,344 @@ namespace geometry3Sharp.Tests
             // a clone shares tiles it has not written; the id still sees them
             var c = a.Clone();
             Assert.Equal(MinePlan.TerrainRefOf(a).Id, MinePlan.TerrainRefOf(c).Id);
+        }
+
+        [Fact]
+        public void AutoExcavator_ComputeBoomPitchForTerrace_InvertsDrawExcavatorKinematics()
+        {
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            double standZ = 50.0;
+            double dx = spec.Reach - 4.0;
+            double dz0 = spec.Wheel * 0.5 + 1.0 - 30.0;
+
+            foreach (double relFloor in new[] { 22.0, 11.0, 0.0, -8.0 }) {
+                double terraceFloorZ = standZ + relFloor;
+                float pitch = AutoExcavatorUnit.ComputeBoomPitchForTerrace(spec, standZ, terraceFloorZ);
+                // Exact forward kinematics of Dx11Viewport.DrawExcavatorAt (CreateRotationY(pitch) * Translate(4,0,30))
+                double hubZ = standZ + 30.0 - dx * Math.Sin(pitch) + dz0 * Math.Cos(pitch);
+                double expectedHubZ = terraceFloorZ + spec.Wheel * 0.5 + 0.5;
+                Assert.True(Math.Abs(hubZ - expectedHubZ) < 0.05,
+                    $"relFloor={relFloor}: expected hubZ={expectedHubZ:F2}, got {hubZ:F2} (pitch={pitch:F4})");
+                if (relFloor >= 10.0)
+                    Assert.True(pitch < -0.08f, $"Upper terrace (+{relFloor} m) must lift boom UP (negative Y-rot), got {pitch:F4}");
+                if (relFloor <= -6.0)
+                    Assert.True(pitch > 0.05f, $"Deep cut ({relFloor} m) must dip boom DOWN (positive Y-rot), got {pitch:F4}");
+            }
+        }
+
+        [Fact]
+        public void AutoExcavator_CutsTopDownInMultipleTerraces_AndRaisesBoomForUpperTerrace()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Build a 28 m tall straight bench wall (z = 98 m) immediately ahead of the excavator line at x = 490 (y = 440..560)
+            store.DumpTerrace(545.0, 460.0, 98.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 98.0, 900_000.0, 1.5, out _);
+
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Terraces = 0,
+                TopDown = true,
+                Spec = spec
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            // Must decompose a 28 m high wall into >= 2 top-down terraces, starting at the TOP with boom lifted UP
+            Assert.True(unit.TerraceCount >= 2, $"Expected >= 2 top-down terraces on 28 m face, got {unit.TerraceCount}");
+            Assert.Equal(0, unit.TerraceIndex);
+            double topTerraceFloor = unit.ActiveTerraceFloorZ;
+            Assert.True(topTerraceFloor > 82.0, $"Terrace 0 must start near top of 28 m wall (> 82 m), got {topTerraceFloor:F1}");
+            Assert.True(unit.BoomPitch < -0.10f, $"Boom must be pitched UP (negative Y-rot) on top terrace, got {unit.BoomPitch:F3}");
+
+            float initialTopPitch = unit.BoomPitch;
+            var touched = new HashSet<int>();
+
+            // Step until Terrace 0 finishes and switches to Terrace 1 (stepping down)
+            int safety = 0;
+            while (unit.TerraceIndex == 0 && unit.StationIndex == 0 && safety++ < 4000)
+                unit.Step(3.0f, 0.05f, store, net, touched);
+
+            Assert.Equal(1, unit.TerraceIndex);
+            Assert.Equal(0, unit.StationIndex);
+            Assert.True(unit.ActiveTerraceFloorZ < topTerraceFloor - 4.0,
+                $"Terrace 1 floor ({unit.ActiveTerraceFloorZ:F1}) must step DOWN below Terrace 0 ({topTerraceFloor:F1})");
+
+            // Crucial top-down invariant: during Terrace 0, the wall at x=494..496 MUST NOT have been undercut down to standZ=70
+            float wallZAfterTopTerrace = store.SampleHeight(495.0, 470.0);
+            Assert.True(wallZAfterTopTerrace >= topTerraceFloor - 1.5f,
+                $"Top terrace undercut the lower bench! Expected >= {topTerraceFloor - 1.5f:F1} m, got {wallZAfterTopTerrace:F1} m");
+
+            // Let boom hoist lower onto Terrace 1 and verify pitch increased (boom moved downward)
+            for (int i = 0; i < 40; ++i) unit.Step(2.0f, 0.05f, store, net, touched);
+            Assert.True(unit.BoomPitch > initialTopPitch + 0.04f,
+                $"Expected boom to lower for Terrace 1 ({initialTopPitch:F3} -> {unit.BoomPitch:F3})");
+        }
+
+        [Fact]
+        public void AutoExcavator_SweepFrontIsMonotonicWithoutBackwardJitter_AndMaintainsRealisticRate()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DumpTerrace(545.0, 460.0, 96.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 96.0, 900_000.0, 1.5, out _);
+
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 30f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Spec = spec
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            float prevSlew = unit.BoomSlew;
+            int cutTicks = 0;
+            // Step across Terrace 0 with 2 s ticks; BoomSlew must never jump backwards during the sweep
+            for (int i = 0; i < 600 && unit.TerraceIndex == 0 && unit.StationIndex == 0; ++i) {
+                unit.Step(2.0f, 0.05f, store, net, touched);
+                if (unit.TerraceIndex == 0 && unit.StationIndex == 0) {
+                    Assert.True(unit.BoomSlew >= prevSlew - 1e-5f,
+                        $"BoomSlew snapped backwards on tick {i}: {prevSlew:F5} -> {unit.BoomSlew:F5}");
+                    prevSlew = unit.BoomSlew;
+                    cutTicks++;
+                }
+            }
+            Assert.True(cutTicks > 10, "Expected multiple cutting ticks across Terrace 0.");
+            Assert.True(unit.WheelSpin < 0f, $"Bucket wheel must spin upward-cutting (negative Y-rot), got {unit.WheelSpin:F2}");
+
+            // Effective throughput must respect <= 1.0x capacity AND avoid thin-shave quantization starvation (>= 50% of nominal when in rock)
+            double elapsedSec = cutTicks * 2.0 + unit.CooldownSeconds;
+            double looseRate = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor / elapsedSec * 3600.0;
+            Assert.True(looseRate <= spec.CapacityLooseM3PerHour * 1.0001, $"Exceeded capacity: {looseRate:F0} m3/h");
+            Assert.True(looseRate >= spec.CapacityLooseM3PerHour * 0.50, $"Starved throughput (quantization loss?): {looseRate:F0} m3/h");
+        }
+
+        [Fact]
+        public void AutoExcavator_AdvancesCrawlerBetweenStations_AndNeverStallsAfterStation0()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DumpTerrace(545.0, 460.0, 92.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 92.0, 900_000.0, 1.5, out _);
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var fast = new G3Demos.Demos.ExcavatorSpec {
+                Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach,
+                CapacityLooseM3PerHour = 120_000
+            };
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 24f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 70f,
+                BatterDeg = 55f,
+                Spec = fast
+            };
+            var line = new List<Vector2> { new Vector2(490f, 455f), new Vector2(490f, 545f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 4);
+
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            bool sawAdvancing = false;
+            double excAtStation1Start = 0.0;
+            bool reachedStation1Pos = false;
+
+            for (int i = 0; i < 4000; ++i) {
+                unit.Step(3.0f, 0.05f, store, net, touched);
+                if (unit.Phase == ExcavatorPhase.Advancing) sawAdvancing = true;
+                if (!reachedStation1Pos && unit.StationIndex >= 1 && Vector2.Distance(unit.Pos, stations[1].Pivot) < 1.5f) {
+                    reachedStation1Pos = true;
+                    excAtStation1Start = unit.ExcavatedBankM3;
+                }
+                if (reachedStation1Pos && unit.StationIndex >= 2 && unit.ExcavatedBankM3 > excAtStation1Start + 500.0)
+                    break;
+            }
+
+            Assert.True(sawAdvancing, "Expected excavator to enter Advancing phase after completing Station 0.");
+            Assert.True(reachedStation1Pos, $"Expected crawler to physically move to Station 1 ({stations[1].Pivot}), stuck at {unit.Pos}.");
+            Assert.True(unit.StationIndex >= 2, $"Expected progress past Station 1, got StationIndex={unit.StationIndex}.");
+            Assert.True(unit.ExcavatedBankM3 > excAtStation1Start + 500.0, "Expected continued excavation at Station 1.");
+        }
+
+        [Fact]
+        public void BuildLevelDumpBenchLine_StaysLevelAndNeverCrossesSteepBenchSlope()
+        {
+            // Flat bench at z=50 m bounded by a +30 m steep wall (x >= 560) and a -30 m pit drop (x <= 420)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            store.DumpTerrace(625.0, 420.0, 80.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(625.0, 580.0, 80.0, 900_000.0, 1.5, out _);
+            store.CarveSector(310.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 100.0, 20.0, 40.0, 1.5, out _);
+
+            var seed = new Vector2(490f, 500f);
+            float seedZ = store.SampleHeight(seed.X, seed.Y);
+            Assert.InRange(seedZ, 49.0f, 51.0f);
+
+            var line = AutoMineCoordinator.BuildLevelDumpBenchLine(store, seed, desiredLenM: 440f);
+            Assert.Equal(2, line.Count);
+            float len = Vector2.Distance(line[0], line[1]);
+            Assert.True(len >= 200f, $"Expected a long north-south level bench along the corridor, got length {len:F1} m.");
+
+            // Every point along the Kippstrossenband must stay strictly level (within +/- 4 m and <= 7.5 deg slope)
+            double maxTan = Math.Tan(7.5 * Math.PI / 180.0);
+            for (int i = 0; i <= 16; ++i) {
+                Vector2 p = Vector2.Lerp(line[0], line[1], i / 16f);
+                float z = store.SampleHeight(p.X, p.Y);
+                Assert.True(MathF.Abs(z - seedZ) <= 4.0f, $"Dump bench climbed/descended at ({p.X:F0},{p.Y:F0}): z={z:F1} vs seed={seedZ:F1}");
+                Assert.True(store.Gradient(p.X, p.Y, 10.0) <= maxTan, $"Dump bench crossed steep slope at ({p.X:F0},{p.Y:F0})");
+            }
+        }
+
+        [Fact]
+        public void Spreader_RefusesToClimbSteepSlope_DuringShiftAndTravel_AndPitchesBoomCorrectly()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            // Steep +28 m wall immediately east of x = 515 (and across the north end of a north-south belt at y >= 570)
+            store.DumpTerrace(580.0, 460.0, 78.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(490.0, 650.0, 78.0, 900_000.0, 1.5, out _);
+
+            var net = new ConveyorNetwork();
+            // Place a dump belt running south->north from flat bench (490, 350) straight into the +28 m wall at (490, 640)
+            var dumpLine = new List<Vector2> { new Vector2(490f, 350f), new Vector2(490f, 640f) };
+            net.BuildTopology(store, new Vector2(200f, 500f), dumpLine);
+
+            var spreader = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, DumpToRight = false };
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Assert.True(spreader.BoomPitch < 0f, $"Hochschuettung must lift boom UP (negative Y-rot), got {spreader.BoomPitch:F3}");
+
+            // Shifting +24 m east (toward +X, right of south->north belt = negative left-normal) into the +28 m wall MUST be refused
+            Assert.False(spreader.IsShiftTrackLevel(store, net.DumpBenchSegment, -40f),
+                "Shift onto +28 m wall must be rejected by IsShiftTrackLevel.");
+
+            // Drive spreader north along the belt: it must stop & reverse before climbing the +28 m wall at y ~ 570
+            spreader.ReceiveOverburden(1, 500_000.0);
+            double maxVisitedZ = spreader.BswZ;
+            for (int i = 0; i < 600; ++i) {
+                spreader.Step(5.0, store, net.DumpBenchSegment, out _);
+                if (spreader.BswZ > maxVisitedZ) maxVisitedZ = spreader.BswZ;
+            }
+            Assert.True(maxVisitedZ <= 56.5, $"Spreader climbed steep wall! Max BSW Z={maxVisitedZ:F1} m (bench=50 m).");
+
+            // Tiefschuettung boom pitch check
+            spreader.Mode = DumpMode.Tiefschuettung;
+            spreader.SyncPoseFromBsw(store, net.DumpBenchSegment);
+            Assert.True(spreader.BoomPitch > 0f, $"Tiefschuettung should dip boom gently down (positive Y-rot), got {spreader.BoomPitch:F3}");
+        }
+
+        [Fact]
+        public void AutoExcavator_MultiTerraceCut_ProducesSmoothBatterSlopeWithoutVerticalCliff()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Wide 26 m tall plateau ahead of x = 490..650 so the full 38 deg slope (~33 m run) fits cleanly inside the wall
+            store.DumpTerrace(545.0, 460.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(595.0, 460.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(595.0, 520.0, 96.0, 1_800_000.0, 1.5, out _);
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var fast = new G3Demos.Demos.ExcavatorSpec {
+                Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach,
+                CapacityLooseM3PerHour = 200_000
+            };
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 30f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 60f,
+                BatterDeg = 38f,
+                Spec = fast
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
+            unit.SyncGround(store);
+            Assert.True(unit.TerraceCount >= 2);
+
+            var touched = new HashSet<int>();
+            int safety = 0;
+            while (unit.StationIndex == 0 && safety++ < 4000)
+                unit.Step(3.0f, 0.05f, store, net, touched);
+            Assert.True(unit.StationIndex >= 1, "Expected Station 0 to finish all top-down terraces.");
+
+            // Measure radial profile along the center of Station 0's cut arc (due +X from Pivot)
+            Vector2 piv = stations[0].Pivot;
+            double rOut = MiningPlan.OuterRadius(opts);
+            double zToe = store.SampleHeight(piv.X + rOut - 2.0, piv.Y);
+            Assert.True(zToe <= 72.0, $"Expected toe cut down to ~70 m, got {zToe:F1} m.");
+
+            double maxStepSlopeDeg = 0.0;
+            for (double r = rOut - 2.0; r <= rOut + 42.0; r += 2.0) {
+                double z0 = store.SampleHeight(piv.X + r, piv.Y);
+                double z1 = store.SampleHeight(piv.X + r + 2.0, piv.Y);
+                double slopeDeg = Math.Atan(Math.Abs(z1 - z0) / 2.0) * 180.0 / Math.PI;
+                if (slopeDeg > maxStepSlopeDeg) maxStepSlopeDeg = slopeDeg;
+            }
+            Assert.True(maxStepSlopeDeg <= 48.0,
+                $"Multi-terrace cut left an oversteep vertical cliff ({maxStepSlopeDeg:F1} deg vs 38 deg target)!");
+        }
+
+        [Fact]
+        public void DumpTerrace_OnSteepPitDrop_SlopesAtReposeAngleWithoutVerticalCurtain()
+        {
+            // Flat bench at z = 80 m dropping into a 40 m deep pit floor at z = 40 m
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(600.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, 40.0, 60.0, 1.0, out _);
+
+            double tanRepose = Math.Tan(24.0 * Math.PI / 180.0);
+            // Dump many small 300 m3 batches right over the 40 m pit drop (exact trigger of the old rMax=28 m vertical curtain)
+            double cx = 500.0, cy = 500.0;
+            double totalPlaced = 0.0;
+            for (int i = 0; i < 200; ++i) {
+                store.DumpTerrace(cx, cy, 80.0, 300.0, tanRepose, out double p);
+                totalPlaced += p;
+            }
+            Assert.True(totalPlaced > 40_000.0, $"Expected substantial spoil placed into pit void, got {totalPlaced:F0} m3.");
+
+            // Check radial profile downhill into the pit (+X toward x=600): no vertical curtain > 36 deg on dumped spoil!
+            double maxSpoilSlopeDeg = 0.0;
+            for (double x = cx; x <= cx + 120.0; x += 2.0) {
+                double z0 = store.SampleHeight(x, cy);
+                double z1 = store.SampleHeight(x + 2.0, cy);
+                // Only inspect cells raised above the original 40 m pit floor
+                if (z0 <= 41.0 && z1 <= 41.0) continue;
+                double slopeDeg = Math.Atan(Math.Abs(z1 - z0) / 2.0) * 180.0 / Math.PI;
+                if (slopeDeg > maxSpoilSlopeDeg) maxSpoilSlopeDeg = slopeDeg;
+            }
+            Assert.True(maxSpoilSlopeDeg <= 36.0,
+                $"DumpTerrace created a steep vertical curtain ({maxSpoilSlopeDeg:F1} deg vs 24 deg repose)!");
         }
     }
 }

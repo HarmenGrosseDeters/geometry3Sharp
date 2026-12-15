@@ -42,7 +42,7 @@ TESTED = ("success", "failure")
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
 REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
-NEWER = ("tier-rule", "net11")
+NEWER = ("tier-rule", "net11", "linux-tools")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
 
@@ -75,8 +75,7 @@ def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
     (then the run tests everything). runs: the completed ci.yml runs of the branch, newest first (dicts with id, head_sha, head_branch);
     jobs_of(run) -> its jobs; diff(a, b) -> the changed paths between two commits, or None if git cannot tell"""
     last, last_jobs = None, []
-    for run in [r for r in runs if r.get("id") != run_id and r.get("head_branch") == branch
-                and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
+    for run in [r for r in runs if r.get("id") != run_id and r.get("head_branch") == branch and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
         try:
             jobs = jobs_of(run)
             if tested(jobs):

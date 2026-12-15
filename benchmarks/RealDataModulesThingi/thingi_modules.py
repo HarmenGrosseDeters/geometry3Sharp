@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "contour", "slice2d", "repair")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 60000, "contour": 60000, "slice2d": 200000, "repair": 200000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "contour", "slice2d", "repair", "alphawrap_frame")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -96,6 +96,13 @@ def load_rows(paths):
                         pass
     return rows
 
+def case_env(module):
+    """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
+    env = dict(os.environ)
+    if module in ("remesh", "remesh_ext"):
+        env["DOTNET_TieredCompilation"] = "0"
+    return env
+
 def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     start = time.time()
@@ -107,7 +114,7 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
             got = [{"verdict": "not run", "error": "shard deadline"}]
         else:
             try:
-                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout)
+                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout, env=case_env(c["module"]))
                 got = []
                 for l in p.stdout.splitlines():
                     if l.startswith("{"):
@@ -145,10 +152,12 @@ METRICS = {
     "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
-    "remesh": [r"(default|safe)_hausdorff_over_target", r"(default|safe)_ms", r"(default|safe)_tris"],
+    "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
+    "remesh_ext": [r"(pmp|noguard|budgeted)_hausdorff_over_target", r"pmp_tool_ms", r"(noguard|budgeted)_ms", r"(pmp|noguard|budgeted)_tris", r"(pmp|noguard|budgeted)_quality_(mean|min)"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
+    "alphawrap_frame": [r"hd_over_alpha", r"hd_control_over_alpha", r"hd_loss_ratio", r"tris_ratio", r"wrap_p_ms", r"wrap_c_ms"],
 }
 
 def summary(paths):

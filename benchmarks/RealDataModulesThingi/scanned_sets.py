@@ -215,6 +215,10 @@ def summary(paths, require_canary=False):
             mr = [r for r in rs if r.get("module") == m]
             bad = [r for r in mr if r.get("verdict") in ("refused", "defects", "exception", "timeout", "process failed", "load-failed", "not run")]
             lo, hi = wilson(len(bad), len(mr))
+            if m == "repair":
+                unchecked = sum(1 for r in mr if r.get("si_checked") is False)
+                if unchecked:
+                    print(f"\nrepair: {unchecked} inputs without the self-intersection flag in defects_in (too many triangles for the check)")
             print(f"\n{m}: {len(mr)} cases, {len(bad)} refused or failed ({100.0 * len(bad) / len(mr):.1f} %, 95 % Wilson {100 * lo:.1f} to {100 * hi:.1f} %)")
     print()
     import tempfile
@@ -226,6 +230,39 @@ def summary(paths, require_canary=False):
         tm.summary([f])
     return 0 if ok is True or (ok is None and not require_canary) else 2
 
+FAILURE_LIKE = ("refused", "defects", "exception", "timeout", "process failed", "load-failed", "not run")
+
+def case_rows(paths):
+    seen = {}
+    for r in tm.load_rows(paths):
+        if r.get("case") is not None and r.get("id") != CANARY:      # (a row without a case cannot be matched between two runs)
+            seen.setdefault(r.get("case"), r)
+    return seen
+
+def compare(prev_paths, cur_paths):
+    """the failure-like rows of this run against the previous run of the same sample (same seeded cases): counts, the share over 20 s, the cases that changed"""
+    prev, cur = case_rows(prev_paths), case_rows(cur_paths)
+    common = sorted(set(prev) & set(cur))
+    print(f"## Against the previous run: {len(common)} cases in both (this run {len(cur)}, previous {len(prev)})\n")
+    if not common:
+        print("no common cases (a different sample or an empty previous run): nothing to compare")
+        return 0
+    def bad(r): return r.get("verdict") in FAILURE_LIKE
+    def slow(r): return (tm.num(r, "apply_s") or 0) > 20
+    def line(name, f):
+        a, b = sum(1 for k in common if f(prev[k])), sum(1 for k in common if f(cur[k]))
+        print(f"| {name} | {a} | {b} | {b - a:+d} |")
+    print("| on the common cases | previous | this run | change |\n|---|---|---|---|")
+    line("failure-like (refused, defects, exceptions, timeouts)", bad)
+    line("refused (Apply() false)", lambda r: r.get("verdict") == "refused")
+    line("apply_true_not_clean", lambda r: "apply_true_not_clean" in (r.get("defects") or {}))
+    line("repair over 20 s", slow)
+    new = [k for k in common if bad(cur[k]) and not bad(prev[k])]
+    gone = [k for k in common if bad(prev[k]) and not bad(cur[k])]
+    print(f"\nnew failure-like cases: {len(new)}" + (": " + ", ".join(new[:10]) + (" ..." if len(new) > 10 else "") if new else ""))
+    print(f"no longer failure-like: {len(gone)}" + (": " + ", ".join(gone[:10]) + (" ..." if len(gone) > 10 else "") if gone else ""))
+    return 0
+
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -233,6 +270,7 @@ def main():
     p.add_argument("--count", type=int, default=0); p.add_argument("--meta-shard", default="000-000"); p.add_argument("--min-faces", type=int, default=1000)
     p.add_argument("--max-faces", type=int, default=50000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
+    p = sp.add_parser("compare"); p.add_argument("--previous", nargs="+", required=True); p.add_argument("--current", nargs="+", required=True)
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--require-canary", action="store_true")
     a = ap.parse_args()
     if a.cmd == "plan":
@@ -244,6 +282,8 @@ def main():
         plan(a.out, a.dataset, mods, a.count, a.meta_shard, a.min_faces, a.max_faces, a.shard, a.shards, [i for i in a.ids.split(",") if i])
     elif a.cmd == "fetch":
         fetch(a.dir, a.cases)
+    elif a.cmd == "compare":
+        sys.exit(compare(a.previous, a.current))
     else:
         sys.exit(summary(a.paths, a.require_canary))
 

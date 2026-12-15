@@ -15,8 +15,19 @@ namespace g3
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, MaxIterations }
         public class Settings
         {
-            public int MaxIterations = 50;
+            /// <summary>Iteration limit, default 200 (50 before #2655; with the default <see cref="EnergyTolerance"/> most solves end far earlier).</summary>
+            public int MaxIterations = 200;
             public double RelativeTolerance = 1e-8;
+            /// <summary>
+            /// Energy-based stop (#2655; default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
+            /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
+            /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
+            /// Must be 0 or finite and positive.
+            /// </summary>
+            public double EnergyTolerance = 1e-6;
+            /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
+            public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
             /// <summary>
@@ -38,6 +49,16 @@ namespace g3
             public bool BacktrackToClean = false;
             /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement; checked only when <see cref="BacktrackToClean"/> is set). Default 6. The trials start from the default start, not from the caller's initial positions.</summary>
             public int BacktrackSteps = 6;
+            /// <summary>
+            /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
+            /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value sets the iteration limit of each trial to that many, replacing <see cref="MaxIterations"/> for the trials in either direction (a value above <see cref="MaxIterations"/> gives the trials a larger budget than the first solve). A trial only has
+            /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
+            /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
+            /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
+            /// is <c>MaxIterations</c> unless it converged earlier. On the same data the converged pose at the returned fraction is itself clean in 63.7 % of the cases with 20
+            /// iterations and 79.5 % with 50 (the former default of <see cref="MaxIterations"/>, measured before the default became 200 with the energy stop), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
+            /// </summary>
+            public int BacktrackTrialIterations = 0;
         }
         /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
         public enum SelfIntersectionStatus
@@ -214,7 +235,8 @@ namespace g3
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
                    Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
-                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20));
+                   (Options.EnergyTolerance == 0 || (Options.EnergyTolerance > 0 && MathUtil.IsFinite(Options.EnergyTolerance) && Options.EnergyWindow >= 1 && Options.EnergyWindow <= 100)) &&
+                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20 && Options.BacktrackTrialIterations >= 0));
         }
 
         /// <summary>
@@ -415,7 +437,7 @@ namespace g3
                 double t = 0.5 * (lo + hi);
                 var scaled = new Dictionary<int, Vector3d>(handles.Count);
                 foreach (var h in handles) { Vector3d r = Mesh.GetVertex(h.Key); scaled[h.Key] = r + t * (h.Value - r); }
-                ResultInfo trial = SolveUnchecked(prep, scaled, null);
+                ResultInfo trial = SolveUnchecked(prep, scaled, null, Options.BacktrackTrialIterations);
                 if (trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh)) { best = trial; best.HandleFraction = t; lo = t; }
                 else hi = t;
             }
@@ -424,8 +446,9 @@ namespace g3
             return best;
         }
 
-        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
+        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions, int iterationLimit = 0)
         {
+            int maxIterations = iterationLimit > 0 ? iterationLimit : Options.MaxIterations;
             var result = new ResultInfo { Status = Status.InvalidInput };
             var ids = prep.Ids; int n = ids.Count; var toIndex = prep.ToIndex;
             if (handles.Count != prep.HandleIds.Count) return result;
@@ -590,9 +613,9 @@ namespace g3
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
             double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
-            double energyNow;
+            double energyNow; double[] energyHistory = null;
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
-            for (int iter = 0; iter < Options.MaxIterations; ++iter) {
+            for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
                 double motion = 0;
                 for (int k = 0; k < count; ++k) {
@@ -607,6 +630,17 @@ namespace g3
                     result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
                     result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                     return result;
+                }
+                if (Options.EnergyTolerance > 0) {
+                    // energy history: energyHistory[iter % window] holds the energy `window` iterations ago when read before it is overwritten
+                    int w = Options.EnergyWindow; if (energyHistory == null) energyHistory = new double[w];
+                    bool stalled = iter >= w && energyHistory[iter % w] - energyNow <= Options.EnergyTolerance * energyNow;
+                    energyHistory[iter % w] = energyNow;
+                    if (stalled) {
+                        result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
+                        result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
+                        return result;
+                    }
                 }
                 bool residualGrew = false;
                 if (depth > 0) {

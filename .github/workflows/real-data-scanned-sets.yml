@@ -2,11 +2,15 @@ name: Real-data checks on Objaverse and Google Scanned Objects
 
 # Issue #2729 (pre-registered hypotheses and kill rules there): the repair, and on request the other modules of benchmarks/RealDataModulesThingi, on two sets that Thingi10K and
 # ABC do not cover: Objaverse (artist scenes, polygon soups; only objects whose licence is CC-BY or CC0 are taken, the licence is read from the object's metadata) and the
-# Google Scanned Objects (CC-BY 4.0; scans; downloaded from the primary source, Gazebo Fuel). Manual only (workflow_dispatch, no other trigger): the models are fetched at run
-# time on a GitHub-hosted runner into a directory outside the repository; no model is committed, uploaded or pushed, a row holds no geometry. Read-only token, no secrets.
-# Every run has a canary case (two overlapping boxes, union volume 1.5); the report job fails when it is wrong, and lib_sha.txt names the checked-out commit.
-# Status: proposed by a PR, to be run only after the owner's OK (workflows are owner-only).
+# Google Scanned Objects (CC-BY 4.0; scans; downloaded from the primary source, Gazebo Fuel). Triggers: workflow_dispatch (both sets, the inputs below) and, since the owner's
+# OK of 2026-12-15, a weekly schedule (Sunday 03:00 UTC) that runs the Objaverse repair sample with the defaults below on master; GSO stays manual. The models are fetched at run
+# time on a GitHub-hosted runner into a directory outside the repository; no model is committed, uploaded or pushed, a row holds no geometry. Read-only token, no secrets
+# (the scheduled report reads the previous scheduled run's artifact with the job token, `actions: read`).
+# Every run has a canary case (two overlapping boxes, union volume 1.5); the report job fails when it is wrong or missing, and lib_sha.txt names the checked-out commit. The scheduled
+# sample is the same seeded 400 objects every week, so a change between two weeks comes from the library; the report ends with the failure-like rows against the previous week.
 on:
+  schedule:
+    - cron: '0 3 * * 0'
   workflow_dispatch:
     inputs:
       ref:
@@ -36,9 +40,13 @@ on:
       budget_s:
         description: 'Seconds per long step inside a case (5 to 300)'
         default: '60'
+      compare_previous:
+        description: 'Also compare with the previous scheduled run (a scheduled run always does; only the cases both runs have are compared)'
+        default: 'false'
 
 permissions:
   contents: read
+  actions: read     # (the report job downloads the previous scheduled run's rows)
 
 env:
   DOTNET_NOLOGO: true
@@ -58,14 +66,14 @@ jobs:
     steps:
       - id: m
         env:
-          DATASET: ${{ inputs.dataset }}
-          MODULES: ${{ inputs.modules }}
-          COUNT: ${{ inputs.count }}
-          META_SHARD: ${{ inputs.meta_shard }}
-          MAX_FACES: ${{ inputs.max_faces }}
-          SHARDS: ${{ inputs.shards }}
-          TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
+          DATASET: ${{ inputs.dataset || 'objaverse' }}   # (a scheduled run has no inputs: the defaults of the weekly Objaverse repair sample)
+          MODULES: ${{ inputs.modules || 'repair' }}
+          COUNT: ${{ inputs.count || '400' }}
+          META_SHARD: ${{ inputs.meta_shard || '000-000' }}
+          MAX_FACES: ${{ inputs.max_faces || '50000' }}
+          SHARDS: ${{ inputs.shards || '32' }}
+          TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
+          BUDGET_S: ${{ inputs.budget_s || '60' }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -96,34 +104,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Build the benchmark
         env:
-          DATASET: ${{ inputs.dataset }}
+          DATASET: ${{ inputs.dataset || 'objaverse' }}
         run: |
           dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; echo "dataset $DATASET"; } > lib_sha.txt
       - name: Plan and fetch the shard's objects (outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
-          DATASET: ${{ inputs.dataset }}
-          MODULES: ${{ inputs.modules }}
-          COUNT: ${{ inputs.count }}
-          META_SHARD: ${{ inputs.meta_shard }}
-          MAX_FACES: ${{ inputs.max_faces }}
+          SHARDS: ${{ inputs.shards || '32' }}
+          DATASET: ${{ inputs.dataset || 'objaverse' }}
+          MODULES: ${{ inputs.modules || 'repair' }}
+          COUNT: ${{ inputs.count || '400' }}
+          META_SHARD: ${{ inputs.meta_shard || '000-000' }}
+          MAX_FACES: ${{ inputs.max_faces || '50000' }}
         run: |
           S=benchmarks/RealDataModulesThingi/scanned_sets.py
           python3 -I $S plan cases.jsonl --dataset "$DATASET" --modules "$MODULES" --count "$COUNT" --meta-shard "$META_SHARD" --max-faces "$MAX_FACES" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases (every row is printed to the log)
         env:
-          TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
+          TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
+          BUDGET_S: ${{ inputs.budget_s || '60' }}
           G3_WELD: ${{ inputs.dataset == 'gso' && '1' || '0' }}   # (the OBJ files of the scans have an open seam per texture border: weld them first)
         run: |
           python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000
@@ -143,7 +151,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -154,6 +162,23 @@ jobs:
         run: |
           set -o pipefail
           python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py summary --require-canary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Against the previous scheduled run (same seeded sample)
+        if: ${{ github.event_name == 'schedule' || inputs.compare_previous == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # the latest earlier scheduled run that finished successfully; its artifact `report` holds its rows (artifacts expire after 90 days: then there is nothing to compare)
+          set -o pipefail
+          shopt -s nullglob
+          PREV=$(gh api "repos/$REPO/actions/workflows/real-data-scanned-sets.yml/runs?event=schedule&status=success&per_page=10" --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].id // empty") || PREV=""   # (a failed API call is "nothing to compare", not a red report)
+          if [ -z "$PREV" ]; then echo "No earlier successful scheduled run (or the run list could not be read): nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          mkdir -p prev
+          gh run download "$PREV" --repo "$REPO" --name report --dir prev || { echo "The previous scheduled run $PREV has no downloadable report (expired, or the download failed; see the log above): nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; }
+          P=(prev/art/rows-*.jsonl); C=(art/rows-*.jsonl)
+          if [ ${#P[@]} -eq 0 ] || [ ${#C[@]} -eq 0 ]; then echo "The previous report ($PREV) or this run has no rows: nothing to compare." | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          { echo "Previous scheduled run: $PREV"; echo; python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py compare --previous "${P[@]}" --current "${C[@]}"; } | tee -a report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

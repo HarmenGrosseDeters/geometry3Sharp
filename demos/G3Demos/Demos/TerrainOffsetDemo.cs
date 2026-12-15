@@ -8,6 +8,8 @@ namespace G3Demos.Demos
     {
         public string Scene = "hill";   // hill | ridge | terraces | pit | rough | uploaded
         public double Distance = 0.2;   // signed: negative = below the terrain
+        public bool RelativeDistance = false; // Distance is a fraction of the terrain's largest extent
+        public double TimeLimitSeconds = 0;   // 0 = none; else TerrainOffset.CancelF turns true after this time
         public int GridResolution = 12;
     }
 
@@ -57,14 +59,16 @@ namespace G3Demos.Demos
         {
             DMesh3 terrain = p.Scene == "uploaded" && uploaded != null && uploaded.IsValid && !uploaded.IsPointCloud
                 ? uploaded.CloneMesh() : Grid(p.Scene == "uploaded" ? "hill" : p.Scene, 16);
-            var op = new TerrainOffset(terrain, p.Distance) { GridResolution = Math.Max(8, Math.Min(48, p.GridResolution)) };
-            var sw = Stopwatch.StartNew(); bool computed = op.Compute(); sw.Stop();
+            double distance = DemoOptions.Length(p.Distance, p.RelativeDistance, terrain.GetBounds().MaxDim);
+            var sw = Stopwatch.StartNew();
+            var op = new TerrainOffset(terrain, distance) { GridResolution = Math.Max(8, Math.Min(48, p.GridResolution)), CancelF = DemoOptions.TimeLimit(p.TimeLimitSeconds, sw) };
+            bool computed = op.Compute(); sw.Stop();
             bool ok = computed && op.Result != null && op.Result.TriangleCount > 0 && op.Result.Vertices().All(v => v.IsFinite);
             string failure = computed ? "Result was empty or non-finite" : op.Error ?? "Compute failed";
             var result = new DemoResult { FitKey = "terrain-offset:" + p.Scene, InputHash = Shapes.Hash(terrain), OutputHash = $"{ok}:{op.Result?.TriangleCount ?? 0}" };
             var g = new StatusGroup("TerrainOffset");
             g.Check("Compute / finite", ok, "Success", failure)
-             .Add("distance", $"{MeshCheck.F(p.Distance)} ({(p.Distance >= 0 ? "above" : "below")} the terrain)")
+             .Add("distance", $"{MeshCheck.F(distance)}{(p.RelativeDistance ? $" ({MeshCheck.F(p.Distance)} of the terrain size)" : "")} ({(distance >= 0 ? "above" : "below")} the terrain)")
              .Add("terrain / offset triangles", $"{terrain.TriangleCount} / {op.Result?.TriangleCount ?? 0}");
             if (ok) {
                 // the benefit in one number: the offset keeps the distance everywhere (checked at the offset's vertices)
@@ -77,7 +81,7 @@ namespace G3Demos.Demos
                     double d = Math.Sqrt(MeshQueries.TriDistanceSqr(terrain, tid, v));
                     dMin = Math.Min(dMin, d); dMax = Math.Max(dMax, d);
                 }
-                double want = Math.Abs(p.Distance);
+                double want = Math.Abs(distance);
                 if (dMin == double.MaxValue) g.Add("distance to the terrain", "not measured", RowState.Warn);
                 else {
                     g.Add("distance to the terrain (min / max, offset vertices)", $"{MeshCheck.F(dMin)} / {MeshCheck.F(dMax)}", want < 1e-12 || dMin >= 0.9 * want ? RowState.Good : RowState.Warn);
@@ -88,8 +92,8 @@ namespace G3Demos.Demos
             result.Groups.Add(g);
             result.Meshes.Add(RenderMesh.Of(terrain, "#94a3b8", 0.35, edges: true));
             if (op.Result != null) { result.Meshes.Add(RenderMesh.Of(op.Result, "#0ea5e9", 1, edges: true)); result.ExportMesh = op.Result; }
-            result.ColorLegend = "Gray: terrain; blue: " + (p.Distance >= 0 ? "clearance surface above it" : "surface below it (cover / trench depth)");
-            result.Headline = ok ? $"Terrain offset {p.Distance:F2}: {op.Result.TriangleCount} triangles, {sw.ElapsedMilliseconds} ms" : $"Terrain offset failed: {failure}";
+            result.ColorLegend = "Gray: terrain; blue: " + (distance >= 0 ? "clearance surface above it" : "surface below it (cover / trench depth)");
+            result.Headline = ok ? $"Terrain offset {distance:F2}: {op.Result.TriangleCount} triangles, {sw.ElapsedMilliseconds} ms" : $"Terrain offset failed: {failure}";
             result.HeadlineState = ok ? RowState.Good : RowState.Bad;
             return result;
         }

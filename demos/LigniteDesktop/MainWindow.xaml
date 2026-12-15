@@ -7,18 +7,26 @@
         PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="368" />
+            <ColumnDefinition x:Name="SidebarColumn" Width="450" MinWidth="340" MaxWidth="780" />
+            <ColumnDefinition Width="5" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,1,0">
-            <StackPanel Margin="12">
-                <StackPanel.Resources>
+        <Border x:Name="SidebarHost" Grid.Column="0" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,1,0">
+            <Grid Margin="12">
+                <Grid.LayoutTransform>
+                    <ScaleTransform x:Name="UiScaleTransform" ScaleX="1.0" ScaleY="1.0" />
+                </Grid.LayoutTransform>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid.Resources>
                     <Style TargetType="TextBlock">
                         <Setter Property="Margin" Value="0,2,0,2" />
                         <Setter Property="TextWrapping" Value="Wrap" />
                         <Setter Property="Foreground" Value="#CBD5E1" />
-                        <Setter Property="FontSize" Value="11.5" />
+                        <Setter Property="FontSize" Value="13" />
                     </Style>
                     <Style TargetType="ComboBox">
                         <Setter Property="Margin" Value="0,2,0,8" />
@@ -26,6 +34,10 @@
                         <Setter Property="Background" Value="#1E293B" />
                         <Setter Property="Foreground" Value="#0F172A" />
                         <Setter Property="BorderBrush" Value="#334155" />
+                        <Setter Property="FontSize" Value="13" />
+                    </Style>
+                    <Style TargetType="TextBox">
+                        <Setter Property="FontSize" Value="13" />
                     </Style>
                     <Style TargetType="Button">
                         <Setter Property="Margin" Value="0,0,6,6" />
@@ -35,6 +47,7 @@
                         <Setter Property="BorderBrush" Value="#334155" />
                         <Setter Property="BorderThickness" Value="1" />
                         <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="FontSize" Value="13" />
                         <Setter Property="Cursor" Value="Hand" />
                     </Style>
                     <Style x:Key="PrimaryBtn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -53,10 +66,12 @@
                     <Style TargetType="CheckBox">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
+                        <Setter Property="FontSize" Value="13" />
                     </Style>
                     <Style TargetType="RadioButton">
                         <Setter Property="Margin" Value="0,3,0,3" />
                         <Setter Property="Foreground" Value="#E2E8F0" />
+                        <Setter Property="FontSize" Value="13" />
                     </Style>
                     <Style TargetType="Expander">
                         <Setter Property="Margin" Value="0,0,0,8" />
@@ -65,9 +80,63 @@
                         <Setter Property="BorderBrush" Value="#26354D" />
                         <Setter Property="BorderThickness" Value="1" />
                         <Setter Property="Foreground" Value="#F8FAFC" />
+                        <Setter Property="HeaderTemplate">
+                            <Setter.Value>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" FontSize="13.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextWrapping="Wrap" Margin="0" />
+                                </DataTemplate>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
-                </StackPanel.Resources>
+                    <Style TargetType="TabControl">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="TabControl">
+                                    <Grid KeyboardNavigation.TabNavigation="Local">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="*" />
+                                        </Grid.RowDefinitions>
+                                        <UniformGrid Grid.Row="0" Rows="1" IsItemsHost="True" Margin="0,0,0,8" />
+                                        <Border Grid.Row="1" Background="Transparent" BorderThickness="0">
+                                            <ContentPresenter ContentSource="SelectedContent" />
+                                        </Border>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                    <Style TargetType="TabItem">
+                        <Setter Property="Foreground" Value="#CBD5E1" />
+                        <Setter Property="FontSize" Value="12" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="TabItem">
+                                    <Border x:Name="TabBd" Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="4" Padding="4,6" Margin="0,0,3,0">
+                                        <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="TabBd" Property="Background" Value="#1E3A5F" />
+                                            <Setter TargetName="TabBd" Property="BorderBrush" Value="#38BDF8" />
+                                            <Setter Property="Foreground" Value="#F8FAFC" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="TabBd" Property="BorderBrush" Value="#F59E0B" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Grid.Resources>
 
+                <StackPanel Grid.Row="0">
                 <!-- Header -->
                 <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
                     <StackPanel>
@@ -76,11 +145,17 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="HeaderTitleText" Grid.Column="0" Text="HAMBACH OPEN-PIT · 1 m DGM1" FontSize="15" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" />
-                            <Button x:Name="LanguageToggleBtn" Grid.Column="1" Content="EN | de" Padding="7,2" Margin="6,0,0,0" FontSize="10.5" Click="LanguageToggle_Click" />
+                            <TextBlock x:Name="HeaderTitleText" Grid.Column="0" Text="HAMBACH OPEN-PIT · 1 m DGM1" FontSize="16" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="UiZoomOutBtn" Content="A-" Padding="6,2" Margin="4,0,0,0" FontSize="12" Click="UiZoomOut_Click" />
+                                <Button x:Name="UiZoomInBtn" Content="A+" Padding="6,2" Margin="4,0,0,0" FontSize="12" Click="UiZoomIn_Click" />
+                                <Button x:Name="LanguageToggleBtn" Content="EN | de" Padding="7,2" Margin="4,0,0,0" FontSize="12" Click="LanguageToggle_Click" />
+                            </StackPanel>
                         </Grid>
-                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net" FontSize="10.5" Foreground="#38BDF8" />
-                        <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="10" Foreground="#94A3B8" />
+                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
+                        <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="12" Foreground="#94A3B8" />
+                        <TextBlock x:Name="DataCreditText" TextWrapping="Wrap" FontSize="10" Foreground="#64748B"
+                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
                     </StackPanel>
                 </Border>
 
@@ -88,30 +163,36 @@
                 <UniformGrid Columns="2" Margin="0,0,0,10">
                     <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,4,4">
                         <StackPanel>
-                            <TextBlock x:Name="KpiExcavatedLabel" Text="EXCAVATED (BANK)" FontSize="9.5" Foreground="#94A3B8" />
-                            <TextBlock x:Name="KpiExcavated" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" />
+                            <TextBlock x:Name="KpiExcavatedLabel" Text="EXCAVATED (BANK)" FontSize="12" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiExcavated" Text="0 m³" FontSize="15.5" FontWeight="Bold" Foreground="#F8FAFC" />
                         </StackPanel>
                     </Border>
                     <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="4,0,0,4">
                         <StackPanel>
-                            <TextBlock x:Name="KpiCoalLabel" Text="COAL -> POWER PLANT" FontSize="9.5" Foreground="#94A3B8" />
-                            <TextBlock x:Name="KpiCoal" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#FBBF24" />
+                            <TextBlock x:Name="KpiCoalLabel" Text="COAL -> POWER PLANT" FontSize="12" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiCoal" Text="0 m³" FontSize="15.5" FontWeight="Bold" Foreground="#FBBF24" />
                         </StackPanel>
                     </Border>
                     <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,4,0">
                         <StackPanel>
-                            <TextBlock x:Name="KpiSpoilLabel" Text="SPOIL IN TERRAIN (LOOSE)" FontSize="9.5" Foreground="#94A3B8" />
-                            <TextBlock x:Name="KpiSpoil" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#34D399" />
+                            <TextBlock x:Name="KpiSpoilLabel" Text="SPOIL IN TERRAIN (LOOSE)" FontSize="12" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiSpoil" Text="0 m³" FontSize="15.5" FontWeight="Bold" Foreground="#34D399" />
                         </StackPanel>
                     </Border>
                     <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="4,0,0,0">
                         <StackPanel>
-                            <TextBlock x:Name="KpiBeltLabel" Text="BELT THROUGHPUT" FontSize="9.5" Foreground="#94A3B8" />
-                            <TextBlock x:Name="KpiBelt" Text="0 m³/h" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" />
+                            <TextBlock x:Name="KpiBeltLabel" Text="BELT THROUGHPUT" FontSize="12" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiBelt" Text="0 m³/h" FontSize="15.5" FontWeight="Bold" Foreground="#38BDF8" />
                         </StackPanel>
                     </Border>
                 </UniformGrid>
 
+                </StackPanel>
+
+                <TabControl x:Name="MainTabs" Grid.Row="1">
+                    <TabItem x:Name="TabTerrain" Header="Terrain">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,2,4,8">
+                            <StackPanel>
                 <Expander x:Name="TerrainExpander" Header="Terrain &amp; Deposit View" IsExpanded="True">
                     <StackPanel>
                         <ComboBox x:Name="RegionCombo" SelectedIndex="1">
@@ -120,6 +201,7 @@
                             <ComboBoxItem x:Name="RegionItem20" Content="20 x 20 km (400 tiles)" Tag="20" />
                         </ComboBox>
                         <Button x:Name="LoadNrwBtn" Content="Load Hambach Pit" Style="{StaticResource PrimaryBtn}" Click="LoadNrw_Click" />
+                        <Button x:Name="OpenGeoTiffBtn" Content="Open GeoTIFF (DGM1 tiles) ..." Style="{StaticResource PrimaryBtn}" Click="OpenGeoTiff_Click" />
                         <TextBlock x:Name="ShaderLabelText" Text="Shading Mode" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
                             <ComboBoxItem x:Name="ViewModeItem0" Content="Synthetic Geological Strata (modelled)" />
@@ -132,42 +214,27 @@
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
                         <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
                         <Slider x:Name="SectionSlider" Minimum="0" Maximum="100" Value="50" ValueChanged="Section_SliderChanged" />
-                        <TextBlock x:Name="StatusText" Text="Ready. Load the terrain first." FontSize="11" Foreground="#94A3B8" />
+                        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Ready. Load the terrain first." FontSize="12" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
-
-                <Expander x:Name="PlansExpander" Header="Plans (save &amp; load)" IsExpanded="False">
+                <Expander x:Name="CamExpander" Header="Camera" IsExpanded="True">
                     <StackPanel>
-                        <TextBox x:Name="PlanNameBox" Text="plan1" ToolTip="Name: letters, digits, _ - ." />
                         <WrapPanel>
-                            <Button x:Name="SavePlanBtn" Content="Save plan" Click="SavePlan_Click" />
-                            <Button x:Name="LoadPlanBtn" Content="Load plan" Click="LoadPlan_Click" />
-                            <Button x:Name="RefreshPlansBtn" Content="Refresh list" Click="ReloadPlans_Click" />
-                            <Button x:Name="ComparePlansBtn" Content="Compare baseline vs. current" Click="ComparePlans_Click" />
+                            <Button x:Name="CamOverviewBtn" Content="Overview" Click="CamOverview_Click" />
+                            <Button x:Name="CamPitBtn" Content="Pit" Click="CamPit_Click" />
+                            <Button x:Name="CamBaggerBtn" Content="Excavator (F)" Click="CamBagger_Click" />
+                            <Button x:Name="CamTopBtn" Content="Top-down" Click="CamTop_Click" />
                         </WrapPanel>
-                        <ComboBox x:Name="PlanListCombo" />
-                        <TextBlock x:Name="PlanComparisonText" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,4,0,2" />
-                        <TextBlock x:Name="PlanStorageNoteText" Text="Files are kept in the user folder (LocalAppData/LigniteDesktop/plans); terrain is referenced by id only." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <CheckBox x:Name="FollowCheck" Content="Follow excavator" Click="Follow_Changed" />
+                        <TextBlock x:Name="CamHelpText" Text="LMB: orbit · RMB/MMB: pan · Wheel: zoom · WASD/QE: move · F: focus" FontSize="12" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
-                <Expander x:Name="AutoExpander" Header="Auto &amp; Semi-Auto Operation (Multi-Bagger &amp; Spreaders)" IsExpanded="True">
-                    <StackPanel>
-                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
-                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
-                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 2" />
-                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
-                        <WrapPanel>
-                            <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
-                            <Button x:Name="SemiAutoStartBtn" Content="Semi-Auto (Zones)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
-                            <Button x:Name="OptimizeCoalBtn" Content="Coal Optimization (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
-                            <Button x:Name="AutoStopBtn" Content="Stop" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
-                            <Button x:Name="ClearZonesBtn" Content="Clear zones" Click="ClearZones_Click" />
-                        </WrapPanel>
-                        <TextBlock x:Name="ZoneInfoText" Text="Zones: Cut 0 pts · Dump 0 pts (set in Interaction Mode)." FontSize="10.5" Foreground="#94A3B8" />
-                        <TextBlock x:Name="AutoStatusText" Text="Auto mode ready (once terrain is loaded)." FontSize="10.5" Foreground="#38BDF8" />
-                    </StackPanel>
-                </Expander>
-
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem x:Name="TabMining" Header="Mining">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,2,4,8">
+                            <StackPanel>
                 <Expander x:Name="ModeExpander" Header="Interaction Mode (Left-Click Terrain)" IsExpanded="True">
                     <StackPanel>
                         <RadioButton x:Name="ModeDrive" Content="Drive — move excavator to point (with bench ramps)" IsChecked="True" Checked="Mode_Changed" />
@@ -178,215 +245,29 @@
                         <RadioButton x:Name="ModeDumpZone" Content="Set Dump Zone — polygon corners for dumping area" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeWell" Content="Place / Drag Wells — click terrain to place, drag to move" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeSlopeInspect" Content="Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModePlaceExcavator" Content="Place Excavator — click any bench to relocate Bagger &amp; Strossenband" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModePlaceSpreader" Content="Place Spreader — click any dump bench to relocate Absetzer &amp; Kippenband" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
-
-                <Expander x:Name="WaterExpander" Header="Water Management (Wells &amp; Pumps) &amp; 3D Slope Stability" IsExpanded="True">
+                <Expander x:Name="AutoExpander" Header="Auto &amp; Semi-Auto Operation (Multi-Bagger &amp; Spreaders)" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="WellsHeaderText" Text="Wells (click terrain in Well mode to place, drag to move):" FontWeight="SemiBold" />
-                        <ListBox x:Name="WellListBox" Height="76" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="WellList_SelectionChanged" Margin="0,2,0,6" />
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="WellDepthLabelText" Text="Depth (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WellDepthBox" Text="120" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
-                                <TextBlock x:Name="WellScreenTopLabelText" Text="Screen top (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WellScreenTopBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
-                                <TextBlock x:Name="WellScreenBotLabelText" Text="Screen bot (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WellScreenBotBox" Text="110" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="WellQLabelText" Text="Well Q (m³/h)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WellRateBox" Text="350" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
-                                <TextBlock x:Name="WellStartDayLabelText" Text="Start day" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WellStartDayBox" Text="-365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
+                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
+                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 2" />
+                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />
+                        <Slider x:Name="VolumeAlphaSlider" Minimum="0" Maximum="35" Value="10" ValueChanged="VolumeAlpha_Changed" />
                         <WrapPanel>
-                            <Button x:Name="ApplyWellBtn" Content="Apply well" Click="ApplyWell_Click" />
-                            <Button x:Name="DeleteWellBtn" Content="Delete well" Style="{StaticResource DangerBtn}" Click="DeleteWell_Click" />
+                            <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
+                            <Button x:Name="SemiAutoStartBtn" Content="Semi-Auto (Zones)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
+                            <Button x:Name="OptimizeCoalBtn" Content="Coal Optimization (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
+                            <Button x:Name="AutoStopBtn" Content="Stop" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
+                            <Button x:Name="ClearZonesBtn" Content="Clear zones" Click="ClearZones_Click" />
                         </WrapPanel>
-
-                        <Separator Background="#26354D" Margin="0,4" />
-                        <TextBlock x:Name="PumpsHeaderText" Text="Pumps (assigned to a well or to Pit sump):" FontWeight="SemiBold" />
-                        <ListBox x:Name="PumpListBox" Height="72" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="PumpList_SelectionChanged" Margin="0,2,0,6" />
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
-                                <TextBlock x:Name="PumpCapLabelText" Text="Capacity (m³/h)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="PumpCapBox" Text="800" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <CheckBox Grid.Column="1" x:Name="PumpEnabledCheck" Content="On" IsChecked="True" VerticalAlignment="Bottom" Margin="0,0,0,2" />
-                        </Grid>
-                        <TextBlock x:Name="PumpAssignLabelText" Text="Assigned to" FontSize="10" Foreground="#94A3B8" />
-                        <ComboBox x:Name="PumpAssignCombo" Margin="0,2,0,6" />
-                        <WrapPanel>
-                            <Button x:Name="AddPumpBtn" Content="Add pump" Click="AddPump_Click" />
-                            <Button x:Name="ApplyPumpBtn" Content="Apply pump" Click="ApplyPump_Click" />
-                            <Button x:Name="DeletePumpBtn" Content="Delete pump" Style="{StaticResource DangerBtn}" Click="DeletePump_Click" />
-                        </WrapPanel>
-
-                        <Separator Background="#26354D" Margin="0,4" />
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="EffLabelText" Text="Efficiency (0.05..1)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WaterEffBox" Text="0.65" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
-                                <TextBlock x:Name="HorizonLabelText" Text="Horizon (days)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="WaterHorizonBox" Text="365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <WrapPanel>
-                            <Button x:Name="EvaluateWaterBtn" Content="Evaluate water" Style="{StaticResource PrimaryBtn}" Click="EvaluateWater_Click" />
-                            <Button x:Name="SolveDarcyBtn" Content="Solve Darcy 3D" Style="{StaticResource PrimaryBtn}" Click="SolveDarcy_Click" />
-                            <Button x:Name="SolveTransientBtn" Content="Solve Transient" Style="{StaticResource PrimaryBtn}" Click="SolveTransientDarcy_Click" />
-                            <Button x:Name="ClearWaterBtn" Content="Clear overlay" Click="ClearWater_Click" />
-                        </WrapPanel>
-                        <Grid Margin="0,4,0,4">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="KSandLabelText" Text="K Sand (m/s)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="DarcyKSandBox" Text="2e-4" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
-                                <TextBlock x:Name="KClayLabelText" Text="K Clay (m/s)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="DarcyKClayBox" Text="1e-7" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
-                                <TextBlock x:Name="KCoalLabelText" Text="K Coal (m/s)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="DarcyKCoalBox" Text="5e-6" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <WrapPanel>
-                            <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
-                            <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
-                            <CheckBox x:Name="TransientFaultCheck" Content="Synthetic Erftsprung fault barrier" IsChecked="True" />
-                            <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
-                        </WrapPanel>
-                        <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
-                        <TextBlock x:Name="DarcyMetricsText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#7DD3FC" />
-                        <TextBlock x:Name="WaterPerWellText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" />
-
-                        <Separator Background="#26354D" Margin="0,6" />
-                        <TextBlock x:Name="SlopeHeaderText" Text="3D Slope Stability (RfS / DIN 4084 / EC7 GEO-3 — NON-CERTIFIED)" FontWeight="SemiBold" Foreground="#FBBF24" TextWrapping="Wrap" />
-                        <TextBlock x:Name="SlopeSitLabelText" Text="Design situation (DIN 1054 GEO-3)" FontSize="10" Foreground="#94A3B8" Margin="0,2,0,2" />
-                        <ComboBox x:Name="SlopeSituationCombo" SelectedIndex="1" Margin="0,0,0,4">
-                            <ComboBoxItem x:Name="SlopeSitItem0" Content="BS-P Permanent (gamma = 1.25)" />
-                            <ComboBoxItem x:Name="SlopeSitItem1" Content="BS-T Transient (gamma = 1.15)" />
-                            <ComboBoxItem x:Name="SlopeSitItem2" Content="BS-A Accidental (gamma = 1.10)" />
-                        </ComboBox>
-                        <WrapPanel>
-                            <Button x:Name="EvaluateSlopeBtn" Content="Evaluate 3D slope &amp; SSR" Style="{StaticResource PrimaryBtn}" Click="EvaluateSlope_Click" />
-                            <CheckBox x:Name="ShowSlipSurfaceCheck" Content="Show 3D slip surface" VerticalAlignment="Center" Checked="SlopeOverlay_Changed" Unchecked="SlopeOverlay_Changed" />
-                        </WrapPanel>
-                        <TextBlock x:Name="SlopeMetricsText" Text="No slope stability evaluation yet (NON-CERTIFIED)." FontFamily="Consolas" FontSize="10" Foreground="#FDE68A" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <TextBlock x:Name="ZoneInfoText" TextWrapping="Wrap" Text="Zones: Cut 0 pts · Dump 0 pts (set in Interaction Mode)." FontSize="12" Foreground="#94A3B8" />
+                        <TextBlock x:Name="AutoStatusText" TextWrapping="Wrap" Text="Auto mode ready (once terrain is loaded)." FontSize="12" Foreground="#38BDF8" />
                     </StackPanel>
                 </Expander>
-
-                <Expander x:Name="QualityExpander" Header="Tet Block Model &amp; Coal Quality" IsExpanded="True">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,6">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="SeedLabelText" Text="Seed" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="QualitySeedBox" Text="42" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
-                                <TextBlock x:Name="BoreholesLabelText" Text="Boreholes" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="QualityBoreholesBox" Text="16" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <Button x:Name="BuildQualityModelBtn" Content="Build tet block model (seam minus pit)" Style="{StaticResource PrimaryBtn}" Click="BuildQualityModel_Click" />
-                        <TextBlock x:Name="QualityFieldLabelText" Text="Section overlay field" FontSize="10" Foreground="#94A3B8" Margin="0,4,0,2" />
-                        <ComboBox x:Name="QualityFieldCombo" SelectedIndex="4" SelectionChanged="QualityField_Changed">
-                            <ComboBoxItem x:Name="QualityFieldItem0" Content="Lithology (strata)" />
-                            <ComboBoxItem x:Name="QualityFieldItem1" Content="Calorific value (MJ/kg)" />
-                            <ComboBoxItem x:Name="QualityFieldItem2" Content="Ash content (%)" />
-                            <ComboBoxItem x:Name="QualityFieldItem3" Content="Sulphur content (%)" />
-                            <ComboBoxItem x:Name="QualityFieldItem4" Content="Coal quality class" />
-                        </ComboBox>
-                        <TextBlock x:Name="QualitySummaryText" Text="No tet block model built yet." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
-                    </StackPanel>
-                </Expander>
-
-                <Expander x:Name="LifecycleExpander" Header="Mine Lifecycle (Sequencing, Subsidence &amp; Pit Lake)" IsExpanded="True">
-                    <StackPanel>
-                        <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
-                        <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
-                        <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
-                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 20 yr" FontSize="10.5" />
-                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="40" Value="20" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
-                        <CheckBox x:Name="ShowSubsidenceCheck" Content="Show subsidence contour drape" Click="LifecycleOverlay_Changed" />
-                        <TextBlock x:Name="LifecycleSummaryText" Text="No mine lifecycle evaluation yet." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
-                    </StackPanel>
-                </Expander>
-
-                <Expander x:Name="CertTerrainExpander" Header="Slope Geometry Design (geometry certified, not a stability proof)" IsExpanded="False">
-                    <StackPanel>
-                        <TextBlock x:Name="CertDirLabelText" Text="Operation" FontSize="10" Foreground="#94A3B8" />
-                        <ComboBox x:Name="CertDirCombo" SelectedIndex="0" Margin="0,2,0,4">
-                            <ComboBoxItem x:Name="CertDirItem0" Content="Cut pit (upward slope)" />
-                            <ComboBoxItem x:Name="CertDirItem1" Content="Fill dump (downward cone)" />
-                            <ComboBoxItem x:Name="CertDirItem2" Content="Mixed platform (cut + fill)" />
-                        </ComboBox>
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                                <TextBlock x:Name="CertSlopeDegLabelText" Text="Face slope (°)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="CertSlopeDegBox" Text="38" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
-                                <TextBlock x:Name="CertBenchHLabelText" Text="Bench height (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="CertBenchHBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
-                                <TextBlock x:Name="CertBermWLabelText" Text="Berm width (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="CertBermWBox" Text="35" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <Grid Margin="0,0,0,4">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                            <CheckBox x:Name="CertRampCheck" Grid.Column="0" Content="Include R1 haul ramp" VerticalAlignment="Center" Margin="0,12,8,0" />
-                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
-                                <TextBlock x:Name="CertRampGradeLabelText" Text="Ramp grade (%)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="CertRampGradeBox" Text="8" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
-                                <TextBlock x:Name="CertSafetyDistLabelText" Text="Crest setback (m)" FontSize="10" Foreground="#94A3B8" />
-                                <TextBox x:Name="CertSafetyDistBox" Text="25" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
-                            </StackPanel>
-                        </Grid>
-                        <WrapPanel Margin="0,2,0,4">
-                            <Button x:Name="CertDesignBtn" Content="Compute slope geometry" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
-                            <Button x:Name="CertApplyBtn" Content="Apply to terrain" Click="ApplyCertifiedSlope_Click" />
-                            <Button x:Name="CertUndoBtn" Content="Undo last bake" Click="UndoTerrainEdit_Click" />
-                            <Button x:Name="CertClearBtn" Content="Clear overlay" Click="ClearCertifiedSlope_Click" />
-                        </WrapPanel>
-                        <TextBlock x:Name="CertTerrainSummaryText" Text="Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) &amp; TerrainSafetyLines." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Expander>
-
-                <Expander x:Name="BaggerExpander" Header="Excavator Spec" IsExpanded="False">
-                    <StackPanel>
-                        <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">
-                            <ComboBoxItem Content="Bagger 288 (220 x 46 x 96 m, Wheel 21.6 m)" />
-                            <ComboBoxItem Content="Bagger 293 (225 x 46 x 96 m, Wheel 21.3 m)" />
-                            <ComboBoxItem Content="Type 1950s (180 x 30 x 60 m, Wheel 16 m)" />
-                        </ComboBox>
-                    </StackPanel>
-                </Expander>
-
                 <Expander x:Name="MethodExpander" Header="Cutting Method" IsExpanded="False">
                     <StackPanel>
                         <TextBlock x:Name="MethodLabelText" Text="Method" FontWeight="SemiBold" />
@@ -396,7 +277,7 @@
                             <ComboBoxItem x:Name="MethodItem2" Content="Terrace pass while driving (Fixed wheel 90°)" />
                             <ComboBoxItem x:Name="MethodItem3" Content="Frontal sickle cut (Into slope)" />
                         </ComboBox>
-                        <TextBlock x:Name="MethodInfo" FontSize="10.5" Foreground="#94A3B8" />
+                        <TextBlock x:Name="MethodInfo" TextWrapping="Wrap" FontSize="12" Foreground="#94A3B8" />
 
                         <TextBlock x:Name="KindLabelText" Text="Cut height vs. crawler level" FontWeight="SemiBold" Margin="0,6,0,2" />
                         <ComboBox x:Name="KindCombo" SelectedIndex="0" SelectionChanged="Param_Changed">
@@ -421,8 +302,8 @@
                         <Slider x:Name="SweepSlider" Minimum="20" Maximum="140" Value="80" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="DepthLabelText" Text="Cut depth (center sickle): 6.0 m" />
                         <Slider x:Name="DepthSlider" Minimum="2" Maximum="14" Value="6" ValueChanged="Param_Changed" />
-                        <TextBlock x:Name="BatterLabelText" Text="Working slope batter: 55°" />
-                        <Slider x:Name="BatterSlider" Minimum="35" Maximum="80" Value="55" ValueChanged="Param_Changed" />
+                        <TextBlock x:Name="BatterLabelText" Text="Working slope batter: 38°" />
+                        <Slider x:Name="BatterSlider" Minimum="25" Maximum="75" Value="38" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="HighLabelText" Text="Cut height above floor: 30 m" />
                         <Slider x:Name="HighSlider" Minimum="8" Maximum="40" Value="30" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="DeepLabelText" Text="Cut depth below floor: 8 m" />
@@ -436,7 +317,15 @@
                         <CheckBox x:Name="PendelCheck" Content="Alternate slice direction" IsChecked="True" Click="Param_Changed" />
                     </StackPanel>
                 </Expander>
-
+                <Expander x:Name="BaggerExpander" Header="Excavator Spec" IsExpanded="False">
+                    <StackPanel>
+                        <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">
+                            <ComboBoxItem Content="Bagger 288 (220 x 46 x 96 m, Wheel 21.6 m)" />
+                            <ComboBoxItem Content="Bagger 293 (225 x 46 x 96 m, Wheel 21.3 m)" />
+                            <ComboBoxItem Content="Type 1950s (180 x 30 x 60 m, Wheel 16 m)" />
+                        </ComboBox>
+                    </StackPanel>
+                </Expander>
                 <Expander x:Name="ConveyorExpander" Header="Conveyor Belt Net &amp; Spreader" IsExpanded="False">
                     <StackPanel>
                         <CheckBox x:Name="ConveyorEnabledCheck" Content="Conveyor transport (7.5 m/s) &amp; spreader active" IsChecked="True" Click="ConveyorParam_Changed" />
@@ -455,10 +344,9 @@
                             <Button x:Name="ShiftConveyorBtn" Content="Shift dump belt (+30 m)" Click="ShiftConveyor_Click" />
                             <Button x:Name="ClearDumpBtn" Content="Clear dump line" Click="ClearDump_Click" />
                         </WrapPanel>
-                        <TextBlock x:Name="ConveyorStatusText" Text="Conveyor network initialized on load." FontSize="10.5" Foreground="#94A3B8" />
+                        <TextBlock x:Name="ConveyorStatusText" TextWrapping="Wrap" Text="Conveyor network initialized on load." FontSize="12" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
-
                 <Expander x:Name="PathExpander" Header="Path / Execute" IsExpanded="False">
                     <StackPanel>
                         <WrapPanel>
@@ -467,10 +355,9 @@
                             <Button x:Name="UndoBtn" Content="Undo point" Click="Undo_Click" />
                             <Button x:Name="ClearPathBtn" Content="Clear path" Click="Clear_Click" />
                         </WrapPanel>
-                        <TextBlock x:Name="PathInfo" Text="Mark Path mode: place points along bench crest." FontSize="11" Foreground="#94A3B8" />
+                        <TextBlock x:Name="PathInfo" TextWrapping="Wrap" Text="Mark Path mode: place points along bench crest." FontSize="12" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
-
                 <Expander x:Name="TravelExpander" Header="Undercarriage &amp; Time" IsExpanded="False">
                     <StackPanel>
                         <TextBlock x:Name="MaxSlopeLabelText" Text="Max drivable grade: 6° (1:10 ≈ 6°)" />
@@ -478,37 +365,257 @@
                         <TextBlock x:Name="MinRadiusLabelText" Text="Min turning radius: 60 m" />
                         <Slider x:Name="RadiusSlider" Minimum="30" Maximum="150" Value="60" ValueChanged="Radius_Changed" />
                         <TextBlock x:Name="TimeScaleLabelText" Text="Time-lapse: x40 (real: 2–10 m/min)" />
-                        <Slider x:Name="TimeSlider" Minimum="1" Maximum="400" Value="40" ValueChanged="Time_Changed" />
+                        <Slider x:Name="TimeSlider" Minimum="1" Maximum="3000" Value="40" ValueChanged="Time_Changed" />
                         <CheckBox x:Name="TimelapseCheck" Content="Time-lapse drive with chase camera" IsChecked="True" />
                         <TextBlock x:Name="TimelapseDurLabelText" Text="Full drive in 10 s" />
                         <Slider x:Name="TimelapseSlider" Minimum="4" Maximum="40" Value="10" ValueChanged="SliderLabel_ValueChanged" />
                     </StackPanel>
                 </Expander>
-
-                <Expander x:Name="CamExpander" Header="Camera" IsExpanded="False">
+                <Expander x:Name="PlansExpander" Header="Plans (save &amp; load)" IsExpanded="False">
                     <StackPanel>
+                        <TextBox x:Name="PlanNameBox" Text="plan1" ToolTip="Name: letters, digits, _ - ." />
                         <WrapPanel>
-                            <Button x:Name="CamOverviewBtn" Content="Overview" Click="CamOverview_Click" />
-                            <Button x:Name="CamPitBtn" Content="Pit" Click="CamPit_Click" />
-                            <Button x:Name="CamBaggerBtn" Content="Excavator (F)" Click="CamBagger_Click" />
-                            <Button x:Name="CamTopBtn" Content="Top-down" Click="CamTop_Click" />
+                            <Button x:Name="SavePlanBtn" Content="Save plan" Click="SavePlan_Click" />
+                            <Button x:Name="LoadPlanBtn" Content="Load plan" Click="LoadPlan_Click" />
+                            <Button x:Name="RefreshPlansBtn" Content="Refresh list" Click="ReloadPlans_Click" />
+                            <Button x:Name="ComparePlansBtn" Content="Compare baseline vs. current" Click="ComparePlans_Click" />
                         </WrapPanel>
-                        <CheckBox x:Name="FollowCheck" Content="Follow excavator" Click="Follow_Changed" />
-                        <TextBlock x:Name="CamHelpText" Text="LMB: orbit · RMB/MMB: pan · Wheel: zoom · WASD/QE: move · F: focus" FontSize="10.5" Foreground="#94A3B8" />
+                        <ComboBox x:Name="PlanListCombo" />
+                        <TextBlock x:Name="PlanComparisonText" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,4,0,2" />
+                        <TextBlock x:Name="PlanStorageNoteText" Text="Files are kept in the user folder (LocalAppData/LigniteDesktop/plans); terrain is referenced by id only." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem x:Name="TabGeotech" Header="Geotech">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,2,4,8">
+                            <StackPanel>
+                <Expander x:Name="SlopeExpander" Header="3D Slope Stability (RfS / DIN 4084 — NON-CERTIFIED)" IsExpanded="True">
+                    <StackPanel>
+                        <TextBlock x:Name="SlopeHeaderText" Text="3D Slope Stability (RfS / DIN 4084 / EC7 GEO-3 — NON-CERTIFIED)" FontWeight="SemiBold" Foreground="#FBBF24" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SlopeSitLabelText" Text="Design situation (DIN 1054 GEO-3)" FontSize="12" Foreground="#94A3B8" Margin="0,2,0,2" />
+                        <ComboBox x:Name="SlopeSituationCombo" SelectedIndex="1" Margin="0,0,0,4">
+                            <ComboBoxItem x:Name="SlopeSitItem0" Content="BS-P Permanent (gamma = 1.25)" />
+                            <ComboBoxItem x:Name="SlopeSitItem1" Content="BS-T Transient (gamma = 1.15)" />
+                            <ComboBoxItem x:Name="SlopeSitItem2" Content="BS-A Accidental (gamma = 1.10)" />
+                        </ComboBox>
+                        <WrapPanel>
+                            <Button x:Name="EvaluateSlopeBtn" Content="Evaluate 3D slope &amp; SSR" Style="{StaticResource PrimaryBtn}" Click="EvaluateSlope_Click" />
+                            <Button x:Name="SlopeInspectBtn" Content="Inspect clicked slope" Click="SlopeInspectBtn_Click" />
+                            <CheckBox x:Name="ShowSlipSurfaceCheck" Content="Show 3D slip surface" VerticalAlignment="Center" Checked="SlopeOverlay_Changed" Unchecked="SlopeOverlay_Changed" />
+                        </WrapPanel>
+                        <TextBlock x:Name="SlopeMetricsText" Text="No slope stability evaluation yet (NON-CERTIFIED)." FontFamily="Consolas" FontSize="12" Foreground="#FDE68A" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Expander>
+                <Expander x:Name="WaterExpander" Header="Water Management (Wells &amp; Pumps) &amp; 3D Slope Stability" IsExpanded="True">
+                    <StackPanel>
+                        <TextBlock x:Name="WellsHeaderText" Text="Wells (click terrain in Well mode to place, drag to move):" FontWeight="SemiBold" />
+                        <ListBox x:Name="WellListBox" Height="76" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="WellList_SelectionChanged" Margin="0,2,0,6" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="WellDepthLabelText" Text="Depth (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellDepthBox" Text="120" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="WellScreenTopLabelText" Text="Screen top (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellScreenTopBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="WellScreenBotLabelText" Text="Screen bot (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellScreenBotBox" Text="110" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="WellQLabelText" Text="Well Q (m³/h)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellRateBox" Text="350" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock x:Name="WellStartDayLabelText" Text="Start day" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellStartDayBox" Text="-365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <Button x:Name="ApplyWellBtn" Content="Apply well" Click="ApplyWell_Click" />
+                            <Button x:Name="DeleteWellBtn" Content="Delete well" Style="{StaticResource DangerBtn}" Click="DeleteWell_Click" />
+                        </WrapPanel>
 
+                        <Separator Background="#26354D" Margin="0,4" />
+                        <TextBlock x:Name="PumpsHeaderText" Text="Pumps (assigned to a well or to Pit sump):" FontWeight="SemiBold" />
+                        <ListBox x:Name="PumpListBox" Height="72" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="PumpList_SelectionChanged" Margin="0,2,0,6" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock x:Name="PumpCapLabelText" Text="Capacity (m³/h)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="PumpCapBox" Text="800" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" x:Name="PumpEnabledCheck" Content="On" IsChecked="True" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                        </Grid>
+                        <TextBlock x:Name="PumpAssignLabelText" Text="Assigned to" FontSize="12" Foreground="#94A3B8" />
+                        <ComboBox x:Name="PumpAssignCombo" Margin="0,2,0,6" />
+                        <WrapPanel>
+                            <Button x:Name="AddPumpBtn" Content="Add pump" Click="AddPump_Click" />
+                            <Button x:Name="ApplyPumpBtn" Content="Apply pump" Click="ApplyPump_Click" />
+                            <Button x:Name="DeletePumpBtn" Content="Delete pump" Style="{StaticResource DangerBtn}" Click="DeletePump_Click" />
+                        </WrapPanel>
+
+                        <Separator Background="#26354D" Margin="0,4" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="EffLabelText" Text="Efficiency (0.05..1)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WaterEffBox" Text="0.65" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock x:Name="HorizonLabelText" Text="Horizon (days)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="WaterHorizonBox" Text="365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <Button x:Name="EvaluateWaterBtn" Content="Evaluate water" Style="{StaticResource PrimaryBtn}" Click="EvaluateWater_Click" />
+                            <Button x:Name="SolveDarcyBtn" Content="Solve Darcy 3D" Style="{StaticResource PrimaryBtn}" Click="SolveDarcy_Click" />
+                            <Button x:Name="SolveTransientBtn" Content="Solve Transient" Style="{StaticResource PrimaryBtn}" Click="SolveTransientDarcy_Click" />
+                            <Button x:Name="ClearWaterBtn" Content="Clear overlay" Click="ClearWater_Click" />
+                        </WrapPanel>
+                        <Grid Margin="0,4,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="KSandLabelText" Text="K Sand (m/s)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKSandBox" Text="2e-4" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="KClayLabelText" Text="K Clay (m/s)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKClayBox" Text="1e-7" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="KCoalLabelText" Text="K Coal (m/s)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKCoalBox" Text="5e-6" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
+                            <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
+                            <CheckBox x:Name="TransientFaultCheck" Content="Synthetic Erftsprung fault barrier" IsChecked="True" />
+                            <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
+                        </WrapPanel>
+                        <TextBlock x:Name="WaterMetricsText" TextWrapping="Wrap" Text="No water calculation yet." FontFamily="Consolas" FontSize="12" Foreground="#38BDF8" />
+                        <TextBlock x:Name="DarcyMetricsText" TextWrapping="Wrap" Text="" FontFamily="Consolas" FontSize="12" Foreground="#7DD3FC" />
+                        <TextBlock x:Name="WaterPerWellText" TextWrapping="Wrap" Text="" FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" />
+
+                    </StackPanel>
+                </Expander>
+                <Expander x:Name="CertTerrainExpander" Header="Slope Geometry Design (geometry certified, not a stability proof)" IsExpanded="False">
+                    <StackPanel>
+                        <TextBlock x:Name="CertDirLabelText" Text="Operation" FontSize="12" Foreground="#94A3B8" />
+                        <ComboBox x:Name="CertDirCombo" SelectedIndex="0" Margin="0,2,0,4">
+                            <ComboBoxItem x:Name="CertDirItem0" Content="Cut pit (upward slope)" />
+                            <ComboBoxItem x:Name="CertDirItem1" Content="Fill dump (downward cone)" />
+                            <ComboBoxItem x:Name="CertDirItem2" Content="Mixed platform (cut + fill)" />
+                        </ComboBox>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="CertSlopeDegLabelText" Text="Face slope (°)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertSlopeDegBox" Text="38" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="CertBenchHLabelText" Text="Bench height (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertBenchHBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="CertBermWLabelText" Text="Berm width (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertBermWBox" Text="35" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <CheckBox x:Name="CertRampCheck" Grid.Column="0" Content="Include R1 haul ramp" VerticalAlignment="Center" Margin="0,12,8,0" />
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="CertRampGradeLabelText" Text="Ramp grade (%)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertRampGradeBox" Text="8" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="CertSafetyDistLabelText" Text="Crest setback (m)" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertSafetyDistBox" Text="25" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel Margin="0,2,0,4">
+                            <Button x:Name="CertDesignBtn" Content="Compute slope geometry" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
+                            <Button x:Name="CertApplyBtn" Content="Apply to terrain" Click="ApplyCertifiedSlope_Click" />
+                            <Button x:Name="CertUndoBtn" Content="Undo last bake" Click="UndoTerrainEdit_Click" />
+                            <Button x:Name="CertClearBtn" Content="Clear overlay" Click="ClearCertifiedSlope_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="CertTerrainSummaryText" Text="Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) &amp; TerrainSafetyLines." FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Expander>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem x:Name="TabDeposit" Header="Deposit">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,2,4,8">
+                            <StackPanel>
+                <Expander x:Name="QualityExpander" Header="Tet Block Model &amp; Coal Quality" IsExpanded="True">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="SeedLabelText" Text="Seed" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="QualitySeedBox" Text="42" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock x:Name="BoreholesLabelText" Text="Boreholes" FontSize="12" Foreground="#94A3B8" />
+                                <TextBox x:Name="QualityBoreholesBox" Text="16" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Button x:Name="BuildQualityModelBtn" Content="Build tet block model (seam minus pit)" Style="{StaticResource PrimaryBtn}" Click="BuildQualityModel_Click" />
+                        <TextBlock x:Name="QualityFieldLabelText" Text="Section overlay field" FontSize="12" Foreground="#94A3B8" Margin="0,4,0,2" />
+                        <ComboBox x:Name="QualityFieldCombo" SelectedIndex="4" SelectionChanged="QualityField_Changed">
+                            <ComboBoxItem x:Name="QualityFieldItem0" Content="Lithology (strata)" />
+                            <ComboBoxItem x:Name="QualityFieldItem1" Content="Calorific value (MJ/kg)" />
+                            <ComboBoxItem x:Name="QualityFieldItem2" Content="Ash content (%)" />
+                            <ComboBoxItem x:Name="QualityFieldItem3" Content="Sulphur content (%)" />
+                            <ComboBoxItem x:Name="QualityFieldItem4" Content="Coal quality class" />
+                        </ComboBox>
+                        <TextBlock x:Name="QualitySummaryText" Text="No tet block model built yet." FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Expander>
+                <Expander x:Name="LifecycleExpander" Header="Mine Lifecycle (Sequencing, Subsidence &amp; Pit Lake)" IsExpanded="True">
+                    <StackPanel>
+                        <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
+                        <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
+                        <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
+                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 20 yr" FontSize="12" />
+                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="40" Value="20" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
+                        <CheckBox x:Name="ShowSubsidenceCheck" Content="Show subsidence contour drape" Click="LifecycleOverlay_Changed" />
+                        <TextBlock x:Name="LifecycleSummaryText" Text="No mine lifecycle evaluation yet." FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Expander>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem x:Name="TabBalance" Header="Balance">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,2,4,8">
+                            <StackPanel>
                 <Expander x:Name="StatsExpander" Header="Material Statistics &amp; Telemetry" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="Wrap" />
+                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="12" Foreground="#E2E8F0" TextWrapping="Wrap" />
                         <Separator Background="#26354D" Margin="0,6" />
-                        <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="11" FontFamily="Consolas" Foreground="#94A3B8" />
+                        <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="12" FontFamily="Consolas" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
-            </StackPanel>
-        </ScrollViewer>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </Border>
 
-        <Grid Grid.Column="1">
+        <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="#1E293B" ShowsPreview="True" ResizeDirection="Columns" />
+
+        <Grid Grid.Column="2">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -517,33 +624,40 @@
 
             <!-- Camera Bookmarks & Live Bunker/Gate HUD Strip -->
             <Border Grid.Row="0" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,0,1" Padding="8,5">
+                <Border.LayoutTransform>
+                    <ScaleTransform x:Name="HudScaleTransform" ScaleX="1.0" ScaleY="1.0" />
+                </Border.LayoutTransform>
                 <WrapPanel VerticalAlignment="Center">
-                    <Button x:Name="BookmarkOverviewBtn" Content="Overview" Padding="8,3" Margin="0,0,4,0" FontSize="10.5" Background="#162032" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" Click="BookmarkOverview_Click" />
-                    <Button x:Name="BookmarkBagger1Btn" Content="Bagger 1" Padding="8,3" Margin="0,0,4,0" FontSize="10.5" Background="#162032" Foreground="#FBBF24" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBagger1_Click" />
-                    <Button x:Name="BookmarkBagger2Btn" Content="Bagger 2" Padding="8,3" Margin="0,0,4,0" FontSize="10.5" Background="#162032" Foreground="#FBBF24" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBagger2_Click" />
-                    <Button x:Name="BookmarkAbsetzer1Btn" Content="Absetzer 1" Padding="8,3" Margin="0,0,4,0" FontSize="10.5" Background="#162032" Foreground="#34D399" BorderBrush="#334155" BorderThickness="1" Click="BookmarkAbsetzer1_Click" />
-                    <Button x:Name="BookmarkBandverteilerBtn" Content="Distributor" Padding="8,3" Margin="0,0,4,0" FontSize="10.5" Background="#162032" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBandverteiler_Click" />
-                    <Button x:Name="BookmarkDeepestPitBtn" Content="Deepest Pit" Padding="8,3" Margin="0,0,8,0" FontSize="10.5" Background="#162032" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" Click="BookmarkDeepestPit_Click" />
-                    <ToggleButton x:Name="LegendToggleBtn" Content="Legend" Padding="8,3" Margin="0,0,10,0" FontSize="10.5" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" BorderThickness="1" IsChecked="False" Checked="LegendToggle_Changed" Unchecked="LegendToggle_Changed" />
-                    <TextBlock x:Name="HudBunkerText" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    <Button x:Name="SidebarToggleBtn" Content="Hide panel" Padding="8,3" Margin="0,0,8,0" FontSize="11.5" Background="#1E293B" Foreground="#F8FAFC" BorderBrush="#475569" BorderThickness="1" Click="SidebarToggle_Click" />
+                    <Button x:Name="BookmarkOverviewBtn" Content="Overview" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#E2E8F0" BorderBrush="#334155" BorderThickness="1" Click="BookmarkOverview_Click" />
+                    <Button x:Name="BookmarkBagger1Btn" Content="Bagger 1" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#FBBF24" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBagger1_Click" />
+                    <Button x:Name="BookmarkBagger2Btn" Content="Bagger 2" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#FBBF24" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBagger2_Click" />
+                    <Button x:Name="BookmarkAbsetzer1Btn" Content="Absetzer 1" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#34D399" BorderBrush="#334155" BorderThickness="1" Click="BookmarkAbsetzer1_Click" />
+                    <Button x:Name="BookmarkBandverteilerBtn" Content="Distributor" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBandverteiler_Click" />
+                    <Button x:Name="BookmarkDeepestPitBtn" Content="Deepest Pit" Padding="8,3" Margin="0,0,8,0" FontSize="11.5" Background="#162032" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" Click="BookmarkDeepestPit_Click" />
+                    <ToggleButton x:Name="LegendToggleBtn" Content="Legend" Padding="8,3" Margin="0,0,10,0" FontSize="11.5" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" BorderThickness="1" IsChecked="False" Checked="LegendToggle_Changed" Unchecked="LegendToggle_Changed" />
+                    <TextBlock x:Name="HudBunkerText" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" />
                 </WrapPanel>
             </Border>
 
             <!-- Collapsible Compact Color Legend HUD -->
             <Border x:Name="LegendPanel" Grid.Row="1" Visibility="Collapsed" Background="#162032" BorderBrush="#26354D" BorderThickness="0,0,0,1" Padding="10,6">
+                <Border.LayoutTransform>
+                    <ScaleTransform ScaleX="{Binding ScaleX, ElementName=HudScaleTransform}" ScaleY="{Binding ScaleY, ElementName=HudScaleTransform}" />
+                </Border.LayoutTransform>
                 <StackPanel>
-                    <TextBlock x:Name="LegendTitleText" Text="GEOLOGY, QUALITY &amp; OVERLAY LEGEND" FontSize="9.5" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,4" />
+                    <TextBlock x:Name="LegendTitleText" Text="GEOLOGY, QUALITY &amp; OVERLAY LEGEND" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,4" />
                     <WrapPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#806642" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendLoessText" Text="Topsoil / Loess" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#DEC785" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendSandText" Text="Sand / Gravel" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#858C94" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendClayText" Text="Clay / Silt / Parting" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#1A1816" BorderBrush="#64748B" BorderThickness="1" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendCoalText" Text="Hauptflöz Lignite" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#16A34A" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendHighText" Text="HighGrade Coal" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#EAB308" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendStdText" Text="Standard Coal" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#DC2626" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendLowText" Text="LowGrade / Waste" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#22D3EE" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendWaterTableText" Text="Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#F97316" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendDrawdownText" Text="Drawdown / Slip Surface" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#2563EB" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendPitLakeText" Text="Post-Mining Pit Lake" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#806642" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendLoessText" Text="Topsoil / Loess" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#DEC785" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendSandText" Text="Sand / Gravel" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#858C94" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendClayText" Text="Clay / Silt / Parting" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#1A1816" BorderBrush="#64748B" BorderThickness="1" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendCoalText" Text="Hauptflöz Lignite" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#16A34A" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendHighText" Text="HighGrade Coal" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#EAB308" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendStdText" Text="Standard Coal" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#DC2626" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendLowText" Text="LowGrade / Waste" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#22D3EE" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendWaterTableText" Text="Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#F97316" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendDrawdownText" Text="Drawdown / Slip Surface" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#2563EB" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendPitLakeText" Text="Post-Mining Pit Lake" FontSize="11.5" Foreground="#E2E8F0" /></StackPanel>
                     </WrapPanel>
                 </StackPanel>
             </Border>

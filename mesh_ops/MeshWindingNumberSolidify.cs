@@ -85,8 +85,11 @@ namespace gs
         /// </summary>
         public const string EmptyResult = "result empty: input thinner than the cell size";
 
+        /// <summary> ResultReason when the result self-intersects at the cell size and at half of it (#2665): a wall thinner than about a cell; Result is null </summary>
+        public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
+
         /// <summary>
-        /// "" or NestingAmbiguous or EmptyResult after the last Compute(): the reason of a refusal because of the nesting of the input, or of an empty result of an input with volume; the other failures (see Compute()) leave it empty
+        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it (#2665); the other failures (see Compute()) leave it empty
         /// </summary>
         public string ResultReason { get; private set; } = "";
 
@@ -152,6 +155,23 @@ namespace gs
         /// (MeshRobustRepair). The check is free where the dual contouring already verified its result.
         /// </summary>
         public bool StopIfSelfIntersecting = false;
+
+        /// <summary>
+        /// (#2665) If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
+        /// its own check did not clear) is checked exactly; a self-intersecting one (walls thinner than about a cell) is computed again at half
+        /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
+        /// false with ResultReason SelfIntersectingResult and no Result. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
+        /// </summary>
+        public bool RetryOnSelfIntersections = true;
+        /// <summary> true if the last Compute() ran again at half the cell because the contour self-intersected (UsedCellSize is then that half) </summary>
+        public bool RetriedOnSelfIntersections;
+        double retryCell = 0;
+        int retryDepth = 0;
+        /// <summary> (tests) replaces the exact check of the result: gets the result and the attempt (0 first, 1 at half the cell), returns whether it intersects; the real scenes that do are platform dependent at the margin </summary>
+        [ThreadStatic] internal static Func<DMesh3, int, bool> SelfIntersectionVerdictForTests;
+        /// <summary> (tests) a grid node limit of the plain path in place of DualContouring.MaxGridNodes (a static that other tests share); 0: none </summary>
+        [ThreadStatic] internal static long GridNodeLimitForTests;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -267,7 +287,7 @@ namespace gs
         /// <returns>
         /// false if the input is empty, CellSize is NaN or infinite, the cell size is not positive, the grid (or
         /// octree depth) would be too large for the cell size, the nesting of the input is ambiguous (MinVolumeIoU, ResultReason
-        /// NestingAmbiguous), or the computation was cancelled, with Result null
+        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult, #2665), or the computation was cancelled, with Result null
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()
@@ -278,6 +298,7 @@ namespace gs
             // scales within [2^-100, 2^100] too (below an extent of about 2^-25, and at coordinates of 2^72 to 2^98: F4 of
             // RepairCampaignFindings). A 2^k scale then gives the unit-scale result times 2^k (QA 2.0 T1 finding R32, F4). The
             // exception is a mesh that cannot be scaled exactly (a tiny extent far from the origin, subnormal coordinates): it runs as it is
+            cancelSeen = false;      // (a cancel of an earlier Compute() must not stay: the scaled-copy branch below polls this instance's latch from the inner one, which resets only its own)
             double s = MeshRepairMetrics.unit_scale_for_mesh(Mesh, true, 0, 0);
             finishScale = 1;
             if (s == 1 || Mesh.TriangleCount == 0 || MathUtil.IsFinite(CellSize) == false)
@@ -290,7 +311,7 @@ namespace gs
                 Adaptive = Adaptive, FastWindingBeta = FastWindingBeta, UseExactWinding = UseExactWinding,
                 MaxRefineLevels = MaxRefineLevels, MinRefineEdges = MinRefineEdges, LocalRefinement = LocalRefinement,
                 MaxEdgeHits = MaxEdgeHits, CleanupResult = CleanupResult, ReduceTolerance = ReduceTolerance,
-                StopIfSelfIntersecting = StopIfSelfIntersecting, CancelF = Cancelled, KeepRawContour = KeepRawContour,
+                StopIfSelfIntersecting = StopIfSelfIntersecting, RetryOnSelfIntersections = RetryOnSelfIntersections, CancelF = Cancelled, KeepRawContour = KeepRawContour,
                 ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                 CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks,
                 CertificateGrowRounds = CertificateGrowRounds, MinVolumeIoU = MinVolumeIoU, NestingCheck = NestingCheck,
@@ -314,7 +335,7 @@ namespace gs
             WindingEvaluations = inner.WindingEvaluations; WindingNodes = inner.WindingNodes; HiddenGapEdges = inner.HiddenGapEdges; HiddenWallEdges = inner.HiddenWallEdges;
             GapEdgesPerLevel = inner.GapEdgesPerLevel; UsedCellSize = inner.UsedCellSize / s;
             RefinedCells = inner.RefinedCells; RefineFactor = inner.RefineFactor;
-            StoppedOnSelfIntersections = inner.StoppedOnSelfIntersections;
+            StoppedOnSelfIntersections = inner.StoppedOnSelfIntersections; RetriedOnSelfIntersections = inner.RetriedOnSelfIntersections;
             PhaseMilliseconds = inner.PhaseMilliseconds;
             TopologyCertified = inner.TopologyCertified; ContourTopologyCertified = inner.ContourTopologyCertified;
             TopologyCertificateStatus = inner.TopologyCertificateStatus;
@@ -367,12 +388,13 @@ namespace gs
             UncertifiedCells = new List<ContouringUncertifiedCell>();
             ComponentsFlippedByNesting = 0;
             ResultReason = "";
+            if (retryDepth == 0) RetriedOnSelfIntersections = false;
             // (checked here: a NaN would pass as "automatic" below, +infinity as a valid size)
             if (MathUtil.IsFinite(CellSize) == false)
                 return false;
             // bounds of the triangles: CachedBounds includes unused vertices, which can lie far away
             AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(Mesh);
-            double cellSize = (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
+            double cellSize = retryCell > 0 ? retryCell : (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
             if (!(cellSize > 0) || Mesh.TriangleCount == 0)
                 return false;
             if (Adaptive && Method == Methods.DualContouring) {
@@ -380,7 +402,7 @@ namespace gs
                     return false;
             } else {
                 Vector3d n = bounds.Diagonal / cellSize + 16 * Vector3d.One;
-                if (!(n.x * n.y * n.z <= DualContouring.MaxGridNodes))
+                if (!(n.x * n.y * n.z <= (GridNodeLimitForTests > 0 ? GridNodeLimitForTests : DualContouring.MaxGridNodes)))
                     return false;
             }
 
@@ -400,6 +422,7 @@ namespace gs
                 }
             }
             phase_timer.Restart();
+            double baseCell = cellSize;      // (ContourRefined moves cellSize to the finest cell: the retry halves this one)
             bool knownFree = false;
             DMesh3 contour;
             if (Adaptive && Method == Methods.DualContouring) {
@@ -455,6 +478,25 @@ namespace gs
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())
                 return false;
+            if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && (knownFree == false || CleanupResult)) {      // (a contour that is free can get intersections from the cleanup: 38498, #2665)
+                bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
+                end_phase("selfint");
+                if (intersects) {
+                    if (retryDepth > 0) {
+                        ResultReason = SelfIntersectingResult;
+                        return false;
+                    }
+                    // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
+                    retryDepth = 1; retryCell = baseCell / 2;
+                    bool again;
+                    try { again = compute_unit(); }
+                    finally { retryDepth = 0; retryCell = 0; }
+                    RetriedOnSelfIntersections = true;
+                    if (!again && Cancelled() == false && ResultReason == "")
+                        ResultReason = SelfIntersectingResult;
+                    return again;
+                }
+            }
             // an input with volume that gives nothing is thinner than the cells (#1831): not a success
             if ((processed == null || processed.TriangleCount == 0) && has_volume(Mesh, bounds)) {
                 ResultReason = EmptyResult;

@@ -28,6 +28,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - **Catch-line accuracy:** Reports both local `CatchLine.Uncertainty` and certified `CatchLine.ProvenUncertainty` (checked against `RequiredCatchLineAccuracy`), plus `CatchLineBandWithoutLine` where slope and terrain approach within the uncertainty band away from the catch line.
   - **Determinism:** Independent of toe-piece ordering; single-threaded; bit-identical under power-of-two scaling.
 - **Example:** [TerrainSlopeExample.cs](../examples/TerrainSlopeExample.cs)
+- **End-to-end showcase:** [Site Model](showcases/site-model.md) ([SiteModelShowcaseExample.cs](../examples/SiteModelShowcaseExample.cs))
 - **Further reading:** [TERRAIN.md](../design/TERRAIN.md), [TERRAIN_RAMPS.md](../design/TERRAIN_RAMPS.md)
 
 ```csharp
@@ -114,6 +115,24 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 - **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed (it returned `false` before). `TerrainOffset.Error` says why `Compute()` returned `false`.
 
 ---
+
+## Basins, Spill Levels & Lake Volumes (`TerrainBasins`)
+
+A plane at a level also cuts the depressions that a rim keeps apart from the water. `gs.TerrainBasins` builds the tree of connected depressions of a terrain `DMesh3` (a TIN; `UpAxis` like `TerrainVolumeDifference`): a leaf is a local minimum, an inner node is the saddle where two lakes meet, and every lake that reaches the boundary gets its own outlet leaf (`IsOutside`) at the height of the boundary vertex where it drains, so valleys that drain separately stay separate. A node above an outlet is open (`IsOpen`): terrain, not a body of water. `NodeAtLevel` takes O(log depth).
+
+| Task | Call | Notes |
+|---|---|---|
+| Build the tree | `Compute()`, then `Nodes`, `Roots`, `LeafCount` | `Status` is `Ok`, `InvalidInput`, `NonFiniteCoordinate` or `Cancelled`; `Message` says why |
+| Which lake holds a vertex at a level | `NodeAtLevel(vertex, level)` | The lake of the sublevel set `z < level`; -1 if the vertex is not below the level |
+| Water in a lake | `VolumeBelow(node, level)`, `AreaBelow(node, level)`, `Capacity(node)` | Connected region only; above the spill level the merged lake of the parent |
+| Fill to a volume | `TryLevelForVolume(node, volume, out level, tolerance)` | Bisection; false when the volume is outside the node's range |
+| Spill | `TerrainBasinNode.SpillLevel`, `SpillVertex`, `IsOpen` | Spill and merge levels are heights of input vertices |
+
+- **Exact part:** connectivity, spill levels and merge order use only comparisons of input heights, so they are bit-identical under translation, rotation of the plane and scaling by a power of two; ties between equal heights are broken by vertex id.
+- **Volumes and areas:** closed-form sums over clipped triangles in double precision, in an order that does not depend on triangle ids or insertion order, so a repeated run is bit-identical. The error is measured in the tests against exact rationals, not certified.
+- **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).
+- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
+- **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
 
 ## Point Cloud Processing
 

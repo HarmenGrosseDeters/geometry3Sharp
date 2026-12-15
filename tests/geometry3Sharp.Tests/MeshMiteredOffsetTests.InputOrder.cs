@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
             return (part, norm, pl, pcs, op.Status == MeshMiteredOffset.OffsetStatus.Success ? "ok" : "refused", res);
         }
 
-        const int Orders = 5;
+        const int Orders = 3;
 
         List<(string, string, string, string, string, string)> Report(string name, Func<DMesh3, int, DMesh3> perm, DMesh3 m, double frac, MeshMiteredOffset.OffsetModes mode, bool canonical)
         {

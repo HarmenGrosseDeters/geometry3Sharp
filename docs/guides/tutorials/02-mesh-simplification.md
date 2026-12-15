@@ -14,9 +14,34 @@ Throughout this tutorial, the **"classic pattern"** rows run those `1.0.324` cal
 
 As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds scale-relative `QuadricRegularization` (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
 
+<!-- snippet: Tutorial02MeshSimplificationExample.cs#utm-and-boundary -->
 ```csharp
-var utm = Tutorial02MeshSimplificationExample.InspectClassicVsUtmAndBoundary();
+DMesh3 originSphere = CreateSphere(16, Vector3d.Zero);
+DMesh3 utmSphere = CreateSphere(16, UtmOffset);
+int inputTris = originSphere.TriangleCount;
+
+new Reducer(originSphere).ReduceToTriangleCount(500);
+new Reducer(utmSphere).ReduceToTriangleCount(500);
+
+var shiftedBack = new DMesh3(utmSphere);
+MeshTransforms.Translate(shiftedBack, -UtmOffset);
+var hd = new MeshHausdorffDistance(originSphere, shiftedBack) { Symmetric = true };
+hd.Compute();
+double utmHausdorff = hd.UpperBound;
+
+DMesh3 plateNoGuard = CreateBumpedOpenPlate(8);
+int plateInTris = plateNoGuard.TriangleCount;
+var rNoGuard = new Reducer(plateNoGuard) {
+    PreserveBoundaryShape = false,
+    PreventFoldOver = false
+};
+rNoGuard.ReduceToTriangleCount(32);
+
+DMesh3 plateDefault = CreateBumpedOpenPlate(8);
+var rDefault = new Reducer(plateDefault);
+rDefault.ReduceToTriangleCount(32);
 ```
+<!-- /snippet -->
 
 In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5000000, 30)` on the current library matches the origin result (`500` triangles, symmetric Hausdorff `< 0.02`), while the boundary row approximates `1.0.324` behavior on the current library by setting `PreserveBoundaryShape = false` and `PreventFoldOver = false`:
 
@@ -31,9 +56,24 @@ In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5
 
 Quadric error (`ReduceToMaxQuadricError`) is a squared distance weighted by triangle area, not a geometric distance guarantee. Setting `MaxDeviation` switches on certified `TriangleDeviationBounds` so every point of the reduced mesh stays within `MaxDeviation` of the input. However, one-sided bounds still allow narrow spikes or thin rims to be clipped away; enabling `MaxDeviationTwoSided = true` certifies both directions of the Hausdorff distance. `gs.MeshEnvelope` provides an independent exact prism-union containment check (`0.8 * eps` normal, `0.554 * eps` sideways).
 
+<!-- snippet: Tutorial02MeshSimplificationExample.cs#deviation-bounds -->
 ```csharp
-var dev = Tutorial02MeshSimplificationExample.CompareOneSidedVsTwoSidedDeviation(maxDeviation: 0.05);
+DMesh3 input = CreateSpikedBox();
+double inMaxZ = input.CachedBounds.Max.z;
+
+DMesh3 oneSided = new DMesh3(input);
+new Reducer(oneSided) {
+    MaxDeviation = maxDeviation,
+    MaxDeviationTwoSided = false
+}.ReduceToTriangleCount(12);
+
+DMesh3 twoSided = new DMesh3(input);
+new Reducer(twoSided) {
+    MaxDeviation = maxDeviation,
+    MaxDeviationTwoSided = true
+}.ReduceToTriangleCount(12);
 ```
+<!-- /snippet -->
 
 | Route (`CreateSpikedBox`, `22` tris, `MaxZ = 1.5`, `MaxDeviation = 0.05`) | Reduced Tris | `MaxZ` | Result → Input (`MeshHausdorffDistance`) | Input → Result (`MeshHausdorffDistance`) | `MeshEnvelope.ContainsTriangle` |
 |---|---|---|---|---|---|
@@ -46,9 +86,22 @@ var dev = Tutorial02MeshSimplificationExample.CompareOneSidedVsTwoSidedDeviation
 
 On thin-walled or concave geometry, unconstrained QEM collapses can pull one wall through an adjacent sheet. Setting `PreventSelfIntersections = true` runs `TriangleTriangleFilter` in front of exact triangle-triangle intersection checks (including coplanar and touching boxes) and skips any collapse that would introduce a crossing.
 
+<!-- snippet: Tutorial02MeshSimplificationExample.cs#self-intersection-guard -->
 ```csharp
-var si = Tutorial02MeshSimplificationExample.CompareSelfIntersectionGuard();
+DMesh3 input = CreateThinGapUChannel();
+
+DMesh3 unsafeMesh = new DMesh3(input);
+new Reducer(unsafeMesh) {
+    PreventSelfIntersections = false,
+    PreventFoldOver = false
+}.ReduceToTriangleCount(36);
+
+DMesh3 safeMesh = new DMesh3(input);
+new Reducer(safeMesh) {
+    PreventSelfIntersections = true
+}.ReduceToTriangleCount(36);
 ```
+<!-- /snippet -->
 
 On `CreateThinGapUChannel()` (`92` tris, `0.02` gap with interlocking inner lips) reduced to `36` triangles:
 
@@ -57,16 +110,39 @@ On `CreateThinGapUChannel()` (`92` tris, `0.02` gap with interlocking inner lips
 | `PreventSelfIntersections = false, PreventFoldOver = false` | `36` | `"self-intersections"` |
 | `PreventSelfIntersections = true` | `36` | `""` (clean) |
 
+![Certified two-sided deviation and exact self-intersection guard](assets/t02-deviation-and-self-intersection.png)
+
 ---
 
 ## 4. Scaling Up with `PartitionedReducer`
 
 For meshes with at least `MinTriangles` triangles (`20,000` by default, provided the slabs can be kept apart; otherwise it falls back to serial `Reducer`), `gs.PartitionedReducer` splits the mesh into `8` fixed slabs, reduces each slab in parallel, and finishes with a final pass. In practice this pays off when expensive guards such as `PreventSelfIntersections = true` are enabled. Because the slab count (`Slabs = 8`) is a constant independent of core count, `PartitionedReducer` produces the exact same output bit for bit for `MaxThreads = 1` and `MaxThreads = 0`, though its slab cuts mean its output differs slightly from serial `Reducer`.
 
+<!-- snippet: Tutorial02MeshSimplificationExample.cs#partitioned-reducer -->
 ```csharp
-var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
-    edgeVertices: 44, maxQuadricError: 1e-6, warmupRuns: 1, timedRuns: 3);
+serialOut = new DMesh3(input);
+sw.Restart();
+new Reducer(serialOut) { PreventSelfIntersections = true }.ReduceToMaxQuadricError(maxQuadricError);
+double sMs = sw.Elapsed.TotalMilliseconds;
+
+var pr1 = new PartitionedReducer {
+    MaxThreads = 1,
+    Configure = r => { r.PreventSelfIntersections = true; }
+};
+sw.Restart();
+partSerialOut = pr1.Reduce(input, maxQuadricError);
+double p1Ms = sw.Elapsed.TotalMilliseconds;
+
+var prN = new PartitionedReducer {
+    MaxThreads = 0,
+    Configure = r => { r.PreventSelfIntersections = true; }
+};
+sw.Restart();
+partParOut = prN.Reduce(input, maxQuadricError);
+double pNMs = sw.Elapsed.TotalMilliseconds;
+usedPartition = prN.UsedPartition;
 ```
+<!-- /snippet -->
 
 Measured on `CreateSphere(44)` (`22,188` tris) with `PreventSelfIntersections = true` and `maxQuadricError = 1e-6` (`UsedPartition = true`, `NotCleanReason = ""`). Wall times below are `1` warmup run plus the median of `3` timed runs on a 2-vCPU Linux VM (`.NET 10.0.15`, `Release`); wall times and parallel gain vary by machine and core count, while triangle counts and `0` bit mismatches between `MaxThreads = 1` and `MaxThreads = 0` are deterministic:
 

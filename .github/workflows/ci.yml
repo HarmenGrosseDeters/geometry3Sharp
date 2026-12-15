@@ -174,7 +174,8 @@ jobs:
           git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
           python3 tools/ci_scope.py --quick --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
           sed -n 's/^broad=//p' which.txt
-          sed -n 's/^filter=//p' which.txt > filter.txt
+          # no newline in the file: an empty filter (eg a change that only touches addons/) must give any=false; `-s` is true for a lone newline
+          sed -n 's/^filter=//p' which.txt | tr -d '\n' > filter.txt
           echo "any=$([ -s filter.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Test the changed areas (net10.0)
         if: steps.which.outputs.any == 'true'
@@ -199,7 +200,7 @@ jobs:
   # run in three shards with complementary filters (tools/ci_scope.py LINUX_SHARD_A / LINUX_SHARD_B: shard a and b are those classes,
   # shard c everything else; tools/test_ci_scope.py checks that the three are disjoint and complete). Check names `linux` (shard a,
   # which also runs everything that is not a net10.0 test: CLI and Clipper2 tests, pack, smoke tests, fuzz harnesses, the tier rule, benchmark
-  # builds and analysis), `linux-b` and `linux-c` (tools/master_batch.py REQUIRED). Each leg uploads its trx (full-run-trx-a/b/c) for time-rule
+  # builds and analysis), `linux-b` and `linux-c` (tools/master_batch.py REQUIRED); the benchmark and tool steps are the job `linux-tools`. Each leg uploads its trx (full-run-trx-a/b/c) for time-rule
   # (master batches, dispatch and tags only). On a PR the Clipper2, fuzz-harness, benchmark-analysis and 2D mesher steps run only when their
   # area changed (the scope outputs clipper2, reader_fuzz, mesh_fuzz, bench, mesher2d; owner 2026-12-08).
   linux:
@@ -306,24 +307,44 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_review_triggers.py' -v
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
           python3 tools/check_docs.py
-      # the benchmark steps run in leg b (owner 2026-12-07, docs/qa/ci-and-gates.md 2.18): leg a has the package, CLI, fuzz and tool steps; the
-      # steps below need the benchmark build of this leg (--no-build, TERRAIN_BENCHMARK_DLL)
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.shard == 'a'
+        with:
+          name: linux-results
+          path: |
+            artifacts/
+            test-results/
+
+  # The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (about 6 min) were steps of leg b of the job
+  # `linux` since 2026-12-07; a job of their own runs them in parallel with the three test legs, so leg b is only tests (owner 2026-12-14, the
+  # CI time analysis: leg b was the critical path with 5.7 min of non-test steps; docs/qa/ci-and-gates.md 2.18). Same conditions as before; a
+  # failure fails the status `full-ci` (full-ci-status needs it) and, on master, tools/master_batch.py (NEWER) counts it.
+  linux-tools:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build geometry3Sharp_netstandard.csproj -c Release
       - name: Build the benchmarks, the predicate compiler, the adversarial run of the error bound audit and the browser demos
-        if: matrix.shard == 'b'
         run: |
           for p in benchmarks/*/*.csproj tools/PredicateCompiler/*.csproj tools/ErrorBoundAudit/Adversarial/*.csproj; do dotnet build "$p" -c Release -f net10.0 || exit 1; done
           # the Blazor WebAssembly demos (demos/G3Demos) reference the library's netstandard2.0 build: an API change that breaks them shows here
           dotnet build demos/G3Demos -c Release
       - name: Error bound audit (the derivations with their source anchors; the library's filters against ExactDyadic)
-        if: matrix.shard == 'b'
         run: |
           python3 -m unittest discover -s tools/ErrorBoundAudit -p 'test_*.py' -v
           dotnet run --project tools/ErrorBoundAudit/Adversarial -c Release -f net10.0 --no-build -- 2000 1
       - name: Acceptance gates of the 2D mesher (oracle self-check, differential against NetTopologySuite, golden rows)
-        if: matrix.shard == 'b' && (github.event_name != 'pull_request' || needs.scope.outputs.mesher2d == 'true')
+        if: (github.event_name != 'pull_request' || needs.scope.outputs.mesher2d == 'true')
         run: dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- ci
       - name: A changed golden row of the 2D mesher states a reason
-        if: matrix.shard == 'b' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         run: |
           # the base is the first parent of the merge commit under test, not the moving tip of the base branch: a re-run of
           # the same merge ref (or master moving during the run) would otherwise count the golden rows master gained as removed
@@ -338,7 +359,7 @@ jobs:
             dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- golden verify-changes --base golden-base.json --current golden-current.json || exit 1
           done
       - name: Test the benchmark analysis
-        if: matrix.shard == 'b' && (github.event_name != 'pull_request' || needs.scope.outputs.bench == 'true')
+        if: (github.event_name != 'pull_request' || needs.scope.outputs.bench == 'true')
         run: |
           python3 benchmarks/MeshRepairBenchmark/test_analysis.py
           python3 -m unittest discover -s benchmarks/UVAtlasBenchmark -p 'test_compare_report.py' -v
@@ -359,13 +380,6 @@ jobs:
           python3 -m unittest discover -s benchmarks/OracleSourcePilot -p 'test_*.py' -v
           python3 -m unittest discover -s benchmarks/Meshing2Benchmark/corpus -p 'test_*.py' -v
           TERRAIN_BENCHMARK_DLL="$PWD/benchmarks/TerrainBenchmark/bin/Release/net10.0/TerrainBenchmark.dll" python3 -m unittest discover -s benchmarks/TerrainBenchmark -p 'test_*.py' -v
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.shard == 'a'
-        with:
-          name: linux-results
-          path: |
-            artifacts/
-            test-results/
 
   # The time rule of CLAUDE.md ("Test time") is judged on the time of a test alone: in a full run the test classes and the
   # library's parallel loops compete for the cores, so a test takes several times its time alone (docs/QA.md, "Judged
@@ -706,7 +720,7 @@ jobs:
   # run is the gate: a dispatch has no base, so it cannot run new-tests-on-base or the determinism comparison, and must not turn a red
   # status of the PR green). A leg skipped by design is fine, a failed one gives `failure`.
   full-ci-status:
-    needs: [scope, linux, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]
+    needs: [scope, linux, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]
     # (!cancelled(): a run that a newer one cancelled posts nothing; the newer one posts for its head)
     if: ${{ !cancelled() && needs.scope.result == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
@@ -722,6 +736,7 @@ jobs:
       FULL: ${{ needs.scope.outputs.full }}
       BUGFIX: ${{ contains(github.event.pull_request.labels.*.name, 'bugfix') }}
       LINUX: ${{ needs.linux.result }}
+      LINUX_TOOLS: ${{ needs.linux-tools.result }}
       NETSTANDARD: ${{ needs.netstandard.result }}
       WINDOWS_NET10: ${{ needs.windows-net10.result }}
       ISOLATED: ${{ needs.isolated.result }}
@@ -745,11 +760,11 @@ jobs:
           fi
           if [ "$FULL" != true ]; then
             state=pending; desc="label full-ci not set: the full matrix has not run on this head"
-          elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM"; then
+          elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM" && ok "$LINUX_TOOLS"; then
             state=success; desc="full matrix passed on this head"
             [ "$EVENT" = workflow_dispatch ] && desc="manual full run passed on this head (no PR: new-tests-on-base and determinism not run)"
           else
-            state=failure; desc="linux $LINUX, netstandard $NETSTANDARD, windows-net10 $WINDOWS_NET10, new-tests $NEW_TESTS (bugfix $BUGFIX), isolated $ISOLATED, time-rule $TIME_RULE, determinism $DETERMINISM"
+            state=failure; desc="linux $LINUX, linux-tools $LINUX_TOOLS, netstandard $NETSTANDARD, windows-net10 $WINDOWS_NET10, new-tests $NEW_TESTS (bugfix $BUGFIX), isolated $ISOLATED, time-rule $TIME_RULE, determinism $DETERMINISM"
             desc="${desc:0:140}"
           fi
           echo "full-ci: $state ($desc)"

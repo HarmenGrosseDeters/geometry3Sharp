@@ -319,7 +319,7 @@ namespace g3.Clipper2
 
         static Path64 Positive(Path64 path)
         {
-            if (Clipper.Area(path) < 0)
+            if (InternalClipper.ExactTwiceArea(path).Sign < 0)
                 path.Reverse();
             return path;
         }
@@ -367,6 +367,8 @@ namespace g3.Clipper2
 
         static void Execute(ClipType op, Clipper2Options options, Paths64 subject, Paths64 clip, Paths64 openSubject, Clipper2Result result)
         {
+            if (TryExecuteSpatialTreeUnion(op, options, subject, clip, openSubject, result))
+                return;
             var clipper = new Clipper64 { PreserveCollinear = options.PreserveCollinear };
             clipper.AddSubject(subject);
             if (openSubject != null)
@@ -379,6 +381,257 @@ namespace g3.Clipper2
             result.Polygons = result.Frame.ToGeneralPolygons(tree);
             foreach (Path64 path in open)
                 result.PolyLines.Add(result.Frame.ToPolyLine2d(path));
+        }
+
+        const int SpatialTreeUnionThreshold = 2048;
+        const int SpatialTreeLeafSize = 256;
+        const int SpatialTreeMaxOtherPaths = 256;
+
+        struct BoundedPath64
+        {
+            public Path64 Path;
+            public long MinX;
+            public long MinY;
+            public long MaxX;
+            public long MaxY;
+        }
+
+        static BoundedPath64 MakeBoundedPath(Path64 p)
+        {
+            long x0 = p[0].X, x1 = x0, y0 = p[0].Y, y1 = y0;
+            for (int k = 1; k < p.Count; ++k) {
+                Point64 pt = p[k];
+                if (pt.X < x0) x0 = pt.X;
+                else if (pt.X > x1) x1 = pt.X;
+                if (pt.Y < y0) y0 = pt.Y;
+                else if (pt.Y > y1) y1 = pt.Y;
+            }
+            return new BoundedPath64 { Path = p, MinX = x0, MinY = y0, MaxX = x1, MaxY = y1 };
+        }
+
+        static bool IsConvexPositivePath(Path64 p)
+        {
+            int n = p.Count;
+            if (n < 3) return false;
+            if (n == 3)
+                return InternalClipper.ExactTwiceAreaTriangle(p[0], p[1], p[2]).Sign > 0;
+
+            int firstDir = 0;
+            int prevDir = 0;
+            int upTransitions = 0;
+            for (int i = 0; i < n; ++i) {
+                Point64 a = p[i];
+                Point64 b = p[i + 1 < n ? i + 1 : 0];
+                Point64 c = p[(i + 2) % n];
+                if (a.X == b.X && a.Y == b.Y)
+                    return false;
+
+                int cross = Int192.CrossDiff(a, b, b, c).Sign;
+                if (cross < 0)
+                    return false;
+                if (cross == 0) {
+                    Int192 dot = Int192.MulDiffSigned(b.X, a.X, c.X, b.X) + Int192.MulDiffSigned(b.Y, a.Y, c.Y, b.Y);
+                    if (dot.Sign <= 0)
+                        return false;
+                }
+
+                int dy = b.Y.CompareTo(a.Y);
+                if (dy != 0) {
+                    if (firstDir == 0) {
+                        firstDir = dy;
+                    } else if (prevDir < 0 && dy > 0) {
+                        upTransitions++;
+                        if (upTransitions > 1) return false;
+                    }
+                    prevDir = dy;
+                }
+            }
+            if (firstDir == 0) return false;
+            if (prevDir < 0 && firstDir > 0) upTransitions++;
+            if (upTransitions != 1) return false;
+            return InternalClipper.ExactTwiceArea(p).Sign > 0;
+        }
+
+        internal static bool TryExecuteSpatialTreeUnion(
+            ClipType op, Clipper2Options options, Paths64 subject, Paths64 clip, Paths64 openSubject, Clipper2Result result)
+        {
+            if (op != ClipType.Union || openSubject != null || options.PreserveCollinear)
+                return false;
+            if (options.FillRule != FillRule.NonZero && options.FillRule != FillRule.Positive)
+                return false;
+
+            int validCount = 0;
+            for (int i = 0; i < subject.Count; ++i)
+                if (subject[i].Count >= 3) validCount++;
+            for (int i = 0; i < clip.Count; ++i)
+                if (clip[i].Count >= 3) validCount++;
+            if (validCount < SpatialTreeUnionThreshold)
+                return false;
+
+            var posConvex = new List<BoundedPath64>(validCount);
+            var other = new List<BoundedPath64>();
+
+            bool ClassifyPaths(Paths64 paths)
+            {
+                for (int i = 0; i < paths.Count; ++i) {
+                    Path64 p = paths[i];
+                    if (p.Count < 3) continue;
+                    if (p.Count == 3 && InternalClipper.ExactTwiceAreaTriangle(p[0], p[1], p[2]).Sign == 0)
+                        continue;
+                    BoundedPath64 bp = MakeBoundedPath(p);
+                    if (IsConvexPositivePath(p)) {
+                        posConvex.Add(bp);
+                    } else {
+                        other.Add(bp);
+                        if (other.Count > SpatialTreeMaxOtherPaths)
+                            return false;
+                    }
+                }
+                return true;
+            }
+
+            if (!ClassifyPaths(subject) || !ClassifyPaths(clip))
+                return false;
+
+            List<BoundedPath64> freePos;
+            Paths64 touchPos;
+            if (other.Count == 0) {
+                freePos = posConvex;
+                touchPos = new Paths64(0);
+            } else {
+                freePos = new List<BoundedPath64>(posConvex.Count);
+                touchPos = new Paths64();
+                for (int i = 0; i < posConvex.Count; ++i) {
+                    BoundedPath64 p = posConvex[i];
+                    bool touchesOther = false;
+                    for (int j = 0; j < other.Count; ++j) {
+                        BoundedPath64 r = other[j];
+                        bool separated =
+                            (p.MaxX < r.MinX && unchecked((ulong) r.MinX - (ulong) p.MaxX) > 1UL) ||
+                            (r.MaxX < p.MinX && unchecked((ulong) p.MinX - (ulong) r.MaxX) > 1UL) ||
+                            (p.MaxY < r.MinY && unchecked((ulong) r.MinY - (ulong) p.MaxY) > 1UL) ||
+                            (r.MaxY < p.MinY && unchecked((ulong) p.MinY - (ulong) r.MaxY) > 1UL);
+                        if (!separated) {
+                            touchesOther = true;
+                            break;
+                        }
+                    }
+                    if (touchesOther)
+                        touchPos.Add(p.Path);
+                    else
+                        freePos.Add(p);
+                }
+            }
+
+            if (freePos.Count < SpatialTreeUnionThreshold)
+                return false;
+
+            int n = freePos.Count;
+            long gMinX = long.MaxValue, gMinY = long.MaxValue;
+            long gMaxX = long.MinValue, gMaxY = long.MinValue;
+            for (int i = 0; i < n; ++i) {
+                BoundedPath64 p = freePos[i];
+                if (p.MinX < gMinX) gMinX = p.MinX;
+                if (p.MaxX > gMaxX) gMaxX = p.MaxX;
+                if (p.MinY < gMinY) gMinY = p.MinY;
+                if (p.MaxY > gMaxY) gMaxY = p.MaxY;
+            }
+
+            ulong spanX = unchecked((ulong) gMaxX - (ulong) gMinX);
+            ulong spanY = unchecked((ulong) gMaxY - (ulong) gMinY);
+            var keys = new (uint Morton, int Index)[n];
+            for (int i = 0; i < n; ++i) {
+                BoundedPath64 p = freePos[i];
+                uint qx = QuantizeMorton16(p.MinX, p.MaxX, gMinX, spanX);
+                uint qy = QuantizeMorton16(p.MinY, p.MaxY, gMinY, spanY);
+                keys[i] = (Part1By1(qx) | (Part1By1(qy) << 1), i);
+            }
+            Array.Sort(keys, (a, b) =>
+            {
+                int cmp = a.Morton.CompareTo(b.Morton);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
+
+            var level = new List<Paths64>((n + SpatialTreeLeafSize - 1) / SpatialTreeLeafSize);
+            for (int start = 0; start < n; start += SpatialTreeLeafSize) {
+                int end = Math.Min(start + SpatialTreeLeafSize, n);
+                var chunk = new Paths64(end - start);
+                for (int k = start; k < end; ++k)
+                    chunk.Add(freePos[keys[k].Index].Path);
+                var c = new Clipper64 { PreserveCollinear = false };
+                c.AddSubject(chunk);
+                var leafOut = new Paths64();
+                if (!c.Execute(V.ClipType.Union, V.FillRule.Positive, leafOut))
+                    throw new ClipperLibException("Clipper64.Execute failed");
+                if (leafOut.Count > 0)
+                    level.Add(leafOut);
+            }
+
+            int maxRootInputs = (touchPos.Count > 0 || other.Count > 0) ? 1 : 2;
+            while (level.Count > maxRootInputs) {
+                var nextLevel = new List<Paths64>((level.Count + 1) / 2);
+                for (int i = 0; i < level.Count; i += 2) {
+                    if (i + 1 >= level.Count) {
+                        nextLevel.Add(level[i]);
+                        continue;
+                    }
+                    var c = new Clipper64 { PreserveCollinear = false };
+                    c.AddSubject(level[i]);
+                    c.AddSubject(level[i + 1]);
+                    var merged = new Paths64();
+                    if (!c.Execute(V.ClipType.Union, V.FillRule.Positive, merged))
+                        throw new ClipperLibException("Clipper64.Execute failed");
+                    if (merged.Count > 0)
+                        nextLevel.Add(merged);
+                }
+                level = nextLevel;
+            }
+
+            if (level.Count == 0 && touchPos.Count == 0 && other.Count == 0) {
+                result.Polygons = new List<GeneralPolygon2d>();
+                return true;
+            }
+
+            var root = new Clipper64 { PreserveCollinear = false };
+            for (int i = 0; i < level.Count; ++i)
+                root.AddSubject(level[i]);
+            if (touchPos.Count > 0)
+                root.AddSubject(touchPos);
+            if (other.Count > 0) {
+                var otherPaths = new Paths64(other.Count);
+                for (int i = 0; i < other.Count; ++i)
+                    otherPaths.Add(other[i].Path);
+                root.AddSubject(otherPaths);
+            }
+            var tree = new PolyTree64();
+            var open = new Paths64();
+            if (!root.Execute(V.ClipType.Union, Bridge.ToVendored(options.FillRule), tree, open))
+                throw new ClipperLibException("Clipper64.Execute failed");
+            result.Polygons = result.Frame.ToGeneralPolygons(tree);
+            return true;
+        }
+
+        static uint QuantizeMorton16(long pMin, long pMax, long gMin, ulong span)
+        {
+            if (span == 0) return 0;
+            ulong dMin = unchecked((ulong) pMin - (ulong) gMin);
+            ulong dMax = unchecked((ulong) pMax - (ulong) gMin);
+            ulong mid = dMin + ((dMax - dMin) >> 1);
+            if (span <= ulong.MaxValue / 65535UL)
+                return (uint) ((mid * 65535UL) / span);
+            int shift = InternalClipper.HighestBit64(span) - 47;
+            ulong shiftedSpan = span >> shift;
+            return shiftedSpan == 0 ? 0U : (uint) (((mid >> shift) * 65535UL) / shiftedSpan);
+        }
+
+        static uint Part1By1(uint n)
+        {
+            n &= 0x0000FFFFu;
+            n = (n ^ (n << 8)) & 0x00FF00FFu;
+            n = (n ^ (n << 4)) & 0x0F0F0F0Fu;
+            n = (n ^ (n << 2)) & 0x33333333u;
+            n = (n ^ (n << 1)) & 0x55555555u;
+            return n;
         }
 
         static void ExecuteOffset(Paths64 paths, EndType endType, double delta, Clipper2Options options, Clipper2Result result, Paths64 extra)
