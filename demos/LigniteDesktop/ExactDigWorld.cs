@@ -1013,22 +1013,33 @@ namespace LigniteDesktop
         }
 
         /// <summary> splits, for each in-plane point (u = y on an x seam or x on a y seam, z), an edge on the seam plane that holds it exactly (strictly inside) </summary>
-        static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts)
+        internal static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts)
         {
             int n = 0;
             foreach (var (u, z) in pts) {
                 var p = new Vector2d(u, z);
-                int found = -1;
+                int found = -1, near = -1;
+                double nearD = SeamTwinDistance;
                 foreach (int e in m.EdgeIndices()) {
                     Index2i ev = m.GetEdgeV(e);
                     Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b);
                     if ((xAxis ? a.x : a.y) != v || (xAxis ? b.x : b.y) != v) continue;
                     var a2 = new Vector2d(xAxis ? a.y : a.x, a.z); var b2 = new Vector2d(xAxis ? b.y : b.x, b.z);
                     if (a2 == p || b2 == p) { found = -2; break; }   // already a vertex (of a triangle not on the seam): nothing to split
+                    // a point a hair off the edge: the exact point was on it in both chunks, but the side that made it rounded it (Hambach, cut 23455 of
+                    // the 480 h replay: the cutter top crossing an old batter edge on the seam, 1 of the 2 chunks made the vertex). Nearest edge within the
+                    // twin distance, the point well inside it
+                    Vector2d ab = b2 - a2; double len2 = ab.LengthSquared;
+                    double t = len2 > 0 ? (p - a2).Dot(ab) / len2 : -1;
+                    if (t > 0 && t < 1 && p.Distance(a2) > SeamTwinDistance && p.Distance(b2) > SeamTwinDistance) {
+                        double dist = Math.Abs(ab.x * (p.y - a2.y) - ab.y * (p.x - a2.x)) / Math.Sqrt(len2);
+                        if (dist < nearD) { nearD = dist; near = e; }
+                    }
                     if ((p.x - a2.x) * (p.x - b2.x) > 0 || (p.y - a2.y) * (p.y - b2.y) > 0) continue;
                     if (ExactPredicates.Orient2d(a2, b2, p) != 0) continue;
                     found = e; break;
                 }
+                if (found == -1) found = near;
                 if (found < 0) continue;
                 if (m.SplitEdge(found, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
                 m.SetVertex(info.vNew, xAxis ? new Vector3d(v, u, z) : new Vector3d(u, v, z));

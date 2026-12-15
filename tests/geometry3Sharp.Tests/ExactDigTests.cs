@@ -331,6 +331,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
         }
 
+        [Theory]
+        [InlineData(0.0, true)]
+        [InlineData(1e-10, true)]
+        [InlineData(-4e-7, true)]
+        [InlineData(2e-6, false)]
+        public void SeamVertexTheOtherSideLacks_SplitsTheEdgeItLiesOn(double off, bool split)
+        {
+            // a seam vertex one chunk has and the other lacks lies on a seam edge of the other; the side that made it may have rounded it a hair off that
+            // edge (Hambach, cut 23455 of the 480 h replay). The nearest seam edge within the twin distance is split there, and the new vertex takes the
+            // point's position, so both seams have the same vertices. Farther off it is not this edge's point: nothing is split (the seam check decides)
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0.5, 0, 0)), b = m.AppendVertex(new Vector3d(0.5, 3, -2.2)), c = m.AppendVertex(new Vector3d(0.5, 0, -5));
+            int d = m.AppendVertex(new Vector3d(-1, 1, -1));
+            m.AppendTriangle(a, b, c); m.AppendTriangle(a, d, b);
+            double u = 1.3, z = -2.2 * u / 3 + off;
+            int n = ExactDigWorld.SplitSeamEdgesAt(m, true, 0.5, new List<(double, double)> { (u, z) });
+            Assert.Equal(split ? 1 : 0, n);
+            var (verts, _) = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Equal(split, verts.Contains((u, z)));
+            Assert.Equal(split ? 4 : 2, m.TriangleCount);
+        }
+
         [Fact]
         public void VertexJustOffASeam_IsPutOnTheSeamVertex()
         {
