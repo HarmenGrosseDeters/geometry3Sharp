@@ -593,6 +593,11 @@ namespace geometry3Sharp.Tests
                     var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, 2.5, 4, 8), 20.0, 40.0, 1000, 1e-3, 0.01, true, 50.0);
                     Console.WriteLine($"E1PROBE3f B D2 hMin {h}: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
+            } else if (part == "g") {   // section 14.4: D2 with cap 4000, stall off, criterion B
+                foreach (double h in Environment.GetEnvironmentVariable("G3_E1_H") == "0.3125" ? new[] { 0.3125 } : new[] { 0.625 }) {
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, 2.5, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0);
+                    Console.WriteLine($"E1PROBE3g D2 cap4000 B stall-off hMin {h}: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
             } else if (part == "d") {
                 var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, 0.3125, 2.5, 4, 8), 20.0, 40.0);
                 Console.WriteLine($"E1PROBE3d D2 hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
