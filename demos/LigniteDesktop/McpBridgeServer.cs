@@ -222,7 +222,7 @@ namespace LigniteDesktop
                         ["targetZ"] = new JsonObject { ["type"] = "number" },
                         ["orbitDist"] = new JsonObject { ["type"] = "number" }
                     })),
-                Tool("set_dig_mode", "Choose how excavator cuts edit the ground: 'exact' (default: exact Boolean difference of the terrain chunk solids and the wheel's reach envelope, keeps overhangs) or 'grid' (lowers the 1 m height grid).",
+                Tool("set_dig_mode", "Choose how excavator cuts edit the ground: 'exact' (default: exact Boolean difference of the terrain chunk solids and the wheel's reach envelope; a cut that would leave ground overhanging it is refused) or 'grid' (lowers the 1 m height grid).",
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "exact", "grid" } } }, "mode")),
                 Tool("get_dig_log", "The last cuts with mode, fall-back reason, time, triangles and removed volumes (exact Boolean, analytic sweep, grid), plus the running totals.",
                     Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),

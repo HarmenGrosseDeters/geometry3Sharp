@@ -454,6 +454,8 @@ namespace LigniteDesktop
 
         /// <summary> the exact chunk solids (source of truth of the ground in the exact mode); created on the first exact cut </summary>
         public ExactDigWorld ExactWorld { get; private set; }
+        /// <summary> the exact world, made now if no exact cut made it yet (tests set its hook before the first cut) </summary>
+        internal ExactDigWorld EnsureExactWorld() => ExactWorld ??= new ExactDigWorld(this);
 
         /// <summary> one record per <see cref="Carve"/> call (cap <see cref="DigLogLimit"/>: the oldest are dropped) </summary>
         public List<DigCutRecord> DigLog { get; private set; } = new List<DigCutRecord>();
