@@ -86,5 +86,51 @@ namespace geometry3Sharp.Tests
             Assert.InRange(mean / 300e6, 0.5, 2.0);                              // H1c
             Assert.InRange(total2022 / mean, 0.0, 1.0);                           // H1b is not asserted (pre-registered prediction: it fails); the demand factor must be a share
         }
+
+        // ---- H3: demand as an annual production plan (pre-registered, section 5b) ----
+
+        [Fact]
+        public void H3_TheHistoricFleetMeetsTheThreePlans_AtAPlausibleUtilisation_ThatFallsOverTheYears()
+        {
+            var o = new MineTimeModelOptions();
+            var fits = new[] { ProductionPlan.Hambach2018(), ProductionPlan.Hambach2022(), ProductionPlan.Hambach2023() }.Select(p => (p, f: p.Fit(o, HistoricFleetBankPerDay))).ToArray();
+            foreach (var (p, f) in fits)
+                _out.WriteLine($"{p.Name}: required {f.RequiredBankM3PerYear / 1e6:F0} Mio m3 (coal {p.CoalBankM3PerYear / 1e6:F0}, overburden {p.OverburdenBankM3PerYear / 1e6:F0}) of capability {f.CapabilityBankM3PerYear / 1e6:F0}: utilisation {f.Utilisation:F3}, feasible {f.Feasible}");
+            foreach (var (p, f) in fits) { Assert.True(f.Feasible, p.Name); Assert.InRange(f.Utilisation, 0.2, 0.8); }
+            Assert.True(fits[0].f.Utilisation > fits[1].f.Utilisation && fits[1].f.Utilisation > fits[2].f.Utilisation);
+        }
+
+        [Fact]
+        public void Plan_ArithmeticAndFit_HaveKnownResults()
+        {
+            var plan = new ProductionPlan { CoalMtPerYear = 13.0, CoalDensityTPerM3 = 1.3, OverburdenM3PerTonne = 2.0 };
+            Assert.Equal(10e6, plan.CoalBankM3PerYear, 3);
+            Assert.Equal(26e6, plan.OverburdenBankM3PerYear, 3);
+            Assert.Equal(36e6, plan.TotalBankM3PerYear, 3);
+            // one machine of 100,000 m3 a day without any loss: capability 36.5 Mio m3; 36 Mio asked: utilisation 36 / 36.5
+            var bare = new MineTimeModelOptions { PerformanceFactor = 1, ShiftChangeMinutes = 0, ServiceHours = 0, OverhaulDays = 0, MtbfHours = 0, MttrHours = 0, WeatherEventsPerYear = 0, RampUpMinutes = 0, ColdStart = false };
+            var r = plan.Fit(bare, new[] { 100000.0 }, seeds: 3);
+            Assert.Equal(36.5e6, r.CapabilityBankM3PerYear, 3);
+            Assert.Equal(36.0 / 36.5, r.Utilisation, 9);
+            Assert.True(r.Feasible); Assert.Equal(0.0, r.ShortfallBankM3PerYear);
+            // twice the coal: out of reach, shortfall known, demand factor capped at 1
+            plan.CoalMtPerYear = 26.0;
+            var r2 = plan.Fit(bare, new[] { 100000.0 }, seeds: 3);
+            Assert.False(r2.Feasible); Assert.Equal(72e6 - 36.5e6, r2.ShortfallBankM3PerYear, 3); Assert.Equal(1.0, r2.DemandFactor);
+        }
+
+        [Fact]
+        public void DemandFactorOfAFit_ReproducesThePlanInTheModel()
+        {
+            var o = new MineTimeModelOptions();
+            var plan = ProductionPlan.Hambach2022();
+            var fit = plan.Fit(o, HistoricFleetBankPerDay);
+            double total = 0;
+            for (int s = 1; s <= 20; ++s) {
+                var oo = o.Clone(); oo.Seed = s; oo.DemandFactor = fit.DemandFactor;
+                total += FleetYear(oo, HistoricFleetBankPerDay, out _);
+            }
+            Assert.InRange(total / 20 - plan.TotalBankM3PerYear, -1e4, 1e4);   // within 1e4 m3 of 99 Mio
+        }
     }
 }

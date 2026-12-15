@@ -410,4 +410,73 @@ namespace LigniteDesktop
             return r;
         }
     }
+
+    /// <summary>
+    /// What the mine is asked to produce in a year: coal in Mt, with the overburden following from a stripping ratio. Demand is an input, not a leftover:
+    /// <see cref="Fit"/> says whether a fleet can meet the plan and at what utilisation, and gives the <see cref="MineTimeModelOptions.DemandFactor"/> that reproduces it.
+    /// Every value is a plan input; the presets carry their sources and say what is estimated.
+    /// </summary>
+    public sealed class ProductionPlan
+    {
+        public string Name { get; set; } = "plan";
+        public string Source { get; set; } = "assumed";
+        /// <summary> coal to mine in a year, million tonnes </summary>
+        public double CoalMtPerYear { get; set; }
+        /// <summary> in-situ coal density, t per bank m3 (assumed 1.3, the demo's lignite class density) </summary>
+        public double CoalDensityTPerM3 { get; set; } = 1.3;
+        /// <summary> overburden per tonne of coal: the stripping ratio in bank m3 per tonne </summary>
+        public double OverburdenM3PerTonne { get; set; } = 3.2;
+
+        public double CoalBankM3PerYear => CoalMtPerYear * 1e6 / CoalDensityTPerM3;
+        public double OverburdenBankM3PerYear => CoalMtPerYear * 1e6 * OverburdenM3PerTonne;
+        /// <summary> everything the excavators must move in a year (the machines do not tell coal from overburden) </summary>
+        public double TotalBankM3PerYear => CoalBankM3PerYear + OverburdenBankM3PerYear;
+
+        public void Validate()
+        {
+            if (!(CoalMtPerYear >= 0) || !(CoalDensityTPerM3 > 0) || !(OverburdenM3PerTonne >= 0)) throw new ArgumentException("coal and ratio must be >= 0 and the density > 0");
+        }
+
+        /// <summary> Hambach 2018: coal 38.8 Mt (Bergbehoerden NRW, Jahresbericht 2018, p. 13). The 2018 overburden is not published in the sources read: it uses the 2022 ratio (estimated). </summary>
+        public static ProductionPlan Hambach2018() => new ProductionPlan { Name = "Hambach 2018", CoalMtPerYear = 38.8, Source = "coal published (Jahresbericht 2018 der Bergbehoerden NRW, p. 13); overburden estimated with the 2022 ratio" };
+        /// <summary> Hambach 2022: about 25 Mt coal and 80 Mio m3 overburden (Bezirksregierung, Monitoring Hambach 2022/2023, section 3); the ratio is 3.2 m3/t by construction. </summary>
+        public static ProductionPlan Hambach2022() => new ProductionPlan { Name = "Hambach 2022", CoalMtPerYear = 25.0, OverburdenM3PerTonne = 80.0 / 25.0, Source = "published (Monitoring Hambach 2022/2023)" };
+        /// <summary> Hambach 2023: about 17 Mt coal and 65 Mio m3 overburden (same report). </summary>
+        public static ProductionPlan Hambach2023() => new ProductionPlan { Name = "Hambach 2023", CoalMtPerYear = 17.0, OverburdenM3PerTonne = 65.0 / 17.0, Source = "published (Monitoring Hambach 2022/2023)" };
+
+        public sealed class FitResult
+        {
+            /// <summary> bank m3 a year the fleet reaches at full demand with the time model (mean over the seeds) </summary>
+            public double CapabilityBankM3PerYear;
+            public double RequiredBankM3PerYear;
+            /// <summary> required over capability: the share of the available running time the plan needs </summary>
+            public double Utilisation => CapabilityBankM3PerYear > 0 ? RequiredBankM3PerYear / CapabilityBankM3PerYear : double.PositiveInfinity;
+            public bool Feasible => Utilisation <= 1.0;
+            /// <summary> bank m3 a year the plan misses (0 when feasible) </summary>
+            public double ShortfallBankM3PerYear => Math.Max(0.0, RequiredBankM3PerYear - CapabilityBankM3PerYear);
+            /// <summary> the value of <see cref="MineTimeModelOptions.DemandFactor"/> that makes the fleet produce the plan (1 when the plan is out of reach) </summary>
+            public double DemandFactor => Math.Min(1.0, Utilisation);
+        }
+
+        /// <summary>
+        /// Can the fleet meet the plan? <paramref name="fleetBankM3PerDay"/> are the nameplate rates of the machines in bank m3 a day (the published 240,000 class is
+        /// 240,000); the capability is the mean of one year over seeds 1..<paramref name="seeds"/> of the time model at full demand.
+        /// </summary>
+        public FitResult Fit(MineTimeModelOptions options, IReadOnlyList<double> fleetBankM3PerDay, int seeds = 20)
+        {
+            Validate();
+            if (fleetBankM3PerDay == null || fleetBankM3PerDay.Count == 0) throw new ArgumentException("fleet is empty");
+            if (seeds < 1) throw new ArgumentException("seeds must be >= 1");
+            double sum = 0;
+            for (int s = 1; s <= seeds; ++s) {
+                var o = (options ?? new MineTimeModelOptions()).Clone();
+                o.Seed = s; o.DemandFactor = 1.0;
+                var m = new MineTimeModel(o);
+                for (int i = 0; i < fleetBankM3PerDay.Count; ++i)
+                    sum += m.For("Bagger_" + (i + 1)).Account(0, 365.0 * 86400.0).EffectiveSeconds / 86400.0 * fleetBankM3PerDay[i];
+            }
+            return new FitResult { CapabilityBankM3PerYear = sum / seeds, RequiredBankM3PerYear = TotalBankM3PerYear };
+        }
+    }
 }
+

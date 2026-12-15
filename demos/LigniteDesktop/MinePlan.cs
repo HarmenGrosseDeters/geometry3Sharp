@@ -87,6 +87,10 @@ namespace LigniteDesktop
         public PlanSimulation Simulation { get; set; } = new PlanSimulation();
         /// <summary> water management (Suempfung): wells, sump pumps, aquifer; null = not simulated </summary>
         public PlanWater Water { get; set; }
+        /// <summary> time model of the excavators (shifts, service, failures, weather, run-up; see <see cref="MineTimeModelOptions"/>); null = nameplate round the clock </summary>
+        public MineTimeModelOptions TimeModel { get; set; }
+        /// <summary> what the mine is asked to produce in a year; with a time model it sets the demand factor (and reports whether the fleet can meet it); null = full demand </summary>
+        public ProductionPlan Production { get; set; }
 
         static readonly JsonSerializerOptions Json = new JsonSerializerOptions {
             WriteIndented = true,
@@ -120,6 +124,9 @@ namespace LigniteDesktop
             if (!(p.Simulation.StepS >= 0.1f && p.Simulation.StepS <= 30f)) throw new InvalidDataException("simulation.stepS must be 0.1..30");
             p.Simulation.Steps = Math.Clamp(p.Simulation.Steps, 1, 43200);
             p.Water?.Validate();
+            try { if (p.TimeModel != null) new MineTimeModel(p.TimeModel); p.Production?.Validate(); }
+            catch (ArgumentException ex) { throw new InvalidDataException("timeModel/production: " + ex.Message); }
+            if (p.Production != null && p.TimeModel == null) throw new InvalidDataException("production needs a timeModel");
             return p;
         }
 
@@ -204,6 +211,11 @@ namespace LigniteDesktop
         /// <summary> hash of the final terrain: two runs of the same plan on the same terrain give the same fingerprint </summary>
         public string TerrainFingerprint { get; set; } = "";
         public string Message { get; set; } = "";
+        /// <summary> with a time model: effective time over wall time of all excavators over the run (availability x run-up x performance x demand) </summary>
+        public double FleetOee { get; set; }
+        /// <summary> with a production plan: required over capability of the plan's year, and whether the fleet can meet it (null/0 without a plan) </summary>
+        public double ProductionUtilisation { get; set; }
+        public bool ProductionFeasible { get; set; }
         /// <summary> water management result when the plan has a water section </summary>
         public WaterMetrics Water { get; set; }
         /// <summary> the permit line as segments (x0, y0, x1, y1), for the overlay; not part of the metrics JSON </summary>
@@ -227,6 +239,17 @@ namespace LigniteDesktop
             DgmTileStore original = plan.Water != null ? store.Clone() : null;   // copy-on-write: the terrain before the run, for the pit of the water balance
             var coord = new AutoMineCoordinator();
             var opts = plan.Options.ToMiningOptions();
+            ProductionPlan.FitResult production = null;
+            if (plan.TimeModel != null) {
+                var tmo = plan.TimeModel.Clone();
+                if (plan.Production != null) {
+                    // the fleet's nameplate in bank m3 a day: the spec's loose rate over the swell, per machine
+                    double perDay = opts.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor * 24.0;
+                    production = plan.Production.Fit(tmo, Enumerable.Repeat(perDay, plan.Mode == "path" ? 1 : plan.Excavators).ToList());
+                    tmo.DemandFactor = Math.Max(0.01, production.DemandFactor);
+                }
+                coord.TimeModel = new MineTimeModel(tmo);
+            }
             var ez = plan.ExcavationZone.Count >= 3 ? MinePlan.ToVectors(plan.ExcavationZone) : null;
             var dz = plan.DumpZone.Count >= 3 ? MinePlan.ToVectors(plan.DumpZone) : null;
             string msg;
@@ -261,6 +284,11 @@ namespace LigniteDesktop
             m.OverburdenDeliveredBankM3 = net.OverburdenDeliveredBankM3;
             m.SpreaderDumpedBankM3 = coord.Spreaders.Sum(s => s.agent.DumpedBankM3);
             m.StrippingRatio = net.CoalDeliveredBankM3 > 1.0 ? net.OverburdenDeliveredBankM3 / net.CoalDeliveredBankM3 : 0.0;
+            if (plan.TimeModel != null) {
+                double wall = coord.Excavators.Sum(e => e.TimeUse.WallSeconds);
+                m.FleetOee = wall > 0 ? coord.Excavators.Sum(e => e.TimeUse.EffectiveSeconds) / wall : 0.0;
+            }
+            if (production != null) { m.ProductionUtilisation = production.Utilisation; m.ProductionFeasible = production.Feasible; }
             m.ExcavatorUtilization = cap > 0 && seconds > 0 ? bank * SpreaderAgent.SwellFactor / (seconds / 3600.0) / cap : 0.0;
             m.PeakBeltQueuedBankM3 = peakQueue;
             foreach (var seg in net.Segments) foreach (var p in seg.Queue) m.BeltQueuedBankM3AtEnd += p.BankVolumeM3;
