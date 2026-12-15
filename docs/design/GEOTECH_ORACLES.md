@@ -85,7 +85,7 @@ the numerics on a real profile, not the mine.
 | E4 c-phi vs Bishop search | registered bound (FE not more than 7 % below LEM) met, but on the **unsafe side**: Bishop 1.62, FE plain 3.10 / 2.67 (+65 %, more iterations do not help: 4000 iterations give 3.10), FE with nodal volume smoothing 1.82 (+12 %) |
 | E5 mesh convergence | done for E1 only (above); E2/E3 not on a second mesh yet |
 | C2 coupling | pass: numeric Darcy chain vs analytic Thiem chain agree (FS 1.8130 both), unpumped FS 0.68, pumped 1.81 |
-| R1 real profile | **not done yet** (open item) |
+| R1 real profile | real DGM1 profile of the steepest wall of the 6 km Hambach block (39 deg, 81 m relief, 300 m section, demo loader): (a) columns vs independent quadrature on the best phi = 0 circle: **pass**, 1.305 against 1.304 (0.1 %); the independent Bishop search agrees with the quadrature (1.301); (b) elasto-plastic FE vs Bishop search: **FAILED at the registered 10 %**, FE 2.04 against 1.30 (+57 %, unsafe side, 13 m cells, 1.7k tets). Gated by `G3_REAL_TERRAIN=1` (needs network); run once here, not yet on a runner |
 
 Cause of E1, as far as understood: P1 tets with isochoric plastic flow lock and the toe corner is a stress singularity; both slow the convergence. A volume-averaged
 nodal strain (option `smoothVolumetricStrain`, off by default) moves E1 down (1.000 / 0.924 / 0.855) but makes E2 and E3 under-predict by 7 % and 16 %, so it is not the default and the
