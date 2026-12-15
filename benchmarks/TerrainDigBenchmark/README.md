@@ -9,11 +9,15 @@ results: issue #2838.
 
 ```
 dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--grid]
-dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]
+dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]
 ```
 
 - `replay` applies a fixed cut list (cut parameters only, `cuts-hambach-6h.csv`: 419 cuts of a 6 h auto-mode run with the UI defaults, 3 excavators); `--grid` replays it in the height-grid mode.
-- `record` runs the auto mode (UI defaults) for the given simulated hours and writes the cut list it made (`cuts.csv`) and the cuts per simulated hour.
+- `record` runs the auto mode (UI defaults) for the given simulated hours and writes the cut list it made (`cuts.csv`) and the cuts per simulated hour. It also prints each spreader's measured dump room at the start.
+  - `--ui` runs it as the demo does: the 10 km region the UI loads by default, frame step 1/60 s times the time scale 40, sub-stepped into steps of at most 6 s like `MainWindow.Viewport_OnFrameTick`. Without it: the 6 km block and fixed 6 s steps.
+  - `--km n` picks the region size; `--frame-dt s` and `--time-scale x` set the frame step and the time scale (the UI slider goes up to 3000 and the viewport caps a frame at 0.05 s, so `--frame-dt 0.05 --time-scale 3000` is the UI's largest step).
+  - `--hourly` prints the cut, refusal, fall-back and skipped-strip counts every simulated hour; `--machines` adds each spreader's and excavator's state (buffer, placed volume, bench position; station, slice, belt block, dug volume).
+- `cuts-hambach-6h.csv` was recorded with the earlier dump-bench choice (best score only, before the dump room was measured); a fresh `record` now chooses other dump benches and gives a different list.
 - Both print the commit and run a canary first (flat ground, a 2 rad sector with a 45 deg batter: exact volume within 0.5 % of the analytic sweep, booking within 1 %); the run is invalid if it fails (exit 1).
 - Output: `cuts-result.csv` (per cut: status, refusal, overhang area, reason, ms, triangles, pairs, volumes, every phase) and `summary.md` (counts, per-cut quantiles, phase table, grid volume, refused cuts, skipped strips, the world-wide overhang check). Exit 3 if a cut fell back to the grid, 4 if any column of the built chunks has an overhang.
 

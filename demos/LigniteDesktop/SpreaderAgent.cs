@@ -46,6 +46,8 @@ namespace LigniteDesktop
         };
 
         public DumpMode Mode { get; set; } = DumpMode.Tiefschuettung;
+        /// <summary> lift (m) above the bench planum an Auto Mode high-dump (Hochschuettung) spreader builds to; also the dump height its bench room is measured for </summary>
+        public const double HighDumpLiftM = 10.0;
         public double TargetLiftM { get; set; } = -12.0;
         public float SlewHalfArcRad { get; set; } = 50f * MathF.PI / 180f;
         public float SlewRateRadPerSec { get; set; } = 0.045f;
