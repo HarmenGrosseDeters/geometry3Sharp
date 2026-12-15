@@ -50,3 +50,27 @@ MODFLOW 6 (USGS, public domain), reads the heads, and compares them with a JSON 
 (`G3_GW_EXPORT_DIR`, written by `GroundwaterOracleExport`). The workflow that downloads MODFLOW (`flopy.utils.get_modflow`) and runs it is a new CI
 workflow and is owner-only: the draft is `tools/groundwater_oracle/modflow-oracle.workflow.draft.yml` (outside `.github/workflows`, so it does not run).
 Case C1 is steady, confined, square domain with a central well and constant-head rim, MODFLOW cell centres on our mesh nodes; the draft script has not been run (the MODFLOW download is blocked in the cloud session). MODFLOW runs on GitHub runners only, as a black box, and no MODFLOW source is read or ported.
+
+## 4. Round 2 pre-registration (written before the new solver was run)
+
+Decision (coordinator, 2026-12-15): replace the failure rule of `EvaluateFemSsr` by an elasto-plastic strength reduction with a return mapping and non-convergence as
+the failure criterion (Griffiths and Lane 1999, Geotechnique 49(3):387-403). Until it passes the oracles below the current value is shown as an index.
+
+Method as built: P1 tets, constant elastic stiffness (one Cholesky factorisation), initial-stress iteration, strength reduced by F (c/F, tan phi/F), failure when the
+iteration does not converge in 1000 iterations (residual < 1e-3 of the load norm), F found by bisection to 0.01. **Deviation from "Mohr-Coulomb":** the yield surface
+is the Drucker-Prager cone matched to Mohr-Coulomb in plane strain (Davis and Selvadurai), with zero dilation (psi = 0, deviatoric flow, as in Griffiths and Lane). A true
+Mohr-Coulomb corner return is not implemented; the oracles below decide whether this is enough for plane-strain-like slopes. For fully 3D states it is not Mohr-Coulomb.
+
+| ID | Case | Reference | Tolerance |
+|---|---|---|---|
+| E1 | Vertical cut, phi = 0, deep | N = 3.83 (limit analysis bracket 3.77-3.83), FS = N c / (gamma H) | within 5 % |
+| E2 | Undrained slope, beta = 10 deg, depth ratio D = 3 | N = 6.5 (FELA, elasto-plastic FE and Taylor all give 6.5, Griffiths and Martin 2020 Table 2.2), FS = N s_u / (gamma H) | within 5 % |
+| E3 | Same, D = 2 (N = 7.9) | as E2 | within 5 % |
+| E4 | c-phi slope (phi = 25 deg, c/(gamma H) = 0.05, 2:1, D = 2) | independent Bishop critical-circle search written in the test, different code path | within 7 %; FE above LEM allowed, FE more than 7 % below LEM fails |
+| E5 | Mesh convergence of E2 | two meshes (cell size H/4 and H/8) | both within the E2 tolerance and the finer closer to the reference or equal within 1 % |
+| C2 | Coupling: Thiem drawdown (Darcy solve) -> pore pressure u = gamma_w (h - z) -> `EvaluateColumns3D` on a planar slope under the drawdown cone | the same FS with the analytic Thiem head field, and FS(pumped) > FS(unpumped) | 0.5 % between numeric and analytic head chains |
+| R1 | Real Hambach terrain profile (demo loader, DGM1): steepest pit-wall section | phi = 0 circle moment oracle (O4 form) on the real profile, columns vs quadrature; and E4-style elasto-plastic FE vs independent Bishop search on the 2D profile | 1 % and 10 % |
+
+Weakest points, named up front: no oracle covers a true 3D collapse mode; P1 tets can lock under isochoric plastic flow (E5 is the test for it); the matched
+Drucker-Prager surface is exact for plane strain only; E4 compares two approximate methods; R1 uses real geometry but invented strength parameters, so it checks
+the numerics on a real profile, not the mine.
