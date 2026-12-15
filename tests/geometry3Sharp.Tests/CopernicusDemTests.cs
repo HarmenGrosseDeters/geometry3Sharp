@@ -68,11 +68,11 @@ namespace geometry3Sharp.Tests
             bw.Write((ushort)n);
             Tag(256, 4, 1, (uint)w); Tag(257, 4, 1, (uint)h); Tag(258, 3, 1, 32); Tag(259, 3, 1, 8);
             Tag(277, 3, 1, 1); Tag(317, 3, 1, predictor3 ? 3u : 1u); Tag(322, 4, 1, (uint)tile); Tag(323, 4, 1, (uint)tile);
-            Tag(324, 4, (uint)tiles.Length, (uint)offTable); Tag(325, 4, (uint)tiles.Length, (uint)cntTable);
+            Tag(324, 4, (uint)tiles.Length, tiles.Length == 1 ? offs[0] : (uint)offTable); Tag(325, 4, (uint)tiles.Length, tiles.Length == 1 ? (uint)tiles[0].Length : (uint)cntTable);
             Tag(339, 3, 1, 3); Tag(33550, 12, 3, (uint)scaleAt); Tag(33922, 12, 6, (uint)tieAt);
             bw.Write(0u);
-            foreach (var f in offs) bw.Write(f);
-            foreach (var t in tiles) bw.Write((uint)t.Length);
+            if (tiles.Length > 1) { foreach (var f in offs) bw.Write(f); foreach (var t in tiles) bw.Write((uint)t.Length); }
+            else { bw.Write(new byte[8]); }   // the single tile's offset and size are inline in the tags
             bw.Write(d); bw.Write(d); bw.Write(0.0);
             bw.Write(0.0); bw.Write(0.0); bw.Write(0.0); bw.Write(west); bw.Write(north); bw.Write(0.0);
             foreach (var t in tiles) bw.Write(t);
@@ -99,15 +99,52 @@ namespace geometry3Sharp.Tests
             for (int y = 0; y < 29; ++y) for (int x = 0; x < 37; ++x) Assert.Equal(z[y, x], dem[x, y]);
         }
 
+        // byte offset of the value field of IFD entry k (entry order of MakeTiff: 0 width, 1 height, 2 bits, 3 compression, 4 samples, 5 predictor, 6 tile w, 7 tile h, ...)
+        static int ValueAt(int entry) => 8 + 2 + 12 * entry + 8;
+
         [Fact]
-        public void Decode_RefusesWhatItDoesNotKnow_WithAMessage()
+        public void Decode_ReadsAOneTileFile_AndRefusesWhatItDoesNotKnow_WithTheRightMessage()
         {
+            var z = Terrain(8, 8);
+            var good = CopernicusDem.Decode(MakeTiff(z, 8, false, 6, 51, 0.01), out string e0);
+            Assert.True(good != null, e0);
+            Assert.Equal(z[3, 4], good[4, 3]);
+
             Assert.Null(CopernicusDem.Decode(new byte[] { 1, 2, 3 }, out string e1)); Assert.NotNull(e1);
-            var tiff = MakeTiff(Terrain(8, 8), 8, false, 6, 51, 0.01);
-            tiff[12 + 3 * 12 + 8 + 0] = 5;   // compression tag value (4th entry): 5 = LZW
-            Assert.Null(CopernicusDem.Decode(tiff, out string e2)); Assert.Contains("compression", e2);
-            var cut = tiff.Take(tiff.Length - 40).ToArray();   // truncated tile data
-            Assert.Null(CopernicusDem.Decode(MakeTiff(Terrain(8, 8), 8, false, 6, 51, 0.01).Take(150).ToArray(), out string e3)); Assert.NotNull(e3);
+
+            var lzw = MakeTiff(z, 8, false, 6, 51, 0.01); lzw[ValueAt(3)] = 5;
+            Assert.Null(CopernicusDem.Decode(lzw, out string e2)); Assert.Equal("compression 5 not supported", e2);
+
+            var pred2 = MakeTiff(z, 8, false, 6, 51, 0.01); pred2[ValueAt(5)] = 2;
+            Assert.Null(CopernicusDem.Decode(pred2, out string e4)); Assert.Equal("predictor 2 not supported", e4);
+
+            var truncated = MakeTiff(z, 8, false, 6, 51, 0.01);
+            Assert.Null(CopernicusDem.Decode(truncated.Take(truncated.Length - 30).ToArray(), out string e3)); Assert.Contains("outside the file", e3);
+        }
+
+        [Theory]
+        [InlineData(6, 0)]      // tile width 0
+        [InlineData(7, 0)]      // tile height 0
+        [InlineData(6, 100000)] // tile width far beyond the accepted range
+        [InlineData(0, 0)]      // raster width 0
+        [InlineData(1, 200000)] // raster height beyond the accepted range
+        public void Decode_ReturnsAnError_ForHostileHeaders_NeverThrows(int entry, int value)
+        {
+            var bytes = MakeTiff(Terrain(8, 8), 8, false, 6, 51, 0.01);
+            BitConverter.GetBytes((uint)value).CopyTo(bytes, ValueAt(entry));
+            var dem = CopernicusDem.Decode(bytes, out string err);
+            Assert.Null(dem);
+            Assert.False(string.IsNullOrEmpty(err));
+        }
+
+        [Fact]
+        public void Decode_RefusesAHugeDeclaredRaster_WithoutAllocatingIt()
+        {
+            var bytes = MakeTiff(Terrain(8, 8), 8, false, 6, 51, 0.01);
+            BitConverter.GetBytes(60000u).CopyTo(bytes, ValueAt(0));
+            BitConverter.GetBytes(60000u).CopyTo(bytes, ValueAt(1));   // 3.6e9 samples
+            Assert.Null(CopernicusDem.Decode(bytes, out string err));
+            Assert.Contains("outside the accepted range", err);
         }
 
         [Fact]

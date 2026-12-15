@@ -33,7 +33,7 @@ namespace LigniteDesktop
         /// <summary> planned service stop: every this many days, this many hours; machines are staggered by one day each </summary>
         public double ServiceIntervalDays { get; set; } = 7.0;
         public double ServiceHours { get; set; } = 8.0;
-        /// <summary> yearly overhaul of this many days; machines are staggered by 30 days each </summary>
+        /// <summary> yearly overhaul of this many days; machine k starts (60 + 30 k) days after time zero, modulo the interval (so machine 11 and above wrap) </summary>
         public double OverhaulIntervalDays { get; set; } = 365.0;
         public double OverhaulDays { get; set; } = 21.0;
         /// <summary> failures: exponential time between failures and repair times, both in calendar hours </summary>
@@ -211,6 +211,9 @@ namespace LigniteDesktop
 
         // generated so far: raw stops are produced block by block in order, merged stops are final up to _mergedTo
         readonly List<MineTimeModel.Stop> _stops = new List<MineTimeModel.Stop>();   // merged, sorted, non-overlapping
+        // per stop: the time the current run-up counts from when the machine is running after this stop: the end of the last stop that is not a shift change
+        // (a handover pauses the run-up, it does not restart it), or the cold start at time zero, or -infinity when there is none
+        readonly List<double> _rampRef = new List<double>();
         double _generatedTo;     // raw stops of the machine are complete up to here
         double _failureClock;    // next failure starts here (random process state)
         double _failureEnd;      // end of the last generated failure
@@ -250,7 +253,7 @@ namespace LigniteDesktop
             }
             // overhaul: staggered by 30 days per machine, first one 60 days after the start
             if (o.OverhaulDays > 0) {
-                double iv = o.OverhaulIntervalDays * 86400.0, off = (60.0 + 30.0 * _index) * 86400.0;
+                double iv = o.OverhaulIntervalDays * 86400.0, off = ((60.0 + 30.0 * _index) % o.OverhaulIntervalDays) * 86400.0;   // fleets of 12 or more wrap around the interval
                 for (double s = off + Math.Ceiling((a - off) / iv) * iv; s < b; s += iv) raw.Add(new MineTimeModel.Stop(s, s + o.OverhaulDays * 86400.0, DowntimeReason.Overhaul));
             }
             // failures: alternating renewal process in calendar time
@@ -309,8 +312,18 @@ namespace LigniteDesktop
                 prev = c;
             }
             if (curReason != DowntimeReason.None) _stops.Add(new MineTimeModel.Stop(curStart, prev, curReason));
-            // stops that touch (same reason or not) stay separate pieces; a ramp starts after the last piece of a touching chain
+            // stops that touch stay separate pieces; the run-up reference is rebuilt for the pieces that were (re)merged
+            if (_rampRef.Count > keep) _rampRef.RemoveRange(keep, _rampRef.Count - keep);
+            for (int i = keep; i < _stops.Count; ++i) {
+                double before = i == 0 ? InitialRampRef : _rampRef[i - 1];
+                _rampRef.Add(_stops[i].Reason == DowntimeReason.ShiftChange ? before : _stops[i].End);
+            }
         }
+
+        double InitialRampRef => _o.ColdStart && Ramp > 0 ? 0.0 : double.NegativeInfinity;
+
+        /// <summary> Run-up factor in [0,1] at time t for a running machine whose run-up counts from <paramref name="reference"/>. </summary>
+        double RampFactor(double reference, double t) => Ramp <= 0 || double.IsNegativeInfinity(reference) ? 1.0 : Math.Min(1.0, Math.Max(0.0, (t - reference) / Ramp));
 
         // ---- queries ----------------------------------------------------------------------------------------------------
 
@@ -332,21 +345,9 @@ namespace LigniteDesktop
         {
             int i = StopIndexAtOrBefore(t);
             ramp = 1.0;
-            if (i >= 0) {
-                if (_stops[i].End > t) { ramp = 0.0; return 0.0; }
-                ramp = RampAfter(i, t);
-            } else if (_o.ColdStart && Ramp > 0) {
-                ramp = Math.Min(1.0, t / Ramp);
-            }
+            if (i >= 0 && _stops[i].End > t) { ramp = 0.0; return 0.0; }
+            ramp = RampFactor(i >= 0 ? _rampRef[i] : InitialRampRef, t);
             return ramp * _o.PerformanceFactor * _o.DemandFactor;
-        }
-
-        double RampAfter(int stopIndex, double t)
-        {
-            var s = _stops[stopIndex];
-            if (s.Reason == DowntimeReason.ShiftChange || Ramp <= 0) return 1.0;
-            // a ramp follows only the last piece of a chain of touching stops; a touching ShiftChange piece ends the chain without a ramp
-            return Math.Min(1.0, (t - s.End) / Ramp);
         }
 
         int StopIndexAtOrBefore(double t)
@@ -370,7 +371,6 @@ namespace LigniteDesktop
             double rampLoss = 0;
             double t = t0;
             int i = StopIndexAtOrBefore(t0);
-            // cold-start ramp before the first stop
             while (t < t1) {
                 double segEnd;
                 bool inStop = i >= 0 && _stops[i].End > t;
@@ -382,15 +382,12 @@ namespace LigniteDesktop
                 }
                 double nextStart = i + 1 < _stops.Count ? _stops[i + 1].Start : double.PositiveInfinity;
                 segEnd = Math.Min(t1, nextStart);
-                double rampEnd;
-                if (i >= 0) rampEnd = _stops[i].Reason == DowntimeReason.ShiftChange || Ramp <= 0 ? t : _stops[i].End + Ramp;
-                else rampEnd = _o.ColdStart && Ramp > 0 ? Ramp : t;
-                double rampStartRef = i >= 0 ? _stops[i].End : 0.0;
+                double reference = i >= 0 ? _rampRef[i] : InitialRampRef;
                 up += segEnd - t;
-                if (rampEnd > t) {
-                    double re = Math.Min(rampEnd, segEnd);
-                    // loss = integral of (1 - (x - ref)/Ramp) over [t, re]
-                    double u0 = t - rampStartRef, u1 = re - rampStartRef;
+                if (!double.IsNegativeInfinity(reference) && Ramp > 0 && t < reference + Ramp) {
+                    double re = Math.Min(reference + Ramp, segEnd);
+                    // loss = integral of (1 - (x - reference) / Ramp) over [t, re]
+                    double u0 = t - reference, u1 = re - reference;
                     rampLoss += (re - t) - (u1 * u1 - u0 * u0) / (2.0 * Ramp);
                 }
                 t = segEnd;

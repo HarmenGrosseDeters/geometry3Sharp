@@ -28,6 +28,8 @@ namespace LigniteDesktop
         public static string Credit => ModifiedNotice + " " + Disclaimer + " " + NoEndorsement
             + " Surface model (includes vegetation and buildings), flights 2011 to 2015, absolute height error below 4 m (90 %).";
 
+        const long MaxSide = 100000, MaxSamples = 64L * 1024 * 1024;
+
         public int Width { get; }
         public int Height { get; }
         /// <summary> longitude of the west edge and latitude of the north edge of the raster, degrees (pixel is area: the sample at (col, row) is the centre of its cell) </summary>
@@ -105,15 +107,22 @@ namespace LigniteDesktop
                     int p = ifd + 2 + 12 * i;
                     tags[BitConverter.ToUInt16(tiff, p)] = (BitConverter.ToUInt16(tiff, p + 2), checked((int)BitConverter.ToUInt32(tiff, p + 4)), p + 8);
                 }
-                int width = (int)ReadUInts(tiff, tags, 256)[0], height = (int)ReadUInts(tiff, tags, 257)[0];
+                long wl = ReadUInts(tiff, tags, 256)[0], hl = ReadUInts(tiff, tags, 257)[0];
+                if (wl < 1 || hl < 1 || wl > MaxSide || hl > MaxSide || wl * hl > MaxSamples) { error = "raster size " + wl + " x " + hl + " is outside the accepted range"; return null; }
+                int width = (int)wl, height = (int)hl;
                 int comp = (int)ReadUInts(tiff, tags, 259)[0];
                 int predictor = tags.ContainsKey(317) ? (int)ReadUInts(tiff, tags, 317)[0] : 1;
-                int tw = (int)ReadUInts(tiff, tags, 322)[0], th = (int)ReadUInts(tiff, tags, 323)[0];
+                long twl = ReadUInts(tiff, tags, 322)[0], thl = ReadUInts(tiff, tags, 323)[0];
+                if (twl < 1 || thl < 1 || twl > 4096 || thl > 4096) { error = "tile size " + twl + " x " + thl + " is outside the accepted range"; return null; }
+                int tw = (int)twl, th = (int)thl;
+                if (tags.ContainsKey(277) && ReadUInts(tiff, tags, 277)[0] != 1) { error = "more than one band"; return null; }
+                if (tags.ContainsKey(284) && ReadUInts(tiff, tags, 284)[0] != 1) { error = "planar configuration is not chunky"; return null; }
                 var offs = ReadUInts(tiff, tags, 324); var cnts = ReadUInts(tiff, tags, 325);
                 if (comp != 8 && comp != 32946) { error = "compression " + comp + " not supported"; return null; }
                 if (predictor != 1 && predictor != 3) { error = "predictor " + predictor + " not supported"; return null; }
                 if ((int)ReadUInts(tiff, tags, 258)[0] != 32 || (tags.ContainsKey(339) && (int)ReadUInts(tiff, tags, 339)[0] != 3)) { error = "not a 32 bit float raster"; return null; }
                 var scale = ReadDoubles(tiff, tags, 33550); var tie = ReadDoubles(tiff, tags, 33922);
+                if (scale.Length < 2 || tie.Length < 5 || !(scale[0] > 0) || !(scale[1] > 0) || double.IsNaN(tie[3]) || double.IsNaN(tie[4])) { error = "geo transform tags are missing or invalid"; return null; }
                 int tilesX = (width + tw - 1) / tw, tilesY = (height + th - 1) / th;
                 if (offs.Length != tilesX * tilesY || cnts.Length != offs.Length) { error = "tile table does not match the raster"; return null; }
                 var z = new float[checked(width * height)];
@@ -121,7 +130,8 @@ namespace LigniteDesktop
                 for (int ty = 0; ty < tilesY; ++ty)
                     for (int tx = 0; tx < tilesX; ++tx) {
                         int k = ty * tilesX + tx;
-                        int off = checked((int)offs[k]), len = checked((int)cnts[k]);
+                        if (offs[k] < 0 || cnts[k] < 2 || offs[k] + cnts[k] > tiff.Length) { error = "tile " + k + " lies outside the file"; return null; }
+                        int off = (int)offs[k], len = (int)cnts[k];
                         using (var ms = new MemoryStream(tiff, off + 2, Math.Max(0, len - 2)))   // zlib header (2 bytes); the adler trailer is ignored
                         using (var ds = new DeflateStream(ms, CompressionMode.Decompress)) {
                             int got = 0, r;
@@ -138,7 +148,7 @@ namespace LigniteDesktop
                         }
                     }
                 return new CopernicusDem(width, height, tie[3], tie[4], scale[0], scale[1], z);
-            } catch (Exception e) when (e is ArgumentException || e is IndexOutOfRangeException || e is InvalidDataException || e is OverflowException || e is KeyNotFoundException) {
+            } catch (Exception e) when (!(e is OutOfMemoryException)) {
                 error = "damaged TIFF: " + e.Message; return null;
             }
         }
@@ -164,7 +174,9 @@ namespace LigniteDesktop
         {
             var (type, n, vo) = tags[tag];
             int size = type == 3 ? 2 : type == 4 ? 4 : throw new InvalidDataException("tag " + tag + " has type " + type);
-            int at = n * size <= 4 ? vo : checked((int)BitConverter.ToUInt32(d, vo));
+            if (n < 1 || n > 1_000_000) throw new InvalidDataException("tag " + tag + " has an invalid count");
+            int at = (long)n * size <= 4 ? vo : checked((int)BitConverter.ToUInt32(d, vo));
+            if (n < 1 || n > 1_000_000 || (long)n * size > d.Length) throw new InvalidDataException("tag " + tag + " has an invalid count");
             var r = new long[n];
             for (int i = 0; i < n; ++i) r[i] = size == 2 ? BitConverter.ToUInt16(d, at + 2 * i) : BitConverter.ToUInt32(d, at + 4 * i);
             return r;
@@ -201,11 +213,17 @@ namespace LigniteDesktop
                 progress?.Invoke("Fetching Copernicus DEM GLO-30 tile ...");
                 using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) }) {
                     byte[] bytes = await http.GetByteArrayAsync(TileUrl(la, lo));
-                    File.WriteAllBytes(path, bytes);
+                    string tmp = path + ".part";
+                    File.WriteAllBytes(tmp, bytes);
+                    if (File.Exists(path)) File.Delete(path);
+                    File.Move(tmp, path);
                 }
             }
             var dem = Decode(File.ReadAllBytes(path), out string err);
-            if (dem == null) throw new InvalidDataException("Copernicus DEM tile: " + err);
+            if (dem == null) {
+                try { File.Delete(path); } catch (IOException) { }   // a damaged cache file must not stay for ever
+                throw new InvalidDataException("Copernicus DEM tile: " + err);
+            }
             progress?.Invoke(AttributionNotice);
             return dem;
         }
@@ -230,7 +248,7 @@ namespace LigniteDesktop
                     ++r.Cells;
                     CopernicusDem.Utm32ToLonLat(store.OriginEasting + x, store.OriginNorthing + y, out double lon, out double lat);
                     double zOld = old.Sample(lon, lat);
-                    if (double.IsNaN(zOld)) continue;
+                    if (double.IsNaN(zOld)) continue;   // outside the downloaded 1 degree tile or next to a void: counted in Cells, not in ValidCells
                     double d = store.SampleHeight((float)x, (float)y) - zOld;
                     ++r.ValidCells; diffs.Add(d);
                     double a = cellM * cellM;

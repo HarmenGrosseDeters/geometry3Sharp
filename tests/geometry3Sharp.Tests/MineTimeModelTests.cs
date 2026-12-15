@@ -93,6 +93,65 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ColdStart_WorksWithTheDefaultOptions_ThoughAShiftChangeStartsAtTimeZero()
+        {
+            var tl = new MineTimeModel(new MineTimeModelOptions()).For("d");   // 20 min handover at t = 0, 90 min run-up counted from time zero
+            Assert.Equal(0.0, tl.CapacityFactorAt(600));                        // handover
+            double at40min = tl.CapacityFactorAt(2400);                          // running, 40 of 90 min into the run-up
+            Assert.Equal(2400.0 / 5400.0 * 0.80, at40min, 12);
+            Assert.Equal(0.80, tl.CapacityFactorAt(6000), 12);                   // past the run-up
+        }
+
+        [Fact]
+        public void ShiftChange_PausesARunUp_ItDoesNotCancelIt()
+        {
+            // a service stop 07:00 to 07:50 on day 0, run-up 90 min: the handover at 08:00 to 08:20 falls into the run-up
+            var o = Bare(); o.ColdStart = false; o.ShiftChangeMinutes = 20; o.ServiceHours = 0; o.RampUpMinutes = 90; o.MtbfHours = 0;
+            o.OverhaulDays = 0;
+            // use a long-interval service so only the first one matters: first service of machine 0 starts at day 0 + 10 h
+            o.ServiceHours = 7.0 / 6.0 * 0 + 8.0; o.ServiceIntervalDays = 30;
+            var tl = new MineTimeModel(o).For("p");
+            var stops = tl.StopsIn(0, 3 * Day);
+            var svc = stops.First(s => s.reason == DowntimeReason.PlannedService);
+            double end = svc.end;                                                // 10:00 + 8 h = 18:00
+            // the next handover is at 24:00: well after the 90 min run-up, so use a point inside it: 17 min after the service ends
+            Assert.Equal(17 * 60.0 / 5400.0, tl.CapacityFactorAt(end + 17 * 60.0), 12);
+            // a handover that begins inside the run-up must not reset the factor to 1: build it with a shorter shift
+            var o2 = Bare(); o2.ColdStart = false; o2.ShiftHours = 1.0; o2.ShiftChangeMinutes = 5; o2.ServiceHours = 8; o2.ServiceIntervalDays = 30; o2.RampUpMinutes = 90;
+            var t2 = new MineTimeModel(o2).For("q");
+            double e2 = t2.StopsIn(0, 3 * Day).First(s => s.reason == DowntimeReason.PlannedService).end;   // 18:00, a handover starts at 18:00 too
+            double next = Math.Ceiling(e2 / 3600.0) * 3600.0;                    // next full hour = handover start, inside the run-up
+            double after = next + 5 * 60.0 + 60.0;                               // one minute after the handover ended
+            Assert.Equal((after - e2) / 5400.0, t2.CapacityFactorAt(after), 9);
+            Assert.True(t2.CapacityFactorAt(after) < 0.5);
+        }
+
+        [Fact]
+        public void ReasonAt_EqualsAnIndependentGridModel_AcrossBlockBoundariesAndOverlaps()
+        {
+            // service, overhaul and shift changes only (no randomness): an independent per-second formula must agree at random times, including the 30-day block edges
+            var o = Bare(); o.ShiftChangeMinutes = 25; o.ShiftHours = 8; o.ServiceHours = 9; o.ServiceIntervalDays = 5; o.OverhaulDays = 40; o.OverhaulIntervalDays = 120;
+            var m = new MineTimeModel(o);
+            for (int idx = 0; idx < 2; ++idx) {
+                var tl = m.For("m" + idx);
+                double serviceOff = (idx % 5) * Day + 10 * 3600.0, overOff = ((60.0 + 30 * idx) % 120) * Day;
+                DowntimeReason Oracle(double t)
+                {
+                    double ov = ((t - overOff) % (120 * Day) + 120 * Day) % (120 * Day);
+                    if (t >= overOff && ov < 40 * Day) return DowntimeReason.Overhaul;
+                    double sv = ((t - serviceOff) % (5 * Day) + 5 * Day) % (5 * Day);
+                    if (t >= serviceOff && sv < 9 * 3600.0) return DowntimeReason.PlannedService;
+                    if (t % (8 * 3600.0) < 25 * 60.0) return DowntimeReason.ShiftChange;
+                    return DowntimeReason.None;
+                }
+                var rng = new Random(77 + idx);
+                var times = Enumerable.Range(0, 3000).Select(_ => rng.NextDouble() * 400 * Day).ToList();
+                for (int k = 1; k <= 13; ++k) { times.Add(k * 30 * Day - 1); times.Add(k * 30 * Day); times.Add(k * 30 * Day + 1); }
+                foreach (double t in times) Assert.True(Oracle(t) == tl.ReasonAt(t), $"machine {idx} t={t}: oracle {Oracle(t)} model {tl.ReasonAt(t)}");
+            }
+        }
+
+        [Fact]
         public void ShiftChange_StopsEveryShift_AndNeedsNoRampUp()
         {
             var o = Bare(); o.ShiftChangeMinutes = 30; o.ShiftHours = 8; o.RampUpMinutes = 60;
@@ -277,13 +336,14 @@ namespace geometry3Sharp.Tests
                 return c.Excavators.Sum(e => e.ExcavatedBankM3);
             }
             double plain = Run(null, out var c0);
-            double timed = Run(new MineTimeModel(new MineTimeModelOptions { Seed = 2 }), out var c1);
+            var half = Bare(); half.PerformanceFactor = 0.5;   // no stop at time zero: the budget path is exercised from the first step
+            double timed = Run(new MineTimeModel(half), out var c1);
             Assert.All(c0.Excavators, e => Assert.Null(e.Timeline));
             Assert.Equal(3, c1.Excavators.Select(e => e.Timeline).Distinct().Count());
             Assert.All(c1.Excavators, e => Assert.Equal(800.0, e.TimeUse.WallSeconds, 6));
             Assert.True(plain > 0);
-            // the first 13 minutes of a cold start: the timed fleet digs less (the run-up alone costs 90 min of ramp)
             Assert.True(timed < plain, $"{timed} vs {plain}");
+            Assert.True(timed > 0.2 * plain, $"{timed} vs {plain}");
         }
     }
 }
