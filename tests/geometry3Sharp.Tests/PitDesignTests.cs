@@ -470,6 +470,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, PitPlanAdapter.ToOptimizationResult(model, sched, 0).SelectedBenches.Count);
         }
 
+        static (DgmTileStore store, PitPlanAdapterCase c) AutoModeCase(DigMode mode)
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 80, tiles: 1, digMode: DigMode.HeightGrid);
+            store.CarveSector(512, 512, 0, Math.PI, Math.PI, 0, 200, 50, 30, 0.8, out _);          // an existing pit so the coordinator finds a pit mask
+            store.DigMode = mode;
+            var design = PitDesign.Create(PitFloor.Ellipse(512, 512, 160, 160, 48), new PitDesignParameters { BenchCount = 1, FloorZ = 50 });
+            Assert.True(design.Valid, string.Join("; ", design.Issues));
+            var model = PitBlockModel.Build(design, (x, y) => store.SampleHeight(x, y), 112, 112, 912, 912, 25, 60, 200, PitGeology.Classifier(store));
+            var sched = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 3000 }, new ExtractionMachine { RateBankM3PerHour = 3000 } }, 48);
+            return (store, new PitPlanAdapterCase { Design = design, Model = model, Opt = PitPlanAdapter.ToOptimizationResult(model, sched, 2) });
+        }
+
+        sealed class PitPlanAdapterCase { public PitDesign Design; public PitBlockModel Model; public OptimizationResult Opt; }
+
+        [Fact]
+        [Trait("Category", "Slow")]   // exact booleans cost about 50 ms per cut; ten coordinator steps are the least that dig under a bench
+        public void AutoMode_StartedFromThePitDesignsBenchStack_DigsExactlyWithoutUndercuts()
+        {
+            var (store, c) = AutoModeCase(DigMode.ExactBoolean);
+            Assert.NotEmpty(c.Opt.SelectedBenches);
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            string msg = coord.StartOptimized(store, net, c.Opt, 1);
+            Assert.True(coord.IsActive, msg);
+            for (int i = 0; i < 10; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            Assert.True(store.ExcavatedM3 > 0, "auto mode dug nothing: " + msg + " active=" + coord.IsActive + " benches=" + c.Opt.SelectedBenches.Count);
+            Assert.True(store.ExactCuts > 0, $"exact {store.ExactCuts} grid {store.GridCuts} fb {store.FallbackCuts} refused {store.RefusedCuts} unreach {store.UnreachableStrips} log {store.DigLog.Count} exc {store.ExcavatedM3}");
+            Assert.True(store.ExactCuts > 0 && store.DigLog.Count > 0, "no exact cut ran");
+            Assert.Equal(0, store.FallbackCuts);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+            // a refused cut changed nothing (the rule: impossible states are refused, never applied); every cut that was applied is clean
+            Assert.All(store.DigLog.Where(r => !r.ToString().Contains("REFUSED")), r => Assert.True(r.Clean, r.ToString() + " " + r.Reason));
+            Assert.Equal(0, store.UndercutCuts);
+            Assert.Equal(0, store.UndercutColumns);
+        }
+
         [Fact]
         public void OffsetInward_ShrinksAConvexPolygonByTheDistance_AndEmptiesItWhenTooLarge()
         {
