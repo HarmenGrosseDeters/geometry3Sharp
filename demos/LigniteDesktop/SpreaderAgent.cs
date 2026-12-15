@@ -38,6 +38,26 @@ namespace LigniteDesktop
         double _dumpBudgetM3;
         public const double ReposeAngleDeg = 24.0;   // geotechnical Kippe slope (18-28 deg, shallower than natural cut faces)
         public int LastMaterialClass { get; private set; } = 1;
+        /// <summary> the outer slope of a dump is limited to the stable face angle of its height (invariant I10 for made ground); on by default </summary>
+        public bool LimitToStableDumpFace { get; set; } = true;
+        public double LastDumpFaceHeightM { get; private set; }
+        public double LastDumpFaceDeg { get; private set; }
+        public int DumpFaceLimitedSteps { get; private set; }
+
+        /// <summary> I10 for made ground: the outer slope of a heap is at most the stable face angle of its own height (PitSlopeSizing.DumpFaceDeg; 0 = no angle holds, then the 10 degree floor, as for cut faces) </summary>
+        public static double LimitReposeToStableFace(double reposeDeg, double faceHeightM)
+            => Math.Min(reposeDeg, Math.Min(65.0, Math.Max(PitSlopeSizing.DumpFaceDeg(faceHeightM), 10.0)));
+
+        /// <summary> height of the dump face at the discharge point: the target level above the lowest ground within 40 m (the toe the outer slope runs down to) </summary>
+        public static double DumpFaceHeightM(DgmTileStore store, double x, double y, double targetZ)
+        {
+            double low = store.SampleHeight(x, y);
+            for (int k = 0; k < 8; ++k) {
+                double a = k * Math.PI / 4.0;
+                low = Math.Min(low, store.SampleHeight(Math.Clamp(x + 40.0 * Math.Cos(a), 1.0, store.WidthMetres - 1.0), Math.Clamp(y + 40.0 * Math.Sin(a), 1.0, store.HeightMetres - 1.0)));
+            }
+            return Math.Max(1.0, targetZ - low);
+        }
 
         public static double ReposeAngleForClass(int materialClass) => materialClass switch {
             0 => 20.0,   // Loess / topsoil recultivation cap
@@ -549,7 +569,14 @@ namespace LigniteDesktop
                 double tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
                 double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
 
-                double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
+                LastDumpFaceHeightM = DumpFaceHeightM(store, tipX, tipY, targetZ);
+                double reposeDeg = ReposeAngleForClass(LastMaterialClass);
+                if (LimitToStableDumpFace) {
+                    double limited = LimitReposeToStableFace(reposeDeg, LastDumpFaceHeightM);
+                    if (limited < reposeDeg) { reposeDeg = limited; DumpFaceLimitedSteps++; }
+                }
+                LastDumpFaceDeg = reposeDeg;
+                double tanRepose = Math.Tan(reposeDeg * Math.PI / 180.0);
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
                 // Causality: spoil the terrain did not take stays in the spreader's buffer (no "deviation" that silently vanishes). It is dumped again
                 // once the discharge point has moved; while the buffer is full the belts in front hold and the excavators stop.

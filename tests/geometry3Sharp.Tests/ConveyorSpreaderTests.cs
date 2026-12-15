@@ -1591,6 +1591,41 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void I10_ASandHeapAbove28MetresIsLimitedToTheStableAngleOfItsHeight()
+        {
+            double h30 = PitSlopeSizing.DumpFaceDeg(30.0), h80 = PitSlopeSizing.DumpFaceDeg(80.0);
+            Assert.True(h80 < h30 && h30 < 26.0, $"stable angle must fall with height: 30 m {h30}, 80 m {h80}");
+            Assert.Equal(26.0, SpreaderAgent.LimitReposeToStableFace(26.0, 5.0));      // a low heap keeps its repose angle
+            Assert.Equal(h30, SpreaderAgent.LimitReposeToStableFace(26.0, 30.0));
+            Assert.Equal(h80, SpreaderAgent.LimitReposeToStableFace(26.0, 80.0));
+            Assert.True(SpreaderAgent.LimitReposeToStableFace(19.0, 80.0) <= 19.0);   // never steeper than its own repose
+            Assert.True(SpreaderAgent.LimitReposeToStableFace(26.0, 400.0) >= 10.0);   // the floor when no angle holds
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void I10_TheOuterSlopeOfADump_NeverExceedsTheStableFaceAngleOfItsHeight(bool highDump)
+        {
+            var (coord, store, net) = StartPit(5, 3, 2);
+            if (highDump) foreach (var (_, _, agent, _) in coord.Spreaders) { agent.Mode = DumpMode.Hochschuettung; agent.TargetLiftM = 22.0; }
+            int dumps = 0;
+            double maxHeight = 0.0;
+            for (int step = 0; step < 3000; ++step) {
+                coord.Step(6f, 0.05f, store, net, out _);
+                foreach (var (_, _, agent, _) in coord.Spreaders) {
+                    if (agent.LastDumpFaceHeightM <= 0.0) continue;
+                    ++dumps;
+                    maxHeight = Math.Max(maxHeight, agent.LastDumpFaceHeightM);
+                    double limit = Math.Min(65.0, Math.Max(PitSlopeSizing.DumpFaceDeg(agent.LastDumpFaceHeightM), 10.0));
+                    Assert.True(agent.LastDumpFaceDeg <= limit + 1e-9, $"dump face {agent.LastDumpFaceDeg:F1} deg at {agent.LastDumpFaceHeightM:F0} m, stable limit {limit:F1} deg");
+                }
+            }
+            Assert.True(dumps > 0, "the scenario must dump");
+            // weak point: with the class repose angles (19-26 deg) the limit rarely binds in this scenario (loess, clay and silt are already flatter than the stable angle); the pure rule is tested below
+        }
+
+        [Fact]
         public void T4_T3_FullRun_QueuesStayInTheirBuffers_AndEverySpoilVolumeIsPlaced()
         {
             var (coord, store, net) = StartPit(5, 3, 2);
