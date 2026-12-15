@@ -225,6 +225,12 @@ namespace LigniteDesktop
         /// <summary> the dig mode of every loaded terrain (MCP set_dig_mode); the exact Boolean is the default </summary>
         DigMode _digMode = DigMode.ExactBoolean;
 
+        void DigMode_Changed(object sender, RoutedEventArgs e)
+        {
+            _digMode = ExactDigCheck.IsChecked == true ? DigMode.ExactBoolean : DigMode.HeightGrid;
+            if (_store != null) _store.DigMode = _digMode;   // applies to the next cuts; the ground already cut stays as it is
+        }
+
         void InstallStore(DgmTileStore store, string extraNote = "")
         {
             _store = store;
@@ -1728,6 +1734,7 @@ namespace LigniteDesktop
                         : ms == "grid" || ms == "heightgrid" ? DigMode.HeightGrid
                         : throw new ArgumentException("mode must be 'exact' or 'grid'");
                     if (_store != null) _store.DigMode = _digMode;
+                    if (ExactDigCheck != null) ExactDigCheck.IsChecked = _digMode == DigMode.ExactBoolean;
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { mode = _digMode.ToString(), summary = _store?.DigSummary() }) };
                 }
 
