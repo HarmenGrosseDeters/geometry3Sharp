@@ -601,6 +601,14 @@ namespace geometry3Sharp.Tests
             } else if (part == "h") {   // section 14.8: E1 finest level at cap 4000
                 var r = RunP2(SlopeMeshGraded(10.0, 90.0, 3.0, 0.3125, 2.5), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0);
                 Console.WriteLine($"E1PROBE3h E1 cap4000 B hMin 0.3125: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+            } else if (part == "i") {   // section 15.1: E2/E3/D4 at cap 4000, B, stall off (hMax 5, domain 4H/8H)
+                double[] nPub = { 7.9, 6.5, 6.0 };
+                for (int k = 0; k < 3; ++k)
+                    foreach (double h in new[] { 2.5, 1.25 }) {
+                        var r = RunP2(SlopeMeshGraded(10.0, 10.0, k + 1.0, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0);
+                        double fsRef = nPub[k] * 40.0 / 200.0;
+                        Console.WriteLine($"E1PROBE3i D{k + 2} hMin {h} cap4000: F={r.f:F4} ({(r.f / fsRef - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                    }
             } else if (part == "d") {
                 var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, 0.3125, 2.5, 4, 8), 20.0, 40.0);
                 Console.WriteLine($"E1PROBE3d D2 hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
