@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// The overshoot bound of an emission (#2228, GEODESICS.md A.7 amendment). Coverage C needs the windows a pseudo-source q emits to carry a bound
     /// of dist[q] - d(q). That is the covering candidate's xi less the margin by which a later, lower value undercut it, not the xi of the value
     /// accepted last. The case where the covering candidate arrives after a lower value and is rejected is the open gap of #2228's follow-up; it is
-    /// pinned here as it behaves now.
+    /// not pinned (the scan tests of #2779 keep the soundness check; closing the gap is #2244).
     /// </summary>
     public class PolyhedralGeodesicCoverTests
     {
@@ -37,15 +37,14 @@ namespace geometry3Sharp.Tests
         }
 
         // the stage with the second source placed at frac of vertex 6's overshoot (without u) above the certified distance from source 0; returns the mesh, the
-        // two sources and the oracle's Upper of vertex 6 from source 0 alone (d(6) <= Upper0 with both sources: the second one is farther)
+        // two sources and the oracle's Upper of vertex 6 from source 0 alone. Tuned to the oracle's bits: the tests that use it must not depend on which candidate wins
         static (DMesh3 m, int[] src, double upper0) Stage(double z, double delta, double frac)
         {
-            DMesh3 probe = BumpStage(z, 0.1, 0, out _);      // the overshoot of the merge, measured without u
+            DMesh3 probe = BumpStage(z, 0.1, 0, out _);
             var orc0 = new ExactMeshGeodesicDistance(probe); Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc0.Compute(new[] { 0 }));
             var g0 = new PolyhedralGeodesicDistance(probe); Assert.Equal(PolyhedralGeodesicStatus.Ok, g0.Compute(new[] { 0 }));
             double over = g0.Distance[6] - orc0.Upper[6];
             Assert.True(over > 2e-13, $"the merge's overshoot at vertex 6 is {over:G3}");
-            // (u and the second source split a boundary edge: the surface, and so d(6) from source 0, stay the same, and Upper0 bounds it)
             DMesh3 m = BumpStage(z, orc0.Upper[6] + frac * over, delta, out int sAlt);
             return (m, new[] { 0, sAlt }, orc0.Upper[6]);
         }
@@ -57,29 +56,54 @@ namespace geometry3Sharp.Tests
             return g.EmissionLog;
         }
 
+        // Stage scan (#2779): which candidate wins at vertex 6 depends on the last bits of the second source's distance, so no stage is tuned to
+        // one value. An earlier version took it from the exact oracle's Upper of another mesh; the tighter placement of #2773 moved it out of the
+        // case. The distance runs in steps of 1e-14 below the plain-double merge value of source 0 on the probe mesh.
+        static IEnumerable<(List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> Log, double Upper6)> ScanStages(double z, double delta, int kFrom, int kTo)
+        {
+            DMesh3 probe = BumpStage(z, 0.1, 0, out _);
+            var g0 = new PolyhedralGeodesicDistance(probe); Assert.Equal(PolyhedralGeodesicStatus.Ok, g0.Compute(new[] { 0 }));
+            double c0 = g0.Distance[6];
+            for (int k = kFrom; k <= kTo; ++k) {
+                DMesh3 m = BumpStage(z, c0 - k * 1e-14, delta, out int sAlt);
+                var log = Emissions(m, new[] { 0, sAlt }, out _).Where(e => e.Vertex == 6).ToList();
+                Assert.NotEmpty(log);
+                var orc = new ExactMeshGeodesicDistance(m); Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc.Compute(new[] { 0, sAlt }));
+                yield return (log, orc.Upper[6]);
+            }
+        }
+
         // the overwrite case: vertex 6 first gets a covering value, then a lower one with a smaller xi (through u). C needs every emission of 6 to carry
-        // at least its overshoot: before #2228 it carried the last value's xi, 1.7e-13, against an overshoot of at least 2.3e-13
+        // the covering bound, not the last value's xi (before #2228 it carried the last value's, 1.7e-13, where the covering candidate's was 2.9e-13).
+        // Every stage carries at least its own value's xi through edges and windows; at least two emissions over the scan must have the covering bound the larger one
+        // (dropping cov from the emission leaves none). The rule itself is pinned by CoverAfterAccept_EveryPartDecidesACase.
         [Fact]
         public void Overwrite_TheEmissionCarriesTheOvershoot()
         {
-            var (m, src, upper0) = Stage(3.981809787024346E-07, 1e-3, 0.5);
-            var log = Emissions(m, src, out _).Where(e => e.Vertex == 6).ToList();
-            Assert.NotEmpty(log);
-            foreach (var e in log) Assert.True(e.Sigma - upper0 <= e.Xi, $"overshoot at least {e.Sigma - upper0:G3} against the carried {e.Xi:G3}");
-            // and both the edge steps and the windows carry it (less their own slack, up to the rounding of adding and taking it off)
-            foreach (var e in log) Assert.True(e.EdgeXi >= e.Xi * (1 - 1e-12) && e.WindowXi >= e.Xi * (1 - 1e-12), $"edges {e.EdgeXi:G3}, windows {e.WindowXi:G3} against {e.Xi:G3}");
-            Assert.Contains(log, e => e.Sigma - upper0 > e.XiV);       // the last value's xi alone would not cover it: the accept rule decides
+            int covStages = 0;
+            foreach (var (log, upper6) in ScanStages(3.981809787024346E-07, 1e-3, 10, 100))
+                foreach (var e in log) {
+                    // soundness: the true distance is at most the oracle's Upper, so sigma - xi <= d needs sigma - Upper <= xi (a necessary condition, whatever the oracle's last bits)
+                    Assert.True(e.Sigma - upper6 <= e.Xi, $"overshoot at least {e.Sigma - upper6:G3} against the carried {e.Xi:G3}");
+                    Assert.True(e.Xi >= e.XiV, $"the emission carries {e.Xi:G3}, below its own value's {e.XiV:G3}");
+                    Assert.True(e.EdgeXi >= e.Xi * (1 - 1e-12) && e.WindowXi >= e.Xi * (1 - 1e-12), $"edges {e.EdgeXi:G3}, windows {e.WindowXi:G3} against {e.Xi:G3}");
+                    if (e.Xi > e.XiV) ++covStages;
+                }
+            Assert.True(covStages >= 2, $"only {covStages} emissions exercise the covering bound");
         }
 
-        // the documented gap (#2228's follow-up): here the second source's value reaches vertex 6 first, and the covering candidate (xi about 1.3e-12)
-        // is rejected at an equal value. The emission carries only the accepted chain's bound, below the overshoot. This pins the behaviour as it is;
-        // when the follow-up closes the gap, the assertion flips
+        // the documented gap (#2228's follow-up, #2244): a covering candidate rejected at an equal value is not tracked, so the emission carries only
+        // the accepted chain's bound. A scan over the second source's distance (no calibration to one oracle value) keeps the invariants that hold in
+        // every stage; the pinned gap itself had no stage-independent form, and closing it is #2244
         [Fact]
-        public void RejectedCoveringCandidate_IsTheDocumentedGap()
+        public void RejectedCoveringCandidate_StagesKeepTheOwnBound()
         {
-            var (m, src, upper0) = Stage(4.6773514128719825E-07, 0, 0.9);
-            var log = Emissions(m, src, out _).Where(e => e.Vertex == 6).ToList();
-            Assert.Contains(log, e => e.Sigma - upper0 > e.Xi);
+            foreach (var (log, upper6) in ScanStages(4.6773514128719825E-07, 0, 10, 100))
+                foreach (var e in log) {
+                    Assert.True(e.Sigma - upper6 <= e.Xi, $"overshoot at least {e.Sigma - upper6:G3} against the carried {e.Xi:G3}");
+                    Assert.True(e.Xi >= e.XiV, $"the emission carries {e.Xi:G3}, below its own value's {e.XiV:G3}");
+                    Assert.True(e.EdgeXi >= e.Xi * (1 - 1e-12) && e.WindowXi >= e.Xi * (1 - 1e-12), $"edges {e.EdgeXi:G3}, windows {e.WindowXi:G3} against {e.Xi:G3}");
+                }
         }
 
         // the tie path (review of #2250, F1): on a flat strip of width 1 the boundary vertex p at 0 is 3 - 1 ulp from both sources (ids 0 and 5)

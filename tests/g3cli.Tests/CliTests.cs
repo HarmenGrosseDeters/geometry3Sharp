@@ -529,11 +529,18 @@ namespace g3cli.Tests
         public void Remesh_Safe_BlocksTheFoldsOfThinWalls_DefaultStaysOff()
         {
             string input = WriteTube(m);
-            var (exit, r) = Run("remesh", input, m.Path_("tube_default.stl"), "--edge-length", "0.8");
+            var (exit, r) = Run("remesh", input, m.Path_("tube_nofallback.stl"), "--edge-length", "0.8", "--guard-fallback", "false");
             AssertOk(exit, r);
-            Assert.False(B(r["safe"]));                                   // the default stays off
-            Assert.True(I(r["mesh"]["self_intersections"]) > 0, "without --safe the folded walls intersect");
+            Assert.False(B(r["safe"]));
+            Assert.Equal("off", (string)r["self_intersection_guard"]);
+            Assert.True(I(r["mesh"]["self_intersections"]) > 0, "without --safe and without the fallback the folded walls intersect");
             Assert.Equal(0, I(r["self_intersections_rejected"]));
+            // the default: the guard only for a result with a crossing (GuardedRemesh, #2664): a rerun with the guard, no crossing left
+            (exit, r) = Run("remesh", input, m.Path_("tube_default.stl"), "--edge-length", "0.8");
+            AssertOk(exit, r);
+            Assert.False(B(r["safe"]));
+            Assert.Equal("GuardedRerun", (string)r["self_intersection_guard"]);
+            Assert.Equal(0, I(r["mesh"]["self_intersections"]));
             (exit, r) = Run("remesh", input, m.Path_("tube_safe.stl"), "--edge-length", "0.8", "--safe");
             AssertOk(exit, r);
             Assert.True(B(r["safe"]));
@@ -547,6 +554,43 @@ namespace g3cli.Tests
             AssertError(exit, r, "invalid_arguments", 2);
             (exit, r) = Run("remesh", input, m.Path_("tube_safe_q0.stl"), "--safe", "--min-quality", "0");
             AssertError(exit, r, "invalid_arguments", 2);
+        }
+
+        [Fact]
+        public void Remesh_GuardWorkBudget_KeepsTheUnguardedResultWithAWarning()
+        {
+            string input = WriteTube(m);
+            var (exit, r) = Run("remesh", input, m.Path_("tube_budget.stl"), "--edge-length", "0.8", "--guard-work-budget", "1000");
+            AssertOk(exit, r);
+            Assert.Equal("RerunBudgetExceeded", (string)r["self_intersection_guard"]);
+            Assert.True(I(r["mesh"]["self_intersections"]) > 0, "the unguarded result is kept");
+            Assert.Contains(r["warnings"].AsArray(), w => ((string)w).Contains("1000 exact tests"));
+            (exit, r) = Run("remesh", input, m.Path_("tube_nobudget.stl"), "--edge-length", "0.8", "--guard-work-budget", "0");
+            AssertOk(exit, r);
+            Assert.Equal("GuardedRerun", (string)r["self_intersection_guard"]);
+            Assert.Equal(0, I(r["mesh"]["self_intersections"]));
+            (exit, r) = Run("remesh", input, m.Path_("tube_budget_neg.stl"), "--edge-length", "0.8", "--guard-work-budget", "-5");
+            AssertOk(exit, r);       // (a negative budget is none)
+            Assert.Equal("GuardedRerun", (string)r["self_intersection_guard"]);
+        }
+
+        [Fact]
+        public void Remesh_InputWithSelfIntersections_IsReportedNotReworked()
+        {
+            // two copies of the tube, one shifted by 0.5: their walls cross
+            var both = new g3.DMesh3();
+            var one = g3.StandardMeshReader.ReadMesh(WriteTube(m));
+            foreach (double dx in new[] { 0.0, 0.5 }) {
+                var map = new int[one.MaxVertexID];
+                foreach (int v in one.VertexIndices()) { g3.Vector3d p = one.GetVertex(v); map[v] = both.AppendVertex(new g3.Vector3d(p.x + dx, p.y, p.z)); }
+                foreach (int t in one.TriangleIndices()) { g3.Index3i tr = one.GetTriangle(t); both.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            }
+            string path = m.Path_("two_tubes.stl");
+            g3.StandardMeshWriter.WriteMesh(path, both, g3.WriteOptions.Defaults);
+            var (exit, r) = Run("remesh", path, m.Path_("two_tubes_out.stl"), "--edge-length", "0.8");
+            AssertOk(exit, r);
+            Assert.Equal("InputIntersecting", (string)r["self_intersection_guard"]);
+            Assert.Contains(r["warnings"].AsArray(), w => ((string)w).Contains("the input has self-intersections"));
         }
 
         // an extruded gear with 3 points per flank and fan caps (RemeshQualityBenchmark gear12_3): at its mean edge length
@@ -590,7 +634,7 @@ namespace g3cli.Tests
             Assert.True(B(r["mesh"]["clean"]), r.ToJsonString());
             Assert.Equal(0, I(r["mesh"]["self_intersections"]));
             // without the guard: not clean (the reason the default is on)
-            (exit, r) = Run("remesh", input, m.Path_("gear_remeshed_q0.stl"), "--min-quality", "0");
+            (exit, r) = Run("remesh", input, m.Path_("gear_remeshed_q0.stl"), "--min-quality", "0", "--guard-fallback", "false");
             AssertOk(exit, r);
             Assert.False(B(r["mesh"]["clean"]), r.ToJsonString());
             Assert.True(I(r["mesh"]["self_intersections"]) > 0);

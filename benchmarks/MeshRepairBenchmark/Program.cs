@@ -206,14 +206,14 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
-                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1", AlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_ALIGN_CREASES") == "1", CreaseAngleDegrees = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE_ANGLE") ?? "30", System.Globalization.CultureInfo.InvariantCulture) };
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1", RetryAlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_LADDER") == "1", FeaturePreservingRemeshedCopy = Environment.GetEnvironmentVariable("BENCH_QUAD_FEATURE_COPY") == "1", AlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_ALIGN_CREASES") == "1", CreaseAngleDegrees = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE_ANGLE") ?? "30", System.Globalization.CultureInfo.InvariantCulture) };
                 r["q_align_creases"] = qr.AlignCreases; r["q_crease_angle"] = qr.CreaseAngleDegrees;
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
-                r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_rung"] = qr.AlignCreasesRung; r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
                 // BENCH_QUAD_CENSUS=1: the stage 0 census of the cross and position field of this run (QuadCensus.cs), BENCH_QUAD_CENSUS_FLOW=1: with the integer map of the pure quad repair
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS") == "1") {
                     var csw = Stopwatch.StartNew();
@@ -227,6 +227,26 @@ class Program
                     r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
                     r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
                     r["manifold"] = pm.IsManifold;
+                    // components of the result (faces joined by shared vertices) and its area over the input's area (a result with several components or a ratio far from 1 is not the input's surface)
+                    try {
+                        DMesh3 cm = qr.Result.ToDMesh3(out int[] _t2f);
+                        var cc = new MeshConnectedComponents(cm); cc.FindConnectedT(); r["comps"] = cc.Components.Count;
+                        double ia = 0, ra = 0;
+                        foreach (int t in qin.TriangleIndices()) ia += qin.GetTriArea(t);
+                        foreach (int t in cm.TriangleIndices()) ra += cm.GetTriArea(t);
+                        r["area_ratio"] = ia > 0 ? ra / ia : 0.0;
+                    } catch (Exception ex) { r["comps_exception"] = ex.GetType().Name; }
+                    // BENCH_QUAD_DEV=1: vertex-sampled two-sided deviation between the result (fan-triangulated) and the input, over the target edge (dev_ab: result vertices to the input, dev_ba: input vertices to the result; max and RMS)
+                    if (Environment.GetEnvironmentVariable("BENCH_QUAD_DEV") == "1" && qr.Status == QuadRemeshStatus.Success) {
+                        try {
+                            DMesh3 rm = qr.Result.ToDMesh3(out int[] t2f);
+                            double te = rel * mesh.GetBounds().DiagonalLength;
+                            var d1 = new MeshDeviation(rm, qin) { Sign = MeshDeviation.Signs.Unsigned }; d1.Compute();
+                            var d2 = new MeshDeviation(qin, rm) { Sign = MeshDeviation.Signs.Unsigned }; d2.Compute();
+                            r["dev_ab_max"] = d1.VertexStatistics.MaxAbsolute / te; r["dev_ab_rms"] = d1.VertexStatistics.RMS / te;
+                            r["dev_ba_max"] = d2.VertexStatistics.MaxAbsolute / te; r["dev_ba_rms"] = d2.VertexStatistics.RMS / te;
+                        } catch (Exception ex) { r["dev_exception"] = ex.GetType().Name; }
+                    }
                     // holes of the result: boundary loops (a directed edge without its reverse), their lengths, and the Euler characteristic of the surface with every hole capped by a disk
                     {
                         var dir = new System.Collections.Generic.HashSet<long>(); long nvv = qr.Result.VertexCount + 1;

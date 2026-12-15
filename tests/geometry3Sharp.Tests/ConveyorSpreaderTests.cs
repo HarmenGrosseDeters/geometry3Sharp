@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
             var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
             net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
-            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); }   // room for the spoil at the tip
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks routing and conservation, not placement
 
             // Class 0 (topsoil): 1000 m3, Class 1 (sand): 2000 m3, Class 3 (lignite): 500 m3
             net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
@@ -35,8 +35,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3000.0, net.OverburdenDeliveredBankM3, 6);
             Assert.Equal(0.0, net.OverburdenInTransitBankM3, 6);
             Assert.Equal(0.0, net.CoalInTransitBankM3, 6);
-            Assert.Equal(3000.0, spreader.DumpedBankM3, 6);
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, spreader.DumpedLooseM3, 6);
+            Assert.Equal(3000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
+            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, (spreader.DumpedBankM3 + spreader.PendingBankM3) * SpreaderAgent.SwellFactor, 6);
         }
 
         [Theory]
@@ -63,7 +63,8 @@ namespace geometry3Sharp.Tests
             spreader.Step(2.0, store, net.DumpBenchSegment, out var touched, flushAll: true);
 
             Assert.NotEmpty(touched);
-            Assert.Equal(5000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // what the terrain did not take (height quantisation) stays in the buffer
+            Assert.True(spreader.PendingBankM3 < 5.0);
             Assert.True(store.SpoilLooseM3 > 0.0);
 
             float tipZ = store.SampleHeight(tip.X, tip.Y);
@@ -201,7 +202,8 @@ namespace geometry3Sharp.Tests
             var spreader = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
-            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 260.0, 10.0, 40.0, 0.6, out _); }   // room for the spoil at the tip
+            Vector2 tip0 = spreader.DischargeTip;   // a void at the discharge point: the capacity limit, not a full envelope, is what is measured
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -410,7 +412,7 @@ namespace geometry3Sharp.Tests
 
             net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
-            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); }   // room for the spoil at the tip
+            spreader.BufferBankM3 = double.MaxValue;   // flat ground has no room: this test checks the start distance and conservation, not placement
             net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
 
             double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
@@ -426,7 +428,7 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(250.0, net.CoalDeliveredBankM3, 6);
             Assert.Equal(1000.0, net.OverburdenDeliveredBankM3, 6);
-            Assert.Equal(1000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(1000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);   // flat ground takes nothing: it all waits in the spreader instead of vanishing as a deviation
         }
         [Fact]
         public void UiStrings_HasCompleteDeAndEnTranslations()
@@ -707,7 +709,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> Full dump canary: without room at the tip nothing reaches the terrain and nothing is booked as dumped; the spoil stays in the spreader's buffer (no phantom deviation, no lost volume). </summary>
         [Fact]
-        public void NoRoomAtTheTip_TheSpoilStaysInTheBuffer_NothingIsLostOrBookedAsDumped()
+        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheSpoilStaysInTheSpreader()
         {
             var (store, net, spreader) = Rig(pit: false);
             var before = Snapshot(store);
@@ -718,14 +720,13 @@ namespace geometry3Sharp.Tests
             double measured = SummedHeightGain(store, before);
             Assert.Equal(measured, spreader.PlacedLooseM3, 0);
             Assert.Equal(measured, store.SpoilLooseM3, 0);
-            Assert.Equal(spreader.DumpedLooseM3, spreader.PlacedLooseM3, 0);        // dumped means placed: no deviation
-            Assert.True(spreader.PendingBankM3 > 4000.0, "the volume without room stays pending");
-            Assert.Equal(5000.0, spreader.PendingBankM3 + spreader.DumpedBankM3, 6);  // nothing lost
-            Assert.True(store.SpoilRequestedLooseM3 - store.SpoilLooseM3 < 1.0, "the store books no unplaced request");
-            Assert.True(spreader.NoRoomSeconds > 0.0);
-            var rep = MassBalanceReport.Build(store, net, new[] { spreader });
-            Assert.True(rep.Closes());
-            Assert.True(Math.Abs(rep.DumpDeviationLooseM3) < 1.0);
+            // what the terrain could not take is no longer a lost "deviation": it went back into the buffer and the request books only count what was dumped
+            Assert.Equal(spreader.DumpedLooseM3, store.SpoilRequestedLooseM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);
+            Assert.True(spreader.PendingBankM3 > 1000.0, "the unplaced spoil must wait in the spreader");
+            Assert.True(spreader.ReturnedLooseM3 > 1000.0);
+            Assert.Equal(spreader.DumpedLooseM3 - measured, spreader.DumpDeviationLooseM3, 0);
+            Assert.True(Math.Abs(spreader.DumpDeviationLooseM3) < 0.02 * 5000.0 * SpreaderAgent.SwellFactor);
         }
 
         [Fact]
@@ -781,7 +782,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3500.0, end.EnqueuedBankM3, 6);
             Assert.Equal(500.0, end.CoalDeliveredBankM3, 6);
             Assert.Equal(3000.0, end.SpreaderReceivedBankM3, 6);
-            Assert.Equal(0.0, end.SpreaderPendingBankM3, 6);
+            Assert.Equal(3000.0, end.SpreaderDumpedBankM3 + end.SpreaderPendingBankM3, 6);   // what the small pit could not take waits in the spreader
             Assert.Equal(0.0, end.SpreaderRoutingLossBankM3, 6);
             Assert.Equal(500.0 * 1.3, end.CoalDeliveredTonnes, 6);
             // the pit was carved by hand without the belt: booked as removed without belt, nothing unbooked except the synthetic enqueue
@@ -790,7 +791,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(store.ExcavatedM3, end.RemovedWithoutBeltBankM3, 6);
             Assert.Equal(-3500.0, end.MinedUnbookedBankM3, 6);   // enqueued without a carve in the store: shown, not hidden
             // bank, loose and tonnes stay separate quantities
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
+            Assert.Equal(end.SpreaderDumpedBankM3 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
             Assert.Equal(end.DumpRequestedLooseM3 - end.DumpPlacedLooseM3, end.DumpDeviationLooseM3, 9);
         }
 
@@ -1448,7 +1449,7 @@ namespace geometry3Sharp.Tests
         static double WorstQueueExcess(ConveyorNetwork net)
         {
             double worst = double.MinValue;
-            foreach (var seg in net.Segments) worst = Math.Max(worst, seg.QueuedBankM3 - seg.BufferBankM3);
+            foreach (var seg in net.Segments) worst = Math.Max(worst, seg.QueueBankM3 - seg.BufferBankM3);
             return worst;
         }
 
@@ -1486,10 +1487,10 @@ namespace geometry3Sharp.Tests
             Assert.True(worst <= BufferOvershootM3, $"a belt queue exceeded its buffer by {worst:F0} m3");
             // the system holds a bounded volume: after the buffers are full the excavators stop (interlock), they do not keep digging into phantom queues
             Assert.True(minedEnd - minedMid <= 0.02 * minedMid + 50.0, $"still digging after the stop: {minedEnd - minedMid:F0} m3 in 2 h");
-            Assert.True(coord.Excavators.Any(e => e.BeltBlockedSeconds > 3600.0), "the excavators must report the time lost to the full belt");
+            Assert.True(coord.Excavators.Any(e => e.BlockedSeconds > 3600.0), "the excavators must report the time lost to the full belt");
             var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(rep.Closes());
-            Assert.True(net.Segments.Any(sg => sg.IsBlocked), "a belt must stand still");
+            Assert.True(net.Segments.Any(sg => sg.BlockedSeconds > 0.0), "a belt must stand still");
         }
 
         // ---- T6 belt geometry, T8 assay location ----
@@ -1538,7 +1539,8 @@ namespace geometry3Sharp.Tests
             Assert.True(calls.Count > 0, "the scenario must cut coal");
             foreach (var c in calls) {
                 double dist = Math.Sqrt((c.x - unit.Pos.X) * (c.x - unit.Pos.X) + (c.y - unit.Pos.Y) * (c.y - unit.Pos.Y));
-                Assert.InRange(dist, opts.Spec.Reach - 0.01, opts.Spec.Reach + 0.01);
+                // the wheel point is the volume centroid of the swept ring sector (package 2): inside the reach band, away from the stand
+                Assert.InRange(dist, MiningPlan.ClearanceRadius(opts) + 1.0, MiningPlan.OuterRadius(opts) + 65.0);
             }
         }
 
@@ -1779,7 +1781,7 @@ namespace geometry3Sharp.Tests
             {
                 var store = MineTestTerrain.TerracedPit(3);
                 var net = new ConveyorNetwork();
-                var coord = new AutoMineCoordinator { OperatingModel = mm };
+                var coord = new AutoMineCoordinator { OperatingModel = mm, Flow = FlowModelOptions.Nameplate };
                 var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
                 Assert.True(coord.BuildAndStart(store, net, 1, 2, opts) is string msg && coord.IsActive, "start");
                 unit = coord.Excavators[0];

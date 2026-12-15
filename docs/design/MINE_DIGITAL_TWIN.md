@@ -192,3 +192,24 @@ Probe: 150 h, seed 17, slice 20 m, Hambach block, volume of each pass split by t
 Bagger_2 passes (k m3, terrace 0 / 1): 226/94 (first pass), 20/0, 61/4, 84/13. Terraces 2-4 stay at 0.
 Reading: the volume beyond the model figure (39.6k) sits on terrace 0, the top cut; it varies 20-226k per pass with the ground above the stand, not with a fixed face height. Terrace 1 adds at most 13k.
 Weak point: one machine, 4 passes, 150 h (Bagger_1 and Bagger_3 logged no complete pass, run invalid by the 1 km rule); this shows where the excess is, not why the top terrace is that thick. Not yet tested: whether the batter plane lets terrace 0 cut ground well above the window. No clip is built on this evidence.
+
+## 16. General rule: the demo never allows a physically impossible state (owner 2026-12-15)
+
+Rule: an action that would break a physical invariant is refused or clipped before it changes state. It is never applied and flagged afterwards. A runtime check (`MineInvariants`) and a long-run test only back this up; they are not the enforcement.
+
+| Id | Invariant | Enforced where (target) | State today |
+|---|---|---|---|
+| I1 | Crawler grade and cross slope stay within the spec limit on every step | before each travel step: the step is not taken if the ground ahead is too steep (replan or stop) | checked after the step, then Blocked (T1): to change to a pre-step refusal |
+| I2 | Belt incline at most the belt limit, no gap between node and belt end | at topology build and at every belt move: a segment that would break it is not built | T6 checked at plan time; move path not covered |
+| I3 | No undercut or overhang in the terrain | in the dig operation itself, reusing the rule from the exact-dig thread (branch claude/project-thread-6cjyi3), not a second implementation | not enforced in the height-field dig; waits for the exact-dig rule |
+| I4 | Mass conservation: dug = belt + buffers + dumped + returned; nothing appears or vanishes, nothing is booked as unplaced | at every enqueue, dequeue, dump and retract; the books are only changed together | T3, T3a, T4 from package 2 (master); closes by report, not asserted per step |
+| I5 | Output of a machine at most nameplate x performance factor x uptime | in the dig step: the cut volume per step is clipped to the capacity of the step | T9 by the operating model; the single availability layer of PR 2839/2833 replaces my duplicate |
+| I6 | No machine stands or drives inside solid ground (footprint above the terrain) | stand planum and route checks before the machine moves (T7 plus footprint clearance) | T7 only for the stand; travel footprint not checked |
+| I7 | Volumes and heights are finite and non-negative: no negative removed volume, no terrain height below the base | at each store write (`CarveSector`, `DumpTerrace`, `GradeCorridor`): clip or refuse | partly by construction; not asserted |
+| I8 | Spoil is placed only where the terrain can take it (angle of repose, no floating dump) | `DumpTerrace` returns what it could place; the rest stays in the spreader | T3 |
+| I9 | A haul ramp, access road or dozer move never exceeds the earthwork cap or the travel grade after planning | planner returns null; look-ahead replan on changed ground | partly (T2, look-ahead replans) |
+
+Order of work: (a) fold I1 into a pre-step refusal and add `MineInvariants.Check(...)` with one method per invariant, returning the first violation; (b) a long real-terrain test (Hambach, 480 h) asserting all of them after the run, each with one hand mutant that must fail it; (c) I3 after the exact-dig thread lands its rule; (d) I5 after PR 2833.
+Weak point: this list comes from the 2026-12-14 review and my own run logs, not from a systematic hazard analysis; invariants I6 and I7 are my additions and I have not yet measured whether they are violated today.
+
+Result at 480 h (seed 17, slice 20 m, all three machines, 13 / 18 / 9 passes): terrace 0 carries 85-95 % of every pass after the first (Bagger_2 steady passes 43-115 k m3, terrace 1 at most 23 k, terraces 2-4 zero). Consecutive passes alternate (about 100 k, then about 50 k m3 on Bagger_2), so the excess depends on the pass direction: the sector sweep of one direction meets more untouched ground than the return pass. The mean of about 75 k m3 against the model's 39.6 k is therefore a top-terrace and direction effect, not a multi-terrace face. Weak point: one seed and one block; the alternation is read from the numbers, not yet tied to the station layout (stations off one line is still untested).

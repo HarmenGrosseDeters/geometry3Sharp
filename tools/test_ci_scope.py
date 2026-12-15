@@ -224,13 +224,11 @@ class LinuxShards(unittest.TestCase):
         self.assertIn('if [ "$FULL_TIER" != true ]; then filter="$filter&Category!=Slow"; fi', test)
         self.assertIn('--logger "trx;LogFileName=net10-${{ matrix.shard }}.trx"', test)
         self.assertIn("name: full-run-trx-${{ matrix.shard }}", steps)
-        # everything that is not a net10.0 shard test runs once, in leg a (the benchmark steps in leg b)
+        # everything that is not a net10.0 shard test runs once, in leg a (the benchmark steps are the job linux-tools since 2026-12-14)
         after = steps.split("- name: Test CLI / MCP server (tools/g3cli)")[1]
         for block in re.split(r"\n      - ", "      - name: Test CLI" + after.split("\n      - ", 1)[0] + "\n      - " + after.split("\n      - ", 1)[1]):
-            # (the benchmark steps run in leg b, which has the benchmark build they need; docs/qa/ci-and-gates.md 2.18)
-            bench = any(k in block.splitlines()[0] for k in ("Build the benchmarks", "Error bound audit", "Acceptance gates of the 2D mesher",
-                                                             "A changed golden row", "Test the benchmark analysis"))
-            self.assertIn("matrix.shard == '%s'" % ("b" if bench else "a"), block, block.splitlines()[0])
+            self.assertIn("matrix.shard == 'a'", block, block.splitlines()[0])
+            self.assertNotIn("Build the benchmarks", block)
         # the other jobs read the aggregate result of the matrix (`needs.linux.result` is the worst of the three legs)
         self.assertIn("pattern: full-run-trx-*", text)
         self.assertIn("full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25", text)
@@ -262,6 +260,24 @@ class Net48Legs(unittest.TestCase):
         m = re.fullmatch(r"github\.event_name == 'pull_request' && '(.*?)' \|\| '(.*?)'", expr)
         self.assertIsNotNone(m, expr)
         return json.loads(m.group(1) if event_name == "pull_request" else m.group(2))
+
+    def test_the_benchmark_steps_are_a_job_of_their_own_that_the_gate_needs(self):
+        # (owner 2026-12-14: leg b was the critical path with 5.7 min of non-test steps)
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        before, rest = text.split("\n  linux-tools:\n")
+        job = re.split(r"\n  # |\n  [a-z0-9-]+:\n", rest)[0]
+        self.assertIn("if: needs.scope.outputs.full == 'true'", job)
+        for name in ("Build the benchmarks", "Error bound audit", "Acceptance gates of the 2D mesher", "A changed golden row", "Test the benchmark analysis"):
+            self.assertIn("- name: " + name, job)
+            self.assertNotIn("- name: " + name, before, name)
+        self.assertNotIn("matrix.shard", job)
+        gate = text.split("\n  full-ci-status:\n")[1]
+        self.assertRegex(gate, r"needs: \[[^\]]*\blinux-tools\b")
+        self.assertIn('ok "$DETERMINISM" && ok "$LINUX_TOOLS"', gate)
+        import master_batch
+        self.assertIn("linux-tools", master_batch.NEWER)
+        self.assertIn("Quad", c.LINUX_SHARD_B)   # (the families that moved from leg c to the leg that lost the benchmark steps)
 
     def test_a_pull_request_runs_one_leg_named_netstandard(self):
         self.assertEqual([{"name": "netstandard", "shard": "pr"}], self.legs("pull_request"))
@@ -412,7 +428,7 @@ class TwoStageWorkflow(unittest.TestCase):
 
     def test_the_status_is_the_merge_gate(self):
         h = self.header("full-ci-status")
-        self.assertIn("needs: [scope, linux, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]", h)
+        self.assertIn("needs: [scope, linux, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]", h)
         # (review: a cancelled run posts nothing, so it cannot race the newer run's status)
         self.assertIn("if: ${{ !cancelled() && ", h)
         self.assertNotIn("always()", h)
@@ -488,9 +504,9 @@ class AuditCuts(unittest.TestCase):
             cls.text = f.read()
 
     def step(self, name):
-        """the text of the step whose name starts with `name`, in the job linux"""
-        linux = re.search(r"\n  linux:\n(.*?)(?=\n  [a-z0-9-]+:\n)", self.text, re.S).group(1)
-        return [x for x in linux.split("\n      - ") if x.startswith("name: " + name)][0]
+        """the text of the step whose name starts with `name`, in the job linux or linux-tools (the benchmark steps, since 2026-12-14)"""
+        jobs = "".join(re.search(r"\n  %s:\n(.*?)(?=\n  [a-z0-9-]+:\n|\n  # )" % j, self.text, re.S).group(1) for j in ("linux", "linux-tools"))
+        return [x for x in jobs.split("\n      - ") if x.startswith("name: " + name)][0]
 
     # --- item 2: path gates
     def test_gates_are_false_for_unrelated_changes_and_true_for_their_area(self):

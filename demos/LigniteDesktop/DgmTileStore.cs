@@ -40,6 +40,12 @@ namespace LigniteDesktop
         /// models the NW regional dip of the Lower Rhine Basin and an Erftsprung-style fault throw.
         /// </summary>
         public double LocalHorizonZRef(double x, double y)
+            => LocalHorizonZRefUnshifted(x, y) + GeologyHorizonShiftM;
+
+        /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
+        public double GeologyHorizonShiftM { get; set; }
+
+        double LocalHorizonZRefUnshifted(double x, double y)
         {
             double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
@@ -419,6 +425,12 @@ namespace LigniteDesktop
             }
             SpoilLooseM3 += placedLooseM3;
             return new List<int>(touched);
+        }
+
+        /// <summary> Takes back part of a dump request that the terrain could not place and the caller keeps in its buffer, so the request books count only what is finally dumped </summary>
+        public void RetractSpoilRequest(double looseM3)
+        {
+            if (looseM3 > 0) SpoilRequestedLooseM3 = Math.Max(0.0, SpoilRequestedLooseM3 - looseM3);
         }
 
         /// <summary>

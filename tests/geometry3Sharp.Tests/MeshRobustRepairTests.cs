@@ -999,13 +999,14 @@ namespace geometry3Sharp.Tests
             Func<bool, MeshRobustRepair> run = (wrap) => {
                 var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = SolidifyResolution692, AlphaWrapFallback = wrap,
                     WrapRelativeAlpha = WrapAlpha692, WrapRelativeOffset = WrapOffset692 };
-                Assert.True(WithUnrepairedContour(() => r.Apply()));
+                bool ok = WithUnrepairedContour(() => r.Apply());
+                Assert.Equal(wrap, ok);
                 return r;
             };
             var without = run(false);
             Assert.True(without.UsedSolidify);
             Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(without.Mesh));
-            Assert.Equal("self-intersections", without.ResultReason);      // returned all the same: said so
+            Assert.Equal("self-intersections", without.ResultReason);      // refused: kept in Mesh with the defect reported
 
             var with = run(true);
             Assert.Equal("self-intersections", with.SolidifyReason);
@@ -1216,24 +1217,27 @@ namespace geometry3Sharp.Tests
         public void SolidifyNotClean_WrapFails_PostProcessedSolidifyUsed()
         {
             // the solidify is stopped on its self-intersections for the wrap; if the wrap fails (here: invalid
-            // alpha), the solidify result is used as before: post-processed, the same mesh as without the wrap
+            // alpha), the solidify result is post-processed (the same mesh as without the wrap) and kept in Mesh,
+            // while Apply() returns false because the finished solidify is still unclean (#2733)
             Func<bool, MeshRobustRepair> run = (wrap) => {
                 var r = new MeshRobustRepair(ThinPlates(6)) {
                     RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = SolidifyResolution692,
                     AlphaWrapFallback = wrap, WrapRelativeAlpha = -1
                 };
-                Assert.True(WithUnrepairedContour(() => r.Apply()));
+                Assert.False(WithUnrepairedContour(() => r.Apply()));
                 return r;
             };
             var without = run(false);
             Assert.True(without.UsedSolidify);
             Assert.False(without.Solidify.StoppedOnSelfIntersections);
+            Assert.Equal("self-intersections", without.ResultReason);
 
             var failed = run(true);
             Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidParameters, failed.AlphaWrap.Status);
             Assert.False(failed.UsedAlphaWrap);
             Assert.True(failed.UsedSolidify);
             Assert.Equal("self-intersections", failed.SolidifyReason);
+            Assert.Equal("self-intersections", failed.ResultReason);
             Assert.True(failed.PhaseMilliseconds.ContainsKey("solidify.finish"));
             Assert.True(failed.PhaseMilliseconds.ContainsKey("solidify.reduce"));     // the finish's phases reported
             Assert.False(failed.Solidify.StoppedOnSelfIntersections);
@@ -1261,16 +1265,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WrapFailed_ReasonReported()
         {
-            // the wrap fails (alpha 0: invalid parameters): the unclean solidify result is used, and why the wrap was
-            // not is said
+            // the wrap fails (alpha 0: invalid parameters): the unclean solidify result stays in Mesh with Apply() false (#2733),
+            // and both WrapReason and ResultReason are reported
             var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 0 };
-            Assert.True(WithUnrepairedContour(() => r.Apply()));
+            Assert.False(WithUnrepairedContour(() => r.Apply()));
             Assert.True(r.UsedSolidify);
             Assert.False(r.UsedAlphaWrap);
             Assert.StartsWith("InvalidParameters", r.WrapReason);
             // (the premise: the finished solidify is not clean, as the unrepaired contour leaves it)
             Assert.NotEqual("", MeshRobustRepair.NotCleanReason(r.Mesh));
-            // an unclean result is allowed here, but it must be reported as such
             Assert.Equal(MeshRobustRepair.NotCleanReason(r.Mesh), r.ResultReason);
             Assert.True(r.Mesh.IsClosed());
             Assert.True(r.Mesh.Vertices().All(v => v.IsFinite));

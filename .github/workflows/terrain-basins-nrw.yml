@@ -1,0 +1,163 @@
+name: TerrainBasins check on NRW DGM1 tiles
+
+# The real-data verdict of the pre-registered check in docs/design/TERRAIN_BASINS.md section 6 (#2704): the hypotheses H1 to H4 and the kill rule of
+# benchmarks/TerrainBasinsBench on NRW DGM1 tiles around the Hambach pit, plain grid and TerrainGridTin at epsilon 0.1 and 0.5. The canary (a pyramid pit
+# with a known volume curve, a random terrain against the brute-force oracle) runs first; the run is invalid if it fails.
+# Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time from opengeodata.nrw.de, deleted with the runner, never committed or uploaded;
+# the artifact holds the log (numbers and tile names only). Manual only (workflow_dispatch).
+# The library and the benchmark come from `ref` (default master): set it for a branch or a commit; the log names the checked-out commit.
+# TerrainBasins (#2788) and, if the tiles are LZW-compressed, GeoTiffReader LZW (#2784) must be in `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library and the benchmark'
+        default: 'master'
+      tiles_km:
+        description: 'Block of tiles_km x tiles_km one-km tiles around the Hambach pit (1 to 5)'
+        default: '3'
+      epsilons:
+        description: 'TerrainGridTin epsilons in metres, space separated (up to 4 numbers)'
+        default: '0.1 0.5'
+      memprofile:
+        description: 'Also run the memory attribution (a fresh process, phase by phase: working set, live managed bytes, GC heap; #2704). Off by default'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref || 'master' }}
+  TILES_KM: ${{ inputs.tiles_km || '3' }}
+  EPSILONS: ${{ inputs.epsilons || '0.1 0.5' }}
+  MEMPROFILE: ${{ inputs.memprofile && 'true' || 'false' }}
+
+# Dispatches of the same ref queue instead of cancelling each other.
+concurrency:
+  group: terrain-basins-nrw-${{ github.run_id }}   # (per run: a pending dispatch is never replaced by a newer one)
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the checked-out commit
+        run: |
+          echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Validate the inputs
+        run: |
+          python3 -I - <<'PY'
+          import os, re
+          k = os.environ["TILES_KM"]
+          if not re.fullmatch(r"[1-5]", k):
+              raise SystemExit("tiles_km must be 1 to 5")
+          eps = os.environ["EPSILONS"].split()
+          if not 1 <= len(eps) <= 4 or not all(re.fullmatch(r"[0-9]+(\.[0-9]+)?", e) and 0 < float(e) <= 10 for e in eps):
+              raise SystemExit("epsilons: one to four positive numbers up to 10")
+          PY
+      - name: Build
+        run: dotnet build benchmarks/TerrainBasinsBench -c Release
+      - name: Fetch the tiles (not committed, not uploaded)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tiles"
+          python3 -I - <<'PY'
+          import os, re, urllib.request, urllib.parse
+          HOST = "www.opengeodata.nrw.de"
+          class SameHost(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if urllib.parse.urlparse(newurl).hostname != HOST:
+                      raise SystemExit("redirect to another host refused")
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+          opener = urllib.request.build_opener(SameHost)
+          MAX_TILE, MAX_TOTAL, MAX_INDEX = 64 << 20, 512 << 20, 32 << 20
+          def fetch(url, limit):
+              with opener.open(url, timeout=600) as r:
+                  data = r.read(limit + 1)
+              if len(data) > limit:
+                  raise SystemExit("download above the cap of %d bytes: %s" % (limit, url))
+              return data
+          base = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/"
+          k = int(os.environ["TILES_KM"])
+          e0, n0 = 324 - k // 2, 5642 - k // 2       # the block the Lignite demo loads around the Hambach pit
+          index = fetch(base + "index.json", MAX_INDEX).decode()
+          names = {}
+          for m in re.finditer(r'"name":"(dgm1_32_(\d{3})_(\d{4})_1_nw_[A-Za-z0-9_.\-]*\.tif)"', index):
+              names[(int(m.group(2)), int(m.group(3)))] = m.group(1)
+          out = os.path.join(os.environ["RUNNER_TEMP"], "tiles")
+          total = 0
+          for e in range(e0, e0 + k):
+              for n in range(n0, n0 + k):
+                  name = names.get((e, n))
+                  if name is None:
+                      raise SystemExit("tile 32_%d_%d not in the index" % (e, n))
+                  name = os.path.basename(name)
+                  data = fetch(base + name, MAX_TILE)
+                  total += len(data)
+                  if total > MAX_TOTAL:
+                      raise SystemExit("tiles above the total cap")
+                  if data[:4] not in (b"II*\x00", b"MM\x00*"):
+                      raise SystemExit("not a TIFF: " + name)
+                  open(os.path.join(out, name), "wb").write(data)
+                  print("fetched", name, len(data), "bytes")
+          PY
+      - name: Memory attribution (opt-in, fresh process before the check)
+        if: env.MEMPROFILE == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll memprofile "$RUNNER_TEMP/tiles" $EPSILONS | tee memprofile-nrw.txt
+          { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check (canary first, then the tiles)
+        shell: bash
+        run: |
+          set -o pipefail
+          if [ "$MEMPROFILE" = "true" ]; then
+            # opt-in (#2704): the original check with phase markers (MEMTRACE) and a gcdump of the process the first time its resident set passes the threshold
+            export MEMTRACE=1
+            export DOTNET_ROLL_FORWARD=Major
+            dotnet tool install --global dotnet-gcdump >/dev/null 2>&1 || echo "dotnet-gcdump not installable: phase markers only"
+            export PATH="$PATH:$HOME/.dotnet/tools"
+            # shellcheck disable=SC2086
+            dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS > basins-nrw.txt &
+            pid=$!
+            dumped=0
+            while kill -0 "$pid" 2>/dev/null; do
+              rss=$(awk '/VmRSS/ {print int($2/1024)}' "/proc/$pid/status" 2>/dev/null || echo 0)
+              if [ "$dumped" -lt 2 ] && [ "${rss:-0}" -gt "$((900 + dumped * 300))" ] && command -v dotnet-gcdump >/dev/null; then
+                dumped=$((dumped + 1))
+                echo "gcdump $dumped at rss ${rss} MB" >> memprofile-nrw.txt
+                dotnet-gcdump collect -p "$pid" -o "$RUNNER_TEMP/peak$dumped.gcdump" >> memprofile-nrw.txt 2>&1 || true
+                dotnet-gcdump report "$RUNNER_TEMP/peak$dumped.gcdump" 2>&1 | head -40 >> memprofile-nrw.txt || true
+              fi
+              sleep 1
+            done
+            wait "$pid" && code=0 || code=$?
+            cat basins-nrw.txt; grep -E "trace:|attribution|gcdump|perf pass" basins-nrw.txt >> memprofile-nrw.txt || true
+            { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit "$code"
+          fi
+          # shellcheck disable=SC2086
+          dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS | tee basins-nrw.txt
+          { echo '```'; cat basins-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: basins-nrw-log
+          path: |
+            basins-nrw.txt
+            memprofile-nrw.txt
+          if-no-files-found: ignore
