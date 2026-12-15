@@ -225,7 +225,7 @@ class Program
                 }
                 // BENCH_QUAD_CONEPIN=1: the cone-pin probe (#2535, pre-registered in issue comment 7721341300; QuadConePin.cs) on the quad input, rows cp_*
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_CONEPIN") == "1") {
-                    try { QuadConePin.Run(qin, r); }
+                    try { QuadConePin.Run(qin, r, targetEdge: rel * mesh.GetBounds().DiagonalLength); }
                     catch (Exception ex) { r["cp_exception"] = ex.GetType().Name + ": " + ex.Message; }
                 }
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);

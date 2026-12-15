@@ -31,6 +31,12 @@ using gs;
 //      area (cp_fold_proj), or whose face normals span more than a hemisphere (cp_fold_hemi; tested with candidate directions: the vertex
 //      normal, every face normal and every normalized sum of two: an over-count where the exact LP would find a direction).
 //      cp_fold_sing: singular faces of the library field that touch a folded vertex.
+//   8. Annihilation arms (pre-registered in issue comment 7722173463), A0 = steps 3-6 on the cones as they are. A1-R1, A1-R2 (rows
+//      cp_a1r1_*, cp_a1r2_*): greedy matching of the closest +1/4, -1/4 cone pairs below R target edges (Dijkstra on edge lengths, interior
+//      edges), one more period jump across every edge of the pair's path (removes both cones, the index sum stays chi), then the field step
+//      with the integers fixed (MIQ 4) on the change only (Correction: a smooth per-face rotation, zero when no pair is annihilated, so such an
+//      arm equals A0), the cones are recomputed from the new field (cp_*_cones_after, cp_*_cones_drift) and steps 3-6 run again.
+//      Not measured: whether the annihilated pair was real geometry (a rim at a crease); the folded one-rings are the input's in every arm.
 internal static class QuadConePin
 {
     public static double SeamWeight = 1e4;
@@ -97,7 +103,105 @@ internal static class QuadConePin
         public Vector3d? DipoleA, DipoleB; // rotate the field by (arg(p - A) - arg(p - B)) / 4 in the xy plane: a +1/4, -1/4 cone pair
     }
 
-    public static void Run(DMesh3 input, Dictionary<string, object> r, int seamSign = 1, Control ctl = null)
+    // angle of face t's field relative to the input edge (A, B), oriented from the lower id to the higher
+    static double Alpha(DMesh3 m, Vector3d[] nrm, Vector3d[] dir, int t, int A, int B)
+    {
+        int lo = Math.Min(A, B), hi = Math.Max(A, B);
+        return EdgeAngle(m.GetVertex(hi) - m.GetVertex(lo), nrm[t], dir[t]);
+    }
+
+    // vertex indices in quarters (MIQ 4.1, with the Levi-Civita transport by unfolding across each edge); 0 at boundary and isolated vertices
+    static int[] VertexIndex(DMesh3 m, Vector3d[] nrm, Vector3d[] dir, double[] angSum, out double worstRes, out int sum4)
+    {
+        int MV = m.MaxVertexID; var D = new double[MV];
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tv = m.GetTriangle(t); Index3i nb = m.GetTriNeighbourTris(t);
+            for (int k = 0; k < 3; ++k) {
+                int v = tv[k], b = tv[(k + 2) % 3];
+                // the counterclockwise next edge around v is (v, b): edge index (k + 2) % 3 of t, (b, v)
+                int g = nb[(k + 2) % 3]; if (g < 0) continue;
+                D[v] += Wrap4(Alpha(m, nrm, dir, g, b, v) - Alpha(m, nrm, dir, t, b, v));
+            }
+        }
+        var idx = new int[MV]; worstRes = 0; sum4 = 0;
+        foreach (int v in m.VertexIndices()) {
+            if (m.IsBoundaryVertex(v) || m.GetVtxEdgeCount(v) == 0) continue;
+            double i4 = (2 * Math.PI - angSum[v] + D[v]) / (Math.PI / 2);
+            int r4 = (int)Math.Round(i4); worstRes = Math.Max(worstRes, Math.Abs(i4 - r4)); sum4 += r4; idx[v] = r4;
+        }
+        return idx;
+    }
+
+    // shortest paths along mesh edges (Dijkstra on edge lengths) from the seeds, only distances below radius; interiorOnly: input boundary edges are not used
+    static double[] Dijkstra(DMesh3 m, IEnumerable<int> seeds, double radius, bool interiorOnly, out int[] pred)
+    {
+        int MV = m.MaxVertexID; var d = new double[MV]; pred = new int[MV];
+        for (int i = 0; i < MV; ++i) { d[i] = double.PositiveInfinity; pred[i] = -1; }
+        var q = new SortedSet<(double, int)>();
+        foreach (int s in seeds) if (d[s] > 0) { if (!double.IsInfinity(d[s])) q.Remove((d[s], s)); d[s] = 0; q.Add((0, s)); }
+        while (q.Count > 0) {
+            var (du, u) = q.Min; q.Remove(q.Min);
+            foreach (int eid in m.VtxEdgesItr(u)) {
+                if (interiorOnly && m.IsBoundaryEdge(eid)) continue;
+                Index2i ev = m.GetEdgeV(eid); int w = ev.a == u ? ev.b : ev.a;
+                double nd = du + m.GetVertex(u).Distance(m.GetVertex(w));
+                if (nd < d[w] && nd < radius) { if (!double.IsInfinity(d[w])) q.Remove((d[w], w)); d[w] = nd; pred[w] = u; q.Add((nd, w)); }
+            }
+        }
+        return d;
+    }
+
+    // the field step with the integers fixed (MIQ section 4: with the period jumps fixed the smoothest field is a linear least squares), applied to the
+    // change only: per face a rotation psi minimising sum over interior edges (psi_b - psi_a - delta_e pi/2)^2, delta_e the added period jumps
+    // (GetEdgeT a -> b); faces with a boundary edge are held at psi = 0 (weight 1000, the boundary alignment of the CrossField stays), one face
+    // per closed dual component is pinned. delta = 0 gives psi = 0, so an arm without annihilated pairs is A0 bit for bit.
+    static double[] Correction(DMesh3 m, Dictionary<int, int> delta)
+    {
+        int MT = m.MaxTriangleID; var tix = new int[MT]; int nT = 0;
+        for (int i = 0; i < MT; ++i) tix[i] = -1;
+        foreach (int t in m.TriangleIndices()) tix[t] = nT++;
+        var psi = new double[MT];
+        if (delta.Count == 0) return psi;
+        var comp = new int[MT]; for (int i = 0; i < MT; ++i) comp[i] = -1;
+        var pins = new Dictionary<int, double>();
+        foreach (int t0 in m.TriangleIndices()) {
+            if (comp[t0] >= 0) continue;
+            comp[t0] = t0; bool hasBoundary = false; var st = new Stack<int>(); st.Push(t0);
+            while (st.Count > 0) {
+                int t = st.Pop(); Index3i nb = m.GetTriNeighbourTris(t);
+                for (int j = 0; j < 3; ++j) { int g = nb[j]; if (g < 0) { hasBoundary = true; continue; } if (comp[g] < 0) { comp[g] = t0; st.Push(g); } }
+            }
+            if (!hasBoundary) pins[tix[t0]] = 0;
+        }
+        var Q = new Quadratic(nT, pins);
+        foreach (int eid in m.EdgeIndices()) {
+            Index2i et = m.GetEdgeT(eid); if (et.b < 0) continue;
+            delta.TryGetValue(eid, out int dl); double d = dl * (Math.PI / 2);
+            Q.AddSquare(new List<(int, double)> { (tix[et.b], 1), (tix[et.a], -1) }, 1);
+            Q.AddRhs(tix[et.b], d); Q.AddRhs(tix[et.a], -d);
+        }
+        foreach (int t in m.TriangleIndices()) {
+            Index3i nb = m.GetTriNeighbourTris(t);
+            if (nb.a < 0 || nb.b < 0 || nb.c < 0) Q.AddSquare(new List<(int, double)> { (tix[t], 1) }, 1000);
+        }
+        var x = Q.Solve(out string err);
+        if (x == null) return null;
+        foreach (int t in m.TriangleIndices()) psi[t] = x[tix[t]];
+        return psi;
+    }
+
+    static double MeanEdge(DMesh3 m)
+    {
+        double s = 0; int n = 0;
+        foreach (int eid in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(eid); s += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); n++; }
+        return n > 0 ? s / n : 1;
+    }
+
+    // annihilation arms (pre-registered in issue comment 7722173463): A1-R1, A1-R2
+    public static readonly int[] ArmRadii = { 1, 2 };
+
+    // targetEdge: the quad target edge length (the unit of R); 0: the mean edge length of the input
+    public static void Run(DMesh3 input, Dictionary<string, object> r, int seamSign = 1, Control ctl = null, double targetEdge = 0)
     {
         var sw = Stopwatch.StartNew();
         DMesh3 m = new DMesh3(input, true, false, false, false);
@@ -151,12 +255,6 @@ internal static class QuadConePin
         int noDir = m.TriangleIndices().Count(t => !has[t]);
         r["cp_nodir"] = noDir;
         foreach (int t in m.TriangleIndices()) if (!has[t]) { Index3i tv = m.GetTriangle(t); dir[t] = (m.GetVertex(tv.b) - m.GetVertex(tv.a)).Normalized; }
-        // angle of face t's field relative to the input edge (A, B), oriented from the lower id to the higher
-        Func<int, int, int, double> alpha = (t, A, B) => {
-            int lo = Math.Min(A, B), hi = Math.Max(A, B);
-            Vector3d e = m.GetVertex(hi) - m.GetVertex(lo);
-            return EdgeAngle(e, nrm[t], dir[t]);
-        };
 
         // ---- folded one-rings
         int foldProj = 0, foldHemi = 0, folded = 0; var isFolded = new bool[m.MaxVertexID];
@@ -181,36 +279,95 @@ internal static class QuadConePin
         r["cp_fold_proj"] = foldProj; r["cp_fold_hemi"] = foldHemi; r["cp_fold_rings"] = folded;
         { int fs = 0; foreach (int t in cf.SingularFaces) { Index3i tv = m.GetTriangle(t); if (isFolded[tv.a] || isFolded[tv.b] || isFolded[tv.c]) fs++; } r["cp_fold_sing"] = fs; }
 
-        // ---- vertex cones (MIQ 4.1, with the Levi-Civita transport by unfolding across each edge)
+        // ---- vertex cones (MIQ 4.1)
         int MV = m.MaxVertexID;
-        var D = new double[MV]; var angSum = new double[MV];
+        var angSum = new double[MV];
         foreach (int t in m.TriangleIndices()) {
-            Index3i tv = m.GetTriangle(t); Index3i nb = m.GetTriNeighbourTris(t);
+            Index3i tv = m.GetTriangle(t);
             for (int k = 0; k < 3; ++k) {
                 int v = tv[k], a = tv[(k + 1) % 3], b = tv[(k + 2) % 3];
                 Vector3d p = m.GetVertex(v);
                 Vector3d ea = m.GetVertex(a) - p, eb = m.GetVertex(b) - p;
                 angSum[v] += Math.Atan2(ea.Cross(eb).Length, ea.Dot(eb));
-                // the counterclockwise next edge around v is (v, b): edge index (k + 2) % 3 of t, (b, v)
-                int g = nb[(k + 2) % 3]; if (g < 0) continue;
-                D[v] += Wrap4(alpha(g, b, v) - alpha(t, b, v));
             }
         }
-        var cones = new List<int>(); int cp = 0, cn = 0, co = 0, vsum4 = 0; double worstRes = 0;
-        foreach (int v in m.VertexIndices()) {
-            if (m.IsBoundaryVertex(v) || m.GetVtxEdgeCount(v) == 0) continue;
-            double i4 = (2 * Math.PI - angSum[v] + D[v]) / (Math.PI / 2);
-            int r4 = (int)Math.Round(i4); worstRes = Math.Max(worstRes, Math.Abs(i4 - r4)); vsum4 += r4;
-            if (r4 == 0) continue;
-            cones.Add(v); if (r4 == 1) cp++; else if (r4 == -1) cn++; else co++;
-        }
+        int[] idx0 = VertexIndex(m, nrm, dir, angSum, out double worstRes, out int vsum4);
+        var cones = new List<int>(); int cp = 0, cn = 0, co = 0;
+        foreach (int v in m.VertexIndices()) { int r4 = idx0[v]; if (r4 == 0) continue; cones.Add(v); if (r4 == 1) cp++; else if (r4 == -1) cn++; else co++; }
         r["cp_cones_pos"] = cp; r["cp_cones_neg"] = cn; r["cp_cones_other"] = co; r["cp_vidx_sum"] = vsum4 / 4.0; r["cp_vidx_res"] = worstRes;
 
+        // ---- arm A0: the cones of the field as they are (pre-registered in comment 7721341300)
+        string err0 = MapAndSolve(m, nrm, dir, area, totalArea, cones, "cp_", r, seamSign, ctl);
+        if (err0 != null) { r["cp_status"] = err0; return; }
+
+        // ---- arms A1-R: greedy annihilation of the closest opposite-sign (+1/4, -1/4) cone pairs below R target edges along the surface
+        double h = targetEdge > 0 ? targetEdge : MeanEdge(m);
+        r["cp_arm_h"] = h;
+        // distance to the nearest crease (dihedral angle above 30 degrees, the CrossField default CreaseAngleDegrees), all edges
+        double creaseCos = Math.Cos(30 * Math.PI / 180); var creaseSeeds = new List<int>();
+        foreach (int eid in m.EdgeIndices()) { Index2i et = m.GetEdgeT(eid); if (et.b < 0) continue; if (nrm[et.a].Dot(nrm[et.b]) < creaseCos) { Index2i ev = m.GetEdgeV(eid); creaseSeeds.Add(ev.a); creaseSeeds.Add(ev.b); } }
+        double[] creaseDist = Dijkstra(m, creaseSeeds, double.PositiveInfinity, false, out _);
+        // candidate pairs within the largest radius, each with its shortest path (interior edges only, so every path edge has a dual edge)
+        double rMax = ArmRadii.Max() * h;
+        var cand = new List<(double d, int a, int b, List<int> path)>();
+        var negSet = new HashSet<int>(cones.Where(v => idx0[v] == -1));
+        foreach (int a in cones.Where(v => idx0[v] == 1)) {
+            double[] dist = Dijkstra(m, new[] { a }, rMax, true, out int[] pred);
+            foreach (int b in negSet) {
+                if (!(dist[b] < rMax)) continue;
+                var path = new List<int>(); for (int v = b; v >= 0; v = pred[v]) path.Add(v); path.Reverse();
+                cand.Add((dist[b], a, b, path));
+            }
+        }
+        cand = cand.OrderBy(c => c.d).ThenBy(c => c.a).ThenBy(c => c.b).ToList();
+        foreach (int R in ArmRadii) {
+            string P = "cp_a1r" + R + "_";
+            var used = new HashSet<int>(); var delta = new Dictionary<int, int>(); var creaseList = new List<double>(); int pairs = 0;
+            foreach (var c in cand) {
+                if (!(c.d < R * h) || used.Contains(c.a) || used.Contains(c.b)) continue;
+                used.Add(c.a); used.Add(c.b); pairs++;
+                creaseList.Add(Math.Min(creaseDist[c.a], creaseDist[c.b]) / h);
+                // one more period jump across every path edge (x, y): in the face where the edge runs y -> x, the turn to its neighbour loses pi/2,
+                // so I(x) drops by one and I(y) rises by one; along the path from the +1/4 cone a to the -1/4 cone b only a and b change
+                for (int i = 0; i + 1 < c.path.Count; ++i) {
+                    int x = c.path[i], y = c.path[i + 1]; int eid = m.FindEdge(x, y); Index2i et = m.GetEdgeT(eid);
+                    Index3i ta = m.GetTriangle(et.a); bool inA = false;
+                    for (int j = 0; j < 3; ++j) if (ta[j] == y && ta[(j + 1) % 3] == x) inA = true;
+                    delta.TryGetValue(eid, out int o); delta[eid] = o + (inA ? 1 : -1);
+                }
+            }
+            r[P + "pairs"] = pairs; r[P + "cones_before"] = cones.Count;
+            r[P + "crease_dist"] = string.Join(",", creaseList.Select(z => double.IsInfinity(z) ? "inf" : z.ToString("G3", System.Globalization.CultureInfo.InvariantCulture)));
+            var cl = creaseList.OrderBy(z => z).ToList();
+            r[P + "crease_dist_med"] = cl.Count == 0 ? -1 : (double.IsInfinity(cl[cl.Count / 2]) ? -2 : cl[cl.Count / 2]);
+            r[P + "fold_rings"] = folded;   // folded one-rings are a property of the input mesh: the same in every arm
+            double[] psi = Correction(m, delta);
+            if (psi == null) { r[P + "status"] = "field_solve_failed"; continue; }
+            var dirA = new Vector3d[MT]; double psiMax = 0;
+            foreach (int t in m.TriangleIndices()) { double s = psi[t]; psiMax = Math.Max(psiMax, Math.Abs(s)); dirA[t] = s == 0 ? dir[t] : (Math.Cos(s) * dir[t] + Math.Sin(s) * nrm[t].Cross(dir[t])).Normalized; }
+            r[P + "psi_max_deg"] = psiMax * 180 / Math.PI;
+            int[] idxA = VertexIndex(m, nrm, dirA, angSum, out double resA, out int sumA);
+            var conesA = new List<int>(); int ap = 0, an = 0, ao = 0;
+            foreach (int v in m.VertexIndices()) { int r4 = idxA[v]; if (r4 == 0) continue; conesA.Add(v); if (r4 == 1) ap++; else if (r4 == -1) an++; else ao++; }
+            r[P + "cones_after"] = conesA.Count; r[P + "cones_pos"] = ap; r[P + "cones_neg"] = an; r[P + "cones_other"] = ao;
+            r[P + "cones_drift"] = conesA.Count - (cones.Count - 2 * pairs);   // 0 unless the re-derived field moved or split other cones
+            r[P + "chi_minus_vidx"] = chi - sumA / 4.0; r[P + "vidx_res"] = resA;
+            string errA = MapAndSolve(m, nrm, dirA, area, totalArea, conesA, P, r, seamSign, ctl);
+            r[P + "status"] = errA ?? "ok";
+        }
+        r["cp_status"] = "ok"; r["cp_ms"] = sw.ElapsedMilliseconds;
+    }
+
+    // cut, combing, seams and the two real solves of one arm; row keys with prefix P ("cp_" for A0). Returns null, or the cut failure.
+    static string MapAndSolve(DMesh3 m, Vector3d[] nrm, Vector3d[] dir, double[] area, double totalArea, List<int> cones, string P, Dictionary<string, object> r, int seamSign, Control ctl)
+    {
+        int MT = m.MaxTriangleID;
+        Func<int, int, int, double> alpha = (t, A, B) => Alpha(m, nrm, dir, t, A, B);
         // ---- cut
         var cut = new MeshDiscCut(m) { RequiredVertices = ctl != null && ctl.CutWithoutCones ? new List<int>() : cones, FeatureWeight = 0 };
-        if (!cut.Compute()) { r["cp_status"] = "cut_failed: " + cut.Error; return; }
+        if (!cut.Compute()) return "cut_failed: " + cut.Error;
         DMesh3 cm = cut.CutMesh; int[] c2v = cut.CutToInputVertex, c2t = cut.CutToInputTriangle;
-        r["cp_genus"] = cut.Genus; r["cp_seam_len_rel"] = cut.SeamLength / Math.Max(1e-300, m.GetBounds().DiagonalLength);
+        r[P + "genus"] = cut.Genus; r[P + "seam_len_rel"] = cut.SeamLength / Math.Max(1e-300, m.GetBounds().DiagonalLength);
         var t2c = new int[MT]; for (int i = 0; i < MT; ++i) t2c[i] = -1;
         foreach (int c in cm.TriangleIndices()) t2c[c2t[c]] = c;
 
@@ -239,7 +396,7 @@ internal static class QuadConePin
             int k = Mod4((int)Math.Round((calpha(et.b, A, B) - calpha(et.a, A, B)) / (Math.PI / 2)));
             if (k != 0) combResid++;
         }
-        r["cp_comb_resid"] = combResid;
+        r[P + "comb_resid"] = combResid;
 
         // ---- seam constraints: (a1, b1) on side c1, (a2, b2) on side c2, same input vertices (A, B)
         var seams = new List<(int a1, int b1, int a2, int b2, int k)>(); var seamHist = new int[4];
@@ -261,7 +418,7 @@ internal static class QuadConePin
                 seams.Add((a1, b1, a2, b2, k)); seamHist[k]++;
             }
         }
-        r["cp_seam_edges"] = seams.Count; r["cp_seam_rot"] = string.Join(",", seamHist);
+        r[P + "seam_edges"] = seams.Count; r[P + "seam_rot"] = string.Join(",", seamHist);
 
         // ---- components of the cut mesh and pins
         int CV = cm.MaxVertexID; var comp = new int[CV]; for (int i = 0; i < CV; ++i) comp[i] = -1; int ncomp = 0;
@@ -328,7 +485,7 @@ internal static class QuadConePin
                 Q.AddSquare(new List<(int, double)> { (2 * s.b2 + 1, 1), (2 * s.a2 + 1, -1), (2 * s.b1, -ryu), (2 * s.a1, ryu), (2 * s.b1 + 1, -ryv), (2 * s.a1 + 1, ryv) }, SeamWeight);
             }
             var x = Q.Solve(out string err);
-            string p = "cp_" + mode + "_";
+            string p = P + mode + "_";
             if (x == null) { r[p + "status"] = "solve_failed: " + err; continue; }
             if (x.Any(z => double.IsNaN(z) || double.IsInfinity(z))) { r[p + "status"] = "not_finite"; continue; }
             r[p + "status"] = "ok";
@@ -363,7 +520,7 @@ internal static class QuadConePin
             r[p + "degen"] = degen; r[p + "mirrored"] = sumUV < 0; r[p + "seam_err"] = seamErr;
             r[p + "ok"] = share < 0.001 && flipped < 0.01 * total;
         }
-        r["cp_status"] = "ok"; r["cp_ms"] = sw.ElapsedMilliseconds;
+        return null;
     }
 
     // ---------------------------------------------------------------- procedural controls
@@ -441,15 +598,27 @@ internal static class QuadConePin
         return o;
     }
 
-    static Dictionary<string, object> RunRow(string name, DMesh3 mesh, Control ctl)
+    static Dictionary<string, object> RunRow(string name, DMesh3 mesh, Control ctl, double targetEdge = 0)
     {
         var row = new Dictionary<string, object> { ["case"] = name };
-        Run(mesh, row, 1, ctl);
+        Run(mesh, row, 1, ctl, targetEdge);
         Console.WriteLine(string.Join(" ", row.Select(kv => kv.Key + "=" + kv.Value)));
         return row;
     }
 
-    static bool Valid(Dictionary<string, object> row, string mode) { return "ok".Equals(row["cp_status"]) && "ok".Equals(row["cp_" + mode + "_status"]) && (bool)row["cp_" + mode + "_valid"]; }
+    // the arms: A0 (prefix cp_) and the annihilation arms A1-R (cp_a1r1_, cp_a1r2_)
+    static readonly string[] Arms = { "cp_", "cp_a1r1_", "cp_a1r2_" };
+    static object Get(Dictionary<string, object> row, string key) { return row.TryGetValue(key, out object o) ? o : null; }
+    static bool Valid(Dictionary<string, object> row, string mode, string P = "cp_")
+    {
+        return "ok".Equals(row["cp_status"]) && (P == "cp_" || "ok".Equals(Get(row, P + "status"))) && "ok".Equals(Get(row, P + mode + "_status")) && Get(row, P + mode + "_valid") is bool b && b;
+    }
+    static string ArmBrief(Dictionary<string, object> row, string P)
+    {
+        if (P == "cp_") return "A0 " + Brief(row);
+        return P + " status " + Get(row, P + "status") + " pairs " + Get(row, P + "pairs") + " cones " + Get(row, P + "cones_before") + " -> " + Get(row, P + "cones_after")
+            + " comb resid " + Get(row, P + "comb_resid") + " lscm flipped " + Get(row, P + "lscm_flipped") + " valid " + Valid(row, "lscm", P) + " miq flipped " + Get(row, P + "miq_flipped") + " valid " + Valid(row, "miq", P);
+    }
     static string Brief(Dictionary<string, object> row)
     {
         if (!"ok".Equals(row["cp_status"])) return "status " + row["cp_status"];
@@ -468,14 +637,16 @@ internal static class QuadConePin
         foreach (var (name, mesh) in new[] { ("sphere", sphere), ("cube", cube) }) {
             var clean = RunRow(name + "_clean", mesh, null);
             check("NEG " + name + " clean cones: valid map (lscm and miq)", Valid(clean, "lscm") && Valid(clean, "miq"), Brief(clean));
-            // (1a) all cones removed: k = 0 on every seam; a translational seamless map of a sphere would be a flat metric with cone angles 2 pi n,
-            // which Gauss-Bonnet forbids (sum of the defects must be 4 pi > 0)
-            var k0 = RunRow(name + "_k0", mesh, new Control { ZeroSeamRotations = true });
-            check("NEG " + name + " all cones removed (k = 0): no valid map (lscm and miq)", !Valid(k0, "lscm") && !Valid(k0, "miq"), Brief(k0));
-            // (1b) the cut ignores the cones: the field's cones lie inside the disc, so the combing cannot be consistent and the map not seamless
-            var nc = RunRow(name + "_cut_without_cones", mesh, new Control { CutWithoutCones = true });
-            bool flagged = !"ok".Equals(nc["cp_status"]) || Convert.ToInt32(nc["cp_comb_resid"]) > 0 || (!Valid(nc, "lscm") && !Valid(nc, "miq"));
-            check("NEG " + name + " cut without the cones: flagged (comb residual or no valid map)", flagged, Brief(nc));
+            MustFold(name, mesh, 0, check);
+        }
+        // a must-fold control on which the arms act: the sphere with a +1/4, -1/4 field dipole inserted twice (the vertical lines through A and B
+        // pierce the top and the bottom), each pair one edge apart; A1 must remove both pairs (12 cones -> 8), and the controls must still flag
+        {
+            var sd = RunRow("sphere_dipole", sphere, new Control { DipoleA = new Vector3d(0.0665, 0.0665, 0), DipoleB = new Vector3d(0.1957, 0.0652, 0) }, 0.2);
+            foreach (string P in Arms) if (P != "cp_")
+                check("ARM " + P + " sphere dipole: both inserted pairs annihilated (2 pairs, 4 cones fewer, no drift)", "ok".Equals(sd["cp_status"]) && "ok".Equals(Get(sd, P + "status"))
+                    && Convert.ToInt32(sd[P + "pairs"]) == 2 && Convert.ToInt32(sd[P + "cones_after"]) == Convert.ToInt32(sd[P + "cones_before"]) - 4 && Convert.ToInt32(sd[P + "cones_drift"]) == 0, ArmBrief(sd, P));
+            MustFold("sphere_dipole", sphere, 0.2, check, new Vector3d(0.0665, 0.0665, 0), new Vector3d(0.1957, 0.0652, 0));
         }
         // (3) field dislocation on a flat open plate: a +1/4, -1/4 cone pair inserted into the field at distant places
         var plate = Plate(2, 1, 40);
@@ -487,6 +658,39 @@ internal static class QuadConePin
             double sc = Convert.ToDouble(pc["cp_lscm_scale_spread"]), sd = Convert.ToDouble(pd["cp_lscm_scale_spread"]);
             check("NEG plate dipole: flagged against clean (lscm area scale spread at least 0.3 decades larger, or no valid map)", !Valid(pd, "lscm") || sd > sc + 0.3, "spread clean " + sc.ToString("G3") + " dipole " + sd.ToString("G3") + "; " + Brief(pd));
             Console.WriteLine("INFO plate dipole: lscm valid " + Valid(pd, "lscm") + ", miq valid " + Valid(pd, "miq") + " (a +-1/4 pair on a flat plate admits a fold-free cone metric; flips are not required)");
+        }
+        // (4) the annihilation arms on the plate (grid cell 0.05, target edge h = 0.15: R1 = 0.15, R2 = 0.3 along the surface): a pair 0.1 apart is
+        // annihilated by both arms (cones 2 -> 0), a pair 0.2 apart only by R2, the pair 1.0 apart (plate_dipole above, h = mean edge) by neither
+        const double hp = 0.15;
+        var close = RunRow("plate_dipole_close", plate, new Control { DipoleA = new Vector3d(0.9, 0.5, 0), DipoleB = new Vector3d(1.0, 0.5, 0) }, hp);
+        var mid = RunRow("plate_dipole_mid", plate, new Control { DipoleA = new Vector3d(0.9, 0.5, 0), DipoleB = new Vector3d(1.1, 0.5, 0) }, hp);
+        var far = RunRow("plate_dipole_far", plate, new Control { DipoleA = new Vector3d(0.5, 0.5, 0), DipoleB = new Vector3d(1.5, 0.5, 0) }, hp);
+        Func<Dictionary<string, object>, string, int, int, bool> arm = (row, P, pairs, after) => "ok".Equals(row["cp_status"]) && "ok".Equals(Get(row, P + "status"))
+            && Convert.ToInt32(row["cp_cones_pos"]) == 1 && Convert.ToInt32(row["cp_cones_neg"]) == 1 && Convert.ToInt32(row[P + "pairs"]) == pairs && Convert.ToInt32(row[P + "cones_after"]) == after;
+        check("ARM plate pair 0.1 apart (< R1 h): annihilated by A1-R1 (cones 2 -> 0)", arm(close, "cp_a1r1_", 1, 0), ArmBrief(close, "cp_a1r1_"));
+        check("ARM plate pair 0.1 apart (< R2 h): annihilated by A1-R2 (cones 2 -> 0)", arm(close, "cp_a1r2_", 1, 0), ArmBrief(close, "cp_a1r2_"));
+        check("ARM plate pair 0.2 apart (> R1 h): kept by A1-R1 (cones 2)", arm(mid, "cp_a1r1_", 0, 2), ArmBrief(mid, "cp_a1r1_"));
+        check("ARM plate pair 0.2 apart (< R2 h): annihilated by A1-R2 (cones 2 -> 0)", arm(mid, "cp_a1r2_", 1, 0), ArmBrief(mid, "cp_a1r2_"));
+        check("ARM plate pair 1.0 apart (> R2 h): kept by A1-R1 and A1-R2 (cones 2)", arm(far, "cp_a1r1_", 0, 2) && arm(far, "cp_a1r2_", 0, 2), ArmBrief(far, "cp_a1r1_") + "; " + ArmBrief(far, "cp_a1r2_"));
+        check("ARM plate pair 0.1 apart, annihilated: valid map in both arms (lscm)", Valid(close, "lscm", "cp_a1r1_") && Valid(close, "lscm", "cp_a1r2_"), ArmBrief(close, "cp_a1r1_"));
+        // an arm without an annihilated pair is A0 bit for bit (the field correction is zero)
+        check("ARM plate pair 1.0 apart: arms without a pair equal A0 (lscm flipped, flipped area share, seam error)", Arms.All(P => Equals(far[P + "lscm_flipped"], far["cp_lscm_flipped"])
+            && Equals(far[P + "lscm_flip_area_share"], far["cp_lscm_flip_area_share"]) && Equals(far[P + "lscm_seam_err"], far["cp_lscm_seam_err"])), ArmBrief(far, "cp_a1r1_"));
+    }
+
+    // the must-fold controls of the pre-registration (all cones removed: k = 0 on every seam; the cut ignores the cones), in every arm
+    static void MustFold(string name, DMesh3 mesh, double h, Action<string, bool, string> check, Vector3d? dipA = null, Vector3d? dipB = null)
+    {
+        // (1a) all cones removed: k = 0 on every seam; a translational seamless map of a sphere would be a flat metric with cone angles 2 pi n,
+        // which Gauss-Bonnet forbids (sum of the defects must be 4 pi > 0)
+        var k0 = RunRow(name + "_k0", mesh, new Control { ZeroSeamRotations = true, DipoleA = dipA, DipoleB = dipB }, h);
+        // (1b) the cut ignores the cones: the field's cones lie inside the disc, so the combing cannot be consistent and the map not seamless
+        var nc = RunRow(name + "_cut_without_cones", mesh, new Control { CutWithoutCones = true, DipoleA = dipA, DipoleB = dipB }, h);
+        foreach (string P in Arms) {
+            string an = P == "cp_" ? "A0" : P.Substring(3, 4).ToUpperInvariant();
+            check("NEG " + name + " all cones removed (k = 0), arm " + an + ": no valid map (lscm and miq)", !Valid(k0, "lscm", P) && !Valid(k0, "miq", P), ArmBrief(k0, P));
+            bool flagged = !"ok".Equals(nc["cp_status"]) || !(P == "cp_" || "ok".Equals(Get(nc, P + "status"))) || Convert.ToInt32(Get(nc, P + "comb_resid")) > 0 || (!Valid(nc, "lscm", P) && !Valid(nc, "miq", P));
+            check("NEG " + name + " cut without the cones, arm " + an + ": flagged (comb residual or no valid map)", flagged, ArmBrief(nc, P));
         }
     }
 
@@ -523,6 +727,10 @@ internal static class QuadConePin
             if (!"ok".Equals(row["cp_status"])) { check(c.name + " probe ran", false, row["cp_status"].ToString()); continue; }
             check(c.name + " vertex index sum equals chi (MIQ identity)", Math.Abs(Convert.ToDouble(row["cp_vidx_sum"]) - Convert.ToDouble(row["cp_chi"])) < 1e-9, row["cp_vidx_sum"] + " vs " + row["cp_chi"]);
             check(c.name + " combing is consistent inside the disc", Convert.ToInt32(row["cp_comb_resid"]) == 0, "residual edges " + row["cp_comb_resid"]);
+            foreach (string P in Arms) if (P != "cp_") {
+                check(c.name + " " + P + " arm ran, index sum of the re-derived field equals chi, combing consistent", "ok".Equals(Get(row, P + "status")) && Convert.ToDouble(Get(row, P + "chi_minus_vidx")) == 0 && Convert.ToInt32(Get(row, P + "comb_resid")) == 0, ArmBrief(row, P));
+                Console.WriteLine("INFO " + c.name + " " + ArmBrief(row, P) + " cones drift " + Get(row, P + "cones_drift") + " crease dist " + Get(row, P + "crease_dist"));
+            }
             if (!"ok".Equals(row["cp_lscm_status"]) || !"ok".Equals(row["cp_miq_status"])) { check(c.name + " solves ran", false, row["cp_lscm_status"] + " / " + row["cp_miq_status"]); continue; }
             check(c.name + " seams are met (penalty)", Convert.ToDouble(row["cp_lscm_seam_err"]) < 1e-2 && Convert.ToDouble(row["cp_miq_seam_err"]) < 1e-2, "lscm " + row["cp_lscm_seam_err"] + ", miq " + row["cp_miq_seam_err"]);
             bool lok = (bool)row["cp_lscm_ok"];
