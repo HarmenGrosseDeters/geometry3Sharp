@@ -474,7 +474,7 @@ namespace gs
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())
                 return false;
-            if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && knownFree == false) {
+            if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && (knownFree == false || CleanupResult)) {      // (a contour that is free can get intersections from the cleanup: 38498, #2665)
                 bool intersects = processed != null && MeshRepairMetrics.HasSelfIntersections(processed);
                 end_phase("selfint");
                 if (intersects) {

@@ -142,6 +142,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the adaptive sweep (seed 21, 40 cells, 2 to 6 tilted boxes of walls 0.15 to 1.65 cells): scene 218 has a contour free of intersections that the cleanup turns into a
+        // self-intersecting result (the class of Thingi10K 38498: the contour verifies as free, so the cleaned result must be checked too)
+        static DMesh3 AdaptiveScene()
+        {
+            var rng = new Random(21);
+            DMesh3 m = null;
+            for (int it = 0; it <= 218; it++) {
+                m = new DMesh3();
+                int k = 2 + rng.Next(5);
+                double cellw = 2.0 / 40;
+                for (int i = 0; i < k; i++) {
+                    double t = cellw * (0.15 + rng.NextDouble() * 1.5) / 2;
+                    var q = new Quaterniond(new Vector3d(rng.NextDouble() - .5, rng.NextDouble() - .5, rng.NextDouble() - .5).Normalized, rng.NextDouble() * 360);
+                    var c = new Vector3d(rng.NextDouble() - .5, rng.NextDouble() - .5, rng.NextDouble() - .5) * (i * 1.2);
+                    MeshEditor.Append(m, Box(c, new Vector3d(0.4 + rng.NextDouble() * 0.5, 0.4 + rng.NextDouble() * 0.5, t), q));
+                }
+            }
+            return m;
+        }
+
+        // (the sweep that found the scene showed with the option off that the cleanup makes the intersections; the old code never retries, so the flag below fails on it)
+        [Fact]
+        public void Adaptive_CleanupIntroducedIntersections_AreRetriedOrRefused()
+        {
+            DMesh3 scene = AdaptiveScene();
+            var s = new MeshWindingNumberSolidify(new DMesh3(scene)) { GridResolution = 40, Adaptive = true };
+            bool ok = s.Compute();
+            Assert.True(s.RetriedOnSelfIntersections);
+            if (ok) Assert.False(MeshRepairMetrics.HasSelfIntersections(s.Result));
+            else { Assert.Null(s.Result); Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, s.ResultReason); }
+            // the retry started from the requested cell halved, not from the finest refined one (the diagonal over 40, halved: 1/80 of the diagonal)
+            if (ok) Assert.True(s.UsedCellSize <= scene.GetBounds().DiagonalLength / 80 * (1 + 1e-9));
+        }
+
         [Fact]
         public void StopIfSelfIntersecting_IsNotRetried()
         {
