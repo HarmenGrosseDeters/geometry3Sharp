@@ -296,7 +296,7 @@ namespace g3
         /// <summary>
         /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
         /// pair of triangles joins the components of both, a false contact does not), and each group gets the budget its own defects would give alone (MaxPairTests grown by
-        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones with most defects), at least the budget of all defects as one group. Independent parts repair
+        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones that add most), at most MaxPairTests times PairTestsMaxGrowth (the old ceiling, 20M), at least the budget of all defects as one group. Independent parts repair
         /// independently, and two prisms that each need 36 to 49 % of the budget ran out of it together. One group (any mesh in one piece, or one part
         /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
         /// </summary>
@@ -3311,7 +3311,7 @@ namespace g3
         }
 
         // #2763: the budget of the defects at the start, per part (PairTestsMaxParts): the defects grouped by connected component, the sum of
-        // pair_budget over the (at most PairTestsMaxParts) groups with most defects (ties: the group of the smaller component). One group: pair_budget of all
+        // pair_budget over the (at most PairTestsMaxParts) groups that add most, at most MaxPairTests times PairTestsMaxGrowth. One group: pair_budget of all
         long part_pair_budget(List<Index2i> pairs, List<int> bad)
         {
             long all = pairs.Count + bad.Count + InitialFalseContacts;
@@ -3368,9 +3368,19 @@ namespace g3
                 int a = of_tri(t);
                 if (a >= 0) ++counts[find(a)];
             }
-            if (contactComps != null)
-                foreach (List<int> cs in contactComps)
-                    ++counts[find(cs[0])];
+            // (a contact is a defect of every part it touches: which vertex lists first does not matter)
+            if (contactComps != null) {
+                foreach (List<int> cs in contactComps) {
+                    var seen = new List<int>();
+                    foreach (int a in cs) {
+                        int r = find(a);
+                        if (seen.Contains(r) == false) {
+                            seen.Add(r);
+                            ++counts[r];
+                        }
+                    }
+                }
+            }
             var tris = new long[nc];
             for (int t = 0; t < n; ++t)
                 if (comp[t] >= 0) ++tris[find(comp[t])];
@@ -3380,14 +3390,21 @@ namespace g3
                     roots.Add(i);
             if (roots.Count <= 1)
                 return whole;
-            roots.Sort((x, y) => counts[y] != counts[x] ? counts[y].CompareTo(counts[x]) : x.CompareTo(y));
-            decimal sum = 0;
-            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i) {
-                // (a group with few defects adds only its share: debris far from the real defects must not raise the budget)
-                double share = PairTestsPartTriangles > 0 ? Math.Min(1.0, tris[roots[i]] / PairTestsPartTriangles) : 1.0;
-                sum += (decimal)((double)pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[roots[i]]) * share);
+            // (a group with few triangles adds only its share: debris far from the real defects must not raise the budget; the groups are ranked by what
+            // they add, so the cap takes the largest contributions and the sum does not depend on how the parts are numbered)
+            var add = new double[nc];
+            foreach (int r in roots) {
+                double share = PairTestsPartTriangles > 0 ? Math.Min(1.0, tris[r] / PairTestsPartTriangles) : 1.0;
+                add[r] = (double)pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[r]) * share;
             }
-            // (never below the budget of all defects in one: the groups' sum is at least that where each group has the minimum)
+            roots.Sort((x, y) => add[y] != add[x] ? add[y].CompareTo(add[x]) : x.CompareTo(y));
+            decimal sum = 0;
+            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
+                sum += (decimal)add[roots[i]];
+            // (never below the budget of all defects in one, and never above the ceiling a single group can reach, MaxPairTests times PairTestsMaxGrowth: the
+            // time that a repair that cannot finish may spend stays as before, #2763)
+            decimal ceiling = (decimal)MaxPairTests * (decimal)Math.Max(1.0, PairTestsMaxGrowth);
+            sum = Math.Min(sum, ceiling);
             return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
         }
 
