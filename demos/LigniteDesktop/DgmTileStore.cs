@@ -481,6 +481,9 @@ namespace LigniteDesktop
         /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
         public long UnreachableStrips { get; private set; }
         public void NoteUnreachableStrip() => ++UnreachableStrips;
+        /// <summary> strips whose outer radius was pulled back radially in front of ground above the wheel's reach so the reachable bench face still cuts cleanly without overhanging </summary>
+        public long PulledBackStrips { get; private set; }
+        public void NotePulledBackStrip() => ++PulledBackStrips;
         public string LastRefusalReason { get; private set; } = "";
 
         /// <summary> one line for the UI and the logs </summary>
@@ -490,6 +493,7 @@ namespace LigniteDesktop
             if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
             if (GridCuts > 0) s += $", {GridCuts} grid cuts";
             if (RefusedCuts > 0) s += $", {RefusedCuts} cuts REFUSED (last: {LastRefusalReason})";
+            if (PulledBackStrips > 0) s += $", {PulledBackStrips} strips pulled back (face above reach)";
             if (UnreachableStrips > 0) s += $", {UnreachableStrips} strips skipped (ground above the reach)";
             if (UndercutCuts > 0) s += $", {UndercutCuts} cuts left an UNDERCUT ({UndercutColumns} columns; the no-overhang check missed them)";
             if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";

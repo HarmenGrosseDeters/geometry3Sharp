@@ -1015,8 +1015,15 @@ namespace LigniteDesktop
         void UpdateAutoStatus()
         {
             if (AutoStatusText == null || !_auto.IsActive) return;
-            var parts = _auto.Excavators.Select(e =>
-                $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)");
+            bool de = UiStrings.Current == UiLanguage.De;
+            var parts = _auto.Excavators.Select(e => {
+                string stateTag = e.IsDown ? (de ? " [Störung]" : " [Down]")
+                    : e.IsBlockedDownstream ? (de ? " [Band voll]" : " [Belt full]")
+                    : e.Phase == ExcavatorPhase.Bandruecken ? (de ? " [Bandrücken]" : " [Shift]")
+                    : e.Phase == ExcavatorPhase.Advancing ? (de ? " [Fahrt]" : " [Move]")
+                    : "";
+                return $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift){stateTag}";
+            });
             AutoStatusText.Text = string.Join(" · ", parts);
         }
 
@@ -1621,7 +1628,7 @@ namespace LigniteDesktop
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
                             fallbackCuts = _store.FallbackCuts, lastFallbackReason = _store.LastFallbackReason,
                             exactMeanMs = _store.ExactCuts > 0 ? _store.ExactCutMsTotal / _store.ExactCuts : 0, exactMaxMs = _store.ExactCutMsMax,
-                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips
+                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips, pulledBackStrips = _store.PulledBackStrips
                         },
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
                         spoilLooseM3 = _store?.SpoilLooseM3 ?? 0,
@@ -1641,7 +1648,7 @@ namespace LigniteDesktop
                             }
                         },
                         removedByClass = _store?.RemovedByClass,
-                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3, e.CompletedPasses, e.BeltShiftCount }),
+                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, status = e.StatusLabel, isDown = e.IsDown, isBlocked = e.IsBlockedDownstream, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3, e.CompletedPasses, e.BeltShiftCount }),
                         autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, z = s.agent.Z, s.agent.DumpedLooseM3, dumpShiftCount = _auto.GetSpreaderShiftCount(s.id) }),
                         water = _water == null ? null : new {
                             wells = _water.Wells.Count,

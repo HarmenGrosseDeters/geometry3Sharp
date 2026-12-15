@@ -666,6 +666,120 @@ namespace geometry3Sharp.Tests
             Assert.Equal(DumpMode.Hochschuettung, coord.Spreaders[0].agent.Mode);
             Assert.InRange(Vector2.Distance(coord.Spreaders[0].dumpBench.Points[0], new Vector2(280f, 480f)), 0f, 5f);
         }
+
+        [Fact]
+        public void ResolveSafeReachWithoutOverhang_PinsSafeReachBeforeCliff_KillsMarginMutant()
+        {
+            // Flat floor at z = 80 m with a reachable 20 m bench (z = 100 m) for x in [535, 610),
+            // and an unreachable 50 m cliff (z = 130 m > cutTop = 110 m) for x >= 610 m.
+            // With floorZ = 80, window = 30, batter = 38 deg, the cut top extends window/tan(38) = 38.40 m
+            // beyond rOut, so the cliff at r = 110 m bounds rOut at ~71.6 m before the probe buffer (2.5 m)
+            // and safety back-off (2.0 m), pinning rSafe tightly near ~67 m.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.ExactBoolean;
+            int w = (int)store.WidthMetres;
+            for (int y = 400; y <= 600; ++y) {
+                for (int x = 535; x <= 680 && x < w; ++x) {
+                    double z = x >= 610 ? 130.0 : 100.0;
+                    int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                    int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                    ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+                    store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = q;
+                }
+            }
+
+            double rIn = 28.5, rDesired = 95.0, floorZ = 80.0, window = 30.0, tanB = Math.Tan(38.0 * Math.PI / 180.0);
+            double rSafe = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, 500.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB);
+
+            // Kills mutants changing OverhangSafetyBackoffM to 6.0 / 12.0 or 0.0.
+            Assert.InRange(rSafe, 65.5, 69.0);
+
+            // Cutting up to rSafe removes reachable material cleanly with zero refusals and zero undercuts.
+            store.Carve(500.0, 500.0, 0.0, 0.05, 0.05, rIn, rSafe, floorZ, window, tanB, out double removed);
+            Assert.True(removed > 100.0, $"Expected reachable bench cut > 100 m3, got {removed:F1}");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.UndercutColumns);
+
+            // If the cliff sits inside rIn + 2 m + batter projection, ResolveSafeReachWithoutOverhang returns -1.
+            double rUnreach = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, 545.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB);
+            Assert.True(rUnreach < 0.0, $"Expected unreachable (-1) when cliff is inside rIn + 2 m, got {rUnreach:F2}");
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_PulledBackStrips_AreCountedAndShownInDigSummary()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.ExactBoolean;
+            int w = (int)store.WidthMetres;
+            for (int y = 400; y <= 600; ++y) {
+                for (int x = 535; x <= 680 && x < w; ++x) {
+                    double z = x >= 616 ? 132.0 : 98.0;
+                    int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                    int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                    ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+                    store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = q;
+                }
+            }
+
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 28f,
+                DeepWindow = 0f,
+                BatterDeg = 38f,
+                SweepTotalDeg = 40f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+            var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 8; ++i)
+                unit.Step(4.0f, 0.05f, store, null, touched);
+
+            Assert.True(store.PulledBackStrips > 0, "Expected PulledBackStrips > 0 when outer reach meets tall cliff.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.UndercutColumns);
+            Assert.True(store.ExcavatedM3 > 50.0, $"Expected pulled-back strips to excavate reachable face, got {store.ExcavatedM3:F1} m3.");
+            Assert.Contains("pulled back", store.DigSummary(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_StatusLabel_ShowsDownDuringBreakdown_NotCutting()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 24f,
+                DeepWindow = 0f,
+                BatterDeg = 38f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+            var bench = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 0f };
+            var unit = new AutoExcavatorUnit("Bagger_2", "Bagger 289", "Absetzer_2", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+            Assert.Equal(ExcavatorPhase.Cutting, unit.Phase);
+            Assert.Equal("Cutting", unit.StatusLabel);
+
+            unit.ConfigureFlow(new FlowModelOptions {
+                UseAvailability = true,
+                ExcavatorMtbfHours = 0.0001,
+                ExcavatorMttrHours = 100.0,
+                Seed = 7
+            });
+            var touched = new HashSet<int>();
+            unit.Step(60f, 0.1f, store, null, touched);
+
+            Assert.True(unit.IsDown, "Excavator should be down after immediate failure.");
+            Assert.Equal("Down", unit.StatusLabel);
+            Assert.NotEqual("Cutting", unit.StatusLabel);
+        }
     }
 
     /// <summary> Mass balance of the mine demo: what was requested for the dump versus what the terrain actually received. </summary>

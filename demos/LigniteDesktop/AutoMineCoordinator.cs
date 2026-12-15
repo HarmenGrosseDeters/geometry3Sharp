@@ -68,6 +68,8 @@ namespace LigniteDesktop
         public bool IsBlockedDownstream { get; private set; }
         /// <summary> true while the machine is stopped (failure or maintenance) </summary>
         public bool IsDown => Timeline != null ? CurrentDowntime != DowntimeReason.None : Availability != null && !Availability.IsUp;
+        /// <summary> Human-readable operating status: reports Down during breakdowns/maintenance and Blocked on belt interlock instead of the last Phase. </summary>
+        public string StatusLabel => IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         public double BlockedSeconds { get; private set; }
         public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
         bool _interlocks;
@@ -384,17 +386,41 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                // ground above the wheel's reach inside this strip: the cut would leave it hanging over the cut (refused). Skip the strip like air; the face
-                // above the reach needs a machine on a higher bench (counted, shown in the dig summary)
+                // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
+                // radius back before the wall instead of skipping the whole angular wedge (which would leave uncut
+                // noses or thin radial fins). Skip only when even the inner clearance would overhang.
+                // Applies to all dig modes so HeightGrid and ExactBoolean share the same safe-reach plan.
                 double removed = 0.0;
                 List<int> cutTiles;
-                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) {
+                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                bool pulledBack = rCutOut >= 0.0 && rCutOut < rTerraceOut - 1e-3;
+                if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
-                } else
+                } else {
+                    long refusedBefore = store.RefusedCuts;
                     cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                        rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
                         maxVolumeM3: double.PositiveInfinity);
+                    // Multi-step non-cumulative radial pullback on ExactBoolean overhang refusal: if sub-metre
+                    // facets between 1 m grid samples still graze cutTop, step back radially from rBaseOut toward
+                    // rIn + 2 m instead of skipping the wedge. Never cuts above reach; impossible cuts stay refused.
+                    double rBaseOut = rCutOut;
+                    double[] pullbacks = { 2.0, 5.0, 10.0, 20.0 };
+                    for (int pb = 0; store.DigMode == DigMode.ExactBoolean && store.RefusedCuts > refusedBefore && pb < pullbacks.Length; ++pb) {
+                        double nextR = Math.Max(rIn + 2.0, rBaseOut - pullbacks[pb]);
+                        if (nextR >= rCutOut - 0.5) break;
+                        rCutOut = nextR;
+                        pulledBack = true;
+                        refusedBefore = store.RefusedCuts;
+                        cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                            rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                            maxVolumeM3: double.PositiveInfinity);
+                    }
+                    if (pulledBack && store.RefusedCuts == refusedBefore)
+                        store.NotePulledBackStrip();
+                }
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 
@@ -412,7 +438,7 @@ namespace LigniteDesktop
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rCutOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -506,6 +532,50 @@ namespace LigniteDesktop
             double r2 = rOut * rOut - rIn * rIn;
             double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
             return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
+        }
+
+        /// <summary>
+        /// Radial expansion (m) applied when probing <see cref="ExactDigWorld.CertainlyOverhangs"/> so
+        /// sub-metre facets between 1 m DEM cells just outside the nominal sector arc are caught before cutting.
+        /// </summary>
+        public const double OverhangRadialBufferM = 2.5;
+
+        /// <summary>
+        /// Additional radial pullback safety back-off (m) applied when a strip hits ground above reach,
+        /// keeping the cut wall clear of the 1 m grid boundary at the foot of a taller bench.
+        /// </summary>
+        public const double OverhangSafetyBackoffM = 2.0;
+
+        /// <summary>
+        /// Finds the largest safe outer cut radius in <c>[rIn + 2 m, rDesiredOut]</c> whose swept volume does not
+        /// extend under ground higher than <c>floorZ + window</c>. Uses a radial/angular probe buffer around the
+        /// 1 m DEM grid so sub-grid slopes and diagonal facets do not trigger exact-Boolean overhang refusals.
+        /// Returns <c>-1</c> if even the minimum radius would overhang (caller skips the strip).
+        /// </summary>
+        public static double ResolveSafeReachWithoutOverhang(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
+        {
+            double angBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, rDesiredOut));
+            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + angBuf, hi + angBuf, rIn, rDesiredOut + OverhangRadialBufferM, floorZ, window, tanBatter))
+                return rDesiredOut;
+            double rMin = rIn + 2.0;
+            if (rDesiredOut <= rMin) return -1.0;
+            double minAngBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, rMin));
+            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + minAngBuf, hi + minAngBuf, rIn, rMin + OverhangRadialBufferM, floorZ, window, tanBatter))
+                return -1.0;
+
+            double good = rMin;
+            double bad = rDesiredOut;
+            for (int iter = 0; iter < 10; ++iter) {
+                double mid = 0.5 * (good + bad);
+                double midAngBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, mid));
+                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + midAngBuf, hi + midAngBuf, rIn, mid + OverhangRadialBufferM, floorZ, window, tanBatter))
+                    bad = mid;
+                else
+                    good = mid;
+            }
+            return Math.Max(rMin, good - OverhangSafetyBackoffM);
         }
 
         static float MoveToward(float current, float target, float maxDelta)
