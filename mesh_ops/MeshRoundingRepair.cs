@@ -6914,6 +6914,10 @@ namespace g3
             // (diagnostics, #1047: read only)
             if (diag != null)
                 diag_cluster_stage(pairs, bad);
+            if (AtClusterStageForTests != null) {
+                AtClusterStageForTests(this);
+                return;
+            }
             for (int round = 0; round < ClusterRounds && (pairs.Count > 0 || bad.Count > 0) && cluster_stage_over() == false; ++round) {
                 int before = ClusterMoves;
                 diagClusterRound = round;

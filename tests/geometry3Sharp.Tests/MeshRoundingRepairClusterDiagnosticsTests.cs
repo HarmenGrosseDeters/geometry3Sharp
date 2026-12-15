@@ -207,7 +207,7 @@ namespace geometry3Sharp.Tests
                 d.Clusters.Count(c => c.MaxDihedral >= 1 && c.MaxDihedral < 90), d.Clusters.Count(c => c.MaxDihedral >= 90),
                 d.Clusters.Count(c => c.Triangles == 1), d.Clusters.Count(c => c.Pairs == 0), d.Clusters.Count(c => c.FixedVertices > 0),
                 d.Clusters.Count(c => c.Layers == 0), d.Clusters.Count(c => c.Layers == 1), d.Clusters.Count(c => c.Layers == 2),
-                d.Clusters.Count(c => c.Layers >= 3) };
+                d.Clusters.Count(c => c.Layers >= 3), d.Clusters.Count(c => c.MaxDihedral > 170) };
             Assert.Equal(want, n2);
             Assert.Equal("clusters=" + d.Clusters.Count + string.Concat(Enumerable.Range(0, want.Length).Select(q => " " + RepairDiagnostics.ClassNames[q] + "=" + want[q])), cls);
             foreach (string line in d.ClusterRungLines()) {

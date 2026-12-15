@@ -36,7 +36,10 @@
 //                                            step, then sign: best_step_exp, best_removed, best_added_adj, best_added_in); over all clusters
 //                                            one `diag_cluster_class ...` line (clusters by category) and `diag_rung kind=K sign=S
 //                                            e=E:n/removes_some/removed/added_adjacent/added_inside/clean/accepted ...` lines (the step is
-//                                            2^E ulps; sign 0: the plane projection; added_adjacent: a triangle outside the cluster)
+//                                            2^E ulps; sign 0: the plane projection; added_adjacent: a triangle outside the cluster);
+//                                            and `diag_audit e=E ...` lines (RepairDiagnostics.AuditLines: the pairs added by the patch
+//                                            candidates of sign + at the rungs 0, 1, 4, 8, classified; the recount's pair sets against
+//                                            brute force over every triangle)
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -349,6 +352,9 @@ static class Profile
             Console.WriteLine("diag_cluster_class case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + d.ClusterClassSummary());
             foreach (string line in d.ClusterRungLines())
                 Console.WriteLine("diag_rung case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
+            // (the audit of the pair counting: the added pairs of the candidates of kind patch, sign +, rungs 0, 1, 4, 8, classified)
+            foreach (string line in d.AuditLines())
+                Console.WriteLine("diag_audit case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
         }
         if (perDefect)
             foreach (string line in d.Lines())
