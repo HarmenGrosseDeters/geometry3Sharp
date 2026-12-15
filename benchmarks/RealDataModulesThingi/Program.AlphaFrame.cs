@@ -62,7 +62,8 @@ static partial class Program
         row["status_p"] = wp.Status.ToString(); row["status_c"] = wc.Status.ToString();
         row["ok_p"] = okP; row["ok_c"] = okC;
         if (wp.Status != wc.Status || okP != okC) Defect("status_differs", 1);
-        if (!okP || !okC || wp.Result == null || wc.Result == null) { if (okP != okC || !okP) { if (okP == okC) refused = "both refused: " + wp.Status; } return; }
+        if (okP && wp.Result == null || okC && wc.Result == null) { Defect("result_null", 1); return; }   // (a wrap that reports success without a result is a defect, not a skip)
+        if (!okP || !okC) { if (okP == okC) refused = "both refused: " + wp.Status; return; }
         DMesh3 rp = wp.Result, rc = wc.Result;
         foreach (int v in rc.VertexIndices()) rc.SetVertex(v, rc.GetVertex(v) + T);
         row["tris_p"] = rp.TriangleCount; row["tris_c"] = rc.TriangleCount;
@@ -81,19 +82,55 @@ static partial class Program
             foreach (int v in A.VertexIndices()) { tb.FindNearestTriangle(A.GetVertex(v), out double d2); m = Math.Max(m, Math.Sqrt(d2)); }
             return m;
         };
-        var hd = new { UpperBound = dist(rp, rc) };
-        if (okC2 && wc2.Result != null) {
+        double hdSample = dist(rp, rc);   // (a sample of the Hausdorff distance, so a lower bound of it)
+        if (!okC2 || wc2.Result == null || wc2.Status != wc.Status) {
+            // (without the control the main oracle cannot fire: say so, never skip silently)
+            Defect("control_failed", 1);
+            row["control_failed"] = true;
+        } else {
             DMesh3 rc2 = wc2.Result;
             foreach (int v in rc2.VertexIndices()) rc2.SetVertex(v, rc2.GetVertex(v) + T2);
             double hcc = dist(rc, rc2);
             row["hd_control_ulps"] = hcc / ulpU; row["hd_control_over_alpha"] = hcc / Math.Max(1e-300, wp.UsedAlpha);
             row["tris_c2"] = rc2.TriangleCount;
-            row["hd_loss_ratio"] = hd.UpperBound / Math.Max(hcc, ulpU);
+            row["hd_loss_ratio"] = hdSample / Math.Max(hcc, ulpU);
         }
-        row["hd_ulps"] = hd.UpperBound / ulpU;
-        row["hd_over_alpha"] = hd.UpperBound / Math.Max(1e-300, wp.UsedAlpha);
+        row["hd_ulps"] = hdSample / ulpU;
+        row["hd_over_alpha"] = hdSample / Math.Max(1e-300, wp.UsedAlpha);
         // (a frame loss shows as a distance P to C above the control distance C to C2 (both exact frames): "frame_loss" with the ratio as value; "hausdorff_gt_8ulp" is kept as the first, cruder criterion)
-        row["hd_gt_8ulp"] = hd.UpperBound > 8 * ulpU;   // (a number only, since the pre-registration amendment: the criterion is the ratio to the control)
+        row["hd_gt_8ulp"] = hdSample > 8 * ulpU;   // (a number only; the criterion is the ratio to the control, see README)
         if (row.ContainsKey("hd_loss_ratio") && (double)row["hd_loss_ratio"] > 2) Defect("frame_loss", (double)row["hd_loss_ratio"]);
+        // (the separating probes, #2751: how the wrap's result moves with the size of an exact translation of the local frame (2^e, e = -12 .. 6 step 2), and with a 1 ulp perturbation of one input vertex
+        // (no translation): the second is the wrap's own sensitivity to input noise; distances in units of alpha, in the global frame)
+        double alphaU = Math.Max(1e-300, wp.UsedAlpha);
+        for (int e = -12; e <= 6; e += 2) {
+            var Ce = new DMesh3(C, true);
+            Vector3d sh = new Vector3d(Math.Pow(2, e), Math.Pow(2, e), Math.Pow(2, e));
+            foreach (int v in Ce.VertexIndices()) Ce.SetVertex(v, Ce.GetVertex(v) + sh);
+            var we = new MeshAlphaWrap(Ce);
+            bool oke = we.Compute();
+            string key = "sweep_e" + (e < 0 ? "m" : "p") + Math.Abs(e);
+            if (!oke || we.Result == null || we.Status != wc.Status) { row[key + "_failed"] = true; continue; }
+            DMesh3 re = we.Result;
+            foreach (int v in re.VertexIndices()) re.SetVertex(v, re.GetVertex(v) - sh + T);
+            row[key + "_hd_over_alpha"] = dist(rc, re) / alphaU;
+            row[key + "_tris"] = re.TriangleCount;
+        }
+        {
+            var Cp = new DMesh3(C, true);
+            var rngP = new Rng(seed);
+            int pv = rngP.Below(Cp.MaxVertexID); while (!Cp.IsVertex(pv)) pv = rngP.Below(Cp.MaxVertexID);
+            Vector3d q = Cp.GetVertex(pv);
+            Cp.SetVertex(pv, new Vector3d(Math.BitIncrement(q.x), q.y, q.z));
+            var wpp = new MeshAlphaWrap(Cp);
+            bool okp = wpp.Compute();
+            if (!okp || wpp.Result == null || wpp.Status != wc.Status) row["perturb_failed"] = true;
+            else {
+                DMesh3 rpp = wpp.Result;
+                foreach (int v in rpp.VertexIndices()) rpp.SetVertex(v, rpp.GetVertex(v) + T);
+                row["perturb_hd_over_alpha"] = dist(rc, rpp) / alphaU;
+                row["perturb_tris"] = rpp.TriangleCount;
+            }
+        }
     }
 }
