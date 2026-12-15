@@ -324,11 +324,39 @@ namespace LigniteDesktop
         }
     }
 
+    /// <summary> hand-off of a schedule to the demo's machines: an <see cref="OptimizationResult"/> that <see cref="AutoMineCoordinator.StartOptimized"/> takes as it is </summary>
+    public static class PitPlanAdapter
+    {
+        /// <summary> the first scheduled block of each machine (earliest start) as a bench candidate; blocks without a reachable face line are skipped </summary>
+        public static OptimizationResult ToOptimizationResult(PitBlockModel model, ExtractionSchedule schedule, int machines)
+        {
+            var res = new OptimizationResult { Summary = "Pit design (generic, non-certified)", SensitivityShiftM = 0 };
+            for (int m = 0; m < machines; ++m) {
+                foreach (var it in schedule.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH)) {
+                    var cand = model.ToBenchCandidate(model.Blocks[it.Block]);
+                    if (cand == null) continue;
+                    res.SelectedBenches.Add(cand);
+                    res.CoalBankM3 += cand.CoalBankM3; res.OverburdenBankM3 += cand.OverburdenBankM3;
+                    break;
+                }
+            }
+            res.P10CoalM3 = res.P50CoalM3 = res.P90CoalM3 = res.CoalBankM3;
+            return res;
+        }
+    }
+
     /// <summary> Adapters from the demo's geology to the callbacks of <see cref="PitBlockModel.Build"/> </summary>
     public static class PitGeology
     {
         /// <summary> material classes from the store's layer table (same table the machines book their removed volume with) </summary>
         public static Action<double, double, double, double, double[]> Classifier(DgmTileStore store) => (x, y, zTop, zBot, dst) => store.AccumulateClasses(x, y, zTop, zBot, dst);
+
+        /// <summary> height of the base of the deepest coal layer of the store's layer table at (x, y): where a pit that mines the seam has to put its floor </summary>
+        public static Func<double, double, double> SeamBaseZ(DgmTileStore store) => (x, y) => {
+            double d = 0;
+            foreach (var l in DgmTileStore.LayerTable) if (l.cls == 3 && l.d1 < 1e8) d = Math.Max(d, l.d1);
+            return d > 0 ? store.LocalHorizonZRef(x, y) - d : double.NaN;
+        };
 
         /// <summary> coal quality of the synthetic seam block model: one sample at the middle of every coal interval of the column slab, thickness weighted </summary>
         public static Func<double, double, double, double, PitCoalSample?> CoalFromBlockModel(DgmTileStore store, SeamTetBlockModel model)

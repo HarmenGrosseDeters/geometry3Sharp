@@ -205,6 +205,7 @@ namespace LigniteDesktop
         void Build()
         {
             if (P.BenchCount < 1) Issues.Add("BenchCount must be at least 1");
+            if (P.BenchHeightM > P.Spec.Reach + 1e-9) Issues.Add($"bench height {P.BenchHeightM:F1} m exceeds the wheel's reach {P.Spec.Reach:F0} m");
             if (P.BenchHeightM > P.Spec.MaxBench + 1e-9) Issues.Add($"bench height {P.BenchHeightM:F1} m exceeds the machine's maximum bench {P.Spec.MaxBench:F1} m");
             if (P.BatterDeg <= 5 || P.BatterDeg >= 80) Issues.Add("batter angle out of range");
             TanBatter = Math.Tan(P.BatterDeg * Math.PI / 180.0);
@@ -415,7 +416,10 @@ namespace LigniteDesktop
     public sealed class PitFitResult
     {
         public PitFloor Floor;
+        /// <summary> FloorZ = the contour level of the floor outline (with narrowDown: the level of the rim, whose floor lies inside it); the design floor is <see cref="DesignFloorZ"/> (use that one for PitDesignParameters.FloorZ) </summary>
         public double FloorZ, ContourLevel, MinZ, HighZ, InscribedM;
+        /// <summary> height of the design floor: the contour level, or lower when a seam base is given (the design then deepens the floor to the seam base) </summary>
+        public double DesignFloorZ;
         public int BenchCount;
         /// <summary> share of the floor polygon (grid samples) where the terrain is at most 1 m above the floor level </summary>
         public double FloorFitShare;
@@ -462,7 +466,8 @@ namespace LigniteDesktop
         /// Finds the deepest cell of the window, floods the terrain at or below a rising level from it, and takes the convex hull of the flooded cells as the floor,
         /// at the first level where the largest inscribed circle holds the machine's stand-off and belt (belt offset + 60 m).
         /// </summary>
-        public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9)
+        public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9, Func<double, double, double> seamBaseZ = null, bool narrowDown = false)
+            // narrowDown (needs seamBaseZ): the flooded hull is taken as the rim, the floor lies the stair's run inside it; a rim that reaches the window edge is not accepted. Without seamBaseZ it only adds the edge rule.
         {
             p ??= new PitDesignParameters();
             int nx = (int)Math.Floor((x1 - x0) / cellM), ny = (int)Math.Floor((y1 - y0) / cellM);
@@ -496,6 +501,7 @@ namespace LigniteDesktop
                     }
                 }
                 if (count < 12) continue;
+                if (narrowDown && edge) break;   // a rim that leaves the window is not the pit's rim: higher levels only get worse
                 var hull = ConvexHull(pts);
                 if (hull.Count < 3) continue;
                 double cx = 0, cy = 0; foreach (var h in hull) { cx += h.Item1; cy += h.Item2; }
@@ -510,15 +516,44 @@ namespace LigniteDesktop
                         }
                 if (bd < need) continue;
                 var floor = new PitFloor(hull, bx, by);
+                var rim = floor; int narrowBenches = 0; double narrowFloorZ = double.NaN;
+                if (narrowDown && seamBaseZ != null && double.IsFinite(seamBaseZ(probe.Cx, probe.Cy))) {
+                    // the hull is the rim at this level: the floor lies the stair's run inside it, at the seam base found over that floor
+                    double zs = seamBaseZ(probe.Cx, probe.Cy); PitFloor nf = null; int nb = 0;
+                    for (int it = 0; it < 6; ++it) {
+                        nb = Math.Max(1, (int)Math.Ceiling((level - zs) / p.BenchHeightM));
+                        double run = (nb - 1) * StairCycle(p) + p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
+                        var inner = OffsetInward(hull, run);
+                        if (inner == null) { nf = null; break; }
+                        PoleOf(inner, cellM, out double ix, out double iy, out double id);
+                        if (id < need) { nf = null; break; }
+                        nf = new PitFloor(inner, ix, iy);
+                        // the seam base over the floor: its minimum at the pole, the centre and the vertices (non-finite samples are ignored)
+                        double zmin = double.PositiveInfinity;
+                        void Sample(double sx, double sy) { double v = seamBaseZ(sx, sy); if (double.IsFinite(v)) zmin = Math.Min(zmin, v); }
+                        Sample(ix, iy); Sample(nf.Cx, nf.Cy); foreach (var v in nf.Vertices) Sample(v.X, v.Y);
+                        if (double.IsInfinity(zmin)) break;                         // no finite sample: keep the centre value
+                        int need2 = Math.Max(1, (int)Math.Ceiling((level - zmin) / p.BenchHeightM));
+                        // the floor of nb benches is wide enough for the seam base found over it; a deeper seam needs more benches (and a smaller floor): go on;
+                        // a shallower one (the smaller floor of the previous step) keeps nb, whose crest then lies at or above the rim, which costs nothing (the design is min(terrain, stair))
+                        if (need2 <= nb) { zs = Math.Min(zs, zmin); break; }
+                        zs = zmin;
+                    }
+                    if (nf == null) continue;
+                    floor = nf; narrowBenches = nb; narrowFloorZ = zs; bd = -nf.SignedDistance(nf.Cx, nf.Cy);
+                }
                 int inside = 0, fit = 0;
                 for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
                     double qx = x0 + (i + 0.5) * cellM, qy = y0 + (j + 0.5) * cellM;
-                    if (floor.SignedDistance(qx, qy) >= 0) continue;
+                    if (rim.SignedDistance(qx, qy) >= 0) continue;
                     ++inside; if (z[i + j * nx] <= level + 1.0) ++fit;
                 }
+                double designFloor = level;
+                if (seamBaseZ != null) { double sb = seamBaseZ(floor.Cx, floor.Cy); if (double.IsFinite(sb) && sb < designFloor) designFloor = sb; }
+                if (narrowBenches > 0) designFloor = Math.Min(narrowFloorZ, level);   // a seam base above the rim level never raises the floor
                 var res = new PitFitResult {
-                    Floor = floor, FloorZ = level, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
-                    BenchCount = Math.Max(1, (int)Math.Ceiling((maxZ - level) / p.BenchHeightM)),
+                    Floor = floor, FloorZ = level, DesignFloorZ = designFloor, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
+                    BenchCount = narrowBenches > 0 ? narrowBenches : Math.Max(1, (int)Math.Ceiling((maxZ - designFloor) / p.BenchHeightM)),
                     FloorFitShare = inside > 0 ? (double)fit / inside : 0, ReachesWindowEdge = edge
                 };
                 // the hull of a non-convex contour overshoots: take the first level whose hull fits, else the best one seen
@@ -527,6 +562,48 @@ namespace LigniteDesktop
             }
             if (best != null) { best.CapBenches(x0, y0, x1, y1, p, minWindowShare); best.Note = $"no level reaches a floor fit of {minFitShare:P0}; best {best.FloorFitShare:P1}"; return best; }
             return new PitFitResult { MinZ = minZ, HighZ = maxZ, Note = "no level gives a floor that holds the machine" };
+        }
+
+        static double StairCycle(PitDesignParameters p) => p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0) + (p.BermWidthM > 0 ? p.BermWidthM : PitDesign.WorkingBerm(p, out _, out _));
+
+        /// <summary> the point of the polygon farthest from its outline (coarse search, then finer ones around it) </summary>
+        static void PoleOf(IReadOnlyList<(double X, double Y)> poly, double cellM, out double bx, out double by, out double bd)
+        {
+            double cx = 0, cy = 0; foreach (var h in poly) { cx += h.X; cy += h.Y; }
+            var probe = new PitFloor(poly, cx / poly.Count, cy / poly.Count);
+            double px = probe.Cx, py = probe.Cy, pd = -probe.SignedDistance(px, py);
+            for (double step = cellM * 4; step >= cellM / 2; step /= 2)
+                for (int g = 0; g < 3; ++g)
+                    for (int a = -8; a <= 8; ++a) for (int b = -8; b <= 8; ++b) {
+                        double qx = px + a * step, qy = py + b * step, d = -probe.SignedDistance(qx, qy);
+                        if (d > pd) { pd = d; px = qx; py = qy; }
+                    }
+            bx = px; by = py; bd = pd;
+        }
+
+        /// <summary> convex CCW polygon moved inward by d (every edge shifted, polygon clipped by the shifted half-planes); null if nothing is left </summary>
+        public static List<(double X, double Y)> OffsetInward(IReadOnlyList<(double X, double Y)> poly, double d)
+        {
+            var cur = poly.ToList();
+            int n = poly.Count;
+            for (int i = 0; i < n && cur.Count >= 3; ++i) {
+                var a = poly[i]; var b = poly[(i + 1) % n];
+                double ex = b.X - a.X, ey = b.Y - a.Y, len = Math.Sqrt(ex * ex + ey * ey);
+                if (len < 1e-12) continue;
+                double nx = -ey / len, ny = ex / len;                 // left normal: inward for a CCW polygon
+                double S(double x, double y) => (x - a.X) * nx + (y - a.Y) * ny - d;   // >= 0 inside the shifted half-plane
+                var next = new List<(double X, double Y)>();
+                for (int k = 0; k < cur.Count; ++k) {
+                    var p0 = cur[k]; var p1 = cur[(k + 1) % cur.Count];
+                    double s0 = S(p0.X, p0.Y), s1 = S(p1.X, p1.Y);
+                    if (s0 >= 0) next.Add(p0);
+                    if ((s0 >= 0) != (s1 >= 0)) { double t = s0 / (s0 - s1); next.Add((p0.X + t * (p1.X - p0.X), p0.Y + t * (p1.Y - p0.Y))); }
+                }
+                cur = next;
+            }
+            if (cur.Count < 3) return null;
+            double area2 = 0; for (int i = 0; i < cur.Count; ++i) { var u = cur[i]; var v = cur[(i + 1) % cur.Count]; area2 += u.X * v.Y - v.X * u.Y; }
+            return area2 > 1e-6 ? cur : null;
         }
 
         static List<(double, double)> ConvexHull(List<(double X, double Y)> pts)
