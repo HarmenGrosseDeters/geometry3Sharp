@@ -1813,6 +1813,7 @@ namespace LigniteDesktop
                             agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     }
+                    }
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 }
             }
