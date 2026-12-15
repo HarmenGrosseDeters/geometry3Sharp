@@ -49,7 +49,23 @@ The demo's own loader (`DgmTileStore.DownloadHambach1mAsync(6)`, 6 x 6 km DGM1, 
 
 The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is not the real one. A realistic run needs a floor outline and bench levels fitted to the existing pit (next step).
 
-## 4. Weakest points
+## 4. Fit to the existing pit (pre-registered 2026-12-15, before the fitted runs)
+
+**Method.** `PitFit` derives the design from the DGM: the floor outline is the convex hull of the existing pit's contour at the lowest level where the contour's inscribed circle is at least the belt offset + 60 m (the machine needs room); the floor height is that level; benches run up to the highest terrain. The design then widens the pit outward from that contour, so the mined volume is the advance from the present face (everything the real pit has not yet removed above the stair).
+
+**Checks, fixed now.**
+
+| Id | Check | Pass rule |
+|---|---|---|
+| F1 | Floor fit: share of the floor polygon's area where the terrain is at most 1 m above the floor level | at least 90 % |
+| F2 | Window: share of the design's plan area (to the top crest) that lies inside the DGM window | at least 90 %, otherwise the run is reported as clipped and not accepted |
+| F3 | Stripping ratio (overburden bank m3 per tonne of coal, with the demo's assumed layer table) against the public Hambach figure of about 6.2 (Wikipedia, "Hambach surface mine": 6.2 m3 of overburden per tonne of coal) | within 50 % (3.1 to 9.3). A pass is not a validation: the layer table is assumed, not Rhenish data |
+| F4 | C8, C9, C11 as before on the fitted design | exact as in section 3 |
+| F5 | C12 on real terrain: terrain and design shifted by whole cells and 500 m in height; terrain and design rotated by 90 deg about the window centre | volume within 1e-6 relative; block count equal for the shift |
+
+A failed check is reported as failed with its cause, not redefined.
+
+## 5. Weakest points
 
 1. **Generic, not Rhenish.** Equal benches, one batter and one berm width all around, a convex floor, no non-working end slopes (real pits are steeper where nothing is mined), no sources for berm width or working slope (see `MINE_DIGITAL_TWIN.md` section 5). The pit is plausible, not true.
 2. **Ramps are final-design haul routes.** Their construction time is not sequenced; blocks in the ramp footprint are only ordered last of their lower bands. Ramp batters are not booked.
