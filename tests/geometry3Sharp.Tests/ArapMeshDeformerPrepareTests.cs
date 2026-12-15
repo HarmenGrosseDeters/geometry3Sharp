@@ -244,7 +244,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = FramedCylinder();
             var handles = Bend(mesh, 35);
             var d = new ArapMeshDeformer(mesh);
-            d.Options.MaxIterations = 400;
+            d.Options.MaxIterations = 400; d.Options.EnergyTolerance = 0; // stationarity test: strict motion test only
             var cold = d.Compute(handles);
             AssertSuccessPath(mesh, cold, handles);
             Assert.True(cold.Iterations > 5);
@@ -332,7 +332,7 @@ namespace geometry3Sharp.Tests
         public void IncrementalDrag_OnOnePreparation_GivesStationaryValidSteps()
         {
             DMesh3 mesh = FramedCylinder();
-            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 400;
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 400; d.Options.EnergyTolerance = 0; // stationarity test: strict motion test only
             var preparation = d.Prepare(Bend(mesh, 10).Keys);
             Dictionary<int, Vector3d> previous = null;
             double previousEnergy = 0;

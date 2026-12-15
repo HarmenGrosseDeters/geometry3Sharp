@@ -40,12 +40,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Defaults_AreTheEnergyStopWithTolerance1e6AndLimit200()
+        {
+            var o = new ArapMeshDeformer.Settings();
+            Assert.Equal(1e-6, o.EnergyTolerance); Assert.Equal(200, o.MaxIterations); Assert.Equal(5, o.EnergyWindow);
+            DMesh3 mesh = Bar(out var h, 7);
+            var strict = new ArapMeshDeformer(mesh); strict.Options.EnergyTolerance = 0;
+            var s = strict.Compute(h);
+            var def = new ArapMeshDeformer(mesh).Compute(h);
+            Assert.Equal(ArapMeshDeformer.Status.Success, def.Status);
+            Assert.True(def.Iterations <= s.Iterations, $"{def.Iterations} vs {s.Iterations}");
+            Assert.True(def.Energy <= s.Energy * 1.001 && def.Energy >= s.Energy * (1 - 1e-12), $"{def.Energy} vs {s.Energy}");
+        }
+
+        [Fact]
         public void Off_WindowIsIgnoredAndTheIterationIsBitIdentical()
         {
             DMesh3 mesh = Bar(out var h);
-            var d0 = new ArapMeshDeformer(mesh); d0.Options.MaxIterations = 30;
+            var d0 = new ArapMeshDeformer(mesh); d0.Options.MaxIterations = 30; d0.Options.EnergyTolerance = 0;
             var reference = d0.Compute(h);
-            var d1 = new ArapMeshDeformer(mesh); d1.Options.MaxIterations = 30; d1.Options.EnergyWindow = 77;
+            var d1 = new ArapMeshDeformer(mesh); d1.Options.MaxIterations = 30; d1.Options.EnergyTolerance = 0; d1.Options.EnergyWindow = 77;
             var res = d1.Compute(h);
             Assert.Equal(reference.Status, res.Status); Assert.Equal(reference.Iterations, res.Iterations);
             Assert.Equal(Bits(reference.Energy), Bits(res.Energy));
@@ -56,7 +70,7 @@ namespace geometry3Sharp.Tests
         public void On_StopsEarlyWithSuccessAndNearTheConvergedEnergy()
         {
             DMesh3 mesh = Bar(out var h);
-            var dFull = new ArapMeshDeformer(mesh); dFull.Options.MaxIterations = 400;
+            var dFull = new ArapMeshDeformer(mesh); dFull.Options.MaxIterations = 400; dFull.Options.EnergyTolerance = 0;
             var full = dFull.Compute(h);
             Assert.True(full.Iterations > 60, $"scene must need many iterations, took {full.Iterations}");
             var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 400; d.Options.EnergyTolerance = 1e-5;
@@ -133,7 +147,7 @@ namespace geometry3Sharp.Tests
             foreach (int w in new[] { 0, -3, 101 }) {
                 var on = new ArapMeshDeformer(mesh); on.Options.EnergyTolerance = 1e-6; on.Options.EnergyWindow = w;
                 Assert.Equal(ArapMeshDeformer.Status.InvalidInput, on.Compute(h).Status);
-                var off = new ArapMeshDeformer(mesh); off.Options.MaxIterations = 3; off.Options.EnergyWindow = w;
+                var off = new ArapMeshDeformer(mesh); off.Options.MaxIterations = 3; off.Options.EnergyTolerance = 0; off.Options.EnergyWindow = w;
                 Assert.NotEqual(ArapMeshDeformer.Status.InvalidInput, off.Compute(h).Status);
             }
         }

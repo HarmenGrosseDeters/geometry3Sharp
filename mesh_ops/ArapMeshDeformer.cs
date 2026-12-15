@@ -15,16 +15,17 @@ namespace g3
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, MaxIterations }
         public class Settings
         {
-            public int MaxIterations = 50;
+            /// <summary>Iteration limit, default 200 (50 before #2655; with the default <see cref="EnergyTolerance"/> most solves end far earlier).</summary>
+            public int MaxIterations = 200;
             public double RelativeTolerance = 1e-8;
             /// <summary>
-            /// Opt-in energy-based stop (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// Energy-based stop (#2655; default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
             /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
             /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
             /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
             /// Must be 0 or finite and positive.
             /// </summary>
-            public double EnergyTolerance = 0;
+            public double EnergyTolerance = 1e-6;
             /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
             public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
