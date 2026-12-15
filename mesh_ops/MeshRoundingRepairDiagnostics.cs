@@ -253,6 +253,8 @@ namespace g3
             diagCandStamp = -1;
             diagCluster = null;
             diagClusterSet = null;
+            // (the near-contact measurement's copy of the mesh at the stage's entry, MeshRoundingRepairContact.cs)
+            diag_contact_stage();
         }
 
         // a cluster's record at the start of its try: its triangles, patches, the vertices the whole-cluster move moves, the corners that
@@ -320,6 +322,8 @@ namespace g3
                     if (inCluster.Contains(t) == false)
                         adjacent.Add(t);
             rec.AdjacentTriangles = adjacent.Count;
+            // (its near-contact component at the stage's entry, at its first try)
+            diag_contact_cluster(rec, cluster);
         }
 
         /// <summary>
@@ -735,6 +739,7 @@ namespace g3
         void diag_finish(List<int> bad, List<Index2i> pairs, List<List<int>> contacts)
         {
             diagRec = null;
+            diagContactSnap = null;
             diag.Diagonal = largestDiagonal;
             diag.EvaluationLimitReached = EvaluationLimitReached;
             diag.StoppedByPairTests = StoppedByPairTests;
@@ -1042,6 +1047,78 @@ namespace g3
             public ClusterCount BestAll;
             /// <summary> (tests, with KeepCandidates) the cluster's triangles </summary>
             public int[] TriangleIds;
+            /// <summary> its near-contact component at the stage's entry (measured at its first try, round 0; null otherwise or off) </summary>
+            public ContactRecord Contact;
+        }
+
+        // ---- the near-contact component of the clusters (#1047; MeshRoundingRepairContact.cs) ----
+        /// <summary> the k of the relation NEAR_k: distance at most 2^k ulps of the largest absolute coordinate of the mesh </summary>
+        internal static readonly int[] ContactKs = { 0, 4, 8 };
+
+        /// <summary> the measurement of one cluster, per k of ContactKs (MeshRoundingRepair.ContactMeasure), and its gap </summary>
+        internal sealed class ContactRecord
+        {
+            public readonly int[] Ring1 = new int[3], Closure = new int[3], Adjacent = new int[3], NonAdjacent = new int[3];
+            public readonly bool[] Capped = new bool[3];
+            /// <summary> the distance to the nearest non-degenerate triangle outside the cluster that shares no vertex id with it, in ulps of
+            /// the largest coordinate; +infinity where there is none </summary>
+            public double GapUlps = double.PositiveInfinity;
+        }
+
+        // the nearest-rank quantile q of the sorted v
+        static double rank(List<double> v, double q)
+        {
+            int i = (int)Math.Ceiling(q * v.Count) - 1;
+            return v[Math.Max(0, Math.Min(v.Count - 1, i))];
+        }
+
+        static string ranks(List<double> v, IEnumerable<double> qs)
+        {
+            if (v.Count == 0)
+                return string.Join("/", qs.Select(q => "-"));
+            v.Sort();
+            var inv = CultureInfo.InvariantCulture;
+            return string.Join("/", qs.Select(q => rank(v, q).ToString("G4", inv)));
+        }
+
+        /// <summary> the gap's log2 in ulps, a gap of 0 (or below 2^-8 ulps) as -8 </summary>
+        internal static double GapLog2(double gapUlps)
+        {
+            return Math.Log(Math.Max(gapUlps, 1.0 / 256), 2);
+        }
+
+        /// <summary>
+        /// one line per k of ContactKs over every measured cluster: "k=K clusters=N ring1(min/med/p90/max)=.. closure(min/med/p90/max)=..
+        /// capped=C nonadjacent_share=S gap_log2(min/med/p90)=.. gap_zero=Z gap_none=X" (nearest-rank quantiles; closure: the triangles
+        /// outside the cluster the BFS reaches, at most the cap, capped: clusters beyond it; nonadjacent_share: of the closure triangles of
+        /// all clusters, the share that shares no vertex id with its cluster; gap_log2: log2 of the gap in ulps, a gap of 0 counted as -8 and
+        /// in gap_zero, none (no such triangle in the mesh) only in gap_none; "-" where no cluster was measured)
+        /// </summary>
+        public IEnumerable<string> ContactLines()
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var measured = Clusters.Where(r => r.Contact != null).Select(r => r.Contact).ToList();
+            var gaps = new List<double>();
+            int zero = 0, none = 0;
+            foreach (ContactRecord c in measured) {
+                if (double.IsPositiveInfinity(c.GapUlps)) { none++; continue; }
+                if (c.GapUlps == 0) zero++;
+                gaps.Add(GapLog2(c.GapUlps));
+            }
+            for (int i = 0; i < ContactKs.Length; ++i) {
+                var ring = measured.Select(c => (double)c.Ring1[i]).ToList();
+                var closure = measured.Select(c => (double)c.Closure[i]).ToList();
+                long all = measured.Sum(c => (long)c.Closure[i]), non = measured.Sum(c => (long)c.NonAdjacent[i]);
+                var sb = new StringBuilder();
+                sb.Append("k=").Append(ContactKs[i]).Append(" clusters=").Append(measured.Count)
+                    .Append(" ring1(min/med/p90/max)=").Append(ranks(ring, new[] { 0.0, 0.5, 0.9, 1.0 }))
+                    .Append(" closure(min/med/p90/max)=").Append(ranks(closure, new[] { 0.0, 0.5, 0.9, 1.0 }))
+                    .Append(" capped=").Append(measured.Count(c => c.Capped[i]))
+                    .Append(" nonadjacent_share=").Append(all > 0 ? ((double)non / all).ToString("G3", inv) : "-")
+                    .Append(" gap_log2(min/med/p90)=").Append(ranks(new List<double>(gaps), new[] { 0.0, 0.5, 0.9 }))
+                    .Append(" gap_zero=").Append(zero).Append(" gap_none=").Append(none);
+                yield return sb.ToString();
+            }
         }
 
         // the categories of diag_cluster_class, per cluster (the flags of one cluster; a cluster counts in each that applies)
@@ -1170,6 +1247,8 @@ namespace g3
                         .Append(ClusterSignNames[a.Sign]).Append(" best_before=").Append(a.Before).Append(" best_after=").Append(a.After)
                         .Append(" best_removed=").Append(a.Removed).Append(" best_added_adj=").Append(a.AddedAdjacent).Append(" best_added_in=")
                         .Append(a.AddedInside).Append(" best_folds=").Append(a.Folds);
+                // (the closure at k = 8, ContactRecord; -1 where not measured: a later round, or the measurement off)
+                sb.Append(" contact_k8_closure=").Append(r.Contact != null ? r.Contact.Closure[2] : -1);
                 yield return sb.ToString();
             }
         }

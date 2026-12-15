@@ -39,7 +39,10 @@
 //                                            2^E ulps; sign 0: the plane projection; added_adjacent: a triangle outside the cluster);
 //                                            and `diag_audit e=E ...` lines (RepairDiagnostics.AuditLines: the pairs added by the patch
 //                                            candidates of sign + at the rungs 0, 1, 4, 8, classified; the recount's pair sets against
-//                                            brute force over every triangle)
+//                                            brute force over every triangle); `diag_contact k=K ...` lines (RepairDiagnostics.
+//                                            ContactLines: per k = 0, 4, 8 the near-contact component of each cluster at its first try,
+//                                            triangles within 2^k ulps of the largest coordinate: ring, closure, capped, the share not
+//                                            mesh-adjacent, the gap in log2 ulps); each `diag_cluster` line ends with contact_k8_closure
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -355,6 +358,9 @@ static class Profile
             // (the audit of the pair counting: the added pairs of the candidates of kind patch, sign +, rungs 0, 1, 4, 8, classified)
             foreach (string line in d.AuditLines())
                 Console.WriteLine("diag_audit case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
+            // (the near-contact component of each cluster at its first try, the mesh at the stage's entry: one line per k = 0, 4, 8)
+            foreach (string line in d.ContactLines())
+                Console.WriteLine("diag_contact case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
         }
         if (perDefect)
             foreach (string line in d.Lines())
