@@ -167,6 +167,9 @@
     <Compile Remove="ConveyorSpreaderTests.cs" />
     <Compile Remove="MinePlanTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="MineTimeModelTests.cs" />
+    <Compile Remove="MineTimeModelValidationTests.cs" />
+    <Compile Remove="BooleanHealthLogTests.cs" />
     <Compile Remove="DgmGeoTiffImportTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />
   </ItemGroup>

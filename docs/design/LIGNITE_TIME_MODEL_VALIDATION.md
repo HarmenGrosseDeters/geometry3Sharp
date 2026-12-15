@@ -43,4 +43,30 @@ The NRW OpenGeodata service (dl-de/zero-2-0) serves **one** epoch of DGM1 and DO
 
 ## 6. Results
 
-(written after the runs)
+### 6.1 V1: annual totals (run 2026-12-15, `MineTimeModelValidationTests`)
+
+Defaults as committed before the comparison: performance 0.80, 20 min handover per 8 h shift, weekly 8 h service, 21 days overhaul a year, MTBF 60 h and MTTR 6 h, 30 weather events a year of 5 h mean, 90 min run-up.
+
+| Reading of the nameplate | Mean of 20 seeds, 3 machines, 365 d | sd | OEE | Ratio to 2022 (80 Mio m3) | Ratio to 2023 (65 Mio m3) |
+|---|---|---|---|---|---|
+| demo spec (10,000 loose m3/h, swell 1.25, so 8,000 bank) | 127.4 Mio m3 | 1.08 | 0.606 | 1.59 | 1.96 |
+| published (240,000 bank m3 a day) | 159.3 Mio m3 | 1.35 | 0.606 | 1.99 | 2.45 |
+
+**H1 passes on both readings, the published one by 0.01.** The canary is exact: without any stop and at full rate, 3 machines give 262.8 Mio m3 (review defect D6); with the model on, the output drops to 0.49 to 0.61 of that. Weakest points: (1) the fleet is a free choice (3), the real fleet in 2022 is not known to me; (2) 2022 and 2023 were wind-down years with lower demand, so a model that matches them would be wrong for a full-demand year, and one that overshoots them by a factor of 2 may be right for the 40 Mt years; (3) every factor is assumed, so V1 supports the order of magnitude only. The model's `DemandFactor` is the knob for a wind-down year; it stays 1.0 by default. Open unit question (D13): the published 240,000 m3 a day is a solid (bank) volume, the demo spec treats it as loose.
+
+### 6.2 Long run on the real Hambach tiles with boolean health (480 h, commit `5c91de3e7`)
+
+Setup: the demo's own loader (DGM1 2022, 6 x 6 km, cached outside the repo), UI default options, 3 excavators, 2 spreaders, time model with the default values and seed 1, 6 s steps, 288,000 steps (9 min 15 s on 4 cores). Every 24 simulated hours the seam block model was rebuilt on the current terrain (21 builds, 2 booleans each) with a `BooleanHealthLog` attached. The canaries with a known result are the unit tests (`Canary_*`: exact nameplate without the model, exactly half at half rate); the run logs its commit. The harness is kept in the project files, not committed (it downloads tiles).
+
+| Excavator | Mined (bank) | Loose m3/h vs 10,000 nominal | OEE | Availability | Stops (h): shift / service / weather / failure |
+|---|---|---|---|---|---|
+| 1 | 2.24 Mio m3 | 5,846 | 0.622 | 0.793 | 16 / 24 / 1 / 59 |
+| 2 | 2.26 Mio m3 | 5,897 | 0.639 | 0.817 | 17 / 23 / 1 / 47 |
+| 3 | 2.29 Mio m3 | 5,958 | 0.672 | 0.855 | 18 / 24 / 1 / 28 |
+
+The mined rate stays below `OEE x nominal` (5.8 to 6.0 against 6.2 to 6.7 thousand loose m3/h) because the machines also lose time to belt shifting and to geometry (this part is not in the time model). The pre-time-model rate was 8.5 to 9.9 thousand (review D6). Total 6.80 Mio bank m3 in 480 h.
+
+**Boolean health (`BooleanHealthLog`): 42 calls, 42 clean, 0 refused, 0 not clean.** Time per call: median 5.1 ms, p95 47.4 ms, max 344.8 ms (the first call, JIT). Triangles: inputs 320 and 3,360, result median 320, max 344. Cut types seen: **only `pit-void`** (the seam block model minus the pit void). The two seams (380 to 405 m and 409 to 445 m below the plateau level) give 215,762 m3 removed (upper seam) and 0 m3 (lower seam) in all 21 builds, bit for bit the same each time.
+
+What this does **not** show, and the weakest point of the whole boolean claim: (1) the terrain cuts of the excavators are height-field edits, not booleans, so no sector, batter or ramp cut was exercised; (2) the removed volume never changed over 480 h because the 6.8 Mio m3 mined lie above the seams, so the boolean is run on the same two geometries 21 times; (3) no independent expected volume exists for a pit void defined by the real terrain, so "removed against expected" is not checked, only that it repeats and that the result is clean (`MeshRobustRepair.NotCleanReason` empty); (4) the meshes are small (a grid of 4 to 12 cells per side). The result says that the booleans are clean on this input, not that exact booleans carry the dig. The thread "Dig with exact booleans in lignite demo" feeds the same `BooleanHealthLog.Record` path once its cuts land; the recorder takes a cut type and an expected volume per call.
+
