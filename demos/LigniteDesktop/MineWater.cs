@@ -2349,16 +2349,21 @@ namespace LigniteDesktop
 
         static readonly (int a, int b)[] P2Edges = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
 
+        /// <summary> the cap rules of the P2 solver: refused if a trial ended at the cap or the last converged trial used more than 90 % of its cap; limited (flagged) above 75 % </summary>
+        public static (bool refused, bool limited) ClassifyCapUse(int lastConvergedIterations, int capOfThatTrial, bool anyCapFailure)
+        {
+            bool refused = anyCapFailure || lastConvergedIterations > 0.9 * capOfThatTrial;
+            return (refused, refused || lastConvergedIterations > 0.75 * capOfThatTrial);
+        }
+
         /// <summary>
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
-        /// </summary>
-        /// <summary>
-        /// Strength reduction with 10-node tets (docs/design/GEOTECH_ORACLES.md sections 6, 14, 15). Failure of a trial = no convergence, decided by (a) criterion B when
-        /// <paramref name="failureDisplacementFactor"/> &gt; 0 (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the
-        /// elastic displacement), (b) the stall rule when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with
-        /// <paramref name="capRaiseFactor"/> times the cap. The result is refused (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap,
-        /// and flagged <c>IterationLimited</c> above 75 %: a cap must not lower the factor silently. The pre-section-14 behaviour is <c>(…, stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>.
+        /// Failure of a trial = no convergence (docs/design/GEOTECH_ORACLES.md sections 6, 14, 15), decided by (a) criterion B when <paramref name="failureDisplacementFactor"/> &gt; 0
+        /// (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the elastic displacement), (b) the stall rule
+        /// when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with <paramref name="capRaiseFactor"/> times the cap. The result is refused
+        /// (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap, and flagged <c>IterationLimited</c> above 75 %: a cap must not
+        /// lower the factor silently. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
@@ -2593,9 +2598,11 @@ namespace LigniteDesktop
             sw.Stop();
             res.StrengthReductionFactor = lo; res.YieldedTets = lastY; res.MaxDisplacementM = lastD; res.Iterations = lastIt;
             res.SolveMs = sw.Elapsed.TotalMilliseconds; res.Converged = true; res.Ok = true;
-            if (anyCapFailure) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: a trial ended at the iteration cap ({lastCap}) without B or the stall rule deciding, the factor {lo:F3} may be low because of the cap"; }
-            else if (lastIt > 0.9 * lastItCap) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor {lo:F3} may be low because of the iteration cap"; }
-            else if (lastIt > 0.75 * lastItCap) { res.IterationLimited = true; res.Error = $"iteration-limited: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor may still be low"; }
+            var (refused, limited) = ClassifyCapUse(lastIt, lastItCap, anyCapFailure);
+            if (refused) { res.Ok = false; res.IterationLimited = true; res.Error = anyCapFailure
+                ? $"refused: a trial ended at the iteration cap ({lastCap}) without B or the stall rule deciding, the factor {lo:F3} may be low because of the cap"
+                : $"refused: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor {lo:F3} may be low because of the iteration cap"; }
+            else if (limited) { res.IterationLimited = true; res.Error = $"iteration-limited: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor may still be low"; }
             return res;
         }
 

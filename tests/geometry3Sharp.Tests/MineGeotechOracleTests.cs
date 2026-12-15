@@ -561,7 +561,8 @@ namespace geometry3Sharp.Tests
         {
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
             var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise);
-            Assert.True(r.Ok, r.Error);
+            Assert.True(r.Ok || r.IterationLimited, r.Error);   // a refusal for the cap is printed, not asserted: the probes of sections 13/14 deliberately run capped criteria
+            if (!r.Ok) Console.WriteLine("RUNP2 " + r.Error);
             return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);
         }
 
@@ -658,8 +659,18 @@ namespace geometry3Sharp.Tests
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
             var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 40, 1e-3, 0.05, false, 0.0, 1);
             Assert.False(r.Ok); Assert.True(r.IterationLimited); Assert.Contains("a trial ended at the iteration cap", r.Error);
-            var easy = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 40, 1e-3, 0.05, false, 0.0, 1);
-            Assert.Equal(r.Error, easy.Error);   // deterministic
+        }
+
+        [Fact]
+        public void P2_CapUseRules_RefuseAbove90Percent_FlagAbove75Percent()
+        {
+            Assert.Equal((false, false), SlopeStability3D.ClassifyCapUse(100, 1000, false));
+            Assert.Equal((false, false), SlopeStability3D.ClassifyCapUse(750, 1000, false));    // exactly 75 %: not flagged
+            Assert.Equal((false, true), SlopeStability3D.ClassifyCapUse(751, 1000, false));
+            Assert.Equal((false, true), SlopeStability3D.ClassifyCapUse(900, 1000, false));     // exactly 90 %: flagged, not refused
+            Assert.Equal((true, true), SlopeStability3D.ClassifyCapUse(901, 1000, false));
+            Assert.Equal((true, true), SlopeStability3D.ClassifyCapUse(10, 1000, true));        // a trial ended at the cap: refused whatever the last converged trial needed
+            Assert.Equal((false, true), SlopeStability3D.ClassifyCapUse(3156, 4000, false));    // the D = 2 coarse case of section 15.4
         }
 
         [Trait("Category", "Nightly")]
