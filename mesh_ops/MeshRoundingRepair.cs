@@ -293,6 +293,14 @@ namespace g3
         public double PairTestsDefectScale = 50000;
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
+        /// <summary>
+        /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
+        /// pair of triangles joins the components of both), and each group gets the budget its own defects would give alone (MaxPairTests grown by
+        /// PairTestsDefectScale). The effective budget is the sum over the groups, at most this many (the ones with most defects). Independent parts repair
+        /// independently, and two prisms that each need 36 to 49 % of the budget ran out of it together. One group (any mesh in one piece, or one part
+        /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
+        /// </summary>
+        public int PairTestsMaxParts = 8;
         // the effective budget of the last Apply
         long pairBudget;
         internal long PairBudget { get { return pairBudget; } }
@@ -1278,7 +1286,7 @@ namespace g3
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
-            pairBudget = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, pairs.Count + bad.Count + InitialFalseContacts);
+            pairBudget = part_pair_budget(pairs, bad);
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
@@ -3279,6 +3287,71 @@ namespace g3
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
             scanUnits = 0;
+        }
+
+        // #2763: the budget of the defects at the start, per part (PairTestsMaxParts): the defects grouped by connected component, the sum of
+        // pair_budget over the (at most PairTestsMaxParts) groups with most defects (ties: the group of the smaller component). One group: pair_budget of all
+        long part_pair_budget(List<Index2i> pairs, List<int> bad)
+        {
+            long all = pairs.Count + bad.Count + InitialFalseContacts;
+            long whole = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, all);
+            if (PairTestsMaxParts <= 1 || all == 0)
+                return whole;
+            int n = Mesh.MaxTriangleID;
+            var comp = new int[n];
+            for (int i0 = 0; i0 < n; ++i0)
+                comp[i0] = -1;
+            int nc = 0;
+            foreach (List<int> c in connected_components(Mesh)) {
+                foreach (int t in c)
+                    comp[t] = nc;
+                ++nc;
+            }
+            if (nc <= 1)
+                return whole;
+            var parent = new int[nc];
+            for (int i = 0; i < nc; ++i)
+                parent[i] = i;
+            int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            // (the smaller root wins: the group is named by its smallest component)
+            void join(int a, int b) { a = find(a); b = find(b); if (a < b) parent[b] = a; else if (b < a) parent[a] = b; }
+            int of_tri(int t) { return t >= 0 && t < n ? comp[t] : -1; }
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a), b = of_tri(pr.b);
+                if (a >= 0 && b >= 0)
+                    join(a, b);
+            }
+            var counts = new long[nc];
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a);
+                if (a >= 0) ++counts[find(a)];
+            }
+            foreach (int t in bad) {
+                int a = of_tri(t);
+                if (a >= 0) ++counts[find(a)];
+            }
+            if (InitialFalseContacts > 0 && atPosition != null) {
+                foreach (List<int> g in false_contacts()) {
+                    foreach (int v in g) {
+                        int t = -1;
+                        foreach (int tt in Mesh.VtxTrianglesItr(v)) { t = tt; break; }
+                        int a = of_tri(t);
+                        if (a >= 0) { ++counts[find(a)]; break; }
+                    }
+                }
+            }
+            var roots = new List<int>();
+            for (int i = 0; i < nc; ++i)
+                if (counts[i] > 0)
+                    roots.Add(i);
+            if (roots.Count <= 1)
+                return whole;
+            roots.Sort((x, y) => counts[y] != counts[x] ? counts[y].CompareTo(counts[x]) : x.CompareTo(y));
+            decimal sum = 0;
+            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
+                sum += pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[roots[i]]);
+            // (never below the budget of all defects in one: the groups' sum is at least that where each group has the minimum)
+            return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
         }
 
         // MaxPairTests times min(max(1, defects / scale), maxGrowth), at most long.MaxValue; MaxPairTests where scale is not
