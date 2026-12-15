@@ -24,6 +24,7 @@ All values are constants in `Thresholds` (`TraceData.cs`). Detector, rule, thres
 | routing-imbalance | over 24 h a spreader's share of received overburden differs by more than 25 points from the share dug by its assigned excavators |
 | cut-rate-collapse | cuts per hour over 6 h below 30 % of the earlier peak (from hour 12) |
 | digging-stopped | no cut for 3 h (critical if an excavator was up and not blocked) |
+| volume-collapse | exact volume mined per hour over 12 h below 30 % of the earlier peak (from hour 24); added after the 240 h run, because cut counts burst and flagged 11 times while the daily volume only fell from 308 to 187 thousand m3 over 10 days |
 | refusal-rate | more than 25 % of the cuts of 6 h refused or fell back (at least 20 cuts); reasons listed |
 | unreachable-strips | more than 5 skipped strips per hour |
 | face-fins | a cut leaves at least 8 fin cells (2 m lattice, ground more than 4 m above both neighbours 4 m away along x or along y) and the fin density is above 5 times the control rate of the untouched terrain (floor 1e-4) |
