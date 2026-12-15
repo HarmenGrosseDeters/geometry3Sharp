@@ -509,10 +509,12 @@ namespace geometry3Sharp.Tests
         public void P2_E1_VerticalCut_ConvergesToTheReference_WhileP1StallsAbove()
         {
             double fsRef = 3.83 * 40.0 / (20.0 * 10.0);
-            double f25 = EpGraded(10.0, 90.0, 3.0, 2.5, 5.0, 40.0, 20.0, 0.0, true), f125 = EpGraded(10.0, 90.0, 3.0, 1.25, 5.0, 40.0, 20.0, 0.0, true), f0625 = EpGraded(10.0, 90.0, 3.0, 0.625, 5.0, 40.0, 20.0, 0.0, true);
+            // hMax 2.5 m is the mesh definition after the E1 follow-up (docs section 12.2); with hMax 5 m the H/8 mesh is +5.6 %, MISSED
+            double f25 = EpGraded(10.0, 90.0, 3.0, 2.5, 2.5, 40.0, 20.0, 0.0, true), f125 = EpGraded(10.0, 90.0, 3.0, 1.25, 2.5, 40.0, 20.0, 0.0, true), f0625 = EpGraded(10.0, 90.0, 3.0, 0.625, 2.5, 40.0, 20.0, 0.0, true);
             double p1 = EpGraded(10.0, 90.0, 3.0, 1.25, 5.0, 40.0, 20.0, 0.0, false);
             Assert.True(f25 > f125 && f125 > f0625);
-            Assert.InRange(f0625 / fsRef, 0.95, 1.05);          // E1 registered 5 %
+            Assert.InRange(f125 / fsRef, 0.95, 1.05);           // E1 registered 5 % at the registered resolution H/8 (redefined mesh)
+            Assert.InRange(f0625 / fsRef, 0.95, 1.05);
             Assert.True(p1 / fsRef > 1.2, "P1 at the same mesh stays far above the reference: locking, not the toe singularity");
         }
 

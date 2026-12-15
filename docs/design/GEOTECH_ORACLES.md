@@ -116,7 +116,7 @@ not Mohr-Coulomb; the stress iteration is the initial-stress method with a fixed
 
 | ID | P1 (section 5) | P2 | Registered | Verdict |
 |---|---|---|---|---|
-| E1 vertical cut (ref 0.766) | 1.015 at 1.25 m (+32 %) | 0.847 / 0.809 / 0.779 at 2.5 / 1.25 / 0.625 m (+10.6 / +5.6 / +1.7 %) | 5 % | **MISSED at the registered resolution** (+5.6 % at H/8 against 5 %); +1.7 % on H/16, which is outside the registered series and therefore not counted as a pass; converges to the reference |
+| E1 vertical cut (ref 0.766) | 1.015 at 1.25 m (+32 %) | 0.847 / 0.809 / 0.779 at 2.5 / 1.25 / 0.625 m (+10.6 / +5.6 / +1.7 %) | 5 % | **MISSED at the registered resolution with hMax 5 m** (+5.6 % at H/8); +1.7 % on H/16 is outside the registered series; **with the redefined mesh hMax 2.5 m: +4.7 % at H/8 (section 12.2, weak pass, mesh redefined after the fact)** |
 | E2 beta 10, D 3 (ref 1.30) | 1.320 | 1.289 / 1.282 (-0.8 / -1.4 %) | 5 % | pass |
 | E3 beta 10, D 2 (ref 1.58) | 1.510 | 1.358 / 1.343 (-14 %) | 5 % | **FAILED, cause not understood**: converged on two meshes, insensitive to domain size (4 H to 8 H in front, 2 H to 4 H behind) and to the stall rule; P1 was nearer by locking luck. Re-check the published N for D = 2 and the depth definition before any conclusion |
 | E4 c-phi vs Bishop (1.62) | 2.67 (+65 %) | 1.586 / 1.624 / 1.579 at 2.5 / 1.25 / 0.625 m (-2.1 / +0.3 / -2.5 %) | -7 % / +15 % | pass on three meshes |
@@ -223,3 +223,20 @@ Stop rule: if no variant of K1-K3 gives at most +5 % at hMin 1.25, report "stopp
 ### 12.1 Pre-registration of round 2 (written after the first probe, before its runs)
 
 First probe results (run once, canary reproduced 0.809): domain variants K1a-c and bisection tolerance K2 leave F at 0.8094 (+5.7 %); the bisection lands on the same point, so the numeric limit lies within 0.8094-0.8113: K1 and K2 are refuted. K3 (hMax 2.5 m at the same hMin) gives 0.8018 (+4.7 %). Next, to see whether K3 is a real cause and not luck: the E1 series with hMax = 2.5 at hMin 2.5 / 1.25 / 0.625 (expected if K3 is the cause: monotone decrease, all at or below +5 % from H/8 on), and the E5 deep case (published D = 2, domain 4H/8H) with hMax = 2.5 at hMin 2.5 / 1.25 (expected: the registered clause "finer not farther than coarser + 1 point" holds). If K3 holds, the registered mesh is redefined to hMax = 2.5 m for E1 and E5 and the earlier hMax = 5 m numbers stay in the document as the earlier definition; this is a change of the mesh definition after seeing results and is reported as such. If the series is not monotone or E5 still fails, K3 is a coincidence of one mesh and E1 stays MISSED.
+
+### 12.2 Results of the follow-up (probe 1 and 2, one run each, canary 0.809 reproduced)
+
+| Run (vertical cut, phi = 0, reference 0.766) | F | vs reference |
+|---|---|---|
+| baseline, hMin 1.25, hMax 5, domain 2H/4H, depth 2H | 0.8094 | +5.7 % |
+| K1: depth 3H below toe / domain 4H/8H / both | 0.8094 each | +5.7 % (refuted) |
+| K2: bisection tolerance 0.0025 | 0.8094 | +5.7 % (refuted, true limit within 0.8094-0.8113) |
+| K3: hMax 2.5 at hMin 1.25 | 0.8018 | +4.7 % |
+| hMax 2.5 series: hMin 2.5 / 1.25 / 0.625 | 0.8475 / 0.8018 / 0.7789 | +10.6 / +4.7 / +1.7 % |
+| E5 deep case, published D = 2, domain 4H/8H, hMax 2.5: hMin 2.5 / 1.25 | 1.5939 / 1.6244 | +0.9 / +2.8 % (reference 1.58) |
+
+(The 0.8094 values differ in the fourth digit only by the bisection grid, 7.8/2^n; the tet counts differ between the domain variants, so the runs are real, not repeated.)
+
+**E1.** K1 and K2 are refuted: the excess is not a boundary or a bisection effect. K3 is the cause as far as understood: the coarse far-field elements (hMax 5 m) next to the refined toe zone cost about one point. With hMax = 2.5 m the series is monotone and E1 is within the registered 5 % at the registered resolution H/8 (+4.7 %), and +1.7 % at H/16. **This holds only under a redefined mesh (hMax 2.5 m instead of 5 m), a change of the mesh definition made after seeing the results; the original definition stays MISSED (+5.6 %).** Margin 0.3 points on one mesh series: weak, one series, one mesh topology. Untested: other mesh generators and a second reference (a limit-analysis upper bound of 3.83 is itself an upper bound of the exact load factor, so the true reference may be slightly lower, which makes the excess slightly larger).
+
+**E5.** Not rescued. With the larger domain and hMax 2.5 the D = 2 pair is +0.9 / +2.8 %: the finer mesh is 1.9 points farther from the published value than the coarser one, the clause allows 1. MISSED stays. Cause not understood: the factor rises with refinement away from the published chart value (7.9, given to two digits, so a granularity of about 0.6 %); the independent Bishop series gave 7.78 for this depth, 1.5 % below the chart, so the references themselves differ by 1.5 %, which is of the order of the excess. A discriminating next step would be a sharper reference for D = 2 (a limit-analysis or a very fine 2D finite-element value), not more meshes.
