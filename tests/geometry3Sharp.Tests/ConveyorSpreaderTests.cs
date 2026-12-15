@@ -1578,10 +1578,10 @@ namespace geometry3Sharp.Tests
 
         // ---- T3 / T4 material flow ----
 
-        /// <summary> Largest queue overshoot (bank m3) a buffer may show: the excavator digs only into free room, so it can exceed the buffer by what one step cuts after the check. </summary>
-        // what one check of the room can let through: the cut of one strip after the check (the dig budget is settled afterwards, so the excavator then pays it back with standing time).
-        // Measured 400 m3 at the steep faces; 515 m3 with the faces flattened to the stable angle (I10). The bound is empirical, not derived from the strip volume: weak point in design note section 16.
-        const double BufferOvershootM3 = 800.0;
+        // Derived bound: the interlock (CanAcceptCut) is checked once before each strip, and a strip is not cut partly, so a queue can exceed its buffer by
+        // at most the strips cut after the check. Every excavator feeding a queue adds at most one strip, so excess <= sum over the excavators of their largest strip
+        // (a strip is a sector of the face: width <= 0.14 rad, height <= the bench, depth <= reach; AutoExcavatorUnit.MaxStripBankM3 records the real largest).
+        static double BufferOvershootM3(AutoMineCoordinator coord) => coord.Excavators.Sum(e => e.MaxStripBankM3);
 
         static double WorstQueueExcess(ConveyorNetwork net)
         {
@@ -1599,7 +1599,7 @@ namespace geometry3Sharp.Tests
                 coord.Step(6f, 0.05f, store, net, out _);
                 worst = Math.Max(worst, WorstQueueExcess(net));
             }
-            Assert.True(worst <= BufferOvershootM3, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            Assert.True(worst <= BufferOvershootM3(coord) + 1e-6, $"a belt queue exceeded its buffer by {worst:F0} m3");
             var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(rep.Closes());
             Assert.True(rep.SpreaderReceivedBankM3 > 1000.0, "the scenario must move overburden");
@@ -1621,7 +1621,7 @@ namespace geometry3Sharp.Tests
             double minedMid = coord.Excavators.Sum(e => e.ExcavatedBankM3);
             for (int step = 0; step < 1200; ++step) { coord.Step(6f, 0.05f, store, net, out _); worst = Math.Max(worst, WorstQueueExcess(net)); }   // two more
             double minedEnd = coord.Excavators.Sum(e => e.ExcavatedBankM3);
-            Assert.True(worst <= BufferOvershootM3, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            Assert.True(worst <= BufferOvershootM3(coord) + 1e-6, $"a belt queue exceeded its buffer by {worst:F0} m3");
             // the system holds a bounded volume: after the buffers are full the excavators stop (interlock), they do not keep digging into phantom queues
             Assert.True(minedEnd - minedMid <= 0.02 * minedMid + 50.0, $"still digging after the stop: {minedEnd - minedMid:F0} m3 in 2 h");
             Assert.True(coord.Excavators.Any(e => e.BlockedSeconds > 3600.0), "the excavators must report the time lost to the full belt");

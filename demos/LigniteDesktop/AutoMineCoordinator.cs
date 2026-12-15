@@ -35,6 +35,8 @@ namespace LigniteDesktop
         public float BoomPitch { get; private set; }
         public float WheelSpin { get; private set; }
         public double ExcavatedBankM3 { get; private set; }
+        /// <summary> Largest single strip (bank m3) this excavator has cut. The belt interlock is checked once before each strip, so a queue can exceed its buffer by at most the strips cut after the check. </summary>
+        public double MaxStripBankM3 { get; private set; }
         public int CompletedPasses { get; private set; }
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
@@ -534,6 +536,7 @@ namespace LigniteDesktop
                         _digBudgetBankM3 -= removed;
 
                     ExcavatedBankM3 += removed;
+                    if (removed > MaxStripBankM3) MaxStripBankM3 = removed;
                     PassCutBankM3 += removed;
                     _passTerraceM3[Math.Min(7, TerraceIndex)] += removed;
                     double[] delta = new double[before.Length];
