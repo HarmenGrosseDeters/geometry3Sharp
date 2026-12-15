@@ -212,12 +212,14 @@ static class Program
     // the two basins that the first tie-free run found wrong (old library: spill vertex on a shelf), re-checked by location (the minimum vertex, world coordinates)
     static void KnownShelfBasins(string tile, DMesh3 mesh)
     {
-        var known = new Dictionary<string, (double x, double y, double oldSpill)> {
-            ["dgm1_32_324_5643_1_nw_2022.tif"] = (324156, 5643294, 108.88999938964844),
-            ["dgm1_32_325_5643_1_nw_2022.tif"] = (325880, 5643334, -19.59000015258789),
+        // x and y were printed rounded to whole metres (F0): the vertex is looked up within half a metre and by its exact height
+        var known = new Dictionary<string, (double x, double y, double minZ, double oldSpill)> {
+            ["dgm1_32_324_5643_1_nw_2022.tif"] = (324156, 5643294, 107.56999969482422, 108.88999938964844),
+            ["dgm1_32_325_5643_1_nw_2022.tif"] = (325880, 5643334, -20.979999542236328, -19.59000015258789),
         };
         if (!known.TryGetValue(tile, out var k)) return;
-        int v = mesh.VertexIndices().FirstOrDefault(u => { var p = mesh.GetVertex(u); return Math.Abs(p.x - k.x) < 0.01 && Math.Abs(p.y - k.y) < 0.01; });
+        int v = mesh.VertexIndices().FirstOrDefault(u => { var p = mesh.GetVertex(u); return Math.Abs(p.x - k.x) <= 0.5 && Math.Abs(p.y - k.y) <= 0.5 && p.z == k.minZ; }, -1);
+        if (v < 0) { Fail($"known shelf basin at ({k.x}, {k.y}) in {tile}: no vertex within 0.5 m with height {k.minZ:R}"); return; }
         var b = new TerrainBasins { Terrain = mesh }; b.Compute();
         var o = new Oracle(mesh);
         int leaf = b.NodeAtLevel(v, mesh.GetVertex(v).z + 1e-6);
