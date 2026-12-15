@@ -516,6 +516,16 @@ namespace geometry3Sharp.Tests
             Assert.True(p1 / fsRef > 1.2, "P1 at the same mesh stays far above the reference: locking, not the toe singularity");
         }
 
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E1_E5_FollowUp_Round2_Hmax25Series()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "2") return;
+            double fsE1 = 3.83 * 40.0 / (20.0 * 10.0), fsD2 = 7.9 * 40.0 / (20.0 * 10.0);
+            foreach (double h in new[] { 2.5, 1.25, 0.625 }) { double f = EpGraded(10.0, 90.0, 3.0, h, 2.5, 40.0, 20.0, 0.0, true); Console.WriteLine($"E1PROBE2 E1 hMin {h} hMax 2.5: F={f:F4} ({(f / fsE1 - 1) * 100:+0.0;-0.0} %)"); }
+            foreach (double h in new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
+        }
+
         // Section 12 follow-up: candidate causes of the E1 excess at the registered H/8 mesh. Run with G3_E1_PROBE=1 (several minutes), results go into the doc.
         [Trait("Category", "Nightly")]
         [Fact]
