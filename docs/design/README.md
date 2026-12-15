@@ -218,3 +218,11 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+
+---
+
+## End-to-End Showcases
+
+| Document | Topic |
+|---|---|
+| [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |

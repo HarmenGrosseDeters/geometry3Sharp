@@ -451,6 +451,132 @@ namespace geometry3Sharp.Tests
             Assert.True(usable > model.Blocks.Count / 2);
         }
 
+        [Fact]
+        public void PlanAdapter_GivesOneCandidatePerMachine_FromTheirFirstScheduledBlocks()
+        {
+            var (design, model) = PrecedenceCase();
+            var machines = Enumerable.Range(0, 3).Select(i => new ExtractionMachine { RateBankM3PerHour = 4000 }).ToList();
+            var sched = ExtractionScheduler.Run(model, machines, 240);
+            var opt = PitPlanAdapter.ToOptimizationResult(model, sched, 3);
+            Assert.InRange(opt.SelectedBenches.Count, 1, 3);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.CoalBankM3), opt.CoalBankM3, 6);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.OverburdenBankM3), opt.OverburdenBankM3, 6);
+            // every candidate is the candidate of the first block its machine starts
+            for (int m = 0; m < 3; ++m) {
+                var first = sched.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH).Select(i => model.ToBenchCandidate(model.Blocks[i.Block])).FirstOrDefault(c => c != null);
+                if (first == null) continue;
+                Assert.Contains(opt.SelectedBenches, c => c.BenchLine[0] == first.BenchLine[0] && c.BenchLine[^1] == first.BenchLine[^1]);
+            }
+            Assert.Equal(0, PitPlanAdapter.ToOptimizationResult(model, sched, 0).SelectedBenches.Count);
+        }
+
+        [Fact]
+        public void OffsetInward_ShrinksAConvexPolygonByTheDistance_AndEmptiesItWhenTooLarge()
+        {
+            var sq = new List<(double X, double Y)> { (0, 0), (100, 0), (100, 60), (0, 60) };
+            var inner = PitFit.OffsetInward(sq, 10);
+            Assert.NotNull(inner);
+            var fl = new PitFloor(inner, 50, 30);
+            Assert.Equal(-20, fl.SignedDistance(50, 30), 6);                                         // 60 wide, 20 deep after 10 m on each side: distance of the centre to the new edges
+            Assert.Equal(0, fl.SignedDistance(10, 30), 6);
+            Assert.Equal(0, fl.SignedDistance(90, 30), 6);
+            Assert.Null(PitFit.OffsetInward(sq, 30));                                                // 60 m wide: nothing left at 30 m
+            Assert.Null(PitFit.OffsetInward(sq, 31));
+        }
+
+        [Fact]
+        public void Fit_NarrowingDesign_PutsTheFloorInsideTheRim_AndTheBenchesFromTheRimLevel()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            // a wide, deep bowl so that the stair fits inside the rim
+            double Wide(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+            var n = PitFit.FromTerrain(Wide, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520, narrowDown: true);
+            Assert.True(n.Floor != null, n.Note);
+            Assert.Equal(-520, n.DesignFloorZ, 9);
+            Assert.True(n.ContourLevel > -400 && n.UncappedBenchCount >= 4);
+            Assert.Equal((int)Math.Ceiling((n.ContourLevel - n.DesignFloorZ) / p.BenchHeightM), n.UncappedBenchCount);
+            // the floor lies the stair's run inside the rim of the bowl at that level
+            double rimR = Math.Sqrt((n.ContourLevel + 400) / 0.00002);
+            var design = PitDesign.Create(n.Floor, new PitDesignParameters { FloorZ = n.DesignFloorZ, BenchCount = n.BenchCount });
+            double run = (n.UncappedBenchCount - 1) * design.CycleM + design.WallRunM;
+            double maxR = n.Floor.Vertices.Max(v => Math.Sqrt((v.X - 3000) * (v.X - 3000) + (v.Y - 3000) * (v.Y - 3000)));
+            Assert.InRange(maxR, rimR - run - 3 * cell, rimR - run + 3 * cell);
+        }
+
+        static double WideBowl(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+
+        [Fact]
+        public void Fit_Narrowing_SamplesTheSeamBaseOverTheFloor_NotAtTheCentre_AndIgnoresNonFiniteSamples()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            // a seam that dips toward +x: the deepest base over the floor lies at its +x end
+            var dip = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520 - 0.05 * (x - 3000), narrowDown: true);
+            Assert.NotNull(dip.Floor);
+            double minOver = dip.Floor.Vertices.Min(v => -520 - 0.05 * (v.X - 3000));
+            Assert.True(dip.DesignFloorZ <= minOver + 1e-6, $"design floor {dip.DesignFloorZ} not at or below the seam base over the floor {minOver}");
+            Assert.True(dip.DesignFloorZ < -520 - 1);                                               // deeper than the centre value
+            Assert.True(dip.UncappedBenchCount * p.BenchHeightM >= dip.ContourLevel - dip.DesignFloorZ - 1e-9);   // the stair reaches the rim
+            // a NaN base at part of the floor does not poison the result
+            var nan = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => x < 2900 ? double.NaN : -520, narrowDown: true);
+            Assert.NotNull(nan.Floor); Assert.True(double.IsFinite(nan.DesignFloorZ));
+            // a NaN base at the centre means no seam: no narrowing
+            var none = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN, narrowDown: true);
+            Assert.True(double.IsFinite(none.DesignFloorZ) || none.Floor == null);
+        }
+
+        [Fact]
+        public void Fit_Narrowing_NeverRaisesTheFloorAboveTheRim_AndRefusesRimsThatLeaveTheWindow()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            var above = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -100, narrowDown: true);
+            Assert.NotNull(above.Floor);
+            Assert.Equal(above.ContourLevel, above.DesignFloorZ, 9);                                // a seam base above the rim level: the floor stays at the rim
+            // a seam so deep that no rim inside the 4 km window can hold the stair: no floor, instead of a rim that is cut by the window
+            var deep = PitFit.FromTerrain(WideBowl, 1000, 1000, 5000, 5000, cell, p, 0.9, 0.9, (x, y) => -1000, narrowDown: true);
+            Assert.Null(deep.Floor);
+            Assert.Contains("holds the machine", deep.Note);
+        }
+
+        [Fact]
+        public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);
+            double deepest = DgmTileStore.LayerTable.Where(l => l.cls == 3 && l.d1 < 1e8).Max(l => l.d1);
+            var f = PitGeology.SeamBaseZ(store);
+            foreach (var (x, y) in new[] { (Cx, Cy), (Cx + 700, Cy - 500) }) Assert.Equal(store.LocalHorizonZRef(x, y) - deepest, f(x, y), 9);
+        }
+
+        [Fact]
+        public void BenchHeightAboveTheWheelsReach_IsADesignIssue()
+        {
+            var spec = ExcavatorSpec.Bagger288;
+            var ok = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach - 1 });
+            Assert.DoesNotContain(ok.Issues, i => i.Contains("reach"));
+            var bad = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach + 2 });
+            Assert.False(bad.Valid);
+            Assert.Contains(bad.Issues, i => i.Contains("reach"));
+        }
+
+        [Fact]
+        public void Fit_DeepensTheDesignFloorToTheSeamBase_AndOnlyThenAndNeverRaisesIt()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            var plain = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p);
+            Assert.Equal(plain.FloorZ, plain.DesignFloorZ, 9);                                       // no seam: the floor stays at the contour level
+            var deep = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ - 70);
+            Assert.Equal(plain.FloorZ, deep.FloorZ, 9);                                              // the contour (the floor outline) is unchanged
+            Assert.Equal(plain.FloorZ - 70, deep.DesignFloorZ, 9);
+            Assert.True(deep.UncappedBenchCount >= plain.UncappedBenchCount + 2);                    // 70 m = 3 more 30 m benches, counted from the deeper floor
+            var high = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ + 70);
+            Assert.Equal(plain.FloorZ, high.DesignFloorZ, 9);                                        // a seam base above the contour never raises the floor
+            var inf = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NegativeInfinity);
+            Assert.Equal(plain.FloorZ, inf.DesignFloorZ, 9);                                         // a non-finite seam base is ignored
+            var nan = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN);
+            Assert.Equal(plain.FloorZ, nan.DesignFloorZ, 9);
+        }
+
         // ---------------------------------------------------------------- fit to a terrain
 
         static double Bowl(double x, double y, double cx = 3000, double cy = 3000, double dz = 0) => -100 + dz + 0.0004 * ((x - cx) * (x - cx) + (y - cy) * (y - cy));
