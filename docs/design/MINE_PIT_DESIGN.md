@@ -32,7 +32,7 @@ Each check is a test in `PitDesignTests` and is measured from points or cells, n
 | C11 | Stripping ratio, coal volume and tonnage-weighted quality against an oracle on a flat seam; period sums equal the totals | 1 %; 1e-3 |
 | C12 | Invariance: translation by whole cells and bands with a datum shift of 500 m; rotation by 90 deg | 1e-4 / 2e-6 relative |
 
-Hand mutants applied (each must make at least one test fail): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density, no lead of the bench above. All 13 are killed (two survived first and got new assertions).
+Hand mutants applied (each must make at least one test fail; design and sequence): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density, no lead of the bench above. For `PitFit`: no bench cap, no fit-share requirement, no machine-room requirement, no pole search. All 17 are killed (four survived first and got new assertions or a new test).
 
 ## 3. Run on real Hambach terrain (2026-12-15)
 
@@ -64,6 +64,20 @@ The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is no
 | F5 | C12 on real terrain: terrain and design shifted by whole cells and 500 m in height; terrain and design rotated by 90 deg about the window centre | volume within 1e-6 relative; block count equal for the shift |
 
 A failed check is reported as failed with its cause, not redefined.
+
+### Results of the fitted runs (Hambach DGM1, demo loader)
+
+The 6 km window cannot hold the pit (its deepest point lies 50 m from the east edge): F1 passes (95 %), F2 fails (54 %), the run is not accepted. A 12 km block (same loader, cached in four minutes) holds it. Fit with 25 m cells: floor level -280 m (pit minimum -325 m), inscribed radius 279 m, 13 hull vertices, 20 benches capped to 13 so that the design stays in the window, 3 machines at 5,000 bank m3/h.
+
+| Check | Result |
+|---|---|
+| F1 floor fit | 90.0 % (pass, marginal; the hull of a non-convex contour overshoots, the fit raised the level from -295 to -280 m to get there) |
+| F2 window | 90.3 % (pass only after capping the benches; uncapped 78.6 %: fail) |
+| F3 stripping ratio | **fails**: no coal is mined (overburden 236 Mm3, coal 0.0), so there is no ratio |
+| F4 | pass: conservation 2.5e-16, class partition 3.8e-16, 0 precedence violations in 9,397 columns |
+| F5 | pass: shift by whole cells plus 500 m, volume equal to 1e-15 and the same 371 blocks; rotation by 90 deg, 8e-16 |
+
+**Cause of the F3 failure (understood).** The demo's layer table puts the coal 380-445 m below the tilted horizon, which is at z -353 to -288 m at the pit. The fitted floor is at -280 m, so the advance never reaches the assumed seam: 0 of 3,862 samples along rays have terrain above and design below any coal level. The real pit bottom (-325 m) is already inside that seam. A ratio against the public 6.2 needs a seam that the demo ties to real data, or a floor below the seam, which the machine-room rule of the fit does not allow on this contour. The advance volume itself (236 Mm3) is an overburden-only wedge and says nothing about the life-of-mine ratio.
 
 ## 5. Weakest points
 

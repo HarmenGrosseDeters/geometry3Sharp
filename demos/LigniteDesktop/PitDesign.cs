@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using G3Demos.Demos;
 
@@ -21,6 +22,7 @@ namespace LigniteDesktop
         public double Cx { get; }
         public double Cy { get; }
         public int Count => _x.Length;
+        public IReadOnlyList<(double X, double Y)> Vertices { get { var v = new List<(double, double)>(_x.Length); for (int i = 0; i < _x.Length; ++i) v.Add((_x[i], _y[i])); return v; } }
         public double MaxVertexDistance { get; }
 
         public PitFloor(IReadOnlyList<(double X, double Y)> ccw, double cx, double cy)
@@ -406,6 +408,132 @@ namespace LigniteDesktop
                 if (p.HasValue) line.Add(new Vector2((float)p.Value.X, (float)p.Value.Y));
             }
             return line;
+        }
+    }
+
+    /// <summary> A pit floor and bench levels derived from a terrain: the existing pit's contour, so the design widens the pit from its present face </summary>
+    public sealed class PitFitResult
+    {
+        public PitFloor Floor;
+        public double FloorZ, ContourLevel, MinZ, HighZ, InscribedM;
+        public int BenchCount;
+        /// <summary> share of the floor polygon (grid samples) where the terrain is at most 1 m above the floor level </summary>
+        public double FloorFitShare;
+        public bool ReachesWindowEdge;
+        public string Note = "";
+        public int UncappedBenchCount;
+        public double WindowShare;
+
+        /// <summary> lowers the bench count until the design's plan area to the top crest lies at least <paramref name="minShare"/> inside the window (the final wall then continues at the batter) </summary>
+        internal void CapBenches(double x0, double y0, double x1, double y1, PitDesignParameters p, double minShare)
+        {
+            UncappedBenchCount = BenchCount;
+            double run = p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
+            double cycle = run + PitDesign.WorkingBerm(p, out _, out _);
+            double Share(int n)
+            {
+                double dTop = (n - 1) * cycle + run, ext = dTop + Floor.MaxVertexDistance + 100;
+                double step = Math.Max(50.0, ext / 150.0);
+                int tot = 0, ins = 0;
+                for (double y = Floor.Cy - ext; y < Floor.Cy + ext; y += step) for (double x = Floor.Cx - ext; x < Floor.Cx + ext; x += step) {
+                    if (Floor.SignedDistance(x, y) > dTop) continue;
+                    ++tot; if (x >= x0 && y >= y0 && x < x1 && y < y1) ++ins;
+                }
+                return tot > 0 ? (double)ins / tot : 0;
+            }
+            // the share falls as benches are added: the largest count that still holds the share (binary search; 1 bench if none does)
+            int lo = 1, hi = BenchCount, bestN = 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                if (Share(mid) >= minShare) { bestN = mid; lo = mid + 1; } else hi = mid - 1;
+            }
+            BenchCount = bestN;
+            WindowShare = Share(bestN);
+        }
+    }
+
+    public static class PitFit
+    {
+        /// <summary>
+        /// Finds the deepest cell of the window, floods the terrain at or below a rising level from it, and takes the convex hull of the flooded cells as the floor,
+        /// at the first level where the largest inscribed circle holds the machine's stand-off and belt (belt offset + 60 m).
+        /// </summary>
+        public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9)
+        {
+            p ??= new PitDesignParameters();
+            int nx = (int)Math.Floor((x1 - x0) / cellM), ny = (int)Math.Floor((y1 - y0) / cellM);
+            var z = new double[nx * ny];
+            double minZ = double.MaxValue, maxZ = double.MinValue; int seed = 0;
+            for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                double v = terrain(x0 + (i + 0.5) * cellM, y0 + (j + 0.5) * cellM);
+                z[i + j * nx] = v;
+                if (v < minZ) { minZ = v; seed = i + j * nx; }
+                if (v > maxZ) maxZ = v;
+            }
+            PitDesign.WorkingBerm(p, out _, out double beltOffset);
+            double need = beltOffset + 60.0;
+            PitFitResult best = null;
+            for (double level = minZ + 5.0; level < maxZ; level += 5.0) {
+                var inRegion = new bool[nx * ny];
+                var queue = new Queue<int>(); queue.Enqueue(seed); inRegion[seed] = true;
+                bool edge = false; int count = 0;
+                var pts = new List<(double, double)>();
+                while (queue.Count > 0) {
+                    int c = queue.Dequeue(); int i = c % nx, j = c / nx; ++count;
+                    if (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) edge = true;
+                    pts.Add((x0 + (i + 0.5) * cellM, y0 + (j + 0.5) * cellM));
+                    for (int k = 0; k < 4; ++k) {
+                        int ii = i + (k == 0 ? 1 : k == 1 ? -1 : 0), jj = j + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+                        int cc = ii + jj * nx;
+                        if (!inRegion[cc] && z[cc] <= level) { inRegion[cc] = true; queue.Enqueue(cc); }
+                    }
+                }
+                if (count < 12) continue;
+                var hull = ConvexHull(pts);
+                if (hull.Count < 3) continue;
+                double cx = 0, cy = 0; foreach (var h in hull) { cx += h.Item1; cy += h.Item2; }
+                var probe = new PitFloor(hull, cx / hull.Count, cy / hull.Count);
+                // the pole: the point of the hull farthest from its outline (coarse search, then a finer one around it)
+                double bx = probe.Cx, by = probe.Cy, bd = -probe.SignedDistance(bx, by);
+                for (double step = cellM * 4; step >= cellM / 2; step /= 2)
+                    for (int g = 0; g < 3; ++g)
+                        for (int a = -8; a <= 8; ++a) for (int b = -8; b <= 8; ++b) {
+                            double qx = bx + a * step, qy = by + b * step, d = -probe.SignedDistance(qx, qy);
+                            if (d > bd) { bd = d; bx = qx; by = qy; }
+                        }
+                if (bd < need) continue;
+                var floor = new PitFloor(hull, bx, by);
+                int inside = 0, fit = 0;
+                for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                    double qx = x0 + (i + 0.5) * cellM, qy = y0 + (j + 0.5) * cellM;
+                    if (floor.SignedDistance(qx, qy) >= 0) continue;
+                    ++inside; if (z[i + j * nx] <= level + 1.0) ++fit;
+                }
+                var res = new PitFitResult {
+                    Floor = floor, FloorZ = level, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
+                    BenchCount = Math.Max(1, (int)Math.Ceiling((maxZ - level) / p.BenchHeightM)),
+                    FloorFitShare = inside > 0 ? (double)fit / inside : 0, ReachesWindowEdge = edge
+                };
+                // the hull of a non-convex contour overshoots: take the first level whose hull fits, else the best one seen
+                if (res.FloorFitShare >= minFitShare) { res.CapBenches(x0, y0, x1, y1, p, minWindowShare); return res; }
+                if (best == null || res.FloorFitShare > best.FloorFitShare) best = res;
+            }
+            if (best != null) { best.Note = $"no level reaches a floor fit of {minFitShare:P0}; best {best.FloorFitShare:P1}"; best.CapBenches(x0, y0, x1, y1, p, minWindowShare); return best; }
+            return new PitFitResult { MinZ = minZ, HighZ = maxZ, Note = "no level gives a floor that holds the machine" };
+        }
+
+        static List<(double, double)> ConvexHull(List<(double X, double Y)> pts)
+        {
+            var s = pts.Distinct().OrderBy(q => q.X).ThenBy(q => q.Y).ToList();
+            if (s.Count < 3) return s;
+            double Cross((double X, double Y) o, (double X, double Y) a, (double X, double Y) b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+            var h = new List<(double X, double Y)>();
+            foreach (var q in s) { while (h.Count >= 2 && Cross(h[h.Count - 2], h[h.Count - 1], q) <= 0) h.RemoveAt(h.Count - 1); h.Add(q); }
+            int lower = h.Count + 1;
+            for (int i = s.Count - 2; i >= 0; --i) { var q = s[i]; while (h.Count >= lower && Cross(h[h.Count - 2], h[h.Count - 1], q) <= 0) h.RemoveAt(h.Count - 1); h.Add(q); }
+            h.RemoveAt(h.Count - 1);
+            return h.Select(q => (q.X, q.Y)).ToList();
         }
     }
 }

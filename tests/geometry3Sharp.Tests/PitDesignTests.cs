@@ -450,5 +450,74 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(usable > model.Blocks.Count / 2);
         }
+
+        // ---------------------------------------------------------------- fit to a terrain
+
+        static double Bowl(double x, double y, double cx = 3000, double cy = 3000, double dz = 0) => -100 + dz + 0.0004 * ((x - cx) * (x - cx) + (y - cy) * (y - cy));
+
+        [Fact]
+        public void Fit_OfAParaboloidPit_FindsItsFloorContour_AndTheDesignIsValid()
+        {
+            const double cell = 25;
+            var fit = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, new PitDesignParameters());
+            Assert.NotNull(fit.Floor);
+            Assert.Equal(-100, fit.MinZ, 0);                                                         // deepest cell: within a cell's height spread of the paraboloid's tip
+            double r = Math.Sqrt((fit.FloorZ + 100) / 0.0004);                                       // the contour radius at the chosen level
+            Assert.InRange(fit.InscribedM / r, 0.88, 1.02);                                          // the hull of cell centres loses up to one cell
+            PitDesign.WorkingBerm(new PitDesignParameters(), out _, out double belt);
+            Assert.True(fit.InscribedM >= belt + 60 - 1e-9);                                         // the machine's stand-off, belt and 60 m fit in the floor
+            Assert.InRange(fit.FloorFitShare, 0.95, 1.0);
+            Assert.False(fit.ReachesWindowEdge);
+            var p = new PitDesignParameters { FloorZ = fit.FloorZ, BenchCount = fit.BenchCount };
+            var d = PitDesign.Create(fit.Floor, p);
+            Assert.True(d.Valid, string.Join("; ", d.Issues));
+            // the top bench reaches the terrain's highest point inside the window (a corner at 6 km distance from the centre... within one bench)
+            Assert.True(fit.FloorZ + fit.BenchCount * p.BenchHeightM >= fit.HighZ - 1e-9 || fit.WindowShare < 1.0);
+        }
+
+        [Fact]
+        public void Fit_CapsTheBenchesAtTheWindow_AndIsInvariantUnderShiftAndDatum()
+        {
+            const double cell = 25;
+            // a small window: the uncapped design would leave it
+            var small = PitFit.FromTerrain((x, y) => Bowl(x, y, 1500, 1500), 0, 0, 3000, 3000, cell, new PitDesignParameters());
+            Assert.True(small.UncappedBenchCount > small.BenchCount, $"{small.UncappedBenchCount} -> {small.BenchCount}");
+            Assert.True(small.WindowShare >= 0.9 || small.BenchCount == 1);
+            // shift by whole cells and a datum change
+            var a = PitFit.FromTerrain((x, y) => Bowl(x, y, 3000, 3000), 0, 0, 6000, 6000, cell, new PitDesignParameters());
+            var b = PitFit.FromTerrain((x, y) => Bowl(x - 1000, y + 500, 3000, 3000, 700), 1000, -500, 7000, 5500, cell, new PitDesignParameters());
+            Assert.Equal(a.FloorZ + 700, b.FloorZ, 6);
+            Assert.Equal(a.BenchCount, b.BenchCount);
+            Assert.Equal(a.InscribedM, b.InscribedM, 3);
+            Assert.Equal(a.Floor.Cx + 1000, b.Floor.Cx, 3);
+            Assert.Equal(a.Floor.Cy - 500, b.Floor.Cy, 3);
+        }
+
+        [Fact]
+        public void Fit_OfTwoLobes_AcceptsAHullOnlyWhereItFits()
+        {
+            // two pits joined by a narrow saddle: the hull of the flooded region overshoots until the lobes are wide
+            double Dumbbell(double x, double y) => Math.Min(Bowl(x, y, 2000, 3000), Bowl(x, y, 4300, 3000) + 0.0) + 0.0;
+            var fit = PitFit.FromTerrain(Dumbbell, 0, 0, 6000, 6000, 25, new PitDesignParameters());
+            Assert.NotNull(fit.Floor);
+            Assert.Equal(fit.Note == "", fit.FloorFitShare >= 0.9);                                   // a poor fit is flagged in the note, not hidden
+        }
+
+        [Fact]
+        public void Fit_RejectsAHullThatOvershootsAnArm_AndCentresTheRaysOnTheLargestInscribedCircle()
+        {
+            // a bowl with a narrow trench running out of it: at the first level that holds a machine the hull of the flooded region spans the trench
+            // and most of it is higher ground; the fit goes up until the hull fits
+            double Arm(double x, double y) => Math.Abs(y - 3000) < 60 && x > 3000 && x < 5200 ? -99 + 0.004 * (x - 3000) : double.MaxValue;
+            var fit = PitFit.FromTerrain((x, y) => Math.Min(Bowl(x, y), Arm(x, y)), 0, 0, 6000, 6000, 25, new PitDesignParameters());
+            Assert.Equal("", fit.Note);
+            Assert.True(fit.FloorFitShare >= 0.9);
+            Assert.True(fit.FloorZ > -85 + 1e-9, $"level {fit.FloorZ}: the first level that holds a machine (-85) has a poor hull and must be skipped");
+            // the ray origin is the pole of the hull: no point of the hull has a larger inscribed circle (brute force on a 10 m raster)
+            double best = 0;
+            for (double y = 0; y < 6000; y += 10) for (double x = 0; x < 6000; x += 10) best = Math.Max(best, -fit.Floor.SignedDistance(x, y));
+            Assert.True(fit.InscribedM >= best - 10, $"pole {fit.InscribedM:F1} m against brute force {best:F1} m");
+            Assert.Equal(fit.InscribedM, -fit.Floor.SignedDistance(fit.Floor.Cx, fit.Floor.Cy), 6);
+        }
     }
 }
