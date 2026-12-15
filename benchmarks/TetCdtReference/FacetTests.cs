@@ -67,6 +67,14 @@ namespace TetCdtReference
             return Tri(Pt.Int(0, 0, 0), Pt.Int(80, 0, 0), Pt.Int(0, 80, 0), Pt.Int(10, 10, 5), Pt.Int(10, 10, -5));
         }
 
+        /// <summary>Five cospherical points: the triangle (5,0,0), (-3,4,0), (-3,-4,0) has circumcentre (0,0,0) and radius 5, and the two poles (0,0,+-5) lie on its ball; the pole edge pierces the triangle. After segment recovery (0 Steiner points) the face is present in one insertion order and missing in the other.</summary>
+        public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) Five()
+        {
+            return Tri(Pt.Int(5, 0, 0), Pt.Int(-3, 4, 0), Pt.Int(-3, -4, 0), Pt.Int(0, 0, 5), Pt.Int(0, 0, -5));
+        }
+
+        const int NineSteiner = 7;
+
         static void Known()
         {
             // 1. corner triple (0,0), (4,0), (0,4) of a facet with edge points (4,0), (0,4), (4,4); the free edge pierces it at (2,2,0), its circumcentre, which lies on no
@@ -86,6 +94,20 @@ namespace TetCdtReference
             (pts, segs, tris) = PiercedRight();
             r = Facets.Run(pts, segs, tris);
             Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner >= 1 && r.Points[r.InputCount].Equals(Pt.Int(40, 40, 0)), "known gain 3 (right triangle pierced): recovered, the first Steiner point is the hypotenuse midpoint (40,40,0) (" + r.Steiner + " Steiner points)");
+            // 4. five cospherical points: the face is present in one insertion order and missing in the other (segment recovery needs 0 Steiner points); the circumcentre (0,0,0)
+            //    encroaches the first sub-segment, whose midpoint (1,2,0) is the one Steiner point
+            (pts, segs, tris) = Five();
+            var s5 = Recovery.Run(pts, segs); r = Facets.Run(pts, segs, tris);
+            Check(s5.Steiner == 0 && Facets.VerifyFails(pts, segs, tris, s5.Points, s5.Chains, s5.InputCount) && r.Steiner == 1 && r.Points[r.InputCount].Equals(Pt.Int(1, 2, 0)) && Facets.Verify(pts, segs, tris, r).Count == 0,
+                  "five cospherical points: segment recovery (0 Steiner points) leaves the face missing in the second insertion order and Verify says so; the facet stage adds exactly the midpoint (1,2,0)");
+            // a moved input vertex is flagged by Verify
+            var moved = new List<Pt>(r.Points); moved[0] = Pt.Int(5, 1, 0);
+            Check(Facets.VerifyFails(pts, segs, tris, moved, r.Chains, r.InputCount), "negative control: Verify flags a moved input vertex");
+            // 5. cost-only mutant TieAlwaysEncroached: this 9-point input needs 7 Steiner points (8 with the mutant)
+            pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(7, 2, 0), Pt.Int(-2, 7, 0), Pt.Int(0, 2, 2), Pt.Int(0, 3, -3), Pt.Int(2, 3, 1), Pt.Int(2, 2, -1), Pt.Int(2, 5, 2), Pt.Int(3, 4, -3) };
+            segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
+            r = Facets.Run(pts, segs, tris);
+            Check(Facets.Verify(pts, segs, tris, r).Count == 0 && r.Steiner == NineSteiner, "9-point triangle with free points on and near its circumball: recovered, exactly " + NineSteiner + " Steiner points (the tie rule decides the count; got " + r.Steiner + ")");
             // facets that are already present get no facet point: a point inside a facet, shared-edge triangles, the tie case
             pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(8, 0, 0), Pt.Int(0, 8, 0), Pt.Int(2, 2, 0), Pt.Int(3, 3, 5) };
             segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
@@ -204,6 +226,7 @@ namespace TetCdtReference
         }
 
         /// <summary>The registered generator: 6 to 9 integer points in 0..6, 1 to 3 random triangles on them, the triangle edges as segments; invalid PLCs are skipped (exact check).</summary>
+        public static int Redraws;   // invalid draws, counted (registration rule 1)
         public static (List<Pt>, List<(int, int)>, List<(int, int, int)>) RandomPlc(Random rnd)
         {
             for (;;)
@@ -218,16 +241,12 @@ namespace TetCdtReference
                     int a = rnd.Next(n), b = rnd.Next(n), c = rnd.Next(n);
                     if (a == b || b == c || a == c) continue;
                     var t = (a, b, c);
-                    if (Pt.Orient(pts[a], pts[b], pts[c], new Pt(pts[a].X + 1, pts[a].Y + 2, pts[a].Z + 5, 1)) == 0 && false) continue;
                     tris.Add(t);
                 }
                 var segs = EdgesOf(tris);
-                try { Facets.CheckPlc(pts, segs, tris); } catch (InvalidPlc) { continue; }
-                try { Recovery.Run(pts, segs); } catch (InvalidPlc) { continue; }   // crossing or touching segments
+                try { Facets.CheckPlc(pts, segs, tris); } catch (InvalidPlc) { Redraws++; continue; }   // a collinear triangle also throws InvalidPlc here
+                try { Recovery.Run(pts, segs); } catch (InvalidPlc) { Redraws++; continue; }   // crossing or touching segments
                 catch (NotTerminated) { }
-                catch (ArgumentException) { continue; }
-                // collinear triangle: MakeFacet throws InvalidPlc
-                try { foreach (var t in tris) Facets.CheckPlc(pts, segs, new List<(int, int, int)> { t }); } catch (InvalidPlc) { continue; }
                 return (pts, segs, tris);
             }
         }
@@ -242,13 +261,14 @@ namespace TetCdtReference
             {
                 var (pts, segs, tris) = RandomPlc(rnd);
                 if (c < first) continue;
-                string res; int st = -1, fp = -1; int segOnly = -1; var sw = System.Diagnostics.Stopwatch.StartNew();
-                try { var r = Facets.Run(pts, segs, tris); st = r.Steiner; fp = FacetPoints(r); res = Facets.Verify(pts, segs, tris, r).Count == 0 ? "ok" : "VERIFY-FAIL"; }
+                string res; int st = -1, fp = -1, acts = -1; int segOnly = -1; var sw = System.Diagnostics.Stopwatch.StartNew();
+                try { var r = Facets.Run(pts, segs, tris); st = r.Steiner; fp = FacetPoints(r); acts = r.Actions; res = Facets.Verify(pts, segs, tris, r).Count == 0 ? "ok" : "VERIFY-FAIL"; }
                 catch (NotTerminated) { res = "capped"; }
                 catch (Facets.Unresolved) { res = "unresolved"; }
                 long ms = sw.ElapsedMilliseconds;
                 try { segOnly = Recovery.Run(pts, segs).Steiner; } catch (NotTerminated) { segOnly = -2; }
-                Console.WriteLine("case " + c + " " + res + " steiner " + st + " facetpts " + fp + " segmentsOnly " + segOnly + " ms " + ms);
+                if (c == count - 1) Console.WriteLine("redraws so far " + Redraws);
+                Console.WriteLine("case " + c + " " + res + " steiner " + st + " facetpts " + fp + " segmentsOnly " + segOnly + " actions " + acts + " ms " + ms);
             }
         }
 
@@ -332,6 +352,7 @@ namespace TetCdtReference
                 catch (NotTerminated) { res = "capped"; }
                 catch (InvalidPlc) { res = "invalid"; }
                 catch (Facets.Unresolved ex) { res = "unresolved"; if (Environment.GetEnvironmentVariable("TRACE") != null) Console.WriteLine(ex.Message); }
+                if (c == count - 1) Console.WriteLine("redraws so far " + Redraws);
                 Console.WriteLine("case " + c + " " + res + " steiner " + st + " minFaceAngle " + minFace.ToString("F1") + " minDihedral " + minDih.ToString("F1") + " ms " + sw.ElapsedMilliseconds);
             }
         }
@@ -361,6 +382,15 @@ namespace TetCdtReference
                         segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
                         r = Facets.Run(pts, segs, tris);
                         Mark(r.Steiner != 0, "tie-case");
+                        (pts, segs, tris) = Five();
+                        r = Facets.Run(pts, segs, tris);
+                        Mark(r.Steiner != 1 || !r.Points[r.InputCount].Equals(Pt.Int(1, 2, 0)) || Facets.Verify(pts, segs, tris, r).Count != 0, "five-point");
+                        pts = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(7, 2, 0), Pt.Int(-2, 7, 0), Pt.Int(0, 2, 2), Pt.Int(0, 3, -3), Pt.Int(2, 3, 1), Pt.Int(2, 2, -1), Pt.Int(2, 5, 2), Pt.Int(3, 4, -3) };
+                        segs = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; tris = new List<(int, int, int)> { (0, 1, 2) };
+                        r = Facets.Run(pts, segs, tris);
+                        Mark(r.Steiner != NineSteiner || Facets.Verify(pts, segs, tris, r).Count != 0, "nine-point");
+                        { var rr = new Random(2026); (List<Pt>, List<(int, int)>, List<(int, int, int)>) c46 = default; for (int ci = 0; ci <= 46; ci++) c46 = RandomPlc(rr);
+                          var r46 = Facets.Run(c46.Item1, c46.Item2, c46.Item3); Mark(r46.Steiner != 3 || Facets.Verify(c46.Item1, c46.Item2, c46.Item3, r46).Count != 0, "plc-case-46"); }
                         var rnd = new Random(2026); var (hp, ht) = RandomHull(rnd); var hs = EdgesOf(ht);
                         var hr = Facets.Run(hp, hs, ht);
                         Mark(hr.Steiner != Recovery.Run(hp, hs).Steiner || Facets.Verify(hp, hs, ht, hr).Count != 0, "hull-0 (a present facet gets no point)");
@@ -368,17 +398,15 @@ namespace TetCdtReference
                     catch (NotTerminated) { killed = true; why += " cap"; }
                     catch (Facets.Unresolved) { killed = true; why += " unresolved"; }
                     finally { Facets.Mutation = FMutant.None; }   // any other exception is a defect of the test and fails the run
-                    if (m == FMutant.TieAlwaysEncroached && !killed) Console.WriteLine("INFO hand mutant TieAlwaysEncroached SURVIVES: the stop rule skips covered facets, so the tie rule is reached only for a facet that is missing in one insertion order, and the suite has no such case with a tie on a triple that is a face in both orders");
-                    else Check(killed, "hand mutant " + m + " is killed by:" + why);
+                    Check(killed, "hand mutant " + m + " is killed by:" + why);
                 }
                 // verifier mutants: the negative control (segment recovery only, the facet is not covered) must be flagged by an unmutated Verify and missed by the mutants
                 foreach (Facets.VMutant vm in new[] { Facets.VMutant.AcceptBelow, Facets.VMutant.OneOrder })
                 {
-                    var (pts, segs, tris) = PiercedCorner(); var s0 = Recovery.Run(pts, segs);
+                    var (pts, segs, tris) = vm == Facets.VMutant.OneOrder ? Five() : PiercedCorner(); var s0 = Recovery.Run(pts, segs);
                     Facets.VerifyMutation = vm; bool flagged;
                     try { flagged = Facets.VerifyFails(pts, segs, tris, s0.Points, s0.Chains, s0.InputCount); } finally { Facets.VerifyMutation = Facets.VMutant.None; }
-                    if (vm == Facets.VMutant.OneOrder) Console.WriteLine("INFO verifier mutant OneOrder: negative control " + (flagged ? "still flagged (order 0 already fails); a case where only the second insertion order fails is not in the suite" : "missed"));
-                    else Check(!flagged, "verifier mutant " + vm + " is killed by the negative control (it accepts the unrecovered facet)");
+                    Check(!flagged, "verifier mutant " + vm + " is killed by the negative control (it accepts the unrecovered facet)");
                 }
             }
             finally { Recovery.Cap = savedCap; }

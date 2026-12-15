@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum FMutant { None, Skip, Centroid, NoSegCheck, OffPlaneBlind, TieAlwaysEncroached, AlwaysRefine }
+    public enum FMutant { None, Skip, Centroid, NoSegCheck, OffPlaneBlind, TieAlwaysEncroached, AlwaysRefine, NoTie, StopOneOrder, CentreOffPlane, NoObtuse }
 
     /// <summary>Facet recovery of the reference CDT (milestone 2; pre-registration: issue 2736, "Step 1, milestone 2"): the classical conforming-Delaunay
     /// route (Shewchuk 2002, Terminator/Pyramid facet rule, papers only). Per input triangle the points that lie in the closed triangle are
@@ -98,21 +98,24 @@ namespace TetCdtReference
                 foreach (var (x, y) in new[] { (f.A, f.B), (f.B, f.C), (f.C, f.A) })
                     if (!segs.Any(s => (s.u == x && s.v == y) || (s.u == y && s.v == x))) throw new InvalidPlc("a triangle edge is not an input segment");
             CheckPlc(input, segs, tris);
+            int actions = 0;
             for (;;)
             {
                 Recovery.Fix(st);
                 if (!Step(st, facets)) break;
+                actions++;
             }
             var r = Recovery.Finish(st);
-            return new FacetResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount };
+            return new FacetResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount, Actions = actions };
         }
 
         /// <summary>Exact PLC check for integer input: no input segment meets an input triangle except in a vertex that is an endpoint of the segment and a vertex of the
         /// triangle, or along an edge of the triangle that the segment is. Since every triangle edge is an input segment, this covers a segment piercing a facet and two
-        /// triangles crossing. A segment lying in the plane of a triangle (not its edge) is rejected when an endpoint is inside the closed triangle or the segment crosses an edge
-        /// of it in its interior; two coplanar triangles that overlap without a vertex of one inside the other (a star of David) are not detected: stated limit.</summary>
+        /// triangles crossing. A segment lying in the plane of a triangle (not its edge) is rejected when an endpoint is inside the triangle or on its boundary without being a vertex, or both endpoints are in the closed triangle; a free segment that ends inside an edge of a triangle is rejected too (stricter than a PLC needs);
+        /// a coplanar segment that leaves from a vertex through the interior, or crosses an edge from outside, is not detected; two coplanar triangles that overlap without a vertex of one inside the other (a star of David) are not detected: stated limit.</summary>
         public static void CheckPlc(IList<Pt> pts, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris)
         {
+            if (pts.Any(q => !q.W.IsOne)) throw new ArgumentException("integer input points only");
             foreach (var t in tris)
             {
                 var f = MakeFacet(pts, t);
@@ -129,9 +132,10 @@ namespace TetCdtReference
                     {
                         int lu = Locate(pts, a, b, c, f.E, pu), lv = Locate(pts, a, b, c, f.E, pv);
                         bool uVert = vert.Contains(u), vVert = vert.Contains(v);
-                        if ((lu == 2 || lv == 2) || (lu > 0 && !uVert && lv > 0 && !vVert) || (lu > 0 && lv > 0 && !(uVert || vVert)))
+                        // a coplanar segment (not a triangle edge) is rejected when an endpoint is inside the triangle or on its boundary without being a vertex of it, or both are in it
+                        if (lu == 2 || lv == 2 || (lu > 0 && lv > 0) || (lu == 1 && !uVert) || (lv == 1 && !vVert))
                             throw new InvalidPlc("segment " + u + "-" + v + " lies in triangle " + f.A + "," + f.B + "," + f.C);
-                        continue;   // coplanar segments crossing an edge from outside are not detected (stated limit)
+                        continue;   // a coplanar segment that starts at a vertex and leaves the triangle through its interior, or crosses an edge from outside, is not detected (stated limit)
                     }
                     Pt x;
                     if (du.IsZero) x = pu; else if (dv.IsZero) x = pv; else x = Pt.Lerp(pu, pv, du, du - dv);
@@ -157,7 +161,7 @@ namespace TetCdtReference
                 {
                     if (d1 == null) { d1 = new Dt3(pts); d2 = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
                     var c1 = Coverage(pts, f, d1); var c2 = Coverage(pts, f, d2);
-                    if (Cmp(c1.sum, c1.total) == 0 && Cmp(c2.sum, c2.total) == 0) continue;
+                    if (Cmp(c1.sum, c1.total) == 0 && (Mutation == FMutant.StopOneOrder || Cmp(c2.sum, c2.total) == 0)) continue;
                 }
                 Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
                 var members = Enumerable.Range(0, pts.Count).Where(i => Locate(pts, a, b, c, f.E, pts[i]) > 0).ToList();
@@ -184,7 +188,8 @@ namespace TetCdtReference
                             bool encroached = strict;
                             if (!encroached && tie)
                             {
-                                if (Mutation == FMutant.TieAlwaysEncroached) encroached = true;
+                                if (Mutation == FMutant.NoTie) encroached = false;
+                                else if (Mutation == FMutant.TieAlwaysEncroached) encroached = true;
                                 else
                                 {
                                     if (d1 == null) { d1 = new Dt3(pts); d2 = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
@@ -195,6 +200,8 @@ namespace TetCdtReference
                             Act(st, f, i, j, k);
                             return true;
                         }
+                // not covered, and no encroached triple: fail closed (never return an unrecovered result)
+                if (Mutation != FMutant.AlwaysRefine) throw new Unresolved("facet " + f.A + "," + f.B + "," + f.C + " is not covered and no triple of its points is encroached");
             }
             return false;
         }
@@ -217,6 +224,7 @@ namespace TetCdtReference
                                 pts[i].Z * pts[j].W * pts[k].W + pts[j].Z * pts[i].W * pts[k].W + pts[k].Z * pts[i].W * pts[j].W,
                                 3 * pts[i].W * pts[j].W * pts[k].W);
             else centre = Circumcentre(pts[i], pts[j], pts[k]);
+            if (Mutation == FMutant.CentreOffPlane) centre = new Pt(centre.X * 1000 + 0, centre.Y * 1000, centre.Z * 1000 + centre.W, centre.W * 1000);
             bool inside = Locate(pts, pts[f.A], pts[f.B], pts[f.C], f.E, centre) == 2;
             if (Recovery.Trace) Console.WriteLine("facet " + f.A + "," + f.B + "," + f.C + " encroached triple " + i + "," + j + "," + k + " centre inside " + inside + " " + centre);
             if (!inside || Mutation != FMutant.NoSegCheck)
@@ -228,7 +236,7 @@ namespace TetCdtReference
                 // an obtuse sub-triangle: its apex is strictly inside the open diametral ball of its longest edge, a sub-segment that the milestone 1 rule may have accepted as
                 // a tetrahedralization edge although it is not a Gabriel edge; the lemma of the facet rule needs that encroachment. Only the three vertices of the triple count
                 // (a wider scan splits every non-Gabriel sub-segment next to the facet and runs into a descent at the input vertex).
-                if (!inside)
+                if (!inside && Mutation != FMutant.NoObtuse)
                     for (int s = 0; s < st.Chains.Count; s++)
                         for (int m = 0; m + 1 < st.Chains[s].Count; m++)
                         {
@@ -247,7 +255,7 @@ namespace TetCdtReference
 
         public sealed class FacetResult
         {
-            public List<Pt> Points; public List<List<int>> Chains; public int InputCount;
+            public List<Pt> Points; public List<List<int>> Chains; public int InputCount; public int Actions;   // Actions: how many times the facet stage acted (point inserted or sub-segment split)
             public int Steiner { get { return Points.Count - InputCount; } }
         }
 

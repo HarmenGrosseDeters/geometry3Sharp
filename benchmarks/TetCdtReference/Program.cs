@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 
 namespace TetCdtReference
@@ -10,6 +11,14 @@ namespace TetCdtReference
             if (args.Length > 0 && args[0] == "facets") { if (Environment.GetEnvironmentVariable("REGCOUNT") != null) FacetTests.RegisteredCount = int.Parse(Environment.GetEnvironmentVariable("REGCOUNT")); Recovery.Cap = args.Length > 1 ? int.Parse(args[1]) : 150; Recovery.Trace = Environment.GetEnvironmentVariable("TRACE") != null; return FacetTests.Run(args.Length > 2 ? args[2] : null) == 0 ? 0 : 1; }
             if (args.Length > 2 && args[0] == "facetstats") { FacetTests.Stats(int.Parse(args[1]), int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0); return 0; }
             if (args.Length > 2 && args[0] == "plcstats") { FacetTests.PlcStats(int.Parse(args[1]), int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0); return 0; }
+            if (args.Length > 0 && args[0] == "five")
+            {
+                var f5 = FacetTests.Five();
+                Recovery.Trace = true;
+                var rr = Facets.Run(f5.Item1, f5.Item2, f5.Item3); Console.WriteLine("steiner " + rr.Steiner + " " + string.Join(" ", rr.Points.Skip(rr.InputCount)) + " actions " + rr.Actions);
+                var s0 = Recovery.Run(f5.Item1, f5.Item2); Console.WriteLine("segments only " + s0.Steiner + " verify-fails " + Facets.VerifyFails(f5.Item1, f5.Item2, f5.Item3, s0.Points, s0.Chains, s0.InputCount));
+                return 0;
+            }
             if (args.Length > 1 && args[0] == "plccase")
             {
                 var rnd = new Random(2026); System.Collections.Generic.List<Pt> pp = null; System.Collections.Generic.List<(int, int)> ss = null; System.Collections.Generic.List<(int, int, int)> tt = null;
