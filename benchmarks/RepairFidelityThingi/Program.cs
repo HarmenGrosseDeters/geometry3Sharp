@@ -223,6 +223,22 @@ static class Program
         }
         FarStats("", result);
         foreach (var kv in Captured) FarStats(kv.Key + "_", kv.Value);
+        {   // (PROBE of #2889) the same Apply with the needle flips of MeshPostRepairCleanup switched off
+            row["needle_flips"] = MeshPostRepairCleanup.ProbeNeedleFlips;
+            Captured.Clear();
+            MeshPostRepairCleanup.ProbeNoNeedleFlip = true;
+            try {
+                var r2 = new MeshRobustRepair(new DMesh3(mesh0)) { SafeRounding = true };
+                bool ok2 = r2.Apply();
+                row["noflip_ok"] = ok2; row["noflip_path"] = r2.ResultPath.ToString(); row["noflip_tris_out"] = r2.Mesh?.TriangleCount ?? 0;
+                row["noflip_reason"] = r2.ResultReason;
+                if (ok2 && r2.Mesh != null && r2.Mesh.TriangleCount > 0) {
+                    FarStats("noflip_result_", r2.Mesh);
+                    row["noflip_clean"] = MeshRobustRepair.NotCleanReason(r2.Mesh, true) == "";
+                }
+                foreach (var kv in Captured) if (kv.Key.StartsWith("st_cleanup")) FarStats("noflip_" + kv.Key + "_", kv.Value);
+            } finally { MeshPostRepairCleanup.ProbeNoNeedleFlip = false; }
+        }
         // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
         // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
         Mark("wn_matrix");

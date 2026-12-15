@@ -204,6 +204,8 @@ namespace gs
 
         // Degenerate triangles are either "needles" (one very short edge, collapse it) or
         // "caps" (one vertex near the opposite edge, flip that edge).
+        public static bool ProbeNoNeedleFlip;   // (PROBE of #2889, not for merge)
+        public static int ProbeNeedleFlips;
         int fix_degenerate_triangles()
         {
             int nFixed = 0;
@@ -223,7 +225,7 @@ namespace gs
                     if (try_collapse(te[iShort])) { nFixed++; continue; }
                     if (refused(te[iShort])) continue;
                 }
-                if (try_flip(te[iLong], true)) { nFixed++; continue; }
+                if (ProbeNoNeedleFlip == false && try_flip(te[iLong], true)) { nFixed++; ProbeNeedleFlips++; continue; }
                 if (try_collapse(te[iShort])) { nFixed++; continue; }
                 refused(te[iShort]);
             }
