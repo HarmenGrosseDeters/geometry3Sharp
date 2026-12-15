@@ -138,7 +138,13 @@ static partial class Program
             if (worstT >= 0 && worstA > 1e12) {
                 var tri = mesh.GetTriangle(worstT); Vector3d cen = (mesh.GetVertex(tri.a) + mesh.GetVertex(tri.b) + mesh.GetVertex(tri.c)) / 3.0;
                 row["diag_needle_tri_dist_from_source_over_diag"] = (cen - ps).Length / diag; row["diag_needle_dij_to_corner_over_diag"] = Math.Min(dij[tri.a], Math.Min(dij[tri.b], dij[tri.c])) / diag;
-                var cut = new DMesh3(mesh); cut.RemoveTriangle(worstT, true, false);
+                var cut = new DMesh3(mesh); int removed = 0;
+                foreach (int tid in mesh.TriangleIndices()) {   // all triangles above 1e12
+                    var t2 = mesh.GetTriangle(tid); Vector3d a2 = mesh.GetVertex(t2.a), b2 = mesh.GetVertex(t2.b), c2 = mesh.GetVertex(t2.c);
+                    double lm2 = Math.Max((b2 - a2).Length, Math.Max((c2 - b2).Length, (a2 - c2).Length)), ar2 = (b2 - a2).Cross(c2 - a2).Length;
+                    if (ar2 <= 0 || lm2 * lm2 / ar2 > 1e12) { cut.RemoveTriangle(tid, true, false); ++removed; }
+                }
+                row["diag_cut_removed_triangles"] = removed;
                 foreach (int mult in new[] { 1, 16 }) {
                     var pc = new PolyhedralGeodesicDistance(cut) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * cut.VertexCount * mult };
                     var sc = pc.Compute(new[] { s }); row["diag_cut_x" + mult + "_status"] = sc.ToString(); row["diag_cut_x" + mult + "_windows"] = pc.Windows;
