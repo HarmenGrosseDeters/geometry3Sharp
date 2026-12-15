@@ -132,6 +132,7 @@ static partial class Program
             var s = make();
             bool ok = s.Compute();
             row[name + "_ms"] = sw.ElapsedMilliseconds;
+            if (s.RetriedOnSelfIntersections) row[name + "_retried_si"] = true;      // (#2665) the half-cell rerun of the self-intersection check
             bool overBudget = sw.Elapsed.TotalSeconds > budgetS;
             if (!ok || s.Result == null) {
                 row[name + "_reason"] = Head(s.ResultReason);
