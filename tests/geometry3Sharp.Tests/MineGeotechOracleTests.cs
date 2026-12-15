@@ -674,13 +674,41 @@ namespace geometry3Sharp.Tests
                     var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "4000"), 1e-3, 0.01, false, failX, 1, 0.3, avg);
                     Console.WriteLine($"S182 e3 depth {k} hMin {h} {(avg ? "averaged" : "standard")} failX {failX}: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
+            else if (cs == "e3one" && Environment.GetEnvironmentVariable("G3_S18_DIAG") == "1")
+            {
+                // call-discrepancy diagnosis (section 18.5): the same mesh object through the solver directly and through RunP2, with the runtime arguments logged
+                int k = int.Parse(Environment.GetEnvironmentVariable("G3_S18_DEPTH") ?? "2"); int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "300");
+                var mesh = SlopeMeshGraded(10.0, 10.0, k, hs[0], 5.0, 4, 8);
+                double sx = 0, sz = 0; foreach (var v in mesh.Vertices) { sx += v.x; sz += v.z; }
+                Console.WriteLine($"S185 mesh tets {mesh.Tets.Count} verts {mesh.Vertices.Count} sum x {sx:F6} sum z {sz:F6} depth {k} hMin {hs[0]}");
+                var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+                Console.WriteLine($"S185 props[0] gamma {props[0].UnitWeightKNPerM3} c {props[0].CohesionKPa} phi {props[0].FrictionDeg} E {props[0].YoungsKPa} nu {props[0].PoissonRatio}");
+                foreach (string how in (Environment.GetEnvironmentVariable("G3_S18_ORDER") ?? "direct,helper").Split(','))
+                {
+                    if (how == "direct")
+                    {
+                        Console.WriteLine($"S185 direct args: cap {cap} resTol 1e-3 fTol 0.01 stall false failX 0 capRaise 1");
+                        var rr = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, cap, 1e-3, 0.01, false, 0.0, 1);
+                        Console.WriteLine($"S185 direct: ok={rr.Ok} F={rr.StrengthReductionFactor:F4} it={rr.Iterations} err={rr.Error}");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"S185 helper args: gamma 20 c 40 cap {cap} resTol 1e-3 fTol 0.01 stall false failX 0 capRaise 1 nu 0.3 volAvg false");
+                        try { var r2 = RunP2(mesh, 20.0, 40.0, cap, 1e-3, 0.01, false, 0.0, 1, 0.3, false); Console.WriteLine($"S185 helper: F={r2.f:F4} it={r2.iters}"); }
+                        catch (Exception ex) { Console.WriteLine("S185 helper threw: " + ex.Message); }
+                    }
+                }
+            }
             else if (cs == "e3one")
             {
                 int k = int.Parse(Environment.GetEnvironmentVariable("G3_S18_DEPTH") ?? "2");
                 foreach (double h in hs)
                 {
-                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
-                    Console.WriteLine($"S182 e3 depth {k} hMin {h} averaged: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                    double failX = double.Parse(Environment.GetEnvironmentVariable("G3_S18_FAILX") ?? "50", System.Globalization.CultureInfo.InvariantCulture);
+                    bool avg = Environment.GetEnvironmentVariable("G3_S18_STD") != "1";
+                    int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "4000");
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, cap, 1e-3, 0.01, false, failX, 1, 0.3, avg);
+                    Console.WriteLine($"S182 e3 depth {k} hMin {h} {(avg ? "averaged" : "standard")} failX {failX} cap {cap}: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
             }
             else if (cs == "e5")
