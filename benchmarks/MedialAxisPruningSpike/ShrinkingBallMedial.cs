@@ -20,10 +20,11 @@ namespace MedialAxisPruningSpike
 
     /// <summary>
     /// Pre-registered Round 3 alternative skeleton source (papers only, zero GPL):
-    /// Sphere-Shrinking Medial Axis Extraction (Ma, Bae &amp; Choi 2012; Dey &amp; Zhao 2004;
-    /// Jalba, Kustra &amp; Telea 2013; Peters 2018) with two-pass remesh-neutral ball consolidation,
-    /// surface-pullback + 1.05-Gabriel edges, surface-crossing guard, and Whitehead / GF(2)
-    /// 3-cell collapse producing a standard MedialExtractionResult for MedialPruningRunner.EvaluateRule.
+    /// Sphere-Shrinking Medial Axis Extraction (Ma, Bae, Hu &amp; Kim 2012; Dey &amp; Zhao 2004;
+    /// background shrinking-ball dual context: Jalba, Kustra &amp; Telea 2013; Peters 2018) with
+    /// two-pass remesh-neutral ball consolidation, surface-pullback + 1.05-Gabriel edges,
+    /// surface-crossing guard, and Whitehead / GF(2) 3-cell collapse producing a standard
+    /// MedialExtractionResult for MedialPruningRunner.EvaluateRule.
     /// </summary>
     public sealed class ShrinkingBallMedialExtractor
     {
