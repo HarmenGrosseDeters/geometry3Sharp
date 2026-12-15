@@ -99,9 +99,22 @@ static partial class Program
             }
             minAng.Sort(); row["diag_tri_minangle_p1"] = tn > 0 ? minAng[tn / 100] : 0; row["diag_tri_minangle_min"] = tn > 0 ? minAng[0] : 0;
             row["diag_share_below_1deg"] = tn > 0 ? (double)small1 / tn : 0;
+            {   // shape of the mesh (#2208, id 129288): aspect ratio (longest edge over the smallest height), edge length ratio, count of near-degenerate triangles and of vertices of high valence
+                var asp = new List<double>(); double emin = double.MaxValue, emax = 0; int zeroArea = 0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                    double l1 = (b - a).Length, l2 = (c - b).Length, l3 = (a - c).Length, lm = Math.Max(l1, Math.Max(l2, l3));
+                    emin = Math.Min(emin, Math.Min(l1, Math.Min(l2, l3))); emax = Math.Max(emax, lm);
+                    double area2 = (b - a).Cross(c - a).Length; if (area2 <= 0) { ++zeroArea; asp.Add(double.PositiveInfinity); continue; }
+                    asp.Add(lm * lm / area2);
+                }
+                asp.Sort(); row["diag_aspect_p50"] = asp.Count > 0 ? asp[asp.Count / 2] : 0; row["diag_aspect_p99"] = asp.Count > 0 ? asp[asp.Count * 99 / 100] : 0; row["diag_aspect_max"] = asp.Count > 0 ? asp[asp.Count - 1] : 0;
+                row["diag_edge_min_over_diag"] = emin / diag; row["diag_edge_max_over_diag"] = emax / diag; row["diag_zero_area"] = zeroArea;
+                int maxVal = 0; foreach (int vid in mesh.VertexIndices()) maxVal = Math.Max(maxVal, mesh.GetVtxEdgeCount(vid)); row["diag_max_valence"] = maxVal;
+            }
             row["diag_default_budget"] = 64L * mesh.VertexCount;
             { var p0 = Process.GetCurrentProcess(); p0.Refresh(); row["diag_baseline_peak_ws_mb"] = p0.PeakWorkingSet64 / 1048576.0; }
-            foreach (int mult in new[] { 1, 4, 16 }) {
+            foreach (int mult in new[] { 1, 16, 64, 256 }) {
                 GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                 long baseHeap = GC.GetTotalMemory(true), peak = baseHeap; bool stop = false;
                 var sampler = new System.Threading.Thread(() => { while (!stop) { peak = Math.Max(peak, GC.GetTotalMemory(false)); System.Threading.Thread.Sleep(5); } }) { IsBackground = true };
