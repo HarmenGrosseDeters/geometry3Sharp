@@ -100,7 +100,7 @@ Running Z3 exact real-arithmetic models (`tools/Z3Pilot/medial_pruning_flow.py`)
 
 ### 5.2 Z3 Formal Obligations & Solver-Verified Rational Witnesses
 
-Running `tools/Z3Pilot/test_medial_pruning_flow.py` checks 42 quantifier-free `QF_NRA`/`QF_LRA` obligations (11 `UNSAT` theorems paired with 11 `SAT` non-vacuity and 10 controlled `__control_*` mutants, plus 9 `SAT` counterexamples and 1 symmetric exact-tie witness) in `0.51 s` (`unittest 1.03 s`). Extracted exact rational witnesses (`--witnesses`, $\delta = 1$):
+Running `tools/Z3Pilot/test_medial_pruning_flow.py` checks 42 quantifier-free `QF_NRA`/`QF_LRA` obligations (11 `UNSAT` theorems paired with 11 `SAT` non-vacuity and 10 controlled `__control_*` mutants, plus 9 `SAT` counterexamples and 1 symmetric exact-tie witness; summary in [`z3_summary.txt`](../../benchmarks/MedialAxisPruningSpike/results/z3_summary.txt)) in `0.51 s` (`unittest 1.03 s`). Extracted exact rational witnesses (`--witnesses`, $\delta = 1$):
 
 | Obligation ID | Z3 Result | Solver Witness ($\delta = 1$) / Mutant Scope | Procedural C# Fixture Spec |
 |---|---|---|---|
@@ -124,54 +124,140 @@ Proven `UNSAT` theorems across all reals (+ paired `__control_*` mutants verifie
 - **`unsat_kirchhoff_monotone_accumulation` & `unsat_carried_depth_subdivision_invariance`:** Non-negative bottom-up flow guarantees $Q(\text{parent}) \ge Q(\text{child})$, conservation $Q(\text{root}) = \sum v_i$, and invariance under footprint subdivision (disproved for unweighted segment averaging via `SAT` mutant).
 - **`unsat_cycle_guard_preserves_handle`:** On the 4-vertex cycle-plus-leaf model (`e01,e12,e20` triangle plus leaf `e23`), restricting pruning to simple degree-1 leaves preserves $\beta_1 = 1$ regardless of edge depth scores; disabling the leaf guard breaks $\beta_1$ to `0` (`SAT`).
 
-## 6. Step 3 Spike Implementation, Invariances, Mutants & Procedural Canaries
+## 6. Step 3 Spike Implementation, Base-Complex Reduction, Invariances, Mutants & Known-Gain Canaries
 
-The Step 3 prototype ([`benchmarks/MedialAxisPruningSpike/`](../../benchmarks/MedialAxisPruningSpike/README.md)) builds on untouched built `geometry3Sharp` primitives (`Delaunay3`, `DMeshAABBTree3` / `FastWindingNumber`, `MeshWallThickness.InscribedSphere`, `Remesher`, and `ExactMeshBoolean`). No `mesh_ops/` or core library code was modified.
+The Step 3 prototype ([`benchmarks/MedialAxisPruningSpike/`](../../benchmarks/MedialAxisPruningSpike/README.md)) builds on untouched `geometry3Sharp` primitives (`Delaunay3`, `DMeshAABBTree3` / `FastWindingNumber`, `MeshWallThickness.InscribedSphere`, `Remesher`, and `ExactMeshBoolean`). Zero `mesh_ops/` or core library files were modified. Committed outputs reside under [`results/`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_summary.md): [`canary_results.csv`](../../benchmarks/MedialAxisPruningSpike/results/canary_results.csv), [`thingi50_results.csv`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_results.csv), [`thingi50_summary.md`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_summary.md), and [`z3_summary.txt`](../../benchmarks/MedialAxisPruningSpike/results/z3_summary.txt).
 
-- **Exact 2-complex & flow peeling:** Classifies interior Voronoi vertices (`WindingNumber > 0.99` on barycenter and corner midpoints), retains coplanar interior tets, partitions surface footprint area by solid angle (`100.0%` conservation across 9 clean canaries), and peels `CarriedFlowTet`/`CarriedFlowExcl` via Whitehead collapse: Type-1 simple-edge face peeling (pushforward without redistributing discarded faces' carried flow to co-incident sheets) and Type-2 simple-leaf vertex/edge Kirchhoff accumulation.
-- **Reproducibility & invariances (`--self-test`):** Passes `2^k` scaling bit-identity across `k in {-20, -10, 0, +10, +20}`, permutation determinism (`canary_y_junction_tube` `DD65D076DA68DC4A`, `canary_torus_handle` `9E3B665D0050B905`, `z3_cex_length_spike_vs_stub` `5004DB246D9D3299`), noise repeatability (`302622388EC1AEF7`), runner reuse parity, and rigid similarity (`rot90+trans` Chamfer `0.07%`; `utm+rot90` `0.05%`; `rot37_irr+trans` `0.94%`, all Betti `(1,0,0)`).
-- **Hand-applied mutants (`--mutants`, 5/5 KILLED):** (1) `DeskNoteThresholdDelta` ($\tau = \delta$ vs $\delta/2$) drops `z3_cex_desk_note_3d_tube` from `2164N/922F` (`gap=0.0000`) to `1301N/486F` (`gap=0.0635`); (2) `DisableCycleGuard` breaks `canary_torus_handle` Betti `(1,1,0)` `286N` into `(51,0,0)` `102N` ($\beta_1: 1 \to 0$); (3) `DisableKirchhoffAccum` alters `2164N/922F` to `2588N/1129F`; (4) `DisableBallClip` alters `2164N/922F` to `2207N/951F`; (5) `DisableCanonicalSort` flips checksum `C8DBE9EEBBC17011 != D7A468A0BE9CC9F7`.
+- **Interior 2-complex & 4-phase Betti-preserving base reduction (`ReduceBaseComplex`):** Before any pruning rule scores edges, a homotopy-preserving base-complex simplifier reduces raw Delaunay dual fragmentation while retaining genuine 2D sheets (`canary_unit_box_dense`, Z3 slabs/fins):
+  - *Phase 0a/0b & Phase 1 (swallowed Whitehead collapse with sheet-preserving rim guard):* Classifies swallowed interior Voronoi vertices/edges against parent balls via exact binary BVHs, and collapses swallowed free triangle/edge pairs without eroding genuine sheet rims.
+  - *Phase 2 (component-atomic origin-tracked ribbon peel, $\beta = 0.55$):* Strips spurious sliver sheet rims along boundary ribbons atomically per connected sheet component.
+  - *Phase 3 (BVH carried-ball leaf collapse, $\eta = 0.22$):* Collapses simple tubular leaf vertices already covered by parent inscribed balls.
+  - *Phase 4 (degree-2 swallowed bridge contraction with cycle guard):* Contracts degree-2 globally swallowed 1D bridge chains via a work queue while preserving handle loops (`!alreadyConnected`).
+  - *Remesh-neutral site subdivision:* Uniformly splits edges above `0.25` (up to `<= 6` segments via `Math.Ceiling(maxEdgeLen / 0.14)` without source-mesh-dependent coarsening).
+- **Exact `SphereLuneVolume` & flow pruning:** Rewrites $R \approx r$ lune overlap terms against catastrophic cancellation (`R - r` factorization), partitions surface footprint area by solid angle, and peels `CarriedFlowTet` / `CarriedFlowExcl` via simple-edge (Type-1) and simple-leaf (Type-2) Kirchhoff accumulation.
+- **Reproducibility & invariances (`--self-test`):**
+  - `2^k` uniform scaling bit-identity (`4/4` across $2^{-10}..2^{10}$): `canary_clean_tube = 16F247512A91BCE1`, `canary_torus_handle = C8A8DB8CEC6D7C01`, `canary_y_junction_tube = A5041D516D96CFBB`, `z3_cex_length_spike_vs_stub = 2C9883760D388382`.
+  - Triangle-order permutation determinism (`4/4` bit-identical) and `1%` noise repeatability (`canary_y_junction_tube = EECFC20205420651`).
+  - Exact `350x350` brute-force Hausdorff parity (`deltaChmf=0.00E+000, deltaHaus=0.00E+000`) and `SphereLuneVolume` cancellation stress test at `R=1+1e-11, r=1, d=1e-9` (`Stable=3.204739E-009` vs `Legacy=0.000000E+000`).
+  - `Similarity.All()` 8-frame invariance: `canary_clean_tube` (`exp=1`: `8/8 PASS`, `B=1, L=2, Betti=(1,0,0), Chmf<=0.06%, 2S-Haus<=2.20%`), `canary_torus_handle` (`exp=1`: `8/8 PASS`, `B=1, L=0, Betti=(1,1,0), Chmf<=0.11%, 2S-Haus<=1.74%`), `canary_y_junction_tube` (`exp=3`: `8/8 PASS`, `B=3, L=3, Betti=(1,0,0), Chmf=0.00%, 2S-Haus<=0.27%`); symmetric `z3_exact_tie_4x1_stub` gives `3 PASS` (`identity`, `scale 2^-10`, `scale 2^10`, `B=51`) + `5 TIE-SENSITIVE PASS` (`B` varies `11..58`, `Betti=(1,0,0)`).
+- **Hand-applied mutants (`--mutants`, `6/6 KILLED`):**
+  1. `DeskNoteThresholdDelta`: `base=(917N,489F) gap=0.0000` -> `mut=(546N,211F) gap=0.1203`.
+  2. `DisableCycleGuard`: `canary_torus_handle` `baseBetti=(1,1,0) nodes=162` -> `mutBetti=(3,0,0) nodes=3`.
+  3. `DisableKirchhoffAccum`: `z3_cex_desk_note_3d_tube` `base=(917N,489F)` -> `mut=(995N,559F)`.
+  4. `DisableBallClip`: `z3_cex_desk_note_3d_tube` `base=(917N,489F)` -> `mut=(959N,516F)`.
+  5. `DisableCanonicalSort`: `clean=3D213292B91CFFA7` -> `perm=92AF52B979D89E09`.
+  6. `DisableBaseCollapse`: `canary_y_junction_tube` `base=(689N,3B)` -> `mut=(6043N,2B)`.
 
-| Procedural Canary ($\delta$, tris) | `RawVoronoi` Clean `N/F/B (b)` | `LengthPrune2x` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` `cov%` (C/N) |
+### 6.1 Structural Known-Gain Canaries & Sheet-Preservation Controls (`CANARY GATE: VALID`)
+
+On clean and `1x`/`2x` remeshed structural canaries, `ReduceBaseComplex` removes raw dual fragmentation (`2440N -> 51N`, `2385N -> 162N`, `6043N -> 689N` on clean tube/torus/Y-tube), yielding exact expected branch counts (`B = 1, 1, 3`) and `0.0%` `iso1x -> iso2x` branch drift while preserving genuine 2D sheets on `canary_unit_box_dense` (`clean=1370F, iso1x=1349F, iso2x=3163F, noisy=1111F`, `S=1` large sheet in `RawVoronoi` on all 4). On `1%`-noisy structural canaries measured against analytical ground-truth skeletons (`GT_SpurB` and `GT_Loss%`), `CarriedFlowExcl` cuts `GT_SpurB` by `88.3%` (`9` vs `77`), `94.8%` (`5` vs `97`), and `81.2%` (`31` vs `165`) relative to `LengthPrune2x` at equal or lower `GT_Loss%` (note that `RawVoronoi` post-`BaseCollapse` itself already has `GT_SpurB = 5, 0, 2` before single-triangle Type-1 rim peeling fragments noisy rims into extra small sheet islands):
+
+| Canary (`expB`, `expBetti`) | Variant | `RawPre -> RawBase` (`N/F/B`) | `RawVoronoi` `GT_SpurB` / `GT2SH` | `LengthPrune2x` `B` / `GT_SpurB` / `Loss%` | `LambdaMA1x` `B` / `Betti` | `CarriedFlowExcl` `N/F/B` (`S:sm/lg`) / `GT_SpurB` / `Loss%` / `GT2SH` |
+|---|---|---|---|---|---|---|
+| `canary_clean_tube` (`1`, `(1,0,0)`) | `clean` | `2440/1601/1 -> 51/0/1` | `0` / `1.75%` | `1` / `0` / `1.75%` | `1` / `(1,0,0)` | `47/0/1 (0:0/0)` / `0` / `1.75%` / `1.75%` |
+| `canary_clean_tube` (`1`, `(1,0,0)`) | `iso1x` | `4028/3096/1 -> 512/0/1` | `0` / `1.28%` | `1` / `0` / `2.88%` | `1` / `(1,0,0)` | `499/0/1 (0:0/0)` / `0` / `2.13%` / `2.13%` |
+| `canary_clean_tube` (`1`, `(1,0,0)`) | `iso2x` | `8364/6464/1 -> 750/0/1` | `0` / `1.24%` | `1` / `0` / `2.93%` | `1` / `(1,0,0)` | `734/0/1 (0:0/0)` / `0` / `2.41%` / `2.41%` |
+| `canary_clean_tube` (`1`, `(1,0,0)`) | `noisy (1%)` | `2607/1767/3 -> 1344/763/6` | `5` / `7.78%` | `78` / `77` / `1.81%` | `6` / `(1,0,0)` | `946/460/10 (4:3/1)` / `9` / `1.81%` / `7.00%` |
+| `canary_torus_handle` (`1`, `(1,1,0)`) | `clean` | `2385/1617/1 -> 162/0/1` | `0` / `1.76%` | `1` / `0` / `1.76%` | `1` / `(1,1,0)` | `162/0/1 (0:0/0)` / `0` / `1.76%` / `1.76%` |
+| `canary_torus_handle` (`1`, `(1,1,0)`) | `iso1x` | `4128/3196/1 -> 556/0/1` | `0` / `1.63%` | `1` / `0` / `1.63%` | `1` / `(1,1,0)` | `556/0/1 (0:0/0)` / `0` / `1.63%` / `1.63%` |
+| `canary_torus_handle` (`1`, `(1,1,0)`) | `iso2x` | `7164/5393/1 -> 835/0/1` | `0` / `0.85%` | `1` / `0` / `0.85%` | `1` / `(1,1,0)` | `835/0/1 (0:0/0)` / `0` / `0.85%` / `0.85%` |
+| `canary_torus_handle` (`1`, `(1,1,0)`) | `noisy (1%)` | `2336/1568/1 -> 1189/667/1` | `0` / `8.35%` | `98` / `97` / `1.80%` | `1` / `(1,1,0)` | `1019/518/6 (3:2/1)` / `5` / `1.52%` / `8.23%` |
+| `canary_y_junction_tube` (`3`, `(1,0,0)`) | `clean` | `6043/4597/1 -> 689/0/3` | `0` / `1.24%` | `3` / `0` / `3.10%` | `3` / `(1,0,0)` | `680/0/3 (0:0/0)` / `0` / `2.20%` / `2.20%` |
+| `canary_y_junction_tube` (`3`, `(1,0,0)`) | `iso1x` | `5957/4435/1 -> 575/0/3` | `0` / `1.04%` | `3` / `0` / `2.76%` | `3` / `(1,0,0)` | `562/0/3 (0:0/0)` / `0` / `2.38%` / `2.38%` |
+| `canary_y_junction_tube` (`3`, `(1,0,0)`) | `iso2x` | `11663/8414/1 -> 708/0/3` | `0` / `1.26%` | `3` / `0` / `3.20%` | `3` / `(1,0,0)` | `692/0/3 (0:0/0)` / `0` / `2.47%` / `2.47%` |
+| `canary_y_junction_tube` (`3`, `(1,0,0)`) | `noisy (1%)` | `4308/2862/1 -> 2922/1750/5` | `2` / `6.98%` | `168` / `165` / `1.07%` | `5` / `(1,0,0)` | `2127/1128/34 (15:14/1)` / `31` / `0.89%` / `6.71%` |
+
+Summary of Z3 witness fixtures and the sheet-box control (`clean -> 1% noisy` `CarriedFlowExcl` vs `LengthPrune2x` in [`canary_results.csv`](../../benchmarks/MedialAxisPruningSpike/results/canary_results.csv)):
+
+| Fixture (`delta`, `tris`) | `RawVoronoi` Clean `N/F/B` (`Betti`) | `LengthPrune2x` Clean -> Noisy `B` | `CarriedFlowExcl` Clean -> Noisy `B` (`cov% C/N`) | Noisy `RawVoronoi` -> `CarriedFlowExcl` `Betti` |
 |---|---|---|---|---|
-| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `2240/1485/1 (1,0,0)` | `82 -> 103` (`21`) | `89 -> 49` (`0`) | `100.0 / 99.7%` |
-| `z3_cex_lambda_rib_vs_slab_bump` (`1`, `1052`) | `1510/982/1 (1,0,0)` | `46 -> 80` (`34`) | `33 -> 23` (`0`) | `100.0 / 99.5%` |
-| `z3_cex_sat_fin_on_ball` (`1`, `2516`) | `2919/1662/1 (1,0,0)` | `28 -> 251` (`223`) | `15 -> 92` (`77`) | `100.0 / 100.0%` |
-| `z3_cex_desk_note_3d_tube` (`1`, `654`) | `3155/2109/1 (1,0,0)` | `103 -> 184` (`81`) | `185 -> 220` (`35`) | `100.0 / 99.2%` |
-| `z3_exact_tie_4x1_stub` (`1`, `1052`) | `4265/2826/1 (1,0,0)` | `107 -> 169` (`62`) | `76 -> 70` (`0`) | `100.0 / 99.9%` |
-| `canary_cylinder_clean` (`0.15`, `2028`) | `2964/1951/1 (1,0,0)` | `66 -> 141` (`75`) | `7 -> 77` (`70`) | `100.0 / 99.9%` |
-| `canary_torus_handle` (`0.12`, `576`) | `2092/1492/1 (1,1,0)` | `49 -> 67` (`18`) | `13 -> 11` (`0`, `(1,1,0)`) | `100.0 / 100.0%` |
-| `canary_y_junction_tube` (`0.04`, `1242`) | `24251/18417/7 (1,0,0)` | `816 -> 1092` (`276`) | `729 -> 808` (`79`) | `100.0 / 100.0%` |
-| `canary_unit_box_dense` (`0.1`, `1452`) | `2110/1385/1 (1,0,0)` | `1 -> 67` (`66`) | `3 -> 12` (`9`) | `100.0 / 100.0%` |
+| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `1550/997/4` (`(1,0,0)`) | `99 -> 72` | `43 -> 43` (`100.0 / 97.8%`) | `(1,0,7) -> (1,0,7)` |
+| `z3_cex_lambda_rib_vs_slab_bump` (`1`, `1052`) | `1175/727/12` (`(1,0,0)`) | `61 -> 65` | `33 -> 34` (`99.0 / 92.9%`) | `(1,0,0) -> (1,0,0)` |
+| `z3_cex_sat_fin_on_ball` (`1`, `2516`) | `411/238/6` (`(1,0,0)`) | `18 -> 21` | `8 -> 17` (`59.3 / 47.3%`) | `(1,0,0) -> (1,0,0)` |
+| `z3_cex_desk_note_3d_tube` (`1`, `654`) | `1149/678/2` (`(1,0,0)`) | `34 -> 65` | `13 -> 43` (`100.0 / 100.0%`) | `(1,0,0) -> (1,0,0)` |
+| `z3_exact_tie_4x1_stub` (`1`, `1052`) | `3563/2265/44` (`(1,0,0)`) | `109 -> 110` | `51 -> 58` (`99.7 / 99.8%`) | `(1,0,6) -> (1,0,6)` |
+| `canary_unit_box_dense` (`0.1`, `1452`) | `2093/1370/2` (`(1,0,0)`) | `1 -> 56` | `3 -> 6` (`100.0 / 94.4%`) | `(1,0,0) -> (1,0,0)` |
 
-## 7. Thingi10K 50-Model A/B Evaluation & Pre-Registered Kill-Rule Verdict
+## 7. Thingi10K 50-Model Evaluation, Equal-Feature-Loss Pareto Curve & Kill-Rule Verdict
 
-All 50 closed manifold Thingi10K meshes (`1,044`–`14,802` tris, fetched deterministically via `fetch_thingi_subset.py --out-dir <out-dir> --count 50 --seed 20261214`) were evaluated in two contiguous batches (`--skip 0 --limit 25` and `--skip 25 --limit 25 --append`) across `clean`, deterministic `0.5*delta` boundary noise (`delta = 0.01 * diag`), and an independent uniform isotropic `2x` remesh pair (`iso1x -> iso2x`, triangle ratio `median=1.97x`, `p90=2.17x`, `min=1.18x`, `max=2.61x`). Zero timeouts occurred across all 200 extractions (`Extract` clean: `median 495.1 ms`, `p90 2748.5 ms`, `max 15414.6 ms` on `id=99467`; `MeshWallThickness.InscribedSphere` baseline: `median 288.4 ms`, `p90 1206.9 ms`, `max 3142.0 ms`).
+All `50/50` closed manifold Thingi10K meshes (`1,044`–`14,802` tris, median `3,548` tris; fetched via `fetch_thingi_subset.py --out-dir <out-dir> --count 50 --seed 20261214`) were evaluated in six contiguous `--skip`/`--limit`/`--append` batches and aggregated alongside the live canary gate (`--canaries --summarize-csv`, [`thingi50_summary.md`](../../benchmarks/MedialAxisPruningSpike/results/thingi50_summary.md)) under registered parameters: `delta = 0.01 * diag`, registered `1%` boundary noise (`amp = 1.0 * delta`), and independent `Remesher` 5-pass projection pairs (`50/50` closed `iso1x -> iso2x` pairs, `0` dropped, triangle ratio median `1.97x`, p90 `2.17x`, `0` hard timeouts `> 60 s`).
 
-| Method | Clean `N/F/B/L` (med) | Noisy `SpurB` / `SpurL` (med/p90) | `redB` / `redL` vs `Len2x` | Noisy `Chmf%` | `Iso2x` Drift `B%`/`L%` | `Iso2x Chmf%` | `BettiBrk%` | `Cov%` / `Gap` (med) | `RuleMs` (med/p90) |
+- **Pre-collapse vs. post-`BaseCollapse` census (`RawPre -> RawBase`):** On clean inputs, medians move from `19124.5N / 13422.5F / 29B` (`S=1, C=23, Rc=1`) to `12740N / 6844F / 82B` (`S=6.5, C=74, Rc=0`); across `iso1x -> iso2x`, branch drift drops from `50.0%` (`p90 166.7%`) pre-collapse to `37.1%` (`p90 88.4%`) post-collapse (`abs_med dLargeS = 0.0`, `dCurve = 5.5`). Under `CarriedFlowExcl` (`0.5x`), residual Type-1 single-triangle sheet-rim nibbling raises `iso1x -> iso2x` drift back to `47.4%` (`p90 150.0%`; `abs_med dSmallS = 9.0, dCurve = 15.5`).
+- **`SphereLuneVolume` cancellation fix quantification (`CarriedFlowExcl` vs. `CarriedFlowExclLegacyLune`):** Across all `200` Thingi10K model-variants, `10/200` differ (`3` with branch deltas; `max|dNodes| = 4`, `max|dBranches| = 2`, `max|dGap/Diag| = 0.000E+000`), and `5/36` canary evaluations differ (`max|dBranches| = 2` on `z3_cex_lambda_rib_vs_slab_bump`, `z3_cex_sat_fin_on_ball`, and `z3_exact_tie_4x1_stub`). While fixing `R ~ r` cancellation improves numerical robustness, on coarse discrete meshes `SphereLuneVolume` still scales as $O(r^2 \Delta)$ against single-tet solid-angle `aAcc[u]` $O(h_{\text{mesh}}^2)$, introducing an $(r/h)^2$ coupling on finely tessellated patches near thick bodies.
+
+### 7.1 Dual Runtime Baselines (`ms` on Clean Thingi10K Variants)
+
+| Stage / Routine | Median (ms) | p90 (ms) | Max (ms) |
+|---|---|---|---|
+| `Extract (Delaunay + Winding + BaseCollapse)` | `1181.0` | `7613.3` | `23850.5` |
+| `BaseCollapse (within Extract)` | `508.1` | `3782.4` | `14661.5` |
+| `Rule only: LambdaMA1x (skeleton baseline)` | `34.9` | `275.1` | `940.0` |
+| `Rule only: CarriedFlowExcl (0.5x)` | `90.5` | `524.2` | `1825.0` |
+| `Total Extract + LambdaMA1x` | `1217.8` | `7840.4` | `24790.5` |
+| `Total Extract + CarriedFlowExcl` | `1269.0` | `8034.2` | `25675.4` |
+| `Existing MeshWallThickness(InscribedSphere)` | `270.9` | `797.6` | `2250.3` |
+
+- **Runtime ratios:** Total `(Extract + CarriedFlowExcl) / (Extract + LambdaMA1x)` = `1.03x` median (`1.09x` p90); rule-only `CarriedFlowExcl / LambdaMA1x` = `1.76x` median; `(Extract + CarriedFlowExcl) / MeshWallThickness(IS)` = `4.50x` median (`16.54x` p90). Only `1/50` clean models (`id=112920`, `9,296` tris) exceeds `20 s` (`Extract = 23,850.5 ms` = `9,188.9 ms` Delaunay/Winding + `14,661.5 ms` `BaseCollapse`, total `25,675.4 ms`); all `noisy`, `iso1x`, and `iso2x` runs finish within `14,186.4 ms`.
+
+### 7.2 Unconditional All-Methods Pareto Benchmark (50 Thingi10K Models, 1% Noise)
+
+Noisy `SpurB` below is `max(0, noisy.Branches - clean.Branches)` and `SpurB Pool` compares the 50-model sum against `LengthPrune2x` without filtering out zeros:
+
+| Method | Clean `N/F/B/L` (med) | Noisy `SpurB` (med/p90) | `SpurB` Pool vs `Len2x` | Noisy `Cov%` / `Gap` | Noisy `Chmf%` / `2SHaus%` | `Iso2x B%` (med/p90) | `Iso2x Chmf%` / `2SHaus%` | `Sheets (S/L)` / `Curve/Chord` | Rule `ms` (med/p90) |
 |---|---|---|---|---|---|---|---|---|---|
-| `RawVoronoi` | `19027/13289/35/19` | `393.5/2119` / `317.5/1538` | `-11.7% / -142.9%` | `0.53/0.90%` | `34.8% / 60.0%` | `0.51/0.78%` | `0.0%` | `100.00% / 0.0000` | `62.4 / 230.9` |
-| `LengthPrune1x` | `16170/10003/316/114` | `394.5/2582` / `190.0/729` | `-14.3% / -44.1%` | `0.53/0.97%` | `72.2% / 154.6%` | `0.51/0.79%` | `0.0%` | `100.00% / 0.0000` | `141.0 / 763.3` |
-| `LengthPrune2x` | `14610/6830/430/174` | `283.0/1987` / `103.5/403` | `0.0% / 0.0%` | `0.55/0.96%` | `82.7% / 113.2%` | `0.52/0.80%` | `0.0%` | `100.00% / 0.0000` | `165.5 / 766.2` |
-| `LengthPrune3x` | `13530/4954/457/169` | `282.0/1737` / `72.5/389` | `18.2% / 26.6%` | `0.58/1.03%` | `63.0% / 72.7%` | `0.52/0.79%` | `0.0%` | `99.90% / 0.0109` | `155.8 / 899.1` |
-| `LambdaMA1x` | `14922/9118/58/36` | `241.5/1135` / `182.0/743` | `37.4% / -71.1%` | `0.52/0.88%` | `66.2% / 99.2%` | `0.51/0.78%` | `70.0%` | `100.00% / 0.0000` | `42.8 / 227.1` |
-| `LambdaMA2x` | `10718/5786/68/49` | `118.0/701` / `88.5/542` | `65.9% / 2.2%` | `0.54/0.91%` | `61.9% / 60.1%` | `0.68/2.76%` | `88.0%` | `99.70% / 0.0129` | `30.4 / 199.3` |
-| `ThetaSMA30` | `15284/9552/104/64` | `238.0/1684` / `201.5/1332` | `21.8% / -97.8%` | `0.52/0.94%` | `51.9% / 63.5%` | `0.51/0.80%` | `92.0%` | `100.00% / 0.0000` | `44.7 / 206.0` |
-| `ThetaSMA60` | `13871/7888/136/75` | `468.0/1787` / `289.5/1293` | `-6.9% / -143.8%` | `0.51/0.96%` | `61.6% / 65.0%` | `0.51/0.81%` | `96.0%` | `100.00% / 0.0000` | `38.1 / 223.9` |
-| `CarriedFlowTet` | `14007/7172/234/2` | `115.5/1039` / `16.0/91` | `67.0% / 83.0%` | `0.55/0.85%` | `84.0% / 32.2%` | `0.54/0.80%` | `0.0%` | `100.00% / 0.0000` | `126.2 / 623.5` |
-| `CarriedFlowExcl` | `12547/6399/220/4` | `128.0/845` / `5.5/30` | `71.9% / 94.1%` | `0.53/0.84%` | `67.1% / 33.3%` | `0.53/0.81%` | `0.0%` | `100.00% / 0.0000` | `140.7 / 769.4` |
+| `RawVoronoi` | `12740/6844/82/44` | `251.0/1569` | `-38.0%` | `78.03%` / `0.0253` | `0.80%` / `6.00%` | `37.1%/88.4%` | `0.50%` / `3.29%` | `2/6` / `74/0` | `49.5/256.6` |
+| `LengthPrune0_5x` | `10841/5268/210/78` | `280.5/1592` | `-36.7%` | `77.66%` / `0.0257` | `0.81%` / `6.00%` | `38.8%/150.0%` | `0.51%` / `3.29%` | `48/10` / `161/0` | `65.2/430.0` |
+| `LengthPrune1x` | `10307/4907/279/102` | `252.5/1304` | `-22.3%` | `76.19%` / `0.0260` | `0.82%` / `6.00%` | `59.3%/164.4%` | `0.52%` / `3.32%` | `52/9` / `230/0` | `84.9/529.9` |
+| `LengthPrune2x` | `9112/4459/284/112` | `195.0/1075` | `0.0%` | `73.99%` / `0.0275` | `0.85%` / `5.91%` | `66.1%/154.9%` | `0.53%` / `3.45%` | `48/9` / `232/0` | `88.8/589.1` |
+| `LengthPrune3x` | `7980/4167/264/128` | `152.5/819` | `11.5%` | `70.52%` / `0.0294` | `0.88%` / `5.97%` | `67.0%/95.2%` | `0.53%` / `3.74%` | `48/8` / `238/0` | `115.1/562.9` |
+| `LengthPrune5x` | `6634/3597/258/96` | `135.5/863` | `22.6%` | `64.89%` / `0.0348` | `0.92%` / `6.33%` | `49.7%/76.5%` | `0.53%` / `4.22%` | `42/14` / `206/0` | `106.4/601.4` |
+| `LengthPrune8x` | `5528/2452/234/78` | `98.0/855` | `30.5%` | `60.48%` / `0.0430` | `1.09%` / `7.28%` | `43.1%/69.3%` | `0.58%` / `4.81%` | `30/12` / `184/0` | `122.3/639.7` |
+| `LambdaMA1x` | `10840/5810/102/70` | `248.5/1087` | `14.6%` | `73.36%` / `0.0264` | `0.80%` / `6.10%` | `52.5%/195.6%` | `0.52%` / `3.43%` | `2/4` / `99/1` | `34.9/275.1` |
+| `LambdaMA2x` | `7576/4250/110/86` | `85.5/742` | `51.8%` | `60.06%` / `0.0353` | `0.80%` / `6.15%` | `56.1%/275.0%` | `0.65%` / `5.48%` | `4/3` / `106/1` | `31.2/256.0` |
+| `ThetaSMA30` | `10990/6512/118/73` | `391.5/1905` | `-63.2%` | `77.07%` / `0.0258` | `0.78%` / `5.99%` | `35.4%/138.0%` | `0.49%` / `3.17%` | `6/6` / `102/3` | `44.1/262.1` |
+| `ThetaSMA60` | `10386/6153/130/82` | `462.5/2223` | `-82.3%` | `75.99%` / `0.0261` | `0.79%` / `5.99%` | `35.7%/138.0%` | `0.50%` / `3.17%` | `6/8` / `117/4` | `43.1/214.7` |
+| `CarriedFlowTet` | `10292/5720/126/16` | `116.0/819` | `26.0%` | `71.47%` / `0.0298` | `0.82%` / `5.93%` | `41.2%/120.8%` | `0.52%` / `3.51%` | `28/10` / `84/0` | `78.9/518.0` |
+| `CarriedFlowExcl0_25x` | `10428/5182/138/16` | `134.0/964` | `25.4%` | `71.42%` / `0.0315` | `0.85%` / `6.35%` | `28.6%/146.2%` | `0.52%` / `3.76%` | `34/9` / `89/0` | `72.9/480.7` |
+| `CarriedFlowExcl` | `9499/4805/181/12` | `98.5/807` | `33.1%` | `68.69%` / `0.0346` | `0.91%` / `6.65%` | `47.4%/150.0%` | `0.53%` / `4.11%` | `48/10` / `107/0` | `90.5/524.2` |
+| `CarriedFlowExcl1x` | `8550/3589/236/12` | `90.0/779` | `39.8%` | `63.66%` / `0.0395` | `0.96%` / `7.53%` | `59.1%/181.1%` | `0.54%` / `4.83%` | `64/17` / `140/0` | `99.3/508.6` |
+| `CarriedFlowExcl1_5x` | `7479/2872/245/8` | `59.0/755` | `42.7%` | `61.75%` / `0.0409` | `1.07%` / `7.66%` | `72.1%/187.2%` | `0.56%` / `5.42%` | `76/18` / `144/0` | `96.5/475.7` |
+| `CarriedFlowExcl2x` | `6458/2458/238/6` | `49.0/738` | `49.2%` | `60.81%` / `0.0431` | `1.16%` / `8.04%` | `93.0%/250.0%` | `0.64%` / `5.75%` | `70/21` / `140/0` | `82.8/606.8` |
+| `CarriedFlowExclLegacyLune` | `9500/4805/181/12` | `98.0/807` | `33.1%` | `68.69%` / `0.0346` | `0.91%` / `6.65%` | `47.4%/150.0%` | `0.53%` / `4.11%` | `48/10` / `107/0` | `87.0/539.0` |
 
-### 7.1 Scorecard Against Pre-Registered Kill Rule (`#2782`)
+- **Equal-feature-loss Pareto comparison:** At matched `~71%` noisy coverage, `CarriedFlowTet` (`Cov 71.47%`, `SpurB 116.0`, total noisy `B=298.0`, `2S-Haus 5.93%`) and `CarriedFlowExcl0_25x` (`Cov 71.42%`, `SpurB 134.0`, total noisy `B=343.5`) cut net excess branches vs `LengthPrune3x` (`Cov 70.52%`, `SpurB 152.5`, total noisy `B=475.5`, `2S-Haus 5.97%`) by only `16.4%` and `15.7%` pooled (`23.9%` and `12.1%` median). At `CarriedFlowExcl` (`0.5x`, `Cov 68.69%`, `2S-Haus 6.65%`), pooled excess-branch reduction reaches `33.1%` vs `LengthPrune2x` (`Cov 73.99%`), `24.4%` vs `LengthPrune3x` (`Cov 70.52%`), and `13.5%` vs `LengthPrune5x` (`Cov 64.89%`). Even at aggressive `2x` (`Cov 60.81%`, `2S-Haus 8.04%`) vs `LengthPrune8x` (`Cov 60.48%`, `2S-Haus 7.28%`), median `SpurB` drops `50.0%` (`49.0` vs `98.0`) while pooled excess drops `26.8%` (`total noisy B` `354.5` vs `366.0`, `5.5%` pooled reduction).
 
-1. **Noise branch reduction (`>= 50%` vs `LengthPrune2x` at `<=` true-feature loss) — PASS:** `CarriedFlowExcl` achieves `71.9%` median spurious branch reduction (`94.1%` spurious leaf reduction) with lower noisy Chamfer drift (`0.53%` vs `0.55%`) and `100.00%` median coverage.
-2. **2x uniform isotropic remeshing (`<= 25%` branch-count drift) — KILL TRIGGERED (cause understood):** `CarriedFlowExcl` discrete branch count drifts `67.1%` median (`p90 233.8%`; leaves `33.3%` median), while its geometric medial Chamfer drift stays `0.53%` median (`p90 0.81%`). All 10 tested baselines exhibit high combinatorial branch drift (`RawVoronoi 34.8%`, `ThetaSMA30 51.9%`, `LambdaMA2x 61.9%`, `LengthPrune2x 82.7%`) because isotropic vertex resampling alters raw 3D Delaunay dual 2-complex sheet-rim incidence and splits/joins punctured sheet handles even when geometric ball centers barely move.
-3. **Homology & `2^k` scaling invariance — PASS:** `0.0%` Betti break rate across all 50 clean Thingi10K models and 9 canaries (`LambdaMA1x/2x` broke `70.0%/88.0%`, `ThetaSMA30/60` `92.0%/96.0%`), with bit-identical `2^k` checksums.
-4. **Runtime vs `MeshWallThickness.InscribedSphere` (`<= 3x`, `<= 20 s`) — PASS:** Sum of medians `Extract + CarriedFlowExcl` (`495.1 + 140.7 = 635.8 ms`) is `2.20x` `MWT(IS)` median (`288.4 ms`); max `Extract` is `15.4 s <= 20 s` with `0` timeouts.
+### 7.3 Betti Homology Across Clean, 1%-Noisy, and Remeshed Variants
 
-### 7.2 Weakest Point & Recommendation for GX Cross-Review
+| Method | Clean vs Raw `Brk%` | Clean vs Solid `Brk%` | Noisy vs Raw `Brk%` | Noisy vs Solid `Brk%` | Iso1x vs Raw `Brk%` | Iso1x vs Solid `Brk%` | Iso2x vs Raw `Brk%` | Iso2x vs Solid `Brk%` |
+|---|---|---|---|---|---|---|---|---|
+| `RawVoronoi` | `0.0%` | `78.0%` | `0.0%` | `100.0%` | `0.0%` | `64.0%` | `0.0%` | `68.0%` |
+| `LengthPrune0_5x`..`LengthPrune8x` | `0.0%` | `78.0%` | `0.0%` | `100.0%` | `0.0%` | `64.0%` | `0.0%` | `68.0%` |
+| `LambdaMA1x` | `76.0%` | `94.0%` | `98.0%` | `100.0%` | `54.0%` | `68.0%` | `78.0%` | `82.0%` |
+| `LambdaMA2x` | `90.0%` | `96.0%` | `98.0%` | `100.0%` | `84.0%` | `84.0%` | `92.0%` | `94.0%` |
+| `ThetaSMA30` | `90.0%` | `92.0%` | `100.0%` | `100.0%` | `68.0%` | `72.0%` | `64.0%` | `72.0%` |
+| `ThetaSMA60` | `94.0%` | `96.0%` | `100.0%` | `100.0%` | `78.0%` | `78.0%` | `78.0%` | `84.0%` |
+| `CarriedFlowTet` | `0.0%` | `78.0%` | `0.0%` | `100.0%` | `0.0%` | `64.0%` | `0.0%` | `68.0%` |
+| `CarriedFlowExcl0_25x`..`CarriedFlowExcl2x` | `0.0%` | `78.0%` | `0.0%` | `100.0%` | `0.0%` | `64.0%` | `0.0%` | `68.0%` |
+| `CarriedFlowExclLegacyLune` | `0.0%` | `78.0%` | `0.0%` | `100.0%` | `0.0%` | `64.0%` | `0.0%` | `68.0%` |
 
-- **Weakest point:** Combinatorial `Branches` (`SheetCount + CurveBranches`) on a raw 3D interior Delaunay dual 2-complex is unstable under isotropic remeshing (`67.1%` drift despite `0.53%` Chamfer stability) because small coplanar/rim triangulation perturbations fragment 2D medial sheets and flip sheet-adjacent curvelets.
-- **Recommendation:** Stop C# `mesh_ops/` implementation under pre-registered Kill Criterion 2 (**cause understood, known-gain cases confirmed on noise pruning and homology**). Before GX library hardening, replace raw dual-Voronoi incidence branch extraction with a tessellation-stable medial representation (filtered Voronoi poles, voxel cores, or contracted curve skeletons) driven by `d_excl <= delta/2`, rewrite `SphereLuneVolume` using `-3*(R - r)^2` against `R ~ r` cancellation, redistribute Type-1 peeled flow to co-incident active faces, and align `1e-8` site dedup with `1e-11` geometric tolerances.
+- **RawVoronoi vs. `InputSolidBetti` mismatch breakdown:** `CarriedFlowExcl` and `LengthPrune` preserve the `RawVoronoi` homology identically (`0.0%` break vs `RawVoronoi` across all `200/200` Thingi10K runs and `36/36` canary runs), whereas non-simple-guard rules break homology heavily (`LambdaMA1x 54–98%`, `ThetaSMA30 64–100%`). However, `RawVoronoi` itself already disagrees with `InputSolidBetti` on `39/50` clean (`b0=2, b1=36, b2=28`), `50/50` `1%`-noisy (`b0=4, b1=49, b2=50`), `32/50` `iso1x` (`b0=3, b1=28, b2=26`), and `34/50` `iso2x` (`b0=0, b1=28, b2=25`) models, with `rb1 > sb1` on `36 / 49 / 28 / 27` models and `rb1 < sb1` on `1/50` (`iso2x`). The $\beta_2 > 0$ voids (`28/50` clean, `50/50` noisy, plus `1%`-noisy `z3_cex_length_spike_vs_stub` $\beta_2 = 7$ and `z3_exact_tie_4x1_stub` $\beta_2 = 6$) arise from unfilled Delaunay dual 3-cells around winding-flipped/threshold-rejected interior tetrahedra (`IsPointInside` `> 0.75`); the complete per-model cause of all `rb1 != sb1` discrepancies on arbitrary Thingi10K shapes (including the single `iso2x` `rb1 < sb1` loss) is **cause not understood**.
+
+### 7.4 Pre-Registered Per-Criterion Verdict (`#2782`)
+
+| Criterion (`#2782`) | Procedural Canary Result (`VALID`) | Thingi10K 50-Model Result (1% Noise / `2x` Remesh) | Verdict |
+|---|---|---|---|
+| **Canary Gate** | `canary_clean_tube` (`1`), `canary_torus_handle` (`1`, `(1,1,0)`), `canary_y_junction_tube` (`3`) hit exact `B`, `Betti`, `0.0%` remesh drift, `8/8` `Similarity.All()`, `6/6` mutants killed; `canary_unit_box_dense` keeps sheet (`S=1`). | Gate `VALID`; `0` dropped remeshes (`50/50`), `0` hard timeouts. | **PASS (Run Valid)** |
+| **1. Spurious Branch Reduction (`>= 50%` vs `LengthPrune` at `<=` feature loss)** | `CarriedFlowExcl` cuts `GT_SpurB` vs `LengthPrune2x` by `88.3%` (`9` vs `77`), `94.8%` (`5` vs `97`), and `81.2%` (`31` vs `165`) at `<=` `GT_Loss%`. | **Killed:** `33.1%` pooled reduction vs `LengthPrune2x`, `24.4%` vs equal-cov `LengthPrune3x` (`Cov 68.7%` vs `70.5%`), `13.5%` vs `LengthPrune5x`, `26.8%` pooled reduction at `2x` vs `Len8x` (`2S-Haus` `8.04%` vs `7.28%`). | **KILL TRIGGERED (cause understood: Type-1 rim fragmentation + `(r/h)^2` area coupling)** |
+| **2. `2x` Uniform Isotropic Remesh (`<= 25%` branch drift)** | `0.0%` drift on all 3 structural canaries (`1 -> 1`, `1 -> 1`, `3 -> 3`; `GT 2S-Haus <= 2.47%`). | **Killed:** `47.4%` med / `150.0%` p90 on `CarriedFlowExcl` (`RawVoronoi` `37.1%` med / `88.4%` p90, `2S-Haus 3.29–4.11%`). Type-1 rim nibbling understood; residual non-tubular CAD curvelet drift on `RawVoronoi` is **cause not understood**. | **KILL TRIGGERED (partial: Type-1 understood; `RawVoronoi` CAD curvelet drift cause not understood)** |
+| **3. Homology (`Betti`), `2^k` Scaling & `Similarity.All()`** | `2^k` (`4/4`), perm (`4/4`), `Similarity.All()` (`8/8` structural), `0.0%` break vs `RawVoronoi`; noisy Z3 `b2 > 0` on `2/5` fixtures. | Pruning operator: `0.0%` break vs `RawVoronoi` (`200/200`). End-to-end vs `InputSolidBetti`: **Killed** (`78%/100%/64%/68%` break already on `RawVoronoi`). $\beta_2 > 0$ from unfilled dual 3-cells understood; `rb1 != sb1` is **cause not understood**. | **KILL TRIGGERED end-to-end (pruning operator PASS; `RawVoronoi` vs `InputSolidBetti` FAIL)** |
+| **4. Runtime (`<= 3x` baseline & `<= 20 s`)** | Sub-second on all 9 procedural canaries (`276 ms` max collapse on clean). | vs `LambdaMA1x`: `1.03x` total / `1.76x` rule-only (**PASS**). vs `MeshWallThickness(IS)`: `4.50x` med / `16.54x` p90, and `1/50` clean (`id=112920`, `25.7 s`) exceeds `20 s` (**Killed**). | **KILL TRIGGERED vs `MeshWallThickness(IS)` & `20 s` max** |
+
+### 7.5 Weakest Point & Recommendation for GX Cross-Review
+
+- **Overall verdict:** **VALID KILL — STOP library `mesh_ops/` implementation built on a raw Delaunay dual 2-skeleton.** While the Round-2 `ReduceBaseComplex` pre-pass proves clean/remeshed structural known-gain canaries (`0.0%` drift, `81–95%` noise reduction), unconditional Thingi10K testing triggers pre-registered Kill Criteria 1, 2, 3 (end-to-end base Betti), and 4 (`MeshWallThickness` ratio + `id=112920` `25.7 s`).
+- **Weakest point:** The raw interior Delaunay Voronoi 2-skeleton is neither topologically equivalent to the input solid (`78%` clean / `100%` noisy `RawVoronoi` vs `InputSolidBetti` mismatches) nor closed under Type-1 rim peeling without generating small detached sheet islands (`33.1%` pooled noise reduction on Thingi10K, `47.4%` remesh drift). In addition, coupling `O(r^2 * delta)` `SphereLuneVolume` directly with `O(h^2)` per-tet solid-angle footprints introduces tessellation sensitivity on fine patches near thick regions.
+- **Prerequisites before any GX library retry:** Replace raw winding-filtered Delaunay 2-complex extraction with a pocket-free homotopy-guaranteed interior medial complex (e.g., integer voxel cores or filtered polar dual complexes that contract 3-cells as well as 2-cells), enforce rim-connected Type-1 face collapse so peeling cannot mint new small sheet components, and decouple the exclusive-volume flow estimator from `O(h^2)` per-triangle footprint density.
+
 
 ## 8. Side Investigation: Z3 Search for Frame-Dependent Ties in Exact Decisions
 

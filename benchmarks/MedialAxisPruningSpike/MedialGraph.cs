@@ -10,15 +10,23 @@ namespace MedialAxisPruningSpike
     public enum PruningMethod
     {
         RawVoronoi,
+        LengthPrune0_5x,
         LengthPrune1x,
         LengthPrune2x,
         LengthPrune3x,
+        LengthPrune5x,
+        LengthPrune8x,
         LambdaMA1x,
         LambdaMA2x,
         ThetaSMA30,
         ThetaSMA60,
         CarriedFlowTet,
-        CarriedFlowExcl
+        CarriedFlowExcl0_25x,
+        CarriedFlowExcl,
+        CarriedFlowExcl1x,
+        CarriedFlowExcl1_5x,
+        CarriedFlowExcl2x,
+        CarriedFlowExclLegacyLune
     }
 
     public enum MutantMode
@@ -28,7 +36,8 @@ namespace MedialAxisPruningSpike
         DisableCycleGuard = 2,
         DisableKirchhoffAccumulation = 3,
         DisableBallClip = 4,
-        DisableCanonicalSort = 5
+        DisableCanonicalSort = 5,
+        DisableBaseCollapse = 6
     }
 
     public sealed class MedialNode
@@ -67,7 +76,10 @@ namespace MedialAxisPruningSpike
         public int Leaves;
         public int Junctions;
         public int SheetCount;
+        public int SmallSheets;
+        public int LargeSheets;
         public int CurveBranches;
+        public int RimChords;
         public int Branches;
         public int Betti0;
         public int Betti1;
@@ -85,14 +97,29 @@ namespace MedialAxisPruningSpike
     {
         public int InputTriangles;
         public int InputVertices;
+        public int InputSolidBetti0;
+        public int InputSolidBetti1;
+        public int InputSolidBetti2;
+        public bool InputSolidManifold;
         public int SampleSites;
         public int DelaunayCells;
         public int RawInteriorTets;
+        public int RawPreNodes;
+        public int RawPreEdges;
+        public int RawPreFaces;
+        public int RawPreSheets;
+        public int RawPreCurveBranches;
+        public int RawPreRimChords;
+        public int RawPreBranches;
+        public int RawPreBetti0;
+        public int RawPreBetti1;
+        public int RawPreBetti2;
         public double Diag;
         public int ScaleExp;
         public Vector3d NormShift;
         public double TotalSurfaceArea;
         public double PartitionedFootprintArea;
+        public double BaseCollapseMs;
         public double ExtractMs;
         public bool TimedOut;
         public List<MedialNode> Nodes = new List<MedialNode>();
@@ -198,6 +225,12 @@ namespace MedialAxisPruningSpike
             for (int i = 0; i < tris.Count; ++i)
                 normMesh.AppendTriangle(tris[i].A, tris[i].B, tris[i].C);
 
+            var solidBetti = ComputeInputSolidBetti(normMesh);
+            res.InputSolidBetti0 = solidBetti.Betti0;
+            res.InputSolidBetti1 = solidBetti.Betti1;
+            res.InputSolidBetti2 = solidBetti.Betti2;
+            res.InputSolidManifold = solidBetti.IsManifold;
+
             // Build or invalidate spatial tree (never reuse stale tree when mesh or ShapeTimestamp changes).
             if (!ReferenceEquals(lastMesh, mesh) || lastStamp != mesh.ShapeTimestamp || lastExp != exp || lastMutant != Mutant || lastNormTree == null) {
                 lastNormTree = new DMeshAABBTree3(normMesh, true);
@@ -209,7 +242,7 @@ namespace MedialAxisPruningSpike
             }
             DMeshAABBTree3 tree = lastNormTree;
 
-            // Collect deduplicated surface sample sites with exact surface area partition in canonical mesh order.
+            // Collect deduplicated surface sample sites with remesh-neutral subdivision and aligned 1e-9 dedup tolerance.
             double normAreaTotal = 0.0;
             var sitePositions = new List<Vector3d>(normMesh.VertexCount * 2);
             var siteAreas = new List<double>(normMesh.VertexCount * 2);
@@ -218,9 +251,9 @@ namespace MedialAxisPruningSpike
             int addSite(Vector3d pos, double area)
             {
                 var key = (
-                    (long)Math.Round(pos.x * 1e11),
-                    (long)Math.Round(pos.y * 1e11),
-                    (long)Math.Round(pos.z * 1e11)
+                    (long)Math.Round(pos.x * 1e9),
+                    (long)Math.Round(pos.y * 1e9),
+                    (long)Math.Round(pos.z * 1e9)
                 );
                 if (vertKeyToSite.TryGetValue(key, out int idx)) {
                     siteAreas[idx] += area;
@@ -240,9 +273,6 @@ namespace MedialAxisPruningSpike
                 return ((double)k1 / denom) * p1 + ((double)k2 / denom) * p2;
             }
 
-            bool coarseMesh = normMesh.VertexCount < 250;
-            double areaThresh = coarseMesh ? 0.0025 : 0.015;
-
             foreach (int tid in normMesh.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 normMesh.GetTriVertices(tid, ref a, ref b, ref c);
@@ -253,9 +283,9 @@ namespace MedialAxisPruningSpike
 
                 double maxEdgeLen = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a)));
                 int subdiv = 1;
-                if (coarseMesh || area > areaThresh || maxEdgeLen > 0.25) {
+                if (maxEdgeLen > 0.25) {
                     subdiv = (int)Math.Ceiling(maxEdgeLen / 0.14);
-                    if (subdiv < 2 && (coarseMesh || area > areaThresh)) subdiv = 2;
+                    if (subdiv < 2) subdiv = 2;
                     if (subdiv > 6) subdiv = 6;
                 }
 
@@ -337,7 +367,7 @@ namespace MedialAxisPruningSpike
                     res.ExtractMs = sw.Elapsed.TotalMilliseconds;
                     return res;
                 }
-                if (dt.Insert(sortedPos[i], -1, 1e-8, out int v) == Delaunay3.InsertResult.Inserted) {
+                if (dt.Insert(sortedPos[i], -1, 1e-9, out int v) == Delaunay3.InsertResult.Inserted) {
                     while (dtVertexToSite.Count <= v) dtVertexToSite.Add(-1);
                     dtVertexToSite[v] = i;
                 }
@@ -346,7 +376,7 @@ namespace MedialAxisPruningSpike
 
             static bool IsPointInside(DMeshAABBTree3 aabb, Vector3d pt)
             {
-                return Math.Abs(aabb.WindingNumber(pt)) > 0.99;
+                return Math.Abs(aabb.WindingNumber(pt)) > 0.75;
             }
 
             AxisAlignedBox3d looseNorm = new AxisAlignedBox3d(
@@ -354,8 +384,9 @@ namespace MedialAxisPruningSpike
                 normBounds.Max + new Vector3d(1e-4, 1e-4, 1e-4));
 
             int maxCell = dt.MaxCellID;
+            var isFiniteCell = new bool[maxCell];
             var isInterior = new bool[maxCell];
-            var cellRecords = new List<(int CellId, MedialNode Node, Vector3d Bary, Index4i DtVerts, Vector3d[] Pts)>();
+            var cellVols = new double[maxCell];
 
             int cellVisitCount = 0;
             foreach (int c in dt.CellIndices()) {
@@ -372,16 +403,92 @@ namespace MedialAxisPruningSpike
                 Vector3d p1 = dt.GetVertex(cv.b);
                 Vector3d p2 = dt.GetVertex(cv.c);
                 Vector3d p3 = dt.GetVertex(cv.d);
+                double tetVol = Math.Abs(Vector3d.Dot(p1 - p0, (p2 - p0).Cross(p3 - p0))) / 6.0;
+                isFiniteCell[c] = true;
+                cellVols[c] = tetVol;
 
                 Vector3d bary = 0.25 * (p0 + p1 + p2 + p3);
-                if (!IsPointInside(tree, bary) ||
-                    !IsPointInside(tree, 0.5 * (p0 + bary)) ||
-                    !IsPointInside(tree, 0.5 * (p1 + bary)) ||
-                    !IsPointInside(tree, 0.5 * (p2 + bary)) ||
-                    !IsPointInside(tree, 0.5 * (p3 + bary)))
-                    continue;
+                if (IsPointInside(tree, bary))
+                    isInterior[c] = true;
+            }
 
-                double tetVol = Math.Abs(Vector3d.Dot(p1 - p0, (p2 - p0).Cross(p3 - p0))) / 6.0;
+            // Repair trapped internal non-interior pockets when solid has Betti2 == 0 via exterior flood fill from superbox.
+            if (res.InputSolidBetti2 == 0) {
+                var reached = new bool[maxCell];
+                var qInf = new Queue<int>();
+                foreach (int c in dt.CellIndices()) {
+                    if (!isFiniteCell[c] && !isInterior[c]) {
+                        reached[c] = true;
+                        qInf.Enqueue(c);
+                    }
+                }
+                while (qInf.Count > 0) {
+                    int cur = qInf.Dequeue();
+                    for (int f = 0; f < 4; ++f) {
+                        int nb = dt.Neighbour(cur, f);
+                        if (nb < 0 || nb >= maxCell || reached[nb] || isInterior[nb])
+                            continue;
+                        reached[nb] = true;
+                        qInf.Enqueue(nb);
+                    }
+                }
+                foreach (int c in dt.CellIndices()) {
+                    if (isFiniteCell[c] && !isInterior[c] && !reached[c])
+                        isInterior[c] = true;
+                }
+            }
+
+            // Prune detached micro-sliver noise-fold pockets below 0.5% of total interior volume while preserving Betti0 main components.
+            var compVisited = new bool[maxCell];
+            var components = new List<(double Vol, List<int> Cells)>();
+            double totalInteriorVol = 0.0;
+            foreach (int c in dt.CellIndices()) {
+                if (!isInterior[c] || compVisited[c])
+                    continue;
+                var cells = new List<int>();
+                var qComp = new Queue<int>();
+                compVisited[c] = true;
+                qComp.Enqueue(c);
+                double cVol = 0.0;
+                while (qComp.Count > 0) {
+                    int cur = qComp.Dequeue();
+                    cells.Add(cur);
+                    cVol += cellVols[cur];
+                    for (int f = 0; f < 4; ++f) {
+                        int nb = dt.Neighbour(cur, f);
+                        if (nb < 0 || nb >= maxCell || !isInterior[nb] || compVisited[nb])
+                            continue;
+                        compVisited[nb] = true;
+                        qComp.Enqueue(nb);
+                    }
+                }
+                totalInteriorVol += cVol;
+                components.Add((cVol, cells));
+            }
+            if (components.Count > 1) {
+                components.Sort((a, b) => b.Vol.CompareTo(a.Vol));
+                int keepTop = Math.Max(1, res.InputSolidBetti0);
+                double volThresh = 0.005 * totalInteriorVol;
+                for (int ci = 0; ci < components.Count; ++ci) {
+                    if (ci < keepTop || components[ci].Vol >= volThresh)
+                        continue;
+                    foreach (int cDrop in components[ci].Cells)
+                        isInterior[cDrop] = false;
+                }
+            }
+
+            var cellRecords = new List<(int CellId, MedialNode Node, Vector3d Bary, Index4i DtVerts, Vector3d[] Pts)>();
+            foreach (int c in dt.CellIndices()) {
+                if (!isInterior[c])
+                    continue;
+                Index4i cv = dt.GetCell(c);
+                Vector3d p0 = dt.GetVertex(cv.a);
+                Vector3d p1 = dt.GetVertex(cv.b);
+                Vector3d p2 = dt.GetVertex(cv.c);
+                Vector3d p3 = dt.GetVertex(cv.d);
+                Vector3d bary = 0.25 * (p0 + p1 + p2 + p3);
+                double tetVol = cellVols[c];
+
                 Vector3d cc = dt.Circumcenter(c);
                 double ccRad = IsFinite(cc) ? cc.Distance(p0) : 0.0;
                 bool hasInteriorCC = IsFinite(cc) && ccRad > 0 && !double.IsInfinity(ccRad) && looseNorm.Contains(cc) && IsPointInside(tree, cc);
@@ -391,7 +498,11 @@ namespace MedialAxisPruningSpike
                 double sepAng;
                 if (hasInteriorCC) {
                     nodeCtr = cc;
-                    nodeRad = ccRad;
+                    int nearestTri = tree.FindNearestTriangle(cc, out double dSurfSq);
+                    double dSurf = (nearestTri != DMesh3.InvalidID && dSurfSq >= 0.0 && double.IsFinite(dSurfSq))
+                        ? Math.Sqrt(dSurfSq)
+                        : ccRad;
+                    nodeRad = Math.Min(ccRad, dSurf);
                     sepAng = MaxSeparationAngleDeg(cc, p0, p1, p2, p3);
                 } else {
                     double a0 = 0.5 * (p2 - p1).Cross(p3 - p1).Length;
@@ -416,7 +527,6 @@ namespace MedialAxisPruningSpike
                 int[] sites = { dtVertexToSite[cv.a], dtVertexToSite[cv.b], dtVertexToSite[cv.c], dtVertexToSite[cv.d] };
                 Array.Sort(sites);
 
-                isInterior[c] = true;
                 var nd = new MedialNode {
                     Center = nodeCtr,
                     Radius = nodeRad,
@@ -638,11 +748,1500 @@ namespace MedialAxisPruningSpike
                     facesList[i].Id = i;
             }
 
+            var preTopo = Compute2ComplexTopology(nodesList, edgesList, facesList);
+            res.RawPreNodes = nodesList.Count;
+            res.RawPreEdges = edgesList.Count;
+            res.RawPreFaces = facesList.Count;
+            res.RawPreSheets = preTopo.SheetCount;
+            res.RawPreCurveBranches = preTopo.CurveBranches;
+            res.RawPreRimChords = preTopo.RimChords;
+            res.RawPreBranches = preTopo.SheetCount + (preTopo.CurveBranches - preTopo.RimChords);
+            res.RawPreBetti0 = preTopo.Betti0;
+            res.RawPreBetti1 = preTopo.Betti1;
+            res.RawPreBetti2 = preTopo.Betti2;
+
+            if (Mutant != MutantMode.DisableBaseCollapse) {
+                ReduceBaseComplex(nodesList, edgesList, facesList, Mutant != MutantMode.DisableCanonicalSort,
+                    out nodesList, out edgesList, out facesList, out double collapseMs);
+                res.BaseCollapseMs = collapseMs;
+            }
+
             res.Nodes = nodesList;
             res.Edges = edgesList;
             res.Faces = facesList;
             res.ExtractMs = sw.Elapsed.TotalMilliseconds;
             return res;
+        }
+
+        static (int Betti0, int Betti1, int Betti2, bool IsManifold) ComputeInputSolidBetti(DMesh3 mesh)
+        {
+            if (mesh == null || mesh.TriangleCount == 0)
+                return (0, 0, 0, false);
+
+            var edgeToTris = new Dictionary<(int, int), List<int>>(mesh.TriangleCount * 2);
+            var triVerts = new Dictionary<int, Index3i>(mesh.TriangleCount);
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i tv = mesh.GetTriangle(tid);
+                triVerts[tid] = tv;
+                void RegEdge(int a, int b)
+                {
+                    var key = a < b ? (a, b) : (b, a);
+                    if (!edgeToTris.TryGetValue(key, out var lst))
+                        edgeToTris[key] = lst = new List<int>(2);
+                    lst.Add(tid);
+                }
+                RegEdge(tv.a, tv.b);
+                RegEdge(tv.b, tv.c);
+                RegEdge(tv.c, tv.a);
+            }
+
+            bool isManifold = true;
+            foreach (var kv in edgeToTris) {
+                if (kv.Value.Count != 2) {
+                    isManifold = false;
+                    break;
+                }
+            }
+
+            var visited = new HashSet<int>(mesh.TriangleCount);
+            var shells = new List<(double SignedVol, int Genus)>();
+            foreach (int startTid in triVerts.Keys) {
+                if (!visited.Add(startTid))
+                    continue;
+                var q = new Queue<int>();
+                q.Enqueue(startTid);
+                var cVerts = new HashSet<int>();
+                var cEdges = new HashSet<(int, int)>();
+                int cTris = 0;
+                double signedVol6 = 0.0;
+
+                while (q.Count > 0) {
+                    int tid = q.Dequeue();
+                    cTris++;
+                    Index3i tv = triVerts[tid];
+                    cVerts.Add(tv.a);
+                    cVerts.Add(tv.b);
+                    cVerts.Add(tv.c);
+                    Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c);
+                    signedVol6 += Vector3d.Dot(a, b.Cross(c));
+
+                    void StepEdge(int u, int v)
+                    {
+                        var key = u < v ? (u, v) : (v, u);
+                        cEdges.Add(key);
+                        if (edgeToTris.TryGetValue(key, out var lst)) {
+                            foreach (int nb in lst) {
+                                if (visited.Add(nb))
+                                    q.Enqueue(nb);
+                            }
+                        }
+                    }
+                    StepEdge(tv.a, tv.b);
+                    StepEdge(tv.b, tv.c);
+                    StepEdge(tv.c, tv.a);
+                }
+
+                int chi = cVerts.Count - cEdges.Count + cTris;
+                int g = Math.Max(0, (2 - chi) / 2);
+                shells.Add((signedVol6 / 6.0, g));
+            }
+
+            if (shells.Count == 0)
+                return (0, 0, 0, isManifold);
+
+            int maxIdx = 0;
+            double maxAbsVol = Math.Abs(shells[0].SignedVol);
+            for (int i = 1; i < shells.Count; ++i) {
+                double av = Math.Abs(shells[i].SignedVol);
+                if (av > maxAbsVol) { maxAbsVol = av; maxIdx = i; }
+            }
+            bool outerPositive = shells[maxIdx].SignedVol >= 0.0;
+            int b0 = 0, b1 = 0, b2 = 0;
+            foreach (var s in shells) {
+                b1 += s.Genus;
+                bool isOuter = outerPositive ? (s.SignedVol >= 0.0) : (s.SignedVol <= 0.0);
+                if (isOuter) b0++;
+                else b2++;
+            }
+            return (b0, b1, b2, isManifold);
+        }
+
+        static void ReduceBaseComplex(
+            List<MedialNode> rawNodes,
+            List<MedialEdge> rawEdges,
+            List<MedialFace> rawFaces,
+            bool canonicalSort,
+            out List<MedialNode> outNodes,
+            out List<MedialEdge> outEdges,
+            out List<MedialFace> outFaces,
+            out double collapseMs)
+        {
+            var sw = Stopwatch.StartNew();
+            int nV = rawNodes.Count;
+            int nE = rawEdges.Count;
+            int nF = rawFaces.Count;
+            if (nV == 0) {
+                outNodes = new List<MedialNode>();
+                outEdges = new List<MedialEdge>();
+                outFaces = new List<MedialFace>();
+                collapseMs = 0.0;
+                return;
+            }
+
+            var nodes = new MedialNode[nV];
+            for (int i = 0; i < nV; ++i) {
+                MedialNode src = rawNodes[i];
+                nodes[i] = new MedialNode {
+                    Id = i,
+                    Center = src.Center,
+                    Radius = src.Radius,
+                    TetVolume = src.TetVolume,
+                    FootprintArea = src.FootprintArea,
+                    CircumradiusF = src.CircumradiusF,
+                    SeparationAngle = src.SeparationAngle,
+                    HasInteriorCircumcenter = src.HasInteriorCircumcenter,
+                    ContactSites = src.ContactSites
+                };
+            }
+
+            var edges = new MedialEdge[nE];
+            for (int eid = 0; eid < nE; ++eid) {
+                edges[eid] = new MedialEdge {
+                    A = rawEdges[eid].A,
+                    B = rawEdges[eid].B,
+                    Length = rawEdges[eid].Length
+                };
+            }
+
+            var faceVerts = new List<int>[nF];
+            var faceEdges = new List<int>[nF];
+            for (int fid = 0; fid < nF; ++fid) {
+                faceVerts[fid] = new List<int>(rawFaces[fid].VertexIds);
+                faceEdges[fid] = new List<int>(rawFaces[fid].EdgeIds);
+            }
+
+            bool[] vAlive = new bool[nV];
+            bool[] eAlive = new bool[nE];
+            bool[] fAlive = new bool[nF];
+            Array.Fill(vAlive, true);
+            Array.Fill(eAlive, true);
+            Array.Fill(fAlive, true);
+
+            var vEdges = new HashSet<int>[nV];
+            for (int i = 0; i < nV; ++i) vEdges[i] = new HashSet<int>();
+            for (int eid = 0; eid < nE; ++eid) {
+                vEdges[edges[eid].A].Add(eid);
+                vEdges[edges[eid].B].Add(eid);
+            }
+
+            var vFaces = new HashSet<int>[nV];
+            for (int i = 0; i < nV; ++i) vFaces[i] = new HashSet<int>();
+            var eFaces = new HashSet<int>[nE];
+            for (int eid = 0; eid < nE; ++eid) eFaces[eid] = new HashSet<int>();
+            for (int fid = 0; fid < nF; ++fid) {
+                foreach (int vid in faceVerts[fid]) vFaces[vid].Add(fid);
+                foreach (int eid in faceEdges[fid]) eFaces[eid].Add(fid);
+            }
+
+            int[] vStamp = new int[nV];
+            int[] eStamp = new int[nE];
+
+            bool IsFreeArcContiguous(int fid)
+            {
+                int freeCount = 0;
+                foreach (int e2 in faceEdges[fid]) {
+                    if (eAlive[e2] && eFaces[e2].Count == 1)
+                        freeCount++;
+                }
+                if (freeCount <= 1) return freeCount == 1;
+                var freeEdges = new List<int>(freeCount);
+                foreach (int e2 in faceEdges[fid]) {
+                    if (eAlive[e2] && eFaces[e2].Count == 1)
+                        freeEdges.Add(e2);
+                }
+                var adj = new Dictionary<int, List<int>>(freeEdges.Count * 2);
+                foreach (int e2 in freeEdges) {
+                    int a = edges[e2].A, b = edges[e2].B;
+                    if (!adj.TryGetValue(a, out var la)) adj[a] = la = new List<int>(2);
+                    if (!adj.TryGetValue(b, out var lb)) adj[b] = lb = new List<int>(2);
+                    la.Add(b);
+                    lb.Add(a);
+                }
+                int deg1Count = 0;
+                int startV = -1;
+                foreach (var kv in adj) {
+                    if (kv.Value.Count > 2) return false;
+                    if (kv.Value.Count == 1) {
+                        deg1Count++;
+                        if (startV < 0) startV = kv.Key;
+                    }
+                }
+                if (deg1Count != 2 || startV < 0) return false;
+                var seen = new HashSet<int> { startV };
+                var q = new Queue<int>();
+                q.Enqueue(startV);
+                while (q.Count > 0) {
+                    int cur = q.Dequeue();
+                    foreach (int nb in adj[cur]) {
+                        if (seen.Add(nb)) q.Enqueue(nb);
+                    }
+                }
+                return seen.Count == adj.Count;
+            }
+
+            void CollapseType2Leaf(int u, int eid, int p)
+            {
+                vAlive[u] = false;
+                eAlive[eid] = false;
+                vEdges[u].Remove(eid);
+                vEdges[p].Remove(eid);
+                nodes[p].TetVolume += nodes[u].TetVolume;
+                nodes[p].FootprintArea += nodes[u].FootprintArea;
+                nodes[p].CircumradiusF = Math.Max(nodes[p].CircumradiusF, nodes[u].CircumradiusF);
+                nodes[p].SeparationAngle = Math.Max(nodes[p].SeparationAngle, nodes[u].SeparationAngle);
+            }
+
+            void CollapseType1RimFace(int eid, int fid, out int[] fVertsSnap, out int[] fEdgesSnap)
+            {
+                MedialEdge e = edges[eid];
+                fVertsSnap = faceVerts[fid].ToArray();
+                fEdgesSnap = faceEdges[fid].ToArray();
+                fAlive[fid] = false;
+                eAlive[eid] = false;
+                vEdges[e.A].Remove(eid);
+                vEdges[e.B].Remove(eid);
+                foreach (int e2 in fEdgesSnap) eFaces[e2].Remove(fid);
+                foreach (int x in fVertsSnap) vFaces[x].Remove(fid);
+            }
+
+            static double BallExcessOutsideSegment(
+                Vector3d c, double r, Vector3d a, double ra, Vector3d b, double rb, out double refR)
+            {
+                double signedBest = c.Distance(a) + r - ra;
+                double bestEx = Math.Max(0.0, signedBest);
+                double localRefR = ra;
+
+                void ConsiderT(double t)
+                {
+                    Vector3d pt = (1.0 - t) * a + t * b;
+                    double rt = (1.0 - t) * ra + t * rb;
+                    double signedEx = c.Distance(pt) + r - rt;
+                    if (signedEx < signedBest) {
+                        signedBest = signedEx;
+                        bestEx = Math.Max(0.0, signedEx);
+                        localRefR = rt;
+                    }
+                }
+
+                ConsiderT(1.0);
+                Vector3d d = b - a;
+                double dLenSq = d.LengthSquared;
+                if (dLenSq > 1e-24) {
+                    double dLen = Math.Sqrt(dLenSq);
+                    double dr = rb - ra;
+                    if (Math.Abs(dr) < dLen * (1.0 - 1e-12)) {
+                        Vector3d v = c - a;
+                        double t0 = v.Dot(d) / dLenSq;
+                        double h = (v - t0 * d).Length;
+                        double radUnder = dLenSq - dr * dr;
+                        double tStar = radUnder > 0.0 ? t0 + (h * dr) / (dLen * Math.Sqrt(radUnder)) : t0;
+                        double tClamped = Math.Clamp(tStar, 0.0, 1.0);
+                        if (tClamped > 0.0 && tClamped < 1.0)
+                            ConsiderT(tClamped);
+                    }
+                }
+                refR = localRefR;
+                return bestEx;
+            }
+
+            // Global Scale-Axis classification (Giesen-Miklos-Pauly, s = 1.15):
+            // Swallows all !HasInteriorCircumcenter / zero-radius sites and any ball strictly enclosed by s*R_core
+            // across larger unswallowed core vertices or core segments while keeping flat sheets and >= 90 deg creases intact.
+            const double scaleS = 1.15;
+            bool[] isSwallowed = new bool[nV];
+            var cand = new List<int>(nV);
+            for (int v = 0; v < nV; ++v) {
+                if (!nodes[v].HasInteriorCircumcenter || !(nodes[v].Radius > 0.0))
+                    isSwallowed[v] = true;
+                else
+                    cand.Add(v);
+            }
+
+            cand.Sort((a, b) => {
+                int cmp = nodes[b].Radius.CompareTo(nodes[a].Radius);
+                if (cmp != 0) return cmp;
+                if (canonicalSort) {
+                    int lex = CompareVecLex(nodes[a].Center, nodes[b].Center);
+                    if (lex != 0) return lex;
+                }
+                return a.CompareTo(b);
+            });
+
+            int candCount = cand.Count;
+            var bvhStack0 = new int[128];
+            if (candCount > 0) {
+                var cPosX = new double[candCount];
+                var cPosY = new double[candCount];
+                var cPosZ = new double[candCount];
+                var cRad = new double[candCount];
+                var cSR = new double[candCount];
+                var cActive = new bool[candCount];
+                var pOrder = new int[candCount];
+                var pSortKeys = new double[candCount];
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = cand[ci];
+                    Vector3d cV = nodes[v].Center;
+                    cPosX[ci] = cV.x;
+                    cPosY[ci] = cV.y;
+                    cPosZ[ci] = cV.z;
+                    double rv = nodes[v].Radius;
+                    cRad[ci] = rv;
+                    cSR[ci] = scaleS * rv;
+                    pOrder[ci] = ci;
+                }
+
+                int maxPBvh = 2 * candCount + 4;
+                var pParent = new int[maxPBvh];
+                var pLeft = new int[maxPBvh];
+                var pRight = new int[maxPBvh];
+                var pCount = new int[maxPBvh];
+                var pLeafOfItem = new int[candCount];
+                var aMinX = new double[maxPBvh];
+                var aMinY = new double[maxPBvh];
+                var aMinZ = new double[maxPBvh];
+                var aMaxX = new double[maxPBvh];
+                var aMaxY = new double[maxPBvh];
+                var aMaxZ = new double[maxPBvh];
+                var aMaxR = new double[maxPBvh];
+                var aMaxSR = new double[maxPBvh];
+                int pBvhNodes = 0;
+
+                int BuildPointBvh(int start, int count, int parent)
+                {
+                    int nodeId = pBvhNodes++;
+                    pParent[nodeId] = parent;
+                    aMinX[nodeId] = double.PositiveInfinity;
+                    aMinY[nodeId] = double.PositiveInfinity;
+                    aMinZ[nodeId] = double.PositiveInfinity;
+                    aMaxX[nodeId] = double.NegativeInfinity;
+                    aMaxY[nodeId] = double.NegativeInfinity;
+                    aMaxZ[nodeId] = double.NegativeInfinity;
+                    aMaxR[nodeId] = 0.0;
+                    aMaxSR[nodeId] = 0.0;
+
+                    if (count <= 16) {
+                        pLeft[nodeId] = start;
+                        pCount[nodeId] = count;
+                        for (int idx = start; idx < start + count; ++idx)
+                            pLeafOfItem[pOrder[idx]] = nodeId;
+                        return nodeId;
+                    }
+
+                    double cMinX = double.PositiveInfinity, cMinY = double.PositiveInfinity, cMinZ = double.PositiveInfinity;
+                    double cMaxX = double.NegativeInfinity, cMaxY = double.NegativeInfinity, cMaxZ = double.NegativeInfinity;
+                    int end = start + count;
+                    for (int idx = start; idx < end; ++idx) {
+                        int j = pOrder[idx];
+                        if (cPosX[j] < cMinX) cMinX = cPosX[j];
+                        if (cPosX[j] > cMaxX) cMaxX = cPosX[j];
+                        if (cPosY[j] < cMinY) cMinY = cPosY[j];
+                        if (cPosY[j] > cMaxY) cMaxY = cPosY[j];
+                        if (cPosZ[j] < cMinZ) cMinZ = cPosZ[j];
+                        if (cPosZ[j] > cMaxZ) cMaxZ = cPosZ[j];
+                    }
+                    double spanX = cMaxX - cMinX, spanY = cMaxY - cMinY, spanZ = cMaxZ - cMinZ;
+                    double maxSpan = Math.Max(spanX, Math.Max(spanY, spanZ));
+                    if (maxSpan > 0.0) {
+                        double[] coord = spanX >= spanY && spanX >= spanZ ? cPosX
+                                       : (spanY >= spanZ ? cPosY : cPosZ);
+                        for (int idx = start; idx < end; ++idx)
+                            pSortKeys[idx] = coord[pOrder[idx]];
+                        Array.Sort(pSortKeys, pOrder, start, count);
+                    }
+
+                    int mid = count / 2;
+                    pCount[nodeId] = 0;
+                    pLeft[nodeId] = BuildPointBvh(start, mid, nodeId);
+                    pRight[nodeId] = BuildPointBvh(start + mid, count - mid, nodeId);
+                    return nodeId;
+                }
+
+                int pRoot = BuildPointBvh(0, candCount, -1);
+
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = cand[ci];
+                    double vx = cPosX[ci], vy = cPosY[ci], vz = cPosZ[ci];
+                    double rv = cRad[ci];
+                    double srv = cSR[ci];
+                    double absVMax = Math.Max(Math.Abs(vx), Math.Max(Math.Abs(vy), Math.Abs(vz)));
+                    bool swallowed = false;
+
+                    int sp = 0;
+                    bvhStack0[sp++] = pRoot;
+                    while (sp > 0) {
+                        int bn = bvhStack0[--sp];
+                        if (aMaxR[bn] <= rv)
+                            continue;
+                        double maxDiff = aMaxSR[bn] - srv;
+                        double pad = maxDiff + 1e-11 * (aMaxSR[bn] + absVMax);
+                        if (vx < aMinX[bn] - pad || vx > aMaxX[bn] + pad ||
+                            vy < aMinY[bn] - pad || vy > aMaxY[bn] + pad ||
+                            vz < aMinZ[bn] - pad || vz > aMaxZ[bn] + pad)
+                            continue;
+
+                        int cnt = pCount[bn];
+                        if (cnt > 0) {
+                            int s = pLeft[bn];
+                            for (int idx = s; idx < s + cnt; ++idx) {
+                                int j = pOrder[idx];
+                                if (!cActive[j] || cRad[j] <= rv)
+                                    continue;
+                                double diff = cSR[j] - srv;
+                                double dx = vx - cPosX[j];
+                                if (dx > diff || dx < -diff) continue;
+                                double dy = vy - cPosY[j];
+                                if (dy > diff || dy < -diff) continue;
+                                double dz = vz - cPosZ[j];
+                                if (dz > diff || dz < -diff) continue;
+                                if (dx * dx + dy * dy + dz * dz <= diff * diff) {
+                                    swallowed = true;
+                                    sp = 0;
+                                    break;
+                                }
+                            }
+                        } else {
+                            int L = pLeft[bn], R = pRight[bn];
+                            bool okL = aMaxR[L] > rv, okR = aMaxR[R] > rv;
+                            if (okL && okR) {
+                                if (aMaxR[L] <= aMaxR[R]) {
+                                    bvhStack0[sp++] = L;
+                                    bvhStack0[sp++] = R;
+                                } else {
+                                    bvhStack0[sp++] = R;
+                                    bvhStack0[sp++] = L;
+                                }
+                            } else if (okL) {
+                                bvhStack0[sp++] = L;
+                            } else if (okR) {
+                                bvhStack0[sp++] = R;
+                            }
+                        }
+                    }
+
+                    if (swallowed) {
+                        isSwallowed[v] = true;
+                    } else {
+                        cActive[ci] = true;
+                        int cur = pLeafOfItem[ci];
+                        while (cur >= 0) {
+                            bool chg = false;
+                            if (vx < aMinX[cur]) { aMinX[cur] = vx; chg = true; }
+                            if (vx > aMaxX[cur]) { aMaxX[cur] = vx; chg = true; }
+                            if (vy < aMinY[cur]) { aMinY[cur] = vy; chg = true; }
+                            if (vy > aMaxY[cur]) { aMaxY[cur] = vy; chg = true; }
+                            if (vz < aMinZ[cur]) { aMinZ[cur] = vz; chg = true; }
+                            if (vz > aMaxZ[cur]) { aMaxZ[cur] = vz; chg = true; }
+                            if (rv > aMaxR[cur]) { aMaxR[cur] = rv; chg = true; }
+                            if (srv > aMaxSR[cur]) { aMaxSR[cur] = srv; chg = true; }
+                            if (!chg) break;
+                            cur = pParent[cur];
+                        }
+                    }
+                }
+            }
+
+            // Edge pass: catch near-axis vertices sitting axially between two surviving core poles (descending radius, BVH-accelerated).
+            var coreEdgeList = new List<(double MaxR, int A, int B)>();
+            for (int eid = 0; eid < nE; ++eid) {
+                int a = edges[eid].A, b = edges[eid].B;
+                if (!isSwallowed[a] && !isSwallowed[b] && a != b) {
+                    double maxR = Math.Max(nodes[a].Radius, nodes[b].Radius);
+                    coreEdgeList.Add((maxR, a, b));
+                }
+            }
+            coreEdgeList.Sort((x, y) => {
+                int c = y.MaxR.CompareTo(x.MaxR);
+                if (c != 0) return c;
+                c = x.A.CompareTo(y.A);
+                return c != 0 ? c : x.B.CompareTo(y.B);
+            });
+
+            int ceCount = coreEdgeList.Count;
+            if (ceCount > 0 && candCount > 0) {
+                var ceA = new int[ceCount];
+                var ceB = new int[ceCount];
+                var ceMinX = new double[ceCount];
+                var ceMaxX = new double[ceCount];
+                var ceMinY = new double[ceCount];
+                var ceMaxY = new double[ceCount];
+                var ceMinZ = new double[ceCount];
+                var ceMaxZ = new double[ceCount];
+                var ceCenX = new double[ceCount];
+                var ceCenY = new double[ceCount];
+                var ceCenZ = new double[ceCount];
+                var ceMaxR = new double[ceCount];
+                var ceMaxSR = new double[ceCount];
+                var eOrder = new int[ceCount];
+                var eSortKeys = new double[ceCount];
+
+                for (int k = 0; k < ceCount; ++k) {
+                    int a = coreEdgeList[k].A, b = coreEdgeList[k].B;
+                    ceA[k] = a;
+                    ceB[k] = b;
+                    Vector3d pa = nodes[a].Center, pb = nodes[b].Center;
+                    ceMinX[k] = Math.Min(pa.x, pb.x);
+                    ceMaxX[k] = Math.Max(pa.x, pb.x);
+                    ceMinY[k] = Math.Min(pa.y, pb.y);
+                    ceMaxY[k] = Math.Max(pa.y, pb.y);
+                    ceMinZ[k] = Math.Min(pa.z, pb.z);
+                    ceMaxZ[k] = Math.Max(pa.z, pb.z);
+                    ceCenX[k] = 0.5 * (ceMinX[k] + ceMaxX[k]);
+                    ceCenY[k] = 0.5 * (ceMinY[k] + ceMaxY[k]);
+                    ceCenZ[k] = 0.5 * (ceMinZ[k] + ceMaxZ[k]);
+                    ceMaxR[k] = coreEdgeList[k].MaxR;
+                    ceMaxSR[k] = scaleS * coreEdgeList[k].MaxR;
+                    eOrder[k] = k;
+                }
+
+                int maxEBvh = 2 * ceCount + 4;
+                var ebMinX = new double[maxEBvh];
+                var ebMaxX = new double[maxEBvh];
+                var ebMinY = new double[maxEBvh];
+                var ebMaxY = new double[maxEBvh];
+                var ebMinZ = new double[maxEBvh];
+                var ebMaxZ = new double[maxEBvh];
+                var ebMaxR = new double[maxEBvh];
+                var ebMaxSR = new double[maxEBvh];
+                var ebLeft = new int[maxEBvh];
+                var ebRight = new int[maxEBvh];
+                var ebCount = new int[maxEBvh];
+                int eBvhNodes = 0;
+
+                int BuildEdgeBvh(int start, int count)
+                {
+                    int nodeId = eBvhNodes++;
+                    double bMinX = double.PositiveInfinity, bMinY = double.PositiveInfinity, bMinZ = double.PositiveInfinity;
+                    double bMaxX = double.NegativeInfinity, bMaxY = double.NegativeInfinity, bMaxZ = double.NegativeInfinity;
+                    double cMinX = double.PositiveInfinity, cMinY = double.PositiveInfinity, cMinZ = double.PositiveInfinity;
+                    double cMaxX = double.NegativeInfinity, cMaxY = double.NegativeInfinity, cMaxZ = double.NegativeInfinity;
+                    double bMaxR = 0.0, bMaxSR = 0.0;
+
+                    int end = start + count;
+                    for (int idx = start; idx < end; ++idx) {
+                        int k = eOrder[idx];
+                        if (ceMinX[k] < bMinX) bMinX = ceMinX[k];
+                        if (ceMaxX[k] > bMaxX) bMaxX = ceMaxX[k];
+                        if (ceMinY[k] < bMinY) bMinY = ceMinY[k];
+                        if (ceMaxY[k] > bMaxY) bMaxY = ceMaxY[k];
+                        if (ceMinZ[k] < bMinZ) bMinZ = ceMinZ[k];
+                        if (ceMaxZ[k] > bMaxZ) bMaxZ = ceMaxZ[k];
+                        if (ceMaxR[k] > bMaxR) bMaxR = ceMaxR[k];
+                        if (ceMaxSR[k] > bMaxSR) bMaxSR = ceMaxSR[k];
+                        if (ceCenX[k] < cMinX) cMinX = ceCenX[k];
+                        if (ceCenX[k] > cMaxX) cMaxX = ceCenX[k];
+                        if (ceCenY[k] < cMinY) cMinY = ceCenY[k];
+                        if (ceCenY[k] > cMaxY) cMaxY = ceCenY[k];
+                        if (ceCenZ[k] < cMinZ) cMinZ = ceCenZ[k];
+                        if (ceCenZ[k] > cMaxZ) cMaxZ = ceCenZ[k];
+                    }
+                    ebMinX[nodeId] = bMinX; ebMaxX[nodeId] = bMaxX;
+                    ebMinY[nodeId] = bMinY; ebMaxY[nodeId] = bMaxY;
+                    ebMinZ[nodeId] = bMinZ; ebMaxZ[nodeId] = bMaxZ;
+                    ebMaxR[nodeId] = bMaxR; ebMaxSR[nodeId] = bMaxSR;
+
+                    if (count <= 16) {
+                        ebLeft[nodeId] = start;
+                        ebCount[nodeId] = count;
+                        return nodeId;
+                    }
+
+                    double spanX = cMaxX - cMinX, spanY = cMaxY - cMinY, spanZ = cMaxZ - cMinZ;
+                    double maxSpan = Math.Max(spanX, Math.Max(spanY, spanZ));
+                    if (maxSpan > 0.0) {
+                        double[] coord = spanX >= spanY && spanX >= spanZ ? ceCenX
+                                       : (spanY >= spanZ ? ceCenY : ceCenZ);
+                        for (int idx = start; idx < end; ++idx)
+                            eSortKeys[idx] = coord[eOrder[idx]];
+                        Array.Sort(eSortKeys, eOrder, start, count);
+                    }
+
+                    int mid = count / 2;
+                    ebCount[nodeId] = 0;
+                    ebLeft[nodeId] = BuildEdgeBvh(start, mid);
+                    ebRight[nodeId] = BuildEdgeBvh(start + mid, count - mid);
+                    return nodeId;
+                }
+
+                int eRoot = BuildEdgeBvh(0, ceCount);
+
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = cand[ci];
+                    if (isSwallowed[v])
+                        continue;
+                    Vector3d cV = nodes[v].Center;
+                    double rV = nodes[v].Radius;
+                    double srV = scaleS * rV;
+                    double absVMax = Math.Max(Math.Abs(cV.x), Math.Max(Math.Abs(cV.y), Math.Abs(cV.z)));
+
+                    int sp = 0;
+                    bvhStack0[sp++] = eRoot;
+                    while (sp > 0) {
+                        int bn = bvhStack0[--sp];
+                        if (ebMaxR[bn] <= rV)
+                            continue;
+                        double maxDiffN = ebMaxSR[bn] - srV;
+                        double pad = maxDiffN + 1e-11 * (ebMaxSR[bn] + absVMax);
+                        if (cV.x < ebMinX[bn] - pad || cV.x > ebMaxX[bn] + pad ||
+                            cV.y < ebMinY[bn] - pad || cV.y > ebMaxY[bn] + pad ||
+                            cV.z < ebMinZ[bn] - pad || cV.z > ebMaxZ[bn] + pad)
+                            continue;
+
+                        int cnt = ebCount[bn];
+                        if (cnt > 0) {
+                            int s = ebLeft[bn];
+                            for (int idx = s; idx < s + cnt; ++idx) {
+                                int k = eOrder[idx];
+                                if (ceMaxR[k] <= rV)
+                                    continue;
+                                int a = ceA[k], b = ceB[k];
+                                if (a == v || b == v || isSwallowed[a] || isSwallowed[b])
+                                    continue;
+                                double maxDiff = ceMaxSR[k] - srV;
+                                if (cV.x < ceMinX[k] - maxDiff || cV.x > ceMaxX[k] + maxDiff ||
+                                    cV.y < ceMinY[k] - maxDiff || cV.y > ceMaxY[k] + maxDiff ||
+                                    cV.z < ceMinZ[k] - maxDiff || cV.z > ceMaxZ[k] + maxDiff)
+                                    continue;
+                                double ex = BallExcessOutsideSegment(
+                                    cV, srV, nodes[a].Center, scaleS * nodes[a].Radius, nodes[b].Center, scaleS * nodes[b].Radius, out double segSR);
+                                if (ex <= 0.0 && segSR > srV) {
+                                    isSwallowed[v] = true;
+                                    sp = 0;
+                                    break;
+                                }
+                            }
+                        } else {
+                            int L = ebLeft[bn], R = ebRight[bn];
+                            bool okL = ebMaxR[L] > rV, okR = ebMaxR[R] > rV;
+                            if (okL && okR) {
+                                if (ebMaxR[L] <= ebMaxR[R]) {
+                                    bvhStack0[sp++] = L;
+                                    bvhStack0[sp++] = R;
+                                } else {
+                                    bvhStack0[sp++] = R;
+                                    bvhStack0[sp++] = L;
+                                }
+                            } else if (okL) {
+                                bvhStack0[sp++] = L;
+                            } else if (okR) {
+                                bvhStack0[sp++] = R;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Single-pass elementary Whitehead collapse of all swallowed vertices & incident rim faces.
+            void RunSwallowedCollapse()
+            {
+                var pq = new PriorityQueue<(int Kind, int Id, int Stamp), (int ContigRank, int ExtRank, int BothRank, double Radius, int Kind, int Id)>();
+
+                void TryEnqueueLeaf(int u)
+                {
+                    if (!vAlive[u] || vFaces[u].Count != 0 || vEdges[u].Count != 1 || !isSwallowed[u])
+                        return;
+                    int eid = FirstElement(vEdges[u]);
+                    int p = edges[eid].A == u ? edges[eid].B : edges[eid].A;
+                    if (!vAlive[p])
+                        return;
+                    int extRank = nodes[u].HasInteriorCircumcenter ? 1 : 0;
+                    pq.Enqueue((0, u, ++vStamp[u]), (0, extRank, 0, nodes[u].Radius, 0, u));
+                }
+
+                void TryEnqueueRimEdge(int eid)
+                {
+                    if (!eAlive[eid] || eFaces[eid].Count != 1)
+                        return;
+                    int fid = FirstElement(eFaces[eid]);
+                    if (!fAlive[fid])
+                        return;
+                    MedialEdge e = edges[eid];
+                    bool swA = isSwallowed[e.A], swB = isSwallowed[e.B];
+                    if (!((swA && swB) || (swA && vFaces[e.A].Count == 1) || (swB && vFaces[e.B].Count == 1)))
+                        return;
+                    int contigRank = IsFreeArcContiguous(fid) ? 0 : 1;
+                    int extRank = (!nodes[e.A].HasInteriorCircumcenter || !nodes[e.B].HasInteriorCircumcenter) ? 0 : 1;
+                    int bothRank = (isSwallowed[e.A] && isSwallowed[e.B]) ? 0 : 1;
+                    double maxR = Math.Max(nodes[e.A].Radius, nodes[e.B].Radius);
+                    pq.Enqueue((1, eid, ++eStamp[eid]), (contigRank, extRank, bothRank, maxR, 1, eid));
+                }
+
+                for (int v = 0; v < nV; ++v) TryEnqueueLeaf(v);
+                for (int eid = 0; eid < nE; ++eid) TryEnqueueRimEdge(eid);
+
+                while (pq.TryDequeue(out var item, out _)) {
+                    if (item.Kind == 0) {
+                        int u = item.Id;
+                        if (!vAlive[u] || item.Stamp != vStamp[u] || vFaces[u].Count != 0 || vEdges[u].Count != 1 || !isSwallowed[u])
+                            continue;
+                        int eid = FirstElement(vEdges[u]);
+                        int p = edges[eid].A == u ? edges[eid].B : edges[eid].A;
+                        if (!vAlive[p])
+                            continue;
+
+                        CollapseType2Leaf(u, eid, p);
+
+                        TryEnqueueLeaf(p);
+                        foreach (int e2 in vEdges[p])
+                            TryEnqueueRimEdge(e2);
+                        foreach (int f2 in vFaces[p])
+                            foreach (int e2 in faceEdges[f2])
+                                TryEnqueueRimEdge(e2);
+                    } else {
+                        int eid = item.Id;
+                        if (!eAlive[eid] || item.Stamp != eStamp[eid] || eFaces[eid].Count != 1)
+                            continue;
+                        int fid = FirstElement(eFaces[eid]);
+                        if (!fAlive[fid])
+                            continue;
+                        MedialEdge e = edges[eid];
+                        bool swA = isSwallowed[e.A], swB = isSwallowed[e.B];
+                        if (!((swA && swB) || (swA && vFaces[e.A].Count == 1) || (swB && vFaces[e.B].Count == 1)))
+                            continue;
+
+                        CollapseType1RimFace(eid, fid, out int[] fVertsSnap, out int[] fEdgesSnap);
+
+                        foreach (int e2 in fEdgesSnap)
+                            if (e2 != eid) TryEnqueueRimEdge(e2);
+                        foreach (int x in fVertsSnap) {
+                            TryEnqueueLeaf(x);
+                            if (vFaces[x].Count == 1) {
+                                int remF = FirstElement(vFaces[x]);
+                                foreach (int e2 in faceEdges[remF])
+                                    TryEnqueueRimEdge(e2);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Phase 2: Component-atomic elementary Whitehead collapse of narrow ribbons using origin-tracked distance (beta=0.55).
+            void RunAtomicNarrowRibbonCollapse()
+            {
+                const double beta = 0.55;
+                var hasOrigin = new bool[nV];
+                var peelOrig = new Vector3d[nV];
+                var peelDist = new double[nV];
+
+                bool TryGetRibbonFaceCollapse(int eid, out int fid, out double maxRatio)
+                {
+                    fid = -1; maxRatio = 0.0;
+                    if (!eAlive[eid] || eFaces[eid].Count != 1)
+                        return false;
+                    fid = FirstElement(eFaces[eid]);
+                    if (!fAlive[fid])
+                        return false;
+
+                    MedialEdge e = edges[eid];
+                    if (isSwallowed[e.A] || isSwallowed[e.B]) {
+                        maxRatio = 0.0;
+                        return true;
+                    }
+
+                    Vector3d oA = hasOrigin[e.A] ? peelOrig[e.A] : nodes[e.A].Center;
+                    Vector3d oB = hasOrigin[e.B] ? peelOrig[e.B] : nodes[e.B].Center;
+                    var verts = faceVerts[fid];
+                    int oppCount = 0;
+                    for (int i = 0; i < verts.Count; ++i) {
+                        int o = verts[i];
+                        if (o == e.A || o == e.B) continue;
+                        oppCount++;
+                        if (isSwallowed[o]) continue;
+                        double rO = nodes[o].Radius;
+                        if (!(rO > 0.0))
+                            return false;
+                        Vector3d po = nodes[o].Center;
+                        double dA = po.Distance(oA);
+                        double dB = po.Distance(oB);
+                        double dBest = dA < dB ? dA : dB;
+                        double rRatio = dBest / rO;
+                        if (rRatio > maxRatio) maxRatio = rRatio;
+                    }
+                    return oppCount > 0 && maxRatio <= beta;
+                }
+
+                var fVisited = new bool[nF];
+                var compFaceQueue = new Queue<int>();
+                var compFaces = new List<int>();
+                var compEdgeSet = new HashSet<int>();
+                var compEdges = new List<int>();
+                var compVertSet = new HashSet<int>();
+                var compVerts = new List<int>();
+                var popped = new List<(int Eid, int Fid, int[] VertsSnap, int[] EdgesSnap)>();
+                var pq = new PriorityQueue<(int Eid, int Stamp), (int SwRank, int ContigRank, double Ratio, double MinEndR, int Eid)>();
+
+                void TryEnqueueRimEdge(int eid)
+                {
+                    if (!compEdgeSet.Contains(eid))
+                        return;
+                    if (TryGetRibbonFaceCollapse(eid, out int fid, out double maxRatio)) {
+                        MedialEdge e = edges[eid];
+                        int swRank = (isSwallowed[e.A] && isSwallowed[e.B]) ? 0
+                            : ((isSwallowed[e.A] || isSwallowed[e.B]) ? 1 : 2);
+                        int contigRank = IsFreeArcContiguous(fid) ? 0 : 1;
+                        double minEndR = Math.Min(nodes[e.A].Radius, nodes[e.B].Radius);
+                        pq.Enqueue((eid, ++eStamp[eid]), (swRank, contigRank, maxRatio, minEndR, eid));
+                    }
+                }
+
+                for (int seedF = 0; seedF < nF; ++seedF) {
+                    if (!fAlive[seedF] || fVisited[seedF])
+                        continue;
+
+                    compFaces.Clear();
+                    compEdgeSet.Clear();
+                    compEdges.Clear();
+                    compVertSet.Clear();
+                    compVerts.Clear();
+                    compFaceQueue.Enqueue(seedF);
+                    fVisited[seedF] = true;
+
+                    while (compFaceQueue.Count > 0) {
+                        int curF = compFaceQueue.Dequeue();
+                        compFaces.Add(curF);
+                        var fVerts = faceVerts[curF];
+                        for (int i = 0; i < fVerts.Count; ++i) {
+                            int v = fVerts[i];
+                            if (compVertSet.Add(v))
+                                compVerts.Add(v);
+                        }
+                        var fEdges = faceEdges[curF];
+                        for (int i = 0; i < fEdges.Count; ++i) {
+                            int fe = fEdges[i];
+                            if (!eAlive[fe]) continue;
+                            if (compEdgeSet.Add(fe))
+                                compEdges.Add(fe);
+                            foreach (int adjF in eFaces[fe]) {
+                                if (fAlive[adjF] && !fVisited[adjF]) {
+                                    fVisited[adjF] = true;
+                                    compFaceQueue.Enqueue(adjF);
+                                }
+                            }
+                        }
+                    }
+
+                    compEdges.Sort();
+                    for (int i = 0; i < compEdges.Count; ++i) {
+                        int ceid = compEdges[i];
+                        if (eFaces[ceid].Count == 1) {
+                            int ea = edges[ceid].A, eb = edges[ceid].B;
+                            if (!isSwallowed[ea]) { hasOrigin[ea] = true; peelOrig[ea] = nodes[ea].Center; peelDist[ea] = 0.0; }
+                            if (!isSwallowed[eb]) { hasOrigin[eb] = true; peelOrig[eb] = nodes[eb].Center; peelDist[eb] = 0.0; }
+                        }
+                    }
+
+                    popped.Clear();
+                    pq.Clear();
+                    for (int i = 0; i < compEdges.Count; ++i)
+                        TryEnqueueRimEdge(compEdges[i]);
+
+                    while (pq.TryDequeue(out var item, out _)) {
+                        int eid = item.Eid;
+                        if (!eAlive[eid] || item.Stamp != eStamp[eid])
+                            continue;
+                        if (!TryGetRibbonFaceCollapse(eid, out int fid, out _))
+                            continue;
+
+                        MedialEdge e = edges[eid];
+                        bool edgeSwallowed = isSwallowed[e.A] || isSwallowed[e.B];
+                        if (!edgeSwallowed) {
+                            if (!hasOrigin[e.A]) { hasOrigin[e.A] = true; peelOrig[e.A] = nodes[e.A].Center; peelDist[e.A] = 0.0; }
+                            if (!hasOrigin[e.B]) { hasOrigin[e.B] = true; peelOrig[e.B] = nodes[e.B].Center; peelDist[e.B] = 0.0; }
+                        }
+                        Vector3d oA = peelOrig[e.A], oB = peelOrig[e.B];
+                        CollapseType1RimFace(eid, fid, out int[] fVertsSnap, out int[] fEdgesSnap);
+                        popped.Add((eid, fid, fVertsSnap, fEdgesSnap));
+
+                        foreach (int e2 in fEdgesSnap)
+                            if (e2 != eid) TryEnqueueRimEdge(e2);
+                        if (edgeSwallowed) {
+                            if (!isSwallowed[e.A] && !hasOrigin[e.A]) { hasOrigin[e.A] = true; peelOrig[e.A] = nodes[e.A].Center; peelDist[e.A] = 0.0; }
+                            if (!isSwallowed[e.B] && !hasOrigin[e.B]) { hasOrigin[e.B] = true; peelOrig[e.B] = nodes[e.B].Center; peelDist[e.B] = 0.0; }
+                        }
+                        foreach (int x in fVertsSnap) {
+                            if (!edgeSwallowed && x != e.A && x != e.B && !isSwallowed[x]) {
+                                Vector3d px = nodes[x].Center;
+                                double dA = px.Distance(oA);
+                                double dB = px.Distance(oB);
+                                double dBest = dA <= dB ? dA : dB;
+                                Vector3d origBest = dA <= dB ? oA : oB;
+                                if (!hasOrigin[x] || dBest < peelDist[x]) {
+                                    hasOrigin[x] = true;
+                                    peelDist[x] = dBest;
+                                    peelOrig[x] = origBest;
+                                }
+                            }
+                            foreach (int e2 in vEdges[x])
+                                TryEnqueueRimEdge(e2);
+                            foreach (int f2 in vFaces[x])
+                                foreach (int e2 in faceEdges[f2])
+                                    TryEnqueueRimEdge(e2);
+                        }
+                    }
+
+                    if (popped.Count < compFaces.Count) {
+                        for (int idx = popped.Count - 1; idx >= 0; --idx) {
+                            var (uEid, uFid, uVerts, uEdges) = popped[idx];
+                            fAlive[uFid] = true;
+                            eAlive[uEid] = true;
+                            MedialEdge ue = edges[uEid];
+                            vEdges[ue.A].Add(uEid);
+                            vEdges[ue.B].Add(uEid);
+                            foreach (int x in uVerts)
+                                vFaces[x].Add(uFid);
+                            foreach (int fe in uEdges)
+                                eFaces[fe].Add(uFid);
+                            eFaces[uEid].Add(uFid);
+                            if (faceVerts[uFid] is ICollection<int> fvCol && !fvCol.IsReadOnly && fvCol.Count == 0)
+                                foreach (int x in uVerts)
+                                    fvCol.Add(x);
+                            if (faceEdges[uFid] is ICollection<int> feCol && !feCol.IsReadOnly && feCol.Count == 0)
+                                foreach (int fe in uEdges)
+                                    feCol.Add(fe);
+                        }
+                    }
+
+                    for (int i = 0; i < compVerts.Count; ++i) {
+                        int v = compVerts[i];
+                        hasOrigin[v] = false;
+                        peelDist[v] = 0.0;
+                        peelOrig[v] = Vector3d.Zero;
+                    }
+                }
+            }
+
+            // Phase 3: Global enclosed-leaf collapse against all alive positive-radius vertices and alive edges (leafEta=0.22).
+            void RunGlobalEnclosedLeafCollapse()
+            {
+                const double leafEta = 0.22;
+                var ballWitA = new int[nV];
+                Array.Fill(ballWitA, -1);
+                var ballWitB = new int[nV];
+                Array.Fill(ballWitB, -1);
+                var carried = new List<int>[nV];
+                var rehomeBuf = new List<(int Ball, int WitA, int WitB)>();
+                var seenCarried = new HashSet<int>();
+
+                int snapVCount = 0;
+                for (int v = 0; v < nV; ++v)
+                    if (vAlive[v] && nodes[v].Radius > 0.0)
+                        snapVCount++;
+
+                int snapECount = 0;
+                for (int e = 0; e < nE; ++e) {
+                    if (!eAlive[e]) continue;
+                    MedialEdge edge = edges[e];
+                    if (!vAlive[edge.A] || !vAlive[edge.B]) continue;
+                    if (Math.Max(nodes[edge.A].Radius, nodes[edge.B].Radius) > 0.0)
+                        snapECount++;
+                }
+
+                int totalItems = snapVCount + snapECount;
+                if (totalItems == 0)
+                    return;
+
+                var vSnapId = new int[snapVCount];
+                var vSnapX = new double[snapVCount];
+                var vSnapY = new double[snapVCount];
+                var vSnapZ = new double[snapVCount];
+                var vSnapR = new double[snapVCount];
+
+                var eSnapId = new int[snapECount];
+                var eSnapA = new int[snapECount];
+                var eSnapB = new int[snapECount];
+                var eSnapMinX = new double[snapECount];
+                var eSnapMinY = new double[snapECount];
+                var eSnapMinZ = new double[snapECount];
+                var eSnapMaxX = new double[snapECount];
+                var eSnapMaxY = new double[snapECount];
+                var eSnapMaxZ = new double[snapECount];
+                var eSnapMaxR = new double[snapECount];
+
+                var itemMinX = new double[totalItems];
+                var itemMinY = new double[totalItems];
+                var itemMinZ = new double[totalItems];
+                var itemMaxX = new double[totalItems];
+                var itemMaxY = new double[totalItems];
+                var itemMaxZ = new double[totalItems];
+                var itemMaxR = new double[totalItems];
+                var itemCenX = new double[totalItems];
+                var itemCenY = new double[totalItems];
+                var itemCenZ = new double[totalItems];
+
+                int vi = 0;
+                for (int v = 0; v < nV; ++v) {
+                    if (!vAlive[v] || nodes[v].Radius <= 0.0) continue;
+                    Vector3d c = nodes[v].Center;
+                    double r = nodes[v].Radius;
+                    double pad = (1.0 + leafEta) * r + 1e-12;
+                    vSnapId[vi] = v;
+                    vSnapX[vi] = c.x; vSnapY[vi] = c.y; vSnapZ[vi] = c.z; vSnapR[vi] = r;
+                    itemMinX[vi] = c.x - pad; itemMaxX[vi] = c.x + pad;
+                    itemMinY[vi] = c.y - pad; itemMaxY[vi] = c.y + pad;
+                    itemMinZ[vi] = c.z - pad; itemMaxZ[vi] = c.z + pad;
+                    itemMaxR[vi] = r;
+                    itemCenX[vi] = c.x; itemCenY[vi] = c.y; itemCenZ[vi] = c.z;
+                    vi++;
+                }
+
+                int ei = 0;
+                for (int e = 0; e < nE; ++e) {
+                    if (!eAlive[e]) continue;
+                    MedialEdge edge = edges[e];
+                    if (!vAlive[edge.A] || !vAlive[edge.B]) continue;
+                    double ra = nodes[edge.A].Radius, rb = nodes[edge.B].Radius;
+                    double maxR = Math.Max(ra, rb);
+                    if (maxR <= 0.0) continue;
+                    Vector3d ca = nodes[edge.A].Center, cb = nodes[edge.B].Center;
+                    double minX = Math.Min(ca.x, cb.x), maxX = Math.Max(ca.x, cb.x);
+                    double minY = Math.Min(ca.y, cb.y), maxY = Math.Max(ca.y, cb.y);
+                    double minZ = Math.Min(ca.z, cb.z), maxZ = Math.Max(ca.z, cb.z);
+                    double pad = (1.0 + leafEta) * maxR + 1e-12;
+                    eSnapId[ei] = e;
+                    eSnapA[ei] = edge.A;
+                    eSnapB[ei] = edge.B;
+                    eSnapMinX[ei] = minX; eSnapMaxX[ei] = maxX;
+                    eSnapMinY[ei] = minY; eSnapMaxY[ei] = maxY;
+                    eSnapMinZ[ei] = minZ; eSnapMaxZ[ei] = maxZ;
+                    eSnapMaxR[ei] = maxR;
+                    int k = snapVCount + ei;
+                    itemMinX[k] = minX - pad; itemMaxX[k] = maxX + pad;
+                    itemMinY[k] = minY - pad; itemMaxY[k] = maxY + pad;
+                    itemMinZ[k] = minZ - pad; itemMaxZ[k] = maxZ + pad;
+                    itemMaxR[k] = maxR;
+                    itemCenX[k] = 0.5 * (ca.x + cb.x);
+                    itemCenY[k] = 0.5 * (ca.y + cb.y);
+                    itemCenZ[k] = 0.5 * (ca.z + cb.z);
+                    ei++;
+                }
+
+                var order = new int[totalItems];
+                for (int k = 0; k < totalItems; ++k) order[k] = k;
+                var sortKeys = new double[totalItems];
+
+                int maxBvhNodes = 2 * totalItems + 4;
+                var nMinX = new double[maxBvhNodes];
+                var nMinY = new double[maxBvhNodes];
+                var nMinZ = new double[maxBvhNodes];
+                var nMaxX = new double[maxBvhNodes];
+                var nMaxY = new double[maxBvhNodes];
+                var nMaxZ = new double[maxBvhNodes];
+                var nMaxR = new double[maxBvhNodes];
+                var nLeft = new int[maxBvhNodes];
+                var nRight = new int[maxBvhNodes];
+                var nCount = new int[maxBvhNodes];
+                int bvhNodeCount = 0;
+
+                int BuildBvh(int start, int count)
+                {
+                    int nodeId = bvhNodeCount++;
+                    double bMinX = double.PositiveInfinity, bMinY = double.PositiveInfinity, bMinZ = double.PositiveInfinity;
+                    double bMaxX = double.NegativeInfinity, bMaxY = double.NegativeInfinity, bMaxZ = double.NegativeInfinity;
+                    double cMinX = double.PositiveInfinity, cMinY = double.PositiveInfinity, cMinZ = double.PositiveInfinity;
+                    double cMaxX = double.NegativeInfinity, cMaxY = double.NegativeInfinity, cMaxZ = double.NegativeInfinity;
+                    double bMaxR = 0.0;
+
+                    int end = start + count;
+                    for (int idx = start; idx < end; ++idx) {
+                        int k = order[idx];
+                        if (itemMinX[k] < bMinX) bMinX = itemMinX[k];
+                        if (itemMinY[k] < bMinY) bMinY = itemMinY[k];
+                        if (itemMinZ[k] < bMinZ) bMinZ = itemMinZ[k];
+                        if (itemMaxX[k] > bMaxX) bMaxX = itemMaxX[k];
+                        if (itemMaxY[k] > bMaxY) bMaxY = itemMaxY[k];
+                        if (itemMaxZ[k] > bMaxZ) bMaxZ = itemMaxZ[k];
+                        if (itemMaxR[k] > bMaxR) bMaxR = itemMaxR[k];
+                        if (itemCenX[k] < cMinX) cMinX = itemCenX[k];
+                        if (itemCenY[k] < cMinY) cMinY = itemCenY[k];
+                        if (itemCenZ[k] < cMinZ) cMinZ = itemCenZ[k];
+                        if (itemCenX[k] > cMaxX) cMaxX = itemCenX[k];
+                        if (itemCenY[k] > cMaxY) cMaxY = itemCenY[k];
+                        if (itemCenZ[k] > cMaxZ) cMaxZ = itemCenZ[k];
+                    }
+                    nMinX[nodeId] = bMinX; nMinY[nodeId] = bMinY; nMinZ[nodeId] = bMinZ;
+                    nMaxX[nodeId] = bMaxX; nMaxY[nodeId] = bMaxY; nMaxZ[nodeId] = bMaxZ;
+                    nMaxR[nodeId] = bMaxR;
+
+                    if (count <= 16) {
+                        nLeft[nodeId] = start;
+                        nCount[nodeId] = count;
+                        return nodeId;
+                    }
+
+                    double spanX = cMaxX - cMinX, spanY = cMaxY - cMinY, spanZ = cMaxZ - cMinZ;
+                    double maxSpan = Math.Max(spanX, Math.Max(spanY, spanZ));
+                    if (maxSpan > 1e-15) {
+                        double[] cen = spanX >= spanY && spanX >= spanZ ? itemCenX
+                                     : (spanY >= spanZ ? itemCenY : itemCenZ);
+                        for (int idx = start; idx < end; ++idx)
+                            sortKeys[idx] = cen[order[idx]];
+                        Array.Sort(sortKeys, order, start, count);
+                    }
+
+                    int mid = count / 2;
+                    nCount[nodeId] = 0;
+                    nLeft[nodeId] = BuildBvh(start, mid);
+                    nRight[nodeId] = BuildBvh(start + mid, count - mid);
+                    return nodeId;
+                }
+
+                int rootNode = BuildBvh(0, totalItems);
+                var bvhStack = new int[128];
+
+                bool FindWitnessForBall(int b, int excludeU, int preferNotV, out double bestRatio, out int witA, out int witB)
+                {
+                    bestRatio = double.PositiveInfinity;
+                    witA = -1;
+                    witB = -1;
+
+                    Vector3d cB = nodes[b].Center;
+                    double rB = nodes[b].Radius;
+                    int bestTouch = int.MaxValue;
+                    double bestRefR = 0.0;
+                    int bestK = int.MaxValue;
+
+                    int sp = 0;
+                    bvhStack[sp++] = rootNode;
+                    while (sp > 0) {
+                        int bNode = bvhStack[--sp];
+                        if (rB > (1.0 + leafEta) * nMaxR[bNode] + 1e-12)
+                            continue;
+                        if (cB.x < nMinX[bNode] || cB.x > nMaxX[bNode] ||
+                            cB.y < nMinY[bNode] || cB.y > nMaxY[bNode] ||
+                            cB.z < nMinZ[bNode] || cB.z > nMaxZ[bNode])
+                            continue;
+
+                        int cnt = nCount[bNode];
+                        if (cnt > 0) {
+                            int s = nLeft[bNode];
+                            for (int idx = s; idx < s + cnt; ++idx) {
+                                int k = order[idx];
+                                if (k < snapVCount) {
+                                    int v = vSnapId[k];
+                                    if (!vAlive[v] || v == b || v == excludeU) continue;
+                                    double rV = vSnapR[k];
+                                    double bound = (1.0 + leafEta) * rV - rB + 1e-12;
+                                    if (bound < 0.0) continue;
+                                    double dx = Math.Abs(cB.x - vSnapX[k]); if (dx > bound) continue;
+                                    double dy = Math.Abs(cB.y - vSnapY[k]); if (dy > bound) continue;
+                                    double dz = Math.Abs(cB.z - vSnapZ[k]); if (dz > bound) continue;
+
+                                    double dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                                    double ex = Math.Max(0.0, dist + rB - rV);
+                                    if (ex <= leafEta * rV) {
+                                        double ratio = ex / rV;
+                                        int touch = (v == preferNotV) ? 1 : 0;
+                                        bool better = touch < bestTouch
+                                            || (touch == bestTouch && (ratio < bestRatio
+                                                || (ratio == bestRatio && (rV > bestRefR || (rV == bestRefR && k < bestK)))));
+                                        if (better) {
+                                            bestTouch = touch;
+                                            bestRatio = ratio;
+                                            bestRefR = rV;
+                                            witA = v;
+                                            witB = -1;
+                                            bestK = k;
+                                        }
+                                    }
+                                } else {
+                                    int ek = k - snapVCount;
+                                    int wid = eSnapId[ek];
+                                    if (!eAlive[wid]) continue;
+                                    int ea = eSnapA[ek], eb = eSnapB[ek];
+                                    if (!vAlive[ea] || !vAlive[eb] || ea == b || eb == b || ea == excludeU || eb == excludeU) continue;
+                                    double bound = (1.0 + leafEta) * eSnapMaxR[ek] - rB + 1e-12;
+                                    if (bound < 0.0) continue;
+                                    if (cB.x < eSnapMinX[ek] - bound || cB.x > eSnapMaxX[ek] + bound ||
+                                        cB.y < eSnapMinY[ek] - bound || cB.y > eSnapMaxY[ek] + bound ||
+                                        cB.z < eSnapMinZ[ek] - bound || cB.z > eSnapMaxZ[ek] + bound)
+                                        continue;
+
+                                    double exSeg = BallExcessOutsideSegment(
+                                        cB, rB, nodes[ea].Center, nodes[ea].Radius, nodes[eb].Center, nodes[eb].Radius, out double segRefR);
+                                    if (segRefR > 0.0 && exSeg <= leafEta * segRefR) {
+                                        double ratio = exSeg / segRefR;
+                                        int touch = (ea == preferNotV || eb == preferNotV) ? 1 : 0;
+                                        bool better = touch < bestTouch
+                                            || (touch == bestTouch && (ratio < bestRatio
+                                                || (ratio == bestRatio && (segRefR > bestRefR || (segRefR == bestRefR && k < bestK)))));
+                                        if (better) {
+                                            bestTouch = touch;
+                                            bestRatio = ratio;
+                                            bestRefR = segRefR;
+                                            witA = ea;
+                                            witB = eb;
+                                            bestK = k;
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            bvhStack[sp++] = nLeft[bNode];
+                            bvhStack[sp++] = nRight[bNode];
+                        }
+                    }
+
+                    return witA >= 0;
+                }
+
+                bool CanCollapseLeaf(int u, out int eid, out int p, out double uRatio, out int uWitA, out int uWitB)
+                {
+                    eid = -1; p = -1; uRatio = 0.0; uWitA = -1; uWitB = -1;
+                    if (!vAlive[u] || vFaces[u].Count != 0 || vEdges[u].Count != 1)
+                        return false;
+                    eid = FirstElement(vEdges[u]);
+                    if (!eAlive[eid]) return false;
+                    p = edges[eid].A == u ? edges[eid].B : edges[eid].A;
+                    if (!vAlive[p]) return false;
+
+                    if (!FindWitnessForBall(u, excludeU: u, preferNotV: p, out uRatio, out uWitA, out uWitB))
+                        return false;
+
+                    var cList = carried[u];
+                    if (cList != null && cList.Count > 0) {
+                        rehomeBuf.Clear();
+                        seenCarried.Clear();
+                        for (int i = 0; i < cList.Count; ++i) {
+                            int b = cList[i];
+                            if ((ballWitA[b] != u && ballWitB[b] != u) || !seenCarried.Add(b))
+                                continue;
+                            if (!FindWitnessForBall(b, excludeU: u, preferNotV: p, out _, out int nbA, out int nbB))
+                                return false;
+                            rehomeBuf.Add((b, nbA, nbB));
+                        }
+                    }
+
+                    return true;
+                }
+
+                var pq = new PriorityQueue<(int U, int Stamp), (double Ratio, int U)>();
+
+                void TryEnqueueLeaf(int u)
+                {
+                    if (!vAlive[u] || vFaces[u].Count != 0 || vEdges[u].Count != 1)
+                        return;
+                    int eid = FirstElement(vEdges[u]);
+                    if (!eAlive[eid]) return;
+                    int p = edges[eid].A == u ? edges[eid].B : edges[eid].A;
+                    if (!vAlive[p]) return;
+                    if (FindWitnessForBall(u, excludeU: u, preferNotV: p, out double uRatio, out _, out _))
+                        pq.Enqueue((u, ++vStamp[u]), (uRatio, u));
+                }
+
+                for (int v = 0; v < nV; ++v)
+                    TryEnqueueLeaf(v);
+
+                while (pq.TryDequeue(out var item, out _)) {
+                    int u = item.U;
+                    if (!vAlive[u] || item.Stamp != vStamp[u])
+                        continue;
+                    rehomeBuf.Clear();
+                    if (!CanCollapseLeaf(u, out int eid, out int p, out _, out int uWitA, out int uWitB))
+                        continue;
+
+                    CollapseType2Leaf(u, eid, p);
+                    ballWitA[u] = uWitA;
+                    ballWitB[u] = uWitB;
+                    (carried[uWitA] ??= new List<int>()).Add(u);
+                    if (uWitB >= 0)
+                        (carried[uWitB] ??= new List<int>()).Add(u);
+
+                    for (int i = 0; i < rehomeBuf.Count; ++i) {
+                        var (b, nbA, nbB) = rehomeBuf[i];
+                        ballWitA[b] = nbA;
+                        ballWitB[b] = nbB;
+                        (carried[nbA] ??= new List<int>()).Add(b);
+                        if (nbB >= 0)
+                            (carried[nbB] ??= new List<int>()).Add(b);
+                    }
+                    carried[u] = null;
+
+                    TryEnqueueLeaf(p);
+                }
+            }
+
+            // Phase 4: Contract surviving degree-2 globally swallowed (isSwallowed[v]) 1D bridges exposed by
+            // Phase 2 peeling (isSwallowed already strictly includes all !HasInteriorCircumcenter / Radius <= 0 nodes).
+            // Preconditions guarantee an exact 1D topological homeomorphism (Betti0/Betti1/Betti2 invariant):
+            // v has 0 incident faces, exactly 2 alive 1D edges (a,v) and (v,b) with a != b, and a,b are not
+            // already connected by an alive edge (so no 2-cycle is collapsed and Betti1 cannot change).
+            void RunDeg2SliverBridgeContraction()
+            {
+                var q = new Queue<int>();
+                var inQ = new bool[nV];
+                for (int v = 0; v < nV; ++v) {
+                    if (vAlive[v] && isSwallowed[v] && vFaces[v].Count == 0 && vEdges[v].Count == 2) {
+                        q.Enqueue(v);
+                        inQ[v] = true;
+                    }
+                }
+
+                while (q.Count > 0) {
+                    int v = q.Dequeue();
+                    inQ[v] = false;
+                    if (!vAlive[v] || !isSwallowed[v] || vFaces[v].Count != 0 || vEdges[v].Count != 2)
+                        continue;
+                    int e0 = -1, e1 = -1;
+                    foreach (int eid in vEdges[v]) {
+                        if (e0 < 0) e0 = eid;
+                        else e1 = eid;
+                    }
+                    if (e0 < 0 || e1 < 0) continue;
+                    int eKeep = Math.Min(e0, e1);
+                    int eDrop = Math.Max(e0, e1);
+                    if (!eAlive[eKeep] || !eAlive[eDrop] || eFaces[eKeep].Count != 0 || eFaces[eDrop].Count != 0)
+                        continue;
+                    int a = edges[eKeep].A == v ? edges[eKeep].B : edges[eKeep].A;
+                    int b = edges[eDrop].A == v ? edges[eDrop].B : edges[eDrop].A;
+                    if (a == v || b == v || a == b || !vAlive[a] || !vAlive[b])
+                        continue;
+                    bool alreadyConnected = false;
+                    foreach (int ea in vEdges[a]) {
+                        if (!eAlive[ea]) continue;
+                        int other = edges[ea].A == a ? edges[ea].B : edges[ea].A;
+                        if (other == b) {
+                            alreadyConnected = true;
+                            break;
+                        }
+                    }
+                    if (alreadyConnected)
+                        continue;
+
+                    vAlive[v] = false;
+                    eAlive[eDrop] = false;
+                    vEdges[v].Clear();
+                    vEdges[b].Remove(eDrop);
+                    vEdges[b].Add(eKeep);
+                    int lo = Math.Min(a, b), hi = Math.Max(a, b);
+                    edges[eKeep] = new MedialEdge {
+                        A = lo,
+                        B = hi,
+                        Length = nodes[lo].Center.Distance(nodes[hi].Center)
+                    };
+                    double halfVol = 0.5 * nodes[v].TetVolume;
+                    double halfArea = 0.5 * nodes[v].FootprintArea;
+                    nodes[a].TetVolume += halfVol;
+                    nodes[b].TetVolume += halfVol;
+                    nodes[a].FootprintArea += halfArea;
+                    nodes[b].FootprintArea += halfArea;
+                    nodes[a].CircumradiusF = Math.Max(nodes[a].CircumradiusF, nodes[v].CircumradiusF);
+                    nodes[b].CircumradiusF = Math.Max(nodes[b].CircumradiusF, nodes[v].CircumradiusF);
+                    nodes[a].SeparationAngle = Math.Max(nodes[a].SeparationAngle, nodes[v].SeparationAngle);
+                    nodes[b].SeparationAngle = Math.Max(nodes[b].SeparationAngle, nodes[v].SeparationAngle);
+
+                    if (vAlive[a] && isSwallowed[a] && vFaces[a].Count == 0 && vEdges[a].Count == 2 && !inQ[a]) {
+                        q.Enqueue(a);
+                        inQ[a] = true;
+                    }
+                    if (vAlive[b] && isSwallowed[b] && vFaces[b].Count == 0 && vEdges[b].Count == 2 && !inQ[b]) {
+                        q.Enqueue(b);
+                        inQ[b] = true;
+                    }
+                }
+            }
+
+            RunSwallowedCollapse();
+            RunAtomicNarrowRibbonCollapse();
+            RunGlobalEnclosedLeafCollapse();
+            RunDeg2SliverBridgeContraction();
+
+            // Compact surviving vertices, edges, and faces cleanly into outNodes, outEdges, outFaces.
+            var nodeItems = new List<(int OldId, MedialNode Node)>();
+            for (int i = 0; i < nV; ++i)
+                if (vAlive[i]) nodeItems.Add((i, nodes[i]));
+            if (canonicalSort) {
+                nodeItems.Sort((x, y) => {
+                    int c = CompareVecLex(x.Node.Center, y.Node.Center);
+                    return c != 0 ? c : x.OldId.CompareTo(y.OldId);
+                });
+            }
+
+            outNodes = new List<MedialNode>(nodeItems.Count);
+            int[] oldToNewV = new int[nV];
+            Array.Fill(oldToNewV, -1);
+            for (int i = 0; i < nodeItems.Count; ++i) {
+                oldToNewV[nodeItems[i].OldId] = i;
+                MedialNode nd = nodeItems[i].Node;
+                nd.Id = i;
+                outNodes.Add(nd);
+            }
+
+            var edgeItems = new List<(int OldEid, int A, int B)>();
+            var seenEdges = new HashSet<(int, int)>();
+            for (int eid = 0; eid < nE; ++eid) {
+                if (!eAlive[eid]) continue;
+                int na = oldToNewV[edges[eid].A], nb = oldToNewV[edges[eid].B];
+                if (na < 0 || nb < 0 || na == nb) continue;
+                int lo = Math.Min(na, nb), hi = Math.Max(na, nb);
+                if (seenEdges.Add((lo, hi)))
+                    edgeItems.Add((eid, lo, hi));
+            }
+            if (canonicalSort)
+                edgeItems.Sort((x, y) => x.A != y.A ? x.A.CompareTo(y.A) : x.B.CompareTo(y.B));
+
+            outEdges = new List<MedialEdge>(edgeItems.Count);
+            var pairToNewEid = new Dictionary<(int, int), int>(edgeItems.Count);
+            for (int i = 0; i < edgeItems.Count; ++i) {
+                var (_, a, b) = edgeItems[i];
+                pairToNewEid[(a, b)] = i;
+                outEdges.Add(new MedialEdge {
+                    A = a,
+                    B = b,
+                    Length = outNodes[a].Center.Distance(outNodes[b].Center)
+                });
+            }
+
+            outFaces = new List<MedialFace>();
+            for (int fid = 0; fid < nF; ++fid) {
+                if (!fAlive[fid]) continue;
+                var fvOld = faceVerts[fid];
+                var nVerts = new List<int>(fvOld.Count);
+                foreach (int ov in fvOld) {
+                    int nv = oldToNewV[ov];
+                    if (nv >= 0 && !nVerts.Contains(nv))
+                        nVerts.Add(nv);
+                }
+                if (nVerts.Count < 3) continue;
+                var nEdges = new List<int>(nVerts.Count);
+                bool ok = true;
+                for (int k = 0; k < nVerts.Count; ++k) {
+                    int va = nVerts[k], vb = nVerts[(k + 1) % nVerts.Count];
+                    if (!pairToNewEid.TryGetValue((Math.Min(va, vb), Math.Max(va, vb)), out int newEid)) {
+                        ok = false;
+                        break;
+                    }
+                    nEdges.Add(newEid);
+                }
+                if (ok) {
+                    outFaces.Add(new MedialFace {
+                        Id = outFaces.Count,
+                        VertexIds = nVerts.ToArray(),
+                        EdgeIds = nEdges.ToArray()
+                    });
+                }
+            }
+            if (canonicalSort) {
+                outFaces.Sort((x, y) => {
+                    int n = Math.Min(x.VertexIds.Length, y.VertexIds.Length);
+                    for (int k = 0; k < n; ++k) {
+                        int c = x.VertexIds[k].CompareTo(y.VertexIds[k]);
+                        if (c != 0) return c;
+                    }
+                    return x.VertexIds.Length.CompareTo(y.VertexIds.Length);
+                });
+                for (int i = 0; i < outFaces.Count; ++i)
+                    outFaces[i].Id = i;
+            }
+            collapseMs = sw.Elapsed.TotalMilliseconds;
         }
 
         public PrunedGraphMetrics EvaluateRule(MedialExtractionResult ext, PruningMethod method, double delta)
@@ -667,11 +2266,19 @@ namespace MedialAxisPruningSpike
             Array.Fill(eAlive, true);
             Array.Fill(fAlive, true);
 
-            bool needsAdjacency = method == PruningMethod.LengthPrune1x
+            bool needsAdjacency = method == PruningMethod.LengthPrune0_5x
+                || method == PruningMethod.LengthPrune1x
                 || method == PruningMethod.LengthPrune2x
                 || method == PruningMethod.LengthPrune3x
+                || method == PruningMethod.LengthPrune5x
+                || method == PruningMethod.LengthPrune8x
                 || method == PruningMethod.CarriedFlowTet
-                || method == PruningMethod.CarriedFlowExcl;
+                || method == PruningMethod.CarriedFlowExcl0_25x
+                || method == PruningMethod.CarriedFlowExcl
+                || method == PruningMethod.CarriedFlowExcl1x
+                || method == PruningMethod.CarriedFlowExcl1_5x
+                || method == PruningMethod.CarriedFlowExcl2x
+                || method == PruningMethod.CarriedFlowExclLegacyLune;
 
             HashSet<int>[] vEdges = null, vFaces = null, eFaces = null;
             if (needsAdjacency) {
@@ -720,11 +2327,17 @@ namespace MedialAxisPruningSpike
                 case PruningMethod.RawVoronoi:
                     break;
 
+                case PruningMethod.LengthPrune0_5x:
                 case PruningMethod.LengthPrune1x:
                 case PruningMethod.LengthPrune2x:
-                case PruningMethod.LengthPrune3x: {
-                    double mult = method == PruningMethod.LengthPrune1x ? 1.0
-                        : method == PruningMethod.LengthPrune2x ? 2.0 : 3.0;
+                case PruningMethod.LengthPrune3x:
+                case PruningMethod.LengthPrune5x:
+                case PruningMethod.LengthPrune8x: {
+                    double mult = method == PruningMethod.LengthPrune0_5x ? 0.5
+                        : method == PruningMethod.LengthPrune1x ? 1.0
+                        : method == PruningMethod.LengthPrune2x ? 2.0
+                        : method == PruningMethod.LengthPrune3x ? 3.0
+                        : method == PruningMethod.LengthPrune5x ? 5.0 : 8.0;
                     Prune2ComplexByLength(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces, mult * deltaNorm);
                     break;
                 }
@@ -748,12 +2361,23 @@ namespace MedialAxisPruningSpike
                 }
 
                 case PruningMethod.CarriedFlowTet:
-                case PruningMethod.CarriedFlowExcl: {
-                    bool useBallClip = (method == PruningMethod.CarriedFlowExcl) && (Mutant != MutantMode.DisableBallClip);
-                    double tauDepth = (Mutant == MutantMode.DeskNoteThresholdDelta) ? deltaNorm : 0.5 * deltaNorm;
+                case PruningMethod.CarriedFlowExcl0_25x:
+                case PruningMethod.CarriedFlowExcl:
+                case PruningMethod.CarriedFlowExcl1x:
+                case PruningMethod.CarriedFlowExcl1_5x:
+                case PruningMethod.CarriedFlowExcl2x:
+                case PruningMethod.CarriedFlowExclLegacyLune: {
+                    bool useBallClip = (method != PruningMethod.CarriedFlowTet) && (Mutant != MutantMode.DisableBallClip);
+                    bool useLegacy = method == PruningMethod.CarriedFlowExclLegacyLune;
+                    double mult = method == PruningMethod.CarriedFlowExcl0_25x ? 0.25
+                        : (method == PruningMethod.CarriedFlowExcl || method == PruningMethod.CarriedFlowTet || method == PruningMethod.CarriedFlowExclLegacyLune) ? 0.5
+                        : method == PruningMethod.CarriedFlowExcl1x ? 1.0
+                        : method == PruningMethod.CarriedFlowExcl1_5x ? 1.5 : 2.0;
+                    double tauDepth = (Mutant == MutantMode.DeskNoteThresholdDelta && method == PruningMethod.CarriedFlowExcl)
+                        ? deltaNorm : mult * deltaNorm;
                     Prune2ComplexByCarriedFlow(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces,
                         tauDepth, useBallClip, accumulate: Mutant != MutantMode.DisableKirchhoffAccumulation,
-                        disableCycleGuard: Mutant == MutantMode.DisableCycleGuard);
+                        disableCycleGuard: Mutant == MutantMode.DisableCycleGuard, useLegacyLune: useLegacy);
                     break;
                 }
             }
@@ -832,8 +2456,11 @@ namespace MedialAxisPruningSpike
             m.Leaves = topo.Leaves;
             m.Junctions = topo.Junctions;
             m.SheetCount = topo.SheetCount;
+            m.SmallSheets = topo.SmallSheets;
+            m.LargeSheets = topo.LargeSheets;
             m.CurveBranches = topo.CurveBranches;
-            m.Branches = topo.SheetCount + topo.CurveBranches;
+            m.RimChords = topo.RimChords;
+            m.Branches = topo.SheetCount + (topo.CurveBranches - topo.RimChords);
             m.Betti0 = topo.Betti0;
             m.Betti1 = topo.Betti1;
             m.Betti2 = topo.Betti2;
@@ -996,7 +2623,7 @@ namespace MedialAxisPruningSpike
             List<MedialNode> nodes, List<MedialEdge> edges, List<MedialFace> faces,
             bool[] vAlive, bool[] eAlive, bool[] fAlive,
             HashSet<int>[] vEdges, HashSet<int>[] vFaces, HashSet<int>[] eFaces,
-            double tauDepth, bool useBallClip, bool accumulate, bool disableCycleGuard = false)
+            double tauDepth, bool useBallClip, bool accumulate, bool disableCycleGuard = false, bool useLegacyLune = false)
         {
             int nV = nodes.Count;
             int nE = edges.Count;
@@ -1019,7 +2646,9 @@ namespace MedialAxisPruningSpike
                         && nodes[u].HasInteriorCircumcenter && nodes[p].HasInteriorCircumcenter
                         && dist <= 1e-3 * maxR && Math.Abs(rU - rP) <= 1e-3 * maxR;
                     if (!equalCospherical) {
-                        double lune = SphereLuneVolume(nodes[u].Center, rU, nodes[p].Center, rP);
+                        double lune = useLegacyLune
+                            ? SphereLuneVolumeLegacy(nodes[u].Center, rU, nodes[p].Center, rP)
+                            : SphereLuneVolumeStable(nodes[u].Center, rU, nodes[p].Center, rP);
                         double qB = qBall[u] + lune;
                         if (qB < qEff) qEff = qB;
                     }
@@ -1040,6 +2669,34 @@ namespace MedialAxisPruningSpike
                 return VertexDepthAgainst(u, p, allowBallClip: true, blockCosphericalTwin: false, allowZeroAreaLeaf: true, out qEffOut);
             }
 
+            double VertexMinDepthOnFace(int x, int excludeEid, MedialFace f)
+            {
+                double minD = double.PositiveInfinity;
+                bool foundOnFace = false;
+                foreach (int eOther in f.EdgeIds) {
+                    if (eOther == excludeEid || !eAlive[eOther]) continue;
+                    MedialEdge eo = edges[eOther];
+                    if (eo.A == x || eo.B == x) {
+                        foundOnFace = true;
+                        int nb = eo.A == x ? eo.B : eo.A;
+                        double d = VertexDepthAgainst(x, nb, allowBallClip: true, blockCosphericalTwin: true, allowZeroAreaLeaf: false, out _);
+                        if (d < minD) minD = d;
+                    }
+                }
+                if (!foundOnFace) {
+                    foreach (int eOther in vEdges[x]) {
+                        if (eOther == excludeEid || !eAlive[eOther]) continue;
+                        MedialEdge eo = edges[eOther];
+                        int nb = eo.A == x ? eo.B : eo.A;
+                        double d = VertexDepthAgainst(x, nb, allowBallClip: true, blockCosphericalTwin: true, allowZeroAreaLeaf: false, out _);
+                        if (d < minD) minD = d;
+                    }
+                }
+                return double.IsPositiveInfinity(minD)
+                    ? VertexDepthAgainst(x, x, allowBallClip: false, blockCosphericalTwin: false, allowZeroAreaLeaf: false, out _)
+                    : minD;
+            }
+
             double FreeEdgeScore(int eid)
             {
                 int fid = FirstElement(eFaces[eid]);
@@ -1050,35 +2707,15 @@ namespace MedialAxisPruningSpike
                     if (vFaces[x].Count != 1)
                         continue;
                     anyExposed = true;
-                    double maxD = 0.0;
-                    bool foundOnFace = false;
-                    foreach (int eOther in f.EdgeIds) {
-                        if (eOther == eid || !eAlive[eOther]) continue;
-                        MedialEdge eo = edges[eOther];
-                        if (eo.A == x || eo.B == x) {
-                            foundOnFace = true;
-                            int nb = eo.A == x ? eo.B : eo.A;
-                            double d = VertexDepthAgainst(x, nb, allowBallClip: true, blockCosphericalTwin: true, allowZeroAreaLeaf: false, out _);
-                            if (d > maxD) maxD = d;
-                        }
-                    }
-                    if (!foundOnFace) {
-                        foreach (int eOther in vEdges[x]) {
-                            if (eOther == eid || !eAlive[eOther]) continue;
-                            MedialEdge eo = edges[eOther];
-                            int nb = eo.A == x ? eo.B : eo.A;
-                            double d = VertexDepthAgainst(x, nb, allowBallClip: true, blockCosphericalTwin: true, allowZeroAreaLeaf: false, out _);
-                            if (d > maxD) maxD = d;
-                        }
-                    }
-                    if (maxD > exposedMax) exposedMax = maxD;
+                    double d = VertexMinDepthOnFace(x, eid, f);
+                    if (d > exposedMax) exposedMax = d;
                 }
                 if (anyExposed)
                     return exposedMax;
                 MedialEdge e = edges[eid];
                 return Math.Max(
-                    VertexDepthAgainst(e.A, e.B, allowBallClip: false, blockCosphericalTwin: false, allowZeroAreaLeaf: false, out _),
-                    VertexDepthAgainst(e.B, e.A, allowBallClip: false, blockCosphericalTwin: false, allowZeroAreaLeaf: false, out _));
+                    VertexMinDepthOnFace(e.A, eid, f),
+                    VertexMinDepthOnFace(e.B, eid, f));
             }
 
             int[] vStamp = new int[nV];
@@ -1215,9 +2852,16 @@ namespace MedialAxisPruningSpike
             public readonly int Leaves;
             public readonly int Junctions;
             public readonly int SheetCount;
+            public readonly int SmallSheets;
+            public readonly int LargeSheets;
             public readonly int CurveBranches;
+            public readonly int RimChords;
 
-            public ComplexTopology(int b0, int b1, int b2, int leaves, int junctions, int sheetCount, int curveBranches)
+            public ComplexTopology(
+                int b0, int b1, int b2,
+                int leaves, int junctions,
+                int sheetCount, int smallSheets, int largeSheets,
+                int curveBranches, int rimChords)
             {
                 Betti0 = b0;
                 Betti1 = b1;
@@ -1225,7 +2869,10 @@ namespace MedialAxisPruningSpike
                 Leaves = leaves;
                 Junctions = junctions;
                 SheetCount = sheetCount;
+                SmallSheets = smallSheets;
+                LargeSheets = largeSheets;
                 CurveBranches = curveBranches;
+                RimChords = rimChords;
             }
         }
 
@@ -1233,13 +2880,12 @@ namespace MedialAxisPruningSpike
         {
             int nV = normNodes.Count;
             if (nV == 0)
-                return new ComplexTopology(0, 0, 0, 0, 0, 0, 0);
+                return new ComplexTopology(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
             int nE = edges.Count;
             int nF = faces.Count;
 
-            // 1. Contract cospherical/zero-radius medial-ball clusters and zero-radius degenerate edges via Union-Find
-            // so Leaves, Junctions, SheetCount, and CurveBranches reflect distinct medial-ball geometry cleanly.
+            // 1. Contract zero-radius / tight 0.05-cluster degenerate edges (if BaseCollapse was disabled) so branch counts stay clean.
             int[] ufQ = new int[nV];
             for (int i = 0; i < nV; ++i) ufQ[i] = i;
             int FindQ(int x) { while (ufQ[x] != x) { ufQ[x] = ufQ[ufQ[x]]; x = ufQ[x]; } return x; }
@@ -1293,10 +2939,28 @@ namespace MedialAxisPruningSpike
             for (int v = 0; v < nV; ++v)
                 if (origVertHasFace[v]) qVertHasFace[vToQ[v]] = true;
 
+            int[] sheetOfVertex = new int[qVCount];
+            Array.Fill(sheetOfVertex, -1);
+            var rootToSheetId = new Dictionary<int, int>();
             int sheetCount = 0;
             for (int qv = 0; qv < qVCount; ++qv) {
-                if (qVertHasFace[qv] && ufSheet[qv] == qv)
-                    sheetCount++;
+                if (!qVertHasFace[qv]) continue;
+                int r = FindSheet(qv);
+                if (!rootToSheetId.TryGetValue(r, out int sid))
+                    rootToSheetId[r] = sid = sheetCount++;
+                sheetOfVertex[qv] = sid;
+            }
+            int[] sheetFaceCount = new int[sheetCount];
+            for (int fid = 0; fid < nF; ++fid) {
+                int[] fVerts = faces[fid].VertexIds;
+                if (fVerts.Length == 0) continue;
+                int sid = sheetOfVertex[vToQ[fVerts[0]]];
+                if (sid >= 0) sheetFaceCount[sid]++;
+            }
+            int smallSheets = 0, largeSheets = 0;
+            for (int sid = 0; sid < sheetCount; ++sid) {
+                if (sheetFaceCount[sid] < 3) smallSheets++;
+                else largeSheets++;
             }
 
             var qEdgeMap = new Dictionary<(int A, int B), int>(Math.Min(nE, 65536));
@@ -1338,6 +3002,7 @@ namespace MedialAxisPruningSpike
             }
 
             int curveBranches = 0;
+            int rimChords = 0;
             var visitedCurveEdges = new HashSet<(int, int)>();
             for (int v = 0; v < qVCount; ++v) {
                 var adjV = curveAdj[v];
@@ -1349,15 +3014,24 @@ namespace MedialAxisPruningSpike
                     if (!visitedCurveEdges.Add(key))
                         continue;
                     curveBranches++;
+                    int edgesInPath = 1;
                     int prev = v, cur = nb;
+                    bool closedSelf = false;
                     while (!qVertHasFace[cur] && curveAdj[cur] != null && curveAdj[cur].Count == 2) {
                         var adjCur = curveAdj[cur];
                         int nxt = adjCur[0] == prev ? adjCur[1] : adjCur[0];
                         var k2 = (Math.Min(cur, nxt), Math.Max(cur, nxt));
-                        if (!visitedCurveEdges.Add(k2))
+                        if (!visitedCurveEdges.Add(k2)) {
+                            closedSelf = (nxt == v);
                             break;
+                        }
+                        edgesInPath++;
                         prev = cur;
                         cur = nxt;
+                    }
+                    if (!closedSelf && edgesInPath <= 2
+                        && sheetOfVertex[v] >= 0 && sheetOfVertex[v] == sheetOfVertex[cur]) {
+                        rimChords++;
                     }
                 }
             }
@@ -1489,7 +3163,7 @@ namespace MedialAxisPruningSpike
 
             int b2 = fcCount - r2;
             int b1 = (ecCount - vcCount + b0) - r2;
-            return new ComplexTopology(b0, Math.Max(0, b1), Math.Max(0, b2), leaves, junctions, sheetCount, curveBranches);
+            return new ComplexTopology(b0, Math.Max(0, b1), Math.Max(0, b2), leaves, junctions, sheetCount, smallSheets, largeSheets, curveBranches, rimChords);
         }
 
         static int[] XorSortedArrays(int[] a, int[] b)
@@ -1582,7 +3256,34 @@ namespace MedialAxisPruningSpike
             return (totalArea > 0 ? coveredArea / totalArea : 0.0, maxGap);
         }
 
-        static double SphereLuneVolume(Vector3d ca, double R, Vector3d cb, double r)
+        public static double SphereLuneVolume(Vector3d ca, double R, Vector3d cb, double r)
+            => SphereLuneVolumeStable(ca, R, cb, r);
+
+        public static double SphereLuneVolumeStable(Vector3d ca, double R, Vector3d cb, double r)
+        {
+            if (!(R > 0)) return 0.0;
+            double vA = (4.0 / 3.0) * Math.PI * R * R * R;
+            if (!(r > 0)) return vA;
+
+            double d = ca.Distance(cb);
+            double diffRr = R - r;
+            if (d + diffRr <= 0.0) return 0.0;
+            if (d >= R + r) return vA;
+            if (d <= diffRr) {
+                // B is strictly inside A: (4/3)*pi*(R^3 - r^3) factored against R ~ r cancellation.
+                return (4.0 / 3.0) * Math.PI * diffRr * (R * R + R * r + r * r);
+            }
+
+            // Strictly positive cancellation-free algebraic factorization of Vol(B(ca,R) \ B(cb,r)):
+            // eps = d + (R - r) > 0, s = R + r - d > 0.
+            double eps = d + diffRr;
+            double s = R + r - d;
+            double num = Math.PI * eps * eps * (6.0 * d * s + 3.0 * s * s + 2.0 * d * eps);
+            double res = num / (12.0 * d);
+            return Math.Min(vA, Math.Max(0.0, res));
+        }
+
+        public static double SphereLuneVolumeLegacy(Vector3d ca, double R, Vector3d cb, double r)
         {
             if (!(R > 0)) return 0.0;
             double vA = (4.0 / 3.0) * Math.PI * R * R * R;
@@ -1598,6 +3299,128 @@ namespace MedialAxisPruningSpike
             if (vCap < 0) vCap = 0;
             if (vCap > vA) vCap = vA;
             return vA - vCap;
+        }
+
+        public readonly struct MedialDriftMetrics
+        {
+            public readonly double SymChamferOverDiag;
+            public readonly double HausAToBOverDiag;
+            public readonly double HausBToAOverDiag;
+            public readonly double TwoSidedHausdorffOverDiag;
+
+            public MedialDriftMetrics(double symChamfer, double hAB, double hBA, double twoSided)
+            {
+                SymChamferOverDiag = symChamfer;
+                HausAToBOverDiag = hAB;
+                HausBToAOverDiag = hBA;
+                TwoSidedHausdorffOverDiag = twoSided;
+            }
+        }
+
+        public static MedialDriftMetrics ComputeMedialDriftMetrics(
+            IReadOnlyList<Vector3d> ptsA, IReadOnlyList<Vector3d> ptsB, double diag)
+        {
+            bool aEmpty = ptsA == null || ptsA.Count == 0;
+            bool bEmpty = ptsB == null || ptsB.Count == 0;
+            if (aEmpty && bEmpty)
+                return new MedialDriftMetrics(0.0, 0.0, 0.0, 0.0);
+            if (aEmpty || bEmpty || !(diag > 0))
+                return new MedialDriftMetrics(1.0, 1.0, 1.0, 1.0);
+
+            static (double Mean, double Max) OneWay(IReadOnlyList<Vector3d> src, IReadOnlyList<Vector3d> dst, double diagVal)
+            {
+                double nDiv = Math.Clamp(Math.Cbrt(dst.Count), 16.0, 48.0);
+                double h = Math.Max(1e-9, diagVal / nDiv);
+                double invH = 1.0 / h;
+                bool useGrid = dst.Count > 128;
+                if (useGrid) {
+                    for (int j = 0; j < dst.Count; ++j) {
+                        Vector3d c = dst[j];
+                        if (Math.Max(Math.Abs(c.x), Math.Max(Math.Abs(c.y), Math.Abs(c.z))) * invH > 1e7) {
+                            useGrid = false;
+                            break;
+                        }
+                    }
+                }
+                if (useGrid) {
+                    for (int i = 0; i < src.Count; ++i) {
+                        Vector3d p = src[i];
+                        if (Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))) * invH > 1e7) {
+                            useGrid = false;
+                            break;
+                        }
+                    }
+                }
+
+                Dictionary<(int, int, int), List<int>> grid = null;
+                if (useGrid) {
+                    grid = new Dictionary<(int, int, int), List<int>>(Math.Min(dst.Count, 4096));
+                    for (int j = 0; j < dst.Count; ++j) {
+                        Vector3d c = dst[j];
+                        var key = ((int)Math.Floor(c.x * invH), (int)Math.Floor(c.y * invH), (int)Math.Floor(c.z * invH));
+                        if (!grid.TryGetValue(key, out var list))
+                            grid[key] = list = new List<int>(8);
+                        list.Add(j);
+                    }
+                }
+
+                const int maxShellR = 6;
+                double sum = 0.0;
+                double maxD = 0.0;
+                for (int i = 0; i < src.Count; ++i) {
+                    Vector3d p = src[i];
+                    double minD2 = double.PositiveInfinity;
+                    if (grid != null) {
+                        int ix = (int)Math.Floor(p.x * invH);
+                        int iy = (int)Math.Floor(p.y * invH);
+                        int iz = (int)Math.Floor(p.z * invH);
+                        bool coveredByShell = false;
+                        for (int r = 0; r <= maxShellR; ++r) {
+                            for (int dx = -r; dx <= r; ++dx) {
+                                for (int dy = -r; dy <= r; ++dy) {
+                                    for (int dz = -r; dz <= r; ++dz) {
+                                        if (Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz))) != r)
+                                            continue;
+                                        if (!grid.TryGetValue((ix + dx, iy + dy, iz + dz), out var bucket))
+                                            continue;
+                                        for (int k = 0; k < bucket.Count; ++k) {
+                                            double d2 = p.DistanceSquared(dst[bucket[k]]);
+                                            if (d2 < minD2) minD2 = d2;
+                                        }
+                                    }
+                                }
+                            }
+                            double safeBound = r == 0 ? 0.0 : r * h * (1.0 - 1e-12);
+                            if (minD2 <= safeBound * safeBound) {
+                                coveredByShell = true;
+                                break;
+                            }
+                        }
+                        if (!coveredByShell) {
+                            for (int j = 0; j < dst.Count; ++j) {
+                                double d2 = p.DistanceSquared(dst[j]);
+                                if (d2 < minD2) minD2 = d2;
+                            }
+                        }
+                    } else {
+                        for (int j = 0; j < dst.Count; ++j) {
+                            double d2 = p.DistanceSquared(dst[j]);
+                            if (d2 < minD2) minD2 = d2;
+                        }
+                    }
+                    double dist = Math.Sqrt(minD2);
+                    sum += dist;
+                    if (dist > maxD) maxD = dist;
+                }
+                return (sum / src.Count, maxD);
+            }
+
+            var (meanAB, maxAB) = OneWay(ptsA, ptsB, diag);
+            var (meanBA, maxBA) = OneWay(ptsB, ptsA, diag);
+            double symCh = 0.5 * (meanAB + meanBA) / diag;
+            double hAB = maxAB / diag;
+            double hBA = maxBA / diag;
+            return new MedialDriftMetrics(symCh, hAB, hBA, Math.Max(hAB, hBA));
         }
 
         static double MinEnclosingSphereRadius4(Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3)

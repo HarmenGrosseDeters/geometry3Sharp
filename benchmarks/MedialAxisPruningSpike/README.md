@@ -13,7 +13,18 @@ To fetch and run the 50-model Thingi10K closed manifold subset strictly into an 
 
 ```sh
 python3 benchmarks/MedialAxisPruningSpike/fetch_thingi_subset.py --out-dir <out-dir> --count 50 --seed 20261214
-dotnet run --project benchmarks/MedialAxisPruningSpike -c Release -- --thingi <out-dir>/meshes --limit 50 --csv <csv-path>
+dotnet run --project benchmarks/MedialAxisPruningSpike -c Release -- --thingi <out-dir>/meshes --limit 50 --csv benchmarks/MedialAxisPruningSpike/results/thingi50_results.csv
 ```
 
-Large runs can also be batched deterministically via `--skip <n> --limit <k>` and `--append`.
+Large runs can be batched deterministically via `--skip <n> --limit <k> --append`, then aggregated with canaries via:
+
+```sh
+dotnet run --project benchmarks/MedialAxisPruningSpike -c Release -- --canaries --canary-csv benchmarks/MedialAxisPruningSpike/results/canary_results.csv --summarize-csv benchmarks/MedialAxisPruningSpike/results/thingi50_results.csv --summary-md benchmarks/MedialAxisPruningSpike/results/thingi50_summary.md
+```
+
+Committed result artifacts under `results/`:
+
+- `results/canary_results.csv`: all 9 procedural canaries x 4 variants (`clean`, `iso1x`, `iso2x`, `1% noisy`) x 18 methods.
+- `results/thingi50_results.csv`: all 50 closed Thingi10K meshes x 4 variants x 18 methods (`3,600` data rows).
+- `results/thingi50_summary.md`: aggregated runtime baselines, Pareto quality metrics, Betti homology break rates, and `SphereLuneVolume` diff census.
+- `results/z3_summary.txt`: Z3 `4.15.4` verification summary (`42/42` flow obligations, `16/16` frame-tie obligations).

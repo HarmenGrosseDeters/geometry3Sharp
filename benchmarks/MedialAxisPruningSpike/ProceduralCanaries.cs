@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 
@@ -13,12 +14,17 @@ namespace MedialAxisPruningSpike
         public double Delta;
         public int ExpectedBetti0;
         public int ExpectedBetti1;
+        public int ExpectedBranches;
+        public int ExpectedLeaves;
+        public int ExpectedJunctions;
+        public bool IsKnownGainStructural;
+        public Vector3d[] GroundTruthPoints;
         public string Description;
     }
 
     /// <summary>
     /// Procedural watertight closed manifold fixtures matching the Step 2 Z3 rational witnesses
-    /// (#2782) plus known-skeleton canonical solids (cube, cylinder, torus handle, NeuronSkeletonProbe).
+    /// (#2782) plus analytical known-gain structural canaries (capsule tube, torus, Y-tube) and dense box.
     /// Zero committed mesh files.
     /// </summary>
     public static class ProceduralCanaries
@@ -47,42 +53,32 @@ namespace MedialAxisPruningSpike
             // Exact symmetric 4 x 4 x 1 stub protruding from thick base.
             list.Add(BuildZ3ExactTieCanary());
 
-            // 6. Smooth cylinder (beta0 = 1, beta1 = 0) and noisy cylinder (delta = 0.04 on diameter 2).
-            list.Add(new ProceduralCanary {
-                Name = "canary_cylinder_clean",
-                Mesh = MakeDenseBox(new Vector3d(1.0, 3.0, 1.0), 14),
-                Delta = 0.15,
-                ExpectedBetti0 = 1,
-                ExpectedBetti1 = 0,
-                Description = "Clean dense bar 2x6x2 (medial sheet, genus 0)"
-            });
+            // 6. Known-gain structural canary: smooth analytic capsule tube (ExpectedBranches = 1, Leaves = 2, Betti = (1,0,0)).
+            list.Add(BuildCleanTubeCanary());
 
-            // 7. Closed genus-1 square torus ring (expected topological handle beta1 >= 1).
-            list.Add(new ProceduralCanary {
-                Name = "canary_torus_handle",
-                Mesh = MakeTorus(majorR: 3.0, minorR: 0.9, majorSegs: 24, minorSegs: 12),
-                Delta = 0.12,
-                ExpectedBetti0 = 1,
-                ExpectedBetti1 = 1,
-                Description = "Genus-1 torus ring (cycle-guard canary)"
-            });
+            // 7. Known-gain structural canary: closed genus-1 torus ring (ExpectedBranches = 1, Leaves = 0, Betti = (1,1,0)).
+            list.Add(BuildTorusCanary());
 
-            // 8. Y-junction branching tube (exact union of cylinder + 2 child branches).
+            // 8. Known-gain structural canary: smooth capsule Y-junction tube (ExpectedBranches = 3, Leaves = 3, Junctions = 1, Betti = (1,0,0)).
             list.Add(BuildYJunctionCanary());
 
-            // 9. Exact 2V/A crease control box (CertifiedMedialAxisProbe geometry, delta = 0.05).
+            // 9. Exact 2V/A crease control box (CertifiedMedialAxisProbe geometry, delta = 0.10).
             list.Add(new ProceduralCanary {
                 Name = "canary_unit_box_dense",
                 Mesh = MakeDenseBox(new Vector3d(1.0, 1.0, 1.0), 12),
                 Delta = 0.10,
                 ExpectedBetti0 = 1,
                 ExpectedBetti1 = 0,
+                ExpectedBranches = 1,
                 Description = "Unit box 2x2x2 densely tessellated (zero-LFS crease control)"
             });
 
             foreach (var c in list) {
                 if (!c.Mesh.IsClosed() || c.Mesh.TriangleCount == 0)
                     throw new InvalidOperationException($"Procedural canary {c.Name} is not a closed non-empty mesh.");
+                double vol = MeshMeasurements.VolumeArea(c.Mesh, c.Mesh.TriangleIndices(), c.Mesh.GetVertex).x;
+                if (!(vol > 0))
+                    throw new InvalidOperationException($"Procedural canary {c.Name} has non-positive volume {vol}.");
             }
             return list;
         }
@@ -227,22 +223,167 @@ namespace MedialAxisPruningSpike
             };
         }
 
+        static ProceduralCanary BuildCleanTubeCanary()
+        {
+            var p0 = new Vector3d(0, -3.0, 0);
+            var p1 = new Vector3d(0, 3.0, 0);
+            DMesh3 m = MakeCapsuleSegment(p0, p1, radius: 0.5, slices: 24, axialRings: 24, capRings: 6);
+            double diag = m.CachedBounds.DiagonalLength;
+            return new ProceduralCanary {
+                Name = "canary_clean_tube",
+                Mesh = m,
+                Delta = 0.01 * diag,
+                ExpectedBetti0 = 1,
+                ExpectedBetti1 = 0,
+                ExpectedBranches = 1,
+                ExpectedLeaves = 2,
+                ExpectedJunctions = 0,
+                IsKnownGainStructural = true,
+                GroundTruthPoints = SampleSegment(p0, p1, 241),
+                Description = "Smooth analytic capsule tube (R=0.5, L=6.0; Known-gain structural canary)"
+            };
+        }
+
+        static ProceduralCanary BuildTorusCanary()
+        {
+            DMesh3 m = MakeTorus(majorR: 3.0, minorR: 0.9, majorSegs: 48, minorSegs: 16);
+            double diag = m.CachedBounds.DiagonalLength;
+            return new ProceduralCanary {
+                Name = "canary_torus_handle",
+                Mesh = m,
+                Delta = 0.01 * diag,
+                ExpectedBetti0 = 1,
+                ExpectedBetti1 = 1,
+                ExpectedBranches = 1,
+                ExpectedLeaves = 0,
+                ExpectedJunctions = 0,
+                IsKnownGainStructural = true,
+                GroundTruthPoints = SampleCircle(majorR: 3.0, count: 240),
+                Description = "Smooth genus-1 torus ring (R=3.0, r=0.9; Known-gain cycle-guard canary)"
+            };
+        }
+
         static ProceduralCanary BuildYJunctionCanary()
         {
-            DMesh3 trunk = MakeSegment(new Vector3d(0, 0, 0), 0.40, new Vector3d(0, 2.0, 0), 0.34, 14);
+            var j = new Vector3d(0, 2.2, 0);
+            var root = new Vector3d(0, 0.0, 0);
+            var tip1 = new Vector3d(1.9, 4.1, 0);
+            var tip2 = new Vector3d(-1.9, 4.1, 0);
+
+            DMesh3 trunk = MakeCapsuleSegment(root, j, radius: 0.45, slices: 20, axialRings: 12, capRings: 5);
             DMesh3 jSphere = new Sphere3Generator_NormalizedCube { Radius = 0.48, EdgeVertices = 10 }.Generate().MakeDMesh();
-            MeshTransforms.Translate(jSphere, new Vector3d(0, 2.0, 0));
-            DMesh3 b1 = MakeSegment(new Vector3d(0, 2.0, 0), 0.28, new Vector3d(1.6, 3.8, 0), 0.18, 14);
-            DMesh3 b2 = MakeSegment(new Vector3d(0, 2.0, 0), 0.28, new Vector3d(-1.6, 3.8, 0), 0.18, 14);
-            DMesh3 m = ExactUnion(trunk, jSphere, b1, b2);
+            MeshTransforms.Translate(jSphere, j);
+            DMesh3 b1 = MakeCapsuleSegment(j, tip1, radius: 0.38, slices: 20, axialRings: 12, capRings: 5);
+            DMesh3 b2 = MakeCapsuleSegment(j, tip2, radius: 0.38, slices: 20, axialRings: 12, capRings: 5);
+
+            DMesh3 rawUnion = ExactUnion(trunk, jSphere, b1, b2);
+            var m = new DMesh3(rawUnion);
+            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(rawUnion));
+            r.ApplySafePreset();
+            r.SetTargetEdgeLength(0.14);
+            for (int pass = 0; pass < 3; ++pass)
+                r.BasicRemeshPass();
+
+            var gt = new List<Vector3d>();
+            gt.AddRange(SampleSegment(root, j, 100));
+            gt.AddRange(SampleSegment(j, tip1, 100).Skip(1));
+            gt.AddRange(SampleSegment(j, tip2, 100).Skip(1));
+
+            double diag = m.CachedBounds.DiagonalLength;
             return new ProceduralCanary {
                 Name = "canary_y_junction_tube",
                 Mesh = m,
-                Delta = 0.04,
+                Delta = 0.01 * diag,
                 ExpectedBetti0 = 1,
                 ExpectedBetti1 = 0,
-                Description = "Branching Y-junction tapered tube (Kirchhoff accumulation canary)"
+                ExpectedBranches = 3,
+                ExpectedLeaves = 3,
+                ExpectedJunctions = 1,
+                IsKnownGainStructural = true,
+                GroundTruthPoints = gt.ToArray(),
+                Description = "Smooth equalized capsule Y-junction tube (Known-gain Kirchhoff & remesh canary)"
             };
+        }
+
+        static DMesh3 MakeCapsuleSegment(Vector3d a, Vector3d b, double radius, int slices, int axialRings, int capRings)
+        {
+            Vector3d axis = b - a;
+            double len = axis.Length;
+            var m = new DMesh3(MeshComponents.None);
+
+            var rings = new List<int[]>();
+            int southVid = m.AppendVertex(new Vector3d(0, -radius, 0));
+            for (int i = 1; i < capRings; ++i) {
+                double phi = -0.5 * Math.PI + (0.5 * Math.PI * i) / capRings;
+                double y = radius * Math.Sin(phi);
+                double rr = radius * Math.Cos(phi);
+                rings.Add(AppendCircleRing(m, y, rr, slices));
+            }
+            for (int k = 0; k <= axialRings; ++k) {
+                double y = (len * k) / axialRings;
+                rings.Add(AppendCircleRing(m, y, radius, slices));
+            }
+            for (int i = 1; i < capRings; ++i) {
+                double phi = (0.5 * Math.PI * i) / capRings;
+                double y = len + radius * Math.Sin(phi);
+                double rr = radius * Math.Cos(phi);
+                rings.Add(AppendCircleRing(m, y, rr, slices));
+            }
+            int northVid = m.AppendVertex(new Vector3d(0, len + radius, 0));
+
+            int[] firstRing = rings[0];
+            for (int j = 0; j < slices; ++j)
+                m.AppendTriangle(southVid, firstRing[j], firstRing[(j + 1) % slices]);
+
+            for (int rIdx = 0; rIdx + 1 < rings.Count; ++rIdx) {
+                int[] rLo = rings[rIdx];
+                int[] rHi = rings[rIdx + 1];
+                for (int j = 0; j < slices; ++j) {
+                    int jn = (j + 1) % slices;
+                    m.AppendTriangle(rLo[j], rHi[j], rHi[jn]);
+                    m.AppendTriangle(rLo[j], rHi[jn], rLo[jn]);
+                }
+            }
+
+            int[] lastRing = rings[rings.Count - 1];
+            for (int j = 0; j < slices; ++j)
+                m.AppendTriangle(northVid, lastRing[(j + 1) % slices], lastRing[j]);
+
+            var rot = new Quaterniond(Vector3d.AxisY, axis / len);
+            MeshTransforms.Rotate(m, Vector3d.Zero, rot);
+            MeshTransforms.Translate(m, a);
+            return m;
+        }
+
+        static int[] AppendCircleRing(DMesh3 m, double y, double r, int slices)
+        {
+            var vids = new int[slices];
+            for (int j = 0; j < slices; ++j) {
+                double th = 2.0 * Math.PI * j / slices;
+                vids[j] = m.AppendVertex(new Vector3d(r * Math.Cos(th), y, r * Math.Sin(th)));
+            }
+            return vids;
+        }
+
+        static Vector3d[] SampleSegment(Vector3d a, Vector3d b, int count)
+        {
+            var pts = new Vector3d[count];
+            for (int i = 0; i < count; ++i) {
+                double t = count > 1 ? (double)i / (count - 1) : 0.0;
+                pts[i] = (1.0 - t) * a + t * b;
+            }
+            return pts;
+        }
+
+        static Vector3d[] SampleCircle(double majorR, int count)
+        {
+            var pts = new Vector3d[count];
+            for (int i = 0; i < count; ++i) {
+                double th = 2.0 * Math.PI * i / count;
+                pts[i] = new Vector3d(majorR * Math.Cos(th), majorR * Math.Sin(th), 0.0);
+            }
+            return pts;
         }
 
         static DMesh3 MakeDenseBox(Vector3d extents, int edgeVerts)
