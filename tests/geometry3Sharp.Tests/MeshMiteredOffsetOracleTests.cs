@@ -432,7 +432,8 @@ namespace geometry3Sharp.Tests
                     Mode = mode,
                     Distance = d,
                     MiterLimit = ml,
-                    ConvexInsetEnabled = !noConvex
+                    ConvexInsetEnabled = !noConvex,
+                    CanonicalInputOrderEnabled = false     // (the provenance run keeps the input order of the caller, #2764: the baseline does too)
                 };
                 Assert.True(baseline.Compute() && baseline.Status == MeshMiteredOffset.OffsetStatus.Success, $"{label}: {baseline.Error}");
 

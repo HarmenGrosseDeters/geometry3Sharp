@@ -250,6 +250,15 @@ namespace gs
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
         /// <summary> (diagnostics) called with the boolean's result, the input and the distance (all in the work frame) just before the result distances are verified, so that a refusal by that check can be examined; the hook must not modify the meshes; null (the default): no call </summary>
         internal Action<DMesh3, DMesh3, double> VerifyHook;
+        /// <summary> Diagnostic hook (#2764, default null): the patches of the input after the canonical normals and the shifted planes (<see cref="PatchPlanes"/>) are built; to find where the order of the input triangles enters. </summary>
+        internal Action<PatchStageInfo> PatchStageHook;
+        /// <summary> Diagnostic hook (#2764, default null): the work mesh and the combined offset pieces just before the exact boolean runs. </summary>
+        internal Action<DMesh3, DMesh3> PiecesStageHook;
+        internal sealed class PatchStageInfo
+        {
+            internal Vector3d[] Verts; internal List<Index3i> Tris; internal bool[] Valid; internal int[] PatchId; internal Vector3d[] Normal;
+            internal Func<int, bool> Active; internal Func<int, double> Spread;
+        }
         /// <summary> (tests) called with each attempt's simplified candidate and 0-based attempt index inside the retry loop. </summary>
         internal Func<DMesh3, int, DMesh3> SimplifyAttemptHook;
 
@@ -581,6 +590,8 @@ namespace gs
             for (int i = 0; i < nv; ++i)
                 workVerts[i] = scale_vec(vertsOrig[i] - origin, -scaleExp);
 
+            if (CanonicalInputOrderEnabled && ArrangementProvenanceHook == null)
+                canonicalize_input_order(ref workVerts, ref tris);
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
@@ -858,6 +869,7 @@ namespace gs
                 for (int v = 0; v < nv; ++v) if (hasConvex[v] && hasReflex[v]) mixedVert[v] = true;
             }
             var pplanes = new PatchPlanes(nt, workVerts, tris, faceValid, faceNormal, patchId, vertTris, dWork, PerPlaneFacesEnabled, mixedVert);
+            PatchStageHook?.Invoke(new PatchStageInfo { Verts = workVerts, Tris = tris, Valid = faceValid, PatchId = patchId, Normal = faceNormal, Active = pplanes.Has, Spread = pplanes.Spread });
 
             // #1806: the Inward inset of an exactly convex solid is a convex polytope, computed directly; the general path below would build n
             // overlapping prisms and an arrangement that grows as n^3 at a needle tip.
@@ -1483,6 +1495,7 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
+            PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
             if (trackProv) {
                 ArrangementProvenanceHook(new ArrangementProvenanceSnapshot {
@@ -2164,6 +2177,12 @@ namespace gs
 
         /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
         internal bool PerPlaneFacesEnabled = true;
+        /// <summary> Probe switch (#2363, default off): the miter apex of a wedge whose two faces differ in shift (<c>shiftedA != shiftedB</c>) is moved onto both planes the wedge uses, as for <c>shiftedA &amp;&amp; shiftedB</c>. </summary>
+        internal static bool WedgeApexShiftConsistentEnabled = false;
+        /// <summary> Probe switch (#2363, default off): the legacy convex corner polyhedron is clipped in the absolute work frame (the plane rhs of a shifted patch exact there), as the wedges are, instead of the normalized frame. </summary>
+        internal static bool CornerAbsoluteFrameEnabled = false;
+        /// <summary> Default on (#2764): the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
+        public bool CanonicalInputOrderEnabled = true;
 
         /// <summary>
         /// One shifted plane per offset plane (#2363, the per-plane face rule): the faces of a patch of nearly coplanar faces share one canonical normal, but their
@@ -2235,6 +2254,7 @@ namespace gs
 
             /// <summary> whether the plane of the patch <paramref name="pid"/> is shifted (its vertices disagree on the plane by the rounding of the input, and by no more) </summary>
             internal bool Has(int pid) { return pid >= 0 && pid < root.Length && active[root[pid]]; }
+            internal double Spread(int pid) { return pid >= 0 && pid < root.Length ? cMax[root[pid]] - cMin[root[pid]] : 0.0; }
 
             /// <summary> the plane constant n . x = c of the offset plane of the patch, side +1 outward, -1 inward, for the canonical (outward) normal of the patch </summary>
             internal double C(int pid, double side, double d)
@@ -2872,6 +2892,40 @@ namespace gs
             list.Add((tri, u, v));
         }
 
+        // renumbers vertices by coordinates (ties by the old id) and sorts the triangles, each rotated to its lowest vertex, by coordinates
+        static void canonicalize_input_order(ref Vector3d[] verts, ref List<Index3i> tris)
+        {
+            int nv = verts.Length;
+            var order = new int[nv];
+            for (int i = 0; i < nv; ++i) order[i] = i;
+            var v0 = verts;
+            Array.Sort(order, (x, y) => { int c = compare_points(v0[x], v0[y]); return c != 0 ? c : x.CompareTo(y); });
+            var newId = new int[nv];
+            var nverts = new Vector3d[nv];
+            for (int i = 0; i < nv; ++i) { newId[order[i]] = i; nverts[i] = verts[order[i]]; }
+            var nt = new List<Index3i>(tris.Count);
+            foreach (Index3i f in tris) nt.Add(rotate_to_lowest_vertex(nverts, new Index3i(newId[f.a], newId[f.b], newId[f.c])));
+            nt.Sort((f, g) => { int c = f.a.CompareTo(g.a); if (c != 0) return c; c = f.b.CompareTo(g.b); return c != 0 ? c : f.c.CompareTo(g.c); });
+            verts = nverts;
+            tris = nt;
+        }
+
+        static int compare_points(Vector3d p, Vector3d q)
+        {
+            int c = p.x.CompareTo(q.x);
+            if (c != 0) return c;
+            c = p.y.CompareTo(q.y);
+            return c != 0 ? c : p.z.CompareTo(q.z);
+        }
+
+        // the triangle with its vertices cyclically rotated (orientation kept) so that the lowest vertex, by coordinates, comes first
+        static Index3i rotate_to_lowest_vertex(Vector3d[] verts, Index3i f)
+        {
+            if (compare_points(verts[f.b], verts[f.a]) < 0 && compare_points(verts[f.b], verts[f.c]) <= 0) return new Index3i(f.b, f.c, f.a);
+            if (compare_points(verts[f.c], verts[f.a]) < 0 && compare_points(verts[f.c], verts[f.b]) < 0) return new Index3i(f.c, f.a, f.b);
+            return f;
+        }
+
         static int[] canonicalize_coplanar_normals(int nt, Vector3d[] verts, List<Index3i> tris,
             bool[] faceValid, Vector3d[] faceNormal,
             List<long> edgeKeys, Dictionary<long, List<HalfEdgeInc>> edgeInc)
@@ -3467,12 +3521,12 @@ namespace gs
                 Vector3d fA = shiftedA ? faceNormals[refTriA] : n1, fB = shiftedB ? faceNormals[refTriB] : n2;
                 if (shiftedA) { ptsA[1] = planes.Shift(pa, fA, pidA, sideSign, d); ptsB[1] = planes.Shift(pb, fA, pidA, sideSign, d); }
                 if (shiftedB) { ptsA[k - 1] = planes.Shift(pa, fB, pidB, sideSign, d); ptsB[k - 1] = planes.Shift(pb, fB, pidB, sideSign, d); }
-                if (k == 4 && shiftedA && shiftedB) {
+                if (k == 4 && ((shiftedA && shiftedB) || WedgeApexShiftConsistentEnabled)) {
                     double g = n1.Dot(n2), det = 1.0 - g * g;
                     if (det > 1e-6) {
                         for (int e = 0; e < 2; ++e) {
                             Vector3d q = e == 0 ? pa : pb;
-                            double d1 = (planes.Shift(q, fA, pidA, sideSign, d) - q).Dot(n1) - d, d2 = (planes.Shift(q, fB, pidB, sideSign, d) - q).Dot(n2) - d;
+                            double d1 = shiftedA ? (planes.Shift(q, fA, pidA, sideSign, d) - q).Dot(n1) - d : 0.0, d2 = shiftedB ? (planes.Shift(q, fB, pidB, sideSign, d) - q).Dot(n2) - d : 0.0;
                             Vector3d corr = ((d1 - g * d2) / det) * n1 + ((d2 - g * d1) / det) * n2;
                             if (e == 0) ptsA[2] = pa + profile[2] + corr; else ptsB[2] = pb + profile[2] + corr;
                         }
@@ -3834,6 +3888,7 @@ namespace gs
             var normalPatches = new List<int>(umbrella.Count);
             // Stryker disable once Arithmetic: initial capacity only
             var planes = new List<(Vector3d n, double rhs)>(umbrella.Count * 2 + 4);
+            var absRhs = new List<double>();   // per face plane: the shifted rhs in the work frame (NaN: unshifted)
             Vector3d vPos = workVerts[v];
             Vector3d normalSum = Vector3d.Zero;
 
@@ -3849,6 +3904,7 @@ namespace gs
                     normals.Add(n);
                     normalPatches.Add(pid);
                     planes.Add((n, pp != null && pp.Has(pid) ? pp.CornerRhs(vPos, faceNormals[tid], pid, side, d) : 1.0));
+                    absRhs.Add(pp != null && pp.Has(pid) ? side * pp.C(pid, side, d) - n.Dot(vPos) : double.NaN);
                     normalSum += n;
                 }
             }
@@ -3961,20 +4017,30 @@ namespace gs
             const byte outerKind = (byte)OffsetPrimitiveKind.CornerOuter;
             const byte slabKind = (byte)OffsetPrimitiveKind.CornerOverlapSlab;
             var poly = ConvexPolyhedron.CreateBox(B, trackKinds: outTriKinds != null, initialKind: outerKind);
+            // the clips are recorded to replay them in the absolute frame (CornerAbsoluteFrameEnabled)
+            var absOps = CornerAbsoluteFrameEnabled ? new List<(Vector3d n, double rhs, double eps, byte kind, double abs)>() : null;
+            int absFace = -1;
+            bool clip_corner(Vector3d pn, double prhs, double peps, byte pkind)
+            {
+                if (absOps != null) absOps.Add((pn, prhs, peps, pkind, absFace >= 0 && absFace < absRhs.Count ? absRhs[absFace] : double.NaN));
+                return poly.Clip(pn, prhs, peps, pkind);
+            }
             for (int i = 0; i < planes.Count; ++i) {
-                if (!poly.Clip(planes[i].n, planes[i].rhs, clipEps, outerKind))
+                absFace = i;
+                if (!clip_corner(planes[i].n, planes[i].rhs, clipEps, outerKind))
                     return false;
             }
+            absFace = -1;
             if (hasBackStop) {
                 double backStopRhs = 0.01;
                 for (int i = 0; i < edgePlanes.Count; ++i)
                     backStopRhs = Math.Min(backStopRhs, 0.25 * edgePlanes[i].maxLenNorm);
-                if (!poly.Clip(-nAvg, backStopRhs, clipEps, slabKind))
+                if (!clip_corner(-nAvg, backStopRhs, clipEps, slabKind))
                     return false;
             }
             if (rimPlanes != null) {
                 for (int i = 0; i < rimPlanes.Count; ++i) {
-                    if (!poly.Clip(rimPlanes[i], 0.0, clipEps, outerKind))
+                    if (!clip_corner(rimPlanes[i], 0.0, clipEps, outerKind))
                         return false;
                 }
             }
@@ -4000,7 +4066,7 @@ namespace gs
                     }
                 }
                 if (exceedsAlongAxis) {
-                    if (!poly.Clip(nAvg, miterLimit, clipEps, outerKind))
+                    if (!clip_corner(nAvg, miterLimit, clipEps, outerKind))
                         return false;
                     add_unique_plane_norm(planes, nAvg, miterLimit);
                     appliedBevelCap = true;
@@ -4021,7 +4087,7 @@ namespace gs
                     }
                     if (clipDirs.Count > 0) {
                         for (int i = 0; i < clipDirs.Count; ++i) {
-                            if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
+                            if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
                                 return false;
                             add_unique_plane_norm(planes, clipDirs[i], miterLimit);
                         }
@@ -4049,7 +4115,7 @@ namespace gs
 
             // 4. Clip by incident edge half-spaces.
             for (int i = 0; i < edgePlanes.Count; ++i) {
-                if (!poly.Clip(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
+                if (!clip_corner(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
                     return false;
             }
 
@@ -4075,11 +4141,23 @@ namespace gs
                         add_unique_dir(clipDirs, p / plen);
                 }
                 for (int i = 0; i < clipDirs.Count; ++i) {
-                    if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
+                    if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
                         return false;
                 }
             }
 
+            if (absOps != null) {
+                var ab = ConvexPolyhedron.CreateBox(B * d, trackKinds: outTriKinds != null, initialKind: outerKind);
+                for (int i = 0; i < ab.Verts.Count; ++i) ab.Verts[i] = ab.Verts[i] + vPos;
+                bool okAbs = true;
+                foreach (var op in absOps) {
+                    double off = double.IsNaN(op.abs) ? op.rhs * d : op.abs;
+                    if (!ab.Clip(op.n, vPos, off, op.eps * d, op.kind)) { okAbs = false; break; }
+                }
+                if (okAbs)
+                    return ab.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d, outTriKinds: outTriKinds,
+                        dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
+            }
             return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
         }

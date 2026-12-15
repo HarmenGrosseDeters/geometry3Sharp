@@ -34,6 +34,9 @@ on:
       ids:
         description: 'Space separated Thingi10K model ids: exactly these models (count and max_tris are ignored); empty: the seeded sample. Every model also prints, for an Outward or Inward Success that the oracle rejects, a coordinate-free line per notch vertex (feature kind, dihedral angles, nearby triangles)'
         default: ''
+      variants:
+        description: 'Probe variants of #2363: comma list of variant:order (variant master, B, abs or Babs; order 0 = the file order, 1 to 99 = a seeded permutation of the triangles), e.g. master:0,master:1,B:0,B:1; every case of the plan runs once per entry. Empty (default): the ordinary runs, no variants'
+        default: ''
       only_shards:
         description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
         default: ''
@@ -67,6 +70,7 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           ONLY_SHARDS: ${{ inputs.only_shards }}
           IDS: ${{ inputs.ids }}
+          VARIANTS: ${{ inputs.variants }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -81,6 +85,8 @@ jobs:
               sys.exit("modes must be Outward, Inward or Outward,Inward")
           if not re.fullmatch(r"[0-9]+( [0-9]+){0,19}|", e["IDS"]):
               sys.exit("ids must be at most 20 numbers separated by single spaces")
+          if not re.fullmatch(r"((master|B|abs|Babs):[0-9]{1,2}(,(master|B|abs|Babs):[0-9]{1,2}){0,39})?", e["VARIANTS"]):
+              sys.exit("variants must be at most 40 comma separated variant:order entries (variant master, B, abs or Babs; order 0 to 99)")
           shards = list(range(int(e["SHARDS"])))
           if e["ONLY_SHARDS"]:
               if not re.fullmatch(r"[0-9]{1,2}(,[0-9]{1,2})*", e["ONLY_SHARDS"]):
@@ -122,9 +128,10 @@ jobs:
           FRACTIONS: ${{ inputs.fractions }}
           MODES: ${{ inputs.modes }}
           IDS: ${{ inputs.ids }}
+          VARIANTS: ${{ inputs.variants }}
         run: |
           S=benchmarks/MeshMiteredOffsetThingi/thingi_offset.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --variants "$VARIANTS" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
