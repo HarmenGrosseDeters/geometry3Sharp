@@ -176,13 +176,6 @@ static partial class Program
                 }
             }
         } catch (Exception e) { row["diag_thick_error"] = Head(e.GetType().Name); }
-        // (#2665) where the intersections of an adaptive result come from: the raw contour, after the cleanup only, after the reduction only (counts of intersecting pairs)
-        try {
-            foreach (var (tag, cleanup, reduce) in new[] { ("raw", false, 0.0), ("cleanup_only", true, 0.0), ("reduce_only", false, 0.05), ("both", true, 0.05) }) {
-                var s = new MeshWindingNumberSolidify(mesh) { GridResolution = 64, Adaptive = true, CleanupResult = cleanup, ReduceTolerance = reduce, RetryOnSelfIntersections = false, CancelF = Deadline(budgetS) };
-                if (s.Compute() && s.Result != null) row["diag_si_" + tag] = MeshRepairMetrics.SelfIntersections(s.Result);
-            }
-        } catch (Exception e) { row["diag_si_error"] = Head(e.GetType().Name); }
         foreach (var (tag, res, adaptive, cleanup) in new[] { ("r128_plain", 128, false, true), ("r128_adaptive", 128, true, true), ("r64_nocleanup_plain", 64, false, false), ("r64_nocleanup_adaptive", 64, true, false) }) {
             try {
                 var s = new MeshWindingNumberSolidify(mesh) { GridResolution = res, Adaptive = adaptive, ComputeTopologyCertificate = adaptive, CleanupResult = cleanup, CancelF = Deadline(budgetS) };
