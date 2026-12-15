@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -451,14 +452,23 @@ namespace LigniteDesktop
             double total = Math.Min(lo + hi, 2 * Math.PI);
             Lap("dig.cutter");
 
-            // the sample columns the cutter can change, and the chunks among them whose ground reaches above the floor. The grid is the rounded view of the
-            // chunk top (at most half a quantum below it), so a chunk is skipped only where no material can be above the floor: otherwise a cutter crossing a
-            // seam would cut one chunk and not the other.
+            // the sample columns the cutter can change, and the chunks among them whose ground reaches above the floor. A chunk is skipped only where no
+            // material can be above the floor: otherwise a cutter crossing a seam would cut one chunk and not the other. The grid is the rounded top at the
+            // sample points only (at most half a quantum below it); a chunk mesh an earlier cut made can rise above the floor between its samples (a wedge
+            // left between two cut-down samples, crossing a seam: Hambach, cut 2808 of the 480 h replay), so a built chunk counts by its mesh's highest point.
             var foot = Footprint(px, py, axis - lo, total, r0, rB, MaxSampleX, MaxSampleY);
             double quantum = Math.Max(1.0, _store.ZMax - _store.ZMin) / 32767.0;
             var workSet = new Dictionary<long, (int cx, int cy)>();
+            var meshAbove = new Dictionary<long, bool>();
+            bool MeshAbove(int cx, int cy)
+            {
+                long k = Key(cx, cy);
+                if (!meshAbove.TryGetValue(k, out bool b))
+                    meshAbove[k] = b = _chunks.TryGetValue(k, out Chunk ch) && ch.Mesh.CachedBounds.Max.z > floor;
+                return b;
+            }
             foreach (var (x, y) in foot) {
-                if (_store.CellHeight(x, y) + quantum <= floor) continue;
+                bool sampleAbove = _store.CellHeight(x, y) + quantum > floor;
                 // a sample on a seam column belongs to both chunks
                 int cxa = x / ChunkCells, cya = y / ChunkCells;
                 for (int ddx = 0; ddx <= 1; ++ddx)
@@ -468,7 +478,7 @@ namespace LigniteDesktop
                         if ((ddx == 1 && x != cxa * ChunkCells) || (ddy == 1 && y != cya * ChunkCells)) continue;
                         Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
                         if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-                        workSet[Key(cx, cy)] = (cx, cy);
+                        if (sampleAbove || MeshAbove(cx, cy)) workSet[Key(cx, cy)] = (cx, cy);
                     }
             }
             var work = new List<(int cx, int cy)>(workSet.Values);
@@ -527,15 +537,17 @@ namespace LigniteDesktop
             // edge split. What still differs is rejected by the seam check.
             if (Array.TrueForAll(errors, e => e == null))
                 rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps);
-            // 3. the rounding repair, with every seam vertex fixed and every edge at one locked (fixed vertices alone are not enough: contracting an edge from a
-            // vertex a fraction of a millimetre off the seam into a seam vertex turns the sliver next to it into a new seam triangle in one chunk only; seen
-            // on Hambach, seam area +9e-6 m2). The slivers it leaves are exact pieces of the solid, counted.
+            // 3. the rounding repair with every seam vertex fixed, in two stages (RepairAndCheck): first only the seam's own edges locked, kept if clean and
+            // every seam face is unchanged; else again from the copy with every edge at a seam vertex locked (fixed vertices alone are not enough: contracting
+            // an edge from a vertex a fraction of a millimetre off the seam into a seam vertex can turn the sliver next to it into a new seam triangle in one
+            // chunk only; seen on Hambach, seam area +9e-6 m2; but that full lock left near-seam crossings in 37 of 43809 cuts of the 480 h run). The
+            // slivers it leaves are exact pieces of the solid, counted.
             Parallel.For(0, work.Count, i => {
                 if (!changed[i] || errors[i] != null) return;
                 try {
                     var t0 = Stopwatch.StartNew();
                     DMesh3 res = results[i];
-                    string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
+                    string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
                     checkMs[i] = t0.Elapsed.TotalMilliseconds - repairMs[i];
                     if (why.Length > 0) { errors[i] = why; return; }
                     foldArea[i] = OverhangArea(res, _store.ZMin);
@@ -545,7 +557,7 @@ namespace LigniteDesktop
             });
             foreach (var kv in extra) {   // neighbours outside the cut that got a snap or a split: the same repair and check
                 int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
-                string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), out _, out _, out _, out _);
+                string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
                 if (why.Length > 0) errors[0] ??= $"neighbour chunk ({ecx},{ecy}): {why}";
             }
             for (int i = 0; i < work.Count; ++i) {
@@ -743,31 +755,57 @@ namespace LigniteDesktop
             return q => q.x == px0 || q.x == px1 || q.y == py0 || q.y == py1;
         }
 
+        /// <summary> the four seam planes of chunk (cx, cy) </summary>
+        (bool xAxis, double v)[] SeamPlanes(int cx, int cy)
+        {
+            Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
+            return new[] { (true, x0 + 0.5), (true, x1 + 0.5), (false, y0 + 0.5), (false, y1 + 0.5) };
+        }
+
         /// <summary>
-        /// The rounding repair of a chunk result with its seam vertices fixed and the edges at them locked, then the clean check. Returns "" if clean, else why:
+        /// The rounding repair of a chunk result with its seam vertices fixed (two stages: seam edges locked, kept only if no seam face changed; else every edge at a seam vertex locked), then the clean check. Returns "" if clean, else why:
         /// clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (the repair's exact check; touching at
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, out double repairMs, out long edits, out long crossings, out bool tiny)
+        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             var t0 = Stopwatch.StartNew();
             SnapNearSeam(res, onSeam);
             bool OnSeam(int v) => onSeam(res.GetVertex(v));
+            // stage 1: only the seam's own edges locked, so a sliver next to the seam can still be collapsed onto a seam vertex; accepted only if the result is
+            // clean and every seam face kept its vertices and area (then the neighbour's seam still matches). Else stage 2 on the untouched copy: every edge
+            // at a seam vertex locked (no seam change possible, but some near-seam crossings stay)
+            var before = new DMesh3(res, false, MeshComponents.None);
+            double foldBefore = OverhangArea(res, zBottom);
+            var faces = new (List<(double, double)> verts, double area2)[planes.Length];
+            for (int i = 0; i < planes.Length; i++) faces[i] = SeamFace(res, planes[i].xAxis, planes[i].v);
             var repair = new MeshRoundingRepair(res) {
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
-                LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b)
             };
             repair.Apply();
+            // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
+            // cut 38831 of the 480 h replay)
+            bool keep = repair.RemainingIntersections == 0 && !repair.ScaleNotFinite && !repair.OutsideRange && OverhangArea(res, zBottom) <= foldBefore + OverhangToleranceM2;
+            for (int i = 0; keep && i < planes.Length; i++) {
+                var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
+                if (keep) keep = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
+            }
+            if (!keep) {
+                res.Copy(before, false, false, false);
+                repair = new MeshRoundingRepair(res) {
+                    SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                    FixedVertexF = OnSeam,
+                    LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                };
+                repair.Apply();
+            }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
-                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3} edits {repair.Collapses}/{repair.Flips}/{repair.Moves}/{repair.Zips}");
-                foreach (int t in res.TriangleIndices()) {
-                    var tr = res.GetTriangle(t); Vector3d A = res.GetVertex(tr.a), B = res.GetVertex(tr.b), C = res.GetVertex(tr.c);
-                    var bb = new AxisAlignedBox3d(A); bb.Contain(B); bb.Contain(C);
-                    if (bb.Distance(at) < 1e-3) Console.WriteLine($"   t{t} [{(onSeam(A) ? "S" : "-")}{(onSeam(B) ? "S" : "-")}{(onSeam(C) ? "S" : "-")}] {A.x:R} {A.y:R} {A.z:R} | {B.x:R} {B.y:R} {B.z:R} | {C.x:R} {C.y:R} {C.z:R}");
-                }
+                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
             }
             repairMs = t0.Elapsed.TotalMilliseconds;
             edits = repair.Collapses + repair.Flips + repair.Moves + repair.Zips;
@@ -829,7 +867,6 @@ namespace LigniteDesktop
             int maxCx = (MaxSampleX - 1) / ChunkCells, maxCy = (MaxSampleY - 1) / ChunkCells;
             int splits = 0;
             var seen = new HashSet<(long, long)>();
-            bool dbg = Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null;
             for (int i = 0; i < work.Count; ++i) {
                 if (!changed[i]) continue;
                 var (cx, cy) = work[i];
@@ -875,7 +912,6 @@ namespace LigniteDesktop
                         if (pts[r].u == pts[a].u && pts[r].z == pts[a].z) continue;
                         if (Math.Abs(pts[r].u - pts[a].u) > 4 * SeamTwinDistance || Math.Abs(pts[r].z - pts[a].z) > 4 * SeamTwinDistance) continue;   // a long chain: not snapped (the seam check rejects what still differs)
                         var target = xAxis ? new Vector3d(v, pts[r].u, pts[r].z) : new Vector3d(pts[r].u, v, pts[r].z);
-                        if (dbg) Console.WriteLine($"snap {(xAxis ? 'x' : 'y')}={v}: ({pts[a].u:R}, {pts[a].z:R}) -> ({pts[r].u:R}, {pts[r].z:R})");
                         if (pts[a].side == 0) { results[i].SetVertex(pts[a].vid, target); ++snaps[i]; }
                         else { otherEd ??= Other(); otherEd.SetVertex(pts[a].vid, target); if (idx.TryGetValue(kb, out int j2)) ++snaps[j2]; }
                     }
@@ -909,10 +945,9 @@ namespace LigniteDesktop
                     if (ExactPredicates.Orient2d(a2, b2, p) != 0) continue;
                     found = e; break;
                 }
-                if (found < 0) { if (Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) Console.WriteLine($"nosplit {(xAxis ? 'x' : 'y')}={v}: ({u:R}, {z:R}) found={found}"); continue; }
+                if (found < 0) continue;
                 if (m.SplitEdge(found, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
                 m.SetVertex(info.vNew, xAxis ? new Vector3d(v, u, z) : new Vector3d(u, v, z));
-                if (Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) Console.WriteLine($"split {(xAxis ? 'x' : 'y')}={v}: ({u:R}, {z:R})");
                 ++n;
             }
             return n;
@@ -943,7 +978,7 @@ namespace LigniteDesktop
                     if (!seen.Add(ka < kb ? (ka, kb) : (kb, ka))) continue;
                     DMesh3 other = idx.TryGetValue(kb, out int j) ? results[j] : extra.TryGetValue(kb, out var ex) ? ex : Get(bx, by).Mesh;
                     DMesh3 first = mineFirst ? results[i] : other, second = mineFirst ? other : results[i];
-                    if (!SeamsAgree(first, second, xAxis, v, out string d)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v}: {d}"); }
+                    if (!SeamsAgree(first, second, xAxis, v, out string d)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
                 }
             }
             return bad;

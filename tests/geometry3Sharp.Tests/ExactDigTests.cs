@@ -214,6 +214,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RibBetweenCutDownSamples_CrossingASeam_IsCutOnBothSides()
+        {
+            // two cuts leave a rib 0.4 m wide between two sample columns, running across the seam y = 512.5; every sample near it is cut 1 m below the floor
+            // of a third cut that takes the rib: its north end reaches uncut ground (chunk 32 north of the seam is cut), while in the chunk south of
+            // the seam it meets only cut-down samples. The grid alone (heights at the sample points) skipped that chunk, so the rib was cut on one side of
+            // the seam only ("seam mismatch"; Hambach, cut 2808 of the 480 h replay). A built chunk counts by its mesh's highest point.
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            double px = 501, py = 482.5, floor = 45;
+            double side = Math.Atan2(0.2, 30);
+            store.Carve(px, py, Math.PI / 2 + side + 0.1, 0.1, 0.1, 20.0, 40.0, floor - 1, 10.0, 0.0, out _);
+            Assert.True(store.DigLog[^1].Clean, store.DigLog[^1].ToString());
+            store.Carve(px, py, Math.PI / 2 - side - 0.1, 0.1, 0.1, 20.0, 40.0, floor - 1, 10.0, 0.0, out _);
+            Assert.True(store.DigLog[^1].Clean, store.DigLog[^1].ToString());
+            Assert.True(store.CellHeight(500, 512) < floor - 0.9 && store.CellHeight(501, 512) < floor - 0.9);
+            store.Carve(px, py, Math.PI / 2, 0.012, 0.012, 25.0, 45.0, floor, 10.0, 0.0, out _);
+            var r = store.DigLog[^1];
+            _out.WriteLine(r.ToString());
+            Assert.True(r.Clean, r.ToString());
+            Assert.Equal(0, r.SeamMismatches);
+            Assert.True(r.ChunksChanged >= 2, $"{r.ChunksChanged} chunks changed");
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+
+        [Fact]
         public void VertexJustOffASeam_IsPutOnTheSeamVertex()
         {
             // a vertex 2e-7 m off the seam next to a seam vertex (Hambach) goes onto it; one 2e-6 m away and the seam vertices stay where they are
