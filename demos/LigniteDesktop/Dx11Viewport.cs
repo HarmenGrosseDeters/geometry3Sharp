@@ -1702,9 +1702,11 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_store == null) return;
             float c = MathF.Cos(ExcYaw), s = MathF.Sin(ExcYaw);
             float x = (float)ExcX, y = (float)ExcY;
-            float zf = _store.SampleHeight(x + c * 24, y + s * 24), zb = _store.SampleHeight(x - c * 24, y - s * 24);
-            float zl = _store.SampleHeight(x - s * 20, y + c * 20), zr = _store.SampleHeight(x + s * 20, y - c * 20);
-            float tp = MathF.Atan2(zf - zb, 48f), tr = MathF.Atan2(zl - zr, 40f);
+            float zf = _store.SampleHeight(x + c * 12f, y + s * 12f), zb = _store.SampleHeight(x - c * 12f, y - s * 12f);
+            float zl = _store.SampleHeight(x - s * 10f, y + c * 10f), zr = _store.SampleHeight(x + s * 10f, y - c * 10f);
+            // BWE hydraulic 3-point undercarriage leveling keeps operating tilt within ~3 deg (never tilts into cut face)
+            float tp = Math.Clamp(MathF.Atan2(zf - zb, 24f), -0.055f, 0.055f);
+            float tr = Math.Clamp(MathF.Atan2(zl - zr, 20f), -0.055f, 0.055f);
             float a = 1f - MathF.Exp(-4f * dt);
             ExcPitch += (tp - ExcPitch) * a;
             ExcRoll += (tr - ExcRoll) * a;
@@ -1779,12 +1781,14 @@ float4 PSMain(PSIn i) : SV_TARGET
                     float epitch = 0f, eroll = 0f;
                     if (_store != null) {
                         float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
-                        float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
-                        float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
-                        float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
-                        float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
-                        epitch = MathF.Atan2(zf - zb, 48f);
-                        eroll = MathF.Atan2(zl - zr, 40f);
+                        // Sample inner crawler pad and clamp to BWE hydraulic leveling limit (~3.15 deg)
+                        // so adjacent bench cuts never tilt the 13,000 t machine into the pit.
+                        float zf = _store.SampleHeight(ep.Pos.X + c * 12f, ep.Pos.Y + s * 12f);
+                        float zb = _store.SampleHeight(ep.Pos.X - c * 12f, ep.Pos.Y - s * 12f);
+                        float zl = _store.SampleHeight(ep.Pos.X - s * 10f, ep.Pos.Y + c * 10f);
+                        float zr = _store.SampleHeight(ep.Pos.X + s * 10f, ep.Pos.Y - c * 10f);
+                        epitch = Math.Clamp(MathF.Atan2(zf - zb, 24f), -0.055f, 0.055f);
+                        eroll = Math.Clamp(MathF.Atan2(zl - zr, 20f), -0.055f, 0.055f);
                     }
                     DrawExcavatorAt(shadowPass, ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, epitch, eroll, ep.BoomSlew, ep.BoomPitch, ep.WheelSpin);
                 }

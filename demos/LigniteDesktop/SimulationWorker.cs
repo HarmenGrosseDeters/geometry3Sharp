@@ -91,7 +91,7 @@ namespace LigniteDesktop
         {
             if (_disposed) return;
             lock (_timingLock) {
-                _pendingRealDt = Math.Min(0.25f, _pendingRealDt + Math.Max(0f, realDt));
+                _pendingRealDt = Math.Min(0.50f, _pendingRealDt + Math.Max(0f, realDt));
                 _timeScale = Math.Max(1f, timeScale);
             }
             if (Volatile.Read(ref _pauseRequests) == 0 && _isActive())

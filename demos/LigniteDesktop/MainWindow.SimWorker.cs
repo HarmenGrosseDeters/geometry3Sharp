@@ -71,17 +71,25 @@ namespace LigniteDesktop
             if (store == null) return;
 
             if (_auto.IsActive) {
-                // In ExactBoolean mode run 1 bounded substep per worker tick so pose/tile snapshots stream smoothly
-                // to the 60 FPS render thread without queueing dozens of sequential Booleans.
-                int subSteps = store.DigMode == DigMode.ExactBoolean
-                    ? 1
-                    : Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
-                float cappedSimDt = store.DigMode == DigMode.ExactBoolean ? MathF.Min(simDt, 16f) : simDt;
-                float subDt = cappedSimDt / subSteps;
-                float subRealDt = realDt / subSteps;
-                for (int s = 0; s < subSteps; ++s) {
-                    _auto.Step(subDt, subRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
-                    foreach (int t in stepTiles) touchedTiles.Add(t);
+                if (store.DigMode == DigMode.ExactBoolean) {
+                    // Honor high TimeSlider values (up to 3000x) while keeping per-tick wall latency bounded
+                    // so pose/tile snapshots continue streaming smoothly to the 60 FPS render thread.
+                    float cappedSimDt = MathF.Min(simDt, 1500f);
+                    int subSteps = Math.Clamp((int)MathF.Ceiling(cappedSimDt / 180f), 1, 6);
+                    float subDt = cappedSimDt / subSteps;
+                    float subRealDt = realDt / subSteps;
+                    for (int s = 0; s < subSteps; ++s) {
+                        _auto.Step(subDt, subRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                        foreach (int t in stepTiles) touchedTiles.Add(t);
+                    }
+                } else {
+                    int subSteps = Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
+                    float subDt = simDt / subSteps;
+                    float subRealDt = realDt / subSteps;
+                    for (int s = 0; s < subSteps; ++s) {
+                        _auto.Step(subDt, subRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                        foreach (int t in stepTiles) touchedTiles.Add(t);
+                    }
                 }
                 return;
             }

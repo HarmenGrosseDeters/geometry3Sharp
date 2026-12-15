@@ -64,11 +64,10 @@ namespace LigniteDesktop
         public static float OuterRadius(MiningOptions o) => (float)(o.Spec.Reach + o.Spec.Wheel * 0.5);
         public static float InnerRadius(MiningOptions o) => (float)(o.Spec.Reach - o.Spec.Wheel * 0.5);
         /// <summary>
-        /// Inner carving clearance radius just outside the crawler undercarriage (~16-20 m).
-        /// Sweeping from ClearanceRadius to OuterRadius clears irregular DGM1 toe bumps and bench spurs
-        /// that would otherwise survive as islands inside the hollow InnerRadius ring.
+        /// Inner carving clearance radius safely outside the crawler undercarriage (~28 m for Bagger 288,
+        /// whose tracks span +/-23 m) so the bucket wheel clears toe spurs without undermining the machine's own crawlers.
         /// </summary>
-        public static float ClearanceRadius(MiningOptions o) => MathF.Min(InnerRadius(o), MathF.Max(14f, (float)o.Spec.Width * 0.45f));
+        public static float ClearanceRadius(MiningOptions o) => MathF.Min(InnerRadius(o), MathF.Max(20f, (float)o.Spec.Width * 0.62f));
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2 * MathF.PI; while (a < -MathF.PI) a += 2 * MathF.PI; return a; }
 

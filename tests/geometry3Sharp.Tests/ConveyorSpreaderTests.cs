@@ -1388,5 +1388,38 @@ namespace geometry3Sharp.Tests
                 store, px, py, axis, halfArc, halfArc, rIn, rDesiredOut, floorZ, window, tanBatter);
             Assert.True(rBlocked < 0.0, $"Expected -1 when tall wall starts at clearance, got {rBlocked:F2} m.");
         }
+
+        [Fact]
+        public void AutoExcavator_ExactBoolean_SkipsEmptyAirStripsWithoutRunningBooleans()
+        {
+            // Flat bench at z = 70 m with nothing above standZ: High-cut sweeps across empty air must not invoke ExactMeshBoolean.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DigMode = DigMode.ExactBoolean;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 28f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 38f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+            var line = new List<Vector2> { new Vector2(490f, 450f), new Vector2(490f, 550f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", opts.Spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 40; ++i)
+                unit.Step(30.0f, 0.05f, store, net, touched);
+
+            Assert.Equal(0, store.ExactCuts);
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0.0, store.ExcavatedM3);
+        }
     }
 }
