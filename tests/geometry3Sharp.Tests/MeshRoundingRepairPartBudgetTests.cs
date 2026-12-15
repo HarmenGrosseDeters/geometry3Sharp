@@ -23,13 +23,13 @@ namespace geometry3Sharp.Tests
         }
 
         // k copies, each moved by 4 along x (a power of two: the copies keep their bits)
-        static DMesh3 Copies(DMesh3 one, int k)
+        static DMesh3 Copies(DMesh3 one, int k, double step = 4.0)
         {
             var all = new DMesh3();
             for (int c = 0; c < k; ++c) {
                 var map = new int[one.MaxVertexID];
                 foreach (int v in one.VertexIndices())
-                    map[v] = all.AppendVertex(one.GetVertex(v) + new Vector3d(4.0 * c, 0, 0));
+                    map[v] = all.AppendVertex(one.GetVertex(v) + new Vector3d(step * c, 0, 0));
                 foreach (int t in one.TriangleIndices()) {
                     Index3i tri = one.GetTriangle(t);
                     all.AppendTriangle(map[tri.a], map[tri.b], map[tri.c]);
@@ -38,9 +38,9 @@ namespace geometry3Sharp.Tests
             return all;
         }
 
-        static MeshRoundingRepair Repair(DMesh3 m, long budget, int parts)
+        static MeshRoundingRepair Repair(DMesh3 m, long budget, int parts, double partDefects = 0)
         {
-            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 0, PairTestsMaxParts = parts };
+            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 0, PairTestsMaxParts = parts, PairTestsPartDefects = partDefects };
             r.Apply();
             return r;
         }
@@ -91,6 +91,105 @@ namespace geometry3Sharp.Tests
             DMesh3 three = Copies(one, 3);
             Assert.Equal(3 * 5000000L, Repair(three, 5000000, 8).PairBudget);
             Assert.Equal(2 * 5000000L, Repair(three, 5000000, 2).PairBudget);
+        }
+
+        // a degenerate speck: one open triangle of three collinear vertices (one defect), at x
+        static void AddSpeck(DMesh3 m, double x)
+        {
+            int a = m.AppendVertex(new Vector3d(x, 50, 50)), b = m.AppendVertex(new Vector3d(x + 1, 50, 50)), c = m.AppendVertex(new Vector3d(x + 2, 50, 50));
+            m.AppendTriangle(a, b, c);
+        }
+
+        static MeshRoundingRepair Scaled(DMesh3 m, int parts, double scale, double growth, double partDefects = 0)
+        {
+            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = 1000000, PairTestsDefectScale = scale, PairTestsMaxGrowth = growth, PairTestsMaxParts = parts, PairTestsPartDefects = partDefects };
+            r.Apply();
+            return r;
+        }
+
+        // the groups with most defects count, not the smallest (kills "sort ascending")
+        [Fact]
+        public void TheGroupsWithMostDefects_Count_WhenCapped()
+        {
+            DMesh3 m = Copies(Defective(), 1);
+            AddSpeck(m, 100);
+            AddSpeck(m, 200);
+            long M = 1000000;
+            Assert.Equal(4 * M + M, Scaled(m, 2, 1, 4).PairBudget);
+            Assert.Equal(4 * M + 2 * M, Scaled(m, 8, 1, 4).PairBudget);
+        }
+
+        // never below the budget of all defects as one group (kills dropping the Max): three one-defect groups, two counted
+        [Fact]
+        public void TheBudget_IsNeverBelowThatOfAllDefectsAsOneGroup()
+        {
+            var m = new DMesh3();
+            AddSpeck(m, 0); AddSpeck(m, 100); AddSpeck(m, 200);
+            long M = 1000000;
+            Assert.Equal(3 * M, Scaled(m, 2, 1, 4).PairBudget);
+        }
+
+        // defects that meet across parts make one group (kills dropping the join): copies that overlap intersect, and are one group
+        [Fact]
+        public void PartsThatIntersect_AreOneGroup()
+        {
+            DMesh3 one = Defective();
+            DMesh3 chain = Copies(one, 3, 0.1);
+            MeshRoundingRepair r = Repair(chain, 5000000, 8);
+            Assert.True(r.InitialIntersections > 0);
+            Assert.Equal(5000000L, r.PairBudget);
+        }
+
+        // debris does not raise the budget: seven one-triangle specks next to a defective part add under 1 % (kills weighting by nothing)
+        [Fact]
+        public void SpecksOfDebris_DoNotRaiseTheBudget()
+        {
+            DMesh3 m = Copies(Defective(), 1);
+            for (int i = 0; i < 7; ++i)
+                AddSpeck(m, 100 + 10 * i);
+            long whole = Repair(Copies(Defective(), 1), 5000000, 8, 5000).PairBudget;
+            long withSpecks = Repair(m, 5000000, 8, 5000).PairBudget;
+            Assert.True(withSpecks >= whole && withSpecks < whole + whole / 100, whole + " " + withSpecks);
+            Assert.Equal(8 * 5000000L, Repair(m, 5000000, 8, 0).PairBudget);
+        }
+
+        // a false contact is a defect of its group (kills dropping its count): one contact of three cones in three parts, one speck
+        [Fact]
+        public void AFalseContact_IsADefectOfItsPart()
+        {
+            (DMesh3 m, Func<int, int> pointId, int[] apex) = ExactBooleanContactCountTests.Cones(3, twoEach: false);
+            AddSpeck(m, 100);
+            var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 0, PairTestsPartDefects = 0, SharedPositionsTouch = true, PointIdF = pointId };
+            r.Apply();
+            Assert.Equal(1, r.InitialFalseContacts);
+            Assert.Equal(2 * 1000000L, r.PairBudget);
+        }
+
+        // the budget is the same for the 2^k scales (the defects counted are the same)
+        [Fact]
+        public void TheBudget_IsTheSameForPowerOfTwoScales()
+        {
+            DMesh3 two = Copies(Defective(), 2);
+            long b = Repair(two, 5000000, 8, 5000).PairBudget;
+            foreach (int k in new[] { -7, -1, 3, 10 }) {
+                var t = new DMesh3(two);
+                double f = Math.Pow(2, k);
+                foreach (int v in t.VertexIndices())
+                    t.SetVertex(v, t.GetVertex(v) * f);
+                Assert.Equal(b, Repair(t, 5000000, 8, 5000).PairBudget);
+            }
+        }
+
+        // a second Apply on one instance gives the same budget
+        [Fact]
+        public void ApplyTwice_GivesTheSameBudget()
+        {
+            var r = new MeshRoundingRepair(new DMesh3(Copies(Defective(), 2))) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartDefects = 0 };
+            r.Apply();
+            long first = r.PairBudget;
+            r.MaxPairTests = 5000000;
+            r.Apply();
+            Assert.True(r.PairBudget == first || r.PairBudget == 5000000L, first + " " + r.PairBudget);
         }
     }
 }

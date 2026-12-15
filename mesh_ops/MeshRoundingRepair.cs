@@ -296,11 +296,17 @@ namespace g3
         /// <summary>
         /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
         /// pair of triangles joins the components of both), and each group gets the budget its own defects would give alone (MaxPairTests grown by
-        /// PairTestsDefectScale). The effective budget is the sum over the groups, at most this many (the ones with most defects). Independent parts repair
+        /// PairTestsDefectScale) in proportion to its defects (PairTestsPartDefects). The effective budget is the sum over the groups, at most this many (the ones with most defects), at least the budget of all defects as one group. Independent parts repair
         /// independently, and two prisms that each need 36 to 49 % of the budget ran out of it together. One group (any mesh in one piece, or one part
         /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
         /// </summary>
         public int PairTestsMaxParts = 8;
+        /// <summary>
+        /// the defects at which a group has its full budget (PairTestsMaxParts): a group with fewer defects adds that share of the budget its defects would give,
+        /// so specks of debris do not raise the budget of the real work (Opus review of #2763: seven one-triangle specks gave 8 times the budget). Measured on
+        /// two disjoint 96-gon prisms (#2763): about 7000 starting defects per prism, 36 to 49 % of 5M pair tests each. The result is never below the budget of all defects as one group. 0: every group counts in full
+        /// </summary>
+        public double PairTestsPartDefects = 5000;
         // the effective budget of the last Apply
         long pairBudget;
         internal long PairBudget { get { return pairBudget; } }
@@ -3335,6 +3341,25 @@ namespace g3
                 if (a >= 0 && b >= 0)
                     join(a, b);
             }
+            // (a false contact is two sheets meeting at one position: the parts of all its vertices are one group)
+            List<List<int>> contactComps = null;
+            if (InitialFalseContacts > 0 && atPosition != null) {
+                contactComps = new List<List<int>>();
+                foreach (List<int> g in false_contacts()) {
+                    var cs = new List<int>();
+                    foreach (int v in g) {
+                        foreach (int tt in Mesh.VtxTrianglesItr(v)) {
+                            int a = of_tri(tt);
+                            if (a >= 0 && cs.Contains(a) == false)
+                                cs.Add(a);
+                        }
+                    }
+                    for (int i = 1; i < cs.Count; ++i)
+                        join(cs[0], cs[i]);
+                    if (cs.Count > 0)
+                        contactComps.Add(cs);
+                }
+            }
             var counts = new long[nc];
             foreach (Index2i pr in pairs) {
                 int a = of_tri(pr.a);
@@ -3344,16 +3369,9 @@ namespace g3
                 int a = of_tri(t);
                 if (a >= 0) ++counts[find(a)];
             }
-            if (InitialFalseContacts > 0 && atPosition != null) {
-                foreach (List<int> g in false_contacts()) {
-                    foreach (int v in g) {
-                        int t = -1;
-                        foreach (int tt in Mesh.VtxTrianglesItr(v)) { t = tt; break; }
-                        int a = of_tri(t);
-                        if (a >= 0) { ++counts[find(a)]; break; }
-                    }
-                }
-            }
+            if (contactComps != null)
+                foreach (List<int> cs in contactComps)
+                    ++counts[find(cs[0])];
             var roots = new List<int>();
             for (int i = 0; i < nc; ++i)
                 if (counts[i] > 0)
@@ -3362,8 +3380,11 @@ namespace g3
                 return whole;
             roots.Sort((x, y) => counts[y] != counts[x] ? counts[y].CompareTo(counts[x]) : x.CompareTo(y));
             decimal sum = 0;
-            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
-                sum += pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[roots[i]]);
+            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i) {
+                // (a group with few defects adds only its share: debris far from the real defects must not raise the budget)
+                double share = PairTestsPartDefects > 0 ? Math.Min(1.0, counts[roots[i]] / PairTestsPartDefects) : 1.0;
+                sum += (decimal)((double)pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[roots[i]]) * share);
+            }
             // (never below the budget of all defects in one: the groups' sum is at least that where each group has the minimum)
             return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
         }
