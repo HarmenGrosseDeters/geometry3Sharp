@@ -671,7 +671,7 @@ namespace geometry3Sharp.Tests
                 {
                     double failX = double.Parse(Environment.GetEnvironmentVariable("G3_S18_FAILX") ?? "50", System.Globalization.CultureInfo.InvariantCulture);
                     bool avg = Environment.GetEnvironmentVariable("G3_S18_STD") != "1";
-                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, failX, 1, 0.3, avg);
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "4000"), 1e-3, 0.01, false, failX, 1, 0.3, avg);
                     Console.WriteLine($"S182 e3 depth {k} hMin {h} {(avg ? "averaged" : "standard")} failX {failX}: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
             else if (cs == "e3one")
