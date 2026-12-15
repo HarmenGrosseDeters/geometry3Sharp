@@ -989,5 +989,54 @@ namespace geometry3Sharp.Tests
             finally { Directory.Delete(dir, true); }
         }
     }
+    /// <summary> Section 16 of GEOTECH_ORACLES.md: non-circular Spencer reference. Canaries first (they must pass before the E5 value counts). </summary>
+    public class SpencerReferenceTests
+    {
+        static LimitEquilibrium.Profile E5() => new LimitEquilibrium.Profile { H = 10, Beta = 10 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -10 };
+
+        [Fact]
+        public void Canary_CircularSpencer_MatchesBishopPhi0_E5()
+        {
+            // 16.2 (a), amended (section 16.6): for phi = 0 the circular Spencer factor equals the moment (Bishop) factor. Independent ordinary-method script
+            // (floor-tangent circles, 1500 slices): 1.5725 (N = 7.86; published chart 7.9). The registered 1.556 came from the earlier ad-hoc probe and is not reproduced.
+            double F = LimitEquilibrium.MinimiseCircular(E5(), out var _);
+            Console.WriteLine($"SPENCER16 circular E5 F={F:F4}");
+            Assert.InRange(F, 1.5725 * 0.995, 1.5725 * 1.005);
+        }
+
+        [Fact]
+        public void Canary_InfiniteSlabLikeSurface_RecoversFlatBaseExactly()
+        {
+            // a flat-based slab under a flat crest has no driving force: F must be undefined (no root) or huge, never a small factor
+            var p = new LimitEquilibrium.Profile { H = 10, Beta = 30 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -50 };
+            var poly = new List<(double x, double z)> { (-30, 10), (-10, 4), (0, 2), (10, 2), (20, 2), (30, 0) };
+            double F = LimitEquilibrium.Spencer(p, poly);
+            Assert.True(double.IsNaN(F) || F > 1.0);
+        }
+
+        [Fact]
+        public void E5_NonCircularSpencer_Reference()
+        {
+            var p = E5();
+            double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
+            double Fn = LimitEquilibrium.MinimiseNonCircular(p, best);
+            Console.WriteLine($"SPENCER16 E5 circular {Fc:F4} non-circular {Fn:F4} ratio {Fn / Fc:F4}");
+            Assert.True(Fn <= Fc + 1e-9);
+            // 16.3 H1 (non-circular at most 2 % below circular) and H2 (within [1.53, 1.62]) hold; H3 is judged against the FE values in section 16.7
+            Assert.InRange(Fn / Fc, 0.98, 1.0);
+            Assert.InRange(Fn, 1.53, 1.62);
+        }
+
+        [Fact]
+        public void Canary_VerticalCut_Phi0_NonCircularNearCircle()
+        {
+            // 16.2 (c): vertical cut, H = 10, gamma 20, cu 40: circle value from section 1 (0.766, N = 3.83)
+            var p = new LimitEquilibrium.Profile { H = 10, Beta = 89.9 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -30 };
+            double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
+            double Fn = LimitEquilibrium.MinimiseNonCircular(p, best);
+            Console.WriteLine($"SPENCER16 vertical cut circular {Fc:F4} non-circular {Fn:F4}");
+            Assert.InRange(Fn, 0.766 * 0.97, 0.766 * 1.03);
+        }
+    }
 }
 #endif

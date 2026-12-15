@@ -2862,4 +2862,227 @@ namespace LigniteDesktop
             return report;
         }
     }
+    /// <summary> Non-circular limit-equilibrium reference (Spencer 1967: constant interslice angle, force and moment equilibrium) for a homogeneous undrained (phi = 0) slope,
+    /// plane strain. Own implementation from the paper. Used as an independent second method in the oracle tests (docs/design/GEOTECH_ORACLES.md section 16); not wired into the UI. </summary>
+    internal static class LimitEquilibrium
+    {
+        /// <summary> Slope that descends toward +x: crest height h at x &lt;= 0, toe at x = h / tan(beta), flat beyond. </summary>
+        internal sealed class Profile
+        {
+            public double H, Beta, Gamma, Cu, Floor;
+            public double Toe => H / Math.Tan(Beta);
+            public double Ground(double x) => x <= 0 ? H : (x >= Toe ? 0 : H - x * Math.Tan(Beta));
+        }
+
+        /// <summary> Spencer factor of safety for the slip polyline (x increasing). NaN when the surface is not admissible (above the ground, no root in theta). </summary>
+        internal static double Spencer(Profile p, IReadOnlyList<(double x, double z)> poly, int slices = 200)
+        {
+            double xa = poly[0].x, xb = poly[poly.Count - 1].x;
+            if (!(xb > xa)) return double.NaN;
+            double dx = (xb - xa) / slices;
+            var Wt = new double[slices]; var L = new double[slices];
+            var tx = new double[slices]; var tz = new double[slices]; var px = new double[slices]; var pz = new double[slices];
+            int seg = 0;
+            double SlipZ(double x)
+            {
+                while (seg < poly.Count - 2 && x > poly[seg + 1].x) seg++;
+                while (seg > 0 && x < poly[seg].x) seg--;
+                var a = poly[seg]; var b = poly[seg + 1];
+                double u = b.x > a.x ? (x - a.x) / (b.x - a.x) : 0;
+                return a.z + u * (b.z - a.z);
+            }
+            for (int i = 0; i < slices; i++)
+            {
+                double x0 = xa + i * dx, x1 = x0 + dx, z0 = SlipZ(x0), z1 = SlipZ(x1);
+                double xm = 0.5 * (x0 + x1), zm = 0.5 * (z0 + z1);
+                double h = p.Ground(xm) - zm;
+                if (!(h > 0) || zm < p.Floor - 1e-9 || z0 < p.Floor - 1e-9 || z1 < p.Floor - 1e-9) return double.NaN;
+                double len = Math.Sqrt(dx * dx + (z1 - z0) * (z1 - z0));
+                Wt[i] = p.Gamma * h * dx; L[i] = len; tx[i] = dx / len; tz[i] = (z1 - z0) / len; px[i] = xm; pz[i] = zm;
+            }
+            double Fa(double th, out double Fm)
+            {
+                double ux = 1, uz = Math.Tan(th);
+                double sf1 = 0, sf2 = 0, m0 = 0, m1 = 0, gmin = double.MaxValue;
+                for (int i = 0; i < slices; i++)
+                {
+                    double g = tx[i] * ux + tz[i] * uz;           // t . u
+                    gmin = Math.Min(gmin, g);
+                    double nx = -tz[i], nz = tx[i];
+                    double hh = nx * ux + nz * uz;                // n . u
+                    double k = p.Cu * L[i];
+                    sf1 += Wt[i] * tz[i] / g; sf2 += k / g;
+                    double a = Wt[i] * nz - Wt[i] * tz[i] * hh / g, b = -k * hh / g;
+                    // moment about the origin of weight and base force (R n - T t at the base midpoint), R = a + b s, T = k s, s = 1 / F
+                    m0 += -Wt[i] * px[i] + px[i] * a * nz - pz[i] * a * nx;
+                    m1 += px[i] * (b * nz - k * tz[i]) - pz[i] * (b * nx - k * tx[i]);
+                }
+                double Ff = -sf2 / sf1;                           // force equilibrium (sum of interslice normal forces = 0) gives F for this theta
+                Fm = m0 + m1 / Ff;                                // moment residual at that F (zero at the Spencer solution)
+                return gmin > 0.05 ? Ff : double.NaN;
+            }
+            double lo = -0.7, hi = 0.7;
+            double Diff(double th) { double ff = Fa(th, out double res); return double.IsNaN(ff) || ff <= 0 ? double.NaN : res; }
+            const int Scan = 28;
+            double prevT = lo, prevD = Diff(lo);
+            for (int j = 1; j <= Scan; j++)
+            {
+                double t = lo + (hi - lo) * j / Scan, d = Diff(t);
+                if (!double.IsNaN(d) && !double.IsNaN(prevD) && (d == 0 || (d < 0) != (prevD < 0)))
+                {
+                    double a = prevT, b = t, da = prevD;
+                    for (int it = 0; it < 60; it++)
+                    {
+                        double m = 0.5 * (a + b), dm = Diff(m);
+                        if ((dm < 0) == (da < 0)) { a = m; da = dm; } else b = m;
+                    }
+                    double F = Fa(0.5 * (a + b), out double res2);
+                    return F > 0 && !double.IsNaN(F) ? F : double.NaN;
+                }
+                prevT = t; prevD = d;
+            }
+            return double.NaN;
+        }
+
+        /// <summary> Polyline of a circle (centre cx, cz, radius r) between its intersections with the ground. Null when it does not cut the slope. </summary>
+        internal static List<(double x, double z)> CirclePolyline(Profile p, double cx, double cz, double r, int n)
+        {
+            // entry: crest side where the lower arc meets the ground, exit: toe side
+            double zLow(double x) => cz - Math.Sqrt(Math.Max(0, r * r - (x - cx) * (x - cx)));
+            double xs = cx - r, xe = cx + r, xa = double.NaN, xb = double.NaN;
+            const int M = 800;
+            double pd = double.NaN, px0 = 0;
+            for (int i = 0; i <= M; i++)
+            {
+                double x = xs + (xe - xs) * i / M, d = p.Ground(x) - zLow(x);
+                if (!double.IsNaN(pd) && (pd > 0) != (d > 0))
+                {
+                    double xr = px0 + (x - px0) * pd / (pd - d);
+                    if (double.IsNaN(xa)) xa = xr; else xb = xr;
+                }
+                pd = d; px0 = x;
+            }
+            if (double.IsNaN(xa) || double.IsNaN(xb) || !(xb > xa)) return null;
+            var poly = new List<(double, double)>();
+            for (int i = 0; i <= n; i++) { double x = xa + (xb - xa) * i / n; poly.Add((x, zLow(x))); }
+            return poly;
+        }
+
+        /// <summary> Minimum Spencer factor over circles (grid search + local refinement); returns the polyline too. </summary>
+        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best)
+        {
+            best = null; double bestF = double.PositiveInfinity;
+            double bcx = 0, bcz = 0, br = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                double dxs = pass == 0 ? p.H / 2 : p.H / 20, dzs = dxs, drs = dxs;
+                int nx = pass == 0 ? 40 : 10, nz = pass == 0 ? 40 : 10, nr = pass == 0 ? 40 : 10;
+                double cx0 = pass == 0 ? -2 * p.H : bcx - nx / 2 * dxs, cz0 = pass == 0 ? 0.1 * p.H : bcz - nz / 2 * dzs;
+                double r0 = pass == 0 ? 0.5 * p.H : br - nr / 2 * drs;
+                for (int i = 0; i <= nx; i++)
+                    for (int j = 0; j <= nz; j++)
+                        for (int k = 0; k <= nr; k++)
+                        {
+                            double cx = cx0 + i * dxs, cz = cz0 + j * dzs, r = r0 + k * drs;
+                            if (r <= 0 || cz - r < p.Floor) continue;
+                            var poly = CirclePolyline(p, cx, cz, r, 60);
+                            if (poly == null) continue;
+                            double F = Spencer(p, poly);
+                            if (!double.IsNaN(F) && F < bestF) { bestF = F; best = poly; bcx = cx; bcz = cz; br = r; }
+                        }
+            }
+            // local refinement of (cx, cz, r) by Nelder-Mead (a circle may touch the floor: infeasible circles are penalised)
+            if (best != null)
+            {
+                double Eval(double[] v)
+                {
+                    if (v[2] <= 0 || v[1] - v[2] < p.Floor) return 1e9;
+                    var poly = CirclePolyline(p, v[0], v[1], v[2], 60);
+                    if (poly == null) return 1e9;
+                    double F = Spencer(p, poly);
+                    return double.IsNaN(F) ? 1e9 : F;
+                }
+                double f = NelderMead(Eval, new[] { bcx, bcz, br }, 0.05 * p.H, 400, out var vb);
+                if (f < bestF) { bestF = f; best = CirclePolyline(p, vb[0], vb[1], vb[2], 60); }
+            }
+            return bestF;
+        }
+
+        /// <summary> Minimum over polylines with 6 free interior vertices (Nelder-Mead from the best circle and deterministic perturbations of it). An upper bound of the true minimum. </summary>
+        internal static double MinimiseNonCircular(Profile p, List<(double x, double z)> start, int starts = 20)
+        {
+            int nv = 6, dim = 2 + nv;
+            double[] Encode(List<(double x, double z)> poly)
+            {
+                var v = new double[dim]; v[0] = poly[0].x; v[1] = poly[poly.Count - 1].x;
+                for (int k = 0; k < nv; k++)
+                {
+                    double x = v[0] + (v[1] - v[0]) * (k + 1) / (nv + 1);
+                    v[2 + k] = Interp(poly, x);
+                }
+                return v;
+            }
+            double Eval(double[] v)
+            {
+                if (!(v[1] > v[0] + 1e-6)) return 1e9;
+                var poly = new List<(double x, double z)>();
+                poly.Add((v[0], p.Ground(v[0])));
+                for (int k = 0; k < nv; k++)
+                {
+                    double x = v[0] + (v[1] - v[0]) * (k + 1) / (nv + 1);
+                    poly.Add((x, Math.Min(v[2 + k], p.Ground(x) - 0.01)));
+                }
+                poly.Add((v[1], p.Ground(v[1])));
+                double F = Spencer(p, poly);
+                return double.IsNaN(F) ? 1e9 : F;
+            }
+            double best = Eval(Encode(start));
+            uint seed = 12345;
+            double Rnd() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / (double)(1 << 24) - 0.5; }
+            for (int s = 0; s < starts; s++)
+            {
+                var v0 = Encode(start);
+                if (s > 0) { double amp = 0.05 * p.H * (1 + s % 4); for (int d = 0; d < dim; d++) v0[d] += amp * 2 * Rnd(); }
+                double f = NelderMead(Eval, v0, 0.1 * p.H, 700);
+                if (f < best) best = f;
+            }
+            return best;
+        }
+
+        static double Interp(List<(double x, double z)> poly, double x)
+        {
+            for (int i = 0; i < poly.Count - 1; i++)
+                if (x <= poly[i + 1].x) { double u = (x - poly[i].x) / (poly[i + 1].x - poly[i].x); return poly[i].z + u * (poly[i + 1].z - poly[i].z); }
+            return poly[poly.Count - 1].z;
+        }
+
+        static double NelderMead(Func<double[], double> f, double[] x0, double step, int maxEval) => NelderMead(f, x0, step, maxEval, out _);
+
+        static double NelderMead(Func<double[], double> f, double[] x0, double step, int maxEval, out double[] argmin)
+        {
+            int n = x0.Length;
+            var sx = new double[n + 1][]; var sf = new double[n + 1];
+            for (int i = 0; i <= n; i++) { sx[i] = (double[])x0.Clone(); if (i > 0) sx[i][i - 1] += step; sf[i] = f(sx[i]); }
+            int evals = n + 1;
+            while (evals < maxEval)
+            {
+                Array.Sort(sf, sx);
+                var c = new double[n];
+                for (int i = 0; i < n; i++) for (int d = 0; d < n; d++) c[d] += sx[i][d] / n;
+                double[] Pt(double t) { var r = new double[n]; for (int d = 0; d < n; d++) r[d] = c[d] + t * (sx[n][d] - c[d]); return r; }
+                var xr = Pt(-1); double fr = f(xr); evals++;
+                if (fr < sf[0]) { var xe = Pt(-2); double fe = f(xe); evals++; if (fe < fr) { sx[n] = xe; sf[n] = fe; } else { sx[n] = xr; sf[n] = fr; } }
+                else if (fr < sf[n - 1]) { sx[n] = xr; sf[n] = fr; }
+                else
+                {
+                    var xc = Pt(fr < sf[n] ? -0.5 : 0.5); double fc = f(xc); evals++;
+                    if (fc < Math.Min(fr, sf[n])) { sx[n] = xc; sf[n] = fc; }
+                    else { for (int i = 1; i <= n; i++) { for (int d = 0; d < n; d++) sx[i][d] = sx[0][d] + 0.5 * (sx[i][d] - sx[0][d]); sf[i] = f(sx[i]); evals++; } }
+                }
+            }
+            Array.Sort(sf, sx);
+            argmin = sx[0];
+            return sf[0];
+        }
+    }
 }
