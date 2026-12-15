@@ -82,6 +82,7 @@ static class Program
                     var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
                     if (below.Count > 0) row["below"] = below;
                 }
+                try { var loc = DegenerateLocation(op.Error ?? "", stages, mesh, d); if (loc != null) row["degenerate_at"] = loc; } catch (Exception) { }
                 Emit(row, "refused");
                 return 0;
             }
@@ -114,6 +115,26 @@ static class Program
             Emit(row, "error");
         }
         return 0;
+    }
+
+
+    // #2764 cause analysis: the rounding repair's message names where a degenerate triangle is left ("eg at x y z", work frame). One coordinate-free line: the kind of input
+    // feature nearest to it (as NotchDiagnostics) and the nearest triangle's patch (size, shifted-plane flag, spread in units of d).
+    static List<string> DegenerateLocation(string error, MiteredOffsetHooks.StageProbe st, DMesh3 input, double d)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(error, @"eg at (\S+) (\S+) (\S+?)[;,]");
+        if (!m.Success || st.WorkMesh == null) return null;
+        var p = new Vector3d(double.Parse(m.Groups[1].Value, ci), double.Parse(m.Groups[2].Value, ci), double.Parse(m.Groups[3].Value, ci));
+        double ratio = st.WorkMesh.CachedBounds.DiagonalLength / input.CachedBounds.DiagonalLength;      // (2^-scaleExp)
+        double dw = d * ratio;
+        var probe = new DMesh3(); probe.AppendVertex(p);
+        var lines = NotchDiagnostics(st.WorkMesh, probe, dw, 1e9);
+        var tree = new DMeshAABBTree3(st.WorkMesh, autoBuild: true);
+        int tid = tree.FindNearestTriangle(p, out double dsq);
+        int pid = st.TriPatch != null && tid >= 0 && tid < st.TriPatch.Length ? st.TriPatch[tid] : -1;
+        string patch = pid < 0 ? "no patch" : $"patch_tris={st.PatchSize.GetValueOrDefault(pid)} active={st.PatchActive(pid)} spread_over_d={st.PatchSpread(pid) / dw:E2}";
+        for (int i = 0; i < lines.Count; ++i) lines[i] = lines[i] + $" | dist_over_d={Math.Sqrt(dsq) / dw:F3} {patch}";
+        return lines;
     }
 
     // Where the result is closer than 0.98 d to the input: one coordinate-free line per vertex (worst first, at most 12): the deficit

@@ -27,6 +27,8 @@ namespace geometry3Sharp.Tests
         {
             public string Partition = "-", Normals = "-", PlaneFlags = "-", Pieces = "-";
             public int Patches, ActivePatches, PieceTriangles;
+            /// <summary> the input in the work frame and the patch data of the last run (for the location diagnostics of a refusal) </summary>
+            public DMesh3 WorkMesh; public int[] TriPatch; public Func<int, bool> PatchActive; public Func<int, double> PatchSpread; public Dictionary<int, int> PatchSize = new Dictionary<int, int>();
             static string K(Vector3d p) => BitConverter.DoubleToInt64Bits(p.x).ToString("X") + "," + BitConverter.DoubleToInt64Bits(p.y).ToString("X") + "," + BitConverter.DoubleToInt64Bits(p.z).ToString("X");
             static string TK(Vector3d[] v, Index3i f) { var a = new[] { K(v[f.a]), K(v[f.b]), K(v[f.c]) }; Array.Sort(a, StringComparer.Ordinal); return string.Join("|", a); }
             static string PK(DMesh3 m, Index3i f) { var a = new[] { K(m.GetVertex(f.a)), K(m.GetVertex(f.b)), K(m.GetVertex(f.c)) }; Array.Sort(a, StringComparer.Ordinal); return string.Join("|", a); }
@@ -51,12 +53,14 @@ namespace geometry3Sharp.Tests
                         pls.Add(H(pk) + ":" + act + ":" + BitConverter.DoubleToInt64Bits(info.Spread(kv.Key)).ToString("X"));
                     }
                     pr.Patches = groups.Count; pr.ActivePatches = active;
+                    pr.TriPatch = (int[])info.PatchId.Clone(); pr.PatchActive = info.Active; pr.PatchSpread = info.Spread;
+                    foreach (var kv in groups) pr.PatchSize[kv.Key] = kv.Value.Count;
                     pr.Partition = H(string.Join("#", parts.OrderBy(x => x, StringComparer.Ordinal)));
                     pr.Normals = H(string.Join("#", norms.OrderBy(x => x, StringComparer.Ordinal)));
                     pr.PlaneFlags = H(string.Join("#", pls.OrderBy(x => x, StringComparer.Ordinal)));
                 };
                 op.PiecesStageHook = (wm, comb) => {
-                    pr.PieceTriangles = comb.TriangleCount;
+                    pr.PieceTriangles = comb.TriangleCount; pr.WorkMesh = wm;
                     pr.Pieces = H(string.Join(";", comb.TriangleIndices().Select(t => PK(comb, comb.GetTriangle(t))).OrderBy(x => x, StringComparer.Ordinal)));
                 };
                 return pr;
