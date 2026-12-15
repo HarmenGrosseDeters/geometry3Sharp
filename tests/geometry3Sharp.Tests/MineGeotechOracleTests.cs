@@ -530,6 +530,32 @@ namespace geometry3Sharp.Tests
             foreach (double h in Environment.GetEnvironmentVariable("G3_E1_PROBE_FINE") == "1" ? new[] { 0.625 } : new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
         }
 
+        // Section 17: cause of the D = 2 overshoot of the limit-equilibrium minimum. G3_E1_PROBE=4, G3_E1_PART = a (Poisson ratio), b (residual tolerance); G3_E1_H = hMin list.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_D2_OvershootCauses_Section17()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "4") return;
+            string part = Environment.GetEnvironmentVariable("G3_E1_PART") ?? "a";
+            double spencer = 1.5512;
+            foreach (double h in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "2.5").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                var mesh = SlopeMeshGraded(10.0, 10.0, 1.0, h, 5.0, 4, 8);
+                if (part == "a")
+                    foreach (double nu in new[] { 0.3, 0.2, 0.45 })
+                    {
+                        var r = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, nu);
+                        Console.WriteLine($"S17a nu {nu} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                    }
+                else
+                    foreach (double rt in new[] { 1e-3, 1e-4, 1e-5 })
+                    {
+                        var r = RunP2(mesh, 20.0, 40.0, 4000, rt, 0.01, false, 50.0);
+                        Console.WriteLine($"S17b res {rt} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                    }
+            }
+        }
+
         // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).
         static TetMesh3 Subdivide8(TetMesh3 m)
         {
@@ -557,9 +583,9 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1)
+        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1, double nu = 0.3)
         {
-            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, nu), mesh.Tets.Count).ToList();
             var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise);
             Assert.True(r.Ok || r.IterationLimited, r.Error);   // a refusal for the cap is printed, not asserted: the probes of sections 13/14 deliberately run capped criteria
             if (!r.Ok) Console.WriteLine("RUNP2 " + r.Error);
