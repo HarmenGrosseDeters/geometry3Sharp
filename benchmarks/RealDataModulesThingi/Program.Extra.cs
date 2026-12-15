@@ -81,11 +81,36 @@ static partial class Program
     // The pmp-library isotropic remesher (black box, benchmarks/RemeshReference/pmp_remesh.cpp, the executable named by PMP_REMESH) and our Remesher (default recipe
     // "noguard", and GuardedRemesh with the work budget "budgeted") on the same model at the same target edge length (the first target of the remesh module). Per result:
     // NotCleanReason, topology change, Hausdorff distance to the input, triangles, time. The pmp tool gets the input as OBJ in a temporary directory that is deleted after.
+    // Canary (once per process, written on the first row of each shard): a procedural unit sphere remeshed to edge 0.15 by our two modes must be clean, have about 4 pi / (sqrt(3)/4 * 0.15^2) = 1290
+    // triangles (accepted: 0.6x to 1.6x) and stay within a quarter edge of the sphere; canary_ok false means the harness, not the remesher, is suspect
+    static bool canaryDone;
+    static void RemeshCanary()
+    {
+        if (canaryDone) return;
+        canaryDone = true;
+        var gen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 14 };
+        gen.Generate();
+        DMesh3 sphere = gen.MakeDMesh();
+        bool ok = true;
+        double expected = 4 * Math.PI / (Math.Sqrt(3) / 4 * 0.15 * 0.15);
+        foreach (var (name, mode) in new[] { ("noguard", 0), ("budgeted", 3) }) {
+            DMesh3 r = RemeshOnce(sphere, 0.15, mode, out bool to, out GuardedRemeshStatus st, out long gw);
+            string nc = to ? "timeout" : MeshRobustRepair.NotCleanReason(r, true);
+            double maxDev = 0;
+            foreach (int v in r.VertexIndices()) maxDev = Math.Max(maxDev, Math.Abs(r.GetVertex(v).Length - 1.0));
+            row["canary_" + name + "_tris"] = r.TriangleCount; row["canary_" + name + "_clean"] = nc == ""; row["canary_" + name + "_max_radial_dev"] = maxDev;
+            ok &= nc == "" && r.TriangleCount > 0.6 * expected && r.TriangleCount < 1.6 * expected && maxDev < 0.0375;
+        }
+        row["canary_ok"] = ok;
+        if (!ok) Defect("canary_failed", 1);
+    }
+
     static void RemeshExt(DMesh3 mesh, double diag, ulong seed)
     {
         if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
         string tool = Environment.GetEnvironmentVariable("PMP_REMESH");
         if (string.IsNullOrEmpty(tool) || !System.IO.File.Exists(tool)) { refused = "PMP_REMESH not set"; skipped = true; return; }
+        RemeshCanary();
         double target = Math.Max(MeanEdge(mesh), diag / 120);
         row["target_over_diag"] = target / diag;
         var topoIn = MeshTopologySummary.Compute(mesh);
