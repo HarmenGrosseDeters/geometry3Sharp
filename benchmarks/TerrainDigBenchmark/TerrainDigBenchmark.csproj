@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <!-- the demo sources the tests compile too (DgmTileStore needs the planner and G3Demos types) -->
+    <Compile Include="..\..\demos\G3Demos\Demos\DigChunks.cs" Link="DigDemo\DigChunks.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\DigGame.cs" Link="DigDemo\DigGame.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\MineGame.cs" Link="DigDemo\MineGame.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelBoring.cs" Link="DigDemo\TunnelBoring.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelGeology.cs" Link="DigDemo\TunnelGeology.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelStability.cs" Link="DigDemo\TunnelStability.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelNav.cs" Link="DigDemo\TunnelNav.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelChallenge.cs" Link="DigDemo\TunnelChallenge.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelShare.cs" Link="DigDemo\TunnelShare.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\CorridorDemo.cs" Link="DigDemo\CorridorDemo.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ExactDigWorld.cs" Link="LigniteDesktop\ExactDigWorld.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
+  </ItemGroup>
+</Project>

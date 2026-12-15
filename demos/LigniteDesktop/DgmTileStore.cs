@@ -73,7 +73,8 @@ namespace LigniteDesktop
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
-            c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax;
+            c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax; c.UndercutCuts = UndercutCuts; c.UndercutColumns = UndercutColumns;
+            c.RefusedCuts = RefusedCuts; c.LastRefusalReason = LastRefusalReason; c.UnreachableStrips = UnreachableStrips;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -399,6 +400,18 @@ namespace LigniteDesktop
         public string LastFallbackReason { get; private set; } = "";
         public double ExactCutMsTotal { get; private set; }
         public double ExactCutMsMax { get; private set; }
+        /// <summary> committed exact cuts that left a cavity under a column top (must stay 0: the no-overhang check refuses such a cut first; a non-zero count
+        /// means the check missed one). Columns: the undercut 1 m2 columns summed over the cuts </summary>
+        public long UndercutCuts { get; private set; }
+        public long UndercutColumns { get; private set; }
+        /// <summary> cuts refused because their result would be physically impossible (ground left overhanging the cut; owner rule 2026-12-15: impossible states
+        /// are never applied). Nothing was changed for them and the grid did not take over. </summary>
+        public long RefusedCuts { get; private set; }
+        /// <summary> strips a planner skipped because ground above the wheel's reach stands inside them (<see cref="ExactDigWorld.CertainlyOverhangs"/>): the cut
+        /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
+        public long UnreachableStrips { get; private set; }
+        public void NoteUnreachableStrip() => ++UnreachableStrips;
+        public string LastRefusalReason { get; private set; } = "";
 
         /// <summary> one line for the UI and the logs </summary>
         public string DigSummary()
@@ -406,6 +419,9 @@ namespace LigniteDesktop
             string s = $"{DigMode}: {ExactCuts} exact cuts";
             if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
             if (GridCuts > 0) s += $", {GridCuts} grid cuts";
+            if (RefusedCuts > 0) s += $", {RefusedCuts} cuts REFUSED (last: {LastRefusalReason})";
+            if (UnreachableStrips > 0) s += $", {UnreachableStrips} strips skipped (ground above the reach)";
+            if (UndercutCuts > 0) s += $", {UndercutCuts} cuts left an UNDERCUT ({UndercutColumns} columns; the no-overhang check missed them)";
             if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";
             return s;
         }
@@ -422,8 +438,11 @@ namespace LigniteDesktop
 
         internal void AddExcavated(double m3) { ExcavatedM3 += m3; }
 
+        /// <summary> books the material between zBottom and zTop of the 1 m2 column at (x, y) to the classes (an exact cut can remove an interval below the top) </summary>
+        internal void BookRemoved(double x, double y, double zTop, double zBottom) => AddToClasses(x, y, zTop, zBottom);
+
         /// <summary> lowers one cell to z (quantised) if that is a real drop; sets the cut flag, books the class volumes. Returns true if written. </summary>
-        internal bool ApplyCutHeight(int gx, int gy, double z, double span, HashSet<int> touched, out double drop)
+        internal bool ApplyCutHeight(int gx, int gy, double z, double span, HashSet<int> touched, out double drop, bool book = true)
         {
             drop = 0;
             int tx = gx / TileSize, ty = gy / TileSize, tileIdx = ty * TilesX + tx;
@@ -435,7 +454,7 @@ namespace LigniteDesktop
             if (stored >= cur) return false;
             ushort[] tile = WritableTile(tileIdx);
             drop = cur - stored;
-            AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
+            if (book) AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
             tile[cell] = (ushort)((q << 1) | 1);
             touched.Add(tileIdx);
             return true;
@@ -448,7 +467,8 @@ namespace LigniteDesktop
         /// </summary>
         public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
         {
-            var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid };
+            var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid,
+                Px = px, Py = py, Axis = axis, Lo = lo, Hi = hi, RIn = rIn, ROut = rOut, FloorZ = floorZ, Window = maxWindow, TanBatter = tanBatter };
             List<int> touched;
             removedM3 = 0;
             bool exactTried = false;
@@ -457,12 +477,12 @@ namespace LigniteDesktop
                 ExactWorld ??= new ExactDigWorld(this);
                 var set = new HashSet<int>();
                 rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
-                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double grid)) {
-                    rec.GridRemovedM3 = grid;
-                    removedM3 = grid;
+                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double booked)) {
+                    removedM3 = booked;
                     Log(rec);
                     return new List<int>(set);
                 }
+                if (rec.Refused) { rec.UsedMode = DigMode.ExactBoolean; Log(rec); return new List<int>(); }   // impossible result: nothing applied, no grid fall-back
                 rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -476,8 +496,12 @@ namespace LigniteDesktop
 
         void Log(DigCutRecord rec)
         {
-            if (rec.FellBack) { ++FallbackCuts; LastFallbackReason = rec.Reason; }
-            else if (rec.UsedMode == DigMode.ExactBoolean) { ++ExactCuts; ExactCutMsTotal += rec.Ms; ExactCutMsMax = Math.Max(ExactCutMsMax, rec.Ms); }
+            if (rec.Refused) { ++RefusedCuts; LastRefusalReason = rec.Reason; }
+            else if (rec.FellBack) { ++FallbackCuts; LastFallbackReason = rec.Reason; }
+            else if (rec.UsedMode == DigMode.ExactBoolean) {
+                ++ExactCuts; ExactCutMsTotal += rec.Ms; ExactCutMsMax = Math.Max(ExactCutMsMax, rec.Ms);
+                if (rec.OverhangCells > 0) { ++UndercutCuts; UndercutColumns += rec.OverhangCells; }
+            }
             else ++GridCuts;
             if (rec.FellBack) System.Diagnostics.Trace.WriteLine("LigniteDesktop: Boolean cut fell back to the grid: " + rec);
             DigLog.Add(rec);
