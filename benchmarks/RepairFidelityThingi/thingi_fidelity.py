@@ -96,6 +96,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
         try:
             p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+            rs = re.findall(r"repair_stage (\S+) dt_ms=(\d+) tris=(\d+)", p.stderr or "")
+            if got and rs:
+                got[0]["repair_stages"] = [" ".join(x) for x in rs]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
         except subprocess.TimeoutExpired as e:

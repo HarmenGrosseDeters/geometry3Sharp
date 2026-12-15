@@ -91,6 +91,9 @@ static class Program
         }
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            // (PROBE of #2431, never merged: the time of every MeshAutoRepair step, from the start of the repair stage)
+            var stageClock = System.Diagnostics.Stopwatch.StartNew(); long stagePrev = 0;
+            repair.ConfigureRepair = r => { r.OnStage = (n, m) => { long t = stageClock.ElapsedMilliseconds; Console.Error.WriteLine("repair_stage " + n + " dt_ms=" + (t - stagePrev) + " tris=" + m.TriangleCount); stagePrev = t; }; };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
