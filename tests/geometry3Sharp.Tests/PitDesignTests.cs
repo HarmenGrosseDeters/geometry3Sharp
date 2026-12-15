@@ -636,6 +636,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void DumpAndFillFaces_HaveTheirOwnStableAngle_BelowThatOfInSituSand()
+        {
+            double dump30 = PitSlopeSizing.DumpFaceDeg(30);
+            Assert.Equal(25.5, dump30, 9);                                                          // class 4 (c 6 kPa, phi 27): Fs 1.249 at 26, 1.30 at 25.5
+            Assert.True(dump30 < PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 1.25));      // flatter than sand (27.5)
+            Assert.True(PitSlopeSizing.DumpFaceDeg(10) > dump30);                                   // a lower dump face holds a steeper angle
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            var onDump = new PitDesignParameters { BenchCount = 2, FloorZ = -300 };                // the in-situ default batter of 26 degrees
+            Assert.True(PitDesign.Create(floor, onDump).Valid);                                     // in-situ ground holds it
+            onDump.BenchFs = PitSlopeSizing.DumpBenchFs(onDump);
+            var refused = PitDesign.Create(floor, onDump);
+            Assert.False(refused.Valid);                                                            // the same faces on made ground do not
+            Assert.Contains(refused.Issues, i => i.Contains("unstable"));
+            var flat = new PitDesignParameters { BenchCount = 2, FloorZ = -300, BatterDeg = dump30 };
+            flat.BenchFs = PitSlopeSizing.DumpBenchFs(flat);
+            Assert.DoesNotContain(PitDesign.Create(floor, flat).Issues, i => i.Contains("unstable"));
+        }
+
+        [Fact]
         public void AnUnstableBenchFace_IsRefused_ByTheDesign()
         {
             var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
