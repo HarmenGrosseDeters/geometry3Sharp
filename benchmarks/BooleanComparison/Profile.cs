@@ -20,6 +20,9 @@
 //                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
 //                                            open-operand classification on the Antipodal path everywhere; T5 option A)
+//     --cluster-move                         the rounding's cluster stage (spike, #1047 H3: MeshRoundingRepair.ClusterMoveOnThisThread)
+//                                            for every run of this process; rows get "cluster_moves" / "cluster_proposals". Also an --ab
+//                                            switch (cluster-move): side B with the stage
 //     --ab <switch>                          in-process A/B of one switch: every repeat runs the case twice, side A (switch off) and side B
 //                                            (switch on), in alternating order (AB, BA, ...), in this one process after one warm-up; one
 //                                            row per side with "side":"A"|"B" and its own times and hash (workflow benchmark-ab.yml).
@@ -49,6 +52,7 @@ static class Profile
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
         ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
+        ["cluster-move"] = (_, on) => MeshRoundingRepair.ClusterMoveOnThisThread = on,
     };
 
     public static int Run(string[] args)
@@ -61,6 +65,7 @@ static class Profile
         string ab = null;
         int treeParallelFrom = -1;
         int repairDiag = 0;
+        bool clusterMove = false;
         int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_REPAIR_DIAG") ?? "0", out repairDiag);
         var cases = new List<string>();
         for (int i = 0; i < args.Length; ++i) {
@@ -70,6 +75,7 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
+            else if (args[i] == "--cluster-move") clusterMove = true;
             else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
@@ -85,6 +91,8 @@ static class Profile
         if (treeParallelFrom >= 0)
             TriangleBoxTree.ParallelBuildFrom = treeParallelFrom;
         bool prevKeepLocalAfterGrow = WindingContouring.DefaultKeepLocalAfterGrow;
+        // (the switch of this thread: the boolean's rounding runs inside it; --ab cluster-move sets it per side)
+        MeshRoundingRepair.ClusterMoveOnThisThread = clusterMove;
         try {
         bool warmedBoolean = false, warmedRepair = false;
         foreach (string c in cases) {
@@ -211,6 +219,10 @@ static class Profile
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
+                        if (MeshRoundingRepair.ClusterMoveOnThisThread || boolean.Rounding.ClusterStageRuns > 0) {
+                            best["cluster_moves"] = boolean.Rounding.ClusterMoves;
+                            best["cluster_proposals"] = boolean.Rounding.ClusterProposals;
+                        }
                     }
                     if (stats.Count > 0)
                         best["predicates"] = stats;
@@ -239,6 +251,7 @@ static class Profile
         return 0;
         } finally {
             WindingContouring.DefaultKeepLocalAfterGrow = prevKeepLocalAfterGrow;
+            MeshRoundingRepair.ClusterMoveOnThisThread = false;
         }
     }
 
@@ -252,7 +265,8 @@ static class Profile
             Console.WriteLine(head + " none");
             return;
         }
-        Console.WriteLine(head + " remaining=" + rounding.RemainingDegenerate + "," + rounding.RemainingIntersections + "," + rounding.RemainingFalseContacts + " " + d.Summary());
+        Console.WriteLine(head + " remaining=" + rounding.RemainingDegenerate + "," + rounding.RemainingIntersections + "," + rounding.RemainingFalseContacts + " " + d.Summary()
+            + (rounding.ClusterStageRuns > 0 ? " cluster_moves=" + rounding.ClusterMoves + " cluster_proposals=" + rounding.ClusterProposals : ""));
         if (perDefect)
             foreach (string line in d.Lines())
                 Console.WriteLine("diag_defect case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
