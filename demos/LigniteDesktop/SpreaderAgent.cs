@@ -426,6 +426,10 @@ namespace LigniteDesktop
             double maxSpTan = Math.Tan(11.5 * Math.PI / 180.0);
             if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
                 return false;
+            // invariant I2b at the point of change: the bridge between the BSW and the spreader never gets steeper than the belt limit (a move that would make it steeper is refused)
+            double bridgeTan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+            double incNew = Math.Abs(candSpZ - candBswZ) / Math.Max(1.0, BridgeLengthM), incCur = Math.Abs(Z - BswZ) / Math.Max(1.0, BridgeLengthM);
+            if (incNew > bridgeTan && incNew > incCur) return false;
             return true;
         }
 

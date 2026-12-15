@@ -1395,6 +1395,46 @@ namespace geometry3Sharp.Tests
             Assert.Null(MineInvariants.FiniteNonNegative(store));
         }
 
+        /// <summary> I2b at the point of change: where the ground beside the bench rises so that the bridge to the spreader would exceed the belt limit, the spreader does not drive on. </summary>
+        [Fact]
+        public void I2b_TheSpreaderDoesNotDriveWhereItsBridgeWouldBeTooSteep()
+        {
+            // flat bench band around y = 200; from x = 540 on (inside the 40 m the spreader sweeps around its start) the ground beside it rises up to 0.8 m per m across the bench:
+            // the bridge, 45 m long, would stand at about 28 degrees. NOTE: the spreader's own path checks also stop it here, so this test shows the invariant holds, not that the bridge rule alone does it (open gap, design note section 16)
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Clamp((x - 540.0) / 20.0, 0.0, 1.0) * 0.8 * Math.Max(0.0, Math.Abs(y - 200.0) - 15.0));
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(500f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.BufferBankM3 = double.MaxValue;
+            net.EnqueueCut(new double[] { 300000.0, 300000.0, 0.0, 0.0, 0.0 });
+            double tan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0), worst = 0.0, maxX = 0.0, minX = 1e9;
+            for (int i = 0; i < 4000; ++i) {
+                net.Step(1.0, spreader);
+                spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: true);
+                worst = Math.Max(worst, Math.Abs(store.SampleHeight(spreader.Pos.X, spreader.Pos.Y) - store.SampleHeight(spreader.BswPos.X, spreader.BswPos.Y)) / Math.Max(1.0, SpreaderAgent.BridgeLengthM));
+                maxX = Math.Max(maxX, spreader.BswPos.X); minX = Math.Min(minX, spreader.BswPos.X);
+            }
+            Assert.True(maxX - minX > 10.0, "the spreader must have moved along the bench");
+            Assert.True(worst <= tan, $"the bridge was {Math.Atan(worst) * 180.0 / Math.PI:F1} degrees steep");
+        }
+
+        /// <summary> I10 at the point of change: a cut asked for with a face steeper than the limit leaves exactly the face of the limit (same removed volume), and the estimate agrees. </summary>
+        [Fact]
+        public void I10_ACutFaceSteeperThanTheLimitIsClampedToTheLimit()
+        {
+            double lim = Math.Tan(DgmTileStore.MaxCutSlopeDeg * Math.PI / 180.0);
+            double Removed(double tan)
+            {
+                var st = MineTestTerrain.TerracedPit(9);
+                st.CarveSector(500.0, 500.0, 0.0, 0.0, 1.0, 10.0, 60.0, st.SampleHeight(500.0, 500.0) - 6.0, 24.0, tan, out double r);
+                return r;
+            }
+            double atLimit = Removed(lim), steeper = Removed(lim * 3.0);
+            Assert.True(atLimit > 100.0, "the cut must remove something");
+            Assert.Equal(atLimit, steeper, 6);
+        }
+
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
         [Fact]
         public void MineInvariants_DetectorsReportABrokenState()

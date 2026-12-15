@@ -613,6 +613,7 @@ namespace LigniteDesktop
             Add("I1", CrawlerGrade(coord));
             Add("I2", BeltGeometry(net, store));
             Add("I2b", BridgeIncline(net, store));
+            Add("I9", RoadAndRampEarthwork(coord, store));
             Add("I4", MassConservation(coord, store, net));
             Add("I5", Capacity(coord, hours));
             Add("I6", StandOnPlanum(coord));
@@ -662,6 +663,19 @@ namespace LigniteDesktop
                 double dz = Math.Abs(store.SampleHeight(a.X, a.Y) - store.SampleHeight(b.X, b.Y));
                 if (dz / len > tan) return $"{seg.Name}: height difference {dz:F1} m over {len:F1} m";
             }
+            return null;
+        }
+
+        /// <summary>
+        /// I9: roads and ramps stay within their earthwork caps (the planner refuses a design above the cap; a 1.5 factor allows for estimate against what was really graded). Their grade is I1
+        /// (what was driven) and the planner contract (what was designed).
+        /// </summary>
+        public static string RoadAndRampEarthwork(AutoMineCoordinator coord, DgmTileStore store)
+        {
+            int roads = 0, ramps = 0;
+            foreach (var u in coord.Excavators) { roads += u.AccessRoadsBuilt; ramps += u.RampsBuilt; }
+            if (store.EarthworkBySource.TryGetValue("road", out var r) && r.cut + r.fill > roads * TerrainPlanner.MaxRoadEarthworkM3 * 1.5 + 1.0) return $"road earthwork {r.cut + r.fill:F0} m3 for {roads} roads";
+            if (store.EarthworkBySource.TryGetValue("ramp", out var m) && m.cut + m.fill > ramps * TerrainPlanner.MaxRampEarthworkM3 * 1.5 + 1.0) return $"ramp earthwork {m.cut + m.fill:F0} m3 for {ramps} ramps";
             return null;
         }
 
