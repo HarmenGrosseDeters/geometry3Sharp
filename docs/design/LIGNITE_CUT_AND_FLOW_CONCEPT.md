@@ -1,6 +1,6 @@
 # Lignite demo: undercuts and full belts by construction (concept)
 
-Status: concept for the owner's decision, no code. Thread "Design a better undercut and belt-full concept", 2026-12-15. A **NON-CERTIFIED** demo model; the option names and numbers below are assumptions unless a source or a measurement is given.
+Status: concept; the owner chose option C on 2026-12-15 (23:50 Berlin). Build order: B (cut blocks), dump plan, rate network, after the lane's spreader and pullback PRs. No code yet. Thread "Design a better undercut and belt-full concept", 2026-12-15. A **NON-CERTIFIED** demo model; the option names and numbers below are assumptions unless a source or a measurement is given.
 
 Code references are to the test branch `claude/lignite-2883-with-dump-room` at 6a9e3e8 (the build the 240 h trace ran on). The spreader and pullback code is being changed in the owner's local lane right now; this note does not touch it and its options start after those PRs.
 
