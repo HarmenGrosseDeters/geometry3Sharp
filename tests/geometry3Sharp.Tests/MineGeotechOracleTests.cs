@@ -246,6 +246,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void E_ElastoPlasticSsr_VeryStrongSlope_ReportsALowerBound_NotAFalseFactor()
+        {
+            var mesh = SlopeMesh(10.0, 30.0, 2.0, 5.0, out _);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 1.0e5, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();   // cu 100 MPa: stable at any F < 8
+            foreach (var r in new[] { SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null), SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null) }) {
+                Assert.True(r.Ok, r.Error);
+                Assert.Equal(8.0, r.StrengthReductionFactor, 9);
+                Assert.Contains("lower bound", r.Error);
+            }
+        }
+
+        [Fact]
         public void E_ElastoPlasticSsr_CoarseSmoke_UndrainedSlope10Deg()
         {
             // cheap member of E2 (cell 5 m, about 1 s): the coarse mesh is only required to land in a wide band; the registered 5 % is checked by the Nightly test
@@ -756,6 +768,10 @@ namespace geometry3Sharp.Tests
                 Assert.True(m.CoalThicknessBetween(10, 10, 0, -400) > 29.0);
                 File.WriteAllText(Path.Combine(dir, "bad.json"), "{\"layers\":[{\"name\":\"x\",\"class\":9,\"top\":\"cover.obj\"}]}");
                 Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "bad.json"), w, h, out string e2, out _)); Assert.Contains("class", e2);
+                File.WriteAllText(Path.Combine(dir, "escape.json"), "{\"layers\":[{\"name\":\"x\",\"class\":1,\"top\":\"../cover.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "escape.json"), w, h, out string e4, out _)); Assert.Contains("outside", e4);
+                File.WriteAllText(Path.Combine(dir, "nolayers.json"), "{\"basis\":\"x\"}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "nolayers.json"), w, h, out string e5, out _)); Assert.Contains("layers", e5);
                 File.WriteAllText(Path.Combine(dir, "missing.json"), "{\"layers\":[{\"name\":\"x\",\"class\":1,\"top\":\"nope.obj\"}]}");
                 Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "missing.json"), w, h, out string e3, out _)); Assert.NotNull(e3);
             }

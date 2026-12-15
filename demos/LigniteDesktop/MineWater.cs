@@ -2329,6 +2329,10 @@ namespace LigniteDesktop
                 res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res;
             }
             int lastY = yLo; double lastD = dLo, lastIt = itLo;
+            if (Trial(hi, out int itHi, out int yHi, out double dHi)) {   // the bracket must contain the failure: stable even at the upper bound
+                sw.Stop(); res.StrengthReductionFactor = hi; res.YieldedTets = yHi; res.MaxDisplacementM = dHi; res.Iterations = itHi; res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                res.Converged = true; res.Ok = true; res.Error = $"stable at the upper bound F = {hi}; the factor is only a lower bound"; return res;
+            }
             while (hi - lo > fTol) {
                 double mid = 0.5 * (lo + hi);
                 if (Trial(mid, out int it, out int y, out double md)) { lo = mid; lastY = y; lastD = md; lastIt = it; }
@@ -2536,6 +2540,10 @@ namespace LigniteDesktop
             double lo = 0.2, hi = 8.0;
             if (!Trial(lo, out int itLo, out int yLo, out double dLo)) { res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res; }
             int lastY = yLo; double lastD = dLo; int lastIt = itLo;
+            if (Trial(hi, out int itHi, out int yHi, out double dHi)) {   // the bracket must contain the failure: stable even at the upper bound
+                sw.Stop(); res.StrengthReductionFactor = hi; res.YieldedTets = yHi; res.MaxDisplacementM = dHi; res.Iterations = itHi; res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                res.Converged = true; res.Ok = true; res.Error = $"stable at the upper bound F = {hi}; the factor is only a lower bound"; return res;
+            }
             while (hi - lo > fTol) {
                 double mid = 0.5 * (lo + hi);
                 if (Trial(mid, out int it, out int y, out double md)) { lo = mid; lastY = y; lastD = md; lastIt = it; } else hi = mid;

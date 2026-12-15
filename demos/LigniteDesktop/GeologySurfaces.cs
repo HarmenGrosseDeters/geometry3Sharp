@@ -1024,14 +1024,12 @@ namespace LigniteDesktop
             return (roof, bas);
         }
 
+        /// <summary> thickness of coal (class 3) between zBottom and zTop; same accounting as <see cref="AccumulateClasses"/> (first layer wins where layers overlap) </summary>
         public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
         {
-            double sum = 0;
-            foreach (var l in Layers) {
-                if (l.Cls != 3) continue;
-                sum += Math.Max(0.0, Math.Min(zTop, l.Top.Sample(x, y)) - Math.Max(zBottom, BaseOf(l, x, y)));
-            }
-            return sum;
+            var acc = new double[5];
+            AccumulateClasses(x, y, zTop, zBottom, acc);
+            return acc[3];
         }
 
         /// <summary> adds the thickness of each class between zBottom and zTop to dst (the first layer wins where layers overlap); above the column top class 4 (dump, hill, forest), gaps and below the layers class 1 </summary>
@@ -1128,6 +1126,8 @@ namespace LigniteDesktop
                 var root = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(manifestPath));
                 string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(manifestPath));
                 double cell = root["cellSizeM"] != null ? (double)root["cellSizeM"] : 50.0;
+                if (!(cell >= 1.0 && cell <= 1000.0)) throw new InvalidOperationException("cellSizeM must be 1..1000");
+                if (root["layers"] == null) throw new InvalidOperationException("manifest has no \"layers\" array");
                 int nx = (int)Math.Ceiling(widthM / cell) + 1, ny = (int)Math.Ceiling(heightM / cell) + 1;
                 var like = new GeoGrid(0, 0, cell, nx, ny);
                 var model = new GeologyModel { Basis = (string)root["basis"] ?? "imported" };
@@ -1135,14 +1135,19 @@ namespace LigniteDesktop
                 (float[] max, float[] min) Load(string rel)
                 {
                     if (cache.TryGetValue(rel, out var r)) return r;
-                    var mesh = StandardMeshReader.ReadMesh(System.IO.Path.Combine(dir, rel));
+                    string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, rel));
+                    if (!full.StartsWith(dir + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidOperationException("mesh path outside the manifest folder: " + rel);
+                    var mesh = StandardMeshReader.ReadMesh(full);
                     if (mesh == null || mesh.TriangleCount == 0) throw new InvalidOperationException("cannot read mesh " + rel);
                     Rasterise(mesh, like, out var zmax, out var zmin, out double cov);
                     rep.Add($"{rel}: {mesh.TriangleCount} triangles, covers {cov * 100:F1} % of the {nx}x{ny} grid nodes" + (cov < 1.0 ? " (rest filled from neighbours)" : ""));
+                    if (cov < 0.05) throw new InvalidOperationException($"mesh {rel} covers only {cov * 100:F1} % of the window");
                     if (!FillNoData(zmax, nx, ny) || !FillNoData(zmin, nx, ny)) throw new InvalidOperationException("mesh " + rel + " does not cover the window");
                     return cache[rel] = (zmax, zmin);
                 }
                 foreach (var ln in root["layers"].AsArray()) {
+                    if (ln["class"] == null) throw new InvalidOperationException("layer without \"class\"");
+                    if (ln["solid"] == null && ln["top"] == null) throw new InvalidOperationException("layer needs \"top\" or \"solid\"");
                     var layer = new GeoLayer { Name = (string)ln["name"] ?? "layer", Cls = (int)ln["class"] };
                     if (layer.Cls < 0 || layer.Cls > 4) throw new InvalidOperationException("class must be 0..4 in layer " + layer.Name);
                     GeoGrid G(float[] z) => new GeoGrid(0, 0, cell, nx, ny) { Z = (float[])z.Clone() };
@@ -1159,6 +1164,7 @@ namespace LigniteDesktop
                     model.Layers.Add(layer);
                 }
                 if (model.Layers.Count == 0) throw new InvalidOperationException("no layers");
+                if (!model.Layers.Any(l => l.Cls == 3)) rep.Add("note: no coal layer (class 3): SeamZ is NaN and the mine plan sees no coal");
                 return model;
             }
             catch (Exception e) { error = e.Message; return null; }
