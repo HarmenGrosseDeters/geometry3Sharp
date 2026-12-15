@@ -20,7 +20,7 @@ The demo's `CapacityLooseM3PerHour` is 10,000 (240,000 / 24) and is treated as l
 
 ## 3. Time model (assumed values, none calibrated)
 
-Per machine, a seeded alternating schedule over the simulated clock: continuous three-shift operation (8 h shifts, a handover loss per shift change), a weekly service window, a yearly overhaul, failures as an alternating renewal process (exponential time to failure and repair), weather stops (heavy rain, frost, storm, Poisson with season weights) and a linear ramp-up after every stop. A constant performance factor stands for cutting resistance. Every value carries a `Source` text ("assumed" unless published). The same seed gives the same schedule, bit for bit, on any machine count.
+Per machine, a seeded alternating schedule over the simulated clock: continuous three-shift operation (8 h shifts, a handover loss per shift change), a weekly service window, a yearly overhaul, failures as an alternating renewal process (exponential time to failure and repair), weather stops (heavy rain, frost, storm, Poisson with season weights) and a linear ramp-up after every stop. A constant performance factor stands for cutting resistance. Every value carries a `Source` text ("assumed" unless published). The same seed and the same machines requested in the same order give the same schedule, bit for bit (weather and failures do not depend on the order; the stagger of service and overhaul follows the order of the first request, and machine 11 and above wrap around the overhaul interval). A handover pauses a run-up, it does not restart it; the cold start at time zero is a run-up like any other.
 
 ## 4. V1: annual totals (pre-registered)
 
@@ -28,7 +28,7 @@ Setup: the demo default fleet (3 excavators of the 240,000 m3/day class), 365 da
 
 - **H1.** The mean simulated annual volume (bank m3) lies within a factor 2 of the 2022 figure (80 Mio m3): `0.5 <= V_sim / 80e6 <= 2.0`. The ratio to 2023 (65 Mio m3) is reported, not tested.
 - **Kill rule.** If H1 fails, the default option set is declared implausible; the parameters are then changed only with a written physical reason (not to hit the number), and the failed result stays in section 6.
-- **Canary.** With the time model off the result is exactly `3 x nameplate x 8760 h`; with one constant availability 0.5 it is exactly half. A wrong canary invalidates the run.
+- **Canary.** With the time model off the result is exactly `3 x nameplate x 8760 h`; with one constant performance factor 0.5 it is exactly half. A wrong canary invalidates the run.
 - **What V1 cannot say.** Annual totals constrain the product fleet size x availability x utilisation x nameplate. The fleet size of Hambach in 2022 is not known to me, so V1 does not validate any single factor. The implied fleet-equivalent (V / (nameplate x 8760 h x OEE)) is reported as a number, no test.
 
 ## 5. V2: terrain change between two epochs (pre-registered)
@@ -49,6 +49,17 @@ New information (Harmen, 2026-12-15, owner-supplied, not independently verified 
 - **H1b.** The full-demand capability of the historic fleet lies within a factor 2 of the 2022 total moved (about 99 Mio m3). **Prediction: fails** (the model's capability will be several times the 2022 output, because 2022 was a wind-down year with low demand). The implied demand factor `V_2022 / V_capability` and the per-machine annual figure are reported as numbers, not tested.
 - **H1c.** The same capability lies within a factor 2 of a full-demand year: about 40 Mt coal (about 31 Mio m3) plus 250 to 300 Mio m3 overburden, so about 280 to 330 Mio m3 (weak source, see section 2). Pass if the ratio to 300 Mio m3 is in `[0.5, 2.0]`.
 - **Kill rule and weak points.** A failure of H1b is not a model failure on its own: it is the demand factor. H1c is the check that can fail the model. Both rest on assumed OEE factors; the density, the class nameplates for 100,000 and 200,000 (published as m3 or t a day, bank vs loose open) and the machine count of a given year are unverified.
+
+## 5b. Demand as an annual production plan (pre-registered 2026-12-15, before the code exists)
+
+Real mines run to a production plan, not to nameplate. Direction from the coordinator: model demand as an input, an annual coal target with the overburden following from a stripping ratio (P4 will provide a pit-specific one), and ask "can the fleet meet the plan, and at what utilisation?" instead of leaving demand as a residual.
+
+- **Model.** `ProductionPlan`: coal in Mt a year, coal density (1.3 t/m3, assumed), overburden in m3 per tonne of coal (a stripping ratio in bank m3 per tonne). Required volume `V = coal / density + coal x ratio`. With the capability `C` of the fleet at full demand (the time model, nameplates in bank m3), the **utilisation** is `U = V / C`; the plan is feasible when `U <= 1`; the `DemandFactor` of the time model is `min(1, U)`.
+- **Cases (public inputs).** 2018: coal 38.8 Mt (Bergbehoerden Jahresbericht 2018, p. 13); 2022: 25 Mt and about 80 Mio m3 overburden; 2023: 17 Mt and about 65 Mio m3. Stripping ratio 3.2 m3/t (80 / 25, 2022). The 2018 overburden is not published in anything I could read, so 2018 uses the 2022 ratio: an assumption. The fleet is the historic 8 machines (section 5a).
+- **H3.** All three plans are feasible, and `U` lies in `[0.2, 0.8]` and falls from 2018 to 2022 to 2023.
+- **Honest status of H3.** I had already computed the implied demand factors (about 0.40, 0.26 and 0.20) before writing this, so H3 is a regression lock, not a blind test; and 2022 and 2023 use the ratio of their own data, so their overburden is circular by construction. The only non-circular content is: the fleet can meet each plan at a plausible utilisation, and the 2018 plan, whose overburden is estimated, lands between 0.2 and 0.8. Independent evidence needs the operator's machine hours, which are not public.
+- **Kill rule.** `U > 1` for any case means the model's capability is too low for a year the mine actually ran, and the default factors are wrong. `U < 0.2` means the model has far more capacity than the mine uses and the fleet or the factors are wrong.
+- **Weakest points.** The stripping ratio drifts with the pit (the 2022 value is a wind-down year); coal density is assumed; the fleet of a given year is not known to me; and `U` is again a residual of everything the model assumes, now named and an input.
 
 ## 6. Results
 
@@ -83,7 +94,7 @@ What this does **not** show, and the weakest point of the whole boolean claim: (
 
 **Decision (Harmen, 2026-12-15 04:44 UTC, decision card, confirmed in words 04:47 UTC):** Copernicus GLO-30 may be used with attribution. It is downloaded at run time into the app-data cache (`CopernicusDem.DownloadAsync`, public open-data bucket), nothing is committed. The demo shows the notice, the "produced using" line, the liability disclaimer and a no-endorsement line (`CopernicusDem.Credit`, header panel of the desktop app and in every `compare_terrain_epoch` result). Open point: I could not read Art. 6(a) of the licence PDF directly (the host is blocked in this environment; a summarizer gave the opening words and the structure only), so the notice and disclaimer wording in the code is the published product wording and must be checked once against the PDF.
 
-Method as pre-registered: the 6 x 6 km window, 30 m cells, `T = 8 m`, 10.4 years. The decoder equals a reference reader (tifffile) sample for sample on the real tile; UTM inverse equals PROJ to a millimetre (tests).
+Method as pre-registered: the 6 x 6 km window, 30 m cells, `T = 8 m`, 10.4 years. The decoder equals a reference reader (tifffile) sample for sample on the real tile (checked once by hand in a scratch run, not part of the test suite, which cannot download); the UTM inverse equals PROJ to a millimetre (unit test with PROJ reference values).
 
 | Check | Result |
 |---|---|
