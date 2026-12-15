@@ -309,7 +309,7 @@ namespace g3
                     Vector3d a = diag_cross(t), b = diag_cross(u);
                     if (a == Vector3d.Zero || b == Vector3d.Zero)
                         continue;
-                    double angle = Math.Atan2(a.Cross(b).Length, a.Dot(b)) * 180 / Math.PI;
+                    double angle = NormalAngleDegrees(a, b);
                     rec.MaxDihedral = Math.Max(rec.MaxDihedral, angle);
                 }
             }
@@ -319,6 +319,25 @@ namespace g3
                     if (inCluster.Contains(t) == false)
                         adjacent.Add(t);
             rec.AdjacentTriangles = adjacent.Count;
+        }
+
+        /// <summary>
+        /// the angle between two ORIENTED normals (or any vectors along them), 0 to 180 degrees: 0 = the same direction (two flat neighbours),
+        /// 90 = a right angle, 180 = opposite (a triangle folded back onto its neighbour). Not the angle between planes (see PlaneAngleDegrees).
+        /// A zero vector gives NaN.
+        /// </summary>
+        internal static double NormalAngleDegrees(Vector3d a, Vector3d b)
+        {
+            if (a == Vector3d.Zero || b == Vector3d.Zero)
+                return double.NaN;
+            return Math.Atan2(a.Cross(b).Length, a.Dot(b)) * 180 / Math.PI;
+        }
+
+        /// <summary> the angle between two PLANES given by normals, 0 to 90 degrees: the orientation is ignored, so antiparallel normals give 0 (a fold and a flat pair look alike here) </summary>
+        internal static double PlaneAngleDegrees(Vector3d a, Vector3d b)
+        {
+            double n = NormalAngleDegrees(a, b);
+            return n > 90 ? 180 - n : n;
         }
 
         Vector3d diag_cross(int t)
@@ -745,9 +764,9 @@ namespace g3
 
         // the categories of diag_cluster_class, per cluster (the flags of one cluster; a cluster counts in each that applies)
         internal const int ClassNoSharedEdge = 0, ClassFlat = 1, ClassBent = 2, ClassFolded = 3, ClassSingle = 4, ClassDegOnly = 5, ClassFixed = 6,
-            ClassLayers0 = 7, ClassLayers1 = 8, ClassLayers2 = 9, ClassLayers3 = 10, ClassCount = 11;
+            ClassLayers0 = 7, ClassLayers1 = 8, ClassLayers2 = 9, ClassLayers3 = 10, ClassFold170 = 11, ClassCount = 12;
         internal static readonly string[] ClassNames = { "no_shared_edge", "flat", "bent", "folded", "single_tri", "deg_only", "fixed", "layers0",
-            "layers1", "layers2", "layers3p" };
+            "layers1", "layers2", "layers3p", "fold170" };
 
         /// <summary> the categories (Class*) a cluster falls in </summary>
         internal static IEnumerable<int> Classes(ClusterRecord r)
@@ -756,6 +775,8 @@ namespace g3
             else if (r.MaxDihedral < 1) yield return ClassFlat;
             else if (r.MaxDihedral < 90) yield return ClassBent;
             else yield return ClassFolded;
+            // (folded counts every crease from 90 degrees; fold170 only the triangles turned back onto their neighbour: more than 170 degrees)
+            if (r.MaxDihedral > 170) yield return ClassFold170;
             if (r.Triangles == 1) yield return ClassSingle;
             if (r.Pairs == 0) yield return ClassDegOnly;
             if (r.FixedVertices > 0) yield return ClassFixed;
@@ -763,7 +784,7 @@ namespace g3
         }
 
         /// <summary> one line: the clusters tried (all of them) counted by category (ClassNames; flat: largest dihedral below 1 degree,
-        /// bent: below 90, folded: 90 or more; layers0: no normal) </summary>
+        /// bent: below 90, folded: 90 or more (a sharp crease or a fold), fold170: more than 170 (a triangle folded back onto its neighbour); layers0: no normal) </summary>
         public string ClusterClassSummary()
         {
             var n = new long[ClassCount];
