@@ -45,8 +45,8 @@ namespace LigniteDesktop
             Viewport.OnTerrainLeftDown += HandleTerrainLeftDown;
             Viewport.OnTerrainDrag += HandleTerrainDrag;
             Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
-            Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
-            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
+            Viewport.OnCursorMoved += hit => { _lastCursor = hit; };
+            Viewport.OnFpsUpdated += fps => { _lastFps = fps; };
             Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.TimeScale = (float)TimeSlider.Value;
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
@@ -239,6 +239,8 @@ namespace LigniteDesktop
                 _simWorker?.ClearPendingUploads();
                 _appliedSimVersion = -1;
                 _appliedOverlayVersion = -1;
+                _appliedConveyorVersion = -1;
+                _appliedVolumeOverlayKey = long.MinValue;
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
@@ -442,11 +444,14 @@ namespace LigniteDesktop
                 BuildOverlayGeometryData(_store, convOn, opts,
                     out var rods, out var boxes, out var sectors, out var volBoxes,
                     out bool hasConvGeom, out var convFlights, out var bvPos, out bool hasFlow);
-                if (hasConvGeom)
+                if (hasConvGeom) {
                     Viewport.SetConveyorGeometry(convFlights, bvPos, hasFlow);
+                    _appliedConveyorVersion = _conveyor.TopologyVersion;
+                }
                 UpdateMachinePoses();
                 Viewport.SetOverlay(rods, boxes);
                 Viewport.SetTransparentVolumes(sectors, volBoxes);
+                _appliedVolumeOverlayKey = long.MinValue;
             }
         }
 
@@ -872,7 +877,8 @@ namespace LigniteDesktop
             _simWorker?.NotifyRenderFrame(realDt, Viewport.TimeScale);
 
             if (_simWorker != null) {
-                for (int u = 0; u < 4 && _simWorker.TryDequeueTileSlice(out var slice); ++u) {
+                // Upload at most 1 precomputed tile slice per frame (< 1 ms DMA) to keep 60 FPS frame pacing flat
+                if (_simWorker.TryDequeueTileSlice(out var slice)) {
                     Viewport.UploadPreparedTileSlice(slice.TileIndex, slice.Heights, slice.Delta, slice.HasDelta);
                     _simWorker.RecycleTileSlice(slice);
                 }
@@ -883,17 +889,30 @@ namespace LigniteDesktop
                     Viewport.SetMachinePoses(snap.ShowHeroExcavator, snap.Excavators, snap.Spreaders, snap.Hoppers, snap.Bridges);
                     if (snap.HasOverlay && snap.OverlayVersion != _appliedOverlayVersion) {
                         _appliedOverlayVersion = snap.OverlayVersion;
-                        if (snap.HasConveyorGeometry)
-                            Viewport.SetConveyorGeometry(snap.ConveyorFlights, snap.BandverteilerPos, snap.HasConveyorFlow);
+                        if (snap.HasConveyorGeometry) {
+                            // Rebuild heavy conveyor 3D vertex buffers ONLY when topology/shift actually changed
+                            if (snap.ConveyorTopologyVersion != _appliedConveyorVersion) {
+                                _appliedConveyorVersion = snap.ConveyorTopologyVersion;
+                                Viewport.SetConveyorGeometry(snap.ConveyorFlights, snap.BandverteilerPos, snap.HasConveyorFlow);
+                            } else {
+                                Viewport.SetConveyorFlow(snap.HasConveyorFlow);
+                            }
+                        }
                         Viewport.SetOverlay(snap.OverlayRods, snap.OverlayBoxes);
-                        Viewport.SetTransparentVolumes(snap.OverlaySectors, snap.OverlayVolBoxes);
+                        if (snap.VolumeOverlayKey != _appliedVolumeOverlayKey) {
+                            _appliedVolumeOverlayKey = snap.VolumeOverlayKey;
+                            Viewport.SetTransparentVolumes(snap.OverlaySectors, snap.OverlayVolBoxes);
+                        }
                     }
                 }
 
                 _uiTelemetryTimer += realDt;
-                if (snap != null && _uiTelemetryTimer >= 0.16) {
+                if (_uiTelemetryTimer >= 0.20) {
                     _uiTelemetryTimer = 0.0;
-                    ApplySnapshotTelemetryToUi(snap);
+                    if (snap != null && _auto.IsActive)
+                        ApplySnapshotTelemetryToUi(snap);
+                    else
+                        UpdateTelemetry();
                 }
             }
         }
@@ -1637,6 +1656,9 @@ namespace LigniteDesktop
                         zRef = _store?.ZRef ?? 0,
                         autoModeActive = _auto.IsActive,
                         viewMode = Viewport.ViewMode,
+                        renderFps = Viewport.CurrentFps,
+                        simWorkerTicks = _simWorker?.CompletedTicks ?? 0,
+                        simLastStepMs = _simWorker?.LastStepMs ?? 0,
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         dig = _store == null ? null : new {
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,

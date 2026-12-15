@@ -355,17 +355,19 @@ namespace LigniteDesktop
                 : rOut;
 
             // Advance the cutting front strip-by-strip cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
-            // thin-shaving quantization loss) and exact signed capacity accounting. In ExactBoolean mode coalesce strips
-            // dynamically with the dig budget (up to ~37 deg at high time-lapse) for 10x+ throughput and lower chunk
-            // triangle growth.
+            // thin-shaving quantization loss) and exact signed capacity accounting. In ExactBoolean mode keep each cut
+            // smoothly sized (~300-1100 m3, adapted via AnalyticSweep) so single cuts never surge past conveyor
+            // interlock buffers and freeze the excavator downstream.
             bool exactMode = store.DigMode == DigMode.ExactBoolean;
-            float minStripRad = exactMode ? 0.10f : 0.025f;
-            float maxStripRad = exactMode ? 0.65f : 0.14f;
+            float minStripRad = exactMode ? 0.045f : 0.025f;
+            float maxStripRad = exactMode ? 0.22f : 0.14f;
             float stripRad = double.IsInfinity(_digBudgetBankM3)
                 ? maxStripRad
-                : Math.Clamp(minStripRad * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / (exactMode ? 80.0 : 120.0))), minStripRad, maxStripRad);
+                : Math.Clamp(minStripRad * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / (exactMode ? 60.0 : 120.0))), minStripRad, maxStripRad);
             float airBudgetRad = MathF.Max(stripRad, (exactMode ? 0.08f : 0.022f) * simDt);
-            int maxStrips = 32;
+            // In ExactBoolean mode run at most 1 Boolean per excavator per worker tick so pose/tile
+            // snapshots publish at ~8-15 Hz while the DX11 render thread interpolates smoothly at 60 FPS.
+            int maxStrips = exactMode ? 1 : 32;
 
             IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
@@ -395,11 +397,30 @@ namespace LigniteDesktop
                 List<int> cutTiles;
                 double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
                     rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                double estVol = (exactMode && rCutOut >= 0.0)
+                    ? ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rCutOut, ActiveTerraceFloorZ, window, tanB)
+                    : 0.0;
+                // Adaptively trim oversized wedges (> 1100 m3) so a single Boolean never dumps a 6,000 m3 surge into the belt buffer
+                if (exactMode && rCutOut >= 0.0 && estVol > 1100.0 && MathF.Abs(nextFront - prevFront) > 0.035f) {
+                    float shrink = Math.Clamp((float)(850.0 / estVol), 0.22f, 0.85f);
+                    float trimmedSpan = MathF.Max(0.035f, MathF.Abs(nextFront - prevFront) * shrink);
+                    nextFront = Math.Clamp(prevFront + _slewDir * trimmedSpan, lo, hi);
+                    a0 = MathF.Min(prevFront, nextFront) - 0.003f;
+                    a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                    midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                    halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
+                    rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                    estVol = rCutOut >= 0.0
+                        ? ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                            rIn, rCutOut, ActiveTerraceFloorZ, window, tanB)
+                        : 0.0;
+                }
                 if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
-                } else if (exactMode && ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rCutOut, ActiveTerraceFloorZ, window, tanB) < 2.0) {
+                } else if (exactMode && estVol < 2.0) {
                     // Empty air or sub-2 m3 crumb: skip the 3D ExactMeshBoolean call (~30-70 ms saved per strip)
                     cutTiles = new List<int>();
                 } else {
@@ -1327,40 +1348,46 @@ namespace LigniteDesktop
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
 
-            net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
+            // Step conveyor network and spreaders in bounded <= 20 s substeps so large time-lapse ticks drain
+            // belt queues smoothly without stalling excavator interlocks or jumping spreader dumps.
+            int flowSubs = Math.Clamp((int)MathF.Ceiling(simDt / 20f), 1, 16);
+            float flowDt = simDt / flowSubs;
+            for (int fs = 0; fs < flowSubs; ++fs) {
+                net.Step(flowDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
-            foreach (var (sid, _, agent, bench) in Spreaders) {
-                if (!_spreaderFlowApplied.Contains(agent)) {
-                    _spreaderFlowApplied.Add(agent);
-                    agent.Availability = Flow.UseAvailability
-                        ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
-                        : null;
-                }
-                agent.Step(simDt, store, bench, out var dt);
-                foreach (int t in dt) touched.Add(t);
-                if (agent.ConsumePassWrapped()) {
-                    if (agent.Mode == DumpMode.Hochschuettung) {
-                        // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
-                        float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
-                            net.ShiftDumpConveyor(store, sid, retreatShift);
-                            agent.RefreshBenchPlanum(store, bench);
-                            agent.SyncPoseFromBsw(store, bench);
-                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                        }
-                    } else {
-                        // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
-                        float forwardShift = agent.DumpToRight ? -24f : 24f;
-                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
-                            net.ShiftDumpConveyor(store, sid, forwardShift);
-                            agent.RefreshBenchPlanum(store, bench);
-                            agent.SyncPoseFromBsw(store, bench);
-                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                foreach (var (sid, _, agent, bench) in Spreaders) {
+                    if (!_spreaderFlowApplied.Contains(agent)) {
+                        _spreaderFlowApplied.Add(agent);
+                        agent.Availability = Flow.UseAvailability
+                            ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
+                            : null;
+                    }
+                    agent.Step(flowDt, store, bench, out var dt);
+                    foreach (int t in dt) touched.Add(t);
+                    if (agent.ConsumePassWrapped()) {
+                        if (agent.Mode == DumpMode.Hochschuettung) {
+                            // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
+                            float retreatShift = agent.DumpToRight ? 24f : -24f;
+                            if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                                net.ShiftDumpConveyor(store, sid, retreatShift);
+                                agent.RefreshBenchPlanum(store, bench);
+                                agent.SyncPoseFromBsw(store, bench);
+                                _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            }
+                        } else {
+                            // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
+                            float forwardShift = agent.DumpToRight ? -24f : 24f;
+                            if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
+                                && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
+                                net.ShiftDumpConveyor(store, sid, forwardShift);
+                                agent.RefreshBenchPlanum(store, bench);
+                                agent.SyncPoseFromBsw(store, bench);
+                                _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            }
                         }
                     }
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 }
-                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
             touchedTiles.AddRange(touched);

@@ -744,6 +744,11 @@ float4 PSMain(PSIn i) : SV_TARGET
             RebuildExcavatorMeshes();
         }
 
+        List<ExcavatorPose> _targetAutoExcPoses = new List<ExcavatorPose>();
+        List<SpreaderPose> _targetSpreaderPoses = new List<SpreaderPose>();
+
+        public void SetConveyorFlow(bool hasFlow) => _hasActiveFlow = hasFlow;
+
         public void SetMachinePoses(
             bool showHeroExcavator,
             IReadOnlyList<ExcavatorPose> autoExcavators,
@@ -752,10 +757,51 @@ float4 PSMain(PSIn i) : SV_TARGET
             IReadOnlyList<BridgePose> bridges)
         {
             ShowHeroExcavator = showHeroExcavator;
-            _autoExcPoses = autoExcavators != null ? new List<ExcavatorPose>(autoExcavators) : new List<ExcavatorPose>();
-            _spreaderPoses = spreaders != null ? new List<SpreaderPose>(spreaders) : new List<SpreaderPose>();
+            _targetAutoExcPoses = autoExcavators != null ? new List<ExcavatorPose>(autoExcavators) : new List<ExcavatorPose>();
+            _targetSpreaderPoses = spreaders != null ? new List<SpreaderPose>(spreaders) : new List<SpreaderPose>();
+            if (_autoExcPoses.Count != _targetAutoExcPoses.Count)
+                _autoExcPoses = new List<ExcavatorPose>(_targetAutoExcPoses);
+            if (_spreaderPoses.Count != _targetSpreaderPoses.Count)
+                _spreaderPoses = new List<SpreaderPose>(_targetSpreaderPoses);
             _hopperPoses = hoppers != null ? new List<HopperPose>(hoppers) : new List<HopperPose>();
             _bridgePoses = bridges != null ? new List<BridgePose>(bridges) : new List<BridgePose>();
+        }
+
+        void InterpolateMachinePoses(float dt)
+        {
+            float k = 1f - MathF.Exp(-12f * dt);
+            for (int i = 0; i < _autoExcPoses.Count && i < _targetAutoExcPoses.Count; ++i) {
+                var c = _autoExcPoses[i];
+                var t = _targetAutoExcPoses[i];
+                if (Vector2.DistanceSquared(c.Pos, t.Pos) > 1600f) {
+                    _autoExcPoses[i] = t;
+                    continue;
+                }
+                Vector2 pos = Vector2.Lerp(c.Pos, t.Pos, k);
+                double z = c.Z + (t.Z - c.Z) * k;
+                float yaw = WrapAngle(c.Yaw + WrapAngle(t.Yaw - c.Yaw) * k);
+                float slew = WrapAngle(c.BoomSlew + WrapAngle(t.BoomSlew - c.BoomSlew) * k);
+                float pitch = c.BoomPitch + (t.BoomPitch - c.BoomPitch) * k;
+                float spin = c.WheelSpin + dt * (t.IsCutting ? 4.5f : 0.8f);
+                _autoExcPoses[i] = new ExcavatorPose(pos, z, yaw, slew, pitch, spin, t.IsCutting);
+            }
+            for (int i = 0; i < _spreaderPoses.Count && i < _targetSpreaderPoses.Count; ++i) {
+                var c = _spreaderPoses[i];
+                var t = _targetSpreaderPoses[i];
+                if (Vector2.DistanceSquared(c.Pos, t.Pos) > 1600f) {
+                    _spreaderPoses[i] = t;
+                    continue;
+                }
+                Vector2 pos = Vector2.Lerp(c.Pos, t.Pos, k);
+                double z = c.Z + (t.Z - c.Z) * k;
+                float yaw = WrapAngle(c.Yaw + WrapAngle(t.Yaw - c.Yaw) * k);
+                float slew = WrapAngle(c.BoomSlew + WrapAngle(t.BoomSlew - c.BoomSlew) * k);
+                float pitch = c.BoomPitch + (t.BoomPitch - c.BoomPitch) * k;
+                Vector2 bswPos = Vector2.Lerp(c.BswPos, t.BswPos, k);
+                double bswZ = c.BswZ + (t.BswZ - c.BswZ) * k;
+                float bswHdg = WrapAngle(c.BswHeading + WrapAngle(t.BswHeading - c.BswHeading) * k);
+                _spreaderPoses[i] = new SpreaderPose(pos, z, yaw, slew, pitch, bswPos, bswZ, bswHdg);
+            }
         }
 
         public void PlaceExcavator(double x, double y, float yaw)
@@ -1609,6 +1655,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
             UpdateCamera(dt);
             UpdateExcavator(dt);
+            InterpolateMachinePoses(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
             _beltAnimTime += dt;
             OnFrameTick?.Invoke(sdt);

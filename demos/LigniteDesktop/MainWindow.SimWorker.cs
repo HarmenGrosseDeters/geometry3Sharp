@@ -25,6 +25,8 @@ namespace LigniteDesktop
             public List<OverlaySector> OverlaySectors;
             public List<OverlayBox> OverlayVolBoxes;
             public bool HasConveyorGeometry;
+            public long ConveyorTopologyVersion;
+            public long VolumeOverlayKey;
             public List<(List<Vector2> pts, bool isShiftable, bool isCoal)> ConveyorFlights;
             public Vector3? BandverteilerPos;
             public bool HasConveyorFlow;
@@ -43,6 +45,8 @@ namespace LigniteDesktop
         SimulationWorker<SimRenderSnapshot> _simWorker;
         long _appliedSimVersion = -1;
         long _appliedOverlayVersion = -1;
+        long _appliedConveyorVersion = -1;
+        long _appliedVolumeOverlayKey = long.MinValue;
         double _uiTelemetryTimer;
         volatile bool _conveyorEnabled = true;
         volatile float _heroExcX, _heroExcY, _heroExcYaw;
@@ -72,16 +76,11 @@ namespace LigniteDesktop
 
             if (_auto.IsActive) {
                 if (store.DigMode == DigMode.ExactBoolean) {
-                    // Honor high TimeSlider values (up to 3000x) while keeping per-tick wall latency bounded
-                    // so pose/tile snapshots continue streaming smoothly to the 60 FPS render thread.
-                    float cappedSimDt = MathF.Min(simDt, 1500f);
-                    int subSteps = Math.Clamp((int)MathF.Ceiling(cappedSimDt / 180f), 1, 6);
-                    float subDt = cappedSimDt / subSteps;
-                    float subRealDt = realDt / subSteps;
-                    for (int s = 0; s < subSteps; ++s) {
-                        _auto.Step(subDt, subRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
-                        foreach (int t in stepTiles) touchedTiles.Add(t);
-                    }
+                    // Run 1 bounded substep per worker tick (each excavator capped to 1 volume-bounded Boolean <= ~1100 m3)
+                    // so pose/tile snapshots stream smoothly at ~8-15 Hz without surging conveyor interlock buffers.
+                    float cappedSimDt = MathF.Min(simDt, 180f);
+                    _auto.Step(cappedSimDt, realDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    foreach (int t in stepTiles) touchedTiles.Add(t);
                 } else {
                     int subSteps = Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
                     float subDt = simDt / subSteps;
@@ -117,8 +116,14 @@ namespace LigniteDesktop
 
             bool de = UiStrings.Current == UiLanguage.De;
             string autoStatus = _auto.IsActive
-                ? string.Join(" · ", _auto.Excavators.Select(e =>
-                    $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)"))
+                ? string.Join(" · ", _auto.Excavators.Select(e => {
+                    string stateTag = e.IsBlockedDownstream ? (de ? " [Band voll]" : " [Belt full]")
+                        : (e.Availability != null && !e.Availability.IsUp) ? (de ? " [Wartung]" : " [Maint]")
+                        : e.Phase == ExcavatorPhase.Bandruecken ? (de ? " [Bandrücken]" : " [Shift]")
+                        : e.Phase == ExcavatorPhase.Advancing ? (de ? " [Fahrt]" : " [Move]")
+                        : "";
+                    return $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift){stateTag}";
+                }))
                 : null;
 
             var snap = new SimRenderSnapshot {
@@ -147,12 +152,21 @@ namespace LigniteDesktop
                 BuildOverlayGeometryData(store, _conveyorEnabled, Volatile.Read(ref _cachedManualOptions),
                     out var rods, out var boxes, out var sectors, out var volBoxes,
                     out bool hasConvGeom, out var convFlights, out var bvPos, out bool hasFlow);
+                long volKey = 17;
+                foreach (var ex in _auto.Excavators)
+                    volKey = volKey * 31 + (ex.StationIndex * 16 + ex.TerraceIndex + ex.BeltShiftCount * 1024);
+                foreach (var (_, _, ag, _) in _auto.Spreaders)
+                    volKey = volKey * 31 + (int)ag.Mode;
+                volKey = volKey * 31 + _conveyor.TopologyVersion;
+
                 snap.HasOverlay = true;
                 snap.OverlayRods = rods;
                 snap.OverlayBoxes = boxes;
                 snap.OverlaySectors = sectors;
                 snap.OverlayVolBoxes = volBoxes;
+                snap.VolumeOverlayKey = volKey;
                 snap.HasConveyorGeometry = hasConvGeom;
+                snap.ConveyorTopologyVersion = _conveyor.TopologyVersion;
                 snap.ConveyorFlights = convFlights;
                 snap.BandverteilerPos = bvPos;
                 snap.HasConveyorFlow = hasFlow;

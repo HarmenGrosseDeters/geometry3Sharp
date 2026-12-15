@@ -284,6 +284,7 @@ namespace LigniteDesktop
     public sealed class ConveyorNetwork
     {
         public List<ConveyorNode> Nodes { get; } = new List<ConveyorNode>();
+        public long TopologyVersion { get; private set; }
         public List<ConveyorSegment> Segments { get; } = new List<ConveyorSegment>();
 
         public ConveyorNode ExcavatorFeed { get; private set; }
@@ -418,6 +419,7 @@ namespace LigniteDesktop
             BswBySpreaderId.Clear();
             SpreaderNodesById.Clear();
             TransferStations.Clear();
+            TopologyVersion++;
 
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
@@ -658,6 +660,7 @@ namespace LigniteDesktop
                 link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
             }
+            TopologyVersion++;
         }
 
         /// <summary>
@@ -690,6 +693,7 @@ namespace LigniteDesktop
                 link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
             }
+            TopologyVersion++;
         }
 
         public void Step(double simDt, SpreaderAgent spreader) => Step(simDt, _ => spreader);
