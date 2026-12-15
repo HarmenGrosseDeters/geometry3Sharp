@@ -145,3 +145,15 @@ Published (Griffiths and Martin 2020 Table 2.2, beta = 10 deg, N = FS gamma H / 
 - **H2 failure mechanism:** if the critical mechanism of D = 2 is a deep base circle that our solver does not reproduce, then an independent Bishop critical-circle search (circles allowed down to the rigid base) must give N close to 7.9 while FE gives 6.7. If Bishop gives about 6.7, the FE agrees with LEM and the difference is in the reference or its definition.
 - **H3 reference value:** if both FE and the independent Bishop search give about 6.7 for D = 2 and about 6.4-6.5 for D = 3, the published D = 2 value is not reproducible with this geometry and the E3 verdict is "reference not reproduced", to be checked against Taylor's chart before any change to the solver.
 Series: P2, hMin 2.5 m (toe refined), D = 1, 1.5, 2, 3, 4, FE and Bishop. A cause only counts when the same probe reproduces D = 3 (N = 6.5) within 5 %, which it does (E2).
+
+### Section 9 result: E3 resolved (hypothesis H1), and a correction to sections 5 and 7
+
+Probe (P2, hMin 2.5 m, N = FS gamma H / s_u, depth below the toe in units of H): FE N = 8.05 / 7.17 / 6.79 / 6.45 / 6.41 for depth 1 / 1.5 / 2 / 3 / 4, independent Bishop search (phi = 0, circles allowed down to the base)
+N = 7.78 / 6.90 / 6.43 / 5.98 / 5.77. Against the published table (D = 2, 3, 4: 7.9, 6.5, 6.0) the Bishop numbers at depth D - 1 agree within 1.5 %: **H1 confirmed**, the published depth factor D counts from
+the crest (D = 1 puts the base at the toe), as in Taylor's charts; our depth below the toe is D - 1. H2 (a deep base mechanism missed by FE) is refuted: Bishop and FE agree. H3 was not needed.
+**Correction:** the E2/E3 numbers of sections 5 and 7 used depth D below the toe, i.e. the wrong mapping; E2 "passed" at D = 3 by coincidence and E3 "failed" because it was a different problem. With the right mapping
+and room for the deep mechanisms (4 H behind the crest, 8 H in front of the toe; with 2 H / 4 H the depth-3 case is 5 % too high, the domain-extent probe went 1.289, 1.228, 1.221):
+published D = 2: 1.609 / 1.640 on 2.5 / 1.25 m cells against 1.58 (+1.8 / +3.8 %); D = 3: 1.335 / 1.320 against 1.30 (+2.7 / +1.5 %); D = 4: 1.228 / 1.228 against 1.20 (+2.3 %). **E2, E3 and the D = 4 case pass 5 %.**
+Registered E5 clause ("finer not farther than coarser plus 1 point") is not met for D = 2 (the factor rises 1.9 % with refinement, still inside 5 %); noted, not hidden. The P1 numbers of section 5 for E2/E3 are void.
+The domain-extent hypothesis (H4) was added after seeing the data, not pre-registered; it is supported by the three-size probe.
+**Status of the P2 solver:** E1, E2, E3, D = 4, E4 and R1b all within their registered tolerances (E5 clause aside). Remaining before wiring it into the UI: speed (8 s to 2 min per case), the Mohr-Coulomb vs matched Drucker-Prager question for fully 3D cases, and a real 3D reference.
