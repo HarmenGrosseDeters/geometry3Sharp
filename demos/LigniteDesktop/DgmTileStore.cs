@@ -654,13 +654,15 @@ namespace LigniteDesktop
             bool exactTried = false;
             if (DigMode == DigMode.ExactBoolean && Tiles != null && double.IsInfinity(maxVolumeM3)) {
                 exactTried = true;
+                tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10 on the exact path too: no cut face steeper than the stable limit
+                rec.TanBatter = tanBatter;
                 ExactWorld ??= new ExactDigWorld(this);
                 var set = new HashSet<int>();
                 rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
                 if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double booked)) {
                     removedM3 = booked;
                     Log(rec);
-                    return new List<int>(set);
+                    return EnforceProtectedLines(set);   // invariant I2 on the exact path too: a belt beside the cut is graded before the call returns
                 }
                 if (rec.Refused) { rec.UsedMode = DigMode.ExactBoolean; Log(rec); return new List<int>(); }   // impossible result: nothing applied, no grid fall-back
                 rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
@@ -1042,7 +1044,7 @@ namespace LigniteDesktop
             SpoilLooseM3 -= e.SpoilDelta;
             for (int i = 0; i < RemovedByClass.Length; ++i) RemovedByClass[i] -= e.RemovedDelta[i];
             e.Undone = true;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);   // invariant I2: restoring old ground beside a belt that has been moved since must not leave it above its limit
         }
 
         /// <summary>

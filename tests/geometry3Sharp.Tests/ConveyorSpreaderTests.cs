@@ -2522,5 +2522,37 @@ namespace geometry3Sharp.Tests
             if (mayTravel) { Assert.True(mx - mn > 8.0, $"canary: on a {slopeDeg} deg slope under the limit it must travel, range {mn:F0}..{mx:F0}"); Assert.InRange(sp.MaxBswGradeDeg, slopeDeg - 1.0, slopeDeg + 1.0); }
             else Assert.True(mx - mn < 8.0, $"on a {slopeDeg} deg slope over the limit it must not travel, range {mn:F0}..{mx:F0}");
         }
+
+        /// <summary> I2 and I10 on the exact (Boolean) path, which is the default dig: a belt beside the cut is graded before the call returns, and a face asked for steeper than the stable limit is cut at the limit (found by the review of PR 2796: both used to hold on the grid cut only) </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void I2_TheExactCut_GradesAProtectedBeltBeside_ItsPit(bool beltRegistered)
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            var belt = new List<Vector2> { new Vector2(420f, 500f), new Vector2(500f, 500f), new Vector2(580f, 500f) };
+            if (beltRegistered) store.ProtectLine(belt);
+            store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, 1.0, out double removed);
+            Assert.True(removed > 1000.0 && store.ExactCuts == 1, "the exact cut must have been made and removed ground");
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, g = TerrainPlanner.MaxGradeDeg(store, belt);
+            if (beltRegistered) Assert.True(g <= limit, $"belt {g:F1} deg after the exact cut (limit {limit:F1})");
+            else Assert.True(g > limit, $"canary: without the protection the pit leaves the line at {g:F1} deg");
+        }
+
+        [Fact]
+        public void I10_TheExactCut_ClampsAFaceSteeperThanTheStableLimit()
+        {
+            double Removed(Func<double, double, double, double, double> f, double deg)
+            {
+                var st = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+                st.StableFaceDegFunc = f;
+                st.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, Math.Tan(deg * Math.PI / 180.0), out double r);
+                Assert.Equal(1, st.ExactCuts);
+                return r;
+            }
+            double at27 = Removed(null, 27.0), clamped = Removed((x, y, z, h) => 27.0, 45.0), free = Removed(null, 45.0);
+            Assert.Equal(at27, clamped, 3);
+            Assert.True(Math.Abs(free - at27) > 0.01 * at27, $"canary: without the limit the steeper face removes a different volume ({free:F0} against {at27:F0})");
+        }
     }
 }
