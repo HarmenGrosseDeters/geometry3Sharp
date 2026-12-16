@@ -113,6 +113,49 @@ namespace geometry3Sharp.Tests
             return store;
         }
 
+        // an up-facing and a down-facing unit triangle over the same plan area, the down one dz above the up one (not a closed solid: OverhangArea reads the faces only)
+        static DMesh3 SheetPair(double dz, double shiftX = 0)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 10)), b = m.AppendVertex(new Vector3d(1, 0, 10)), c = m.AppendVertex(new Vector3d(0, 1, 10));
+            int d = m.AppendVertex(new Vector3d(shiftX, 0, 10 + dz)), e = m.AppendVertex(new Vector3d(shiftX + 1, 0, 10 + dz)), f = m.AppendVertex(new Vector3d(shiftX, 1, 10 + dz));
+            m.AppendTriangle(a, b, c);      // counter-clockwise from above: faces up
+            m.AppendTriangle(d, f, e);      // clockwise: faces down
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.0, 0.0)]
+        [InlineData(1e-6, 0.0)]
+        [InlineData(-1e-6, 0.0)]
+        [InlineData(9e-5, 0.0)]
+        [InlineData(0.0, 0.1)]       // the down sheet lies over most of the up one, its centroid inside it
+        public void CoplanarCrack_IsNotAnOverhang(double dz, double shiftX)
+        {
+            Assert.Equal(0.0, ExactDigWorld.OverhangArea(SheetPair(dz, shiftX), 0.0));
+        }
+
+        [Theory]
+        [InlineData(2e-4, 0.0)]      // a gap of 0.2 mm is already a roof
+        [InlineData(0.5, 0.0)]
+        [InlineData(0.0, 5.0)]       // coplanar but not above the up face in plan: a roof over nothing
+        public void RealRoof_StaysAnOverhang(double dz, double shiftX)
+        {
+            Assert.Equal(0.5, ExactDigWorld.OverhangArea(SheetPair(dz, shiftX), 0.0), 12);
+        }
+
+        [Fact]
+        public void DownSheetWithoutAnyUpFace_StaysAnOverhang_AndBelowTheToleranceIsNotLookedAt()
+        {
+            var m = SheetPair(0.0);
+            m.RemoveTriangle(0);
+            Assert.Equal(0.5, ExactDigWorld.OverhangArea(m, 0.0), 12);
+            // a sliver below the tolerance is returned as before, with or without a partner
+            var n = new DMesh3();
+            n.AppendTriangle(n.AppendVertex(new Vector3d(0, 0, 1)), n.AppendVertex(new Vector3d(0, 1e-2, 1)), n.AppendVertex(new Vector3d(1e-2, 0, 1)));
+            Assert.Equal(0.5e-4, ExactDigWorld.OverhangArea(n, 0.0), 15);
+        }
+
         [Fact]
         public void CutterFaceGrazingASeamCorner_KeepsSeamsIdentical()
         {
