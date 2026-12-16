@@ -604,3 +604,15 @@ Pre-registered, before the first run:
 - H3: after 72 h both factors are within 5 % of the factor of the steady state for left head 12 m, and the heads are within 0.3 m of the steady heads at the node of maximum change (if H3 fails because 3 days is not enough, that is reported as such; the time is then extended, not the band).
 - C1 canary: with the left head left at 17 m the transient solution stays at the steady state (max head change < 1e-6 m over 10 steps).
 - Kill / report: a missed hypothesis stays missed. Weak points named in advance: Ss, K and the 12 m target are invented numbers (generic, not site data); one geometry; the same field feeds both methods (tests the coupling, not the flow); the transient solver is validated by Theis (section 2) only for a radial well, not for this boundary drawdown.
+
+### 24.1 Results of the registered run (one run, hMin 1.25, 3120 tets) and what missed
+
+| time | FE (P2, Ok?) | Bishop | FE / Bishop |
+|---|---|---|---|
+| 0 (steady, left head 17 m) | 1.4035 (Ok, 2675 it) | 1.4231 | 0.986 |
+| 6 h | 1.5178 (Ok, 722 it) | 1.5525 | 0.978 |
+| 24 h | 1.5406 (refused: 3602 of 4000 it, lower bound) | 1.5611 | 0.987 |
+| 72 h | 1.5406 (refused, 3601 it) | 1.5611 | 0.987 |
+| steady, left head 12 m | 1.5406 (refused, 3601 it) | 1.5611 | 0.987 |
+
+C1 canary (unchanged boundary: heads move by 1.4e-13 m over 10 steps) passed. H2 met (0.978 to 0.987, band 0.92 to 1.08). H3 met (heads at 72 h equal the steady heads within 0.001 m, factors within 0 %). F(0) matches section 20 (1.4035 / 1.4231). H1 as registered ("F(0) < F(6 h) < F(24 h) < F(72 h)") is MISSED: both factors rise from 0 to 6 h to 24 h (+8.1 % / +9.1 % in the first 6 h; +1.5 % / +0.5 % afterwards), but 24 h, 72 h and steady are identical: the head field is already steady at 24 h. My relaxation time estimate (about 2 days for the 140 m domain with diffusivity K / Ss = 0.1 m2/s) was too long: the unconfined seepage geometry and the active seepage nodes make the pore field relax within hours, so the 72 h point carries no information. The test keeps the registered strict rise for 0 to 24 h and requires 'not falling' after it. Three of the FE solves (24 h, 72 h, steady) are refused by the cap rule (more than 90 % of the 4000 cap): the value 1.5406 is a lower bound, so FE / Bishop 0.987 is also a lower bound; not understood why the lowered-head case needs about 3600 iterations (the wet 17 m case needed 2675). Weak points as registered, plus: Ss and the 12 m target are invented; the transient is only resolved by two points (0 and 6 h) before the field is steady.
