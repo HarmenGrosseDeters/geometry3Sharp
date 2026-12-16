@@ -243,6 +243,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 `Options.EnergyTolerance` (default 1e-6; 0 turns it off and gives the strict motion test alone) is an energy-based stop, together with `MaxIterations` (default 200): the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With the defaults (tolerance 1e-6, `MaxIterations = 200`) a solve reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the former default of 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
 
+`Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On the slow tail of real motions (about 6 % of the Thingi10K motions, more than 1 % above the best energy after 200 iterations of the default) it reaches 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6, 56 motions); on the others it is as fast. It judges the energy, not the pose. Details and weak points: [ARAP_DEFORMATION.md](../design/ARAP_DEFORMATION.md).
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)
