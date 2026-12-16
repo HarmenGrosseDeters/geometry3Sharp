@@ -19,26 +19,32 @@ namespace LigniteDesktop
         /// <summary> bakes a design into the live DEM, keeps the undo record and updates the viewport; the message says what changed </summary>
         string BakeDesign(CertifiedSlopeReport rep)
         {
-            var r = TerrainBake.Bake(_store, rep, rep.IsMixed ? "mixed platform" : (rep.IsCut ? "certified cut" : "certified fill"));
-            if (r.Tiles.Count > 0) {
-                _terrainEdits.Push(r.Edit);
-                Viewport.UpdateTileSlices(r.Tiles);
-                UpdateTelemetry();
+            using (AcquireSimExclusive()) {
+                var r = TerrainBake.Bake(_store, rep, rep.IsMixed ? "mixed platform" : (rep.IsCut ? "certified cut" : "certified fill"));
+                if (r.Tiles.Count > 0) {
+                    _terrainEdits.Push(r.Edit);
+                    _simWorker?.DiscardPendingTileSlices();
+                    Viewport.UpdateTileSlices(r.Tiles);
+                    PublishImmediateSnapshot();
+                }
+                return r.Summary();
             }
-            return r.Summary();
         }
 
         void UndoTerrainEdit_Click(object sender, RoutedEventArgs e) => Say(UndoTerrainEdit());
 
         string UndoTerrainEdit()
         {
-            if (_store == null) return "Load terrain first.";
-            if (_running || _auto.IsActive) return "Stop simulation before modifying terrain.";
-            var tiles = _terrainEdits.UndoLast(_store, out string label);
-            if (tiles == null) return "Nothing to undo.";
-            Viewport.UpdateTileSlices(tiles);
-            UpdateTelemetry();
-            return $"Undid {label}.";
+            using (AcquireSimExclusive()) {
+                if (_store == null) return "Load terrain first.";
+                if (_running || _auto.IsActive) return "Stop simulation before modifying terrain.";
+                var tiles = _terrainEdits.UndoLast(_store, out string label);
+                if (tiles == null) return "Nothing to undo.";
+                _simWorker?.DiscardPendingTileSlices();
+                Viewport.UpdateTileSlices(tiles);
+                PublishImmediateSnapshot();
+                return $"Undid {label}.";
+            }
         }
 
         McpToolResult ExecuteUndoTerrainEditTool()
@@ -78,11 +84,13 @@ namespace LigniteDesktop
 
         void ClearCertifiedSlope_Click(object sender, RoutedEventArgs e)
         {
-            _lastCertSlope = null;
-            Viewport.SetCertifiedSlope(null);
-            Viewport.ShowCertifiedSlope = false;
-            UpdateCertifiedTerrainUi(null);
-            RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                _lastCertSlope = null;
+                Viewport.SetCertifiedSlope(null);
+                Viewport.ShowCertifiedSlope = false;
+                UpdateCertifiedTerrainUi(null);
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
         }
 
         async Task<CertifiedSlopeReport> DesignCertifiedSlopeAsync(CertifiedSlopeRequest req, bool applyToTerrain)
@@ -90,19 +98,22 @@ namespace LigniteDesktop
             if (CertDesignBtn != null) CertDesignBtn.IsEnabled = false;
             try {
                 if (CertTerrainSummaryText != null) CertTerrainSummaryText.Text = "Running TerrainGridTin + TerrainSlopeDesign + TerrainCellVolumes + TerrainSafetyLines...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 string bakedMsg = null;
                 var rep = await Task.Run(() => CertifiedTerrainDesigner.Design(store, req));
-                _lastCertSlope = rep;
-                Viewport.SetCertifiedSlope(rep.SlopeMesh);
-                Viewport.ShowCertifiedSlope = rep.Ok;
+                using (AcquireSimExclusive()) {
+                    _lastCertSlope = rep;
+                    Viewport.SetCertifiedSlope(rep.SlopeMesh);
+                    Viewport.ShowCertifiedSlope = rep.Ok;
 
-                if (applyToTerrain && rep.Ok && rep.CompositeTin != null && _store != null) {
-                    bakedMsg = BakeDesign(rep);
+                    if (applyToTerrain && rep.Ok && rep.CompositeTin != null && _store != null) {
+                        bakedMsg = BakeDesign(rep);
+                    }
+
+                    UpdateCertifiedTerrainUi(rep);
+                    PublishImmediateSnapshot(includeOverlay: true);
                 }
-
-                UpdateCertifiedTerrainUi(rep);
-                RefreshOverlay();
                 if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
                 CertTerrainExpander?.BringIntoView();
                 Say(bakedMsg == null ? rep.Message : rep.Message + " " + bakedMsg);

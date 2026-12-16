@@ -18,7 +18,7 @@ namespace geometry3Sharp.Tests
 
         static MeshWindingNumberSolidify Run(DMesh3 m, int resolution, bool stop = true)
         {
-            var so = new MeshWindingNumberSolidify(m) { GridResolution = resolution, Adaptive = false, StopIfSelfIntersecting = stop, KeepRawContour = true };
+            var so = new MeshWindingNumberSolidify(m) { GridResolution = resolution, Adaptive = false, StopIfSelfIntersecting = stop, KeepRawContour = true, RetryOnSelfIntersections = false };   // (#2665: the retry is not what FinishPostProcess completes)
             Assert.True(so.Compute());
             return so;
         }

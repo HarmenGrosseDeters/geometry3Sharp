@@ -917,6 +917,100 @@ namespace geometry3Sharp.Tests
             Assert.Equal(full.OuterFaceRounds, again.OuterFaceRounds);
         }
 
+        [Fact]
+        public void OuterFaces_CancelIsAskedInsideARound()
+        {
+            // #2818: besides the start of a round, CancelF is asked after the judging of the round (before its removals), so a cancel costs one phase of a round,
+            // not a whole round; seen as a second poll while the round counter still shows the same round
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            DMesh3 reference = new DMesh3(box);
+            for (int l = 0; l < 15; ++l)
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 15), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
+            MeshFidelityMetrics f = null;
+            var pollsAtRound = new Dictionary<int, int>();
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                CancelF = () => { int r = f.OuterFaceRounds; pollsAtRound[r] = pollsAtRound.TryGetValue(r, out int n) ? n + 1 : 1; return false; } };
+            Assert.True(f.Compute());
+            Assert.True(f.OuterFaceRounds > 3);
+            // round 2 is polled at its start (counter 1, after round 1) and after its judging (counter 2)
+            Assert.True(pollsAtRound[1] >= 2, $"{pollsAtRound[1]} polls with one round done");
+            Assert.True(pollsAtRound[2] >= 2, $"{pollsAtRound[2]} polls with two rounds done");
+            // a cancel at the poll after the judging of round 2 stops before the removals of that round: the rounds are not more than 2
+            int seen = 0, most = 0;
+            MeshFidelityMetrics g = null;
+            g = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                CancelF = () => { most = Math.Max(most, g.OuterFaceRounds); if (g.OuterFaceRounds == 2) seen++; return g.OuterFaceRounds == 2 && seen >= 1; } };
+            Assert.False(g.Compute());
+            Assert.Equal(2, most);
+        }
+
+        static DMesh3 StackedLayers(out DMesh3 box)
+        {
+            box = Box(Vector3d.Zero, Vector3d.One);
+            DMesh3 reference = new DMesh3(box);
+            for (int l = 0; l < 15; ++l)
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 15), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
+            return reference;
+        }
+
+        [Fact]
+        public void OuterFaces_CancelInTheRedoPassStopsBeforeTheRedoJudging()
+        {
+            // #2818: the poll before a redo pass (inside the pass loop) is told apart from the poll after the judging by the faces judged again:
+            // a cancel (true once, false after, so Compute() goes on) at the first poll with 2 rounds done judges none of round 2's redo faces,
+            // one at the second poll (after the judging) has judged them
+            DMesh3 reference = StackedLayers(out DMesh3 box);
+            Func<int, MeshFidelityMetrics> run = (cancelAtPoll) => {
+                int polls = 0;
+                MeshFidelityMetrics f = null;
+                f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                    CancelF = () => f.OuterFaceRounds == 2 && ++polls == cancelAtPoll };
+                Assert.True(f.Compute());       // the cancel was a single true: the stages after it go on
+                return f;
+            };
+            MeshFidelityMetrics inLoop = run(1), afterJudging = run(2);
+            Assert.False(inLoop.OuterFacesConverged);
+            Assert.False(afterJudging.OuterFacesConverged);
+            Assert.Equal(2, inLoop.OuterFaceRounds);
+            Assert.Equal(2, afterJudging.OuterFaceRounds);
+            Assert.True(afterJudging.OuterFaceRedoFaces > inLoop.OuterFaceRedoFaces, $"{afterJudging.OuterFaceRedoFaces} vs {inLoop.OuterFaceRedoFaces} faces judged again");
+        }
+
+        [Fact]
+        public void OuterFaces_CancelledInstance_ComputesAgainLikeAFreshOne()
+        {
+            // reuse (#2818): a cancelled Compute() leaves nothing behind (the counters and the outer face state are reset at the entry)
+            DMesh3 reference = StackedLayers(out DMesh3 box);
+            Func<MeshFidelityMetrics> make = () => new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false };
+            MeshFidelityMetrics fresh = make();
+            Assert.True(fresh.Compute());
+            MeshFidelityMetrics f = null;
+            f = make();
+            f.CancelF = () => f.OuterFaceRounds >= 2;
+            Assert.False(f.Compute());
+            f.CancelF = () => false;
+            Assert.True(f.Compute());
+            Assert.Equal(fresh.OuterVolumeIoU, f.OuterVolumeIoU);
+            Assert.Equal(fresh.OuterFaceRounds, f.OuterFaceRounds);
+            Assert.Equal(fresh.OuterFaceRedoFaces, f.OuterFaceRedoFaces);
+            Assert.Equal(fresh.OuterFaceShare, f.OuterFaceShare);
+            Assert.Equal(fresh.OuterFacesConverged, f.OuterFacesConverged);
+            Assert.Equal(fresh.OuterFaceRemovedIds, f.OuterFaceRemovedIds);
+        }
+
+        [Fact]
+        public void OuterFaces_CancelAfterTheJudging_WithoutTheIncrementalPath()
+        {
+            // OuterFaceIncremental = false has no redo passes: the poll after the judging is the only one inside a round
+            DMesh3 reference = StackedLayers(out DMesh3 box);
+            MeshFidelityMetrics f = null;
+            int most = 0;
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false, OuterFaceIncremental = false,
+                CancelF = () => { most = Math.Max(most, f.OuterFaceRounds); return f.OuterFaceRounds == 2; } };
+            Assert.False(f.Compute());
+            Assert.Equal(2, most);
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void OuterVolumeIoU_NotConverged_NaN()

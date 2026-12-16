@@ -16,7 +16,7 @@ namespace LigniteDesktop
     /// </summary>
     public sealed class CopernicusDem
     {
-        /// <summary> Notice for unmodified data (Art. 6(a) of the licence; wording as published with the product, to be checked against the licence text). </summary>
+        /// <summary> Notice for unmodified data (Art. 6(a) of the licence; wording compared 2026-12-15 with a summary of the licence text published at documentation.dataspace.copernicus.eu, License-COPDEM-30.pdf; NOT yet verified against the PDF itself). </summary>
         public const string AttributionNotice = "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.";
         /// <summary> Notice for adapted or compared data (Art. 6(b)): the demo derives numbers and difference maps from the data. </summary>
         public const string ModifiedNotice = "Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.";

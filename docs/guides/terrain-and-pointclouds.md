@@ -28,6 +28,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
   - **Catch-line accuracy:** Reports both local `CatchLine.Uncertainty` and certified `CatchLine.ProvenUncertainty` (checked against `RequiredCatchLineAccuracy`), plus `CatchLineBandWithoutLine` where slope and terrain approach within the uncertainty band away from the catch line.
   - **Determinism:** Independent of toe-piece ordering; single-threaded; bit-identical under power-of-two scaling.
 - **Example:** [TerrainSlopeExample.cs](../examples/TerrainSlopeExample.cs)
+- **End-to-end showcase:** [Site Model](showcases/site-model.md) ([SiteModelShowcaseExample.cs](../examples/SiteModelShowcaseExample.cs))
 - **Further reading:** [TERRAIN.md](../design/TERRAIN.md), [TERRAIN_RAMPS.md](../design/TERRAIN_RAMPS.md)
 
 ```csharp
