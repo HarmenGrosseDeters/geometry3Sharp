@@ -72,7 +72,7 @@ benchmarks\net48-compare\run.ps1 -Smoke                                         
 ```
 
 `-Runtimes net10.0-<suffix>` is net10.0 with the variables of `-Net10Env` (`@{ DOTNET_TieredCompilation = '0' }`); `net10.0-pgo0` is built in
-(`DOTNET_TieredPGO=0`). net48 has no tiered PGO. "one" thread strata run the process on core 0 (`ProcessorAffinity`); on net48
+(`DOTNET_TieredPGO=0`). `net10.0-ns20` (booleans only) is the net10.0 host with the netstandard2.0 build of the library, i.e. the library code of net48 on the runtime of net10.0 (`-p:BenchNs20=true -o bin\Release\net10.0-ns20`); with net10.0, net10.0-ns20 and net48 together, `phase_summary.py` (job summary of the workflow) prints the per-phase times and the library share of the excess, (net10.0-ns20 - net10.0) / (net48 - net10.0) (#929). net48 has no tiered PGO. "one" thread strata run the process on core 0 (`ProcessorAffinity`); on net48
 `Environment.ProcessorCount` still reports all cores, so a parallel loop sized by it runs more tasks on the one core, which is a real property of
 that runtime. Close other programs, plug in the machine, and use the same power plan for all rounds.
 
