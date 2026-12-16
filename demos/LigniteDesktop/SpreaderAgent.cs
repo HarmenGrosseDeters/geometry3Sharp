@@ -457,6 +457,56 @@ namespace LigniteDesktop
             return !(incNew > bridgeTan && incNew > incCur);
         }
 
+        /// <summary>
+        /// The stretch [d0, d1] (m along the belt) of a straight dump bench from <paramref name="a"/> to <paramref name="b"/> that a spreader starting at
+        /// <paramref name="startD"/> can reach by its own crawler travel: the same step test the spreader applies when it moves
+        /// (<see cref="IsBeltPointTraversable"/>: belt-line grade, belt off the planum, crawler-line grade, bridge inclination), walked in
+        /// <see cref="AdvanceStepM"/> steps both ways on the current ground. The dump plan's layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md
+        /// section 9.2, amendment) lays the bench only over this stretch, so the spreader can always travel along all of it. (startD, startD) if it cannot move.
+        /// </summary>
+        public static (double d0, double d1) TraversableRange(DgmTileStore store, Vector2 a, Vector2 b, bool dumpRight, double startD, double stepM = 7.5)
+        {
+            double len = Vector2.Distance(a, b);
+            if (store == null || len < 1.0) return (startD, startD);
+            Vector2 dir = (b - a) / (float)len;
+            float side = dumpRight ? -1f : 1f;
+            Vector2 n = new Vector2(-dir.Y, dir.X) * side;
+            double W = store.WidthMetres, H = store.HeightMetres;
+            Vector2 Bsw(double d) { Vector2 p = a + dir * (float)Math.Clamp(d, 0.0, len); return new Vector2(Math.Clamp(p.X, 20f, (float)W - 20f), Math.Clamp(p.Y, 20f, (float)H - 20f)); }
+            double Zb(double d) { Vector2 p = Bsw(d); return store.SampleHeight(p.X, p.Y); }
+            double Zs(double d) { Vector2 p = Bsw(d) + n * (float)BridgeLengthM; return store.SampleHeight(Math.Clamp(p.X, CrestSetbackM, W - CrestSetbackM), Math.Clamp(p.Y, CrestSetbackM, H - CrestSetbackM)); }
+            var zs = new double[9];
+            for (int i = 0; i < 9; ++i) zs[i] = Zb(len * i / 8.0);
+            Array.Sort(zs);
+            double planum = zs[4];
+            double Walk(int sign)
+            {
+                double d = Math.Clamp(startD, 0.0, len);
+                double margin = Math.Min(20.0, len * 0.1);   // the spreader's own end margin (ScheduleSmoothAdvance)
+                double lim = sign > 0 ? Math.Max(margin, len - margin) : margin;
+                while (sign > 0 ? d < lim - 1e-6 : d > lim + 1e-6) {
+                    double next = sign > 0 ? Math.Min(lim, d + stepM) : Math.Max(lim, d - stepM);
+                    double look = Math.Clamp(d + sign * Math.Max(CrawlerGradeBaselineM, Math.Abs(next - d)), 0.0, len);
+                    if (!StepTraversable(Zb(look), Zs(look), Zb(d), Zs(d), Math.Max(1.0, Math.Abs(look - d)), planum)) break;
+                    d = next;
+                }
+                return d;
+            }
+            return (Walk(-1), Walk(1));
+        }
+
+        /// <summary> the step test of <see cref="IsBeltPointTraversable"/> on heights: candidate belt and crawler heights against the current ones over the look-ahead </summary>
+        internal static bool StepTraversable(double candBswZ, double candSpZ, double bswZ, double spZ, double lookDist, double planum)
+        {
+            double maxTan = Math.Tan(CrawlerGradeLimitDeg * Math.PI / 180.0);
+            bool movingAwayFromPlanum = Math.Abs(candBswZ - planum) > Math.Abs(bswZ - planum) + 0.15;
+            if (Math.Abs(candBswZ - bswZ) / lookDist > maxTan) return false;
+            if (Math.Abs(candBswZ - planum) > 6.0 && movingAwayFromPlanum) return false;
+            if (Math.Abs(candSpZ - spZ) / lookDist > maxTan) return false;
+            // invariant I2b at the point of change: the bridge between the BSW and the spreader never gets steeper than the belt limit (a move that would make it steeper is refused)
+            return BridgeMoveAllowed(candSpZ, candBswZ, spZ, bswZ);
+        }
+
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
@@ -472,27 +522,15 @@ namespace LigniteDesktop
             double bx = Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0);
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
-            double maxBswTan = Math.Tan(CrawlerGradeLimitDeg * Math.PI / 180.0);
 
-            bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.15;
-            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan)
-                return false;
-            if (Math.Abs(candBswZ - BenchPlanumZ) > 6.0 && movingAwayFromPlanum)
-                return false;
-
-            // Check relative grade along the spreader's own crawler path (allows Tiefschuettung edge offset without stalling!)
+            // the spreader's own crawler path (allows Tiefschuettung edge offset without stalling)
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
             Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
             double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
             double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
             double candSpZ = store.SampleHeight(sx, sy);
-            double maxSpTan = Math.Tan(CrawlerGradeLimitDeg * Math.PI / 180.0);
-            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan)
-                return false;
-            // invariant I2b at the point of change: the bridge between the BSW and the spreader never gets steeper than the belt limit (a move that would make it steeper is refused)
-            if (!BridgeMoveAllowed(candSpZ, candBswZ, Z, BswZ)) return false;
-            return true;
+            return StepTraversable(candBswZ, candSpZ, BswZ, Z, lookDist, BenchPlanumZ);
         }
 
         public void SyncPoseFromBsw(DgmTileStore store, ConveyorSegment dumpBench)

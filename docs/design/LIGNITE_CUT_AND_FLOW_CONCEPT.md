@@ -298,3 +298,265 @@ Superseded: the check on the spreader's own crawler path (`IsBeltPointTraversabl
    - block room not updated after a dump.
 
 **Kill rule.** If check 1 fails with the cause understood (for example, the dump benches the auto layout makes are too short for one pass per shift), the dump plan stops at that point and the layout goes to pit design. "Cause not understood" means re-check first. A pass of check 1 is one layout, one region, and the recorder.
+
+### 9.4 Layout rule: first results (2026-12-16, master 8751d70)
+
+Built: `SpreaderAgent.TraversableRange` walks a straight dump line with the spreader's own step test (now shared as `StepTraversable`, so the layout and the moving machine judge a step the same way). `AutoMineCoordinator.TrimDumpLineToTrack` lays each dump bench over the longest stretch a spreader can travel, trying start points every 30 m. The room is then measured over that stretch (`LevelSpreaderTrack`, on by default; recorder `--old-dump-layout` for the A/B). Test `DumpLayout_LaysTheBenchOnlyWhereTheSpreaderCanTravel`; mutants killed: no crawler-grade test, a single start point, switch off by default.
+
+UI-matched 24 h (`record --ui`, exact dig, planned blocks):
+
+| | master (old layout) | layout rule |
+|---|---|---|
+| excavated m3 | 282,087 | 280,213 (-0.7 %) |
+| Absetzer_1 (deep dump) travel along its bench | 40-40 m of 285 m (never moves) | 55-242 m of 263 m |
+| Absetzer_2 (high dump) travel | 25-394 m of 420 m | 28-347 m of 367 m |
+| dump room at start (loose m3) | 1.64 M, 0.90 M | 1.46 M, 0.69 M |
+| spreader stalled s (A1, A2) | 6,953, 9,414 | 13,919, 9,513 |
+| refused cuts | 77 | 76 |
+
+The layout rule does what it claims: the deep-dump spreader now travels along its bench. It does not pass check 1 of 9.3: Absetzer_1 is stalled for 16 % of the run, twice as long as before, on a bench with less room. Cause not yet measured. Candidates: the shorter bench fills sooner, and there is still no planned shift. Next comes the rest of 9.2: blocks with target surfaces and a planned shift. The refusals are a separate finding (the reach check judged a steeper face than the cut gets; separate PR).
+
+A 3 h `record --ui --trace` run reports the same critical outside-basin anomaly with and without the rule. Absetzer_2, the recultivation high dump, stands on the unmined plateau from t = 0. That comes from where its dump bench is chosen, not from the crawler track: a separate defect.
+
+### 9.5 Recultivation spreader start stand (2026-12-16)
+
+Cause of the outside-basin anomaly: the recultivation candidates had to lie at z >= ZRef - 140 m, and every dump candidate below ZRef - 30 m. ZRef is the
+90th height percentile. On the 10 km Hambach block it is 211 m, on the outer dump's crown, while the plateau is ~80-115 m (it falls ~40 m across
+the block). So the whole plateau counted as "in the pit", and the flat-ground score put Absetzer_2 on unmined plateau (z 81 m, nothing higher within 400 m).
+
+Rule: a recultivation stand lies 25-150 m below the local plateau (`AutoMineCoordinator.PlateauZ`, the most common height in a +-3 km window, 2 m bins).
+A local level was chosen because a single height fails on the tilted plateau (block mode 103 m vs 80 m at the old stand). The highest ground nearby (the
+trace detector's measure) was not used, because next to an outer dump it makes plateau look like pit. The rule applies in `BuildAndStart` and `StartOptimized`.
+
+Results: the Hambach UI 3 h trace has 0 anomalies, and Absetzer_2 starts at z -62 m, 33 m below the 400 m ring. Test
+`DumpLayout_PutsTheRecultivationSpreaderInsideThePit_NotOnThePlateau` (plateau + outer dump crown that lifts ZRef + inner dump terrace) fails on the
+old rule. Mutants killed: old filter restored, minimum depth 0.
+
+Weak point: if no candidate qualifies, the seed fall-back is unchecked and may still be plateau. The window mode assumes plateau is the most common level
+within 3 km, which can fail deep inside a pit larger than the window.
+
+### 9.6 Belt-full stall census (2026-12-16, UI 24 h exact dig, `record --ui --trace`)
+
+The recorder now logs every stall (`trace-stalls.csv`, `StallLog.cs`). For each frame it records the immediate reason, read off the belt chain from
+the excavator's face belt to the spreader. It also writes a spreader time series and the travel of each machine. The selftest has a canary for the
+reason classifier. Runs: master 8751d70 (recorder files only) and PR 2940 head 5809c5b. Excavator hours are summed over the three excavators.
+
+| | master | PR 2940 |
+|---|---:|---:|
+| excavated (m3) | 282,234 | 217,728 |
+| excavator blocked by the belt (h) | 7.90 | 17.59 |
+| - spreader down (its own or behind a head-of-line packet) | 5.11 | 3.74 |
+| - link belt at capacity (`belt-admission-downstream`) | 2.62 | 12.35 |
+| - no fill room at the spreader | 0.01 | 1.47 |
+| spreader buffer full (h) | 4.77 | 20.89 |
+| - down | 4.31 | 4.38 |
+| - waiting for the dozers after a track shift | 0 | 13.17 |
+| - no room at the tip | 0.02 | 1.76 |
+| travel Absetzer_1 / Absetzer_2 (m) | 0 / 4,584 | 5,062 / 1,804 |
+
+**Mechanisms.** In both runs, missing dump room explains under 10 % of the stall time.
+1. **Spreader breakdowns pass straight to the excavators (master: 65 %).** No one takes over the flow, and one packet waiting for the broken
+   spreader holds the Bandverteiler's belt. That is the head-of-line case: it also stops excavators whose own spreader has room (2.4 h on master).
+2. **Link belts at capacity (master: 33 %).** Two excavators feed one spreader link that is sized for one excavator. The interlock stops and starts
+   each excavator at the 250 m3 buffer instead of throttling its output.
+3. **Unbounded shift earthwork (PR 2940 only).** After its first retreat shift at 10.8 h, Absetzer_2 waits 13.2 h for dozers (129,000 m3 of track
+   earthwork at 8,000 m3/h), and all sand and gravel goes to Absetzer_1. The new start stand in the pit (9.5) triggered it; the defect is that a shift
+   is accepted whatever its earthwork costs. **PR 2940 is not mergeable as it stands** (-23 % volume).
+
+Weak points: one run each, one seed. The spreader travel hours also count waiting for dozers, because the state stays Advancing; the metres are right.
+
+### 9.7 Real-world practices against the model
+
+Public sources: ABB spreader page (automatic slewing between two reversal points; the crawler moves to a new dump site only when the target height
+is reached), the SICK volume-flow note (excavator slew speed set from the measured belt load), and Wikipedia (spreaders up to 20,000 m3/h with booms
+up to 195 m; excavator 240,000 m3/day; liftable and slewable booms; feed regulated to the belt load).
+
+| practice | model | how |
+|---|---|---|
+| excavator output throttled to what downstream accepts | missing | hard interlock stop at the belt buffer; only the nameplate caps the rate |
+| high plus deep dumping from one stand | missing | one fixed mode per spreader (Hochschuettung or Tiefschuettung) |
+| slew through a block, creep only when the reachable volume is exhausted | partly | slews +-50 deg, but steps 7.5 m after every half slew, whatever the room (Absetzer_2: 4.6 km in 24 h on master) |
+| scheduled belt shifts, flow taken over meanwhile | partly | planned shift at 90 % of the strip; earthwork unbounded (mechanism 3); class-locked material is not taken over |
+| distribution point routes to the spreader with room | partly | least belt load within the class group; one held packet blocks the distributor (mechanism 1) |
+
+Figures: the model's spreader takes 10,000 m3/h loose with a 100 m boom (public: up to 20,000 m3/h and 195 m), and the excavator nameplate matches
+(10,000 m3/h). No public figure was found for dump block width or shift interval (the model uses a 60 m strip, 25 m height, 24 m shift).
+
+Mechanism to practice: 1 -> routing by room without head-of-line blocking, and takeover during down time and shifts; 2 -> throttling (and links sized
+for the flow they get); 3 -> scheduled shifts with an earthwork bound. Slewing blocks and high plus deep dumping cut travel (the owner's rule:
+these machines are slow, so every travel move is avoided), but stalls are not where they would gain most.
+
+### 9.8 Step R1, takeover routing: pre-registration (2026-12-16, before any measurement)
+
+Target: mechanism 1 of 9.6. When the class's spreader belt is full, the distribution point switches the packet to the spreader with the most room
+instead of holding it (`ConveyorNetwork.TakeoverWhenFull`, default on). The volume sent away from its class's spreader is booked (`TakeoverBankM3`).
+Branch `claude/lignite-takeover-routing`, from master, so that the dump-layout changes of PR 2940 (and its shift defect) stay out of the measurement.
+
+Measured with the same run as 9.6 master (UI 24 h, exact dig, `--trace`), against those numbers:
+- **Pass:** excavator hours blocked by "spreader down" plus head-of-line fall by at least 70 % (from 5.11 h); total excavator blocked hours fall by
+  at least 40 % (from 7.90 h); excavated volume at least 282,234 m3; mass balance closes; overhang columns 0. Takeover volume is reported, expected
+  to be at most 15 % of the overburden.
+- **Canary:** `--no-takeover` reproduces the 9.6 master run (same cut count 7108, same volume).
+- **Kill:** if total blocked hours fall by less than 25 %, stop and re-check the cause.
+- **Mutant:** takeover off (the canary run) must bring the blocked hours back.
+
+Spreader availability: modelled at 0.88 (MTBF 60 h, MTTR 8 h, assumed; no public figure for large spreaders was found). The master run measured 0.91
+(4.3 down hours in 48 spreader-hours). A lower breakdown rate would shrink mechanism 1, but the defect is the pass-through, not the rate.
+
+### 9.9 Step R1 result (2026-12-16)
+
+The same UI 24 h run as in 9.6, on master 4b94c6c (lignite code identical to 8751d70) plus R1. The canary `--no-takeover` reproduces the 9.6 master
+run exactly: 7108 cuts, 282,234 m3.
+
+| criterion (9.8) | master | R1 | verdict |
+|---|---:|---:|---|
+| blocked by spreader down plus head-of-line (h) | 5.11 | 0.96 (-81 %) | pass (>= 70 %) |
+| total excavator blocked (h) | 7.90 | 6.30 (-20 %) | **miss** (>= 40 %), under the 25 % kill line |
+| excavated (m3) | 282,234 | 294,009 (+4.2 %) | pass |
+| takeover share of the dumped volume | - | 20.5 % (60,305 bank m3) | above the expected 15 % |
+| mass balance, overhang columns | closes, 0 | closes, 0 | pass |
+
+**Kill check: cause understood.** The blocked time moved to mechanism 2. Link belts at capacity went from 2.62 h to 5.14 h, because the flow
+that used to wait behind a broken spreader now runs, and the excavators dig 4.2 % more. Mechanism 2 is a capacity limit, not a defect. The UI
+default fleet is 3 excavators (3 x 6,800 bank m3/h at the 0.85 performance factor) against 2 spreaders and their links (2 x 8,000 bank m3/h).
+Throttling (R2) smooths that limit but cannot lift it. Only a balanced fleet or larger spreaders and links (public: up to 20,000 m3/h) can.
+
+R1 is kept: it removes the pass-through, with no regression. Weak point: one run. The takeover share is a geotechnical deviation (clay and topsoil
+dumped by the other spreader) that a real operation would limit; it is booked, not bounded.
+
+### 9.10 Step R2, throttle instead of stop: pre-registration (2026-12-16, before any measurement)
+
+Real excavators set their slew speed from the measured belt load (SICK volume-flow note; Wikipedia). The demo stops an excavator dead when its face
+belt buffer is full, and lets it dig at full rate again once there is room. R2 (`AutoExcavatorUnit.ThrottleToBelt`, default on) scales the
+excavator's dig rate by the free part of its face-belt buffer: full rate up to half full, then linearly down to zero at full. The interlock stays
+as the backstop. The time at reduced rate is booked as throttled time (equivalent full-stop hours), not as blocked time. Built on R1 (PR 2943).
+
+Measured with the same UI 24 h `--trace` run, against R1 (9.9):
+- **Pass:** excavator blocked hours fall by at least 70 % (from 6.30 h); excavated volume at least 99 % of R1 (291,069 m3); mass balance closes;
+  overhang columns 0. Throttled hours are reported. They are expected to be about the blocked hours they replace, because the limit is capacity.
+- **Canary:** `--no-throttle` reproduces the R1 run (7181 cuts, 294,009 m3).
+- **Kill:** if blocked hours fall by less than 30 %, stop and re-check (for example, cut packets larger than the buffer would defeat any throttle).
+- **Mutant:** throttle factor fixed at 1 must bring the blocked hours back.
+
+### 9.11 Step R2 result: stopped, cause understood; R2b continuous wheel feed pre-registered (2026-12-16)
+
+Three throttle controllers were measured with the UI 24 h `--trace` run on R1 (branch `claude/lignite-throttle`):
+- v1 (7d21800, rate by own buffer fill), v3 (315312c, follows the measured take-off, zero throttle booked as blocked) and v4 (f5d6886, rated flow
+  while the belt head runs free) all gave the same cut sequence: 7,724 cuts, 208,645 m3 (-29 % against R1's 294,009 m3). v3 blocked 16.5 h
+  (interlock plus zero-throttle stops). Canary `--no-throttle` reproduced R1 exactly (7,181 cuts, 294,009 m3). **Fail.**
+- Cause (per-step trace of Bagger_1 in a 1 h UI run): one strip removes 745-968 bank m3 and goes onto the face belt as one packet, three to
+  four times the 250 m3 buffer (queue 908 m3 right after a cut). The kill clause of 9.10 named exactly this. Any throttle is zero while the
+  queue is over the buffer, and the dig budget, already about -970 m3 after the strip, then stops refilling, so each cycle waits the drain
+  time and then the full budget repayment (about 830 s instead of 510 s). With the interlock alone the budget refills during the drain.
+- The queue over the buffer is itself a physically impossible state (a hopper holding four times its volume; standing rule): a wheel
+  delivers its strip over the time it takes to dig it, not at once.
+
+R2b, continuous wheel feed (pre-registration, before any measurement). A cut's material goes to a per-excavator wheel store in the network
+(counted as enqueued and on the belts, so the books still close) and reaches the face belt at the excavator's dig rate times the throttle.
+Release stops while the face buffer is full (booked as blocked). The next strip starts, and the sweep ends, only when the wheel store is empty.
+Throttle v4 stays.
+- **Pass:** excavator blocked hours (interlock plus zero-throttle stops) fall by at least 70 % against R1 (6.30 h); excavated volume at least
+  99 % of R1 (291,069 m3); peak face queue at most buffer plus one step of dig rate (no hopper over its volume); mass balance closes;
+  overhang columns 0.
+- **Canary:** `--no-throttle --no-wheel-feed` reproduces R1 exactly.
+- **Kill / re-check:** blocked hours fall by less than 30 %: read the census before anything else.
+- **Weak point named now:** the strip geometry stays as it is (cut first, deliver over time), so the terrain shows a strip removed before its
+  material has left the wheel; with 745-968 m3 strips that is up to about 8 minutes of dig ahead of the material.
+
+### 9.11a Step R2b result (2026-12-16, UI 24 h `--trace`, code 481eadc)
+
+| run | cuts | volume m3 | excavator blocked h | peak face queue m3 (buffer 250) |
+|---|---:|---:|---:|---|
+| R1 (`--no-throttle --no-wheel-feed`, canary) | 7,181 | 294,009 | 6.02 | 1,014 / 340 / 1,664 |
+| R2b (throttle v4 + wheel feed) | 6,997 | 293,358 (+1,153 still on the wheels) | 2.78 | 1 / 146 / 177 |
+
+- Canary: exact (R1's cuts and volume).
+- Blocked hours -54 % (census: 6.30 h to 2.78 h, -56 %): the pre-registered pass (-70 %) is **missed**; the kill line (-30 %) is not hit.
+- Volume 99.8 % of R1: pass. The hopper never holds more than its volume any more (was up to 6.7x): pass. Overhang columns 0.
+- The remaining 2.78 h is one event: Bagger_3 held from 2.87 h to 5.65 h while Absetzer_2 was down (2.75-5.32 h). Its distributor outlet and
+  the connecting belt to Absetzer_1 were at capacity: two excavators' material (plus takeover) on one 8,000 m3/h link while a spreader is
+  down. That is the link-capacity mechanism of 9.6 (33 % of master's blocking), which fleet B+C (9.12) addresses; throttling cannot add capacity.
+- Throttled time: Bagger_2 1.45 h, Bagger_3 1.81 h (equivalent full-stop hours).
+- Hand mutants (tests in `ConveyorSpreaderTests`): metering off, no strip gate, no buffer clip, wheel feed not in transit, rebuild discards
+  the wheel, held delivery not booked, release ignores the throttle: killed. Survivor: the sweep-end gate (the strip gate already stops new
+  strips; without the sweep-end gate the last strip's material is delivered after the terrace step instead of before, no mass is lost).
+- Weak points: one run, one seed; the strip is removed from the terrain up to about 8 minutes before its material has left the wheel.
+
+### 9.12 Fleet B+C: pre-registration (2026-12-16, before any measurement)
+
+Owner choice (2026-12-16 ~17:20 Berlin): B + C. B = the default fleet becomes 3 excavators and 3 spreaders (today 3 and 2). C = spreader and
+link capacities come from cited public figures for the modelled machine class, not tuned. Throttling and wheel feed (R2b) and takeover routing (R1) stay on.
+
+Cited figures (theoretical ratings; the demo keeps its performance and availability factors on top):
+- Excavator class: 240,000 m3/day = 10,000 loose m3/h (Bagger 288, Wikipedia), unchanged.
+- Spreader class: Bandabsetzer 1102 A2RsB 15400, theoretical 15,400 loose m3/h, boom 120 m (KuLaDig, LVR, dl-by-de/2.0). The demo's
+  spreader today takes 10,000 loose m3/h; it becomes 15,400 loose (12,320 bank) m3/h.
+- Belts: B 2800 steel-cord belts, 2,800 mm wide, 7.5 m/s (KuLaDig BKM 20103032/20103035, dl-by-de/2.0). No public volume rating; the
+  theoretical flow from the DIN 22101 cross-section (3-roll trough 35 deg, dynamic surcharge 15 deg, usable width 0.9 B - 0.05 m, middle roll
+  1.05 m) is A = 0.88 m2, Q = A v = 23,900 loose m3/h. The belts that feed one spreader (connecting belt from the distributor, tripper-car
+  bridge) are rated min(belt, spreader) = 15,400 loose m3/h. Face and collecting belts carry one excavator each in this topology and keep the
+  excavator's 10,000 (a larger rating would only empty the hopper faster).
+
+Room check before any run: with 3 spreaders the dump layout must place 3 dump benches with track (TraversableRange) and room
+(DumpRoomM3) for at least 24 h of their share at the cited rate; the setup log lists each bench length and room. If the block has no room for a
+third bench, the run stops there and that is the result (no forced placement).
+
+Measured with the UI 24 h `--trace` run, against R2b (9.11a), and repeated with a second seed:
+- **Pass:** excavator blocked hours (interlock plus zero-throttle stops) at most 1 % of excavator hours (0.72 h for 3 excavators);
+  spreader travel per placed m3 not higher than R2b; excavated volume not lower than R2b (293,358 m3); mass balance closes; overhang columns 0; no new
+  anomaly class in `--trace`.
+- **Canary:** `--excavators 3 --spreaders 2 --legacy-capacity` reproduces the R2b run exactly (6,997 cuts, 293,358 m3).
+- **Kill / re-check:** blocked hours fall by less than 30 % against R2b (2.78 h): stop and read the stall census before changing anything else
+  (capacity was then not the limit).
+- **Weak points named now:** the DIN cross-section is a design formula, not a measured rating; theoretical ratings overstate continuous
+  flow, which the performance factor is meant to cover; a third spreader changes the class routing (topsoil to the last spreader).
+
+### 9.12a Fleet B+C result (2026-12-16, UI 24 h `--trace`, code 059f1ac)
+
+| run | cuts | volume m3 | excavator blocked h | spreader travel m per 1,000 loose m3 placed |
+|---|---:|---:|---:|---:|
+| seed 1, old fleet (2 spreaders, legacy ratings; canary = R2b exactly) | 6,997 | 293,358 | 2.78 | 12.4 |
+| seed 1, B+C | 8,139 | 326,664 | 0.00 | 4.2 |
+| seed 2, old fleet | 8,393 | 254,774 | 0.00 | 15.1 |
+| seed 2, B+C | 8,473 | 262,094 | 0.00 | 15.9 |
+
+- Blocked hours at most 1 % (0.72 h): **pass** on both seeds. Volume not lower: **pass** (+11.4 % / +2.9 %). Overhang columns 0; no new
+  anomaly class (same classes as the canary). Canary exact.
+- Spreader travel per placed m3: **pass** on seed 1 (-66 %), **miss** on seed 2 (+5 %): the third spreader (recultivation high dump) does most
+  of the travelling (5,072 m) while placing almost nothing (315 m3 loose).
+- Seed 2 is limited by excavator breakdowns (Bagger_1 64.5k m3 against 136.8k on seed 1), not by belts: blocked hours were already 0 with the old
+  fleet there, so the gain is small.
+- Weak points: the recultivation spreader is underused (seed 1: 41k m3 placed, buffer full 5.3 h while down; seed 2: 315 m3), so class
+  routing to the last spreader needs a look; two seeds only; the 23,900 m3/h belt figure is derived (DIN cross-section), but it is not binding.
+
+### 9.13 Step R4, slewing blocks: pre-registration (2026-12-16, before any measurement)
+
+Cause found in 9.12a: a spreader advances 7.5 m along its bench after every half slew, whether or not it placed anything there; a lightly fed
+spreader (the recultivation spreader gets only topsoil) therefore travels on time, not on volume (5,072 m for 315 m3 on seed 2). Real spreaders
+fill a block by slewing from one stand and move on only when the block is full (9.7, owner 2026-12-16: every travel move is avoided).
+R4 (`SpreaderAgent.AdvanceOnlyWhenArcFull`, default on): at a slew reversal the spreader advances only if the half arc just swept had no room at
+any point (the discharge tip never found ground below its target level). Recorder `--old-advance` restores the old rule.
+Measured with the UI 24 h `--trace` run on fleet B+C (9.12a), seeds 1 and 2:
+- **Pass:** spreader travel per 1,000 loose m3 placed falls by at least 50 % on both seeds (from 4.2 and 15.9 m); excavated volume not lower
+  than 9.12a (326,664 / 262,094 m3) minus 1 %; excavator blocked hours stay at most 0.72 h; overhang columns 0; no new anomaly class.
+- **Canary:** `--old-advance` reproduces 9.12a seed 1 exactly (8,139 cuts, 326,664 m3).
+- **Kill / re-check:** travel falls by less than 20 % on either seed.
+- **Weak point named now:** a spreader that never advances on a partly full arc builds its dump to target level inside one arc, so the
+  dump surface may show block steps; the dump-mound anomaly counts are reported.
+
+### 9.13a Step R4 result (2026-12-16, UI 24 h `--trace`, code 0d1fa45, fleet B+C)
+
+| run | cuts | volume m3 | blocked h | spreader travel m | stands kept (A1/A2/A3) |
+|---|---:|---:|---:|---:|---|
+| seed 1, `--old-advance` (canary = 9.12a seed 1 exactly) | 8,139 | 326,664 | 0.00 | 1,690 | 0 |
+| seed 1, R4 | 8,139 | 326,664 | 0.00 | 0 | 1,291 / 1,261 / 987 |
+| seed 2, R4 (9.12a: 5,080 m) | 8,473 | 262,094 | 0.00 | 0 | 1,407 / 1,415 / 1,334 |
+
+- Spreader travel -100 % on both seeds: **pass**. Volume unchanged (the same cuts): **pass**. Blocked 0 h: **pass**. Placed volumes within
+  0.1 % of 9.12a. Overhang columns 0. Canary exact.
+- Anomalies: the same classes; dump-mound 2 to 0 on seed 1; no-shift-progress 4 to 5 (Absetzer_3 no longer makes its one track shift). That
+  detector flags 12 h without a shift while placing, which slewing blocks make normal; it is a time rule, not a defect signal, and needs a
+  volume-based threshold (open).
+- Reading: the room around one stand (tens of thousands of m3 within the 100 m boom) holds a whole day at these rates, so every 7.5 m advance
+  was travel without need. Weak points: 24 h is too short to see the move-on behaviour in the full run (covered only by the unit tests); the
+  recultivation spreader still places little (topsoil only; seed 1 it stands 5.3 h with a full buffer while down).
