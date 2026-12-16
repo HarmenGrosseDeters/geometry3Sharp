@@ -7,7 +7,7 @@ namespace TetCdtReference
     /// v0: Gabriel or an edge in both insertion orders (shell rule), v1: Gabriel or an edge in the forward order only, v2: Gabriel only, v3: as v0 with the midpoint rule only.</summary>
     static class Variant
     {
-        public const string Default = "v0";
+        public const string Default = "v2";
         public static string Current = Default;
 
         public static void Apply(string v)
