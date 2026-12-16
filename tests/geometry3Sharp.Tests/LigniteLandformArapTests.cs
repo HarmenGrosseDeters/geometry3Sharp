@@ -80,10 +80,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Trait("Category", "Nightly")]
-        [Fact]
+        [RealDataFact]
         public void Real_Hambach_LandformDrag_CrestAndBasin_AgainstTheOneIterationBaseline()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // needs the NRW download, see issue 2960
             var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
             const double cell = 20.0; const int n = 61;                                 // 1.2 km window
             // the most structured window of the block: largest height range, on a 600 m search grid
@@ -105,12 +104,15 @@ namespace geometry3Sharp.Tests
             var solveMs = new List<double>();
             foreach (double lift in new[] { 10.0, 20.0, 30.0, -20.0 }) {
                 var h = new Dictionary<int, Vector3d>(border) { [c] = rest.GetVertex(c) + new Vector3d(0, 0, lift) };
-                sw.Restart(); var r = arap.Solve(prep, h); double ms = sw.Elapsed.TotalMilliseconds; solveMs.Add(ms);
+                sw.Restart(); var r = arap.Solve(prep, h); Assert.NotNull(r.Mesh); double ms = sw.Elapsed.TotalMilliseconds; solveMs.Add(ms);
                 var baseOne = new ArapMeshDeformer(rest); baseOne.Options.MaxIterations = 1;
                 var rb = baseOne.Compute(h);
                 var m1 = Compare(rest, r.Mesh, n, cx, cy, 150.0); var m0 = Compare(rest, rb.Mesh, n, cx, cy, 150.0);
                 Console.WriteLine($"LAND lift {lift}: ARAP {r.Status}, {r.Iterations} it, {ms:F0} ms, intersections {r.SelfIntersections}, min nz {m1.minNz:F3}; slope change {m1.meanSlopeChange:F2} deg (baseline {m0.meanSlopeChange:F2}), max edge strain {m1.maxStrain:P1} (baseline {m0.maxStrain:P1})");
                 Assert.True(r.Status == ArapMeshDeformer.Status.Success || r.Status == ArapMeshDeformer.Status.MaxIterations, "status " + r.Status);
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, r.SelfIntersections);      // H7b
+                Assert.True(m1.minNz > 0.05, $"lift {lift}: the result is no longer a height field (smallest normal z {m1.minNz})");
+                Assert.Equal(rest.GetVertex(c).z + lift, r.Mesh.GetVertex(c).z, 6);                   // the handle is exact
             }
             // the interactive drag: 40 steps of 0.5 m, each warm-started from the previous result (the drag path of the API)
             {
@@ -122,6 +124,7 @@ namespace geometry3Sharp.Tests
                     var pos = new Dictionary<int, Vector3d>(); foreach (int v in r.Mesh.VertexIndices()) pos[v] = r.Mesh.GetVertex(v); prev = pos;
                 }
                 stepMs.Sort(); its.Sort();
+                Assert.Equal(0, bad);
                 Console.WriteLine($"LAND warm-started drag, 40 steps of 0.5 m: median {stepMs[20]:F0} ms (min {stepMs[0]:F0}, max {stepMs[39]:F0}), median {its[20]} iterations, {bad} steps not Success or not clean");
             }
             // the same drag with a budget of 5 iterations per step (the usual interactive use): time and distance of the final pose from the converged pose
@@ -136,12 +139,13 @@ namespace geometry3Sharp.Tests
                 }
                 double dmax = 0, dmean = 0; foreach (int v in rest.VertexIndices()) { double d = (last.Mesh.GetVertex(v) - conv.Mesh.GetVertex(v)).Length; dmax = Math.Max(dmax, d); dmean += d / rest.VertexCount; }
                 stepMs.Sort();
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, last.SelfIntersections);
                 Console.WriteLine($"LAND budgeted drag (5 iterations per step): median {stepMs[20]:F0} ms per step, final pose vs converged: mean {dmean:F3} m, max {dmax:F3} m, last step {last.Status}, intersections {last.SelfIntersections}");
             }
             // a 1.2 km window is the interactive unit; the whole block as one mesh gives the Prepare cost
             var whole = TerrainGrid(store, 20.0); var wm = whole.ToMesh(); int wn = whole.Nx;
             var wh = new List<int>(); foreach (int v in wm.VertexIndices()) if (OnBorder(v, wn)) wh.Add(v); wh.Add((whole.Ny / 2) * wn + wn / 2);
-            sw.Restart(); var wprep = new ArapMeshDeformer(wm).Prepare(wh); Console.WriteLine($"LAND whole block {wm.VertexCount} vertices: Prepare {sw.Elapsed.TotalSeconds:F1} s, {wprep.Status}");
+            sw.Restart(); var wprep = new ArapMeshDeformer(wm).Prepare(wh); Console.WriteLine($"LAND whole block {wm.VertexCount} vertices: Prepare {sw.Elapsed.TotalSeconds:F1} s, {wprep.Status}"); Assert.Equal(ArapMeshDeformer.Status.Success, wprep.Status);
             solveMs.Sort(); Console.WriteLine($"LAND window Prepare {prepMs:F0} ms, Solve median {solveMs[solveMs.Count / 2]:F0} ms");
         }
 
