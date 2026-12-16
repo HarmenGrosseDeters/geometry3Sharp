@@ -812,10 +812,15 @@ namespace LigniteDesktop
         /// True while the Strossenband of this excavator has room for another cut (its queue is below the buffer). An excavator must not dig while
         /// this is false: the belt chain downstream is full or stopped, so the material would have nowhere to go.
         /// </summary>
-        public bool CanAcceptCut(string excavatorId)
+        internal ConveyorSegment ResolveFaceSegment(string excavatorId)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault() ?? "";
-            ConveyorSegment faceSeg = !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
+            return !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
+        }
+
+        public bool CanAcceptCut(string excavatorId)
+        {
+            ConveyorSegment faceSeg = ResolveFaceSegment(excavatorId);
             return faceSeg == null || !faceSeg.IsBufferFull;
         }
 
