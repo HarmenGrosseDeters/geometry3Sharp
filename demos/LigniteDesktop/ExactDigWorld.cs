@@ -339,14 +339,57 @@ namespace LigniteDesktop
         public static double OverhangArea(DMesh3 m, double zBottom)
         {
             double down = 0;
+            List<int> downTris = null;
             foreach (int t in m.TriangleIndices()) {
                 Index3i tri = m.GetTriangle(t);
                 Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
                 if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
                 double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (cr < 0) down -= 0.5 * cr;
+                if (cr < 0) {
+                    down -= 0.5 * cr;
+                    (downTris ??= new List<int>()).Add(t);
+                }
             }
-            return down;
+            return WithoutCracks(m, zBottom, downTris, down);
+        }
+
+        // (a cut floor that lies on ground cut at the same height before leaves coplanar cracks: down-facing sheets, a micro-metre above or below an up-facing face
+        // of the same result, 3.7e-4 m2 in 13 triangles on the Hambach block, none of them a roof; #2904. Only a total above the tolerance is looked at again;
+        // downTris are the triangles of m that make up the total)
+        static double WithoutCracks(DMesh3 m, double zBottom, List<int> downTris, double total)
+        {
+            if (total <= OverhangToleranceM2)
+                return total;
+            double net = 0;
+            foreach (int t in downTris) {
+                Index3i tri = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
+                double area = -0.5 * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+                if (HasUpFaceWithin(m, zBottom, (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3, CoplanarGapM) == false)
+                    net += area;
+            }
+            return net;
+        }
+
+        /// <summary> a down-facing face this close (m, vertical) above or below an up-facing one counts as a crack of the surface, not a roof (far above the rounding of exact points, far below any real gap) </summary>
+        public const double CoplanarGapM = 1e-4;
+
+        // (an up-facing triangle (not the flat bottom) whose plane lies within gap of z at (x, y) and whose plan view contains (x, y))
+        static bool HasUpFaceWithin(DMesh3 m, double zBottom, double x, double y, double z, double gap)
+        {
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tri = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
+                if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
+                if (Math.Min(a.z, Math.Min(b.z, c.z)) - gap > z || Math.Max(a.z, Math.Max(b.z, c.z)) + gap < z) continue;
+                double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                if (cr <= 0) continue;
+                double w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / cr, w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / cr, w2 = 1 - w0 - w1;
+                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                if (Math.Abs(w0 * a.z + w1 * b.z + w2 * c.z - z) <= gap)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -364,14 +407,18 @@ namespace LigniteDesktop
                 if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0) old.Add(Canonical(a, b, c));
             }
             double down = 0;
+            List<int> downTris = null;
             foreach (int t in result.TriangleIndices()) {
                 Index3i tri = result.GetTriangle(t);
                 Vector3d a = result.GetVertex(tri.a), b = result.GetVertex(tri.b), c = result.GetVertex(tri.c);
                 if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
                 double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (cr < 0 && !old.Contains(Canonical(a, b, c))) down -= 0.5 * cr;
+                if (cr < 0 && !old.Contains(Canonical(a, b, c))) {
+                    down -= 0.5 * cr;
+                    (downTris ??= new List<int>()).Add(t);
+                }
             }
-            return down;
+            return WithoutCracks(result, zBottom, downTris, down);
         }
 
         // the rotation of (a, b, c) that starts at the lexicographically smallest vertex (keeps the orientation)
