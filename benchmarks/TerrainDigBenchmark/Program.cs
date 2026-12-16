@@ -50,6 +50,7 @@ static class Program
         // --trace: per-machine time series every --trace-min simulated minutes (default 10), cut events, and the anomaly report (LigniteTrace.cs, AnomalyDetectors.cs)
         bool traceOn = Array.IndexOf(args, "--trace") >= 0;
         var trace = new Trace { IntervalS = double.Parse(Opt("--trace-min", "10"), Inv) * 60 };
+        var stalls = new StallTracker();   // --trace: belt-full stall events and travel per machine (StallLog.cs)
         double simT = 0;
         if (traceOn) store.DigLogged += r => {
             var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
@@ -97,12 +98,17 @@ static class Program
                 trace.FinBaseline = (double)fb.Sum(f => f.cells) / Math.Max(1, fb.Sum(f => f.samples));
                 Console.WriteLine($"trace every {trace.IntervalS / 60:F0} min; fin control rate on the untouched terrain {100 * trace.FinBaseline:F3} %");
                 LigniteTrace.Snapshot(trace, 0, coord, store, net, true);
+                stalls.SampleSpreaders(0, coord, store, true);
             }
             for (int i = 0; i < steps; ++i) {
                 simT = (i + 1) * (double)stepDt;
                 for (int s = 0; s < subSteps; ++s)
                     coord.Step(stepDt / subSteps, 0f, store, net, out _);
-                if (traceOn && (i + 1) % traceEvery == 0) LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
+                if (traceOn) stalls.Step(simT, stepDt, coord, store, net);
+                if (traceOn && (i + 1) % traceEvery == 0) {
+                    LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
+                    stalls.SampleSpreaders(simT, coord, store, ((i + 1) / traceEvery) % 3 == 0);
+                }
                 if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
@@ -136,6 +142,9 @@ static class Program
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
             if (traceOn) {
                 LigniteTrace.Write(trace, outDir, hours, Commit());
+                stalls.Write(outDir);
+                File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + stalls.Census());
+                Console.WriteLine(stalls.Census());
                 var an = AnomalyDetectors.Run(trace);
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
             }
