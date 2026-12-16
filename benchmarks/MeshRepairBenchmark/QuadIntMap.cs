@@ -50,3 +50,25 @@ internal static class QuadIntMap
         } catch (Exception ex) { r["im_status"] = "exception"; r["im_fail"] = ex.GetType().Name + ": " + ex.Message; }
     }
 }
+
+// pairing radius sweep (BENCH_QUAD_INTMAP_SWEEP=1): the same chain for several radii, keys imR<r>_*
+internal static class QuadIntMapSweep
+{
+    public static void Run(PositionField pf, Dictionary<string, object> r)
+    {
+        if (pf == null || pf.Field == null || pf.Mesh == null) return;
+        DMesh3 m = pf.Mesh; CrossField cf = pf.Field; double h = pf.TargetEdgeLength;
+        if (!m.IsClosed() || m.TriangleCount > 400000 || !(h > 0)) return;
+        foreach (double rad in new[] { 1.0, 2.0, 3.0, 5.0 }) {
+            string k = "imR" + rad.ToString("0") + "_";
+            try {
+                var im = new IntegerFieldMatching(m); if (!im.Compute(cf)) continue;
+                var sw = Stopwatch.StartNew();
+                im.PairCones(rad * h); r[k + "cones"] = im.Cones;
+                var st = SeamlessMapSolve.RoundWithStiffening(im, h);
+                r[k + "ms"] = sw.ElapsedMilliseconds;
+                if (st != null && st.Rounded) { r[k + "flip_area"] = st.RoundedFlippedAreaShare; r[k + "rounds"] = st.StiffeningRounds; }
+            } catch (Exception ex) { r[k + "fail"] = ex.GetType().Name; }
+        }
+    }
+}

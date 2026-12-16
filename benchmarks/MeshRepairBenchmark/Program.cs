@@ -216,6 +216,7 @@ class Program
                 r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_rung"] = qr.AlignCreasesRung; r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
                 // BENCH_QUAD_CENSUS=1: the stage 0 census of the cross and position field of this run (QuadCensus.cs), BENCH_QUAD_CENSUS_FLOW=1: with the integer map of the pure quad repair
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_INTMAP") == "1") QuadIntMap.Run(qr.Positions, r);
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_INTMAP_SWEEP") == "1") QuadIntMapSweep.Run(qr.Positions, r);
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS") == "1") {
                     var csw = Stopwatch.StartNew();
                     try { QuadCensus.Run(qr.Positions, qr.Positions == null ? 0 : qr.Positions.TargetEdgeLength, r, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_FLOW") == "1", false, qr.Result, qr.Positions == null ? 1.0 : qr.Positions.Mesh.GetBounds().DiagonalLength / mesh.GetBounds().DiagonalLength, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_PATCHES") == "1"); }
