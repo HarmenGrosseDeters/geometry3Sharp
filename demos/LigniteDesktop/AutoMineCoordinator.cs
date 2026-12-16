@@ -144,6 +144,14 @@ namespace LigniteDesktop
         /// <summary> Human-readable operating status: reports Down during breakdowns/maintenance and Blocked on belt interlock instead of the last Phase. </summary>
         public string StatusLabel => IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         public double BlockedSeconds { get; private set; }
+        /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
+        public bool ThrottleToBelt { get; set; } = true;
+        /// <summary> the buffer fill (fraction) above which the dig rate is reduced; it reaches zero at a full buffer </summary>
+        public const double ThrottleBandFraction = 0.5;
+        /// <summary> rate factor of the last step (1 = full rate) </summary>
+        public double LastThrottle { get; private set; } = 1.0;
+        /// <summary> dig time lost to throttling, as equivalent full-stop seconds (sum of (1 - factor) x step time) </summary>
+        public double ThrottledSeconds { get; private set; }
         public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
         bool _interlocks;
         bool _flowConfigured;
@@ -503,9 +511,19 @@ namespace LigniteDesktop
                 : double.PositiveInfinity;
             _lastCapBankPerSec = capBankPerSec;
 
+            // R2: the slew speed follows the belt load as on real excavators (the volume flow on the boom belt sets it): full rate while the face belt's
+            // buffer is up to half full, then down linearly to zero at full. The interlock below stays as the backstop.
+            double throttle = 1.0;
+            if (ThrottleToBelt && _interlocks && net != null) {
+                var fs = net.ResolveFaceSegment(Id);
+                if (fs != null && fs.BufferBankM3 > 0.0)
+                    throttle = Math.Clamp((fs.BufferBankM3 - fs.QueueBankM3) / (ThrottleBandFraction * fs.BufferBankM3), 0.0, 1.0);
+            }
+            LastThrottle = throttle;
             if (!double.IsInfinity(capBankPerSec)) {
+                ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -1451,6 +1469,9 @@ namespace LigniteDesktop
     public sealed class AutoMineCoordinator
     {
 
+        /// <summary> R2: excavators throttle their dig rate to the face belt's buffer fill (AutoExcavatorUnit.ThrottleToBelt) </summary>
+        public bool ThrottleExcavatorsToBelt { get; set; } = true;
+
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
         /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
@@ -1744,6 +1765,7 @@ namespace LigniteDesktop
                 };
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+                unit.ThrottleToBelt = ThrottleExcavatorsToBelt;
                 Excavators.Add(unit);
             }
 
@@ -2018,6 +2040,7 @@ namespace LigniteDesktop
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+                unit.ThrottleToBelt = ThrottleExcavatorsToBelt;
                 Excavators.Add(unit);
             }
 
@@ -2326,6 +2349,7 @@ namespace LigniteDesktop
                 };
                 var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
                 var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
+                replacement.ThrottleToBelt = ThrottleExcavatorsToBelt;
                 replacement.SyncGround(store);
                 Excavators[0] = replacement;
                 RebuildAutoTopology(store, net);
