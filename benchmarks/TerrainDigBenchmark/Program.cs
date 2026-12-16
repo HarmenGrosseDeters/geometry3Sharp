@@ -3,8 +3,7 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
-//     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --machines: with machine states
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]      (auto mode, UI defaults: writes a new cut list)
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -32,9 +31,8 @@ static class Program
         Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
         if (!Canary()) return 1;
 
-        // --ui: what the demo's Auto Mode does with its defaults: the 10 km region the UI loads, and the render loop's step (frame time x time scale 40,
-        // sub-stepped to at most 6 s like MainWindow.Viewport_OnFrameTick)
         bool ui = Array.IndexOf(args, "--ui") >= 0;
+        bool hourly = Array.IndexOf(args, "--hourly") >= 0;
         int km = int.Parse(Opt("--km", ui ? "10" : "6"), Inv);
         var store = DgmTileStore.DownloadHambach1mAsync(km, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
@@ -57,23 +55,25 @@ static class Program
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
+            // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
             float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
             float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
             int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
-            int perHour = (int)Math.Round(3600.0 / stepDt);
-            int steps = (int)(hours * perHour);
+            int perHour = Math.Max(1, (int)Math.Round(3600.0 / stepDt));
+            int steps = (int)Math.Round(hours * perHour);
+            int printEvery = hourly ? perHour : perHour * 24;
             for (int i = 0; i < steps; ++i) {
-                for (int s = 0; s < subSteps; ++s) coord.Step(stepDt / subSteps, frameDt / subSteps, store, net, out _);
-                bool hourly = Array.IndexOf(args, "--hourly") >= 0 && (i + 1) % perHour == 0;
-                if (hourly && Array.IndexOf(args, "--machines") >= 0) {   // spreaders (buffer, placed volume, stand) and excavators, once per simulated hour
+                for (int s = 0; s < subSteps; ++s)
+                    coord.Step(stepDt / subSteps, 0f, store, net, out _);
+                if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
                     foreach (var e in coord.Excavators)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
                 }
-                if ((i + 1) % (24 * perHour) == 0 || hourly)   // every 24 simulated hours
-                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) / (double)perHour:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                if ((i + 1) % printEvery == 0 || i == steps - 1)
+                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) * stepDt / 3600.0:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
             }
             var list = new StringBuilder("px,py,axis,lo,hi,rin,rout,floor,window,tanb\n");
             foreach (var r in all)
@@ -85,7 +85,7 @@ static class Program
         Report(all, outDir, wall);
         // the no-overhang invariant as a state check over every chunk the run built (independent of the cut-time check that refuses)
         int overhangColumns = store.ExactWorld?.WorldOverhangColumns() ?? 0;
-        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
+        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
         File.AppendAllText(Path.Combine(outDir, "summary.md"), tail);
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
@@ -129,6 +129,7 @@ static class Program
         double exact = ok.Sum(r => r.ExactRemovedM3), booked = ok.Sum(r => r.BookedM3);
         var sb = new StringBuilder();
         sb.AppendLine($"cuts {log.Count}, exact {ok.Count}, refused (would overhang) {log.Count(r => r.Refused)}, fall-backs {log.Count(r => r.FellBack)}, overhang cells committed {log.Sum(r => r.OverhangCells)}, seam mismatches {log.Sum(r => r.SeamMismatches)}, wall {wall:F1} s");
+        sb.AppendLine(FormattableString.Invariant($"empty shells removed: {log.Sum(r => r.EmptyShells)}, seam snaps {log.Sum(r => r.SeamSnaps)}, seam splits {log.Sum(r => r.SeamSplits)}"));
         sb.AppendLine(FormattableString.Invariant($"per cut ms: mean {ms.DefaultIfEmpty(0).Average():F1}, p50 {Q(ms, 0.5):F1}, p95 {Q(ms, 0.95):F1}, max {ms.DefaultIfEmpty(0).Max():F1}"));
         sb.AppendLine(FormattableString.Invariant($"volume: exact {exact:F0} m3, booked {booked:F0} m3 ({100 * (booked - exact) / Math.Max(1, exact):F2} %)"));
         sb.AppendLine("| phase | sum s | % of cut wall | p50 ms | p95 ms |");

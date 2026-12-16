@@ -68,6 +68,8 @@ namespace LigniteDesktop
         public bool IsBlockedDownstream { get; private set; }
         /// <summary> true while the machine is stopped (failure or maintenance) </summary>
         public bool IsDown => Timeline != null ? CurrentDowntime != DowntimeReason.None : Availability != null && !Availability.IsUp;
+        /// <summary> Human-readable operating status: reports Down during breakdowns/maintenance and Blocked on belt interlock instead of the last Phase. </summary>
+        public string StatusLabel => IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         public double BlockedSeconds { get; private set; }
         public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
         bool _interlocks;
@@ -351,17 +353,17 @@ namespace LigniteDesktop
             double stationFloorZ = Z - deepWin;
             // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
             double rTerraceOut = tanB > 0.05
-                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
+                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, MaxTerraceBatterOffsetM)
                 : rOut;
 
             // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
             // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
             // thin-shaving quantization loss) and exact signed capacity accounting.
             float stripRad = double.IsInfinity(_digBudgetBankM3)
-                ? 0.14f
-                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
-            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
-            int maxStrips = 32;
+                ? MaxStripAngleRadF
+                : Math.Clamp(MinStripAngleRadF * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / StripWidthReferenceBankM3)), MinStripAngleRadF, MaxStripAngleRadF);
+            float airBudgetRad = MathF.Max(stripRad, AirSlewRateRadPerS * simDt);
+            int maxStrips = MaxStripsPerStep;
 
             IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
@@ -378,23 +380,28 @@ namespace LigniteDesktop
 
                 float prevFront = _cutFrontSlew;
                 float nextFront = Math.Clamp(prevFront + _slewDir * stripRad, lo, hi);
-                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
-                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
                 float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
+                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                // ground above the wheel's reach inside this strip: the cut would leave it hanging over the cut (refused). Skip the strip like air; the face
-                // above the reach needs a machine on a higher bench (counted, shown in the dig summary)
+                // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
+                // radius back before the wall instead of skipping the whole angular wedge (which would leave uncut
+                // noses or thin radial fins). Skip only when even the inner clearance would overhang.
+                // Applies to all dig modes so HeightGrid and ExactBoolean share the same safe-reach plan.
                 double removed = 0.0;
                 List<int> cutTiles;
-                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) {
+                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                bool pulledBack = rCutOut >= 0.0 && rCutOut < rTerraceOut - 1e-3;
+                if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
-                } else
-                    cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out removed,
-                        maxVolumeM3: double.PositiveInfinity);
+                } else {
+                    cutTiles = CarveStripWithPullback(store, Pos.X, Pos.Y, midWorld, halfArc, rIn, ref rCutOut, ref pulledBack,
+                        ActiveTerraceFloorZ, window, tanB, out removed);
+                }
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 
@@ -412,7 +419,7 @@ namespace LigniteDesktop
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rCutOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -506,6 +513,123 @@ namespace LigniteDesktop
             double r2 = rOut * rOut - rIn * rIn;
             double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
             return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
+        }
+
+        /// <summary>
+        /// Radial expansion (m) applied when probing <see cref="ExactDigWorld.CertainlyOverhangs"/> so
+        /// sub-metre facets between 1 m DEM cells just outside the nominal sector arc are caught before cutting.
+        /// </summary>
+        public const double OverhangRadialBufferM = 2.5;
+
+        /// <summary>
+        /// Fixed angular expansion (rad, ~1.15 deg, ~1.7 m arc at 85 m reach) applied when probing <see cref="ExactDigWorld.CertainlyOverhangs"/>.
+        /// Keeping this buffer constant restores strict monotonicity of the overhang predicate in the outer radius.
+        /// </summary>
+        public const double OverhangAngularBufferRad = 0.020;
+
+        /// <summary>
+        /// Additional radial pullback safety back-off (m) applied when a strip hits ground above reach,
+        /// keeping the cut wall clear of the 1 m grid boundary at the foot of a taller bench.
+        /// </summary>
+        public const double OverhangSafetyBackoffM = 2.0;
+
+        /// <summary>
+        /// Minimum radial cut width (m) beyond <c>rIn</c> required for a pulled-back cut (<c>rMin = rIn + MinPulledBackWidthM</c>).
+        /// </summary>
+        public const double MinPulledBackWidthM = 2.0;
+
+        /// <summary> Bisection iterations used to locate the largest safe outer cut radius (10 steps = ~0.07 m resolution over 70 m). </summary>
+        public const int SafeReachBisectionIterations = 10;
+
+        /// <summary> Maximum angular width (rad) of a single cutting strip in <see cref="Step"/> (~8 deg). </summary>
+        const float MaxStripAngleRadF = 0.14f;
+
+        /// <summary> Strip angular width (rad) at a dig budget of <see cref="StripWidthReferenceBankM3"/> bank m3; grows with the square root of the budget up to <see cref="MaxStripAngleRadF"/>. </summary>
+        const float MinStripAngleRadF = 0.025f;
+
+        /// <summary> Dig budget (bank m3) at which the strip width equals <see cref="MinStripAngleRadF"/>. </summary>
+        const double StripWidthReferenceBankM3 = 120.0;
+
+        /// <summary> Slew allowance (rad per simulated second) for sweeping air between cuts: a step may advance the front by at least this times its duration. </summary>
+        const float AirSlewRateRadPerS = 0.022f;
+
+        /// <summary> Maximum number of strips cut in one <see cref="Step"/> call. </summary>
+        const int MaxStripsPerStep = 32;
+
+        /// <summary> Largest outward shift (m) of an upper terrace's outer radius along the batter plane. </summary>
+        const double MaxTerraceBatterOffsetM = 65.0;
+
+        /// <summary> Angular overlap (rad) added to each side of a strip so neighbouring strips leave no uncut seam. </summary>
+        const float StripOverlapRad = 0.003f;
+
+        /// <summary> Minimum half angular width (rad) of a strip's cutter sector. </summary>
+        const float MinStripHalfArcRad = 0.006f;
+
+        /// <summary> A radial pullback retry must reduce the outer radius by at least this much (m) from the current one, otherwise the retry loop stops. </summary>
+        const double MinPullbackProgressM = 0.5;
+
+        /// <summary>
+        /// Non-cumulative radial pullback step offsets (m) tried on ExactBoolean overhang refusal.
+        /// Capped at 2.0 m so even a sub-metre ExactBoolean refusal never introduces a large radial fin between neighbouring strips.
+        /// </summary>
+        public static readonly double[] RefusalPullbackStepsM = { 1.0, 2.0 };
+
+        /// <summary>
+        /// Finds the largest safe outer cut radius in <c>[rIn + MinPulledBackWidthM, rDesiredOut]</c> whose swept volume does not
+        /// extend under ground higher than <c>floorZ + window</c>. Uses fixed radial (<see cref="OverhangRadialBufferM"/>) and
+        /// angular (<see cref="OverhangAngularBufferRad"/>) probe buffers so the predicate is strictly monotone in <c>rOut</c>.
+        /// Returns <c>-1</c> if even the minimum radius would overhang (caller skips the strip).
+        /// </summary>
+        public static double ResolveSafeReachWithoutOverhang(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
+        {
+            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                    rIn, rDesiredOut + OverhangRadialBufferM, floorZ, window, tanBatter))
+                return rDesiredOut;
+            double rMin = rIn + MinPulledBackWidthM;
+            if (rDesiredOut <= rMin) return -1.0;
+            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                    rIn, rMin + OverhangRadialBufferM, floorZ, window, tanBatter))
+                return -1.0;
+
+            double good = rMin;
+            double bad = rDesiredOut;
+            for (int iter = 0; iter < SafeReachBisectionIterations; ++iter) {
+                double mid = 0.5 * (good + bad);
+                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                        rIn, mid + OverhangRadialBufferM, floorZ, window, tanBatter))
+                    bad = mid;
+                else
+                    good = mid;
+            }
+            return Math.Max(rMin, good - OverhangSafetyBackoffM);
+        }
+
+        /// <summary>
+        /// Cuts one strip out to <paramref name="rCutOut"/>. On an ExactBoolean overhang refusal it retries with the outer radius stepped back by
+        /// <see cref="RefusalPullbackStepsM"/> (non-cumulative, from the first radius, never below <c>rIn + </c><see cref="MinPulledBackWidthM"/>), so sub-metre facets between 1 m grid
+        /// samples that graze the cut's top cost a pulled-back strip instead of a refusal. Retries are counted in <see cref="DgmTileStore.PullbackRetries"/>;
+        /// <see cref="DgmTileStore.RefusedCuts"/> and the dig log get one entry only if every retry is refused as well. <paramref name="rCutOut"/> returns the radius cut.
+        /// </summary>
+        internal static List<int> CarveStripWithPullback(DgmTileStore store, double px, double py, double axis, double halfArc, double rIn,
+            ref double rCutOut, ref bool pulledBack, double floorZ, double window, double tanB, out double removed)
+        {
+            var cutTiles = store.Carve(px, py, axis, halfArc, halfArc, rIn, rCutOut, floorZ, window, tanB, out removed,
+                maxVolumeM3: double.PositiveInfinity, deferRefusalCount: true);
+            double rBaseOut = rCutOut;
+            for (int pb = 0; store.DigMode == DigMode.ExactBoolean && store.HasPendingRefusal && pb < RefusalPullbackStepsM.Length; ++pb) {
+                double nextR = Math.Max(rIn + MinPulledBackWidthM, rBaseOut - RefusalPullbackStepsM[pb]);
+                if (nextR >= rCutOut - MinPullbackProgressM) break;
+                store.NotePullbackRetry();
+                rCutOut = nextR;
+                pulledBack = true;
+                cutTiles = store.Carve(px, py, axis, halfArc, halfArc, rIn, rCutOut, floorZ, window, tanB, out removed,
+                    maxVolumeM3: double.PositiveInfinity, deferRefusalCount: true);
+            }
+            if (store.HasPendingRefusal) store.CommitPendingRefusal();
+            else if (pulledBack) store.NotePulledBackStrip();
+            return cutTiles;
         }
 
         static float MoveToward(float current, float target, float maxDelta)
