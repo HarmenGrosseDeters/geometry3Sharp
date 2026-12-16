@@ -160,6 +160,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |
+| [Clipper64ReuseBenchmark](Clipper64ReuseBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `[ThreadStatic] Clipper64` reuse in `Clipper2Polygons` (#2845) |
 | [SparseCholeskyBenchmark](SparseCholeskyBenchmark/README.md) | `SparseCholesky` AMD ordering, symbolic/numeric factorization, and solve timings |
 | [SparseSquareBenchmark](SparseSquareBenchmark/README.md) | `SymmetricSparseMatrix.Square` / `Multiply` timings and the product bits of repeated runs |
 | [MultiscaleCholeskyProbe](MultiscaleCholeskyProbe/README.md) | Research spike: multiscale incomplete Cholesky, FSAI and approximate elimination as PCG preconditioners against the direct `SparseCholesky` |
