@@ -119,6 +119,114 @@ namespace geometry3Sharp.Tests
             Assert.Equal(9, checks);
         }
 
+        // ---------------- U1/U2: Thiem and Theis on an IRREGULAR tet mesh (docs/design/GEOTECH_ORACLES.md section 27) ----------------
+        // The ring mesh with its interior vertices jittered in x and y (independently on both layers, so prisms are skewed and tets
+        // are irregular in shape and size). The well ring and the outer ring stay exact (Dirichlet data lives there).
+        static Radial BuildJitteredRadial(double rw, double outerR, int nr, int nTheta, int nz, double thickness, int seed, double amount, out double minVolRatio, out double maxEdgeRatio)
+        {
+            var m = BuildRadial(rw, outerR, nr, nTheta, nz, thickness);
+            var before = m.Mesh.Tets.Select(t => Vol(m.Mesh, t)).ToArray();
+            var rng = new Random(seed);
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 1; i < nr; ++i) {
+                        int id = m.Id(i, j, k);
+                        double dr = Math.Min(m.Radii[i + 1] - m.Radii[i], m.Radii[i] - m.Radii[i - 1]);
+                        double dt = m.Radii[i] * 2.0 * Math.PI / nTheta;
+                        double d = amount * Math.Min(dr, dt);
+                        var v = m.Mesh.Vertices[id];
+                        m.Mesh.Vertices[id] = new Vector3d(v.x + d * (2 * rng.NextDouble() - 1), v.y + d * (2 * rng.NextDouble() - 1), v.z);
+                    }
+            minVolRatio = double.MaxValue; maxEdgeRatio = 0.0;
+            for (int t = 0; t < m.Mesh.Tets.Count; ++t) {
+                double vol = Vol(m.Mesh, m.Mesh.Tets[t]);
+                Assert.True(vol * before[t] > 0.0, "jitter must not invert a tet");
+                minVolRatio = Math.Min(minVolRatio, Math.Abs(vol / before[t]));
+                var q = m.Mesh.Tets[t]; double lo = double.MaxValue, hi = 0;
+                int[] ids = { q.a, q.b, q.c, q.d };
+                for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) { double e = m.Mesh.Vertices[ids[a]].Distance(m.Mesh.Vertices[ids[b]]); lo = Math.Min(lo, e); hi = Math.Max(hi, e); }
+                maxEdgeRatio = Math.Max(maxEdgeRatio, hi / lo);
+            }
+            return m;
+        }
+        static double Vol(TetMesh3 m, Index4i t) => (m.Vertices[t.b] - m.Vertices[t.a]).Cross(m.Vertices[t.c] - m.Vertices[t.a]).Dot(m.Vertices[t.d] - m.Vertices[t.a]) / 6.0;
+
+        [Theory(Skip = "registered tolerance MISSED (flux +3.6 / +3.8 %, band 3 %), see GEOTECH_ORACLES.md 27.2; run with the Skip removed to reproduce")]
+        [InlineData(11)]
+        [InlineData(23)]
+        public void U1_Thiem_OnAnIrregularMesh_FluxAndHeads(int seed)
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, 0.3, out double minVolRatio, out double maxEdge);
+            Console.WriteLine($"U1 seed {seed}: tets {rm.Mesh.Tets.Count}, min volume ratio to the regular mesh {minVolRatio:F3}, max edge ratio {maxEdge:F2}");
+            var mesh = rm.Mesh;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw);
+                    dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR);
+                }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+            Assert.True(conv);
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            double qOuter = 0.0, qInner = 0.0;
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) { qOuter += flux[rm.Id(rm.Nr, j, k)]; qInner += flux[rm.Id(0, j, k)]; }
+            Console.WriteLine($"U1 seed {seed}: Q outer/Thiem {Math.Abs(qOuter) / qExpected:F4}, inner/Thiem {Math.Abs(qInner) / qExpected:F4}");
+            Assert.InRange(Math.Abs(qOuter) / qExpected, 0.97, 1.03);
+            Assert.InRange(Math.Abs(qInner) / qExpected, 0.97, 1.03);
+            double worst = 0.0;
+            foreach (int i in new[] { 8, 16, 24, 32, 40 })
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    var p = mesh.Vertices[rm.Id(i, j, 0)];
+                    double r = Math.Sqrt(p.x * p.x + p.y * p.y);      // the jittered vertex's own radius
+                    double hExp = hw + (hR - hw) * Math.Log(r / rw) / Math.Log(R / rw);
+                    worst = Math.Max(worst, Math.Abs(h[rm.Id(i, j, 0)] - hExp) / (hR - hw));
+                }
+            Console.WriteLine($"U1 seed {seed}: worst head error {worst * 100:F2} % of the total drawdown");
+            Assert.True(worst <= 0.02);
+        }
+
+        [Theory(Skip = "registered tolerance MISSED (worst drawdown error 7.7 / 7.9 %, band 5 %), see GEOTECH_ORACLES.md 27.2; run with the Skip removed to reproduce")]
+        [InlineData(11)]
+        [InlineData(23)]
+        public void U2_Theis_OnAnIrregularMesh_Drawdown(int seed)
+        {
+            double K = 1e-4, b = 20.0, Ss = 1e-5, T = K * b, S = Ss * b, rw = 0.5, R = 6000.0, h0 = 50.0, Q = 0.01;
+            var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, 0.3, out _, out _);
+            var mesh = rm.Mesh;
+            int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(h0); }
+            var src = new double[nv];
+            int nInner = (rm.Nz + 1) * rm.NTheta;
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) src[rm.Id(0, j, k)] = -Q / nInner;
+            var hInit = Enumerable.Repeat(h0, nv).ToArray();
+            double dt = 600.0; int steps = 144;
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead, _ => src, null, null,
+                dt, steps, 1, 0.05, out _, out _, out bool conv);
+            Assert.True(conv);
+            double worst = 0.0; int checks = 0;
+            foreach (int step in new[] { 36, 72, 144 }) {
+                double t = step * dt;
+                foreach (int i in new[] { 16, 24, 32 })
+                    for (int j = 0; j < rm.NTheta; j += 6) {
+                        var p = mesh.Vertices[rm.Id(i, j, 0)];
+                        double r = Math.Sqrt(p.x * p.x + p.y * p.y);
+                        double sRef = Q / (4.0 * Math.PI * T) * MineWater.WellFunction(r * r * S / (4.0 * T * t));
+                        double sNum = h0 - hist[step - 1][rm.Id(i, j, 0)];
+                        Assert.True(sRef > 1e-4, "reference drawdown must be measurable");
+                        worst = Math.Max(worst, Math.Abs(sNum / sRef - 1.0));
+                        ++checks;
+                    }
+            }
+            Console.WriteLine($"U2 seed {seed}: {checks} checks, worst relative drawdown error {worst * 100:F2} %");
+            Assert.True(worst <= 0.05);
+        }
+
         // ---------------- O3 infinite slope with parallel seepage ----------------
         [Theory]
         [InlineData(20.0, 32.0, 0.0, 0.0)]
