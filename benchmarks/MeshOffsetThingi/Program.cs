@@ -205,6 +205,28 @@ static class Program
         double gdev; int gunc;
         bool gcert = MeshOffset.CertifyBand(input, g, signedDistance, tol, out gdev, out gunc);
         row["pg_certified"] = gcert; row["pg_dev_over_d"] = gdev / dd; row["pg_unc_tris"] = gunc; row["pg_accepted"] = accepted; row["pg_rejected"] = rejected;
+        // control: the same guarded rule, but every accepted move goes in a random direction of the same length instead of onto the surface (deterministic seed)
+        DMesh3 cm = new DMesh3(op.Result); int cacc = 0;
+        var crng = new Random(12345);
+        foreach (int vid in cm.VertexIndices()) {
+            Vector3d v = cm.GetVertex(vid);
+            double dsq; int tid = tree.FindNearestTriangle(v, out dsq);
+            if (tid == DMesh3.InvalidID) continue;
+            Vector3d q = MeshQueries.TriangleDistance(input, tid, v).TriangleClosest;
+            Vector3d dir = v - q; double len = dir.Length;
+            if (!(len > 1e-12 * dd)) continue;
+            double mv = (q + dd * dir / len - v).Length;
+            if (mv <= 0.02 * dd || mv > 0.5 * dd) continue;
+            Vector3d rd = new Vector3d(crng.NextDouble() - 0.5, crng.NextDouble() - 0.5, crng.NextDouble() - 0.5); if (rd.Length < 1e-9) continue; rd = rd.Normalized;
+            Vector3d nv = v + mv * rd;
+            var oldN = new List<Vector3d>(); var oldA = new List<double>(); var tris = new List<int>();
+            foreach (int t in cm.VtxTrianglesItr(vid)) { tris.Add(t); oldN.Add(cm.GetTriNormal(t)); oldA.Add(cm.GetTriArea(t)); }
+            cm.SetVertex(vid, nv); bool ok = true;
+            for (int i = 0; i < tris.Count && ok; ++i) { Vector3d nn = cm.GetTriNormal(tris[i]); double na = cm.GetTriArea(tris[i]); if (!(nn.Dot(oldN[i]) > 0.7) || !(na >= 0.25 * oldA[i])) ok = false; }
+            if (ok) cacc++; else cm.SetVertex(vid, v);
+        }
+        double cdev; int cunc; bool ccert = MeshOffset.CertifyBand(input, cm, signedDistance, tol, out cdev, out cunc);
+        row["pn_certified"] = ccert; row["pn_dev_over_d"] = cdev / dd; row["pn_unc_tris"] = cunc; row["pn_accepted"] = cacc; row["tol_over_d"] = tol / dd;
         string gnc = MeshRobustRepair.NotCleanReason(g, true); row["pg_not_clean"] = string.IsNullOrEmpty(gnc) ? "" : Head(gnc);
         string nc = MeshRobustRepair.NotCleanReason(m, true); row["pj_not_clean"] = string.IsNullOrEmpty(nc) ? "" : Head(nc);
     }
