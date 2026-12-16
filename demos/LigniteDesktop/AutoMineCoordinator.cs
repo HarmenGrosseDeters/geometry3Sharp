@@ -1525,8 +1525,8 @@ namespace LigniteDesktop
 
         /// <summary> R2: excavators throttle their dig rate to the face belt's buffer fill (AutoExcavatorUnit.ThrottleToBelt) </summary>
         public bool ThrottleExcavatorsToBelt { get; set; } = true;
-        /// <summary> fleet B+C (concept doc 9.12): spreaders and the belts that feed them take the cited spreader class rating (<see cref="CitedRatings"/>); false keeps the legacy 10,000 loose m3/h </summary>
-        public bool CitedSpreaderClass { get; set; }
+        /// <summary> fleet B+C (concept doc 9.12): spreaders and the belts that feed them take the cited spreader class rating (<see cref="CitedRatings"/>); false keeps the legacy 10,000 loose m3/h (owner choice B+C, 2026-12-16) </summary>
+        public bool CitedSpreaderClass { get; set; } = true;
         /// <summary> R2b: excavators deliver each cut at their dig rate (<see cref="AutoExcavatorUnit.WheelFeed"/>) </summary>
         public bool ExcavatorWheelFeed { get; set; } = true;
 
