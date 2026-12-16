@@ -2462,5 +2462,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, steepOnRight));    // asked for the steep side: switched
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, !steepOnRight));   // asked for the level side: kept
         }
+
+        /// <summary> A spreader whose crawler path is blocked by ridges on both sides turns round within a few metres and never reaches the bench end: it still ends the pass, so the dump bench is moved (Hambach 120 h: 0 shift attempts, one spreader stalled for no room for 20 h) </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Spreader_BoxedInByRidges_EndsItsPass_AndFlatGroundDoesNotBoxItIn(bool ridges)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (ridges && Math.Abs(y - 200.0) > 20.0 && ((x - 500.0) % 40.0) > 20.0 ? 3.0 : 0.0));
+            var net = new ConveyorNetwork(); var sp = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(500f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
+            sp.ResetToConveyor(store, net.DumpBenchSegment); sp.BufferBankM3 = double.MaxValue;
+            net.EnqueueCut(new double[] { 300000.0, 300000.0, 0.0, 0.0, 0.0 });
+            int wraps = 0; double mn = 1e9, mx = 0;
+            for (int i = 0; i < 20000; ++i) { net.Step(1.0, sp); sp.Step(1.0, store, net.DumpBenchSegment, out _); if (sp.ConsumePassWrapped()) ++wraps; mn = Math.Min(mn, sp.BswDistanceM); mx = Math.Max(mx, sp.BswDistanceM); }
+            if (ridges) { Assert.True(mx - mn < 20.0, $"canary: the ridges must box the spreader in, range {mn:F0}..{mx:F0}"); Assert.True(wraps >= 1, "a boxed-in spreader must end its pass"); }
+            else Assert.True(mx - mn > 40.0, $"flat ground must not box the spreader in, range {mn:F0}..{mx:F0}");
+        }
     }
 }

@@ -530,6 +530,9 @@ namespace LigniteDesktop
                         TravelDirection = -TravelDirection;
                         _targetBswDistM = BswDistanceM;
                         State = SpreaderState.DumpingSlew;
+                        // a pass also ends where the crawler cannot go on: a spreader that turns round between two blocked ends within a few metres has finished
+                        // what the ground around it allows (the dump bench is then moved like at the end of the bench), it does not wait for the bench end it can never reach
+                        if (_passDumpedBankM3 >= 25_000.0 || StalledPassComplete()) { _passWrapped = true; _passDumpedBankM3 = 0.0; }
                     } else if (Math.Abs(rem) <= maxStep) {
                         BswDistanceM = _targetBswDistM;
                         State = SpreaderState.DumpingSlew;
@@ -563,7 +566,7 @@ namespace LigniteDesktop
             if (_failedCooldownS > 0 && !flushAll) {
                 // the last dump found no room here: do not try again until the discharge point has moved (or a few minutes passed)
                 if (Vector2.DistanceSquared(DischargeTip, _lastFailedTip) > 4f) _failedCooldownS = 0;
-                else { if (hasWork) StalledSeconds += simDt; return; }
+                else { if (hasWork) { StalledSeconds += simDt; NoRoomStreakSeconds += simDt; } return; }
             }
             _dumpBudgetM3 = Math.Min(_dumpBudgetM3 + CapacityBankM3PerHour * Math.Max(0.0, simDt) / 3600.0, 4.0 * minBatch);
             if (PendingBankM3 >= minBatch && (flushAll || _dumpBudgetM3 >= minBatch)) {
@@ -602,6 +605,7 @@ namespace LigniteDesktop
                     _failedCooldownS = 600.0;
                     ++_failedAttemptsHere;
                 } else if (placedLoose > 1.0) {
+                    NoRoomStreakSeconds = 0.0;
                     _failedAttemptsHere = 0;
                     _endReversalsWithoutDump = 0;
                 }
