@@ -315,3 +315,5 @@ UI-matched 24 h (`record --ui`, exact dig, planned blocks):
 | refused cuts | 77 | 76 |
 
 The layout rule does what it claims: the deep-dump spreader now travels along its bench. It does not pass check 1 of 9.3: Absetzer_1 is stalled for 16 % of the run, twice as long as before, on a bench with less room. Cause not yet measured. Candidates: the shorter bench fills sooner, and there is still no planned shift. Next comes the rest of 9.2: blocks with target surfaces and a planned shift. The refusals are a separate finding (the reach check judged a steeper face than the cut gets; separate PR).
+
+A 3 h `record --ui --trace` run reports the same critical outside-basin anomaly with and without the rule. Absetzer_2, the recultivation high dump, stands on the unmined plateau from t = 0. That comes from where its dump bench is chosen, not from the crawler track: a separate defect.
