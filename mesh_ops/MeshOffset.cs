@@ -177,8 +177,8 @@ namespace gs
         /// <summary> result triangles whose band bound, after MaxBandSplitDepth splits, is above BandTolerance </summary>
         public int UncertifiedTriangles;
         /// <summary>
-        /// Opt-in (default false, #2623): when the result is not band certified, the cells around the uncertified triangles are contoured once at half the cell
-        /// (the transition to the coarse cells is that of DualContouring.SetRefinement) and the refined result is kept only if it is closed and manifold, no
+        /// Opt-in (default false, #2623): when the result is not band certified, the cells around the uncertified triangles are contoured again at half the cell, and, if some
+        /// are still uncertified, those cells and the first round's at a quarter of it (two rounds at most; the transition to the coarse cells is that of DualContouring.SetRefinement) and the refined result is kept only if it is closed and manifold, no
         /// worse in SelfIntersectionFree and degenerate triangles, and has a lower BandDeviation (or the same with fewer uncertified triangles). BandTolerance stays
         /// that of the requested cell (half of it by default), so a refined result certifies where the finer cells bring the bound below it. Changes the output
         /// only where it is on and the result was not certified. RefinedCells is the number of coarse cells refined in a kept result.
@@ -572,9 +572,15 @@ namespace gs
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles);
             phase("band");
             if (RefineUncertified && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
-                DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, edgeSideLast, tree, mesh, result, badTriangles, d, tol, selfFree,
-                    ref dev, ref unc);
-                if (refined != null) { result = refined; selfFree = SelfIntersectionFree; }
+                // up to two rounds: half the cell around the uncertified triangles, then a quarter of it around those still uncertified (and the first round's cells)
+                List<Vector3i> region = null;
+                for (int round = 0; round < 2 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
+                    var nextBad = new List<int>();
+                    DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
+                        2 << round, ref region, ref dev, ref unc, nextBad);
+                    if (refined == null) break;
+                    result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad;
+                }
                 phase("refine");
             }
 
@@ -616,18 +622,21 @@ namespace gs
         }
 
 
-        // (#2623) One refinement of the cells around the uncertified triangles at half the cell, kept only where it is no worse (RefineUncertified). The
-        // fields RefinedCells, RefineFlaggedCells, NonManifoldTriangles and SelfIntersectionFree describe the returned mesh; null: the first result stays
-        DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, double edgeSide, DMeshAABBTree3 tree,
-            DMesh3 input, DMesh3 first, List<int> bad, double d, double tol, bool firstSelfFree, ref double dev, ref int unc)
+        // (#2623) One refinement of the cells around the uncertified triangles (and the cells of an earlier round, region) at the factor F (2 or 4) of the cell,
+        // kept only where the band bound is lower (RefineUncertified). The fields RefinedCells, RefineFlaggedCells, NonManifoldTriangles and SelfIntersectionFree
+        // describe the returned mesh; null: the first result stays. region and bad: the refined cells and the uncertified triangles of the returned mesh
+        DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
+            DMesh3 input, DMesh3 first, List<int> bad, double d, double tol, bool firstSelfFree, int F, ref List<Vector3i> priorRegion, ref double dev, ref int unc, List<int> newBad)
         {
-            const int F = 2;
+            int log2F = F == 2 ? 1 : 2;
             double ad = Math.Abs(d);
             var candidate = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in cells) candidate.Add(pack(c.x, c.y, c.z));
             // the cells of the vertices of the uncertified triangles and their neighbours (a vertex lies in its cell, up to the rounding of the division)
             var regionKeys = new HashSet<long>(EdgeKeyComparer.Instance);
             var region = new List<Vector3i>();
+            if (priorRegion != null)
+                foreach (Vector3i c in priorRegion) if (regionKeys.Add(pack(c.x, c.y, c.z))) region.Add(c);
             foreach (int tid in bad) {
                 Index3i t = first.GetTriangle(tid);
                 for (int k = 0; k < 3; ++k) {
@@ -651,7 +660,7 @@ namespace gs
             double hf = h / F, cap = ad + 2 * h, reach = 1.5 * hf;
             var cache = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
             Func<Vector3i, double> fine = (Vector3i n) => {
-                if (((n.x | n.y | n.z) & 1) == 0 && true) return nodeValue(new Vector3i(n.x >> 1, n.y >> 1, n.z >> 1));
+                if (((n.x | n.y | n.z) & (F - 1)) == 0) return nodeValue(new Vector3i(n.x >> log2F, n.y >> log2F, n.z >> log2F));
                 long key = pack(n.x + (1 << 19), n.y + (1 << 19), n.z + (1 << 19));
                 double val;
                 if (cache.TryGetValue(key, out val)) return val;
@@ -666,8 +675,8 @@ namespace gs
             };
             var fineCells = new List<Vector3i>();
             foreach (Vector3i c in region)
-                for (int o = 0; o < 8; ++o) {
-                    var fc = new Vector3i(F * c.x + (o & 1), F * c.y + ((o >> 1) & 1), F * c.z + ((o >> 2) & 1));
+                for (int o = 0; o < F * F * F; ++o) {
+                    var fc = new Vector3i(F * c.x + (o % F), F * c.y + ((o / F) % F), F * c.z + (o / (F * F)));
                     bool any = false, all = true;
                     for (int q = 0; q < 8; ++q) {
                         bool ins = fine(new Vector3i(fc.x + (q & 1), fc.y + ((q >> 1) & 1), fc.z + ((q >> 2) & 1))) > 0;
@@ -684,10 +693,10 @@ namespace gs
             if (firstSelfFree && !dc.SelfIntersectionFree) return null;
             if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) return null;
             int unc2;
-            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2);
+            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad);
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) return null;
             dev = dev2; unc = unc2;
-            RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
+            priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
             return second;
         }
 
