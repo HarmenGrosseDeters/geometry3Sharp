@@ -26,7 +26,9 @@ namespace gs
     /// outside cells around non-manifold edges and vertices to the inside.
     ///
     /// Guarantees (with the exact predicates of Delaunay3; the result vertices are the triangulation vertices,
-    /// no rounding):
+    /// no rounding; with a moved input, see CenterInput, they hold exactly in the centred frame, and Result is moved back by rounding:
+    /// closed and manifold stay, but the exactly tested parts below (no self-intersection, no contact, the margin, the Hausdorff
+    /// bound of SnapReport) hold up to that rounding):
     ///   - closed, consistently oriented (outwards), 2-manifold, no self-intersections;
     ///   - the input is strictly inside: no outside cell comes closer than 1e-6 * Offset to it (the margin of
     ///     the floating-point distance tests);
@@ -528,16 +530,17 @@ namespace gs
         /// rounding, and with it the near-tie decisions of the refinement, depend on the absolute coordinates: without centering a model at UTM
         /// coordinates gave another wrap than the same model near the origin (#2751: 86 of 118 Thingi models changed at an offset of 350000 m).
         /// With it, an input and its translate by a multiple of the lattice give the same result bit for bit (up to the final move back). The move is
-        /// done only where the subtraction is exact for every coordinate and the input is inside the supported range; otherwise, and for an input whose
+        /// done only where the subtraction is exact for every coordinate and the input and the moved input are inside the supported range; otherwise, and for an input whose
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
-        /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding: for a tet mesh of an input far from the origin whose tets are
-        /// near the ulp of the coordinates, set CenterInput false (the tets can otherwise be inverted by the rounding). Set false for the coordinates of before.
+        /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
+        /// flips or flattens a tet (only for a tet mesh of an input far from the origin whose tets are near the ulp of the coordinates: set CenterInput false
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
         Vector3d centerShift = Vector3d.Zero;
 
         // the lattice multiple to move by (zero: do not move; see CenterInput)
-        Vector3d plan_centering()
+        internal Vector3d plan_centering()
         {
             Vector3d lo = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
             double biggest = 0;
@@ -565,17 +568,22 @@ namespace gs
             if (extent > 0 && extent < biggest * 9.094947017729282e-13) return Vector3d.Zero;
             double diagonal = (hi - lo).Length;
             if (!(diagonal > 0) || double.IsInfinity(diagonal)) return Vector3d.Zero;
-            double lattice = Math.Pow(2, Math.Ceiling(Math.Log(diagonal, 2)));
-            if (lattice < diagonal) lattice *= 2;
+            // (the smallest power of two that is at least the diagonal, from the exponent bits: Math.Log is not exact at powers of two)
+            double lattice = PowerOfTwoAtLeast(diagonal);
+            if (!(lattice >= diagonal)) return Vector3d.Zero;
             Vector3d centre = 0.5 * (lo + hi);
-            Vector3d shift = new Vector3d(Math.Round(centre.x / lattice) * lattice, Math.Round(centre.y / lattice) * lattice, Math.Round(centre.z / lattice) * lattice);
+            // (round half up, not to even: a translate by a lattice multiple must round the same way)
+            Vector3d shift = new Vector3d(Math.Floor(centre.x / lattice + 0.5) * lattice, Math.Floor(centre.y / lattice + 0.5) * lattice, Math.Floor(centre.z / lattice + 0.5) * lattice);
             if (shift.x == 0 && shift.y == 0 && shift.z == 0) return Vector3d.Zero;
             if (!shift.IsFinite) return Vector3d.Zero;
             // (exact subtraction for every coordinate: TwoSum of v and -shift has no error; and no centered coordinate is subnormal)
+            // (and the moved coordinates must pass the range rule of setup() too, outside_range; their extent is that of the input, and their largest magnitude is not above the input's)
+            double mbiggest = 0;
             Func<Vector3d, bool> exact = (q) => {
                 for (int c = 0; c < 3; ++c) {
                     double a = q[c], b = -shift[c], sum = a + b, bb = sum - a, err = (a - (sum - bb)) + (b - bb);
                     if (err != 0 || (sum != 0 && Math.Abs(sum) < MinNormal)) return false;
+                    mbiggest = Math.Max(mbiggest, Math.Abs(sum));
                 }
                 return true;
             };
@@ -585,7 +593,18 @@ namespace gs
             if (Points != null)
                 foreach (Vector3d q in Points)
                     if (!exact(q)) return Vector3d.Zero;
+            if (mbiggest > 0 && (mbiggest < RangeMin || mbiggest > RangeMax)) return Vector3d.Zero;
             return shift;
+        }
+
+        // the smallest power of two that is at least x, exactly from the exponent bits; 0 if x is not a finite normal double or the result is out of [2^-900, 2^1000]
+        internal static double PowerOfTwoAtLeast(double x)
+        {
+            if (!(x >= MinNormal) || double.IsInfinity(x)) return 0;
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int e = (int)((bits >> 52) & 0x7FF) - 1023;
+            int k = (bits & 0xFFFFFFFFFFFFFL) == 0 ? e : e + 1;
+            return k > 1000 || k < -900 ? 0 : BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
         }
 
         bool compute_with_retry()
@@ -3413,18 +3432,22 @@ namespace gs
         /// <summary>
         /// The inside cells of the last successful Compute() as a tetrahedral mesh (docs/design/TET_MESHING.md, stage 0).
         /// The wrap surface is a union of facets of the triangulation, so the inside cells are a valid tetrahedral mesh of the
-        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding; with SnapToInput the boundary is the wrap
+        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with SnapToInput the boundary is the wrap
         /// before the snap, not the snapped Result). Delaunay, positive
-        /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result.
+        /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result, or if the input was moved
+        /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; only for
+        /// tets near the ulp of the coordinates): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
+        /// the rounded ones: the boundary equals Result, and the tets are positive, but the Delaunay property holds in the centred frame only.
         /// </summary>
         public TetMesh3 ExtractTetMesh()
         {
             if (Result == null || Status != WrapStatus.Success || dt == null)
                 return null;
+            bool centered = centerShift.x != 0 || centerShift.y != 0 || centerShift.z != 0;
             var tm = new TetMesh3();
             var map = new Dictionary<int, int>();
             Func<int, int> vid = (v) => {
-                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(dt.GetVertex(v) + centerShift); map[v] = id; }
+                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(centered ? dt.GetVertex(v) + centerShift : dt.GetVertex(v)); map[v] = id; }
                 return id;
             };
             foreach (int c in dt.CellIndices()) {
@@ -3436,8 +3459,20 @@ namespace gs
                     Index3i f = dt.FacetVertices(c, i);
                     tm.BoundaryTriangles.Add(new Index3i(vid(f.a), vid(f.b), vid(f.c)));
                 }
+                // (a moved input: the move back rounds; a tet whose orientation changes (or degenerates) in the moved frame is not a valid tet there)
+                if (centered && orientation_changed(cv, tm.Tets[tm.Tets.Count - 1], tm.Vertices)) return null;
             }
             return tm;
+        }
+
+        // true if the exact orientation of the tet differs between the frame of the wrap (dt) and the moved back vertices
+        bool orientation_changed(Index4i cell, Index4i tet, List<Vector3d> moved)
+        {
+            Vector3d a = dt.GetVertex(cell.a), b = dt.GetVertex(cell.b), c = dt.GetVertex(cell.c), d = dt.GetVertex(cell.d);
+            int before = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+            a = moved[tet.a]; b = moved[tet.b]; c = moved[tet.c]; d = moved[tet.d];
+            int after = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+            return before != after;
         }
 
         /// <summary> max-heap of gates (facet i of inside cell c, with the cell's stamp), by facet radius </summary>

@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 40.0 * scale, EdgeVertices = 8 }.Generate().MakeDMesh();
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(36 * scale, 0, 0), new Vector3d(16 * scale, 16 * scale, 16 * scale)) }.Generate().MakeDMesh();
-            MeshEditor.Append(box, input);
+            MeshEditor.Append(input, box);
             double g = scale * Math.Pow(2, -20);
             foreach (int v in input.VertexIndices()) { Vector3d p = input.GetVertex(v); input.SetVertex(v, new Vector3d(Math.Round(p.x / g) * g, Math.Round(p.y / g) * g, Math.Round(p.z / g) * g)); }
             return input;
@@ -122,33 +122,214 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Moved(Model(), new Vector3d(350000.0, 5650000.0, 350.0));
             var queried = new List<Vector3d>();
             AxisAlignedBox3d bounds = m.GetBounds();
-            var w = new MeshAlphaWrap(m) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, AlphaField = p => { lock (queried) queried.Add(p); return 1e9; } };
+            Func<Vector3d, double> field = p => { lock (queried) queried.Add(p); return 1e9; };
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, AlphaField = field };
             Assert.True(w.Compute());
             string h1 = Hash(w.Result);
             Assert.Same(m, w.Mesh);
             Assert.Equal(bounds.Min, m.GetBounds().Min);
-            Assert.NotNull(w.AlphaField);
+            Assert.Same(field, w.AlphaField);
             Assert.NotEmpty(queried);
             // (the field is asked in world coordinates, inside the input's box and its margin)
             double margin = 10 * w.UsedAlpha;
             Assert.All(queried, p => Assert.True(p.x > bounds.Min.x - margin && p.x < bounds.Max.x + margin && p.y > bounds.Min.y - margin && p.y < bounds.Max.y + margin));
             Assert.True(w.Compute());
             Assert.Equal(h1, Hash(w.Result));
+            Assert.Same(field, w.AlphaField);
         }
 
-        // an input outside the supported range is refused as before (the check is made on the coordinates of the input, not the centered ones)
+        // the default pins the main change of #2897
         [Fact]
-        public void FlatInputFarFromTheOrigin_IsStillRefused()
+        public void CenterInput_IsOnByDefault()
         {
-            var m = new DMesh3();
-            double big = 4.0e9;
-            int a = m.AppendVertex(new Vector3d(big, big, big)), b = m.AppendVertex(new Vector3d(big + 1, big, big)), c = m.AppendVertex(new Vector3d(big, big + 1, big));
-            m.AppendTriangle(a, b, c);
-            var on = new MeshAlphaWrap(m) { MaxThreads = 1, CenterInput = true };
-            var off = new MeshAlphaWrap(m) { MaxThreads = 1, CenterInput = false };
-            bool okOn = on.Compute(), okOff = off.Compute();
-            Assert.Equal(off.Status, on.Status);
-            Assert.Equal(okOff, okOn);
+            Assert.True(new MeshAlphaWrap(Model()).CenterInput);
+        }
+
+        // an input outside the supported range is refused as before, also when its moved coordinates would be inside it (kills dropping the range check of plan_centering)
+        [Fact]
+        public void InputFarFromTheOrigin_IsStillRefused()
+        {
+            double size = Math.Pow(2, 100), offset = Math.Pow(2, 130);
+            DMesh3 m = Moved(Model(size), new Vector3d(offset, offset, offset));
+            var on = Wrap(m, true); var off = Wrap(m, false);
+            Assert.False(off.Compute());
+            Assert.False(on.Compute());
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, off.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, on.Status);
+        }
+
+        // an input inside the range whose moved coordinates would leave it is not moved (it is wrapped as before, not refused)
+        [Fact]
+        public void MovedCoordinatesBelowTheRange_NothingIsMoved()
+        {
+            DMesh3 m = Moved(Model(Math.Pow(2, -150)), new Vector3d(Math.Pow(2, -120), Math.Pow(2, -120), Math.Pow(2, -120)));
+            var on = Wrap(m, true); var off = Wrap(m, false);
+            Assert.True(off.Compute());
+            Assert.True(on.Compute());
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Success, on.Status);
+            Assert.Equal(Hash(off.Result), Hash(on.Result));
+        }
+
+        // the lattice is the smallest power of two at least the diagonal, exactly (Math.Log(2^m, 2) is above m for m = 29, 31, 39, ...)
+        [Fact]
+        public void PowerOfTwoAtLeast_IsExact()
+        {
+            for (int m = -900; m <= 999; ++m) {
+                double p = Math.Pow(2, m);
+                Assert.Equal(p, MeshAlphaWrap.PowerOfTwoAtLeast(p));
+                Assert.Equal(2 * p, MeshAlphaWrap.PowerOfTwoAtLeast(p * (1 + Math.Pow(2, -52))));
+                if (m > -900) Assert.Equal(p, MeshAlphaWrap.PowerOfTwoAtLeast(p * (1 - Math.Pow(2, -53))));
+            }
+            Assert.Equal(0.0, MeshAlphaWrap.PowerOfTwoAtLeast(double.Epsilon));
+            Assert.Equal(0.0, MeshAlphaWrap.PowerOfTwoAtLeast(double.PositiveInfinity));
+            Assert.Equal(0.0, MeshAlphaWrap.PowerOfTwoAtLeast(0));
+        }
+
+        // the shift is the nearest lattice multiple, halves up (kills Round, Floor without the half, in every coordinate)
+        [Theory]
+        [InlineData(-0.3, 0.0)]
+        [InlineData(-0.5, 0.0)]
+        [InlineData(-0.6, -1.0)]
+        [InlineData(0.5, 1.0)]
+        [InlineData(1.5, 2.0)]
+        [InlineData(-1.5, -1.0)]
+        [InlineData(2.5, 3.0)]
+        [InlineData(0.3, 0.0)]
+        public void PlanCentering_IsTheNearestLatticeMultiple_HalvesUp(double centreInLattices, double expected)
+        {
+            DMesh3 m = Model();
+            AxisAlignedBox3d b = m.GetBounds();
+            double lattice = Math.Pow(2, Math.Ceiling(Math.Log(b.Diagonal.Length, 2)));
+            Vector3d target = new Vector3d(centreInLattices, -centreInLattices, centreInLattices) * lattice;
+            DMesh3 moved = Moved(m, target - b.Center);
+            Vector3d shift = Wrap(moved).plan_centering();
+            Assert.Equal(expected * lattice, shift.x);
+            Assert.Equal(Math.Floor(-centreInLattices + 0.5) * lattice, shift.y);
+            Assert.Equal(expected * lattice, shift.z);
+        }
+
+        // a collinear cloud of diagonal exactly 2^m: the lattice is the diagonal at every scale (Math.Log(2^k, 2) is above k for k = 29 and others)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-20)]
+        [InlineData(28)]
+        [InlineData(29)]
+        [InlineData(30)]
+        [InlineData(31)]
+        [InlineData(-47)]
+        public void ExactPowerOfTwoDiagonal_IsScaleInvariantBitForBit(int k)
+        {
+            string reference = ScaledHash(0);
+            Assert.Equal(reference, ScaledHash(k));
+        }
+
+        static string ScaledHash(int k)
+        {
+            double s = Math.Pow(2, k);
+            var pts = new List<Vector3d>();
+            for (int i = 0; i <= 8; ++i) pts.Add(new Vector3d((4.75 + i / 8.0) * s, 0, 0));
+            var w = new MeshAlphaWrap(pts) { Alpha = 0.3 * s, Offset = 0.03 * s, MaxThreads = 1 };
+            Assert.True(w.Compute(), w.Error);
+            var h = new System.Text.StringBuilder();
+            foreach (int v in w.Result.VertexIndices()) { Vector3d p = w.Result.GetVertex(v) / s; h.Append(BitConverter.DoubleToInt64Bits(p.x)).Append(',').Append(BitConverter.DoubleToInt64Bits(p.y)).Append(',').Append(BitConverter.DoubleToInt64Bits(p.z)).Append(';'); }
+            h.Append(Topology(w.Result));
+            return h.ToString();
+        }
+
+        // a centre at exactly half a lattice: the translates by k lattices give the same wrap (round half up; Math.Round rounds to even)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CentreAtHalfALattice_TranslatesGiveTheSameWrap(int k)
+        {
+            DMesh3 m = Model();
+            AxisAlignedBox3d b = m.GetBounds();
+            double lattice = Math.Pow(2, Math.Ceiling(Math.Log(b.Diagonal.Length, 2)));
+            Vector3d c = b.Center;
+            DMesh3 half = Moved(m, new Vector3d(0.5 * lattice - c.x, -c.y, -c.z));
+            Assert.Equal(0.5 * lattice, half.GetBounds().Center.x);
+            var w0 = Wrap(half); Assert.True(w0.Compute());
+            var w1 = Wrap(Moved(half, new Vector3d(k * lattice, 0, 0))); Assert.True(w1.Compute());
+            Assert.Equal(Topology(w0.Result), Topology(w1.Result));
+            Assert.Equal(w0.Counts["steiner_points"], w1.Counts["steiner_points"]);
+        }
+
+        // a centre within half a lattice of the origin on the negative side is not moved (kills a floor without the half)
+        [Fact]
+        public void NegativeCentreWithinHalfALattice_IsNotMoved()
+        {
+            DMesh3 m = Model();
+            AxisAlignedBox3d b = m.GetBounds();
+            double lattice = Math.Pow(2, Math.Ceiling(Math.Log(b.Diagonal.Length, 2)));
+            DMesh3 neg = Moved(m, new Vector3d(-0.3 * lattice - b.Center.x, 0.4 * lattice - b.Center.y, -0.3 * lattice - b.Center.z));
+            var on = Wrap(neg, true); var off = Wrap(neg, false);
+            Assert.True(on.Compute()); Assert.True(off.Compute());
+            Assert.Equal(Hash(off.Result), Hash(on.Result));
+        }
+
+        // the invariance over the similarities on the default path: powers of two bit for bit, the others the same wrap up to the rounding
+        [Fact]
+        public void Similarities_GiveTheSameWrap()
+        {
+            DMesh3 m = Moved(Model(), new Vector3d(300.0, 20.0, -10.0));
+            var w0 = Wrap(m); Assert.True(w0.Compute());
+            foreach (Similarity sim in Similarity.All()) {
+                var c = new DMesh3(m, false);
+                foreach (int v in c.VertexIndices()) c.SetVertex(v, sim.Apply(c.GetVertex(v)));
+                var w = Wrap(c); Assert.True(w.Compute(), sim.Name);
+                Assert.True(w.Result.IsClosed(), sim.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result, true));
+                if (sim.IsExact) {
+                    Assert.Equal(Topology(w0.Result), Topology(w.Result));
+                    foreach (int v in w0.Result.VertexIndices())
+                        Assert.Equal(sim.Apply(w0.Result.GetVertex(v)), w.Result.GetVertex(v));
+                } else
+                    Assert.InRange(w.Result.TriangleCount / (double)w0.Result.TriangleCount, 0.8, 1.25);
+            }
+        }
+
+        // a tiny model far from the origin: the move back of ExtractTetMesh rounds; a tet it would invert makes it return null, never an inverted tet
+        [Fact]
+        public void ExtractTetMesh_TinyModelFarFromTheOrigin_HasNoInvertedTet()
+        {
+            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 1.0e-5, EdgeVertices = 8 }.Generate().MakeDMesh();
+            var t = new Vector3d(5.0e6, 5.0e6, 5.0e6);
+            foreach (int v in input.VertexIndices()) input.SetVertex(v, input.GetVertex(v) + t);
+            var off = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, CenterInput = false };
+            Assert.True(off.Compute());
+            TetMesh3 reference = off.ExtractTetMesh();
+            Assert.NotNull(reference);
+            int sign = Orientation(reference, 0);
+            var on = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1 };
+            Assert.True(on.Compute());
+            TetMesh3 tm = on.ExtractTetMesh();
+            // (null is the refusal; a mesh has only tets of the orientation of the reference)
+            if (tm != null)
+                for (int i = 0; i < tm.Tets.Count; ++i) Assert.Equal(sign, Orientation(tm, i));
+            else
+                Assert.True(on.Result != null);
+        }
+
+        static int Orientation(TetMesh3 tm, int i)
+        {
+            Index4i t = tm.Tets[i];
+            Vector3d a = tm.Vertices[t.a], b = tm.Vertices[t.b], c = tm.Vertices[t.c], d = tm.Vertices[t.d];
+            return AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+        }
+
+        // nothing moved: the vertices of ExtractTetMesh are those of the triangulation, the sign of a zero included
+        [Fact]
+        public void ExtractTetMesh_NothingMoved_IsTheSameAsWithoutCentering()
+        {
+            DMesh3 m = Model();
+            var on = Wrap(m, true); var off = Wrap(m, false);
+            Assert.True(on.Compute()); Assert.True(off.Compute());
+            TetMesh3 a = on.ExtractTetMesh(), b = off.ExtractTetMesh();
+            Assert.Equal(b.Vertices.Count, a.Vertices.Count);
+            for (int i = 0; i < a.Vertices.Count; ++i)
+                for (int c = 0; c < 3; ++c)
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(b.Vertices[i][c]), BitConverter.DoubleToInt64Bits(a.Vertices[i][c]));
         }
 
         // the tetrahedral extraction of a wrap is in world coordinates

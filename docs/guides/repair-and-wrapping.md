@@ -214,6 +214,14 @@ else
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
 
+### Position independence (`CenterInput`, default `true`)
+
+The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin. With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap.
+
+- **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
+- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (no contact with the input, the `SnapReport` Hausdorff bound) hold for the centred frame and up to that rounding in the world frame.
+- **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a tet mesh of a model whose tets are near the ulp of its coordinates) it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
+
 ### Triangle Count & Budget on Open Surfaces
 
 - **Scaling on open inputs:** Wrap triangle count scales with `surface area / Alpha^2`, not input triangle count. Open sheets and holes wider than `~2 * Alpha` allow the alpha ball to enter and wrap **both sides** (~2× area at ~2.2× density, costing ~4–5× the time of a closed shell; ~5.6–8.2× with additional soup defects).
