@@ -23,6 +23,7 @@
 // verdict: clean (Apply() true and NotCleanReason empty), not clean, failed (Apply() false, the library says no: no fidelity measures),
 // exception, load-failed. A measure that ran out of its budget (budget_s, default 60 per measure) is NaN and its "*_timeout" flag is set.
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -92,6 +93,24 @@ static class Program
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
+            // PROBE (#2430, 90151 hang): a watchdog on stderr every 20 s: machine, last phase, process CPU time, thread pool counters
+            {
+                string cpu = "";
+                try { foreach (var l in File.ReadLines("/proc/cpuinfo")) if (l.StartsWith("model name")) { cpu = l.Substring(l.IndexOf(':') + 1).Trim(); break; } } catch { }
+                Console.Error.WriteLine("probe_env nproc=" + Environment.ProcessorCount + " cpu=" + cpu + " tp_max=" + ThreadPool.ThreadCount);
+                var wsw = Stopwatch.StartNew();
+                var wd = new Thread(() => {
+                    while (true) {
+                        Thread.Sleep(20000);
+                        string last = "";
+                        try { foreach (var kv in repair.PhaseMilliseconds) last = kv.Key + "=" + kv.Value; } catch { last = "(enumerating)"; }
+                        Console.Error.WriteLine("probe_wd t=" + (wsw.ElapsedMilliseconds / 1000) + " cpu_s=" + (long)Process.GetCurrentProcess().TotalProcessorTime.TotalSeconds
+                            + " tp_threads=" + ThreadPool.ThreadCount + " tp_pending=" + ThreadPool.PendingWorkItemCount + " tp_done=" + ThreadPool.CompletedWorkItemCount + " last_phase=" + last
+                            + " rounds=" + repair.ExactResolveRoundsUsed);
+                    }
+                }) { IsBackground = true };
+                wd.Start();
+            }
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
             // (stderr marker: a case that times out in the measures below has no row, and this line tells Apply() from the measures)

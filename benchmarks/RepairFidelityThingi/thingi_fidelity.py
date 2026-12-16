@@ -106,6 +106,7 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             if m:
                 got[0]["apply_done_ms"] = int(m.group(1))
             got[0]["apply_done"] = bool(m)
+            got[0]["probe_err"] = re.sub(r"/\S+", "<path>", err)[-3000:]   # PROBE (#2430): the watchdog lines of the timed-out process
             stages = re.findall(r"measure_stage (\w+) t_ms=(\d+)", err)
             if stages:
                 got[0]["last_measure_stage"], got[0]["last_measure_stage_ms"] = stages[-1][0], int(stages[-1][1])
