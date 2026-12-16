@@ -1499,6 +1499,21 @@ namespace geometry3Sharp.Tests.LockingStudy
 
         [Trait("Category", "Nightly")]
         [Fact]
+        public void Section25_DeepBase_LimitEquilibriumReference()
+        {
+            // counter-review 25.2 point 3: does the limit-equilibrium reference itself move with the depth of the firm base? (cheap, no FE)
+            if (Environment.GetEnvironmentVariable("G3_S25_DEEP") != "1") return;
+            foreach (double depthH in new[] { 1.0, 2.0, 3.0, 4.0 })
+            {
+                var p = new LimitEquilibrium.Profile { H = 10, Beta = 10 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -10 * depthH };
+                double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
+                double Fn = LimitEquilibrium.MinimiseNonCircular(p, best);
+                Console.WriteLine($"S25DEEP depth below toe {depthH} H: circular {Fc:F4} non-circular Spencer {Fn:F4}");
+            }
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
         public void Section25_LockingProbe()
         {
             if (Environment.GetEnvironmentVariable("G3_S25") != "1") return;
