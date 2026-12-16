@@ -67,7 +67,7 @@ static class Program
         Report(all, outDir, wall);
         // the no-overhang invariant as a state check over every chunk the run built (independent of the cut-time check that refuses)
         int overhangColumns = store.ExactWorld?.WorldOverhangColumns() ?? 0;
-        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
+        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
         File.AppendAllText(Path.Combine(outDir, "summary.md"), tail);
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
