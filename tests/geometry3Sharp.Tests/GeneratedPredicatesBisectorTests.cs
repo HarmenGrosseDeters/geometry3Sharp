@@ -322,40 +322,6 @@ namespace geometry3Sharp.Tests
 
         static bool FitsBound(ExactPoint3[] P) => P.All(p => BigInteger.Abs(p.X) <= M64 && BigInteger.Abs(p.Y) <= M64 && BigInteger.Abs(p.Z) <= M64);
 
-#if NET
-        // The runtime can allocate on the calling thread during one call (a tier-up, OSR or the delegate's call-counting stub; 7528 bytes
-        // on a FixedArith path under the load of the full suite, #2929, the same class as #2002 in GeneratedPredicatesIndirectTests). So
-        // the call is measured up to MeasuredCalls times and the least is taken: a path that really allocates (the BigInteger
-        // fallback) does so on every call, so the least stays above 0 for it and reaches 0 for FixedArith
-        const int MeasuredCalls = 3;
-
-        static long AllocatedByAFixedCall(Func<int> call, ref int result)
-        {
-            long least = long.MaxValue;
-            for (int k = 0; k < MeasuredCalls && least > 0; ++k) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                int r = call();
-                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-                result = r;
-            }
-            return least;
-        }
-#endif
-
-#if NET
-        // #2929: one allocation of the runtime in a measured call is not taken for the BigInteger path; a call that allocates every time still is
-        [Fact]
-        public void AllocatedByAFixedCall_ToleratesOneAllocationOfTheRuntime_NotOneOnEveryCall()
-        {
-            int n = 0, result = 0;
-            object sink = null;
-            Assert.Equal(0, AllocatedByAFixedCall(() => { if (n++ == 0) sink = new byte[1000]; return 1; }, ref result));
-            Assert.Equal(1, result);
-            Assert.True(AllocatedByAFixedCall(() => { sink = new byte[1000]; return 2; }, ref result) > 0);
-            GC.KeepAlive(sink);
-        }
-#endif
-
         /// <summary>
         /// the FixedPoint3 entries equal the BigInteger form and the oracle at the bound, just below it, beyond it and on random
         /// integers; within the bound they allocate nothing (the FixedArith path), beyond it they do (BigInteger)
@@ -380,10 +346,9 @@ namespace geometry3Sharp.Tests
                 Func<Func<int>, int> path = call => {
                     int r = call();
 #if NET
-                    int again = r;
-                    long least = AllocatedByAFixedCall(call, ref again);
-                    Assert.Equal(r, again);
-                    Assert.True(fits ? least == 0 : least > 0, $"fits {fits}, at least {least} bytes allocated in each of the measured calls");
+                    Assert.Equal(r, call());
+                    var (min, max) = AllocationProbe.Measure(call);     // warm-up first, then every measured call (#2953)
+                    Assert.True(fits ? max == 0 : min > 0, $"fits {fits}, {min}..{max} bytes allocated per measured call");
 #endif
                     return r;
                 };
@@ -755,14 +720,11 @@ namespace geometry3Sharp.Tests
             var Q = RandomPoints(rand, 7, 53, 0, false);
             BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
             BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-            long least = long.MaxValue;     // the least of up to 3 measured rounds (a runtime allocation in one call is not the library's, #2929)
-            for (int k = 0; k < MeasuredCalls && least > 0; ++k) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
+            var probe = AllocationProbe.Measure(() => {     // warm-up first, then every measured call allocates 0 (#2953)
                 BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-                BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-            Assert.Equal(0, least);
+                return BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
+            });
+            Assert.Equal(0, probe.Max);
 #endif
         }
 
