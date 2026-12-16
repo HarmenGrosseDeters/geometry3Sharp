@@ -71,6 +71,43 @@ namespace TetCdtReference
             // negative control: the differential comparison sees a cell list that differs in one cell
             var d1 = new Dt3(grid); var d2 = new Dt3(grid); string s1 = Dump(d1), s2 = Dump(d2).Replace(";" + string.Join(",", d2.Cells[d2.Cells.Count - 1]), "");
             Check(s1 != s2, "negative control: a cell list with one cell dropped differs from the original in the comparison");
+            // the Gabriel cache of segment recovery: the same points and chains as the version that re-tests everything; the stale-cache mutant must differ
+            string RunRec(IList<Pt> p, IList<(int, int)> sg)
+            {
+                try { var r = Recovery.Run(p, sg); return string.Join(";", r.Points.Select(q => q.ToString())) + "|" + string.Join(";", r.Chains.Select(c => string.Join(",", c))); }
+                catch (NotTerminated) { return "capped"; } catch (InvalidPlc) { return "invalid"; }
+            }
+            var inputs = new List<(List<Pt>, List<(int, int)>)>();
+            var rg = new Random(2026); for (int c = 0; c < 200; c++) { var (p, sg, t) = FacetTests.RandomPlc(rg); inputs.Add((p, sg)); }
+            { // the surface of a 3 x 3 x 3 grid box as a mesh: vertices on the lattice, quads split into triangles, edges as segments
+                var vid = new Dictionary<(int, int, int), int>(); var vl = new List<Pt>(); var es = new HashSet<(int, int)>();
+                int V(int x, int y, int z) { if (!vid.TryGetValue((x, y, z), out int i)) { i = vl.Count; vid[(x, y, z)] = i; vl.Add(Pt.Int(x, y, z)); } return i; }
+                void E(int a, int b) { es.Add(a < b ? (a, b) : (b, a)); }
+                void Quad(int ox, int oy, int oz, int ux, int uy, int uz, int vx, int vy, int vz)
+                {
+                    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++)
+                    {
+                        int a = V(ox + ux * i + vx * j, oy + uy * i + vy * j, oz + uz * i + vz * j), b = V(ox + ux * (i + 1) + vx * j, oy + uy * (i + 1) + vy * j, oz + uz * (i + 1) + vz * j);
+                        int c = V(ox + ux * (i + 1) + vx * (j + 1), oy + uy * (i + 1) + vy * (j + 1), oz + uz * (i + 1) + vz * (j + 1)), d = V(ox + ux * i + vx * (j + 1), oy + uy * i + vy * (j + 1), oz + uz * i + vz * (j + 1));
+                        E(a, b); E(b, c); E(c, d); E(d, a); E(a, c);
+                    }
+                }
+                Quad(0, 0, 0, 1, 0, 0, 0, 1, 0); Quad(0, 0, 3, 1, 0, 0, 0, 1, 0); Quad(0, 0, 0, 1, 0, 0, 0, 0, 1); Quad(0, 3, 0, 1, 0, 0, 0, 0, 1); Quad(0, 0, 0, 0, 1, 0, 0, 0, 1); Quad(3, 0, 0, 0, 1, 0, 0, 0, 1);
+                inputs.Add((vl, es.OrderBy(x => x).ToList()));
+            }
+            int cap = Recovery.Cap; Recovery.Cap = 400; int okG = 0, killed = 0;
+            try
+            {
+                foreach (var (p, sg) in inputs)
+                {
+                    Recovery.NoGabrielCache = true; string a = RunRec(p, sg); Recovery.NoGabrielCache = false; string b = RunRec(p, sg);
+                    if (a == b) okG++;
+                    Recovery.StaleGabrielCache = true; try { if (RunRec(p, sg) != a) killed++; } finally { Recovery.StaleGabrielCache = false; }
+                }
+            }
+            finally { Recovery.Cap = cap; Recovery.NoGabrielCache = false; Recovery.StaleGabrielCache = false; }
+            Check(okG == inputs.Count, "segment recovery with the Gabriel cache gives the same points and chains as the version that re-tests every pass (" + okG + " of " + inputs.Count + ": 200 registered PLCs and a 3 x 3 x 3 grid box)");
+            Check(killed > 0, "negative control: the stale-cache mutant (a cached Gabriel result is never re-tested against new points) changes the result on " + killed + " inputs");
             Console.WriteLine(fails == 0 ? "DT3 DIFFERENTIAL TESTS OK" : "DT3 DIFFERENTIAL TESTS FAILED " + fails);
             return fails;
         }

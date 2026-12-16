@@ -45,9 +45,12 @@ namespace TetCdtReference
         }
 
         /// <summary>Exact: no other point p with (p-u).(p-v) &lt;= 0, which is the closed diametral ball of u, v.</summary>
-        public static bool IsGabriel(IList<Pt> pts, int u, int v)
+        public static bool IsGabriel(IList<Pt> pts, int u, int v) { return IsGabriel(pts, u, v, 0); }
+
+        /// <summary>The Gabriel test over the points with index at least `from` (the points before it are known not to encroach).</summary>
+        public static bool IsGabriel(IList<Pt> pts, int u, int v, int from)
         {
-            for (int p = 0; p < pts.Count; p++)
+            for (int p = from; p < pts.Count; p++)
             {
                 if (p == u || p == v) continue;
                 var a = Vec(pts[p], pts[u]); var b = Vec(pts[p], pts[v]);   // each scaled by the positive factor w_p * w_other: signs are unaffected
@@ -60,6 +63,9 @@ namespace TetCdtReference
         public static bool Trace;
         /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
         public static bool GabrielOnly;
+        /// <summary>true: every pass re-tests every sub-segment against all points (the first version, the oracle of the cache test). false: the result of the Gabriel test is kept per sub-segment: a sub-segment that is not Gabriel stays so (points are only added), and one that is Gabriel is tested against the points added since.</summary>
+        public static bool NoGabrielCache;
+        public static bool StaleGabrielCache;   // mutant: a cached "Gabriel" is not re-tested against new points
         public static long Deadline = long.MaxValue;   // Stopwatch timestamp after which Fix and the cavity stage throw DeadlineExceeded
         public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds, LastSplits;   // profile counters of Fix
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
@@ -108,6 +114,7 @@ namespace TetCdtReference
             // bounding box of the input: the far points do not change), and the point is inserted last into both. The second order is therefore the input points reversed, then the
             // Steiner points in the order of creation (the first version reversed all points, so a Steiner point came first; both are "another insertion order" for the tie-break).
             Dt3 dt = null, dtRev = null;
+            var gcache = new Dictionary<(int, int), int>();   // sub-segment -> points tested so far (Gabriel up to there), or -1: not Gabriel
             for (;;)
             {
                 Passes++;
@@ -118,7 +125,14 @@ namespace TetCdtReference
                     {
                         if (Mutation == Mutant.SkipSplit) continue;
                         int u = chains[s][k], v = chains[s][k + 1];
-                        long tg = System.Diagnostics.Stopwatch.GetTimestamp(); bool gab = IsGabriel(pts, u, v); GabrielTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tg;
+                        long tg = System.Diagnostics.Stopwatch.GetTimestamp(); bool gab;
+                        if (NoGabrielCache) gab = IsGabriel(pts, u, v);
+                        else
+                        {
+                            var key = (u, v); gcache.TryGetValue(key, out int seen);   // 0 when absent
+                            if (seen < 0) gab = false;
+                            else { gab = StaleGabrielCache && seen > 0 ? true : IsGabriel(pts, u, v, seen); gcache[key] = gab ? pts.Count : -1; }
+                        } GabrielTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tg;
                         if (gab) continue;
                         if (!GabrielOnly)
                         {
