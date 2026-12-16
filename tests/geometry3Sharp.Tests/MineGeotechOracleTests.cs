@@ -443,6 +443,7 @@ namespace geometry3Sharp.Tests
         }
 
         internal static TetMesh3 SlopeMeshGradedForSection19(double H, double betaDeg, double D, double hMin, double hMax, double behindH, double frontH) => SlopeMeshGraded(H, betaDeg, D, hMin, hMax, behindH, frontH);
+        internal static TetMesh3 BoxForSection26(int nx, int ny, int nz, double lx, double ly, double lz) => BuildBoxStatic(nx, ny, nz, lx, ly, lz);
 
         [Theory]
         [InlineData(10.0, 1.0, 2.5)]
@@ -1489,12 +1490,33 @@ namespace geometry3Sharp.Tests.LockingStudy
     /// <summary> docs/design/GEOTECH_ORACLES.md section 25: is plastic-flow locking the cause of the D = 2 overshoot against Spencer? Env gated probe (G3_S25=1), Nightly. </summary>
     public class LockingStudyTests
     {
-        static (double f, int it, bool ok, int tets) Run(double beta, double depth, double hMin, double hMax, bool avg)
+        static (double f, int it, bool ok, int tets) Run(double beta, double depth, double hMin, double hMax, string mode)
         {
             var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, beta, depth, hMin, hMax, 4, 8);
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S25_CAP") ?? "4000"), 1e-3, 0.01, false, 50.0, 4, volumetricAverage: avg);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S25_CAP") ?? "4000"), 1e-3, 0.01, false, 50.0, 4, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
             return (r.StrengthReductionFactor, r.Iterations, r.Ok, mesh.Tets.Count);
+        }
+
+        // Section 26 canary (a)/(d): a confined elastic column under its own weight has the closed-form top settlement gamma H^2 / (2 M), M = E (1 - nu) / ((1 + nu) (1 - 2 nu)); every element must reproduce it
+        [Theory]
+        [InlineData("std", 0.3)]
+        [InlineData("avg", 0.3)]
+        [InlineData("mix", 0.3)]
+        [InlineData("std", 0.45)]
+        [InlineData("avg", 0.45)]
+        [InlineData("mix", 0.45)]
+        public void Section26_Canary_ConfinedElasticColumn_MatchesTheClosedForm(string mode, double nu)
+        {
+            var mesh = MineGeotechOracleTests.BoxForSection26(2, 2, 5, 4.0, 4.0, 10.0);
+            double E = 100_000.0, gamma = 20.0, H = 10.0, M = E * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, 1e9, 0.0, E, nu), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 200, 1e-6, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+            Assert.True(r.Converged, r.Error);
+            double expected = gamma * H * H / (2.0 * M);
+            Console.WriteLine($"S26 canary {mode} nu {nu}: top settlement {r.MaxDisplacementM:E4} expected {expected:E4} ratio {r.MaxDisplacementM / expected:F4}");
+            if (mode == "avg") return;   // documented: the element-averaged volumetric strain is exact only for constant volumetric strain, the column has a linear one (+1.5 % at nu 0.3, +7.5 % at 0.45)
+            Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
         }
 
         [Trait("Category", "Nightly")]
@@ -1522,10 +1544,11 @@ namespace geometry3Sharp.Tests.LockingStudy
             {
                 var p = cs.Split(':'); double h = double.Parse(p[1], CultureInfo.InvariantCulture);
                 bool cut = p[0] == "cut";
-                foreach (bool avg in (Environment.GetEnvironmentVariable("G3_S25_ELEM") ?? "both") == "both" ? new[] { false, true } : new[] { Environment.GetEnvironmentVariable("G3_S25_ELEM") == "avg" })
+                string elem = Environment.GetEnvironmentVariable("G3_S25_ELEM") ?? "both";
+                foreach (string mode in elem == "both" ? new[] { "std", "avg" } : elem.Split('+'))
                 {
-                    var r = cut ? Run(90.0, 3.0, h, 2.5, avg) : Run(10.0, 1.0, h, 5.0, avg);
-                    Console.WriteLine($"S25 {p[0]} hMin {h} {(avg ? "averaged" : "standard")}: F={r.f:F4} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
+                    var r = cut ? Run(90.0, 3.0, h, 2.5, mode) : Run(10.0, 1.0, h, 5.0, mode);
+                    Console.WriteLine($"S25 {p[0]} hMin {h} {mode}: F={r.f:F4} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
                 }
             }
         }

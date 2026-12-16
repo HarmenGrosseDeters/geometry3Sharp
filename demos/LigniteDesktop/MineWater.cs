@@ -2499,11 +2499,15 @@ namespace LigniteDesktop
             if (volumetricAverage)
                 for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a = 0; a < 10; ++a) { Vector3d s = Vector3d.Zero; for (int g = 0; g < 4; ++g) s += dN[c * 40 + g * 10 + a]; mAvg[c * 10 + a] = s * 0.25; } }
             void BBar(Vector3d d, Vector3d mm, double[] B) => VolumetricAverageB(d, mm, B, volumetricWeight);
-            double[] mV = null, kbV = null, qV = null, wV = null, sbar = null, sigEff = null;
+            double[] mV = null, kbV = null, qV = null, wV = null, wRaw = null, pSol = null, sbar = null, sigEff = null; SparseCholesky mChol = null;
             if (nodalVolumetric) {
-                int nv = mesh.Vertices.Count; mV = new double[nv]; kbV = new double[nv]; qV = new double[nv]; wV = new double[nv]; sbar = new double[nt * 4]; sigEff = new double[nt * 24];
+                int nv = mesh.Vertices.Count; mV = new double[nv]; kbV = new double[nv]; qV = new double[nv]; wV = new double[nv]; wRaw = new double[nv]; pSol = new double[nv]; sbar = new double[nt * 4]; sigEff = new double[nt * 24];
                 for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; mV[v] += 0.25 * vol[c]; kbV[v] += 0.25 * vol[c] * (lam[c] + 2.0 * mu[c] / 3.0); } }
                 for (int v = 0; v < nv; ++v) if (mV[v] > 0.0) kbV[v] /= mV[v];
+                // consistent P1 mass matrix of the vertex field (the L2 projection onto continuous P1 reproduces linear fields exactly, the lumped one does not)
+                mChol = new SparseCholesky(nv);
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a2 = 0; a2 < 4; ++a2) for (int b2 = a2; b2 < 4; ++b2) mChol.Add(conn[10 * c + a2], conn[10 * c + b2], vol[c] / (a2 == b2 ? 10.0 : 20.0)); }
+                if (!mChol.Factorize()) { res.FactorizationFailed = true; res.Error = "vertex mass matrix factorization failed"; return res; }
             }
             double rhsNorm = 0.0;
             for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsNorm += rhsFull[d] * rhsFull[d];
@@ -2561,7 +2565,7 @@ namespace LigniteDesktop
                                 if (f2 >= 0) row[f2] = (row.TryGetValue(f2, out double r2) ? r2 : 0.0) + wgk * d.z;
                             }
                         }
-                    var keys = row.Keys.ToArray(); double coef = kbV[v] * mV[v];
+                    var keys = row.Keys.ToArray(); double coef = 3.125 * kbV[v] * mV[v];   // iteration matrix only: the consistent projection M^-1 lies between 1.25 and 5 times the lumped one on tets, 3.125 centres the Richardson spectrum in [0.4, 1.6]
                     for (int u1 = 0; u1 < keys.Length; ++u1) for (int u2 = u1; u2 < keys.Length; ++u2) chol.Add(keys[u1], keys[u2], coef * row[keys[u1]] * row[keys[u2]]);
                 }
             }
@@ -2585,7 +2589,8 @@ namespace LigniteDesktop
                     if (nodalVolumetric) {
                         Array.Clear(qV, 0, qV.Length);
                         for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0; for (int k = 0; k < 4; ++k) qV[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * sm0; } }
-                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { double sb = 0.0; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; sb += gl[g, k] * qV[v] / mV[v]; } sbar[c * 4 + g] = sb; } }
+                        mChol.Solve(qV, pSol);
+                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { double sb = 0.0; for (int k = 0; k < 4; ++k) sb += gl[g, k] * pSol[conn[10 * c + k]]; sbar[c * 4 + g] = sb; } }
                         for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, sb = sbar[c * 4 + g]; sigEff[o] = sig[o] - sm0 + sb; sigEff[o + 1] = sig[o + 1] - sm0 + sb; sigEff[o + 2] = sig[o + 2] - sm0 + sb; sigEff[o + 3] = sig[o + 3]; sigEff[o + 4] = sig[o + 4]; sigEff[o + 5] = sig[o + 5]; } }
                         sf = sigEff;
                     }
@@ -2642,7 +2647,7 @@ namespace LigniteDesktop
                         }
                     }
                     if (nodalVolumetric) {
-                        Array.Clear(wV, 0, wV.Length);
+                        Array.Clear(wRaw, 0, wRaw.Length);
                         for (int c = 0; c < nt; ++c) {
                             if (vol[c] <= 0.0) continue;
                             for (int g = 0; g < 4; ++g) {
@@ -2652,10 +2657,10 @@ namespace LigniteDesktop
                                     int f0 = freeMap[3 * node], f1 = freeMap[3 * node + 1], f2 = freeMap[3 * node + 2];
                                     dv += (f0 >= 0 ? d.x * dFree[f0] : 0.0) + (f1 >= 0 ? d.y * dFree[f1] : 0.0) + (f2 >= 0 ? d.z * dFree[f2] : 0.0);
                                 }
-                                for (int k = 0; k < 4; ++k) wV[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * dv;
+                                for (int k = 0; k < 4; ++k) wRaw[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * dv;
                             }
                         }
-                        for (int v = 0; v < wV.Length; ++v) if (mV[v] > 0.0) wV[v] /= mV[v];
+                        mChol.Solve(wRaw, wV);
                     }
                     int yieldedNow = 0;
                     System.Threading.Tasks.Parallel.For(0, nt, c => {
