@@ -263,7 +263,9 @@ Reproduced on the UI-matched 24 h run (PR 2890 merged locally, planned blocks): 
 | Absetzer_1 | 902 | 413 | 0 | 414 |
 | Absetzer_2 | 713 | 223 | 0 | 0 |
 
-Cause: the check on the spreader's own crawler path (`IsBeltPointTraversable`, the stand line `BridgeLengthM` beside the belt, 11.5 deg over at least 8 m) fails on spoil the spreader has just dumped, because the discharge point and the crawler line overlap on the dump side. The spreader reverses at its own mound, dumps again near the same place and builds the mound higher: a closed loop. Absetzer_1 also sits at the bench end, so it ping-pongs between the end and its mound.
+**Correction (2026-12-16 08:50 Berlin): the cause stated in the next paragraph is wrong for the start of the run.** A height profile along the belts and the crawler lines at t = 0 (before any dump) shows the crawler lines already off the planum. Absetzer_2: a +5.9 m bump at 75 m and a -12 m drop at 0-15 m, so its first 8 m look-ahead is over 11.5 deg either way. Absetzer_1 (deep dump): its whole crawler line lies 8 to 27 m below the planum, on the pit slope. A keep-clear band that keeps spoil off the track (built on the dump-plan branch) did not change the travel: Absetzer_2 stayed at 35-54 m of 420 m. The real cause is the dump bench layout: the belt line is chosen level, but the 45 m bridge puts the crawler line on unlevelled ground. Own spoil may add to this later in a run; that part is not measured. The superseded text follows.
+
+Superseded: the check on the spreader's own crawler path (`IsBeltPointTraversable`, the stand line `BridgeLengthM` beside the belt, 11.5 deg over at least 8 m) fails on spoil the spreader has just dumped, because the discharge point and the crawler line overlap on the dump side. The spreader reverses at its own mound, dumps again near the same place and builds the mound higher: a closed loop. Absetzer_1 also sits at the bench end, so it ping-pongs between the end and its mound.
 
 ### 9.2 Design
 
@@ -272,6 +274,8 @@ Cause: the check on the spreader's own crawler path (`IsBeltPointTraversable`, t
 - **Fill order and travel.** The spreader fills the block in front of it until its room is below one batch, then travels to the next block with room, in its pass direction, and reverses at the bench end. Travel uses the crawler band, which stays at the planum.
 - **Planned shift.** When the room left within reach from the current track, divided by the measured inflow, falls below the shift time plus a margin, a track shift (Bandruecken, one reach width) is scheduled. During the shift the Bandverteiler sends the flow to the other spreader. If the dump design has no further track, the state "dump design full" is reported with its cause, instead of a frozen machine.
 - Admission of excavator blocks against reserved room is left to the rate-network step.
+
+**Amendment (2026-12-16 08:50 Berlin, after the correction in 9.1 and before any further code).** The design adds a layout rule: the dump bench is placed only where the whole band from the belt to the crawler line plus `TrackHalfWidthM` is within the crawler grade, and within 0.35 m of the planum after road fill (a spreader can fill up to the planum but cannot cut). Where no such line exists in the search area, "no dump bench site" is reported with its cause. The layout code is in `AutoMineCoordinator` (`RelocateSpreader`, `BuildLevelDumpBenchLine`), so this part waits for #2913 and #2796 like H2. The keep-clear band stays as the guard against own spoil. The checks below are unchanged.
 
 ### 9.3 Checks, fixed now
 
