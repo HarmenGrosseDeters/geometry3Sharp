@@ -667,6 +667,62 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(6, CountZeroModes(true, out _, th));   // any blend with the point-wise volumetric part restores the 6 rigid modes
         }
 
+        [Fact]
+        public void VolumetricAverageB_AssembledPatch_SpuriousModesAtMeshLevel()
+        {
+            // Section 18.7: zero modes of the ASSEMBLED stiffness of a small free tet patch (2 x 2 x 2 cells, Kuhn split, 48 tets, P2 nodes shared via vertices and edges).
+            // Rigid modes: 6. The single element test (9 modes at theta 1) does not decide whether the mesh keeps the extra modes: neighbours can constrain them.
+            const int n = 2; var verts = new List<Vector3d>(); int Vid(int i, int j, int k) => (i * (n + 1) + j) * (n + 1) + k;
+            var rnd = new Random(3);
+            for (int i = 0; i <= n; i++) for (int j = 0; j <= n; j++) for (int k = 0; k <= n; k++) verts.Add(new Vector3d(i + 0.12 * (rnd.NextDouble() - 0.5), j + 0.12 * (rnd.NextDouble() - 0.5), k + 0.12 * (rnd.NextDouble() - 0.5)));
+            var tets = new List<int[]>(); int[][] perms = { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } };
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) for (int k = 0; k < n; k++)
+                foreach (var pm in perms) { var c = new[] { i, j, k }; var ids = new int[4]; ids[0] = Vid(c[0], c[1], c[2]); for (int s = 0; s < 3; s++) { c[pm[s]]++; ids[s + 1] = Vid(c[0], c[1], c[2]); } tets.Add(ids); }
+            var edgeId = new Dictionary<(int, int), int>(); var nodes = new List<Vector3d>(verts);
+            var edges = new[] { (0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3) };
+            int NodeOfEdge(int a, int b) { var key = a < b ? (a, b) : (b, a); if (!edgeId.TryGetValue(key, out int id)) { id = nodes.Count; nodes.Add(0.5 * (verts[a] + verts[b])); edgeId[key] = id; } return id; }
+            int N = 0; foreach (var t in tets) { }
+            var conn = new List<int[]>(); foreach (var t in tets) { var cn = new int[10]; for (int a = 0; a < 4; a++) cn[a] = t[a]; for (int e = 0; e < 6; e++) cn[4 + e] = NodeOfEdge(t[edges[e].Item1], t[edges[e].Item2]); conn.Add(cn); }
+            N = nodes.Count; int ndof = 3 * N;
+            double nu = 0.3, E = 1e5, mu = E / (2 * (1 + nu)), lam = E * nu / ((1 + nu) * (1 - 2 * nu));
+            const double ga = 0.5854101966249685, gb = 0.1381966011250105;
+            int Count(double theta, bool standard)
+            {
+                var K = new double[ndof, ndof];
+                for (int c = 0; c < tets.Count; c++)
+                {
+                    var X = tets[c].Select(v => verts[v]).ToArray();
+                    var gradL = new Vector3d[4];
+                    for (int a = 0; a < 4; a++) { int i = (a + 1) % 4, j = (a + 2) % 4, k = (a + 3) % 4; var cp = (X[j] - X[i]).Cross(X[k] - X[i]); gradL[a] = cp / cp.Dot(X[a] - X[i]); }
+                    double vol = Math.Abs((X[1] - X[0]).Cross(X[2] - X[0]).Dot(X[3] - X[0])) / 6.0;
+                    var dN = new Vector3d[4, 10]; var mA = new Vector3d[10];
+                    for (int g = 0; g < 4; g++)
+                    {
+                        var L = new double[4]; for (int k = 0; k < 4; k++) L[k] = g == k ? ga : gb;
+                        for (int k = 0; k < 4; k++) dN[g, k] = (4 * L[k] - 1) * gradL[k];
+                        for (int e = 0; e < 6; e++) { var (a, b) = edges[e]; dN[g, 4 + e] = 4 * (L[a] * gradL[b] + L[b] * gradL[a]); }
+                        for (int a = 0; a < 10; a++) mA[a] += 0.25 * dN[g, a];
+                    }
+                    var Ba = new double[18]; var Bb = new double[18];
+                    for (int g = 0; g < 4; g++) for (int a = 0; a < 10; a++) for (int b = 0; b < 10; b++)
+                    {
+                        SlopeStability3D.VolumetricAverageB(dN[g, a], standard ? dN[g, a] : mA[a], Ba, theta); SlopeStability3D.VolumetricAverageB(dN[g, b], standard ? dN[g, b] : mA[b], Bb, theta);
+                        for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++)
+                        {
+                            double v = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) v += Ba[3 * i + p] * (lam + (i == j ? 2 * mu : 0)) * Bb[3 * j + q];
+                            for (int i = 3; i < 6; i++) v += Ba[3 * i + p] * mu * Bb[3 * i + q];
+                            K[3 * conn[c][a] + p, 3 * conn[c][b] + q] += 0.25 * Math.Abs(vol) * v;
+                        }
+                    }
+                }
+                var ev = JacobiEigenvalues(K, ndof); Array.Sort(ev); double top = ev[ndof - 1]; int zero = ev.Count(x => Math.Abs(x) < 1e-9 * top);
+                Console.WriteLine($"S187 patch {(standard ? "standard" : "averaged theta " + theta)}: dofs {ndof}, zero modes {zero}");
+                return zero;
+            }
+            Assert.Equal(6, Count(1.0, true));
+            Count(1.0, false);
+        }
+
         static double[] JacobiEigenvalues(double[,] A0, int n)
         {
             var A = (double[,])A0.Clone();
