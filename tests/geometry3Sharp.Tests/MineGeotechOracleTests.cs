@@ -1493,7 +1493,7 @@ namespace geometry3Sharp.Tests.LockingStudy
         {
             var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, beta, depth, hMin, hMax, 4, 8);
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, 50.0, 4, volumetricAverage: avg);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S25_CAP") ?? "4000"), 1e-3, 0.01, false, 50.0, 4, volumetricAverage: avg);
             return (r.StrengthReductionFactor, r.Iterations, r.Ok, mesh.Tets.Count);
         }
 
@@ -1507,7 +1507,7 @@ namespace geometry3Sharp.Tests.LockingStudy
             {
                 var p = cs.Split(':'); double h = double.Parse(p[1], CultureInfo.InvariantCulture);
                 bool cut = p[0] == "cut";
-                foreach (bool avg in new[] { false, true })
+                foreach (bool avg in (Environment.GetEnvironmentVariable("G3_S25_ELEM") ?? "both") == "both" ? new[] { false, true } : new[] { Environment.GetEnvironmentVariable("G3_S25_ELEM") == "avg" })
                 {
                     var r = cut ? Run(90.0, 3.0, h, 2.5, avg) : Run(10.0, 1.0, h, 5.0, avg);
                     Console.WriteLine($"S25 {p[0]} hMin {h} {(avg ? "averaged" : "standard")}: F={r.f:F4} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
