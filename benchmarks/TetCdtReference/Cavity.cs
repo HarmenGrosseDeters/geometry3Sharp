@@ -56,7 +56,7 @@ namespace TetCdtReference
             var m = new HashSet<int>(mem); var sum = (BigInteger.Zero, BigInteger.One);
             foreach (var k in faces)
                 if (m.Contains(k.Item1) && m.Contains(k.Item2) && m.Contains(k.Item3))
-                { var d = Facets.AreaOf(P[k.Item1], P[k.Item2], P[k.Item3], a, b, c); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
+                { var d = Facets.AreaOf(P[k.Item1], P[k.Item2], P[k.Item3], a, b, c); sum = AddFrac(sum, d); }
             return Cmp(sum, Facets.AreaOf(a, b, c, a, b, c)) == 0;
         }
 
@@ -342,7 +342,7 @@ namespace TetCdtReference
                 var q = P; Pt a = q[f.A + 4], b = q[f.B + 4], cc = q[f.C + 4];
                 var mem = Enumerable.Range(4, q.Count - 4).Where(i => Facets.Locate(q, a, b, cc, f.E, q[i]) > 0).ToHashSet();
                 var sum = (BigInteger.Zero, BigInteger.One);
-                foreach (var k in fs) if (mem.Contains(k.Item1) && mem.Contains(k.Item2) && mem.Contains(k.Item3)) { var d = Facets.AreaOf(q[k.Item1], q[k.Item2], q[k.Item3], a, b, cc); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
+                foreach (var k in fs) if (mem.Contains(k.Item1) && mem.Contains(k.Item2) && mem.Contains(k.Item3)) { var d = Facets.AreaOf(q[k.Item1], q[k.Item2], q[k.Item3], a, b, cc); sum = AddFrac(sum, d); }
                 var tot = Facets.AreaOf(a, b, cc, a, b, cc);
                 if (Cmp(sum, tot) != 0) bad.Add("triangle " + t + " is not covered by faces");
             }
@@ -379,9 +379,16 @@ namespace TetCdtReference
             foreach (var c in cells)
             {
                 var (n, d) = Delta(P[c[3]], P[c[0]], P[c[1]], P[c[2]]);   // 6 * volume as a fraction (sign of Orient)
-                sum = (sum.Item1 * d + n * sum.Item2, sum.Item2 * d);
+                sum = AddFrac(sum, (n, d));
             }
             return sum;
+        }
+        /// <summary>Exact sum of two fractions, reduced: unreduced sums over tens of thousands of cells made the denominators (and the verification) grow quadratically.</summary>
+        static (BigInteger, BigInteger) AddFrac((BigInteger, BigInteger) a, (BigInteger, BigInteger) b)
+        {
+            var n = a.Item1 * b.Item2 + b.Item1 * a.Item2; var d = a.Item2 * b.Item2;
+            var g = BigInteger.GreatestCommonDivisor(n, d); if (g.IsZero || g.IsOne) return (n, d);
+            return (n / g, d / g);
         }
         static int Cmp((BigInteger, BigInteger) x, (BigInteger, BigInteger) y) { return (x.Item1 * y.Item2).CompareTo(y.Item1 * x.Item2); }
 
