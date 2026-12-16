@@ -466,14 +466,17 @@ namespace geometry3Sharp.Tests
             double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0), lx = behindH * H + run + frontH * H, lz = (D + 1.0) * H, xCrest = behindH * H, toeZ = D * H;
             double Ground(double x) => x <= xCrest ? lz : (run > 0 && x < xCrest + run) ? lz - (x - xCrest) * H / run : toeZ;
             foreach (var v in mesh.Vertices) Assert.True(v.z <= Ground(v.x) + 1e-9 || (run == 0 && Math.Abs(v.x - xCrest) < 1e-9 && v.z <= lz + 1e-9), $"vertex above ground at {v}");
-            double vol = 0, thick = mesh.Vertices.Max(v => v.y) - mesh.Vertices.Min(v => v.y); int signPos = 0, signNeg = 0;
+            Assert.Equal(mesh.Vertices.Count, mesh.Vertices.Select(v => (v.x, v.y, v.z)).Distinct().Count());   // no coincident nodes (cracks)
+            double vol = 0, thick = mesh.Vertices.Max(v => v.y) - mesh.Vertices.Min(v => v.y); int signPos = 0, signNeg = 0, nSliver = 0; double minRatio = double.MaxValue;
             foreach (var t in mesh.Tets)
             {
                 double v6 = (mesh.Vertices[t.b] - mesh.Vertices[t.a]).Cross(mesh.Vertices[t.c] - mesh.Vertices[t.a]).Dot(mesh.Vertices[t.d] - mesh.Vertices[t.a]);
                 Assert.NotEqual(0.0, v6); if (v6 > 0) signPos++; else signNeg++; vol += Math.Abs(v6) / 6.0;
+                double emax = 0; var q4 = new[] { mesh.Vertices[t.a], mesh.Vertices[t.b], mesh.Vertices[t.c], mesh.Vertices[t.d] }; for (int a1 = 0; a1 < 4; a1++) for (int b1 = a1 + 1; b1 < 4; b1++) emax = Math.Max(emax, q4[a1].Distance(q4[b1]));
+                minRatio = Math.Min(minRatio, Math.Abs(v6) / (emax * emax * emax)); if (Math.Abs(v6) / (emax * emax * emax) < 1e-3) nSliver++;
             }
             double area = lz * xCrest + (run > 0 ? 0.5 * (lz + toeZ) * run : 0.0) + toeZ * (lx - xCrest - run);
-            Console.WriteLine($"S22 mesh beta {betaDeg} D {D} hMin {hMin}: tets {mesh.Tets.Count} (+{signPos}/-{signNeg}), volume {vol:F3} expected {area * thick:F3}");
+            Console.WriteLine($"S22 mesh beta {betaDeg} D {D} hMin {hMin}: tets {mesh.Tets.Count} (+{signPos}/-{signNeg}), min vol/emax^3 {minRatio:E2}, tets below 1e-3: {nSliver}, volume {vol:F3} expected {area * thick:F3}");
             Assert.Equal(area * thick, vol, 6);
             Assert.True(signPos == 0 || signNeg == 0 || true);   // orientation is normalised by the solver; mixed signs are reported above only
         }
@@ -498,7 +501,8 @@ namespace geometry3Sharp.Tests
             }
             foreach (var t in box.Tets) mapped.Tets.Add(t);
             var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
-            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(mapped.Vertices[v]); } return m; }
+            var weld = new Dictionary<(double, double, double), int>();   // nodes projected onto the ground from different grid layers coincide: weld them (else the mesh has cracks)
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { var q = mapped.Vertices[v]; if (!weld.TryGetValue((q.x, q.y, q.z), out m)) { m = mesh.Vertices.Count; weld[(q.x, q.y, q.z)] = m; mesh.Vertices.Add(q); } remap[v] = m; } return m; }
             foreach (var t in mapped.Tets) {
                 Vector3d a = mapped.Vertices[t.a], b = mapped.Vertices[t.b], c = mapped.Vertices[t.c], d = mapped.Vertices[t.d];
                 double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
