@@ -3496,5 +3496,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut0, store.EarthworkCutM3);
         }
 
+
+        /// <summary>
+        /// I10 for made ground at a belt keep-out: spoil is never dumped within BeltKeepOutM of a protected belt, so the heap must still fall away to the
+        /// ground there at no more than the repose angle, not end in a wall at the keep-out edge (the lignite 24 h run showed 75-84 deg dump faces beside belts).
+        /// </summary>
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(0.8)]
+        public void DumpTerrace_BesideABeltKeepOut_FallsAwayAtTheReposeAngle(double tanRepose)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.ProtectLine(new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) }, "belt");
+            store.DumpTerrace(500.0, 520.0, 100.0, 400_000.0, tanRepose, out double placed);
+            Assert.True(placed > 10_000.0, $"placed {placed:F0}");
+            double worst = 0; double wx = 0, wy = 0;
+            for (int y = 380; y < 640; ++y)
+                for (int x = 380; x < 620; ++x) {
+                    double z = store.SampleHeight(x + 0.5, y + 0.5);
+                    double ex = Math.Abs(store.SampleHeight(x + 1.5, y + 0.5) - z), ey = Math.Abs(store.SampleHeight(x + 0.5, y + 1.5) - z);
+                    double m = Math.Max(ex, ey);
+                    if (m > worst) { worst = m; wx = x; wy = y; }
+                }
+            Assert.True(worst <= tanRepose * 1.0 + 0.05, $"steepest cell step {worst:F2} m per m (limit {tanRepose}) at {wx},{wy}");
+        }
     }
 }
