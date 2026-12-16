@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
                 ++calls;
                 var gp = new MeshGeodesicPath(mesh); var st = gp.Compute(Vid(a), Vid(b));
                 var poly = gp.Path.Select(q => new Vector2((float)q.x, (float)q.y)).ToList();
-                // the geodesic starts and ends on the snapped mesh vertex: pin the exact anchor points so legs join
+                // the anchors are snapped to the nearest mesh vertex (up to cell / sqrt 2 off the A* point), so the legs join at snapped points: the grade-aware numbers include this snapping artefact
                 ok = (st == GeodesicPathStatus.Success || st == GeodesicPathStatus.NotConverged) && poly.Count >= 2 && TerrainPlanner.MaxGradeDeg(store, poly) <= limit + TerrainPlanner.GradeToleranceDeg;
                 return poly;
             }
@@ -98,14 +98,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Math.Sqrt(dx * dx + dy * dy + dz * dz), gp.Length, 6);
         }
 
-        [Trait("Category", "Nightly")]
         [Fact]
+        public void GradeAwareShortening_OnFlatGround_PullsAZigzagStraight_AndEdgePathIsAChainOfMeshEdges()
+        {
+            var store = DgmTileStore.CreateFlatForTest(tiles: 2);               // 2000 m, flat: every shortening keeps the grade
+            var grid = new GeoGrid(0, 0, 10.0, 201, 201); for (int q = 0; q < grid.Z.Length; ++q) grid.Z[q] = 50f;
+            var mesh = grid.ToMesh();
+            var zig = new List<Vector2>();
+            Vector2 a = new Vector2(100, 100), b = new Vector2(500, 100), c = new Vector2(500, 700), d = new Vector2(900, 700);
+            foreach (var (p, q) in new[] { (a, b), (b, c), (c, d) }) for (int k = 0; k < 60; ++k) zig.Add(Vector2.Lerp(p, q, k / 60f));
+            zig.Add(d);
+            var ids = EdgePath(grid, zig);
+            Assert.Equal(grid.Nx * (int)Math.Round(100 / 10.0) + (int)Math.Round(100 / 10.0), ids[0]);
+            Assert.Equal(grid.Nx * 70 + 90, ids[ids.Count - 1]);
+            for (int k = 1; k < ids.Count; ++k) Assert.True(mesh.FindEdge(ids[k - 1], ids[k]) != DMesh3.InvalidID, $"vertices {k - 1} and {k} of the edge path share no mesh edge");
+            var aware = GradeAwareShortening(store, grid, mesh, zig, 6f, 8, out int calls);
+            Assert.True(calls > 0);
+            double straight = Vector2.Distance(a, d);
+            Assert.InRange(Len(aware), straight - 1e-3, straight * 1.002);      // snapped anchors: a few metres at most
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, aware) <= 0.01);
+        }
+
+        [Trait("Category", "Nightly")]
+        [RealDataFact]
         public void Real_Hambach_AStarRoutes_Against_GeodesicShortening()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // needs the NRW download, see issue 2960
             var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
             double cell = double.Parse(Environment.GetEnvironmentVariable("G3_GEO_CELL") ?? "10", System.Globalization.CultureInfo.InvariantCulture);
             int pairs = int.Parse(Environment.GetEnvironmentVariable("G3_GEO_PAIRS") ?? "40");
+            Assert.InRange(cell, 1.0, 100.0); Assert.InRange(pairs, 1, 1000);
             var grid = TerrainGrid(store, cell); var mesh = grid.ToMesh();
             Console.WriteLine($"GEOD mesh {mesh.TriangleCount} triangles, cell {cell}, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
             { // profile: is the per-call cost the setup (whole mesh) or the path length? a 20 m path against a 2 km path on the same mesh
@@ -137,18 +158,20 @@ namespace geometry3Sharp.Tests
                     double aL = Len(route), gL = Len(poly);
                     // lengths in 3D for both, on the same DGM (route) and the mesh (geodesic): compare 2D-plus-z on the mesh surface
                     double gGrade = TerrainPlanner.MaxGradeDeg(store, poly), aGrade = TerrainPlanner.MaxGradeDeg(store, route);
-                    var free = new MeshGeodesicPath(mesh); free.Compute(ids[0], ids[ids.Count - 1]);
+                    var free = new MeshGeodesicPath(mesh); Assert.Equal(GeodesicPathStatus.Success, free.Compute(ids[0], ids[ids.Count - 1]));
                     var sw2 = Stopwatch.StartNew();
                     var aware = GradeAwareShortening(store, grid, mesh, route, limit, 8, out int calls);
                     double awareMs = sw2.Elapsed.TotalMilliseconds, awareGrade = TerrainPlanner.MaxGradeDeg(store, aware), awareLen = SurfaceLength(grid, aware);
                     bool awareOk = awareGrade <= limit + TerrainPlanner.GradeToleranceDeg; if (awareOk) ++awareKept; awareSave.Add(1.0 - awareLen / SurfaceLength(grid, route));
                     Console.WriteLine($"GEOD limit {limit} pair {tried}: grade-aware {awareLen:F0} m grade {awareGrade:F1} {(awareOk ? "ok" : "VIOLATES")}, {calls} geodesics, {awareMs:F0} ms");
                     double aSurf = SurfaceLength(grid, route);
-                    if (gp.Length <= aSurf + 1e-6) ++shorter;
+                    if (gp.Length <= aSurf * 1.005 + 1.0) ++shorter;      // by definition the shortened path is not longer than the A* route on the same surface (sampling tolerance 0.5 % + 1 m)
+                    Assert.True(free.Length <= gp.Length + 1e-6, "the free geodesic is the lower bound");
                     save.Add(1.0 - gp.Length / aSurf); lowerSave.Add(1.0 - free.Length / aSurf);
                     bool ok = gGrade <= limit + TerrainPlanner.GradeToleranceDeg; if (ok) ++gradeOk;
                     Console.WriteLine($"GEOD limit {limit} pair {tried}: A* {aL:F0} m (surface {aSurf:F0}) grade {aGrade:F1}; shortened {gp.Length:F0} m grade {gGrade:F1} {(ok ? "ok" : "VIOLATES")}; free geodesic {free.Length:F0} m; {ms:F0} ms");
                 }
+                Assert.True(solved > 0, "A* solved no pair"); Assert.Equal(solved, shorter);
                 save.Sort(); lowerSave.Sort(); awareSave.Sort();
                 Console.WriteLine($"GEOD limit {limit}: grade-aware shortening keeps the grade in {awareKept}/{solved}, median saving {(awareSave.Count > 0 ? awareSave[awareSave.Count / 2] : 0):P1}");
                 Console.WriteLine($"GEOD limit {limit}: solved {solved}/{tried}, shortened <= A* in {shorter}, grade kept in {gradeOk}, median saving {(save.Count > 0 ? save[save.Count / 2] : 0):P1}, median saving of the unconstrained geodesic {(lowerSave.Count > 0 ? lowerSave[lowerSave.Count / 2] : 0):P1}, slowest {maxMs:F0} ms");
