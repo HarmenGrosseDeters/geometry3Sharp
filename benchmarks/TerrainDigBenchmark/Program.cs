@@ -81,7 +81,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
-            var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };   // --no-takeover: the distributor holds a packet whose class spreader is full
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
@@ -145,6 +145,7 @@ static class Program
                 stalls.Write(outDir);
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + stalls.Census());
                 Console.WriteLine(stalls.Census());
+                Console.WriteLine(FormattableString.Invariant($"takeover routing {(net.TakeoverWhenFull ? "on" : "off")}: {net.TakeoverBankM3:F0} bank m3 sent to another spreader than its class's"));
                 var an = AnomalyDetectors.Run(trace);
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
             }
