@@ -1,0 +1,541 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using G3Demos.Demos;
+
+namespace LigniteDesktop
+{
+    /// <summary> Whether an excavator in the fleet is driven by the auto planner or by the manual ego controller. </summary>
+    public enum ControlMode
+    {
+        Auto = 0,
+        Manual = 1
+    }
+
+    /// <summary>
+    /// Normalized operator command snapshot for <see cref="ManualExcavatorController"/>.
+    /// Plain value type with no WPF dependencies so it can be produced on the UI thread,
+    /// consumed on <see cref="SimulationWorker{TSnapshot, TOverlay}"/>, and replayed deterministically in unit tests.
+    /// </summary>
+    public struct ManualControlInput
+    {
+        /// <summary> Forward/reverse crawler drive command in [-1, 1]. </summary>
+        public float DriveThrottle;
+        /// <summary> Crawler steering command in [-1, 1] (+1 = turn left / CCW, -1 = turn right / CW). </summary>
+        public float Steer;
+        /// <summary> Superstructure slew command in [-1, 1] (+1 = CCW, -1 = CW). </summary>
+        public float SlewInput;
+        /// <summary> Boom hoist pitch command in [-1, 1] (-1 = lift boom up, +1 = dip boom down). </summary>
+        public float PitchInput;
+        /// <summary> True while the bucket wheel is engaged for cutting. </summary>
+        public bool WheelOn;
+        /// <summary> True while precise (half-rate) control is held. </summary>
+        public bool PreciseMode;
+        /// <summary>
+        /// Time-scale multiplier for fun-speed driving (&gt;= 1). Scales simulated time only via fixed sub-steps
+        /// (&lt;= <see cref="ManualExcavatorController.MaxSubStepSec"/>); physical rates per simulated second never change.
+        /// </summary>
+        public float FunSpeedMultiplier;
+        /// <summary>
+        /// Default false: <see cref="AutoExcavatorUnit.Timeline"/> and <see cref="AutoExcavatorUnit.Availability"/>
+        /// stop manual driving and cutting just as in Auto Mode. Set true only when the user explicitly toggles off breakdowns.
+        /// </summary>
+        public bool IgnoreBreakdowns;
+    }
+
+    /// <summary>
+    /// Per-step telemetry produced by <see cref="ManualExcavatorController"/> for the HUD and tests.
+    /// </summary>
+    public readonly struct ManualStepResult
+    {
+        public readonly float AppliedSimDt;
+        public readonly float SpeedMs;
+        public readonly double GroundSlopeDeg;
+        public readonly double CrossSlopeDeg;
+        public readonly double RemovedBankM3;
+        public readonly int CutsAttempted;
+        public readonly int CutsRefused;
+        public readonly string RefusalReason;
+
+        public ManualStepResult(
+            float appliedSimDt,
+            float speedMs,
+            double groundSlopeDeg,
+            double crossSlopeDeg,
+            double removedBankM3,
+            int cutsAttempted,
+            int cutsRefused,
+            string refusalReason)
+        {
+            AppliedSimDt = appliedSimDt;
+            SpeedMs = speedMs;
+            GroundSlopeDeg = groundSlopeDeg;
+            CrossSlopeDeg = crossSlopeDeg;
+            RemovedBankM3 = removedBankM3;
+            CutsAttempted = cutsAttempted;
+            CutsRefused = cutsRefused;
+            RefusalReason = refusalReason ?? "";
+        }
+    }
+
+    /// <summary>
+    /// Pure simulation controller for direct operator ("ego") control of an <see cref="AutoExcavatorUnit"/>.
+    /// Enforces every physical invariant of the mine model: crawler grade and cross-slope limits (I1),
+    /// slew/pitch/drive rate caps, nameplate digging capacity (I5), belt interlocks and mass-balance booking (I4),
+    /// face-slope limits (I10), and ExactBoolean overhang refusal with pullback retries (I3).
+    /// No WPF or DirectX dependencies.
+    /// </summary>
+    public sealed class ManualExcavatorController
+    {
+        // Real machine kinematic rates (matching Dx11Viewport and AutoExcavatorUnit)
+        public const float DriveSpeedMs = 0.12f;               // m/s (~7.2 m/min)
+        public const float MinTurnRadiusM = 60f;               // m minimum crawler turn radius
+        public const float InPlaceTurnRateRadPerS = 0.02f;     // rad/s in-place turn
+        public const float SlewRateRadPerS = 0.035f;           // rad/s (~2 deg/s)
+        public const float BoomPitchRateRadPerS = 0.045f;      // rad/s
+        public const float MinBoomPitchRad = -0.46f;           // lifted up
+        public const float MaxBoomPitchRad = 0.34f;            // dipped down
+        public const float MaxSubStepSec = 6.0f;               // maximum simulated seconds per sub-step
+        public const float MaxFunSpeedMultiplier = 60.0f;      // time-scale cap (still sub-stepped <= MaxSubStepSec)
+        public const float MinStripAngleRadF = 0.025f;         // matches AutoExcavatorUnit.MinStripAngleRadF
+        public const float StripOverlapRad = 0.003f;           // matches AutoExcavatorUnit.StripOverlapRad
+        public const float MinStripHalfArcRad = 0.006f;        // matches AutoExcavatorUnit.MinStripHalfArcRad
+        public const float MapBoundaryMarginM = 40f;
+
+        float _cutAnchorSlew;
+        bool _cutAnchorInitialized;
+        int _lastSlewSign;
+        bool _wasWheelOn;
+        float _lastSpeedMs;
+        double _lastGroundSlopeDeg;
+        double _lastCrossSlopeDeg;
+
+        /// <summary> Last commanded crawler linear speed (m/s, signed). </summary>
+        public float LastSpeedMs => _lastSpeedMs;
+        /// <summary> Last measured longitudinal slope under the crawlers (degrees). </summary>
+        public double LastGroundSlopeDeg => _lastGroundSlopeDeg;
+        /// <summary> Last measured cross-slope across the crawler width (degrees). </summary>
+        public double LastCrossSlopeDeg => _lastCrossSlopeDeg;
+
+        /// <summary> Synchronizes internal cutting anchor state when taking over <paramref name="unit"/>. </summary>
+        public void Attach(AutoExcavatorUnit unit)
+        {
+            if (unit == null) return;
+            _cutAnchorSlew = unit.BoomSlew;
+            _cutAnchorInitialized = true;
+            _lastSlewSign = 0;
+            _wasWheelOn = false;
+            _lastSpeedMs = 0f;
+            _lastGroundSlopeDeg = unit.CurrentGradeDeg;
+            _lastCrossSlopeDeg = 0.0;
+        }
+
+        /// <summary>
+        /// Exact inverse of <see cref="AutoExcavatorUnit.ComputeBoomPitchForTerrace"/>:
+        /// returns the cut floor elevation (m) corresponding to <paramref name="boomPitchRad"/> at <paramref name="standZ"/>.
+        /// </summary>
+        public static double FloorZFromBoomPitch(ExcavatorSpec spec, double standZ, float boomPitchRad)
+        {
+            double reach = spec?.Reach ?? 85.0;
+            double wheel = spec?.Wheel ?? 21.6;
+            double dx = Math.Max(10.0, reach - 4.0);
+            double dz0 = wheel * 0.5 + 1.0 - 30.0;
+            double R = Math.Sqrt(dx * dx + dz0 * dz0);
+            double alpha0 = Math.Atan2(dz0, dx);
+            double targetHubRelZ = 30.0 + R * Math.Sin(alpha0 - boomPitchRad);
+            return standZ + targetHubRelZ - wheel * 0.5 - 0.5;
+        }
+
+        static float SanitizeAxis(float v) => float.IsFinite(v) ? Math.Clamp(v, -1f, 1f) : 0f;
+
+        /// <summary>
+        /// Advances <paramref name="unit"/> under manual control for <paramref name="simDt"/> simulated seconds
+        /// (scaled by <see cref="ManualControlInput.FunSpeedMultiplier"/> when &gt; 1, always sub-stepped to at most
+        /// <see cref="MaxSubStepSec"/> per sub-step so kinematic rates and volume budgets are never exceeded).
+        /// </summary>
+        public ManualStepResult Step(
+            AutoExcavatorUnit unit,
+            ManualControlInput input,
+            float simDt,
+            float realDt,
+            DgmTileStore store,
+            ConveyorNetwork net,
+            HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
+        {
+            if (unit == null || store == null || !float.IsFinite(simDt) || simDt <= 0f)
+                return new ManualStepResult(0f, 0f, _lastGroundSlopeDeg, _lastCrossSlopeDeg, 0.0, 0, 0, unit?.LastManualRefusalReason ?? "");
+
+            if (!_cutAnchorInitialized) Attach(unit);
+
+            float funMult = float.IsFinite(input.FunSpeedMultiplier)
+                ? Math.Clamp(input.FunSpeedMultiplier, 1f, MaxFunSpeedMultiplier)
+                : 1f;
+            float totalSimDt = simDt * funMult;
+            float safeRealDt = float.IsFinite(realDt) && realDt > 0f ? realDt : MathF.Min(0.05f, simDt);
+
+            int subSteps = Math.Max(1, (int)MathF.Ceiling(totalSimDt / MaxSubStepSec));
+            float subSimDt = totalSimDt / subSteps;
+            float subRealDt = safeRealDt / subSteps;
+
+            double totalRemoved = 0.0;
+            int totalAttempted = 0;
+            int totalRefused = 0;
+
+            for (int s = 0; s < subSteps; ++s) {
+                StepSub(unit, input, subSimDt, subRealDt, store, net, touchedTiles, coalAssayFn,
+                    ref totalRemoved, ref totalAttempted, ref totalRefused);
+            }
+
+            return new ManualStepResult(
+                totalSimDt,
+                _lastSpeedMs,
+                _lastGroundSlopeDeg,
+                _lastCrossSlopeDeg,
+                totalRemoved,
+                totalAttempted,
+                totalRefused,
+                unit.LastManualRefusalReason);
+        }
+
+        void StepSub(
+            AutoExcavatorUnit unit,
+            ManualControlInput input,
+            float simDt,
+            float realDt,
+            DgmTileStore store,
+            ConveyorNetwork net,
+            HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn,
+            ref double totalRemoved,
+            ref int totalAttempted,
+            ref int totalRefused)
+        {
+            float throttle = SanitizeAxis(input.DriveThrottle);
+            float steer = SanitizeAxis(input.Steer);
+            float slewIn = SanitizeAxis(input.SlewInput);
+            float pitchIn = SanitizeAxis(input.PitchInput);
+            float rateScale = input.PreciseMode ? 0.5f : 1.0f;
+
+            unit.AdvanceManualClock(simDt, store, input.IgnoreBreakdowns, out double effSeconds, out bool isDown);
+
+            Vector2 curHeading = new Vector2(MathF.Cos(unit.Yaw), MathF.Sin(unit.Yaw));
+            _lastGroundSlopeDeg = MeasureLocalBaselineGradeDeg(store, unit.Pos, curHeading);
+            _lastCrossSlopeDeg = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-curHeading.Y, curHeading.X), unit.Spec?.Width ?? 46.0);
+            _lastSpeedMs = 0f;
+
+            if (isDown) {
+                unit.SetManualCuttingState(false, blockedDownstream: false);
+                if (MathF.Abs(throttle) > 1e-3f || MathF.Abs(steer) > 1e-3f || input.WheelOn)
+                    unit.LastManualRefusalReason = "blocked: machine down";
+                return;
+            }
+
+            // 1. Crawler travel & steering (strictly pre-checked against invariant I1 before mutating pose)
+            bool moved = false;
+            if (MathF.Abs(throttle) >= 0.05f) {
+                float speed = throttle * DriveSpeedMs * rateScale;
+                float stepLen = MathF.Abs(speed) * simDt;
+                float turnRate = steer * (MathF.Abs(speed) / MathF.Max(10f, MinTurnRadiusM)) * MathF.Sign(throttle);
+                float dYaw = turnRate * simDt;
+                float candYaw = Wrap(unit.Yaw + dYaw);
+                Vector2 heading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                Vector2 moveDir = speed >= 0f ? heading : -heading;
+                Vector2 candPos = unit.Pos + moveDir * stepLen;
+
+                if (candPos.X < MapBoundaryMarginM || candPos.Y < MapBoundaryMarginM
+                    || candPos.X > store.WidthMetres - MapBoundaryMarginM || candPos.Y > store.HeightMetres - MapBoundaryMarginM) {
+                    unit.LastManualRefusalReason = "blocked: pit boundary";
+                } else if (!CanMoveManualStep(unit, store, candPos, heading, stepLen, out _)) {
+                    unit.NoteManualRefusedTravel();
+                    unit.LastManualRefusalReason = "blocked: slope";
+                } else {
+                    unit.ApplyManualTravel(store, candPos, candYaw, dYaw, stepLen, heading);
+                    _cutAnchorSlew = unit.BoomSlew;
+                    _lastSpeedMs = speed;
+                    _lastGroundSlopeDeg = Math.Max(unit.CurrentGradeDeg, MeasureLocalBaselineGradeDeg(store, unit.Pos, heading));
+                    _lastCrossSlopeDeg = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-heading.Y, heading.X), unit.Spec?.Width ?? 46.0);
+                    moved = true;
+                    if (unit.LastManualRefusalReason == "blocked: slope" || unit.LastManualRefusalReason == "blocked: pit boundary")
+                        unit.LastManualRefusalReason = "";
+                }
+            } else if (MathF.Abs(steer) > 1e-4f) {
+                float dYaw = steer * InPlaceTurnRateRadPerS * rateScale * simDt;
+                float candYaw = Wrap(unit.Yaw + dYaw);
+                Vector2 candHeading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                double width = unit.Spec?.Width ?? 46.0;
+                double lim = unit.Spec?.MaxTravelGradeDeg ?? 3.18;
+                double crossLim = (unit.Spec?.MaxTravelCrossSlopeDeg ?? lim) + TerrainPlanner.GradeToleranceDeg;
+                double curCross = _lastCrossSlopeDeg;
+                double newCross = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-candHeading.Y, candHeading.X), width);
+                if (newCross > crossLim && newCross > curCross + 1e-6) {
+                    unit.NoteManualRefusedTravel();
+                    unit.LastManualRefusalReason = "blocked: slope";
+                } else {
+                    unit.ApplyManualInPlaceTurn(candYaw, dYaw);
+                    _cutAnchorSlew = unit.BoomSlew;
+                    _lastCrossSlopeDeg = newCross;
+                    if (unit.LastManualRefusalReason == "blocked: slope")
+                        unit.LastManualRefusalReason = "";
+                }
+            }
+
+            if (moved && net != null)
+                net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id, disconnectSteepBridge: true);
+
+            // 2. Boom hoist pitch
+            if (MathF.Abs(pitchIn) > 1e-4f) {
+                float dPitch = pitchIn * BoomPitchRateRadPerS * rateScale * simDt;
+                float nextPitch = Math.Clamp(unit.BoomPitch + dPitch, MinBoomPitchRad, MaxBoomPitchRad);
+                unit.ApplyManualBoomPitch(nextPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, nextPitch));
+            } else if (moved) {
+                // Keep cut floor aligned with the boom pitch at the new ground elevation after driving
+                unit.ApplyManualBoomPitch(unit.BoomPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, unit.BoomPitch));
+            }
+
+            // 3. Nameplate dig budget accumulation (exact same formula as AutoExcavatorUnit.Step -> enforces invariant I5)
+            double capBankPerSec = unit.Spec != null && unit.Spec.CapacityLooseM3PerHour > 0
+                ? (unit.Timeline != null ? 1.0 : unit.PerformanceFactor) * unit.Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            unit.ReplenishManualDigBudget(capBankPerSec, effSeconds, simDt);
+
+            // 4. Superstructure slew & bucket-wheel cutting
+            if (!input.WheelOn) {
+                unit.SetManualCuttingState(false, blockedDownstream: false);
+                unit.SpinManualWheel(realDt, simDt, cutting: false);
+                if (MathF.Abs(slewIn) > 1e-4f) {
+                    float dSlew = slewIn * SlewRateRadPerS * rateScale * simDt;
+                    unit.ApplyManualBoomSlew(Wrap(unit.BoomSlew + dSlew));
+                }
+                _cutAnchorSlew = unit.BoomSlew;
+                _lastSlewSign = 0;
+                _wasWheelOn = false;
+                return;
+            }
+
+            if (!_wasWheelOn) {
+                _cutAnchorSlew = unit.BoomSlew;
+                _lastSlewSign = 0;
+                _wasWheelOn = true;
+            }
+
+            unit.SpinManualWheel(realDt, simDt, cutting: true);
+
+            // Belt connection check (only when a conveyor network is present and has a loader bridge entry for this excavator)
+            if (net != null && net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bridgeConnected) && !bridgeConnected) {
+                unit.SetManualCuttingState(false, blockedDownstream: true);
+                unit.LastManualRefusalReason = "blocked: belt disconnected";
+                return;
+            }
+
+            // Belt interlock check (invariant I4 / back-pressure)
+            if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
+                unit.SetManualCuttingState(false, blockedDownstream: true);
+                unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
+                unit.LastManualRefusalReason = "blocked: belt full";
+                return;
+            }
+
+            if (MathF.Abs(slewIn) <= 1e-4f) {
+                unit.SetManualCuttingState(false, blockedDownstream: false);
+                return;
+            }
+
+            int slewSign = slewIn > 0f ? 1 : -1;
+            if (_lastSlewSign != 0 && _lastSlewSign != slewSign) {
+                _cutAnchorSlew = unit.BoomSlew;
+            }
+            _lastSlewSign = slewSign;
+
+            // If still digesting the previous cut's nameplate volume budget, hold slew until budget recovers
+            if (!unit.HasDigBudget) {
+                unit.SetManualCuttingState(true, blockedDownstream: false);
+                return;
+            }
+
+            float maxSlewAdvance = MathF.Abs(slewIn) * SlewRateRadPerS * rateScale * simDt;
+            float proposedSlew = unit.BoomSlew + slewSign * maxSlewAdvance;
+            float deltaFromAnchor = proposedSlew - _cutAnchorSlew;
+
+            if (MathF.Abs(deltaFromAnchor) + 1e-6f < MinStripAngleRadF) {
+                unit.ApplyManualBoomSlew(Wrap(proposedSlew));
+                unit.SetManualCuttingState(false, blockedDownstream: false);
+                return;
+            }
+
+            // Cut strip-by-strip of exact width MinStripAngleRadF along the commanded slew direction
+            bool cutAny = false;
+            int safetyIter = 16;
+            while (safetyIter-- > 0 && MathF.Abs(proposedSlew - _cutAnchorSlew) + 1e-6f >= MinStripAngleRadF) {
+                if (!unit.HasDigBudget) break;
+                if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
+                    unit.SetManualCuttingState(cutAny, blockedDownstream: true);
+                    unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
+                    unit.LastManualRefusalReason = "blocked: belt full";
+                    return;
+                }
+
+                float prevFront = _cutAnchorSlew;
+                float nextFront = prevFront + slewSign * MinStripAngleRadF;
+                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
+                float midWorld = Wrap(unit.Yaw + 0.5f * (a0 + a1));
+                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
+
+                totalAttempted++;
+                bool stripRefused = ExecuteManualStrip(
+                    unit, store, net, touchedTiles, coalAssayFn,
+                    midWorld, halfArc, capBankPerSec,
+                    out double removed);
+
+                if (stripRefused) {
+                    totalRefused++;
+                    unit.LastManualRefusalReason = "blocked: would leave an overhang";
+                    // Stop the boom at the refusal boundary instead of slewing through an overhang
+                    unit.ApplyManualBoomSlew(Wrap(_cutAnchorSlew));
+                    unit.SetManualCuttingState(cutAny, blockedDownstream: false);
+                    return;
+                }
+
+                _cutAnchorSlew = nextFront;
+                unit.ApplyManualBoomSlew(Wrap(nextFront));
+                if (removed > 0.05) {
+                    totalRemoved += removed;
+                    cutAny = true;
+                    if (unit.LastManualRefusalReason == "blocked: would leave an overhang"
+                        || unit.LastManualRefusalReason == "blocked: belt full"
+                        || unit.LastManualRefusalReason == "blocked: belt disconnected") {
+                        unit.LastManualRefusalReason = "";
+                    }
+                }
+            }
+
+            // Apply any sub-strip visual remainder if not stopped by budget exhaustion
+            if (unit.HasDigBudget) {
+                float rem = proposedSlew - _cutAnchorSlew;
+                if (MathF.Sign(rem) == slewSign && MathF.Abs(rem) < MinStripAngleRadF)
+                    unit.ApplyManualBoomSlew(Wrap(proposedSlew));
+            }
+            unit.SetManualCuttingState(cutAny, blockedDownstream: false);
+        }
+
+        /// <summary>
+        /// Runs one strip through the exact same safe-reach and <see cref="AutoExcavatorUnit.CarveStripWithPullback"/>
+        /// path used by <see cref="AutoExcavatorUnit"/> (enforcing I3 overhangs, I10 face slope limit, and I4 mass booking).
+        /// Returns true if the strip was refused due to an overhang.
+        /// </summary>
+        static bool ExecuteManualStrip(
+            AutoExcavatorUnit unit,
+            DgmTileStore store,
+            ConveyorNetwork net,
+            HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn,
+            float midWorld,
+            float halfArc,
+            double capBankPerSec,
+            out double removed)
+        {
+            removed = 0.0;
+            unit.ComputeManualStripGeometry(store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB);
+
+            long refusedBefore = store.RefusedCuts;
+            double[] before = (double[])store.RemovedByClass.Clone();
+
+            double rCutOut = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, unit.Pos.X, unit.Pos.Y, midWorld, halfArc, halfArc,
+                rIn, rTerraceOut, floorZ, window, tanB);
+            if (rCutOut < 0.0) {
+                store.NoteUnreachableStrip();
+                return true;
+            }
+
+            bool pulledBack = rCutOut < rTerraceOut - 1e-3;
+            var cutTiles = AutoExcavatorUnit.CarveStripWithPullback(
+                store, unit.Pos.X, unit.Pos.Y, midWorld, halfArc, rIn,
+                ref rCutOut, ref pulledBack, floorZ, window, tanB, out removed);
+
+            foreach (int t in cutTiles) touchedTiles?.Add(t);
+
+            bool refused = store.RefusedCuts > refusedBefore;
+            if (refused) {
+                removed = 0.0;
+                return true;
+            }
+
+            if (removed > 0.05) {
+                unit.RecordManualCut(removed, capBankPerSec, hasMaterial: true);
+                double[] delta = new double[before.Length];
+                double sumDelta = 0.0;
+                for (int i = 0; i < delta.Length; ++i) {
+                    delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
+                    sumDelta += delta[i];
+                }
+                if (net != null) {
+                    var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
+                        ? AutoExcavatorUnit.WheelAssay(coalAssayFn, unit.Pos, midWorld, rIn, rCutOut, floorZ, window)
+                        : null;
+                    net.EnqueueCut(delta, unit.Id, unit.AssignedSpreaderId,
+                        assay?.cal, assay?.ash, assay?.sul);
+                } else {
+                    store.NoteRemovedWithoutBelt(removed);
+                }
+            } else {
+                if (removed > 0.0 && net == null)
+                    store.NoteRemovedWithoutBelt(removed);
+                unit.RecordManualCut(0.0, capBankPerSec, hasMaterial: false);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Pre-move invariant I1 check: enforces the shared <see cref="AutoExcavatorUnit.TravelStepAllowed"/> gate,
+        /// checks the independent <see cref="AutoExcavatorUnit.RecentTravel"/> history (matching <see cref="MineInvariants.CrawlerGradeOnTheGround"/>),
+        /// and checks the local <see cref="TerrainPlanner.GradeBaselineM"/> longitudinal slope centered at <paramref name="candPos"/>
+        /// so even a first short step into a steep slope is refused immediately.
+        /// </summary>
+        internal static bool CanMoveManualStep(
+            AutoExcavatorUnit unit,
+            DgmTileStore store,
+            Vector2 candPos,
+            Vector2 heading,
+            float stepLen,
+            out string why)
+        {
+            if (!unit.TravelStepAllowed(store, candPos, heading, stepLen, out why))
+                return false;
+
+            double lim = unit.Spec?.MaxTravelGradeDeg ?? 3.18;
+            double tol = TerrainPlanner.GradeToleranceDeg;
+            double maxAllowed = lim + tol;
+
+            // Check local longitudinal grade over GradeBaselineM centered on candPos (catches steep faces on the very first step)
+            double localGrade = MeasureLocalBaselineGradeDeg(store, candPos, heading);
+            if (localGrade > maxAllowed) {
+                why = $"local baseline grade {localGrade:F2} deg (limit {lim:F2})";
+                return false;
+            }
+
+            // Check independent RecentTravel baseline window (guarantees MineInvariants.CrawlerGradeOnTheGround stays 0)
+            if (!unit.RecentTravelStepAllowed(store, candPos, stepLen, out why))
+                return false;
+
+            return true;
+        }
+
+        internal static double MeasureLocalBaselineGradeDeg(DgmTileStore store, Vector2 pos, Vector2 unitDir)
+        {
+            if (store == null) return 0.0;
+            float half = (float)(TerrainPlanner.GradeBaselineM * 0.5);
+            double zFwd = store.SampleHeight(pos.X + unitDir.X * half, pos.Y + unitDir.Y * half);
+            double zBack = store.SampleHeight(pos.X - unitDir.X * half, pos.Y - unitDir.Y * half);
+            return Math.Atan(Math.Abs(zFwd - zBack) / TerrainPlanner.GradeBaselineM) * 180.0 / Math.PI;
+        }
+
+        static float Wrap(float a)
+        {
+            while (a > MathF.PI) a -= 2f * MathF.PI;
+            while (a < -MathF.PI) a += 2f * MathF.PI;
+            return a;
+        }
+    }
+}

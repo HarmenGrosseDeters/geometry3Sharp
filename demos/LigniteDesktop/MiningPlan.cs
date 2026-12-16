@@ -681,11 +681,11 @@ namespace LigniteDesktop
             return null;
         }
 
-        /// <summary> I6: every station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). </summary>
+        /// <summary> I6: every Auto-mode station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). Skips units currently in <see cref="ControlMode.Manual"/>. </summary>
         public static string StandOnPlanum(AutoMineCoordinator coord)
         {
             foreach (var u in coord.Excavators)
-                if (u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
+                if (u.ControlMode != ControlMode.Manual && u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
             return null;
         }
 
