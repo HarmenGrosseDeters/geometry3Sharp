@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
 using g3;
 using gs;
 
@@ -1804,6 +1805,309 @@ namespace LigniteDesktop
                 }
             }
             return pixels;
+        }
+    }
+
+    /// <summary> Immutable flat vertex/index buffer batch of merged UV-atlas exact-cut chunks ready for a single GPU draw call. </summary>
+    public sealed class CutAtlasBatch
+    {
+        public readonly Vector3[] Positions;
+        public readonly Vector3[] Normals;
+        public readonly Vector2[] UVs;
+        public readonly uint[] Indices;
+
+        public CutAtlasBatch(Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices)
+        {
+            Positions = positions;
+            Normals = normals;
+            UVs = uvs;
+            Indices = indices;
+        }
+    }
+
+    /// <summary> Immutable batched GPU-ready snapshot of all built UV-atlas exact-cut chunks, published via volatile swap. </summary>
+    public sealed class BatchedCutAtlasSnapshot
+    {
+        public static readonly BatchedCutAtlasSnapshot Empty = new BatchedCutAtlasSnapshot(0, 0, 0, 0, 0, Array.Empty<CutAtlasBatch>());
+
+        public readonly long Epoch;
+        public readonly long Version;
+        public readonly int ChunkCount;
+        public readonly int ChartCount;
+        public readonly int TriangleCount;
+        public readonly CutAtlasBatch[] Batches;
+
+        public BatchedCutAtlasSnapshot(long epoch, long version, int chunkCount, int chartCount, int triangleCount, CutAtlasBatch[] batches)
+        {
+            Epoch = epoch;
+            Version = version;
+            ChunkCount = chunkCount;
+            ChartCount = chartCount;
+            TriangleCount = triangleCount;
+            Batches = batches ?? Array.Empty<CutAtlasBatch>();
+        }
+    }
+
+    /// <summary>
+    /// Low-priority background worker that runs <see cref="ExactCutAtlasBuilder.BuildAtlas"/> on private
+    /// extracted cut-surface meshes submitted by the simulation worker, coalesces repeated edits to the same
+    /// chunk, and publishes immutable merged <see cref="BatchedCutAtlasSnapshot"/> batches for the render thread.
+    /// Neither the render thread nor the simulation worker ever blocks waiting for UV-atlas generation.
+    /// </summary>
+    public sealed class CutAtlasWorker : IDisposable
+    {
+        public const int DefaultMaxVerticesPerBatch = 120_000;
+
+        readonly struct PendingSurface
+        {
+            public readonly ulong Hash;
+            public readonly DMesh3 Surface;
+            public PendingSurface(ulong hash, DMesh3 surface) { Hash = hash; Surface = surface; }
+        }
+
+        readonly object _queueLock = new object();
+        readonly Dictionary<(int Cx, int Cy), PendingSurface> _pending = new Dictionary<(int, int), PendingSurface>();
+        readonly Queue<(int Cx, int Cy)> _pendingOrder = new Queue<(int, int)>();
+        readonly HashSet<(int Cx, int Cy)> _pendingRemovals = new HashSet<(int, int)>();
+        readonly ManualResetEventSlim _wakeEvent = new ManualResetEventSlim(false);
+        readonly Thread _thread;
+
+        // Owned exclusively by the worker thread (or test thread when startThread == false)
+        readonly Dictionary<(int Cx, int Cy), ExactCutAtlasMesh> _built = new Dictionary<(int, int), ExactCutAtlasMesh>();
+        readonly int _maxVerticesPerBatch;
+        readonly int _maxChunksPerPublish;
+
+        long _epoch = 1;
+        long _version;
+        long _workerEpoch = 1;
+        volatile bool _disposed;
+        BatchedCutAtlasSnapshot _latestSnapshot = BatchedCutAtlasSnapshot.Empty;
+
+        public BatchedCutAtlasSnapshot LatestSnapshot => Volatile.Read(ref _latestSnapshot);
+        public long Epoch => Interlocked.Read(ref _epoch);
+        public int PendingCount { get { lock (_queueLock) return _pending.Count; } }
+
+        public CutAtlasWorker(bool startThread = true, int maxVerticesPerBatch = DefaultMaxVerticesPerBatch, int maxChunksPerPublish = 8)
+        {
+            if (maxVerticesPerBatch < 3) throw new ArgumentOutOfRangeException(nameof(maxVerticesPerBatch));
+            if (maxChunksPerPublish < 1) throw new ArgumentOutOfRangeException(nameof(maxChunksPerPublish));
+            _maxVerticesPerBatch = maxVerticesPerBatch;
+            _maxChunksPerPublish = maxChunksPerPublish;
+
+            if (startThread) {
+                _thread = new Thread(RunLoop) {
+                    IsBackground = true,
+                    Name = "LigniteCutAtlasWorker",
+                    Priority = ThreadPriority.Lowest
+                };
+                _thread.Start();
+            }
+        }
+
+        /// <summary>
+        /// Invalidates all queued and built chunks (e.g. on loading a new terrain) and publishes an empty snapshot
+        /// under a new epoch so in-flight background work from the previous terrain is discarded.
+        /// </summary>
+        public long Reset()
+        {
+            long newEpoch = Interlocked.Increment(ref _epoch);
+            lock (_queueLock) {
+                _pending.Clear();
+                _pendingOrder.Clear();
+                _pendingRemovals.Clear();
+            }
+            long ver = Interlocked.Increment(ref _version);
+            Volatile.Write(ref _latestSnapshot, new BatchedCutAtlasSnapshot(newEpoch, ver, 0, 0, 0, Array.Empty<CutAtlasBatch>()));
+            _wakeEvent.Set();
+            return newEpoch;
+        }
+
+        /// <summary>
+        /// Non-blocking submission of private exposed cut surfaces (coalesced per chunk key) and removed chunk keys.
+        /// Submissions from a stale epoch are ignored.
+        /// </summary>
+        public void SubmitChunkDelta(
+            long epoch,
+            IReadOnlyList<(int Cx, int Cy, ulong Hash, DMesh3 Surface)> changed,
+            IReadOnlyList<(int Cx, int Cy)> removed)
+        {
+            if (_disposed || epoch != Interlocked.Read(ref _epoch)) return;
+            bool any = false;
+            lock (_queueLock) {
+                if (epoch != Interlocked.Read(ref _epoch)) return;
+                if (removed != null) {
+                    for (int i = 0; i < removed.Count; ++i) {
+                        var k = removed[i];
+                        _pending.Remove(k);
+                        _pendingRemovals.Add(k);
+                        any = true;
+                    }
+                }
+                if (changed != null) {
+                    for (int i = 0; i < changed.Count; ++i) {
+                        var item = changed[i];
+                        var k = (item.Cx, item.Cy);
+                        _pendingRemovals.Remove(k);
+                        if (!_pending.ContainsKey(k))
+                            _pendingOrder.Enqueue(k);
+                        _pending[k] = new PendingSurface(item.Hash, item.Surface);
+                        any = true;
+                    }
+                }
+            }
+            if (any) _wakeEvent.Set();
+        }
+
+        /// <summary>
+        /// Deterministically merges a dictionary of built chunk atlases into immutable GPU draw batches sorted by (Cy, Cx).
+        /// </summary>
+        public static BatchedCutAtlasSnapshot BuildBatchedSnapshot(
+            long epoch, long version, IReadOnlyDictionary<(int Cx, int Cy), ExactCutAtlasMesh> chunks,
+            int maxVerticesPerBatch = DefaultMaxVerticesPerBatch)
+        {
+            if (chunks == null || chunks.Count == 0)
+                return new BatchedCutAtlasSnapshot(epoch, version, 0, 0, 0, Array.Empty<CutAtlasBatch>());
+
+            var keys = new List<(int Cx, int Cy)>(chunks.Count);
+            foreach (var kv in chunks) {
+                if (kv.Value != null && kv.Value.Ok && kv.Value.Indices.Length > 0)
+                    keys.Add(kv.Key);
+            }
+            if (keys.Count == 0)
+                return new BatchedCutAtlasSnapshot(epoch, version, 0, 0, 0, Array.Empty<CutAtlasBatch>());
+
+            keys.Sort((a, b) => a.Cy != b.Cy ? a.Cy.CompareTo(b.Cy) : a.Cx.CompareTo(b.Cx));
+
+            var batches = new List<CutAtlasBatch>();
+            var pos = new List<Vector3>();
+            var nrm = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var idx = new List<uint>();
+
+            int totalChunks = 0, totalCharts = 0, totalTris = 0;
+
+            void Flush()
+            {
+                if (idx.Count == 0) return;
+                batches.Add(new CutAtlasBatch(pos.ToArray(), nrm.ToArray(), uvs.ToArray(), idx.ToArray()));
+                pos.Clear(); nrm.Clear(); uvs.Clear(); idx.Clear();
+            }
+
+            foreach (var k in keys) {
+                var m = chunks[k];
+                int vc = m.Positions.Length;
+                if (vc == 0 || m.Indices.Length == 0) continue;
+                if (pos.Count > 0 && pos.Count + vc > maxVerticesPerBatch)
+                    Flush();
+
+                uint baseV = (uint)pos.Count;
+                pos.AddRange(m.Positions);
+                nrm.AddRange(m.Normals);
+                uvs.AddRange(m.UVs);
+                for (int i = 0; i < m.Indices.Length; ++i)
+                    idx.Add(baseV + m.Indices[i]);
+
+                ++totalChunks;
+                totalCharts += m.ChartCount;
+                totalTris += m.Indices.Length / 3;
+            }
+            Flush();
+
+            return new BatchedCutAtlasSnapshot(epoch, version, totalChunks, totalCharts, totalTris, batches.ToArray());
+        }
+
+        /// <summary> Processes one coalesced batch of queued chunks synchronously (for deterministic unit tests). </summary>
+        public bool DrainOnceForTest() => ProcessOneBatch();
+
+        bool ProcessOneBatch()
+        {
+            long epoch = Interlocked.Read(ref _epoch);
+            if (_workerEpoch != epoch) {
+                _built.Clear();
+                _workerEpoch = epoch;
+            }
+
+            var work = new List<((int Cx, int Cy) Key, PendingSurface Item)>(_maxChunksPerPublish);
+            List<(int Cx, int Cy)> removals = null;
+
+            lock (_queueLock) {
+                if (epoch != Interlocked.Read(ref _epoch)) return true;
+                if (_pendingRemovals.Count > 0) {
+                    removals = new List<(int, int)>(_pendingRemovals);
+                    _pendingRemovals.Clear();
+                }
+                while (work.Count < _maxChunksPerPublish && _pendingOrder.Count > 0) {
+                    var k = _pendingOrder.Dequeue();
+                    if (_pending.TryGetValue(k, out var item)) {
+                        _pending.Remove(k);
+                        work.Add((k, item));
+                    }
+                }
+            }
+
+            if (work.Count == 0 && removals == null) return false;
+
+            bool changed = false;
+            if (removals != null) {
+                foreach (var k in removals)
+                    if (_built.Remove(k)) changed = true;
+            }
+
+            foreach (var (key, item) in work) {
+                if (_disposed || epoch != Interlocked.Read(ref _epoch)) {
+                    _built.Clear();
+                    return true;
+                }
+                if (item.Surface == null || item.Surface.TriangleCount == 0) {
+                    if (_built.Remove(key)) changed = true;
+                    continue;
+                }
+                ExactCutAtlasMesh atlas = ExactCutAtlasBuilder.BuildAtlas(item.Surface);
+                if (_disposed || epoch != Interlocked.Read(ref _epoch)) {
+                    _built.Clear();
+                    return true;
+                }
+                if (atlas.Ok && atlas.Indices.Length > 0) {
+                    _built[key] = atlas;
+                    changed = true;
+                } else if (_built.Remove(key)) {
+                    changed = true;
+                }
+            }
+
+            if (changed && !_disposed && epoch == Interlocked.Read(ref _epoch)) {
+                long ver = Interlocked.Increment(ref _version);
+                var snap = BuildBatchedSnapshot(epoch, ver, _built, _maxVerticesPerBatch);
+                if (epoch == Interlocked.Read(ref _epoch))
+                    Volatile.Write(ref _latestSnapshot, snap);
+            }
+            return true;
+        }
+
+        void RunLoop()
+        {
+            while (!_disposed) {
+                bool didWork = false;
+                try {
+                    didWork = ProcessOneBatch();
+                } catch (Exception ex) {
+                    System.Diagnostics.Trace.WriteLine("LigniteDesktop CutAtlasWorker error: " + ex);
+                }
+                if (!didWork && !_disposed) {
+                    _wakeEvent.Wait(40);
+                    _wakeEvent.Reset();
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _wakeEvent.Set();
+            if (_thread != null && _thread.IsAlive && Environment.CurrentManagedThreadId != _thread.ManagedThreadId)
+                _thread.Join(2000);
+            _wakeEvent.Dispose();
         }
     }
 }
