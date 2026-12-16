@@ -2479,7 +2479,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
                 //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
                 var liveKeys = new HashSet<(int, int)>();
-                var toBuild = new List<(int Cx, int Cy, ulong Hash, DMesh3 Surface)>();
+                var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
                 bool morePending = false;
                 const int maxBuildPerFrame = 3;
                 using (SimBarrier?.Invoke()) {
