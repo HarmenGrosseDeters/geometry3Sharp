@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using gs;
+using g3;
+
+namespace LigniteDesktop
+{
+    /// <summary>
+    /// Point cloud to solid for survey volumes (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md): scanned ground points (a drone scan, or NRW laser scanning
+    /// ground points) become a closed block over a flat datum with <see cref="MeshAlphaWrap"/>, and the volume above the datum is read from the wrapped mesh.
+    /// The block is the library's problem statement, not a survey method: top = the scan points, base = a datum lattice, four walls sampled at the scan
+    /// spacing. Coordinates stay in the caller's frame (UTM 32N metres in the real runs); the library gives no translation invariance, only 2^k scale
+    /// invariance, so <see cref="Result.Volume"/> is summed about the block centre to keep the cancellation of E 3e5 / N 5.6e6 out of the sum.
+    /// </summary>
+    public static class ScanVolume
+    {
+        /// <summary> square window of the block: south-west corner, edge length (m) and the lattice spacing (m) that the grid reference and the walls use </summary>
+        public readonly struct Window
+        {
+            public readonly double X0, Y0, Size, Cell;
+            public Window(double x0, double y0, double size, double cell)
+            {
+                if (!(cell > 0) || !(size >= cell) || Math.Abs(size / cell - Math.Round(size / cell)) > 1e-9) throw new ArgumentException("the window edge must be a whole number of cells");
+                X0 = x0; Y0 = y0; Size = size; Cell = cell;
+            }
+            public int N => (int)Math.Round(Size / Cell);
+        }
+
+        public sealed class Result
+        {
+            public MeshAlphaWrap.WrapStatus Status;
+            public DMesh3 Mesh;
+            /// <summary> m3 above the datum plane (all of the wrapped solid, which stands on the datum) </summary>
+            public double Volume;
+            /// <summary> volume of the cell-mean height grid of the same points above the datum (independent of the wrap) </summary>
+            public double GridVolume;
+            public double Seconds;
+            public int InputPoints;
+            /// <summary> empty when closed, manifold and free of self-intersections (MeshRobustRepair.NotCleanReason) </summary>
+            public string NotClean;
+            public bool Ok => Status == MeshAlphaWrap.WrapStatus.Success && Mesh != null && string.IsNullOrEmpty(NotClean);
+            public double RelativeError => (Volume - GridVolume) / GridVolume;
+        }
+
+        /// <summary> Cell-mean heights of the points on the window's grid; an empty cell takes the mean of the nearest ring that has points (water, removed buildings). Returns the number of empty cells. </summary>
+        public static int CellHeights(IReadOnlyList<Vector3d> points, Window w, out double[,] cellZ)
+        {
+            int n = w.N;
+            var sum = new double[n, n]; var cnt = new int[n, n];
+            foreach (Vector3d p in points) {
+                int i = (int)Math.Floor((p.x - w.X0) / w.Cell), j = (int)Math.Floor((p.y - w.Y0) / w.Cell);
+                if (i < 0 || j < 0 || i >= n || j >= n) continue;
+                sum[i, j] += p.z; cnt[i, j]++;
+            }
+            cellZ = new double[n, n];
+            int empty = 0;
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
+                if (cnt[i, j] > 0) { cellZ[i, j] = sum[i, j] / cnt[i, j]; continue; }
+                empty++;
+                for (int r = 1; r < n; r++) {
+                    double s = 0; int c = 0;
+                    for (int di = -r; di <= r; di++) for (int dj = -r; dj <= r; dj++) {
+                        if (Math.Max(Math.Abs(di), Math.Abs(dj)) != r) continue;
+                        int ii = i + di, jj = j + dj;
+                        if (ii < 0 || jj < 0 || ii >= n || jj >= n || cnt[ii, jj] == 0) continue;
+                        s += sum[ii, jj] / cnt[ii, jj]; c++;
+                    }
+                    if (c > 0) { cellZ[i, j] = s / c; break; }
+                }
+            }
+            return empty;
+        }
+
+        /// <summary> Input of the wrap: the scan points, one point at the filled height in every empty cell, the datum lattice, and the four walls (a point at every spacing from the datum up to the cell height at the rim). </summary>
+        public static List<Vector3d> BlockPoints(IReadOnlyList<Vector3d> scan, Window w, double[,] cellZ, double datumZ)
+        {
+            int n = w.N;
+            var cellHasPoint = new bool[n, n];
+            foreach (Vector3d p in scan) {
+                int i = (int)Math.Floor((p.x - w.X0) / w.Cell), j = (int)Math.Floor((p.y - w.Y0) / w.Cell);
+                if (i >= 0 && j >= 0 && i < n && j < n) cellHasPoint[i, j] = true;
+            }
+            var pts = new List<Vector3d>(scan);
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++)
+                if (!cellHasPoint[i, j]) pts.Add(new Vector3d(w.X0 + (i + 0.5) * w.Cell, w.Y0 + (j + 0.5) * w.Cell, cellZ[i, j]));
+            for (int i = 0; i <= n; i++) for (int j = 0; j <= n; j++) pts.Add(new Vector3d(w.X0 + i * w.Cell, w.Y0 + j * w.Cell, datumZ));
+            Func<double, double, double> topAt = (x, y) => cellZ[Math.Clamp((int)((x - w.X0) / w.Cell), 0, n - 1), Math.Clamp((int)((y - w.Y0) / w.Cell), 0, n - 1)];
+            for (int i = 0; i <= n; i++) for (int side = 0; side < 4; side++) {
+                double t = i * w.Cell;
+                double x = side == 0 ? w.X0 : side == 1 ? w.X0 + w.Size : w.X0 + t, y = side == 2 ? w.Y0 : side == 3 ? w.Y0 + w.Size : w.Y0 + t;
+                double zt = topAt(x, y);
+                pts.Add(new Vector3d(x, y, zt));
+                for (double z = datumZ + w.Cell; z < zt - 0.5 * w.Cell; z += w.Cell) pts.Add(new Vector3d(x, y, z));
+            }
+            return pts;
+        }
+
+        /// <summary>
+        /// Wraps the block of <paramref name="scan"/> and measures it. <paramref name="alphaFactor"/> x the spacing is the wrap's Alpha (bridges gaps up to that size),
+        /// <paramref name="offsetFactor"/> x the spacing its Offset: the offset surface lies that far outside the points, so the volume is high by about
+        /// offset x surface area (0.001 x 4 m = 4 mm over a 250 m block: 0.1 % of a 30 m high block).
+        /// </summary>
+        public static Result WrapVolume(IReadOnlyList<Vector3d> scan, Window w, double datumZ, double alphaFactor = 2.5, double offsetFactor = 0.001, Func<bool> cancel = null)
+        {
+            int empty = CellHeights(scan, w, out double[,] cellZ);
+            int n = w.N;
+            double grid = 0;
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) grid += (cellZ[i, j] - datumZ) * w.Cell * w.Cell;
+            List<Vector3d> input = BlockPoints(scan, w, cellZ, datumZ);
+            var wrap = new MeshAlphaWrap(input) { Alpha = alphaFactor * w.Cell, Offset = offsetFactor * w.Cell };
+            if (cancel != null) wrap.CancelF = cancel;
+            var sw = Stopwatch.StartNew();
+            wrap.Compute();
+            sw.Stop();
+            var res = new Result { Status = wrap.Status, Mesh = wrap.Result, GridVolume = grid, Seconds = sw.Elapsed.TotalSeconds, InputPoints = input.Count };
+            if (wrap.Result != null) {
+                res.NotClean = MeshRobustRepair.NotCleanReason(wrap.Result) ?? "";
+                res.Volume = VolumeAbout(wrap.Result, new Vector3d(w.X0 + w.Size / 2, w.Y0 + w.Size / 2, datumZ));
+            }
+            return res;
+        }
+
+        /// <summary> Volume of a closed mesh as the sum of signed tetrahedra about <paramref name="origin"/> (cancellation of a far-away frame stays out of the sum). </summary>
+        public static double VolumeAbout(DMesh3 mesh, Vector3d origin)
+        {
+            double v6 = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(t);
+                v6 += (mesh.GetVertex(tri.a) - origin).Dot((mesh.GetVertex(tri.b) - origin).Cross(mesh.GetVertex(tri.c) - origin));
+            }
+            return v6 / 6.0;
+        }
+
+        /// <summary>
+        /// A simulated drone scan of a height field: one point per cell at a random place inside the cell (a thinned scan is scattered, not a lattice),
+        /// with the height from <paramref name="height"/> plus uniform noise of +/- <paramref name="noiseM"/>/2 (a few cm for laser scanning).
+        /// </summary>
+        public static List<Vector3d> SimulateScan(Func<double, double, double> height, Window w, double noiseM, int seed)
+        {
+            var rnd = new Random(seed);
+            int n = w.N;
+            var pts = new List<Vector3d>(n * n);
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
+                double x = w.X0 + (i + rnd.NextDouble()) * w.Cell, y = w.Y0 + (j + rnd.NextDouble()) * w.Cell;
+                pts.Add(new Vector3d(x, y, height(x, y) + noiseM * (rnd.NextDouble() - 0.5)));
+            }
+            return pts;
+        }
+
+        /// <summary> Reads the little-endian float64 x,y,z triples that tools/lidar_ground_points.py writes (UTM 32N metres). </summary>
+        public static List<Vector3d> ReadXyzF64(string path)
+        {
+            byte[] b = File.ReadAllBytes(path);
+            int m = b.Length / 24;
+            var pts = new List<Vector3d>(m);
+            for (int k = 0; k < m; k++) pts.Add(new Vector3d(BitConverter.ToDouble(b, k * 24), BitConverter.ToDouble(b, k * 24 + 8), BitConverter.ToDouble(b, k * 24 + 16)));
+            return pts;
+        }
+    }
+}
