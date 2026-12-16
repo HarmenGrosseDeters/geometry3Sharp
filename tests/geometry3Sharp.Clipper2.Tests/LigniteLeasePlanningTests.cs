@@ -20,6 +20,9 @@ namespace geometry3Sharp.Clipper2.Tests
     /// of the Hambach pit and the quarries around it) is read from the folder in G3_OSM_DIR and never committed; without it the synthetic star polygon
     /// (459 vertices and 5 islands like the real outline) runs the same checks.
     /// </summary>
+    // Data attribution: (c) OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). Obtained from the Overpass API (the pit outline derived from
+    // relation 2606647, quarries and landfills and the surroundings of Hambach as raw out-geom exports, snapshots of 2026-12-15 and 2026-12-16); the real-data
+    // tests are manual measurements and are skipped unless G3_OSM_DIR points at those files.
     public class LigniteLeasePlanningTests
     {
         // ------------------------------------------------------------------ UTM 32 forward (Krueger series, error below a millimetre in the zone)
@@ -141,7 +144,7 @@ namespace geometry3Sharp.Clipper2.Tests
         // ------------------------------------------------------------------ the plan and its checks
 
         /// <summary> lease = pit offset by <paramref name="leaseM"/>; safety ring = lease minus pit; mining fields = the pit cut into strips of <paramref name="stripM"/> (x) ; returns a log line of numbers </summary>
-        static string RunPlan(string label, GeneralPolygon2d pit, IReadOnlyList<GeneralPolygon2d> others, double leaseM = 200.0, double stripM = 500.0, int samples = 40000)
+        static string RunPlan(string label, GeneralPolygon2d pit, IReadOnlyList<GeneralPolygon2d> others, double leaseM = 200.0, double stripM = 500.0, int samples = 40000, int expectRingHoles = -1)
         {
             var pitList = new List<GeneralPolygon2d> { pit };
             var sw = Stopwatch.StartNew();
@@ -185,6 +188,7 @@ namespace geometry3Sharp.Clipper2.Tests
             }
             // (f) the ring as a constrained Delaunay triangulation: areas sum, no inverted triangle, every centroid inside the ring
             var rp = ring.Polygons;
+            if (expectRingHoles >= 0) Assert.Equal(expectRingHoles, rp.Sum(g => g.Holes.Count));      // the pit boundary is one hole of the annulus; an island that survives the offset is an annulus of its own with a hole
             var input = new ConstrainedMesh2Input();
             foreach (var gp in rp) {
                 foreach (var (r, hole) in new List<(Polygon2d, bool)>(new[] { (gp.Outer, false) }.Concat(gp.Holes.Select(h => (h, true))))) {
@@ -224,6 +228,28 @@ namespace geometry3Sharp.Clipper2.Tests
             lonDeg = (Lon0 + Math.Atan2(Math.Sinh(etaP), Math.Cos(xiP))) * 180.0 / Math.PI; latDeg = lat * 180.0 / Math.PI;
         }
 
+        /// <summary> Snyder (1987) transverse Mercator series (eq. 8-9 to 8-15), independent of the Krueger series; accurate to about a centimetre within 3 degrees of the central meridian </summary>
+        static void SnyderUtm32(double lonDeg, double latDeg, out double e, out double n)
+        {
+            const double a = 6378137.0, f = 1 / 298.257222101, k0 = 0.9996;
+            double e2 = f * (2 - f), ep2 = e2 / (1 - e2), phi = latDeg * Math.PI / 180, lam = (lonDeg - 9.0) * Math.PI / 180;
+            double sin = Math.Sin(phi), cos = Math.Cos(phi), tan = Math.Tan(phi);
+            double N = a / Math.Sqrt(1 - e2 * sin * sin), T = tan * tan, C = ep2 * cos * cos, A = lam * cos;
+            double M = a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 * e2 * e2 / 256) * phi - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 * e2 * e2 / 1024) * Math.Sin(2 * phi)
+                + (15 * e2 * e2 / 256 + 45 * e2 * e2 * e2 / 1024) * Math.Sin(4 * phi) - 35 * e2 * e2 * e2 / 3072 * Math.Sin(6 * phi));
+            e = 500000.0 + k0 * N * (A + (1 - T + C) * Math.Pow(A, 3) / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.Pow(A, 5) / 120);
+            n = k0 * (M + N * tan * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * Math.Pow(A, 4) / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.Pow(A, 6) / 720));
+        }
+
+        [Fact]
+        public void Canary_UtmForward_AgreesWithTheIndependentSnyderSeries()
+        {
+            foreach (var (lon, lat) in new[] { (6.5, 50.88), (6.9, 51.0), (7.2, 50.6), (8.0, 49.0), (9.0, 52.0), (10.5, 53.0) }) {
+                LonLatToUtm32(lon, lat, out double e, out double n); SnyderUtm32(lon, lat, out double e2, out double n2);
+                Assert.True(Math.Abs(e - e2) < 0.02 && Math.Abs(n - n2) < 0.02, $"({lon}, {lat}): Krueger ({e}, {n}) vs Snyder ({e2}, {n2})");
+            }
+        }
+
         [Fact]
         public void Canary_UtmForward_RoundTripsWithTheDemosInverse()
         {
@@ -243,7 +269,8 @@ namespace geometry3Sharp.Clipper2.Tests
             var quarries = new List<GeneralPolygon2d> {
                 new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(327000, 5641000), new Vector2d(329000, 5641000), new Vector2d(329000, 5643500), new Vector2d(327000, 5643500) })),
                 new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(300000, 5600000), new Vector2d(301000, 5600000), new Vector2d(301000, 5601000), new Vector2d(300000, 5601000) })) };
-            Console.WriteLine(RunPlan("synthetic", pit, quarries, samples: 8000));
+            Console.WriteLine(RunPlan("synthetic 200 m", pit, quarries, samples: 8000, expectRingHoles: 1));
+            Console.WriteLine(RunPlan("synthetic 50 m (islands survive: the pit boundary plus 5 island holes)", pit, quarries, leaseM: 50.0, samples: 8000, expectRingHoles: 6));
         }
 
         [Fact]
@@ -285,10 +312,10 @@ namespace geometry3Sharp.Clipper2.Tests
 
 #if !NET48
         [Trait("Category", "Nightly")]
-        [Fact]
+        [RealDataFact]
         public void Real_OsmPit_LeaseRingFieldsAndMesh()
         {
-            string dir = OsmDir; if (string.IsNullOrEmpty(dir) || !File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json"))) return;   // ODbL data, never committed: G3_OSM_DIR
+            string dir = OsmDir; Assert.True(File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json")), "hambach-pit-outline-derived.json missing in G3_OSM_DIR");
             var pit = RealPit(dir); var q = RealQuarries(dir);
             Console.WriteLine($"LEASE real pit: {pit.Outer.VertexCount} outer vertices, {pit.Holes.Count} islands, {q.Count} other polygons, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
             var pc = pit.Outer.Bounds.Center;
@@ -302,11 +329,11 @@ namespace geometry3Sharp.Clipper2.Tests
 
         /// <summary> set-backs from the OSM surroundings: residential 500 m, motorway and primary roads 100 m, rail 50 m, rivers 30 m (assumed values) </summary>
         [Trait("Category", "Nightly")]
-        [Fact]
+        [RealDataFact]
         public void Real_OsmSurroundings_SetBacks_AgainstTheDistanceOracle()
         {
-            string dir = OsmDir; string file = dir == null ? null : Path.Combine(dir, "hambach-surroundings-overpass.json");
-            if (file == null || !File.Exists(file) || !File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json"))) return;   // ODbL data, never committed
+            string dir = OsmDir; string file = Path.Combine(dir, "hambach-surroundings-overpass.json");
+            Assert.True(File.Exists(file) && File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json")), "OSM files missing in G3_OSM_DIR");
             var pit0 = RealPit(dir);
             var root = JsonNode.Parse(File.ReadAllText(file));
             var areas0 = new List<(List<Vector2d> outer, List<List<Vector2d>> holes, double d)>(); var lines0 = new List<(List<Vector2d> pts, double d)>();
