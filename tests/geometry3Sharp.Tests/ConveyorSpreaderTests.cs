@@ -3229,6 +3229,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, !steepOnRight));   // asked for the level side: kept
         }
 
+        /// <summary> the call site of I2b: the side the dump bench is built on is the one whose bridge fits, and a bench where no side fits reports no room </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void I2b_TheBenchDumpSide_IsTheFittingOne_AndNoSideFitting_MeansNoRoom(bool steepOnRight)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
+            Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, steepOnRight, false, out double room));   // asked for the steep side: the level one is used
+            Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, !steepOnRight, false, out room));
+            Assert.True(AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight) <= AutoMineCoordinator.BridgeTanLimit, "canary: the chosen side fits");
+            // both sides climb: nothing fits, the bench has no usable room
+            var both = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Abs(y - 600.0) * 0.44);
+            AutoMineCoordinator.ChooseBenchDumpSide(both, line, steepOnRight, false, out room);
+            Assert.Equal(0.0, room);
+            // a fitting bench reports its real room (flat ground beside the bench has room), so the zero above comes from the bridge and not from the terrain
+            var flat = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            AutoMineCoordinator.ChooseBenchDumpSide(flat, line, steepOnRight, false, out double flatRoom);
+            Assert.True(flatRoom >= 0.0 && AutoMineCoordinator.MaxBridgeInclineTan(flat, line, steepOnRight) <= AutoMineCoordinator.BridgeTanLimit);
+        }
+
         /// <summary> A spreader whose crawler path is blocked by ridges on both sides turns round within a few metres and never reaches the bench end: it still ends the pass, so the dump bench is moved (Hambach 120 h: 0 shift attempts, one spreader stalled for no room for 20 h) </summary>
         [Theory]
         [InlineData(true)]
