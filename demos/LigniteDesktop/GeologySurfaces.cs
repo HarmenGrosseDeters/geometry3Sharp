@@ -950,6 +950,266 @@ namespace LigniteDesktop
             return model;
         }
     }
+    // ======================================================================================================================================
+    // Digital-twin data interfaces. The demo never needs real data to run: every interface has a procedural implementation below. Real data
+    // (belt axes, a deposit modelled as triangulated horizons with its faults, quality values) is plugged in by implementing the same interface.
+    // Nothing here reads a file; a reader for a concrete format is the job of whoever owns the data.
+    // ======================================================================================================================================
+
+    /// <summary> Axis of one belt as a polyline in the terrain frame (metres) </summary>
+    public sealed class BeltRouteData
+    {
+        public string Name = "";
+        public List<Vector2> Polyline = new List<Vector2>();
+        /// <summary> 0 = the demo default of the belt class </summary>
+        public double CapacityBankM3PerHour;
+        public string Source = "";
+    }
+
+    public interface IBeltRouteSource { IReadOnlyList<BeltRouteData> GetBeltRoutes(); }
+
+    /// <summary> Belt axes given directly, for tests, examples or a reader of any file format </summary>
+    public sealed class ListBeltRouteSource : IBeltRouteSource
+    {
+        readonly List<BeltRouteData> _routes;
+        public ListBeltRouteSource(IEnumerable<BeltRouteData> routes) { _routes = routes.ToList(); }
+        public IReadOnlyList<BeltRouteData> GetBeltRoutes() => _routes;
+    }
+
+    /// <summary> What importing a belt axis found and did </summary>
+    public sealed class BeltImportReport
+    {
+        public string Name = "";
+        public bool Accepted;
+        public string Reason = "";
+        public double LengthM;
+        /// <summary> steepest gradient (degrees) of the ground along the axis before grading, and of the graded corridor </summary>
+        public double GroundGradeDeg, GradedGradeDeg;
+        public double CutM3, FillM3;
+    }
+
+    public static class BeltRouteImport
+    {
+        /// <summary>
+        /// Checks every axis (at least two distinct finite points, inside the terrain, no gap longer than 400 m), measures the ground gradient along it and, when
+        /// <paramref name="grade"/> is true, grades a belt corridor with <see cref="TerrainPlanner.GradeBeltLine"/> (earthworks are booked in the store).
+        /// The belts are not wired into the material flow: the topology of a mine is a decision of the plan; this is the check and the earthwork of real axes.
+        /// </summary>
+        public static List<BeltImportReport> Check(DgmTileStore store, IBeltRouteSource source, bool grade = false)
+        {
+            var list = new List<BeltImportReport>();
+            foreach (var r in source.GetBeltRoutes()) {
+                var rep = new BeltImportReport { Name = r.Name };
+                list.Add(rep);
+                var pts = r.Polyline ?? new List<Vector2>();
+                if (pts.Count < 2) { rep.Reason = "fewer than two points"; continue; }
+                if (pts.Any(p => float.IsNaN(p.X) || float.IsNaN(p.Y) || float.IsInfinity(p.X) || float.IsInfinity(p.Y))) { rep.Reason = "non-finite point"; continue; }
+                if (pts.Any(p => p.X < 0 || p.Y < 0 || p.X > store.WidthMetres || p.Y > store.HeightMetres)) { rep.Reason = "outside the terrain"; continue; }
+                double len = 0.0; bool gap = false;
+                for (int i = 1; i < pts.Count; ++i) { double d = Vector2.Distance(pts[i], pts[i - 1]); len += d; if (d > 400.0) gap = true; }
+                if (len < 1.0) { rep.Reason = "zero length"; continue; }
+                if (gap) { rep.Reason = "a segment is longer than 400 m (axis points missing)"; continue; }
+                rep.LengthM = len;
+                rep.GroundGradeDeg = TerrainPlanner.MaxGradeDeg(store, pts, TerrainPlanner.GradeBaselineM);
+                rep.GradedGradeDeg = rep.GroundGradeDeg;
+                if (grade) {
+                    double c0 = store.EarthworkCutM3, f0 = store.EarthworkFillM3;
+                    TerrainPlanner.GradeBeltLine(store, pts, TerrainPlanner.BeltMaxGradeDeg);
+                    rep.CutM3 = store.EarthworkCutM3 - c0; rep.FillM3 = store.EarthworkFillM3 - f0;
+                    rep.GradedGradeDeg = TerrainPlanner.MaxGradeDeg(store, pts, TerrainPlanner.GradeBaselineM);
+                }
+                rep.Accepted = true;
+            }
+            return list;
+        }
+    }
+
+    /// <summary> One horizon of an imported deposit: a triangulated surface, single valued over (x, y) (a fault shows as a step of the surface) </summary>
+    public sealed class DepositHorizon
+    {
+        public string Name = "";
+        public DMesh3 Surface;
+        public string Basis = "";
+        DMeshAABBTree3 _tree;
+
+        /// <summary> Height of the horizon above (x, y); false outside the surface </summary>
+        public bool TryZ(double x, double y, out double z)
+        {
+            z = 0.0;
+            if (Surface == null) return false;
+            _tree ??= new DMeshAABBTree3(Surface, true);
+            var ray = new Ray3d(new Vector3d(x, y, 1e7), new Vector3d(0, 0, -1));
+            int tid = _tree.FindNearestHitTriangle(ray);
+            if (tid == DMesh3.InvalidID) return false;
+            var hit = MeshQueries.TriangleIntersection(Surface, tid, ray);
+            if (hit.Result != IntersectionResult.Intersects) return false;
+            z = ray.PointAt(hit.RayParameter).z;
+            return true;
+        }
+
+        /// <summary> A regular triangle grid over a rectangle with heights from <paramref name="zFn"/> (a procedural horizon, or a gridded survey) </summary>
+        public static DepositHorizon FromGrid(string name, double x0, double y0, double x1, double y1, double stepM, Func<double, double, double> zFn, string basis = "")
+        {
+            int nx = Math.Max(2, (int)Math.Ceiling((x1 - x0) / stepM) + 1), ny = Math.Max(2, (int)Math.Ceiling((y1 - y0) / stepM) + 1);
+            var m = new DMesh3();
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    double x = x0 + (x1 - x0) * i / (nx - 1), y = y0 + (y1 - y0) * j / (ny - 1);
+                    m.AppendVertex(new Vector3d(x, y, zFn(x, y)));
+                }
+            for (int j = 0; j + 1 < ny; ++j)
+                for (int i = 0; i + 1 < nx; ++i) {
+                    int a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+                    m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c);
+                }
+            return new DepositHorizon { Name = name, Surface = m, Basis = basis };
+        }
+    }
+
+    /// <summary> A fault as the model gives it (trace and throw); informational, the horizons already carry the step </summary>
+    public sealed class DepositFault
+    {
+        public string Name = "";
+        public List<Vector2> Trace = new List<Vector2>();
+        public double ThrowM;
+        public string Basis = "";
+    }
+
+    public interface IDepositSource
+    {
+        IReadOnlyList<DepositHorizon> Horizons { get; }
+        IReadOnlyList<DepositFault> Faults { get; }
+        /// <summary> What the data is: "synthetic" for procedural, a survey name otherwise. Shown with every result. </summary>
+        string Provenance { get; }
+    }
+
+    public static class DepositNames { public const string SeamRoof = "Seam roof", SeamBase = "Seam base"; }
+
+    /// <summary> The deposit given directly by its horizons </summary>
+    public sealed class ListDepositSource : IDepositSource
+    {
+        readonly List<DepositHorizon> _h; readonly List<DepositFault> _f;
+        public ListDepositSource(IEnumerable<DepositHorizon> horizons, IEnumerable<DepositFault> faults = null, string provenance = "imported")
+        { _h = horizons.ToList(); _f = (faults ?? Enumerable.Empty<DepositFault>()).ToList(); Provenance = provenance; }
+        public IReadOnlyList<DepositHorizon> Horizons => _h;
+        public IReadOnlyList<DepositFault> Faults => _f;
+        public string Provenance { get; }
+        public DepositHorizon Find(string name) => _h.FirstOrDefault(x => x.Name == name);
+    }
+
+    /// <summary> The procedural deposit of the demo (roof and base of the main seam, with the dip and the fault step of the reference horizon), as triangulated horizons </summary>
+    public static class ProceduralDeposit
+    {
+        public static ListDepositSource Create(DgmTileStore store, double stepM = 50.0)
+        {
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var roof = GeologySurfaces.Defs.First(d => d.Name.StartsWith("Seam roof")); var bas = GeologySurfaces.Defs.First(d => d.Name.StartsWith("Seam base"));
+            return new ListDepositSource(new[] {
+                DepositHorizon.FromGrid(DepositNames.SeamRoof, 0, 0, w, h, stepM, (x, y) => store.LocalHorizonZRef(x, y) - roof.DepthM, roof.Basis),
+                DepositHorizon.FromGrid(DepositNames.SeamBase, 0, 0, w, h, stepM, (x, y) => store.LocalHorizonZRef(x, y) - bas.DepthM, bas.Basis)
+            }, provenance: "synthetic (procedural horizons of the demo layer table)");
+        }
+    }
+
+    /// <summary> Coal quality at a point of the deposit (calorific value MJ/kg, ash %, sulphur %) </summary>
+    public interface ICoalQualitySource
+    {
+        bool TrySample(double x, double y, double z, out double calorificMJPerKg, out double ashPercent, out double sulphurPercent);
+        string Provenance { get; }
+    }
+
+    /// <summary> Quality interpolated from borehole samples (synthetic ones from <see cref="SeamBlockModelBuilder.GenerateSyntheticBoreholes"/>, or measured ones) </summary>
+    public sealed class BoreholeQualitySource : ICoalQualitySource
+    {
+        readonly IReadOnlyList<BoreholeSample> _bh;
+        public BoreholeQualitySource(IReadOnlyList<BoreholeSample> boreholes, string provenance = "synthetic boreholes") { _bh = boreholes; Provenance = provenance; }
+        public string Provenance { get; }
+        public bool TrySample(double x, double y, double z, out double cal, out double ash, out double sul)
+        {
+            cal = ash = sul = 0.0;
+            if (_bh == null || _bh.Count == 0) return false;
+            var q = SeamBlockModelBuilder.InterpolateIdw(_bh.ToList(), new Vector3d(x, y, z));
+            cal = q.Calorific; ash = q.Ash; sul = q.Sulphur;
+            return true;
+        }
+    }
+
+    // ======================================================================================================================================
+    // Pit design and sequencing: the overburden to move and the coal to win for every advance cut of a pit, from the deposit and the terrain.
+    // ======================================================================================================================================
+
+    public sealed class PitCut
+    {
+        public int Index;
+        public double X0, X1;
+        public double OverburdenBankM3, CoalBankM3, CoalTonnes;
+        /// <summary> overburden bank m3 per coal bank m3; infinity when the cut holds no coal </summary>
+        public double StrippingRatio => CoalBankM3 > 1e-9 ? OverburdenBankM3 / CoalBankM3 : double.PositiveInfinity;
+        public double MeanCalorificMJPerKg, MeanAshPercent, MeanSulphurPercent;
+        /// <summary> days to move the cut at <c>nameplate x operating factor</c> of the machines given to <see cref="PitSequencer.Plan"/> </summary>
+        public double Days;
+        public double CumulativeCoalTonnes, CumulativeDays;
+        /// <summary> tonnes-weighted calorific value of everything mined up to and including this cut </summary>
+        public double CumulativeMeanCalorificMJPerKg;
+    }
+
+    public sealed class PitSequence
+    {
+        public List<PitCut> Cuts = new List<PitCut>();
+        public double TotalOverburdenBankM3, TotalCoalBankM3, TotalCoalTonnes, TotalDays;
+        public double StrippingRatio => TotalCoalBankM3 > 1e-9 ? TotalOverburdenBankM3 / TotalCoalBankM3 : double.PositiveInfinity;
+        public string DepositProvenance = "", QualityProvenance = "";
+        public bool Certified => false;
+        public string Disclaimer => "NON-CERTIFIED demo figures; not a resource estimate and not a mine plan.";
+    }
+
+    public static class PitSequencer
+    {
+        public const double DefaultDensityTPerM3 = 1.3;
+
+        /// <summary>
+        /// Splits the rectangle [x0,x1] x [y0,y1] into <paramref name="cuts"/> strips along x (the advance direction, ascending) and, per strip, integrates over cells of
+        /// <paramref name="cellM"/>: overburden = terrain above the seam roof, coal = between roof and base (clipped by the terrain), quality sampled at mid seam and weighted by volume.
+        /// Machine capacity (loose m3 per hour, swell 1.25) times the operating factor gives the duration. Horizons are found by name <see cref="DepositNames"/>.
+        /// </summary>
+        public static PitSequence Plan(DgmTileStore terrain, IDepositSource deposit, ICoalQualitySource quality, double x0, double y0, double x1, double y1, int cuts,
+            double cellM = 25.0, double machineCapacityLooseM3PerHour = 0.0, double operatingFactor = 1.0, double densityTPerM3 = DefaultDensityTPerM3)
+        {
+            var roof = deposit.Horizons.FirstOrDefault(h => h.Name == DepositNames.SeamRoof);
+            var bas = deposit.Horizons.FirstOrDefault(h => h.Name == DepositNames.SeamBase);
+            if (roof == null || bas == null) throw new ArgumentException("the deposit needs the horizons '" + DepositNames.SeamRoof + "' and '" + DepositNames.SeamBase + "'");
+            if (cuts < 1 || x1 <= x0 || y1 <= y0 || cellM <= 0) throw new ArgumentException("invalid area or cut count");
+            var seq = new PitSequence { DepositProvenance = deposit.Provenance, QualityProvenance = quality?.Provenance ?? "none" };
+            double wCut = (x1 - x0) / cuts, cumTonnes = 0.0, cumCalT = 0.0, cumDays = 0.0;
+            double bankPerHour = machineCapacityLooseM3PerHour > 0 ? machineCapacityLooseM3PerHour / SpreaderAgent.SwellFactor * Math.Max(1e-9, operatingFactor) : 0.0;
+            for (int c = 0; c < cuts; ++c) {
+                var cut = new PitCut { Index = c, X0 = x0 + c * wCut, X1 = x0 + (c + 1) * wCut };
+                int nx = Math.Max(1, (int)Math.Round(wCut / cellM)), ny = Math.Max(1, (int)Math.Round((y1 - y0) / cellM));
+                double dx = wCut / nx, dy = (y1 - y0) / ny, dA = dx * dy, sCal = 0, sAsh = 0, sSul = 0, sW = 0;
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        double x = cut.X0 + (i + 0.5) * dx, y = y0 + (j + 0.5) * dy;
+                        if (!roof.TryZ(x, y, out double zr) || !bas.TryZ(x, y, out double zb)) continue;
+                        double zt = terrain.SampleHeight(x, y);
+                        cut.OverburdenBankM3 += Math.Max(0.0, zt - zr) * dA;
+                        double top = Math.Min(zt, zr), th = Math.Max(0.0, top - zb);
+                        if (th <= 0) continue;
+                        cut.CoalBankM3 += th * dA;
+                        if (quality != null && quality.TrySample(x, y, zb + th * 0.5, out double cal, out double ash, out double sul)) { double wv = th * dA; sCal += cal * wv; sAsh += ash * wv; sSul += sul * wv; sW += wv; }
+                    }
+                cut.CoalTonnes = cut.CoalBankM3 * densityTPerM3;
+                if (sW > 0) { cut.MeanCalorificMJPerKg = sCal / sW; cut.MeanAshPercent = sAsh / sW; cut.MeanSulphurPercent = sSul / sW; }
+                cut.Days = bankPerHour > 0 ? (cut.OverburdenBankM3 + cut.CoalBankM3) / bankPerHour / 24.0 : 0.0;
+                cumTonnes += cut.CoalTonnes; cumCalT += cut.MeanCalorificMJPerKg * cut.CoalTonnes; cumDays += cut.Days;
+                cut.CumulativeCoalTonnes = cumTonnes; cut.CumulativeDays = cumDays;
+                cut.CumulativeMeanCalorificMJPerKg = cumTonnes > 0 ? cumCalT / cumTonnes : 0.0;
+                seq.Cuts.Add(cut);
+                seq.TotalOverburdenBankM3 += cut.OverburdenBankM3; seq.TotalCoalBankM3 += cut.CoalBankM3; seq.TotalCoalTonnes += cut.CoalTonnes; seq.TotalDays += cut.Days;
+            }
+            return seq;
+        }
+    }
+
 
     /// <summary> Regular grid of elevations (m NHN) over the demo window; nodes at X0 + i*Cell, Y0 + j*Cell, bilinear sampling, clamped at the border. </summary>
     public sealed class GeoGrid

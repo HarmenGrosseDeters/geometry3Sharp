@@ -458,4 +458,250 @@ namespace LigniteDesktop
         public const string SensitivityStudyDe =
             "Sensitivitätsstudie, keine kalibrierte Unsicherheit: 25 Ziehungen einer angenommenen, gleichverteilten Flözverschiebung von +/-6 m; P10/P50/P90 sind nur Perzentile dieser Ziehungen.";
     }
+
+    /// <summary>
+    /// Face advance and dump bench cycle as a parameterised model (owner's calculation of 2026-12-14; NOT a source: the equipment classes are published, the rest are explicit assumptions).
+    /// Published: bucket-wheel excavator classes of 100,000, 200,000 and 240,000 m3 per day at the Rhenish mines. Assumed, with the ranges the owner gave: slice height 15 to 30 m,
+    /// utilisation 70 to 85 %, swell 1.25 to 1.35, dump strip 25 m high and 60 m wide (limited by the spreader's reach). Bench length (330 m) and the advance per pass (6 m) are the demo's own geometry.
+    /// </summary>
+    public sealed class FaceAdvanceModel
+    {
+        /// <summary> Sets the cut geometry of <paramref name="o"/> from the model: the slice height is the window (High: HighWindow, Deep: DeepWindow, both: HighWindow = slice minus DeepWindow) and the advance per pass is the cut depth. </summary>
+        public void ApplyTo(MiningOptions o)
+        {
+            if (o == null) return;
+            if (o.Kind == CutKind.High) o.HighWindow = (float)SliceHeightM;
+            else if (o.Kind == CutKind.Deep) o.DeepWindow = (float)SliceHeightM;
+            else o.HighWindow = (float)Math.Max(1.0, SliceHeightM - o.DeepWindow);
+            o.CutDepth = (float)AdvancePerPassM;
+        }
+        /// <summary> Machine travel the model implies per Mm3 of bank volume: one pass of the whole bench length per <see cref="VolumePerPassM3"/> (km per Mm3). </summary>
+        public double ModelTravelKmPerMm3 => BenchLengthM / 1000.0 / VolumePerPassM3 * 1e6;
+        public double BenchLengthM { get; set; } = 330.0;
+        public double AdvancePerPassM { get; set; } = 6.0;
+        /// <summary> range 15 to 30 m </summary>
+        public double SliceHeightM { get; set; } = 20.0;
+        /// <summary> bank m3 per day: 100,000, 200,000 or 240,000 (published classes) </summary>
+        public double NominalBankM3PerDay { get; set; } = 200_000.0;
+        /// <summary> range 0.70 to 0.85 </summary>
+        public double Utilisation { get; set; } = 0.80;
+        /// <summary> range 1.25 to 1.35 (the demo's spreader and belt books use the fixed 1.25, the lower end) </summary>
+        public double Swell { get; set; } = 1.30;
+        public double DumpHeightM { get; set; } = 25.0;
+        public double DumpWidthM { get; set; } = 60.0;
+
+        public double VolumePerPassM3 => BenchLengthM * AdvancePerPassM * SliceHeightM;
+        public double BankPerMetreOfBenchM3 => AdvancePerPassM * SliceHeightM;
+        public double EffectiveBankM3PerDay => NominalBankM3PerDay * Utilisation;
+        public double PassesPerDay => EffectiveBankM3PerDay / VolumePerPassM3;
+        public double HoursPerPass => 24.0 / PassesPerDay;
+        public double AdvanceMPerDay => PassesPerDay * AdvancePerPassM;
+        /// <summary> metres driven along the bench per day (every pass drives the whole bench length once) </summary>
+        public double TravelKmPerDay => PassesPerDay * BenchLengthM / 1000.0;
+        public double LooseM3PerPass => VolumePerPassM3 * Swell;
+        public double DumpStripCapacityLooseM3 => BenchLengthM * DumpHeightM * DumpWidthM;
+        public double DaysToFillDumpStrip => DumpStripCapacityLooseM3 / (EffectiveBankM3PerDay * Swell);
+        public double PassesToFillDumpStrip => DumpStripCapacityLooseM3 / LooseM3PerPass;
+
+        /// <summary> Metres of bench driven per day that this model predicts for a machine that really delivers <paramref name="bankM3PerDay"/>, given the volume per metre the demo's own cut geometry gives. </summary>
+        public static double TravelKmPerDayFor(double bankM3PerDay, double bankM3PerMetreOfBench) => bankM3PerMetreOfBench > 0 ? bankM3PerDay / bankM3PerMetreOfBench / 1000.0 : 0.0;
+    }
+
+    /// <summary> One broken physical invariant found by <see cref="MineInvariants"/>. </summary>
+    public readonly struct InvariantViolation
+    {
+        public readonly string Id; public readonly string Message;
+        public InvariantViolation(string id, string message) { Id = id; Message = message; }
+        public override string ToString() => Id + ": " + Message;
+    }
+
+    /// <summary>
+    /// The physical invariants of the mine model (design note MINE_DIGITAL_TWIN section 16). The enforcement sits where the state changes (a refused travel step, an interlock, a clipped cut);
+    /// this class is the independent check of the result: one method per invariant, each returning null or the first violation, so a test can break exactly one rule.
+    /// Not certified: the limits are the sourced or assumed values named in the design note.
+    /// </summary>
+    public static class MineInvariants
+    {
+        /// <summary>
+        /// I3: no undercut or overhang in the terrain. Enforced in the dig itself (<see cref="ExactDigWorld"/> refuses a cut whose result would leave ground hanging over it; the height-field
+        /// dig cannot make one); this is the independent state check of every chunk built so far (<see cref="ExactDigWorld.WorldOverhangColumns"/>, columns whose vertical line crosses the solid more than once).
+        /// </summary>
+        public static string NoOverhang(DgmTileStore store)
+        {
+            if (store?.ExactWorld == null) return null;
+            int n = store.ExactWorld.WorldOverhangColumns();
+            return n == 0 ? null : $"{n} 1 m2 columns of the terrain have empty space under ground";
+        }
+
+        /// <summary> Runs every check; <paramref name="hours"/> is the simulated time the machines have run. </summary>
+        public static List<InvariantViolation> Check(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net, double hours)
+        {
+            var list = new List<InvariantViolation>();
+            void Add(string id, string msg) { if (msg != null) list.Add(new InvariantViolation(id, msg)); }
+            Add("I1", CrawlerGrade(coord) ?? CrawlerGradeOnTheGround(coord, store));
+            Add("I1", SpreaderCrawlerGrade(coord));
+            Add("I2", BeltGeometry(net, store));
+            Add("I2b", BridgeIncline(net, store));
+            Add("I9", RoadAndRampEarthwork(coord, store));
+            Add("I4", MassConservation(coord, store, net));
+            Add("I5", Capacity(coord, hours));
+            Add("I6", StandOnPlanum(coord));
+            Add("I7", FiniteNonNegative(store));
+            Add("I8", SpoilPlaced(coord));
+            Add("I3", NoOverhang(store));
+            return list;
+        }
+
+        /// <summary> I1: no machine drove steeper than the spec limit (grade and cross slope) and no step was taken that broke it. </summary>
+        public static string CrawlerGrade(AutoMineCoordinator coord)
+        {
+            foreach (var u in coord.Excavators) {
+                double lim = (u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                double crossLim = (u.Spec?.MaxTravelCrossSlopeDeg ?? u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                if (u.GradeViolations > 0 || u.MaxCrawlerGradeDeg > lim) return $"{u.Id}: grade {u.MaxCrawlerGradeDeg:F2} deg, {u.GradeViolations} violations (limit {lim:F2})";
+                if (u.MaxCrossSlopeDeg > crossLim) return $"{u.Id}: cross slope {u.MaxCrossSlopeDeg:F2} deg (limit {crossLim:F2})";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// I1 independent of the machine's own bookkeeping: the grade of the path the machine has just driven, measured on the terrain as it is now (every pair of positions 0.5 to 1 baseline apart).
+        /// Weak point: ground changed behind the machine after it passed (belt grading, dozers) shows here too.
+        /// </summary>
+        public static string CrawlerGradeOnTheGround(AutoMineCoordinator coord, DgmTileStore store) => CrawlerGradeOnTheGround(coord.Excavators, store);
+        public static string CrawlerGradeOnTheGround(AutoExcavatorUnit unit, DgmTileStore store) => CrawlerGradeOnTheGround(new[] { unit }, store);
+        static string CrawlerGradeOnTheGround(IEnumerable<AutoExcavatorUnit> units, DgmTileStore store)
+        {
+            foreach (var u in units) {
+                double lim = (u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                var t = u.RecentTravel;
+                double baseline = TerrainPlanner.GradeBaselineM;
+                for (int i = 0; i < t.Count; ++i)
+                    for (int j = i + 1; j < t.Count; ++j) {
+                        double ds = t[j].arc - t[i].arc;
+                        if (ds < baseline * 0.5 || ds > baseline + 1e-9) continue;
+                        double g = Math.Atan(Math.Abs(store.SampleHeight(t[j].pos.X, t[j].pos.Y) - store.SampleHeight(t[i].pos.X, t[i].pos.Y)) / ds) * 180.0 / Math.PI;
+                        if (g > lim) return $"{u.Id}: {g:F2} deg over {ds:F1} m on the ground it has just driven (limit {lim:F2})";
+                    }
+            }
+            return null;
+        }
+
+        /// <summary> I1 for the spreaders: the BSW rail and the crawler path were never driven steeper than <see cref="SpreaderAgent.CrawlerGradeLimitDeg"/> (measured on the ground between poses over <see cref="SpreaderAgent.CrawlerGradeBaselineM"/> or more). </summary>
+        public static string SpreaderCrawlerGrade(AutoMineCoordinator coord)
+        {
+            double lim = SpreaderAgent.CrawlerGradeLimitDeg;
+            foreach (var (sid, _, agent, _) in coord.Spreaders)
+                if (agent.MaxBswGradeDeg > lim || agent.MaxCrawlerPathGradeDeg > lim)
+                    return $"{sid}: BSW grade {agent.MaxBswGradeDeg:F2} deg, crawler path grade {agent.MaxCrawlerPathGradeDeg:F2} deg (limit {lim:F2})";
+            return null;
+        }
+
+        /// <summary> I2: every belt line is within the belt grade limit and starts and ends at its nodes. </summary>
+        public static string BeltGeometry(ConveyorNetwork net, DgmTileStore store)
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            foreach (var seg in net.Segments) {
+                if (!ConveyorNetwork.IsGroundBelt(seg)) continue;
+                double g = TerrainPlanner.MaxGradeDeg(store, seg.Points);
+                if (g > limit) return $"{seg.Name}: incline {g:F1} deg (limit {limit:F1})";
+                if (Vector2.Distance(seg.Points[0], seg.From.Position) > 1f) return $"{seg.Name}: start gap {Vector2.Distance(seg.Points[0], seg.From.Position):F1} m";
+                // a belt into a BSW node ends at the start of that spreader's dump bench (the BSW itself runs along the bench), every other belt ends at its node
+                Vector2 expectEnd = seg.To.Position;
+                foreach (var kv in net.BswBySpreaderId)
+                    if (kv.Value == seg.To && net.DumpBenchBySpreaderId.TryGetValue(kv.Key, out var bench) && bench.Points.Count > 0) expectEnd = bench.Points[0];
+                if (Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd) > 1f) return $"{seg.Name}: end gap {Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd):F1} m";
+            }
+            foreach (var kv in net.DumpBenchBySpreaderId)   // the dump benches are no registered lines (no belt ground): checked here at the belt limit all the same
+                if (kv.Value.Points != null && kv.Value.Points.Count >= 2) {
+                    double gb = TerrainPlanner.MaxGradeDeg(store, kv.Value.Points);
+                    if (gb > limit) return $"{kv.Value.Name}: dump bench incline {gb:F1} deg (limit {limit:F1})";
+                }
+            string unrepaired = store.FirstUnrepairedLine();   // a registered line (also a dump bench) that a repair could not bring under the limit
+            if (unrepaired != null) return "belt line above its limit after the repairs: " + unrepaired;
+            return null;
+        }
+
+        /// <summary>
+        /// I2b: the bridges that machines carry (BSW to spreader, loader bridge) are within the belt incline limit between the ground heights under their ends.
+        /// Their ends follow the machines, so only the machine moves can enforce it; this is the independent check.
+        /// </summary>
+        public static string BridgeIncline(ConveyorNetwork net, DgmTileStore store)
+        {
+            double tan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+            foreach (var seg in net.Segments) {
+                if (seg.From == seg.To && !seg.Name.StartsWith("Beladegeraet")) continue;
+                if (!(seg.Name.StartsWith("Beladegeraet") || seg.Name.StartsWith("BSW ->")) || seg.Points == null || seg.Points.Count < 2) continue;
+                Vector2 a = seg.Points[0], b = seg.Points[seg.Points.Count - 1];
+                double len = Vector2.Distance(a, b);
+                if (len < 1.0) continue;
+                double dz = Math.Abs(store.SampleHeight(a.X, a.Y) - store.SampleHeight(b.X, b.Y));
+                if (dz / len > tan) return $"{seg.Name}: height difference {dz:F1} m over {len:F1} m";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// I9: roads and ramps stay within their earthwork caps (the planner refuses a design above the cap; a 1.5 factor allows for estimate against what was really graded). Their grade is I1
+        /// (what was driven) and the planner contract (what was designed).
+        /// </summary>
+        public static string RoadAndRampEarthwork(AutoMineCoordinator coord, DgmTileStore store)
+        {
+            int roads = 0, ramps = 0;
+            foreach (var u in coord.Excavators) { roads += u.AccessRoadsBuilt; ramps += u.RampsBuilt; }
+            if (store.EarthworkBySource.TryGetValue("road", out var r) && r.cut + r.fill > roads * TerrainPlanner.MaxRoadEarthworkM3 * 1.5 + 1.0) return $"road earthwork {r.cut + r.fill:F0} m3 for {roads} roads";
+            if (store.EarthworkBySource.TryGetValue("ramp", out var m) && m.cut + m.fill > ramps * TerrainPlanner.MaxRampEarthworkM3 * 1.5 + 1.0) return $"ramp earthwork {m.cut + m.fill:F0} m3 for {ramps} ramps";
+            return null;
+        }
+
+        /// <summary> I4: the belt, spreader, dump and coal books close, and nothing was booked as an unplaced deviation. </summary>
+        public static string MassConservation(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
+        {
+            var rep = MassBalanceReport.Build(store, net, System.Linq.Enumerable.Select(coord.Spreaders, x => x.agent), coord.RunBaseline);
+            if (!rep.Closes()) return "the material books do not close";
+            return null;
+        }
+
+        /// <summary> I5: no excavator dug more than nameplate capacity times the time it ran (a step of reserve allowed). </summary>
+        public static string Capacity(AutoMineCoordinator coord, double hours)
+        {
+            foreach (var u in coord.Excavators) {
+                if (u.Spec == null || u.Spec.CapacityLooseM3PerHour <= 0) continue;
+                double bound = u.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor * hours * 1.02 + u.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor * 0.05;
+                if (u.ExcavatedBankM3 > bound) return $"{u.Id}: dug {u.ExcavatedBankM3:F0} bank m3, nameplate bound {bound:F0}";
+            }
+            return null;
+        }
+
+        /// <summary> I6: every station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). </summary>
+        public static string StandOnPlanum(AutoMineCoordinator coord)
+        {
+            foreach (var u in coord.Excavators)
+                if (u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
+            return null;
+        }
+
+        /// <summary> I7: heights are finite and the volume books are not negative. </summary>
+        public static string FiniteNonNegative(DgmTileStore store)
+        {
+            double w = store.WidthMetres, h = store.HeightMetres;
+            for (double y = 5.0; y < h; y += 97.0)
+                for (double x = 5.0; x < w; x += 97.0)
+                    if (!float.IsFinite(store.SampleHeight(x, y))) return $"height not finite at ({x:F0}, {y:F0})";
+            foreach (double v in new[] { store.EarthworkCutM3, store.EarthworkFillM3, store.SpoilLooseM3, store.RemovedWithoutBeltM3, store.ExcavatedM3 })
+                if (!double.IsFinite(v) || v < 0.0) return "a volume book is negative or not finite";
+            foreach (double v in store.RemovedByClass) if (v < 0.0 || double.IsNaN(v)) return "removed volume is negative";
+            return null;
+        }
+
+        /// <summary> I8: what the spreaders booked as dumped is what the terrain received (rounding only). </summary>
+        public static string SpoilPlaced(AutoMineCoordinator coord)
+        {
+            foreach (var (id, _, agent, _) in coord.Spreaders) {
+                double dev = Math.Abs(agent.DumpDeviationLooseM3);
+                if (dev > 0.02 * Math.Max(1.0, agent.DumpedLooseM3)) return $"{id}: dumped {agent.DumpedLooseM3:F0}, deviation {agent.DumpDeviationLooseM3:F0} loose m3";
+            }
+            return null;
+        }
+    }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -12,7 +12,9 @@ namespace LigniteDesktop
         Cutting,
         SteppingTerrace,
         Advancing,
-        Bandruecken
+        Bandruecken,
+        /// <summary> No station of the bench can be reached within the travel grade limit: the machine stands (see <see cref="AutoExcavatorUnit.BlockedReason"/>). </summary>
+        Blocked
     }
 
     public sealed class AutoExcavatorUnit
@@ -33,9 +35,28 @@ namespace LigniteDesktop
         public float BoomPitch { get; private set; }
         public float WheelSpin { get; private set; }
         public double ExcavatedBankM3 { get; private set; }
+        /// <summary> Largest single strip (bank m3) this excavator has cut. The belt interlock is checked once before each strip, so a queue can exceed its buffer by at most the strips cut after the check. </summary>
+        public double MaxStripBankM3 { get; private set; }
         public int CompletedPasses { get; private set; }
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
+        /// <summary> One bench pass (all stations from one end of the bench to the other, ended by the step into the face): bank m3 dug, crawler metres driven, stations worked, sim hours at its end. </summary>
+        public readonly struct PassRecord
+        {
+            public readonly double BankM3, TravelM, EndHours; public readonly int Stations;
+            /// <summary> Where the pass time went (hours): machine down (breakdown, shift handover), belt back-pressure (inside the cutting phase), cutting (working, incl. belt waits), positioning and terrace steps, driving, belt shift and dozer waits. </summary>
+            public readonly double DownH, BeltBlockedH, CuttingH, PositioningH, DrivingH, BeltShiftWaitH;
+            public PassRecord(double b, double t, int n, double h, double down, double blocked, double cutting, double positioning, double driving, double bandruecken)
+            { BankM3 = b; TravelM = t; Stations = n; EndHours = h; DownH = down; BeltBlockedH = blocked; CuttingH = cutting; PositioningH = positioning; DrivingH = driving; BeltShiftWaitH = bandruecken; }
+        }
+        /// <summary> Seconds the machine was working in each phase (indexed by <see cref="ExcavatorPhase"/>) and down; the pass log reports the differences. </summary>
+        public double[] PhaseSeconds { get; } = new double[6];
+        /// <summary> Bank m3 dug since the pass started, by terrace index of the station (0 = top terrace); the pass log keeps the split of every pass in <see cref="PassTerraceLog"/>. </summary>
+        double[] _passTerraceM3 = new double[8];
+        public List<double[]> PassTerraceLog { get; } = new List<double[]>();
+        double[] _phaseAtPassStart = new double[6]; double _downAtPassStart, _blockedAtPassStart;
+        public List<PassRecord> PassLog { get; } = new List<PassRecord>();
+        double _passTravelStartM; int _passStations;
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
         public ExcavatorPhase Phase { get; private set; } = ExcavatorPhase.Positioning;
         public bool IsCuttingNow => Phase == ExcavatorPhase.Cutting && _activeCuttingContact;
@@ -60,6 +81,57 @@ namespace LigniteDesktop
         double _simClock;
         double _stepEffectiveSeconds;
 
+        /// <summary> Largest gradient (degrees, over <see cref="TerrainPlanner.GradeBaselineM"/> of travel) the crawlers have driven in this run. Contract: never above <see cref="ExcavatorSpec.MaxTravelGradeDeg"/> plus <see cref="TerrainPlanner.GradeToleranceDeg"/>. </summary>
+        /// <summary> false = the dozer work under the machine is skipped (tests of the cutting geometry on prepared ground only) </summary>
+        public bool GradeStands { get; set; } = true;
+        /// <summary> Haul ramps built for level changes, and the hours the machine waited for the dozers to build roads and ramps (volume / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
+        public int RampsBuilt { get; private set; }
+        public double EarthworkWaitHours { get; private set; }
+        public double MaxCrawlerGradeDeg { get; private set; }
+        /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
+        public double CurrentGradeDeg { get; private set; }
+        /// <summary> Metres driven per 0.5 degree class of longitudinal gradient (bin i = [0.5 i, 0.5 i + 0.5) degrees, the last bin is open) and of cross slope: the distribution over the whole path. </summary>
+        public double[] TravelGradeHistM { get; } = new double[HistBins];
+        public double[] TravelCrossHistM { get; } = new double[HistBins];
+        public const int HistBins = 24;
+        public double[] _lastStepDummy;
+        public double MaxCrossSlopeDeg { get; private set; }
+        /// <summary> Steps in which the continuous check found a crawler gradient or cross slope above the spec limit plus tolerance. The invariant is: this stays 0; a violation stops the machine (<see cref="ExcavatorPhase.Blocked"/>). </summary>
+        public int GradeViolations { get; private set; }
+        /// <summary> Replans because the ground ahead on the route had become too steep after planning (changed by other machines' earthworks). </summary>
+        public int LookAheadReplans { get; private set; }
+        /// <summary> How many look-ahead replans the machine may make (0 switches the look-ahead off, which the canary test does to prove the per-step check itself). </summary>
+        public int MaxLookAheadReplans { get; set; } = 40;
+        public string GradeViolation { get; private set; } = "";
+        /// <summary> Height range (m) of the ground under the machine's footprint when the current station started to cut (contract: at most <see cref="StandRangeLimitM"/>). </summary>
+        public double LastStandRangeM { get; private set; }
+        public double MaxStandRangeM { get; private set; }
+        public const double StandRangeLimitM = 1.5;
+        /// <summary> where the first stand above the range limit was found (diagnostic) </summary>
+        public string WorstStandNote { get; private set; }
+        /// <summary> stands that had to be levelled again on arrival because the ground under them had changed since the move was planned </summary>
+        public int StandRegrades { get; private set; }
+        public double LastRegradeAfterM { get; private set; }
+        /// <summary> Stations skipped because no route within the grade limit could be found or built. </summary>
+        public int BlockedStations { get; private set; }
+        public string BlockedReason { get; private set; } = "";
+        /// <summary> Length (m) and number of access roads built, and the route of the current travel (null while standing). </summary>
+        public int AccessRoadsBuilt { get; private set; }
+        public IReadOnlyList<Vector2> CurrentRoute => _route;
+        /// <summary> Crawler metres driven. </summary>
+        public double TravelledM { get; private set; }
+        readonly List<(double arc, double z)> _trail = new List<(double, double)>();
+        double _arc;
+        List<Vector2> _route;
+        int _routeI;
+        int _consecutiveBlocked;
+        bool _routeIsTravel;
+        float[] _routeZ; bool[] _routeZFlagged; double _simSeconds;
+        /// <summary> Ground changes found ahead of the machine on its planned route (ground height at planning against now, more than <see cref="GroundChangeLogM"/>). The evidence behind the look-ahead replans. </summary>
+        public List<GroundChangeEvent> GroundChangesAhead { get; } = new List<GroundChangeEvent>();
+        public const double GroundChangeLogM = 0.25;
+        public readonly struct GroundChangeEvent { public readonly double Hours; public readonly Vector2 At; public readonly int RouteIndex; public readonly double DeltaZ; public GroundChangeEvent(double h, Vector2 at, int i, double dz) { Hours = h; At = at; RouteIndex = i; DeltaZ = dz; } }
+        List<int> _pendingTouched = new List<int>();
         /// <summary> up/down process of this machine, null while the flow model is not configured or availability is off </summary>
         public MachineAvailability Availability { get; private set; }
         /// <summary> share of the published peak capacity reached while up and not blocked; 1 = nameplate </summary>
@@ -148,6 +220,7 @@ namespace LigniteDesktop
         public void SyncGround(DgmTileStore store)
         {
             if (store == null) return;
+            if (!_hasEverPositioned && Stations.Count > 0) GradeStand(store, Pos, store.SampleHeight(Pos.X, Pos.Y));
             Z = store.SampleHeight(Pos.X, Pos.Y);
             if (Stations.Count > 0) {
                 Station st = Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)];
@@ -155,8 +228,52 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> Grades the level stand planum (a disc under the machine) at <paramref name="centre"/> and level <paramref name="z"/>; the dozer work is booked as earthworks of the store. </summary>
+        void GradeStand(DgmTileStore store, Vector2 centre, double z)
+        {
+            if (!GradeStands) return;
+            double r = Spec?.StandRadiusM ?? 26.0;
+            store.EarthworkTag = "stand";
+            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _);
+            _pendingTouched.AddRange(t);
+        }
+
+        /// <summary> Height range (max - min, m) of the terrain under the machine footprint (a disc of half the machine width) around <paramref name="c"/>. </summary>
+        public static double FootprintRangeM(DgmTileStore store, Vector2 c, double radiusM)
+        {
+            double lo = double.MaxValue, hi = double.MinValue;
+            for (int ir = 0; ir <= 4; ++ir) {
+                double r = radiusM * ir / 4.0;
+                int n = ir == 0 ? 1 : 8 * ir;
+                for (int k = 0; k < n; ++k) {
+                    double a = 2.0 * Math.PI * k / n;
+                    double z = store.SampleHeight(c.X + Math.Cos(a) * r, c.Y + Math.Sin(a) * r);
+                    lo = Math.Min(lo, z); hi = Math.Max(hi, z);
+                }
+            }
+            return hi - lo;
+        }
+
+        void NoteStand(DgmTileStore store)
+        {
+            LastStandRangeM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            MaxStandRangeM = Math.Max(MaxStandRangeM, LastStandRangeM);
+            if (LastStandRangeM > StandRangeLimitM + 1e-6 && WorstStandNote == null) WorstStandNote = $"stand {StationIndex + 1}/{Stations.Count} at ({Pos.X:F0},{Pos.Y:F0}) range {LastStandRangeM:F2} m, phase {Phase}, access roads {AccessRoadsBuilt}, ramps {RampsBuilt}, pivot dist {(Stations.Count > 0 ? Vector2.Distance(Pos, Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)].Pivot) : 0):F1} m";
+        }
+
         void SetupStationTerraces(DgmTileStore store, Station st, bool snapPose)
         {
+            // I6 at arrival: the stand was graded when the move was planned, but other machines (spreaders, dozer work, another excavator's cut) may have changed the ground under the pivot since.
+            // The dozers level it again before the machine cuts; the work is booked as stand earthwork.
+            _consecutiveBlocked = 0;   // a stand reached: the blocked stations before it are history
+            if (GradeStands) store.SetStandDisc(Id, Pos, (Spec?.Width ?? 46.0) * 0.5);   // from now on belt grading keeps its hands off the ground under the machine (I6)
+            double rangeBefore = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            if (GradeStands && rangeBefore > StandRangeLimitM) {
+                GradeStand(store, Pos, store.SampleHeight(Pos.X, Pos.Y));
+                ++StandRegrades;
+                LastRegradeAfterM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            }
+            NoteStand(store);
             double standZ = store.SampleHeight(Pos.X, Pos.Y);
             double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
             double deep = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
@@ -221,10 +338,17 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
+
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             if (Stations.Count == 0 || store == null) return;
+            _simSeconds += simDt;
+            foreach (int t in _pendingTouched) touchedTiles.Add(t);
+            _pendingTouched.Clear();
+            if (Phase == ExcavatorPhase.Blocked) return;
+            PhaseSeconds[(int)Phase] += simDt;
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
 
@@ -265,8 +389,29 @@ namespace LigniteDesktop
                 float travelPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 3.0);
                 BoomPitch = MoveToward(BoomPitch, travelPitch, 0.045f * simDt);
 
-                Vector2 diff = st.Pivot - Pos;
-                float dist = diff.Length();
+                if (_route == null && !PlanAdvance(store, st, touchedTiles)) return;
+                Vector2 goal = st.Pivot;
+                while (_route != null && _routeI < _route.Count - 1 && Vector2.Distance(Pos, _route[_routeI]) < 1.5f) ++_routeI;
+                if (_route != null && _routeIsTravel && LookAheadReplans < MaxLookAheadReplans) {
+                    // the ground ahead can have changed since the route was planned (other machines' roads, ramps, dump work): look 40 m ahead and replan instead of driving into a step
+                    var ahead = new List<Vector2> { Pos };
+                    float acc = 0f;
+                    for (int k = _routeI; k < _route.Count && acc < 40f; ++k) {
+                        acc += Vector2.Distance(ahead[ahead.Count - 1], _route[k]); ahead.Add(_route[k]);
+                        if (_routeZ != null && k < _routeZ.Length && !_routeZFlagged[k]) {
+                            double dzNow = store.SampleHeight(_route[k].X, _route[k].Y) - _routeZ[k];
+                            if (Math.Abs(dzNow) > GroundChangeLogM) { _routeZFlagged[k] = true; GroundChangesAhead.Add(new GroundChangeEvent(_simSeconds / 3600.0, _route[k], k, dzNow)); }
+                        }
+                    }
+                    double lim0 = Spec?.MaxTravelGradeDeg ?? 3.18;
+                    if (ahead.Count > 2 && TerrainPlanner.MaxGradeDeg(store, ahead) > lim0 + TerrainPlanner.GradeToleranceDeg) {
+                        ++LookAheadReplans; _route = null; _trail.Clear();
+                        if (!PlanAdvance(store, st, touchedTiles)) return;
+                    }
+                }
+                if (_route != null && _routeI < _route.Count) goal = _route[_routeI];
+                Vector2 diff = goal - Pos;
+                float dist = Vector2.Distance(st.Pivot, Pos);
                 if (dist > 1.0f) {
                     float desiredYaw = MathF.Atan2(diff.Y, diff.X);
                     float yawDelta = Wrap(desiredYaw - Yaw);
@@ -277,9 +422,21 @@ namespace LigniteDesktop
                     BoomSlew = Wrap(BoomSlew - appliedYaw);
 
                     float alignFactor = MathF.Max(0.25f, MathF.Cos(MathF.Min(MathF.Abs(yawDelta), MathF.PI * 0.5f)));
-                    float step = MathF.Min(dist, 0.12f * alignFactor * simDt);
-                    Pos += Vector2.Normalize(diff) * step;
+                    float stepLen = MathF.Min(diff.Length(), 0.12f * alignFactor * simDt);
+                    if (diff.LengthSquared() > 1e-8f) {
+                        // invariant I1 at the point of change: a step that would break the grade or cross slope limit is not taken (the route is replanned, or the machine stops)
+                        Vector2 cand = Pos + Vector2.Normalize(diff) * stepLen;
+                        if (!TravelStepAllowed(store, cand, Vector2.Normalize(diff), stepLen, out string why)) {
+                            ++RefusedTravelSteps;
+                            if (LookAheadReplans < MaxLookAheadReplans) { ++LookAheadReplans; _route = null; _trail.Clear(); }
+                            else { Phase = ExcavatorPhase.Blocked; BlockedReason = "Travel step refused (invariant I1): " + why; }
+                            return;
+                        }
+                        Pos = cand;
+                    }
                     Z = store.SampleHeight(Pos.X, Pos.Y);
+                    NoteTravel(stepLen);
+                    CheckTravelGrade(store, Vector2.Normalize(diff));
                     return;
                 }
 
@@ -296,6 +453,8 @@ namespace LigniteDesktop
                 }
                 BoomSlew = Wrap(BoomSlew - finalYawDiff);
                 Yaw = st.TravelHeading;
+                _route = null;
+                if (_routeIsTravel) _consecutiveBlocked = 0;
                 _digBudgetBankM3 = 0.0;
                 SetupStationTerraces(store, st, snapPose: false);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
@@ -349,6 +508,7 @@ namespace LigniteDesktop
             double rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+            tanB = Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, ActiveTerraceFloorZ, window));   // plan with the face the cut will really leave (invariant I10 clamps it inside the store)
             double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
             double stationFloorZ = Z - deepWin;
             // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
@@ -414,7 +574,9 @@ namespace LigniteDesktop
                         _digBudgetBankM3 -= removed;
 
                     ExcavatedBankM3 += removed;
+                    if (removed > MaxStripBankM3) MaxStripBankM3 = removed;
                     PassCutBankM3 += removed;
+                    _passTerraceM3[Math.Min(7, TerraceIndex)] += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
@@ -465,18 +627,29 @@ namespace LigniteDesktop
                     Phase = ExcavatorPhase.SteppingTerrace;
                 } else {
                     // All top-down terraces finished at this station -> advance to the next station along the bench
+                    ++_passStations;
                     int nextIdx = StationIndex + _stationDir;
                     float extraDowntime = 0f;
                     if (nextIdx < 0 || nextIdx >= Stations.Count) {
                         _stationDir = -_stationDir;
                         if (PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
                             // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
-                            AdvanceSliceIntoFace(store);
-                            _slicesSinceBeltShift++;
+                            // a pass that could not move the line (the face was not cut back) is counted apart: it neither counts towards a belt shift nor hides as work done
+                            if (AdvanceSliceIntoFace(store) > 0f) _slicesSinceBeltShift++; else ++EmptyAdvancePasses;
+                            PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0,
+                                (DownSeconds - _downAtPassStart) / 3600.0, (BlockedSeconds - _blockedAtPassStart) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Cutting] - _phaseAtPassStart[(int)ExcavatorPhase.Cutting]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Positioning] + PhaseSeconds[(int)ExcavatorPhase.SteppingTerrace] - _phaseAtPassStart[(int)ExcavatorPhase.Positioning] - _phaseAtPassStart[(int)ExcavatorPhase.SteppingTerrace]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Advancing] - _phaseAtPassStart[(int)ExcavatorPhase.Advancing]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Bandruecken] - _phaseAtPassStart[(int)ExcavatorPhase.Bandruecken]) / 3600.0));
+                            Array.Copy(PhaseSeconds, _phaseAtPassStart, PhaseSeconds.Length); _downAtPassStart = DownSeconds; _blockedAtPassStart = BlockedSeconds;
+                            _passTravelStartM = TravelledM; _passStations = 0;
+                            PassTerraceLog.Add(_passTerraceM3); _passTerraceM3 = new double[8];
                             PassCutBankM3 = 0.0;
                             int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
                             if (_slicesSinceBeltShift >= slicesPerShift) {
-                                PerformBandruecken(store, net, _slicesSinceBeltShift * _opts.CutDepth);
+                                PerformBandruecken(store, net, (float)_advancedSinceBeltShiftM);   // by what the line really advanced, not the nominal depth
+                                _advancedSinceBeltShiftM = 0.0;
                                 CompletedPasses++;
                                 BeltShiftCount++;
                                 _slicesSinceBeltShift = 0;
@@ -494,6 +667,233 @@ namespace LigniteDesktop
                 }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        /// <summary> Where the bucket wheel digs when the boom points along the world angle <paramref name="worldAngle"/>: the quality of the coal is sampled here, not at the stand. </summary>
+        public Vector2 WheelPoint(float worldAngle)
+        {
+            double reach = Spec?.Reach ?? 85.0;
+            return new Vector2(Pos.X + (float)(Math.Cos(worldAngle) * reach), Pos.Y + (float)(Math.Sin(worldAngle) * reach));
+        }
+
+        /// <summary> Travel steps refused before they were taken because they would have broken the grade or cross slope limit (invariant I1). </summary>
+        public int RefusedTravelSteps { get; private set; }
+
+        /// <summary> Invariant I1 before the step: the gradient over the baseline and the cross slope at the new position stay within the spec limit plus tolerance. Changes no state. </summary>
+        internal bool TravelStepAllowed(DgmTileStore store, Vector2 newPos, Vector2 dir, float stepLen, out string why)
+        {
+            why = "";
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
+            double zNew = store.SampleHeight(newPos.X, newPos.Y), arcNew = _arc + stepLen;
+            double baseline = TerrainPlanner.GradeBaselineM;
+            // the grade is measured against the trail 0.5 to 1 baseline back; right after a replan the trail is empty or short, so the machine's present position counts as its newest trail point
+            // and, when no point lies in that window, the farthest point at least a quarter baseline back is used (a steep step right after a replan is no longer unchecked)
+            double bestDs = -1.0, bestZ = 0.0; bool inWindow = false; string reason = "";
+            void Consider(double arc, double z)
+            {
+                double ds = arcNew - arc;
+                if (ds > baseline + 1e-9 || ds < baseline * 0.25) return;
+                bool win = ds >= baseline * 0.5;
+                if (win) {
+                    inWindow = true;
+                    double g = Math.Atan(Math.Abs(zNew - z) / ds) * 180.0 / Math.PI;
+                    if (g > lim + tol && reason.Length == 0) reason = $"gradient {g:F2} deg over {ds:F1} m (limit {lim:F2})";
+                } else if (ds > bestDs) { bestDs = ds; bestZ = z; }
+            }
+            for (int i = 0; i < _trail.Count; ++i) Consider(_trail[i].arc, _trail[i].z);
+            Consider(_arc, Z);
+            if (reason.Length > 0) { why = reason; return false; }
+            if (!inWindow && bestDs > 0.0) {
+                double g = Math.Atan(Math.Abs(zNew - bestZ) / bestDs) * 180.0 / Math.PI;
+                if (g > lim + tol) { why = $"gradient {g:F2} deg over {bestDs:F1} m (limit {lim:F2})"; return false; }
+            }
+            double cross = TerrainPlanner.CrossSlopeDegAt(store, newPos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
+            if (cross > crossLim + tol) { why = $"cross slope {cross:F2} deg (limit {crossLim:F2})"; return false; }
+            return true;
+        }
+
+        void NoteTravel(float stepLen)
+        {
+            if (stepLen <= 0f) return;
+            _arc += stepLen;
+            TravelledM += stepLen;
+            _recentTravel.Add((_arc, Pos));
+            while (_recentTravel.Count > 2 && _arc - _recentTravel[0].arc > 2.0 * TerrainPlanner.GradeBaselineM + 2.0) _recentTravel.RemoveAt(0);
+            _trail.Add((_arc, Z));
+            while (_trail.Count > 2 && _arc - _trail[0].arc > TerrainPlanner.GradeBaselineM * 1.5) _trail.RemoveAt(0);
+            double cur = 0.0;
+            for (int i = 0; i < _trail.Count; ++i) {
+                double ds = _arc - _trail[i].arc;
+                if (ds < TerrainPlanner.GradeBaselineM * 0.5 || ds > TerrainPlanner.GradeBaselineM + 1e-9) continue;
+                double g = Math.Atan(Math.Abs(Z - _trail[i].z) / ds) * 180.0 / Math.PI;
+                cur = Math.Max(cur, g);
+                if (g > MaxCrawlerGradeDeg) MaxCrawlerGradeDeg = g;
+            }
+            CurrentGradeDeg = cur;
+            _lastStepLen = stepLen;
+            TravelGradeHistM[Math.Min(HistBins - 1, (int)(cur / 0.5))] += stepLen;
+        }
+        float _lastStepLen;
+        readonly List<(double arc, Vector2 pos)> _recentTravel = new List<(double arc, Vector2 pos)>();
+        /// <summary> where the machine has just driven (the last two baselines of its path), for the independent grade audit of <see cref="MineInvariants.CrawlerGrade"/> </summary>
+        public IReadOnlyList<(double arc, Vector2 pos)> RecentTravel => _recentTravel;
+
+        /// <summary>
+        /// Sends the machine to station <paramref name="index"/> now (a relocation: it drives there like between two stations, with route planning, road building and the per-step grade check),
+        /// leaving whatever it was doing. Used for moves between distant benches and by the travel coverage scenarios.
+        /// </summary>
+        public void SkipToStation(int index)
+        {
+            if (index < 0 || index >= Stations.Count) throw new ArgumentOutOfRangeException(nameof(index));
+            StationIndex = index;
+            _route = null;
+            _terracesInitialized = false;
+            _cooldown = 0f;
+            if (Phase != ExcavatorPhase.Blocked) Phase = ExcavatorPhase.Advancing;
+        }
+
+        /// <summary> Runs at every travel step on the ground as it is now (not as it was when the route was planned): longitudinal gradient and cross slope against the spec limits. </summary>
+        void CheckTravelGrade(DgmTileStore store, Vector2 dir)
+        {
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
+            double cross = TerrainPlanner.CrossSlopeDegAt(store, Pos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
+            if (cross > MaxCrossSlopeDeg) MaxCrossSlopeDeg = cross;
+            TravelCrossHistM[Math.Min(HistBins - 1, (int)(cross / 0.5))] += _lastStepLen;
+            if (CurrentGradeDeg > lim + tol || cross > crossLim + tol) {
+                ++GradeViolations;
+                GradeViolation = $"gradient {CurrentGradeDeg:F2} deg (limit {lim:F2}), cross slope {cross:F2} deg (limit {crossLim:F2}) at ({Pos.X:F0}, {Pos.Y:F0})";
+                Phase = ExcavatorPhase.Blocked;
+                BlockedReason = "Grade invariant violated: " + GradeViolation;
+            }
+        }
+
+        /// <summary>
+        /// Plans the crawler travel to the next station and prepares its stand. First the planner looks for a route on the ground as it is; if there is none, a straight access road
+        /// with a constant grade below the machine's limit is graded and the stand planum with it. A route is only used if its measured grade keeps the limit; if neither way
+        /// works the station is skipped (and counted), and when no station is reachable the machine is <see cref="ExcavatorPhase.Blocked"/>. Returns false when the state changed.
+        /// </summary>
+        /// <summary> times the earthwork of a planning (stand planum, road, ramp) was taken back because no route within the limits came out of it </summary>
+        public int PlanningEarthworkRolledBack { get; private set; }
+
+        /// <summary> the built road or ramp meets the grade limit (as designed and as measured on the built ground) and the cross slope limit at the machine's width </summary>
+        bool RouteWithinLimits(DgmTileStore store, List<Vector2> route, double designedMaxGradeDeg, double limit)
+            => designedMaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg
+               && TerrainPlanner.MaxGradeDeg(store, route) <= limit + TerrainPlanner.GradeToleranceDeg
+               && TerrainPlanner.MaxCrossSlopeDeg(store, route, Spec?.Width ?? 46.0) <= (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg;
+
+        /// <summary>
+        /// Runs one planning attempt that may grade ground (stand planum, road, ramp) as its own edit. When it yields no route the ground and the earthwork books are restored (books first, so the belt repairs the undo has to do
+        /// stay booked) and <see cref="PlanningEarthworkRolledBack"/> counts it; the edit is closed even when the attempt throws. Inside an edit of the caller no isolation is possible and the attempt runs as it is.
+        /// </summary>
+        internal List<Vector2> TryPlanningAttempt(DgmTileStore store, HashSet<int> touchedTiles, Func<(List<Vector2> route, double earthM3)> attempt, out double earthM3)
+        {
+            earthM3 = 0.0;
+            bool recording = store != null && !store.Recording;
+            if (!recording) { var r0 = attempt(); earthM3 = r0.route != null ? r0.earthM3 : 0.0; return r0.route; }
+            var books = store.SnapshotEarthwork();
+            int pendingBefore = _pendingTouched.Count;
+            store.BeginEdit("advance");
+            (List<Vector2> route, double earthM3) r;
+            TerrainEdit made;
+            try { r = attempt(); }
+            catch {   // an attempt that throws leaves nothing behind either: the edit is closed and taken back with its books, then the exception goes on
+                var half = store.EndEdit();
+                store.RestoreEarthwork(books);
+                if (half != null) foreach (int t in store.Undo(half)) touchedTiles.Add(t);
+                if (_pendingTouched.Count > pendingBefore) _pendingTouched.RemoveRange(pendingBefore, _pendingTouched.Count - pendingBefore);
+                throw;
+            }
+            made = store.EndEdit();
+            if (r.route == null && made != null) {
+                store.RestoreEarthwork(books);
+                foreach (int t in store.Undo(made)) touchedTiles.Add(t);
+                if (_pendingTouched.Count > pendingBefore) _pendingTouched.RemoveRange(pendingBefore, _pendingTouched.Count - pendingBefore);
+                ++PlanningEarthworkRolledBack;
+            }
+            earthM3 = r.route != null ? r.earthM3 : 0.0;
+            return r.route;
+        }
+
+        bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
+        {
+            double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
+            double standR = Spec?.StandRadiusM ?? 26.0;
+            double dist = Vector2.Distance(Pos, st.Pivot);
+            List<Vector2> route = null;
+            double earthM3 = 0.0;
+            // invariant (no applied-then-flagged earthwork): each attempt (stand planum + route, access road, ramp) is recorded on its own and taken back, with its books, when it yields no route within the limits;
+            // a failed road therefore never stays in the ground beside a ramp that works
+            double roadHalfW = Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0);
+            if (dist <= 1.0) {
+                route = TryPlanningAttempt(store, touchedTiles, () => {
+                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    return (new List<Vector2> { Pos, st.Pivot }, 0.0);
+                }, out earthM3);
+            } else {
+                route = TryPlanningAttempt(store, touchedTiles, () => {
+                    var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                    if (r == null) return (null, 0.0);
+                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    if (TerrainPlanner.MaxGradeDeg(store, r) > limit + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    if (TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    return (r, 0.0);
+                }, out earthM3);
+                if (route == null) {
+                    route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: roadHalfW, fromZ: Z);
+                        if (road == null) return (null, 0.0);
+                        _pendingTouched.AddRange(road.TouchedTiles);
+                        if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
+                        ++AccessRoadsBuilt;
+                        return (road.Route, road.CutM3 + road.FillM3);
+                    }, out earthM3);
+                }
+                if (route == null && dist > 200.0) {
+                    // a level change: a graded haul ramp that follows the existing slopes and bends where it must (switchbacks)
+                    route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, roadHalfW, fromZ: Z);
+                        if (ramp == null) return (null, 0.0);
+                        _pendingTouched.AddRange(ramp.TouchedTiles);
+                        if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
+                        ++RampsBuilt;
+                        return (ramp.Route, ramp.CutM3 + ramp.FillM3);
+                    }, out earthM3);
+                }
+            }
+            foreach (int t in _pendingTouched) touchedTiles.Add(t);
+            _pendingTouched.Clear();
+            if (route != null) {
+                _route = route;
+                _routeZ = new float[route.Count]; for (int zi = 0; zi < route.Count; ++zi) _routeZ[zi] = (float)store.SampleHeight(route[zi].X, route[zi].Y);
+                _routeZFlagged = new bool[route.Count];
+                _routeI = 0;
+                _routeIsTravel = TerrainPlanner.PathLength(route) > 3f;
+                if (_routeIsTravel) store.ClearStandDisc(Id);   // the machine leaves its stand: belts are no longer pinned to the level it stood at
+                _trail.Clear();   // the ground under old trail points may have been regraded since (dozer work): measure the new route from its own steps
+                if (earthM3 > 0.0) {
+                    // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
+                    double hours = earthM3 / Math.Max(1.0, TerrainPlanner.EarthworkRateM3PerHour);
+                    EarthworkWaitHours += hours;
+                    _cooldown = (float)(hours * 3600.0);
+                    Phase = ExcavatorPhase.Bandruecken;
+                    return false;
+                }
+                return true;
+            }
+            // no route within the limit: skip this station, never drive across the terrain
+            ++BlockedStations;
+            ++_consecutiveBlocked;
+            BlockedReason = $"No route within {limit:F0}° to station {StationIndex + 1}/{Stations.Count}";
+            if (_consecutiveBlocked >= Math.Max(1, Stations.Count - 1)) {
+                Phase = ExcavatorPhase.Blocked;
+                return false;
+            }
+            // the next station in the walking direction (reversing at the ends); no slice advance, nothing was cut here
+            int nxt = StationIndex + _stationDir;
+            if (nxt < 0 || nxt >= Stations.Count) { _stationDir = -_stationDir; nxt = Math.Clamp(StationIndex + _stationDir, 0, Stations.Count - 1); }
+            StationIndex = nxt;
+            _route = null;
+            return false;
         }
 
         /// <summary>
@@ -645,27 +1045,61 @@ namespace LigniteDesktop
             return (float)(bankM3 * SpreaderAgent.SwellFactor / spec.CapacityLooseM3PerHour * 3600.0);
         }
 
-        void AdvanceSliceIntoFace(DgmTileStore store)
+        /// <summary> metres the bench line and the stands moved into the face since the belt was last shifted (the belt follows what the face really did, not the nominal cut depth) </summary>
+        double _advancedSinceBeltShiftM;
+        /// <summary> passes after which the line could not advance by the full cut depth because the ground ahead was not cut back (the stand would have stood in the slope) </summary>
+        public int FaceAdvanceShortfalls { get; private set; }
+        /// <summary> passes after which the bench line could not advance at all </summary>
+        public int EmptyAdvancePasses { get; private set; }
+        public double LastFaceAdvanceM { get; private set; }
+
+        /// <summary>
+        /// Moves the bench line and the stand pivots into the face by what the face really retreated, at most the cut depth: every stand's new footprint must lie level with its present stand
+        /// (height range within <see cref="StandRangeLimitM"/>, centre not above the present stand). A pass that cut little leaves the line where it is, so no stand ends in the slope (invariant I6 at the state change). Returns the metres advanced.
+        /// </summary>
+        internal float AdvanceSliceIntoFace(DgmTileStore store)
         {
+            LastFaceAdvanceM = 0.0;
             Vector2 d = BenchLine[BenchLine.Count - 1] - BenchLine[0];
-            if (d.LengthSquared() < 1f) return;
+            if (d.LengthSquared() < 1f) return 0f;
             d = Vector2.Normalize(d);
             // FaceRight=true places the cut face to the right of BenchLine -> advance vector into the face is (d.Y, -d.X)
             Vector2 advanceDir = _opts.FaceRight ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
             float sliceM = Math.Max(1.5f, _opts.CutDepth);
-            Vector2 delta = advanceDir * sliceM;
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
             Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
 
-            for (int i = 0; i < BenchLine.Count; ++i)
-                BenchLine[i] = ClampPt(BenchLine[i] + delta);
+            float adv = sliceM;
+            if (store != null) {
+                double footprintR = (Spec?.Width ?? 46.0) * 0.5;
+                bool Fits(float a)
+                {
+                    for (int i = 0; i < Stations.Count; ++i) {
+                        Vector2 p0 = Stations[i].Pivot, p1 = ClampPt(p0 + advanceDir * a);
+                        if (FootprintRangeM(store, p1, footprintR) > StandRangeLimitM) return false;
+                        if (store.SampleHeight(p1.X, p1.Y) > store.SampleHeight(p0.X, p0.Y) + 0.5) return false;
+                    }
+                    return true;
+                }
+                while (adv > 0.25f && !Fits(adv)) adv -= 0.5f;
+                if (adv <= 0.25f) adv = 0f;
+            }
+            if (adv < sliceM - 1e-3f) ++FaceAdvanceShortfalls;
+            Vector2 delta = advanceDir * adv;
+            if (adv > 0f)
+                for (int i = 0; i < BenchLine.Count; ++i)
+                    BenchLine[i] = ClampPt(BenchLine[i] + delta);
             for (int i = 0; i < Stations.Count; ++i) {
                 var stCopy = Stations[i];
-                stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
-                stCopy.TravelHeading = Wrap(stCopy.TravelHeading + MathF.PI);
+                if (adv > 0f) stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
+                stCopy.TravelHeading = Wrap(stCopy.TravelHeading + MathF.PI);   // the machine reverses along the bench either way
                 Stations[i] = stCopy;
             }
+            if (adv <= 0f) return 0f;
+            _advancedSinceBeltShiftM += adv;
+            LastFaceAdvanceM = adv;
+            return adv;
         }
 
         void PerformBandruecken(DgmTileStore store, ConveyorNetwork net, float totalShiftM)
@@ -775,6 +1209,7 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
+
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
         /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
@@ -920,6 +1355,19 @@ namespace LigniteDesktop
                 inPit, inPitOrRim, dist);
         }
 
+        /// <summary> Pore pressure ratio and target factor of safety of the stable-face limit for cuts (the pit design's bench check values: wet, Fs 1.25). ASSUMED, not certified. </summary>
+        public static double FaceLimitPoreRatio = 0.25, FaceLimitTargetFs = 1.25;
+
+        /// <summary>
+        /// Invariant I10: a cut face is never steeper than the planar face check of the pit design allows for its height and the demo's own layer strengths
+        /// (<see cref="PitSlopeSizing.StableFaceDeg"/>). Installed on the store once per run unless a function was set already.
+        /// </summary>
+        public static void InstallStableFaceLimit(DgmTileStore store)
+        {
+            if (store == null || store.StableFaceDegFunc != null) return;
+            store.StableFaceDegFunc = (x, y, toeZ, h) => PitSlopeSizing.StableFaceDeg(h, toeZ, z => SlopeStability3D.SampleLayerClassAt(store, x, y, z), FaceLimitPoreRatio, FaceLimitTargetFs);
+        }
+
         public string StartOptimized(
             DgmTileStore store,
             ConveyorNetwork net,
@@ -928,6 +1376,7 @@ namespace LigniteDesktop
             IReadOnlyList<Vector2> dumpZone = null)
         {
             if (opt == null || opt.SelectedBenches.Count == 0) return opt?.Summary ?? "No optimized benches.";
+            InstallStableFaceLimit(store);
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
@@ -1048,6 +1497,7 @@ namespace LigniteDesktop
             IReadOnlyList<Vector2> excZone = null,
             IReadOnlyList<Vector2> dumpZone = null)
         {
+            InstallStableFaceLimit(store);
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
@@ -1363,12 +1813,14 @@ namespace LigniteDesktop
             return inside;
         }
 
+        int _stepCounter;
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, out List<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             touchedTiles = new List<int>();
             if (!IsActive || store == null) return;
             var touched = new HashSet<int>();
+            foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
 
             foreach (var ex in Excavators) {
                 if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
@@ -1388,33 +1840,62 @@ namespace LigniteDesktop
                 }
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
-                if (agent.ConsumePassWrapped()) {
+                bool planned = agent.PlannedShiftDue(StripCapacityLooseM3(bench.LengthM));
+                bool stuck = agent.IsStuckForShift || planned;
+                if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
+                if (agent.ConsumePassWrapped() || stuck) {
                     if (agent.Mode == DumpMode.Hochschuettung) {
                         // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
-                        float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                        // the retreat looks for ground that needs no regrading first (24, 48, 72 m back); only when there is none, dozers regrade the first step
+                        float sgn = agent.DumpToRight ? 1f : -1f, retreatShift = 24f * sgn;
+                        bool retreatOk = false;
+                        foreach (float dist in new[] { 24f, 48f, 72f }) {
+                            float cand = dist * sgn;
+                            if (agent.IsShiftTrackLevel(store, bench, cand) || agent.IsSelfBuiltTrackReady(store, bench, cand)) { retreatShift = cand; retreatOk = true; break; }
+                        }
+                        if (!retreatOk) retreatOk = agent.MoveTrackReady(store, bench, retreatShift, _dumpPlanumTouched);
+                        if (retreatOk) {
                             net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     } else {
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
                         float forwardShift = agent.DumpToRight ? -24f : 24f;
-                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
-                            net.ShiftDumpConveyor(store, sid, forwardShift);
+                        float useShift = forwardShift;
+                        bool ok = agent.IsForwardStripReadyForShift(store, bench, forwardShift)
+                            && agent.MoveTrackReady(store, bench, forwardShift, _dumpPlanumTouched);
+                        if (!ok && stuck) {   // full and the strip ahead cannot be used: move back onto ground that can be levelled
+                            useShift = -forwardShift;
+                            ok = agent.MoveTrackReady(store, bench, useShift, _dumpPlanumTouched);
+                        }
+                        if (ok) {
+                            net.ShiftDumpConveyor(store, sid, useShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     }
                 }
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
+            foreach (int t in _dumpPlanumTouched) touched.Add(t);
+            _dumpPlanumTouched.Clear();
+            // invariant I2: ground changed under a belt (digging, dumping) is graded back before the step ends, booked as earthwork
+            if ((++_stepCounter & 63) == 0) net.MaintainBeltGrade(store);   // backstop only: the edits themselves repair belts (DgmTileStore.ProtectLine)
+            foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
             touchedTiles.AddRange(touched);
         }
+
+        readonly List<int> _dumpPlanumTouched = new List<int>();
+
+        /// <summary> Dump strip model: the move of the dump bench is planned from the filled volume (the owner's model: 25 m high, 60 m wide, bench long), not left to the moment the spreader is stuck. </summary>
+        public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
+        double StripCapacityLooseM3(double benchLengthM) => benchLengthM * DumpStrip.DumpHeightM * DumpStrip.DumpWidthM;
 
         /// <summary>
         /// Computes the unit direction from <paramref name="pitFloor"/> toward the steepest virgin multi-bench side
@@ -1674,6 +2155,30 @@ namespace LigniteDesktop
             return room;
         }
 
+        /// <summary> the incline limit of a machine bridge (invariant I2b): belt grade plus tolerance </summary>
+        internal static readonly double BridgeTanLimit = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+
+        /// <summary> the dump side to use: the preferred one, unless its bridge is too steep somewhere along the bench and the other side's is not </summary>
+        internal static bool BridgeFittingSide(DgmTileStore store, IReadOnlyList<Vector2> line, bool preferredRight)
+            => MaxBridgeInclineTan(store, line, preferredRight) > BridgeTanLimit && MaxBridgeInclineTan(store, line, !preferredRight) <= BridgeTanLimit ? !preferredRight : preferredRight;
+
+        /// <summary> steepest bridge incline (tan) between the rail of a dump bench and the crawler stand <see cref="SpreaderAgent.BridgeLengthM"/> to its dump side, at stands every 20 m along the bench </summary>
+        internal static double MaxBridgeInclineTan(DgmTileStore store, IReadOnlyList<Vector2> line, bool dumpRight)
+        {
+            if (store == null || line == null || line.Count < 2) return 0;
+            Vector2 a = line[0], b = line[line.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 1f) return 0;
+            Vector2 dir = (b - a) / len, right = new Vector2(dir.Y, -dir.X), n = dumpRight ? right : -right;
+            double worst = 0;
+            for (float d = 0f; d <= len + 1e-3f; d += 20f) {
+                Vector2 rail = a + dir * MathF.Min(d, len), stand = rail + n * (float)SpreaderAgent.BridgeLengthM;
+                double dz = Math.Abs(store.SampleHeight(rail.X, rail.Y) - store.SampleHeight(stand.X, stand.Y));
+                worst = Math.Max(worst, dz / SpreaderAgent.BridgeLengthM);
+            }
+            return worst;
+        }
+
         static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
         {
             float zMid = store.SampleHeight(mid.X, mid.Y);
@@ -1715,6 +2220,58 @@ namespace LigniteDesktop
                 cur = next;
             }
             return pts;
+        }
+    }
+}
+
+namespace LigniteDesktop
+{
+    /// <summary> Travel of one machine over a run: what the continuous grade check saw, as a validity record </summary>
+    public sealed class TravelCoverageRow
+    {
+        public string Id = "";
+        public double KmTravelled, MaxGradeDeg, MaxCrossDeg, P95GradeDeg, P95CrossDeg;
+        public int GradeViolations, BlockedStations, AccessRoads;
+        public bool Blocked;
+    }
+
+    public static class TravelCoverage
+    {
+        /// <summary> Standard horizon (hours) of the travel validity check: longer than the first pass over untouched ground (about 280 h for the slowest machine on the Hambach block). Decided 2026-12-15; the 1 km rule is unchanged. </summary>
+        public const double StandardHorizonHours = 480.0;
+
+        static double Percentile(double[] hist, double p)
+        {
+            double tot = hist.Sum(); if (tot <= 0) return 0.0;
+            double acc = 0.0;
+            for (int i = 0; i < hist.Length; ++i) { acc += hist[i]; if (acc >= p * tot) return (i + 1) * 0.5; }
+            return hist.Length * 0.5;
+        }
+
+        public static List<TravelCoverageRow> Summarize(IEnumerable<AutoExcavatorUnit> units)
+            => units.Select(u => new TravelCoverageRow {
+                Id = u.Id, KmTravelled = u.TravelledM / 1000.0, MaxGradeDeg = u.MaxCrawlerGradeDeg, MaxCrossDeg = u.MaxCrossSlopeDeg,
+                P95GradeDeg = Percentile(u.TravelGradeHistM, 0.95), P95CrossDeg = Percentile(u.TravelCrossHistM, 0.95),
+                GradeViolations = u.GradeViolations, BlockedStations = u.BlockedStations, AccessRoads = u.AccessRoadsBuilt, Blocked = u.Phase == ExcavatorPhase.Blocked
+            }).ToList();
+
+        /// <summary>
+        /// A run only counts as a check of the travel limits when every machine drove at least <paramref name="minKmPerMachine"/>: otherwise the check saw too little ground.
+        /// Returns the reason when the run is invalid, null when valid. A violation or a blocked machine is a failed run, not an invalid one.
+        /// </summary>
+        /// <summary> Travel per Mm3 of bank volume of the passes after the first one of a machine (the first pass digs the whole sector of untouched ground). Returns passes counted; km/Mm3 is 0 when there is none. </summary>
+        public static (int passes, double kmPerMm3) SteadyState(AutoExcavatorUnit u)
+        {
+            double km = 0.0, m3 = 0.0; int n = 0;
+            for (int i = 1; i < u.PassLog.Count; ++i) { km += u.PassLog[i].TravelM / 1000.0; m3 += u.PassLog[i].BankM3; ++n; }
+            return (n, m3 > 0.0 ? km / (m3 / 1e6) : 0.0);
+        }
+
+        public static string Invalid(IEnumerable<AutoExcavatorUnit> units, double minKmPerMachine)
+        {
+            foreach (var r in Summarize(units))
+                if (r.KmTravelled < minKmPerMachine) return $"{r.Id} drove {r.KmTravelled:F2} km, below the stated minimum of {minKmPerMachine:F2} km: the run says nothing about the travel limits";
+            return null;
         }
     }
 }
