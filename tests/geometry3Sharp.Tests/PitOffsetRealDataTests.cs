@@ -154,6 +154,56 @@ namespace geometry3Sharp.Tests
             _o.WriteLine($"{used} footprints in the window");
         }
     
+
+        /// <summary> the gap of the first run: real residential areas and motorways around the pit (OSM export in G3_OSM_SURROUNDINGS, never committed; (c) OpenStreetMap contributors, ODbL) </summary>
+        [Fact]
+        public void RealHambachPit_SettlementsAndMotorwayBuffers()
+        {
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;
+            string osm = Environment.GetEnvironmentVariable("G3_OSM_SURROUNDINGS");
+            if (string.IsNullOrEmpty(osm) || !File.Exists(osm)) return;
+            var store = DgmTileStore.DownloadHambach1mAsync(int.Parse(Environment.GetEnvironmentVariable("G3_PIT_KM") ?? "12")).GetAwaiter().GetResult();
+            double W = store.WidthMetres, H = store.HeightMetres;
+            var pp = new PitDesignParameters();
+            var fit = PitFit.FromTerrain((x, y) => store.SampleHeight(x, y), 0, 0, W, H, 25, pp, 0.9, 0.9, PitGeology.SeamBaseZ(store));
+            Assert.NotNull(fit.Floor);
+            pp.FloorZ = fit.DesignFloorZ; pp.BenchCount = fit.BenchCount;
+            var design = PitDesign.Create(fit.Floor, pp);
+            Assert.True(design.Valid);
+            double oe = store.OriginEasting, on = store.OriginNorthing;
+            var utm = PitSolids.VoidSolid(design, 20, oe, on, 0);
+            double zLo = design.P.FloorZ - 10, zHi = design.TopZ + 30;
+            var all = OsmFootprints.Load(File.ReadAllText(osm), oe, on);
+            double pcx = design.Floor.Cx, pcy = design.Floor.Cy;
+            double Near(OsmFootprint f) => f.Polygon.Min(q => Math.Sqrt((q.X - pcx) * (q.X - pcx) + (q.Y - pcy) * (q.Y - pcy)));
+            var settlements = all.Where(f => f.Closed && f.Landuse == "residential" && IsSimple(f.Polygon)).OrderBy(Near).Take(12).ToList();
+            var roads = all.Where(f => !f.Closed && (f.Highway == "motorway" || f.Highway == "trunk")).OrderBy(Near).Take(12).ToList();
+            _o.WriteLine($"{all.Count} ways read; {settlements.Count} nearest residential areas, {roads.Count} nearest motorway ways");
+            Row(new { kind = "surroundings-run", ways = all.Count, settlements = settlements.Count, roads = roads.Count });
+            var env50 = PitSafetyZones.Envelope(utm, 50.0);
+            Assert.True(env50.Ok, env50.ToString());
+            var zones = new List<(string kind, OsmFootprint f, List<(double X, double Y)> poly, double[] buffers)>();
+            foreach (var f in settlements) zones.Add(("settlement", f, f.Polygon, new[] { 100.0, 300.0, 500.0 }));
+            foreach (var f in roads) { var c = PitSolids.CorridorPolygon(f.Polygon, 15.0); if (c != null && IsSimple(c)) zones.Add(("motorway", f, c, new[] { 50.0, 100.0 })); else Row(new { kind = "skip", f.Id, reason = "corridor not simple" }); }
+            foreach (var (kind, f, poly, buffers) in zones) {
+                var zone = PitSolids.ExtrudeFootprint(poly, zLo, zHi, oe, on, 0);
+                double dist = PitSafetyZones.SampledMinDistance(utm, zone);
+                foreach (double b in buffers) {
+                    var r = PitSafetyZones.Buffer(zone, b);
+                    string sep = "n/a"; double overlap = double.NaN;
+                    if (r.Ok && env50.Ok) {
+                        overlap = PitSafetyZones.OverlapVolume(env50.Result, r.Result, out string st);
+                        sep = double.IsNaN(overlap) ? "boolean " + st : overlap > 0 ? "violates" : "clear";
+                    }
+                    // the decision must agree with the distances: a zone whose buffer reaches the envelope by more than the band must overlap
+                    bool mustOverlap = r.Ok && dist + 1e-6 < 50.0 + b - r.BandDeviationM * 0 - 0.0 && dist < 50.0 + b - r.BandDeviationM;
+                    bool agree = !r.Ok || double.IsNaN(overlap) || !mustOverlap || overlap > 0;
+                    _o.WriteLine($"{kind} {f.Id} {f.Name} ({poly.Count} vertices): distance {dist:F0} m, buffer {b}: {r} -> {sep}; agree {agree}");
+                    Row(new { kind = "zone-buffer", zone = kind, f.Id, f.Name, vertices = poly.Count, dist, buffer = b, r.Status, r.Ok, r.Triangles, r.Milliseconds, r.BandCertified, r.BandDeviationM, r.NotClean, r.Error, sep, overlap, agree });
+                }
+            }
+        }
+
         // ---------------------------------------------------------------- load: more floor vertices and more benches than the fitted pit
 
         [Theory]

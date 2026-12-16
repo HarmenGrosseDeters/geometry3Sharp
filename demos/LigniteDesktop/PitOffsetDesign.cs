@@ -148,6 +148,27 @@ namespace LigniteDesktop
             return mesh;
         }
 
+        /// <summary> a road centre line as a corridor polygon of the given half width (left side, then right side back); null where the polygon would not be simple (tight bends) </summary>
+        public static List<(double X, double Y)> CorridorPolygon(IReadOnlyList<(double X, double Y)> line, double halfWidth)
+        {
+            var pts = new List<(double X, double Y)>();
+            foreach (var q in line) if (pts.Count == 0 || Math.Abs(q.X - pts[pts.Count - 1].X) + Math.Abs(q.Y - pts[pts.Count - 1].Y) > 1e-3) pts.Add(q);
+            if (pts.Count < 2) return null;
+            var left = new List<(double X, double Y)>(); var right = new List<(double X, double Y)>();
+            for (int i = 0; i < pts.Count; ++i) {
+                double tx0 = i > 0 ? pts[i].X - pts[i - 1].X : pts[i + 1].X - pts[i].X, ty0 = i > 0 ? pts[i].Y - pts[i - 1].Y : pts[i + 1].Y - pts[i].Y;
+                double tx1 = i + 1 < pts.Count ? pts[i + 1].X - pts[i].X : tx0, ty1 = i + 1 < pts.Count ? pts[i + 1].Y - pts[i].Y : ty0;
+                double l0 = Math.Sqrt(tx0 * tx0 + ty0 * ty0), l1 = Math.Sqrt(tx1 * tx1 + ty1 * ty1);
+                double n0x = -ty0 / l0, n0y = tx0 / l0, n1x = -ty1 / l1, n1y = tx1 / l1;   // left normals
+                double k = 1.0 + n0x * n1x + n0y * n1y;
+                if (!(k > 0.2)) return null;
+                double mx = (n0x + n1x) / k * halfWidth, my = (n0y + n1y) / k * halfWidth;
+                left.Add((pts[i].X + mx, pts[i].Y + my)); right.Add((pts[i].X - mx, pts[i].Y - my));
+            }
+            right.Reverse(); left.AddRange(right);
+            return left;
+        }
+
         public static double SignedArea(IReadOnlyList<(double X, double Y)> p)
         {
             double a = 0; for (int i = 0; i < p.Count; ++i) { var u = p[i]; var v = p[(i + 1) % p.Count]; a += u.X * v.Y - v.X * u.Y; }
@@ -302,7 +323,9 @@ namespace LigniteDesktop
     /// <summary> a closed way of OpenStreetMap as a polygon in the store's local metres (UTM 32N minus the origin) </summary>
     public sealed class OsmFootprint
     {
-        public long Id; public string Name, Landuse;
+        public long Id; public string Name, Landuse, Highway;
+        /// <summary> the way's first and last point are the same node (an area); an open way is a line (a road) </summary>
+        public bool Closed;
         public List<(double X, double Y)> Polygon = new List<(double, double)>();
         public override string ToString() => $"way {Id} {Landuse} {Name} ({Polygon.Count} vertices)";
     }
@@ -340,13 +363,14 @@ namespace LigniteDesktop
                 if (el.TryGetProperty("tags", out var tags)) {
                     if (tags.TryGetProperty("name", out var nm)) f.Name = nm.GetString();
                     if (tags.TryGetProperty("landuse", out var lu)) f.Landuse = lu.GetString();
+                    if (tags.TryGetProperty("highway", out var hw)) f.Highway = hw.GetString();
                 }
                 foreach (var pt in g.EnumerateArray()) {
                     LonLatToUtm32(pt.GetProperty("lon").GetDouble(), pt.GetProperty("lat").GetDouble(), out double e, out double n);
                     f.Polygon.Add((e - originEasting, n - originNorthing));
                 }
-                if (f.Polygon.Count > 3 && f.Polygon[0] == f.Polygon[f.Polygon.Count - 1]) f.Polygon.RemoveAt(f.Polygon.Count - 1);
-                if (f.Polygon.Count >= 3) res.Add(f);
+                if (f.Polygon.Count > 3 && f.Polygon[0] == f.Polygon[f.Polygon.Count - 1]) { f.Polygon.RemoveAt(f.Polygon.Count - 1); f.Closed = true; }
+                if (f.Polygon.Count >= 2 && (f.Closed || f.Highway != null)) res.Add(f);
             }
             return res;
         }
