@@ -131,6 +131,7 @@ namespace gs
         public int PairCones(double radius)
         {
             DMesh3 m = Mesh;
+            if (!(radius > 0)) return 0;
             var plus = new List<int>(); var minus = new HashSet<int>();
             foreach (int v in m.VertexIndices()) { if (Index[v] == 1) plus.Add(v); else if (Index[v] == -1) minus.Add(v); }
             var cands = new List<(double d, int a, int b, List<int> path)>();

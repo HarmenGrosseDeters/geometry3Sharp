@@ -59,8 +59,8 @@ internal static class QuadIntMapSweep
         if (pf == null || pf.Field == null || pf.Mesh == null) return;
         DMesh3 m = pf.Mesh; CrossField cf = pf.Field; double h = pf.TargetEdgeLength;
         if (!m.IsClosed() || m.TriangleCount > 400000 || !(h > 0)) return;
-        foreach (double rad in new[] { 1.0, 2.0, 3.0, 5.0 }) {
-            string k = "imR" + rad.ToString("0") + "_";
+        foreach (double rad in new[] { 0.0, 0.5, 1.0 }) {
+            string k = "imR" + rad.ToString("0.#") + "_";
             try {
                 var im = new IntegerFieldMatching(m); if (!im.Compute(cf)) continue;
                 var sw = Stopwatch.StartNew();
@@ -68,6 +68,12 @@ internal static class QuadIntMapSweep
                 var st = SeamlessMapSolve.RoundWithStiffening(im, h);
                 r[k + "ms"] = sw.ElapsedMilliseconds;
                 if (st != null && st.Rounded) { r[k + "flip_area"] = st.RoundedFlippedAreaShare; r[k + "rounds"] = st.StiffeningRounds; }
+                // stiffening on the real map first, then rounding
+                sw.Restart();
+                var im2 = new IntegerFieldMatching(m); im2.Compute(cf); im2.PairCones(rad * h);
+                var s2 = SeamlessMapSolve.StiffenThenRound(im2, h);
+                r[k + "pre_ms"] = sw.ElapsedMilliseconds;
+                if (s2 != null && s2.Rounded) { r[k + "pre_flip_area"] = s2.RoundedFlippedAreaShare; r[k + "pre_real_area"] = s2.FlippedAreaShare; r[k + "pre_rounds"] = s2.StiffeningRounds; }
             } catch (Exception ex) { r[k + "fail"] = ex.GetType().Name; }
         }
     }

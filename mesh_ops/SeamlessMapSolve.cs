@@ -143,7 +143,7 @@ namespace gs
                 double u0 = CornerU[3 * t], v0 = CornerV[3 * t];
                 double det = (CornerU[3 * t + 1] - u0) * (CornerV[3 * t + 2] - v0) - (CornerV[3 * t + 1] - v0) * (CornerU[3 * t + 2] - u0);
                 double area = m.GetTriArea(t) / (h * h); ta += area;
-                if (!(det > 0)) { ++FlippedFaces; fa += area; }
+                if (!(det > 0)) { ++FlippedFaces; fa += area; LastRealFlipped.Add(t); }
             }
             FlippedAreaShare = ta > 0 ? fa / ta : 0;
             return true;
@@ -184,6 +184,25 @@ namespace gs
             return best;
         }
         public List<int> LastRoundedFlipped = new List<int>();
+        public List<int> LastRealFlipped = new List<int>();
+
+        /// <summary> stiffening on the REAL map first (flipped faces of the unrounded solve get ten times the weight, at most maxRounds times), then the rounding; the run with the least rounded flipped area of those is returned </summary>
+        public static SeamlessMapSolve StiffenThenRound(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001)
+        {
+            DMesh3 m = im.Mesh; var w = new double[m.MaxTriangleID]; for (int i = 0; i < w.Length; ++i) w[i] = 1;
+            SeamlessMapSolve last = null;
+            for (int r = 0; r <= maxRounds; ++r) {
+                var sm = new SeamlessMapSolve(im, h) { FaceWeights = (double[])w.Clone(), StiffeningRounds = r };
+                if (!sm.Compute()) return last ?? sm;
+                last = sm;
+                if (sm.FlippedAreaShare <= maxFlippedArea || r == maxRounds) break;
+                var up = new HashSet<int>();
+                foreach (int t in sm.LastRealFlipped) { up.Add(t); Index3i nbs = m.GetTriNeighbourTris(t); for (int k = 0; k < 3; ++k) if (nbs[k] != DMesh3.InvalidID) up.Add(nbs[k]); }
+                foreach (int t in up) w[t] *= 10;
+            }
+            last.Round();
+            return last;
+        }
 
         /// <summary>
         /// S5 (simplest form): the cone classes' coordinates and then the seam translations are rounded to integers in at most 16 batches, the unknowns with the
