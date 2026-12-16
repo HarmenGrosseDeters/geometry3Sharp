@@ -1475,3 +1475,45 @@ namespace geometry3Sharp.Tests
     }
 }
 #endif
+
+#if NET10_0_OR_GREATER
+namespace geometry3Sharp.Tests.LockingStudy
+{
+    using System;
+    using System.Linq;
+    using System.Globalization;
+    using g3;
+    using LigniteDesktop;
+    using Xunit;
+
+    /// <summary> docs/design/GEOTECH_ORACLES.md section 25: is plastic-flow locking the cause of the D = 2 overshoot against Spencer? Env gated probe (G3_S25=1), Nightly. </summary>
+    public class LockingStudyTests
+    {
+        static (double f, int it, bool ok, int tets) Run(double beta, double depth, double hMin, double hMax, bool avg)
+        {
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, beta, depth, hMin, hMax, 4, 8);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, 50.0, 4, volumetricAverage: avg);
+            return (r.StrengthReductionFactor, r.Iterations, r.Ok, mesh.Tets.Count);
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void Section25_LockingProbe()
+        {
+            if (Environment.GetEnvironmentVariable("G3_S25") != "1") return;
+            string cases = Environment.GetEnvironmentVariable("G3_S25_CASES") ?? "d2:1.25";   // e.g. "cut:1.25,d2:2.5,d2:1.25,d2:0.625"
+            foreach (var cs in cases.Split(','))
+            {
+                var p = cs.Split(':'); double h = double.Parse(p[1], CultureInfo.InvariantCulture);
+                bool cut = p[0] == "cut";
+                foreach (bool avg in new[] { false, true })
+                {
+                    var r = cut ? Run(90.0, 3.0, h, 2.5, avg) : Run(10.0, 1.0, h, 5.0, avg);
+                    Console.WriteLine($"S25 {p[0]} hMin {h} {(avg ? "averaged" : "standard")}: F={r.f:F4} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
+                }
+            }
+        }
+    }
+}
+#endif
