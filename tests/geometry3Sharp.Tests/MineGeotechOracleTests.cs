@@ -1347,6 +1347,12 @@ namespace geometry3Sharp.Tests
             var hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, h0, b.dn, b.dh, _ => new double[mesh.Vertices.Count], b.sn, b.sz, 3600.0, 72, 60, 1e-6, out _, out _, out bool conv);
             Assert.True(conv);
             var steady = SolveHeads(mesh, 12.0, 10.0, true);
+            foreach (int hr in new[] { 1, 2, 3, 6, 12, 24, 48, 72 })
+            {
+                double d = 0; for (int i = 0; i < steady.Length; i++) d = Math.Max(d, Math.Abs(hist[hr - 1][i] - steady[i]));
+                Console.WriteLine($"S24 max |h({hr} h) - h(steady)| {d:F4} m");
+            }
+            if (Environment.GetEnvironmentVariable("G3_S24_HEADS_ONLY") == "1") return;   // docs 24.3: the registered head check without the FE solves
             string timeList = Environment.GetEnvironmentVariable("G3_S24_TIMES");   // follow-up (docs 24.2): hours to sample, e.g. "0,1,2,3,6,12,24,steady"; default is the registered set
             int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S24_CAP") ?? "8000");
             var times = timeList == null
