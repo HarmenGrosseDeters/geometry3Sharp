@@ -668,6 +668,305 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SimulationWorker_AcquireExclusive_WaitsForInFlightStep_AndBlocksNextStep()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var stepEntered = new System.Threading.ManualResetEventSlim(false);
+            var releaseStep = new System.Threading.ManualResetEventSlim(false);
+            var secondStepEntered = new System.Threading.ManualResetEventSlim(false);
+            int activeInStep = 0;
+            int stepCount = 0;
+
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    int n = System.Threading.Interlocked.Increment(ref stepCount);
+                    System.Threading.Interlocked.Increment(ref activeInStep);
+                    try {
+                        if (n == 1) {
+                            stepEntered.Set();
+                            releaseStep.Wait(5000);
+                        } else {
+                            secondStepEntered.Set();
+                        }
+                    } finally {
+                        System.Threading.Interlocked.Decrement(ref activeInStep);
+                    }
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+
+            worker.NotifyRenderFrame(0.016f, 40f);
+            Assert.True(stepEntered.Wait(5000), "Worker should enter step 1.");
+
+            // AcquireExclusive on another thread must block until step 1 finishes (kills mutant removing _pausedEvent.Wait()).
+            var acquireStarted = new System.Threading.ManualResetEventSlim(false);
+            var releaseExclusive = new System.Threading.ManualResetEventSlim(false);
+            int activeObservedUnderExclusive = -1;
+            var acquireTask = System.Threading.Tasks.Task.Run(() => {
+                acquireStarted.Set();
+                using (worker.AcquireExclusive()) {
+                    activeObservedUnderExclusive = System.Threading.Volatile.Read(ref activeInStep);
+                    // Re-entrant nested acquire on the same thread must succeed without deadlock.
+                    using (worker.AcquireExclusive()) { }
+                    worker.NotifyRenderFrame(0.016f, 40f);
+                    // While exclusive is held, the worker must NOT enter step 2 (kills mutant ignoring _pauseRequests).
+                    Assert.False(secondStepEntered.Wait(50), "Worker entered step 2 while AcquireExclusive was held.");
+                    releaseExclusive.Wait(5000);
+                }
+            });
+
+            Assert.True(acquireStarted.Wait(5000));
+            Assert.False(acquireTask.Wait(50), "AcquireExclusive returned before the in-flight worker step completed.");
+
+            releaseStep.Set();
+            // Give exclusive thread a moment to verify step 2 does not start, then release.
+            System.Threading.Thread.Sleep(80);
+            releaseExclusive.Set();
+            Assert.True(acquireTask.Wait(5000), "AcquireExclusive did not complete after step 1 finished.");
+            Assert.Equal(0, activeObservedUnderExclusive);
+
+            // After disposing AcquireExclusive, worker resumes and runs step 2.
+            worker.NotifyRenderFrame(0.016f, 40f);
+            Assert.True(secondStepEntered.Wait(5000), "Worker did not resume after ReleaseExclusive.");
+        }
+
+        [Fact]
+        public void SimulationWorker_AcquireExclusive_FromWorkerThread_ThrowsInsteadOfDeadlocking()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            Exception caught = null;
+            var done = new System.Threading.ManualResetEventSlim(false);
+            SimulationWorker<string, string> worker = null;
+
+            worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    try {
+                        using (worker.AcquireExclusive()) { }
+                    } catch (Exception ex) {
+                        caught = ex;
+                    } finally {
+                        done.Set();
+                    }
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}");
+
+            using (worker) {
+                worker.NotifyRenderFrame(0.016f, 40f);
+                Assert.True(done.Wait(5000));
+                Assert.IsType<InvalidOperationException>(caught);
+            }
+        }
+
+        [Fact]
+        public void SimulationWorker_ConcurrentTileSlices_NeverCorruptOrSwapTileBuffers()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            int tileCount = store.Tiles.Length;
+            Assert.True(tileCount >= 1);
+            int cells = DgmTileStore.TileSize * DgmTileStore.TileSize;
+            int stepCounter = 0;
+
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    int iter = System.Threading.Interlocked.Increment(ref stepCounter);
+                    ushort marker = (ushort)(1000 + (iter % 50000));
+                    for (int t = 0; t < tileCount; ++t) {
+                        ushort val = (ushort)(marker + t);
+                        Array.Fill(store.Tiles[t], val);
+                        touched.Add(t);
+                    }
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"v{ver}");
+
+            int verified = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (verified < 40 && sw.ElapsedMilliseconds < 4000) {
+                worker.NotifyRenderFrame(0.016f, 40f);
+                while (worker.TryDequeueTileSlice(out var slice)) {
+                    Assert.Equal(cells, slice.Heights.Length);
+                    ushort expected = slice.Heights[0];
+                    // Every cell in the prepared slice must match slice.Heights[0] (no mid-flight pool overwrite)
+                    for (int i = 0; i < cells; i += 1021)
+                        Assert.Equal(expected, slice.Heights[i]);
+                    Assert.Equal(expected, slice.Heights[cells - 1]);
+                    worker.RecycleTileSlice(slice);
+                    verified++;
+                }
+                System.Threading.Thread.Sleep(1);
+            }
+            Assert.True(verified >= 10, $"Expected at least 10 verified tile slices, got {verified}.");
+        }
+
+        [Fact]
+        public void SimulationWorker_DiscardPendingTileSlices_FifoOrder_And_ExclusivePublishGuards_AreEnforced()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            int[] touchSeq = { 0 };
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    for (int t = 0; t < store.Tiles.Length && t < 3; ++t) {
+                        Array.Fill(store.Tiles[t], (ushort)(12345 + t));
+                        touched.Add(t);
+                    }
+                    touchSeq[0]++;
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"worker-{ver}",
+                buildOverlay: ovVer => $"overlay-{ovVer}",
+                startThread: false);
+
+            worker.StepOnceForTest(0.20f, 40f, forceOverlay: true);
+            int expectedTiles = Math.Min(store.Tiles.Length, 3);
+            Assert.Equal(expectedTiles, worker.PendingTileCount);
+            Assert.Equal("worker-1", worker.LatestSnapshot);
+            Assert.Equal("overlay-1", worker.LatestOverlay);
+
+            // Dequeue order must be FIFO (0, 1, 2, ...) without starving higher tile indices when updated repeatedly.
+            var dequeuedOrder = new List<int>();
+            while (worker.TryDequeueTileSlice(out var sl)) {
+                dequeuedOrder.Add(sl.TileIndex);
+                worker.RecycleTileSlice(sl);
+            }
+            Assert.Equal(Enumerable.Range(0, expectedTiles).ToList(), dequeuedOrder);
+
+            // Re-populate and discard pending slices.
+            worker.StepOnceForTest(0.016f, 40f, forceOverlay: false);
+            Assert.Equal(expectedTiles, worker.PendingTileCount);
+            worker.DiscardPendingTileSlices();
+            Assert.Equal(0, worker.PendingTileCount);
+            Assert.False(worker.TryDequeueTileSlice(out _));
+
+            // PublishImmediateSnapshot updates snapshot without dropping the independent overlay slot when null.
+            using (worker.AcquireExclusive())
+                worker.PublishImmediateSnapshot("ui-immediate");
+            Assert.Equal("ui-immediate", worker.LatestSnapshot);
+            Assert.Equal("overlay-1", worker.LatestOverlay);
+
+            // A newer pose-only worker tick must never clear or drop the independent overlay slot.
+            worker.StepOnceForTest(0.016f, 40f, forceOverlay: false);
+            Assert.Equal("overlay-1", worker.LatestOverlay);
+            Assert.StartsWith("worker-", worker.LatestSnapshot);
+
+            // On a running worker thread, PublishImmediateSnapshot and ClearPendingUploads MUST require AcquireExclusive
+            // (kills mutant removing EnsureExclusiveHeld).
+            using var liveWorker = new SimulationWorker<string, string>(
+                isActive: () => false,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => simDt,
+                buildSnapshot: (ver, stepMs, effScale) => $"live-{ver}",
+                buildOverlay: ovVer => $"live-ov-{ovVer}",
+                startThread: true);
+
+            Assert.Throws<InvalidOperationException>(() => liveWorker.PublishImmediateSnapshot("unsafe"));
+            Assert.Throws<InvalidOperationException>(() => liveWorker.ClearPendingUploads());
+
+            using (liveWorker.AcquireExclusive()) {
+                liveWorker.PublishImmediateSnapshot("safe-snap", "safe-ov");
+                Assert.Equal("safe-snap", liveWorker.LatestSnapshot);
+                Assert.Equal("safe-ov", liveWorker.LatestOverlay);
+                liveWorker.ClearPendingUploads();
+                Assert.Null(liveWorker.LatestSnapshot);
+                Assert.Null(liveWorker.LatestOverlay);
+            }
+
+            // RequestOverlayRefresh must asynchronously produce a new overlay without AcquireExclusive.
+            liveWorker.RequestOverlayRefresh();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (liveWorker.LatestOverlay == null && sw.ElapsedMilliseconds < 2000)
+                System.Threading.Thread.Sleep(5);
+            Assert.NotNull(liveWorker.LatestOverlay);
+        }
+
+        [Fact]
+        public void SimulationWorker_WorkerException_RecordedPreparesTouchedTilesAndClearErrorResetsCount()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            bool callbackInvoked = false;
+
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    Array.Fill(store.Tiles[0], (ushort)22222);
+                    touched.Add(0);
+                    throw new InvalidOperationException("boom");
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}",
+                onWorkerError: _ => callbackInvoked = true,
+                startThread: false);
+
+            worker.StepOnceForTest(0.016f, 40f);
+            Assert.True(callbackInvoked);
+            Assert.Equal(1, worker.ErrorCount);
+            Assert.Equal("boom", worker.LastError);
+            Assert.Equal("snap-1", worker.LatestSnapshot);
+            // Tile modified before the exception must still be prepared for GPU upload (finally block).
+            Assert.True(worker.TryDequeueTileSlice(out var slice));
+            Assert.Equal(0, slice.TileIndex);
+            Assert.Equal((ushort)22222, slice.Heights[0]);
+            worker.RecycleTileSlice(slice);
+
+            worker.ClearError();
+            Assert.Null(worker.LastError);
+            Assert.Equal(0, worker.ErrorCount);
+        }
+
+        [Fact]
+        public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
+        {
+            static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
+            {
+                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                double totalSim = 0.0;
+                var tickDone = new System.Threading.AutoResetEvent(false);
+                var outputs = new List<string>();
+
+                using var worker = new SimulationWorker<string, string>(
+                    isActive: () => true,
+                    getStore: () => store,
+                    stepSimulation: (simDt, realDt, touched) => {
+                        float applied = MathF.Min(simDt, 6f);
+                        totalSim += applied;
+                        return applied;
+                    },
+                    buildSnapshot: (ver, stepMs, effScale) => {
+                        string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
+                        tickDone.Set();
+                        return snap;
+                    },
+                    startThread: true);
+
+                float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
+                foreach (float dt in dts) {
+                    worker.NotifyRenderFrame(dt, 400f);
+                    Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
+                    // Wait until CompletedTicks advances so LatestSnapshot is published.
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
+                        System.Threading.Thread.SpinWait(50);
+                    outputs.Add(worker.LatestSnapshot);
+                }
+                return (outputs, worker.TotalAppliedSimSeconds);
+            }
+
+            var run1 = RunSynchronizedLiveLoop();
+            var run2 = RunSynchronizedLiveLoop();
+            Assert.Equal(run1.snapshots, run2.snapshots);
+            Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
+            Assert.True(run1.appliedSim > 0.0);
+        }
+
+        [Fact]
         public void ResolveSafeReachWithoutOverhang_PinsSafeReachBeforeCliff_KillsMarginMutant()
         {
             // Flat floor at z = 80 m with a reachable 20 m bench (z = 100 m) for x in [535, 610),
