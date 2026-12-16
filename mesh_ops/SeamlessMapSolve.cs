@@ -122,6 +122,7 @@ namespace gs
             foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } }
             coneClassVars = coneVars.ToArray();
             var x = SolveWith(null, null);
+            if (x != null) { RecordCones(x, ConePosReal); ConePairsCloserReal = CloserPairs(ConePosReal); }
             if (x == null) { Failure = "factorization: " + lastError; return false; }
             CornerU = new double[3 * maxT]; CornerV = new double[3 * maxT];
             foreach (int t in m.TriangleIndices()) for (int k = 0; k < 3; ++k) { int c = ClassOfCorner[3 * t + k]; CornerU[3 * t + k] = x[X(c)]; CornerV[3 * t + k] = x[X(c) + 1]; }
@@ -185,6 +186,12 @@ namespace gs
         }
         public List<int> LastRoundedFlipped = new List<int>();
         public List<int> LastRealFlipped = new List<int>();
+        /// <summary> (u, v) of every cone class (a cone at a seam end has one class, in the one plane of the disc) of the real solve and of the rounded one; same order </summary>
+        public List<double[]> ConePosReal = new List<double[]>(), ConePosRounded = new List<double[]>();
+        /// <summary> the number of pairs of cone classes closer than 1 cell (max norm), in the real and in the rounded solve </summary>
+        public int ConePairsCloserReal, ConePairsCloserRounded;
+        static int CloserPairs(List<double[]> p) { int n = 0; for (int i = 0; i < p.Count; ++i) for (int j = i + 1; j < p.Count; ++j) if (Math.Max(Math.Abs(p[i][0] - p[j][0]), Math.Abs(p[i][1] - p[j][1])) < 1) ++n; return n; }
+        void RecordCones(double[] x, List<double[]> into) { into.Clear(); for (int i = 0; i < coneClassVars.Length; i += 2) into.Add(new[] { x[coneClassVars[i]], x[coneClassVars[i + 1]] }); }
 
         /// <summary> stiffening on the REAL map first (flipped faces of the unrounded solve get ten times the weight, at most maxRounds times), then the rounding; the run with the least rounded flipped area of those is returned </summary>
         public static SeamlessMapSolve StiffenThenRound(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001, int roundBatches = 16)
@@ -227,6 +234,7 @@ namespace gs
                     ++RoundBatches;
                 }
             }
+            RecordCones(x, ConePosRounded); ConePairsCloserRounded = CloserPairs(ConePosRounded);
             double fa = 0, ta = 0; RoundedFlippedFaces = 0;
             foreach (int t in Mesh.TriangleIndices()) {
                 double[] u = new double[3], v = new double[3];
