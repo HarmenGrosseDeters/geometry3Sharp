@@ -187,6 +187,14 @@ namespace g3
         public Func<int, int, bool> LockedEdgeF = null;
         /// <summary> a locked edge may be contracted if the edit is within the bound (counted in LockedContractions) </summary>
         public bool AllowLockedContraction = false;
+        /// <summary>
+        /// the flip of a locked edge is allowed where it is the longest edge of a triangle of exactly zero area (three collinear doubles, eg the
+        /// rounding of an exact sliver on a seam plane, #2904) and both new triangles have a positive area: the covered set is unchanged and no
+        /// vertex moves. An edge held in LockedEdges or RuleLockedEdges stays refused (the sets would keep a stale key). Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroAreaLockedFlips = false;
+        /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
+        public int ZeroAreaLockedFlips;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -5442,6 +5450,20 @@ namespace g3
             return true;
         }
 
+        // (AllowZeroAreaLockedFlips) the flip of edge a-b of the triangles (a, b, c) and (b, a, d): one of them has exactly zero area with a-b its longest edge,
+        // and the two new triangles (c, d, b) and (d, c, a) both have a positive area: the covered set is the same
+        bool zero_area_long_edge_flip(int a, int b, int c, int d)
+        {
+            Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b), pc = Mesh.GetVertex(c), pd = Mesh.GetVertex(d);
+            bool z0 = (pb - pa).Cross(pc - pa) == Vector3d.Zero, z1 = (pa - pb).Cross(pd - pb) == Vector3d.Zero;
+            if (z0 == z1)
+                return false;   // (both zero: no flip makes positive areas; none zero: not a sliver flip)
+            double lab = (pb - pa).LengthSquared;
+            if (z0 ? (lab < (pc - pa).LengthSquared || lab < (pc - pb).LengthSquared) : (lab < (pd - pa).LengthSquared || lab < (pd - pb).LengthSquared))
+                return false;
+            return (pd - pc).Cross(pb - pc) != Vector3d.Zero && (pd - pc).Cross(pa - pc) != Vector3d.Zero;
+        }
+
         bool try_flip(int eid)
         {
             if (stopped || Mesh.IsEdge(eid) == false || Mesh.IsBoundaryEdge(eid))
@@ -5454,8 +5476,12 @@ namespace g3
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
             if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
                 return false;
-            if (has_locks && locked(a, b))
-                return false;
+            bool degenerateFlip = false;
+            if (has_locks && locked(a, b)) {
+                if (AllowZeroAreaLockedFlips == false || (LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))) || zero_area_long_edge_flip(a, b, c, d) == false)
+                    return false;
+                degenerateFlip = true;
+            }
             begin_edit();
             removed.Add(et.a); removed.Add(et.b);
             added.Add(new Index3i(c, d, b)); addedFrom.Add(-1);
@@ -5485,6 +5511,7 @@ namespace g3
             addedIds.Add(et.a); addedIds.Add(et.b);
             commit_drift();
             Flips++;
+            if (degenerateFlip) ZeroAreaLockedFlips++;
             return true;
         }
 
