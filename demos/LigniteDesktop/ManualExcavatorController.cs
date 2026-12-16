@@ -96,6 +96,7 @@ namespace LigniteDesktop
         public const float MinBoomPitchRad = -0.46f;           // lifted up
         public const float MaxBoomPitchRad = 0.34f;            // dipped down
         public const float MaxSubStepSec = 6.0f;               // maximum simulated seconds per sub-step
+        public const int MaxSubStepsPerCall = 1000;            // hard cap on sub-steps per Step() call
         public const float MaxFunSpeedMultiplier = 60.0f;      // time-scale cap (still sub-stepped <= MaxSubStepSec)
         public const float MinStripAngleRadF = 0.025f;         // matches AutoExcavatorUnit.MinStripAngleRadF
         public const float StripOverlapRad = 0.003f;           // matches AutoExcavatorUnit.StripOverlapRad
@@ -171,10 +172,12 @@ namespace LigniteDesktop
             float funMult = float.IsFinite(input.FunSpeedMultiplier)
                 ? Math.Clamp(input.FunSpeedMultiplier, 1f, MaxFunSpeedMultiplier)
                 : 1f;
-            float totalSimDt = simDt * funMult;
+            float maxTotalSimDt = MaxSubStepsPerCall * MaxSubStepSec;
+            float totalSimDt = MathF.Min(simDt * funMult, maxTotalSimDt);
+            if (!float.IsFinite(totalSimDt) || totalSimDt <= 0f) totalSimDt = maxTotalSimDt;
             float safeRealDt = float.IsFinite(realDt) && realDt > 0f ? realDt : MathF.Min(0.05f, simDt);
 
-            int subSteps = Math.Max(1, (int)MathF.Ceiling(totalSimDt / MaxSubStepSec));
+            int subSteps = Math.Clamp((int)MathF.Ceiling(totalSimDt / MaxSubStepSec), 1, MaxSubStepsPerCall);
             float subSimDt = totalSimDt / subSteps;
             float subRealDt = safeRealDt / subSteps;
 
@@ -354,11 +357,13 @@ namespace LigniteDesktop
             }
 
             float maxSlewAdvance = MathF.Abs(slewIn) * SlewRateRadPerS * rateScale * simDt;
-            float proposedSlew = unit.BoomSlew + slewSign * maxSlewAdvance;
-            float deltaFromAnchor = proposedSlew - _cutAnchorSlew;
+            // Measure continuous signed angular advance from the wrapped cut anchor so crossing +-PI never jumps by 2*PI
+            float curOffsetFromAnchor = Wrap(unit.BoomSlew - _cutAnchorSlew);
+            float deltaFromAnchor = curOffsetFromAnchor + slewSign * maxSlewAdvance;
+            float proposedSlew = Wrap(_cutAnchorSlew + deltaFromAnchor);
 
-            if (MathF.Abs(deltaFromAnchor) + 1e-6f < MinStripAngleRadF) {
-                unit.ApplyManualBoomSlew(Wrap(proposedSlew));
+            if (MathF.Abs(deltaFromAnchor) + 1e-6f < MinStripAngleRadF || MathF.Sign(deltaFromAnchor) != slewSign) {
+                unit.ApplyManualBoomSlew(proposedSlew);
                 unit.SetManualCuttingState(false, blockedDownstream: false);
                 return;
             }
@@ -366,7 +371,8 @@ namespace LigniteDesktop
             // Cut strip-by-strip of exact width MinStripAngleRadF along the commanded slew direction
             bool cutAny = false;
             int safetyIter = 16;
-            while (safetyIter-- > 0 && MathF.Abs(proposedSlew - _cutAnchorSlew) + 1e-6f >= MinStripAngleRadF) {
+            float remainingDelta = deltaFromAnchor;
+            while (safetyIter-- > 0 && MathF.Sign(remainingDelta) == slewSign && MathF.Abs(remainingDelta) + 1e-6f >= MinStripAngleRadF) {
                 if (!unit.HasDigBudget) break;
                 if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
                     unit.SetManualCuttingState(cutAny, blockedDownstream: true);
@@ -376,9 +382,9 @@ namespace LigniteDesktop
                 }
 
                 float prevFront = _cutAnchorSlew;
-                float nextFront = prevFront + slewSign * MinStripAngleRadF;
-                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
-                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
+                float nextFrontUnwrapped = prevFront + slewSign * MinStripAngleRadF;
+                float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - StripOverlapRad;
+                float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + StripOverlapRad;
                 float midWorld = Wrap(unit.Yaw + 0.5f * (a0 + a1));
                 float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
 
@@ -397,8 +403,10 @@ namespace LigniteDesktop
                     return;
                 }
 
+                float nextFront = Wrap(nextFrontUnwrapped);
                 _cutAnchorSlew = nextFront;
-                unit.ApplyManualBoomSlew(Wrap(nextFront));
+                remainingDelta -= slewSign * MinStripAngleRadF;
+                unit.ApplyManualBoomSlew(nextFront);
                 if (removed > 0.05) {
                     totalRemoved += removed;
                     cutAny = true;
@@ -412,9 +420,8 @@ namespace LigniteDesktop
 
             // Apply any sub-strip visual remainder if not stopped by budget exhaustion
             if (unit.HasDigBudget) {
-                float rem = proposedSlew - _cutAnchorSlew;
-                if (MathF.Sign(rem) == slewSign && MathF.Abs(rem) < MinStripAngleRadF)
-                    unit.ApplyManualBoomSlew(Wrap(proposedSlew));
+                if (MathF.Sign(remainingDelta) == slewSign && MathF.Abs(remainingDelta) < MinStripAngleRadF)
+                    unit.ApplyManualBoomSlew(Wrap(_cutAnchorSlew + remainingDelta));
             }
             unit.SetManualCuttingState(cutAny, blockedDownstream: false);
         }
@@ -533,9 +540,11 @@ namespace LigniteDesktop
 
         static float Wrap(float a)
         {
-            while (a > MathF.PI) a -= 2f * MathF.PI;
-            while (a < -MathF.PI) a += 2f * MathF.PI;
-            return a;
+            if (!float.IsFinite(a)) return 0f;
+            float r = MathF.IEEERemainder(a, 2f * MathF.PI);
+            if (r > MathF.PI) r -= 2f * MathF.PI;
+            else if (r < -MathF.PI) r += 2f * MathF.PI;
+            return r;
         }
     }
 }

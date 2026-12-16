@@ -84,12 +84,36 @@ namespace LigniteDesktop
         public Vector3? WheelPivot { get; set; }
         public Dictionary<string, string> NodePartOverrides { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+        public const int MaxSidecarBytes = 256_000;
+
+        public static MachineModelSidecar LoadFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return new MachineModelSidecar();
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return new MachineModelSidecar();
+            if (fi.Length > MaxSidecarBytes)
+                throw new InvalidDataException($"Sidecar JSON file size ({fi.Length:N0} bytes) exceeds cap ({MaxSidecarBytes:N0} bytes).");
+            return FromJson(File.ReadAllText(path));
+        }
+
         public static MachineModelSidecar FromJson(string json)
         {
             if (string.IsNullOrWhiteSpace(json)) return new MachineModelSidecar();
-            if (json.Length > 256_000) throw new InvalidDataException("Sidecar JSON too large.");
-            var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, MaxDepth = 16 };
-            return JsonSerializer.Deserialize<MachineModelSidecar>(json, opts) ?? new MachineModelSidecar();
+            if (json.Length > MaxSidecarBytes) throw new InvalidDataException("Sidecar JSON too large.");
+            try {
+                var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, MaxDepth = 16 };
+                var sc = JsonSerializer.Deserialize<MachineModelSidecar>(json, opts) ?? new MachineModelSidecar();
+                if (!float.IsFinite(sc.YawOffsetDeg)) sc.YawOffsetDeg = 0f;
+                if (sc.UniformScaleOverride.HasValue && (!float.IsFinite(sc.UniformScaleOverride.Value) || sc.UniformScaleOverride.Value <= 0f))
+                    sc.UniformScaleOverride = null;
+                if (!double.IsFinite(sc.SeamGapLimitM) || sc.SeamGapLimitM <= 0.0) sc.SeamGapLimitM = 0.5;
+                if (!float.IsFinite(sc.UndercarriageMaxZFrac)) sc.UndercarriageMaxZFrac = 0.14f;
+                if (!float.IsFinite(sc.BoomStartXFrac)) sc.BoomStartXFrac = 0.52f;
+                if (!float.IsFinite(sc.WheelStartXFrac)) sc.WheelStartXFrac = 0.86f;
+                return sc;
+            } catch (JsonException ex) {
+                throw new InvalidDataException("Malformed sidecar JSON: " + ex.Message, ex);
+            }
         }
     }
 
@@ -149,6 +173,9 @@ namespace LigniteDesktop
         public const int MaxNodes = 4_096;
         public const int MaxNodeDepth = 64;
         public const int MaxPrimitives = 2_048;
+        public const int MaxBufferViews = 16_384;
+        public const int MaxAccessors = 16_384;
+        public const int MaxImages = 256;
         public const int MaxEmbeddedImageBytes = 32 * 1024 * 1024;
         public const float MaxBoomPitchTestRad = 0.34f;
         public const double DefaultSeamGapLimitM = 0.5;
@@ -262,6 +289,8 @@ namespace LigniteDesktop
                     throw new InvalidDataException("glTF contains no meshes.");
 
                 int meshCount = meshesEl.GetArrayLength();
+                if (meshCount > MaxNodes)
+                    throw new InvalidDataException($"glTF mesh count ({meshCount}) exceeds cap ({MaxNodes}).");
                 var meshEls = new JsonElement[meshCount];
                 for (int i = 0; i < meshCount; ++i) meshEls[i] = meshesEl[i];
 
@@ -269,21 +298,25 @@ namespace LigniteDesktop
                 if (root.TryGetProperty("nodes", out var nodesEl) && nodesEl.ValueKind == JsonValueKind.Array) {
                     if (nodesEl.GetArrayLength() > MaxNodes)
                         throw new InvalidDataException($"glTF node count ({nodesEl.GetArrayLength()}) exceeds cap ({MaxNodes}).");
-                    foreach (var n in nodesEl.EnumerateArray()) nodeEls.Add(n);
+                    foreach (var n in nodesEl.EnumerateArray()) {
+                        if (n.ValueKind != JsonValueKind.Object)
+                            throw new InvalidDataException("glTF node entry must be a JSON object.");
+                        nodeEls.Add(n);
+                    }
                 }
 
                 // Determine root node indices from default scene or all unparented nodes
                 var rootNodes = new List<int>();
                 if (nodeEls.Count > 0) {
                     if (root.TryGetProperty("scenes", out var scenesEl) && scenesEl.ValueKind == JsonValueKind.Array && scenesEl.GetArrayLength() > 0) {
-                        int sIdx = root.TryGetProperty("scene", out var scIdxEl) && scIdxEl.ValueKind == JsonValueKind.Number
-                            ? scIdxEl.GetInt32() : 0;
+                        int sIdx = root.TryGetProperty("scene", out var scIdxEl)
+                            ? ReadInt32(scIdxEl, "scene") : 0;
                         if (sIdx < 0 || sIdx >= scenesEl.GetArrayLength())
                             throw new InvalidDataException($"glTF scene index {sIdx} out of range.");
                         var sc = scenesEl[sIdx];
-                        if (sc.TryGetProperty("nodes", out var snEl) && snEl.ValueKind == JsonValueKind.Array) {
+                        if (sc.ValueKind == JsonValueKind.Object && sc.TryGetProperty("nodes", out var snEl) && snEl.ValueKind == JsonValueKind.Array) {
                             foreach (var ni in snEl.EnumerateArray()) {
-                                int idx = ni.GetInt32();
+                                int idx = ReadInt32(ni, "scene.nodes[]");
                                 if (idx < 0 || idx >= nodeEls.Count)
                                     throw new InvalidDataException($"Scene node index {idx} out of range.");
                                 rootNodes.Add(idx);
@@ -295,7 +328,7 @@ namespace LigniteDesktop
                         foreach (var n in nodeEls) {
                             if (n.TryGetProperty("children", out var ch) && ch.ValueKind == JsonValueKind.Array)
                                 foreach (var c in ch.EnumerateArray()) {
-                                    int ci = c.GetInt32();
+                                    int ci = ReadInt32(c, "node.children[]");
                                     if (ci >= 0 && ci < hasParent.Length) hasParent[ci] = true;
                                 }
                         }
@@ -311,11 +344,13 @@ namespace LigniteDesktop
                     0f, -1f, 0f, 0f,
                     0f, 0f, 0f, 1f);
 
-                int totalVerts = 0, totalIndices = 0, totalPrims = 0;
+                int totalVerts = 0, totalIndices = 0, totalPrims = 0, visitedNodes = 0;
                 var activePath = new HashSet<int>();
 
                 void WalkNode(int nodeIdx, Matrix4x4 parentWorld, int depth)
                 {
+                    if (++visitedNodes > MaxNodes)
+                        throw new InvalidDataException($"glTF visited node count exceeds cap ({MaxNodes}) — possible DAG expansion.");
                     if (depth > MaxNodeDepth)
                         throw new InvalidDataException($"glTF node hierarchy depth exceeds {MaxNodeDepth}.");
                     if (!activePath.Add(nodeIdx))
@@ -331,8 +366,8 @@ namespace LigniteDesktop
                             ? (nm.GetString() ?? $"node_{nodeIdx}")
                             : $"node_{nodeIdx}";
 
-                        if (node.TryGetProperty("mesh", out var meshIdxEl) && meshIdxEl.ValueKind == JsonValueKind.Number) {
-                            int mi = meshIdxEl.GetInt32();
+                        if (node.TryGetProperty("mesh", out var meshIdxEl)) {
+                            int mi = ReadInt32(meshIdxEl, "node.mesh");
                             if (mi < 0 || mi >= meshCount)
                                 throw new InvalidDataException($"Node '{nodeName}' references mesh {mi} out of range.");
                             var gm = ExtractMesh(meshEls[mi], nodeName, world * yUpToZUp, accessors, bufferViews, materials, data, binOffset,
@@ -342,7 +377,7 @@ namespace LigniteDesktop
 
                         if (node.TryGetProperty("children", out var chEl) && chEl.ValueKind == JsonValueKind.Array) {
                             foreach (var c in chEl.EnumerateArray()) {
-                                int ci = c.GetInt32();
+                                int ci = ReadInt32(c, "node.children[]");
                                 if (ci < 0 || ci >= nodeEls.Count)
                                     throw new InvalidDataException($"Child node index {ci} out of range.");
                                 WalkNode(ci, world, depth + 1);
@@ -1022,20 +1057,45 @@ namespace LigniteDesktop
             }
         }
 
+        static int ReadInt32(JsonElement el, string fieldName)
+        {
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out int v))
+                throw new InvalidDataException($"glTF field '{fieldName}' must be a 32-bit integer.");
+            return v;
+        }
+
+        static float ReadSingle(JsonElement el, string fieldName)
+        {
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetSingle(out float v) || !float.IsFinite(v))
+                throw new InvalidDataException($"glTF field '{fieldName}' must be a finite number.");
+            return v;
+        }
+
+        static JsonElement RequireProperty(JsonElement obj, string propName, string context)
+        {
+            if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(propName, out var val))
+                throw new InvalidDataException($"glTF {context} missing required property '{propName}'.");
+            return val;
+        }
+
         static BufferViewInfo[] ParseBufferViews(JsonElement root, int binLength, bool hasBin)
         {
             if (!root.TryGetProperty("bufferViews", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return Array.Empty<BufferViewInfo>();
             int n = arr.GetArrayLength();
+            if (n > MaxBufferViews)
+                throw new InvalidDataException($"glTF bufferViews count ({n}) exceeds cap ({MaxBufferViews}).");
             var list = new BufferViewInfo[n];
             for (int i = 0; i < n; ++i) {
                 var bv = arr[i];
+                if (bv.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException($"glTF bufferView {i} must be an object.");
                 if (bv.TryGetProperty("extensions", out var exts) && exts.ValueKind == JsonValueKind.Object && exts.TryGetProperty("EXT_meshopt_compression", out _))
                     throw new InvalidDataException("Unsupported glTF extension: EXT_meshopt_compression on bufferView.");
-                int buffer = bv.TryGetProperty("buffer", out var bEl) ? bEl.GetInt32() : 0;
-                int offset = bv.TryGetProperty("byteOffset", out var oEl) ? oEl.GetInt32() : 0;
-                int length = bv.GetProperty("byteLength").GetInt32();
-                int stride = bv.TryGetProperty("byteStride", out var sEl) ? sEl.GetInt32() : 0;
+                int buffer = bv.TryGetProperty("buffer", out var bEl) ? ReadInt32(bEl, "bufferView.buffer") : 0;
+                int offset = bv.TryGetProperty("byteOffset", out var oEl) ? ReadInt32(oEl, "bufferView.byteOffset") : 0;
+                int length = ReadInt32(RequireProperty(bv, "byteLength", $"bufferView[{i}]"), "bufferView.byteLength");
+                int stride = bv.TryGetProperty("byteStride", out var sEl) ? ReadInt32(sEl, "bufferView.byteStride") : 0;
                 if (buffer != 0 || !hasBin)
                     throw new InvalidDataException($"glTF bufferView {i} references missing BIN chunk (buffer={buffer}).");
                 if (offset < 0 || length < 0 || stride < 0 || (long)offset + length > binLength)
@@ -1050,20 +1110,25 @@ namespace LigniteDesktop
             if (!root.TryGetProperty("accessors", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return Array.Empty<AccessorInfo>();
             int n = arr.GetArrayLength();
+            if (n > MaxAccessors)
+                throw new InvalidDataException($"glTF accessors count ({n}) exceeds cap ({MaxAccessors}).");
             var list = new AccessorInfo[n];
             for (int i = 0; i < n; ++i) {
                 var ac = arr[i];
+                if (ac.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException($"glTF accessor {i} must be an object.");
                 if (ac.TryGetProperty("sparse", out _))
                     throw new InvalidDataException("Unsupported glTF feature: sparse accessors are not supported.");
                 if (!ac.TryGetProperty("bufferView", out var bvEl))
                     throw new InvalidDataException($"glTF accessor {i} has no bufferView (zero-initialized accessors are not supported).");
-                int bv = bvEl.GetInt32();
+                int bv = ReadInt32(bvEl, "accessor.bufferView");
                 if (bv < 0 || bv >= bufferViews.Length)
                     throw new InvalidDataException($"glTF accessor {i} bufferView {bv} out of range.");
-                int offset = ac.TryGetProperty("byteOffset", out var oEl) ? oEl.GetInt32() : 0;
-                int compType = ac.GetProperty("componentType").GetInt32();
-                int count = ac.GetProperty("count").GetInt32();
-                string type = ac.GetProperty("type").GetString() ?? "";
+                int offset = ac.TryGetProperty("byteOffset", out var oEl) ? ReadInt32(oEl, "accessor.byteOffset") : 0;
+                int compType = ReadInt32(RequireProperty(ac, "componentType", $"accessor[{i}]"), "accessor.componentType");
+                int count = ReadInt32(RequireProperty(ac, "count", $"accessor[{i}]"), "accessor.count");
+                var typeEl = RequireProperty(ac, "type", $"accessor[{i}]");
+                string type = typeEl.ValueKind == JsonValueKind.String ? (typeEl.GetString() ?? "") : "";
                 if (offset < 0 || count < 0)
                     throw new InvalidDataException($"glTF accessor {i} has negative offset or count.");
                 list[i] = new AccessorInfo(bv, offset, compType, count, type);
@@ -1075,26 +1140,30 @@ namespace LigniteDesktop
         {
             var texToImage = new List<int>();
             if (root.TryGetProperty("textures", out var texArr) && texArr.ValueKind == JsonValueKind.Array) {
+                if (texArr.GetArrayLength() > MaxImages * 4)
+                    throw new InvalidDataException($"glTF textures count exceeds cap ({MaxImages * 4}).");
                 foreach (var t in texArr.EnumerateArray())
-                    texToImage.Add(t.TryGetProperty("source", out var src) && src.ValueKind == JsonValueKind.Number ? src.GetInt32() : -1);
+                    texToImage.Add(t.ValueKind == JsonValueKind.Object && t.TryGetProperty("source", out var src) ? ReadInt32(src, "texture.source") : -1);
             }
             if (!root.TryGetProperty("materials", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return Array.Empty<MaterialInfo>();
             int n = arr.GetArrayLength();
+            if (n > MaxNodes)
+                throw new InvalidDataException($"glTF materials count ({n}) exceeds cap ({MaxNodes}).");
             var list = new MaterialInfo[n];
             for (int i = 0; i < n; ++i) {
                 Vector3 col = new Vector3(0.82f, 0.68f, 0.18f);
                 int imgIdx = -1;
-                if (arr[i].TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.ValueKind == JsonValueKind.Object) {
+                if (arr[i].ValueKind == JsonValueKind.Object && arr[i].TryGetProperty("pbrMetallicRoughness", out var pbr) && pbr.ValueKind == JsonValueKind.Object) {
                     if (pbr.TryGetProperty("baseColorFactor", out var bcf) && bcf.ValueKind == JsonValueKind.Array && bcf.GetArrayLength() >= 3) {
                         col = new Vector3(
-                            Math.Clamp(bcf[0].GetSingle(), 0f, 1f),
-                            Math.Clamp(bcf[1].GetSingle(), 0f, 1f),
-                            Math.Clamp(bcf[2].GetSingle(), 0f, 1f));
+                            Math.Clamp(ReadSingle(bcf[0], "baseColorFactor[0]"), 0f, 1f),
+                            Math.Clamp(ReadSingle(bcf[1], "baseColorFactor[1]"), 0f, 1f),
+                            Math.Clamp(ReadSingle(bcf[2], "baseColorFactor[2]"), 0f, 1f));
                     }
                     if (pbr.TryGetProperty("baseColorTexture", out var bct) && bct.ValueKind == JsonValueKind.Object
-                        && bct.TryGetProperty("index", out var ti) && ti.ValueKind == JsonValueKind.Number) {
-                        int tIdx = ti.GetInt32();
+                        && bct.TryGetProperty("index", out var ti)) {
+                        int tIdx = ReadInt32(ti, "baseColorTexture.index");
                         if (tIdx >= 0 && tIdx < texToImage.Count) imgIdx = texToImage[tIdx];
                     }
                 }
@@ -1106,11 +1175,15 @@ namespace LigniteDesktop
         static void ExtractEmbeddedImages(JsonElement root, BufferViewInfo[] bufferViews, byte[] data, int binOffset, List<GlbEmbeddedImage> dst)
         {
             if (!root.TryGetProperty("images", out var arr) || arr.ValueKind != JsonValueKind.Array) return;
+            if (arr.GetArrayLength() > MaxImages)
+                throw new InvalidDataException($"glTF image count ({arr.GetArrayLength()}) exceeds cap ({MaxImages}).");
             long totalImgBytes = 0;
             foreach (var img in arr.EnumerateArray()) {
-                string mime = img.TryGetProperty("mimeType", out var m) ? (m.GetString() ?? "") : "";
-                if (img.TryGetProperty("bufferView", out var bvEl) && bvEl.ValueKind == JsonValueKind.Number) {
-                    int bvi = bvEl.GetInt32();
+                if (img.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("glTF image entry must be an object.");
+                string mime = img.TryGetProperty("mimeType", out var m) && m.ValueKind == JsonValueKind.String ? (m.GetString() ?? "") : "";
+                if (img.TryGetProperty("bufferView", out var bvEl)) {
+                    int bvi = ReadInt32(bvEl, "image.bufferView");
                     if (bvi < 0 || bvi >= bufferViews.Length)
                         throw new InvalidDataException($"glTF image bufferView {bvi} out of range.");
                     var bv = bufferViews[bvi];
@@ -1130,11 +1203,8 @@ namespace LigniteDesktop
         {
             if (node.TryGetProperty("matrix", out var mEl) && mEl.ValueKind == JsonValueKind.Array && mEl.GetArrayLength() == 16) {
                 float[] m = new float[16];
-                for (int i = 0; i < 16; ++i) {
-                    float v = mEl[i].GetSingle();
-                    if (!float.IsFinite(v)) throw new InvalidDataException("glTF node matrix contains non-finite value.");
-                    m[i] = v;
-                }
+                for (int i = 0; i < 16; ++i)
+                    m[i] = ReadSingle(mEl[i], $"node.matrix[{i}]");
                 // glTF stores column-major matrices; System.Numerics.Matrix4x4 uses row-vector convention (transpose)
                 return new Matrix4x4(
                     m[0], m[1], m[2], m[3],
@@ -1145,15 +1215,20 @@ namespace LigniteDesktop
 
             Vector3 t = Vector3.Zero;
             if (node.TryGetProperty("translation", out var tEl) && tEl.ValueKind == JsonValueKind.Array && tEl.GetArrayLength() == 3)
-                t = new Vector3(tEl[0].GetSingle(), tEl[1].GetSingle(), tEl[2].GetSingle());
+                t = new Vector3(ReadSingle(tEl[0], "translation[0]"), ReadSingle(tEl[1], "translation[1]"), ReadSingle(tEl[2], "translation[2]"));
 
             Quaternion r = Quaternion.Identity;
-            if (node.TryGetProperty("rotation", out var rEl) && rEl.ValueKind == JsonValueKind.Array && rEl.GetArrayLength() == 4)
-                r = Quaternion.Normalize(new Quaternion(rEl[0].GetSingle(), rEl[1].GetSingle(), rEl[2].GetSingle(), rEl[3].GetSingle()));
+            if (node.TryGetProperty("rotation", out var rEl) && rEl.ValueKind == JsonValueKind.Array && rEl.GetArrayLength() == 4) {
+                var q = new Quaternion(ReadSingle(rEl[0], "rotation[0]"), ReadSingle(rEl[1], "rotation[1]"), ReadSingle(rEl[2], "rotation[2]"), ReadSingle(rEl[3], "rotation[3]"));
+                float ql = q.Length();
+                if (!float.IsFinite(ql) || ql < 1e-6f)
+                    throw new InvalidDataException("glTF node rotation quaternion has zero length.");
+                r = Quaternion.Normalize(q);
+            }
 
             Vector3 s = Vector3.One;
             if (node.TryGetProperty("scale", out var sEl) && sEl.ValueKind == JsonValueKind.Array && sEl.GetArrayLength() == 3)
-                s = new Vector3(sEl[0].GetSingle(), sEl[1].GetSingle(), sEl[2].GetSingle());
+                s = new Vector3(ReadSingle(sEl[0], "scale[0]"), ReadSingle(sEl[1], "scale[1]"), ReadSingle(sEl[2], "scale[2]"));
 
             return Matrix4x4.CreateScale(s) * Matrix4x4.CreateFromQuaternion(r) * Matrix4x4.CreateTranslation(t);
         }
@@ -1172,12 +1247,14 @@ namespace LigniteDesktop
             ref int totalPrims)
         {
             var result = new GlbNodeMesh { Name = nodeName };
-            if (!meshEl.TryGetProperty("primitives", out var prims) || prims.ValueKind != JsonValueKind.Array)
+            if (meshEl.ValueKind != JsonValueKind.Object || !meshEl.TryGetProperty("primitives", out var prims) || prims.ValueKind != JsonValueKind.Array)
                 return result;
 
             bool negativeDet = world.GetDeterminant() < 0f;
 
             foreach (var prim in prims.EnumerateArray()) {
+                if (prim.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("glTF mesh primitive must be an object.");
                 if (++totalPrims > MaxPrimitives)
                     throw new InvalidDataException($"glTF primitive count exceeds cap ({MaxPrimitives}).");
 
@@ -1188,38 +1265,38 @@ namespace LigniteDesktop
                         throw new InvalidDataException("Unsupported glTF extension: EXT_meshopt_compression on primitive.");
                 }
 
-                int mode = prim.TryGetProperty("mode", out var modeEl) ? modeEl.GetInt32() : 4;
+                int mode = prim.TryGetProperty("mode", out var modeEl) ? ReadInt32(modeEl, "primitive.mode") : 4;
                 if (mode != 4) continue; // Only TRIANGLES (mode 4)
 
-                var attrs = prim.GetProperty("attributes");
-                if (!attrs.TryGetProperty("POSITION", out var posAccEl))
+                var attrs = RequireProperty(prim, "attributes", "primitive");
+                if (attrs.ValueKind != JsonValueKind.Object || !attrs.TryGetProperty("POSITION", out var posAccEl))
                     throw new InvalidDataException("glTF mesh primitive missing POSITION attribute.");
 
-                Vector3[] positions = ReadVec3Float(accessors, bufferViews, data, binOffset, posAccEl.GetInt32(), "POSITION");
+                int posAccIdx = ReadInt32(posAccEl, "attributes.POSITION");
+                int remainingVertBudget = MaxVertices - totalVerts;
+                Vector3[] positions = ReadVec3Float(accessors, bufferViews, data, binOffset, posAccIdx, "POSITION", remainingVertBudget);
                 int vCount = positions.Length;
                 if (vCount == 0) continue;
 
                 totalVerts += vCount;
-                if (totalVerts > MaxVertices)
-                    throw new InvalidDataException($"glTF vertex count ({totalVerts:N0}) exceeds cap ({MaxVertices:N0}).");
 
                 Vector3[] normals = attrs.TryGetProperty("NORMAL", out var nrmAccEl)
-                    ? ReadVec3Float(accessors, bufferViews, data, binOffset, nrmAccEl.GetInt32(), "NORMAL")
+                    ? ReadVec3Float(accessors, bufferViews, data, binOffset, ReadInt32(nrmAccEl, "attributes.NORMAL"), "NORMAL", vCount)
                     : null;
                 if (normals != null && normals.Length != vCount)
                     throw new InvalidDataException("glTF NORMAL accessor count does not match POSITION count.");
 
                 Vector2[] uvs = attrs.TryGetProperty("TEXCOORD_0", out var uvAccEl)
-                    ? ReadVec2Float(accessors, bufferViews, data, binOffset, uvAccEl.GetInt32())
+                    ? ReadVec2Float(accessors, bufferViews, data, binOffset, ReadInt32(uvAccEl, "attributes.TEXCOORD_0"), vCount)
                     : null;
 
                 Vector3[] colors = attrs.TryGetProperty("COLOR_0", out var colAccEl)
-                    ? ReadColorAccessor(accessors, bufferViews, data, binOffset, colAccEl.GetInt32(), vCount)
+                    ? ReadColorAccessor(accessors, bufferViews, data, binOffset, ReadInt32(colAccEl, "attributes.COLOR_0"), vCount)
                     : null;
 
                 Vector3 matColor = new Vector3(0.82f, 0.68f, 0.18f);
-                if (prim.TryGetProperty("material", out var matIdxEl) && matIdxEl.ValueKind == JsonValueKind.Number) {
-                    int mi = matIdxEl.GetInt32();
+                if (prim.TryGetProperty("material", out var matIdxEl)) {
+                    int mi = ReadInt32(matIdxEl, "primitive.material");
                     if (mi >= 0 && mi < materials.Length) {
                         matColor = materials[mi].BaseColor;
                         result.BaseColor = matColor;
@@ -1227,11 +1304,14 @@ namespace LigniteDesktop
                     }
                 }
 
+                int remainingIdxBudget = MaxIndices - totalIndices;
                 uint[] primIndices;
-                if (prim.TryGetProperty("indices", out var idxAccEl) && idxAccEl.ValueKind == JsonValueKind.Number) {
-                    primIndices = ReadIndices(accessors, bufferViews, data, binOffset, idxAccEl.GetInt32(), vCount);
+                if (prim.TryGetProperty("indices", out var idxAccEl)) {
+                    primIndices = ReadIndices(accessors, bufferViews, data, binOffset, ReadInt32(idxAccEl, "primitive.indices"), vCount, remainingIdxBudget);
                 } else {
                     int tc = (vCount / 3) * 3;
+                    if (tc > remainingIdxBudget)
+                        throw new InvalidDataException($"glTF index count ({totalIndices + tc:N0}) exceeds cap ({MaxIndices:N0}).");
                     primIndices = new uint[tc];
                     for (int i = 0; i < tc; ++i) primIndices[i] = (uint)i;
                 }
@@ -1239,8 +1319,6 @@ namespace LigniteDesktop
                     throw new InvalidDataException("glTF triangle index count is not a multiple of 3.");
 
                 totalIndices += primIndices.Length;
-                if (totalIndices > MaxIndices)
-                    throw new InvalidDataException($"glTF index count ({totalIndices:N0}) exceeds cap ({MaxIndices:N0}).");
 
                 uint baseV = (uint)result.Vertices.Count;
                 for (int i = 0; i < vCount; ++i) {
@@ -1286,28 +1364,30 @@ namespace LigniteDesktop
             verts[idx] = v;
         }
 
-        static void ValidateAccessorSpan(AccessorInfo ac, BufferViewInfo bv, int elemBytes, out int start, out int stride)
+        static void ValidateAccessorSpan(AccessorInfo ac, BufferViewInfo bv, int elemBytes, out long start, out long stride)
         {
             stride = bv.ByteStride > 0 ? bv.ByteStride : elemBytes;
             if (stride < elemBytes)
                 throw new InvalidDataException($"glTF bufferView stride ({stride}) smaller than element size ({elemBytes}).");
-            if (ac.Count == 0) { start = bv.ByteOffset + ac.ByteOffset; return; }
+            start = (long)bv.ByteOffset + ac.ByteOffset;
+            if (ac.Count == 0) return;
             long endRel = (long)ac.ByteOffset + (long)(ac.Count - 1) * stride + elemBytes;
             if (endRel > bv.ByteLength)
                 throw new InvalidDataException($"glTF accessor exceeds bufferView bounds ({endRel} > {bv.ByteLength}).");
-            start = bv.ByteOffset + ac.ByteOffset;
         }
 
-        static Vector3[] ReadVec3Float(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx, string attrName)
+        static Vector3[] ReadVec3Float(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx, string attrName, int maxAllowedCount)
         {
             if (accIdx < 0 || accIdx >= accessors.Length) throw new InvalidDataException($"glTF {attrName} accessor {accIdx} out of range.");
             var ac = accessors[accIdx];
             if (ac.ComponentType != 5126 || ac.Type != "VEC3")
                 throw new InvalidDataException($"glTF {attrName} accessor must be FLOAT VEC3 (got comp={ac.ComponentType}, type={ac.Type}).");
-            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], 12, out int relStart, out int stride);
+            if (ac.Count > maxAllowedCount)
+                throw new InvalidDataException($"glTF {attrName} vertex count ({ac.Count:N0}) exceeds remaining cap ({maxAllowedCount:N0}).");
+            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], 12, out long relStart, out long stride);
             var arr = new Vector3[ac.Count];
             for (int i = 0; i < ac.Count; ++i) {
-                int o = binOffset + relStart + i * stride;
+                int o = checked((int)((long)binOffset + relStart + (long)i * stride));
                 float x = BitConverter.ToSingle(data, o);
                 float y = BitConverter.ToSingle(data, o + 4);
                 float z = BitConverter.ToSingle(data, o + 8);
@@ -1318,16 +1398,18 @@ namespace LigniteDesktop
             return arr;
         }
 
-        static Vector2[] ReadVec2Float(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx)
+        static Vector2[] ReadVec2Float(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx, int expectedCount)
         {
             if (accIdx < 0 || accIdx >= accessors.Length) return null;
             var ac = accessors[accIdx];
-            if (ac.ComponentType != 5126 || ac.Type != "VEC2") return null;
-            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], 8, out int relStart, out int stride);
+            if (ac.ComponentType != 5126 || ac.Type != "VEC2" || ac.Count != expectedCount) return null;
+            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], 8, out long relStart, out long stride);
             var arr = new Vector2[ac.Count];
             for (int i = 0; i < ac.Count; ++i) {
-                int o = binOffset + relStart + i * stride;
-                arr[i] = new Vector2(BitConverter.ToSingle(data, o), BitConverter.ToSingle(data, o + 4));
+                int o = checked((int)((long)binOffset + relStart + (long)i * stride));
+                float u = BitConverter.ToSingle(data, o);
+                float v = BitConverter.ToSingle(data, o + 4);
+                arr[i] = new Vector2(float.IsFinite(u) ? u : 0f, float.IsFinite(v) ? v : 0f);
             }
             return arr;
         }
@@ -1341,13 +1423,15 @@ namespace LigniteDesktop
             if (comps == 0) return null;
             int compBytes = ac.ComponentType == 5126 ? 4 : ac.ComponentType == 5123 ? 2 : ac.ComponentType == 5121 ? 1 : 0;
             if (compBytes == 0) return null;
-            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], comps * compBytes, out int relStart, out int stride);
+            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], comps * compBytes, out long relStart, out long stride);
             var arr = new Vector3[ac.Count];
             for (int i = 0; i < ac.Count; ++i) {
-                int o = binOffset + relStart + i * stride;
+                int o = checked((int)((long)binOffset + relStart + (long)i * stride));
                 float r, g, b;
                 if (ac.ComponentType == 5126) {
                     r = BitConverter.ToSingle(data, o); g = BitConverter.ToSingle(data, o + 4); b = BitConverter.ToSingle(data, o + 8);
+                    if (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b))
+                        throw new InvalidDataException($"glTF COLOR_0 contains non-finite float at vertex {i}.");
                 } else if (ac.ComponentType == 5123) {
                     r = BitConverter.ToUInt16(data, o) / 65535f; g = BitConverter.ToUInt16(data, o + 2) / 65535f; b = BitConverter.ToUInt16(data, o + 4) / 65535f;
                 } else {
@@ -1358,16 +1442,18 @@ namespace LigniteDesktop
             return arr;
         }
 
-        static uint[] ReadIndices(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx, int vertexCount)
+        static uint[] ReadIndices(AccessorInfo[] accessors, BufferViewInfo[] bufferViews, byte[] data, int binOffset, int accIdx, int vertexCount, int maxAllowedCount)
         {
             if (accIdx < 0 || accIdx >= accessors.Length) throw new InvalidDataException($"glTF indices accessor {accIdx} out of range.");
             var ac = accessors[accIdx];
             if (ac.Type != "SCALAR") throw new InvalidDataException($"glTF indices accessor must be SCALAR (got {ac.Type}).");
+            if (ac.Count > maxAllowedCount)
+                throw new InvalidDataException($"glTF index count ({ac.Count:N0}) exceeds remaining cap ({maxAllowedCount:N0}).");
             int elemBytes = ac.ComponentType switch { 5121 => 1, 5123 => 2, 5125 => 4, _ => throw new InvalidDataException($"Unsupported glTF index componentType {ac.ComponentType}.") };
-            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], elemBytes, out int relStart, out int stride);
+            ValidateAccessorSpan(ac, bufferViews[ac.BufferView], elemBytes, out long relStart, out long stride);
             var arr = new uint[ac.Count];
             for (int i = 0; i < ac.Count; ++i) {
-                int o = binOffset + relStart + i * stride;
+                int o = checked((int)((long)binOffset + relStart + (long)i * stride));
                 uint v = ac.ComponentType switch {
                     5121 => data[o],
                     5123 => BitConverter.ToUInt16(data, o),

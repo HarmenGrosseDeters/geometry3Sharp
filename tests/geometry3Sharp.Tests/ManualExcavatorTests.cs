@@ -640,6 +640,66 @@ namespace geometry3Sharp.Tests
             Assert.Null(MineInvariants.CrawlerGrade(coord));
         }
 
+        [Fact]
+        public void ManualSlew_AcrossPlusMinusPiWrap_ProducesExactStripCountWithout2PiBurst()
+        {
+            // Flat store (0 m3 removed -> nameplate I5 budget never pauses slew) so we isolate the +-PI wrap kinematics
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 22f, BatterDeg = 42f, Spec = spec };
+            var pivot = new Vector2(500f, 300f);
+            var st = new Station { Pivot = pivot, TravelHeading = -MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, new List<Vector2> { pivot, pivot + new Vector2(0, -100) }, new List<Station> { st }, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            unit.ControlMode = ControlMode.Manual;
+
+            // 1. CCW (+1) across +PI -> -PI: 6 * 0.5 s * 0.035 rad/s = 0.105 rad -> floor(0.105 / 0.025) = 4 strips
+            unit.ApplyManualBoomSlew(MathF.PI - 0.01f);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+            int ccwStrips = 0;
+            for (int k = 0; k < 6; ++k) {
+                var res = ctrl.Step(unit, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 0.5f, 0.05f, store, null, null);
+                Assert.InRange(res.CutsAttempted, 0, 1); // Old unwrapped-anchor bug fired 16 strips in one tick across +-PI
+                ccwStrips += res.CutsAttempted;
+            }
+            Assert.Equal(4, ccwStrips);
+            Assert.True(unit.BoomSlew < 0f && unit.BoomSlew > -MathF.PI, $"Expected wrapped slew in (-PI, 0), got {unit.BoomSlew}");
+
+            // 2. CW (-1) back across -PI -> +PI: same exact 4 strips
+            unit.ApplyManualBoomSlew(-MathF.PI + 0.01f);
+            ctrl.Attach(unit);
+            int cwStrips = 0;
+            for (int k = 0; k < 6; ++k) {
+                var res = ctrl.Step(unit, new ManualControlInput { SlewInput = -1f, WheelOn = true, FunSpeedMultiplier = 1f }, 0.5f, 0.05f, store, null, null);
+                Assert.InRange(res.CutsAttempted, 0, 1);
+                cwStrips += res.CutsAttempted;
+            }
+            Assert.Equal(4, cwStrips);
+            Assert.True(unit.BoomSlew > 0f && unit.BoomSlew < MathF.PI, $"Expected wrapped slew in (0, PI), got {unit.BoomSlew}");
+        }
+
+        [Fact]
+        public void ManualStep_ExtremeSimDt_IsBoundedByMaxSubStepsPerCall()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            var spec = ExcavatorSpec.Bagger288;
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec,
+                new List<Vector2> { new Vector2(400, 500), new Vector2(600, 500) },
+                new List<Station> { new Station { Pivot = new Vector2(500, 500), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.4f, Hi = 0.4f } },
+                new MiningOptions { Spec = spec });
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            unit.ControlMode = ControlMode.Manual;
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            var res = ctrl.Step(unit, new ManualControlInput { DriveThrottle = 1f, FunSpeedMultiplier = 60f }, 1e20f, 0.05f, store, null, null);
+            Assert.True(res.AppliedSimDt <= ManualExcavatorController.MaxSubStepsPerCall * ManualExcavatorController.MaxSubStepSec + 1e-3f);
+            Assert.True(float.IsFinite(unit.Pos.X) && float.IsFinite(unit.Pos.Y));
+        }
+
         static float WrapAngle(float a)
         {
             while (a > MathF.PI) a -= 2f * MathF.PI;

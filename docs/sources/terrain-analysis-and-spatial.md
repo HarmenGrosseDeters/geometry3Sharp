@@ -344,3 +344,14 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 | Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
 | No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
 | Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |
+
+---
+
+## In-house binary glTF 2.0 loader (`MachineModelLoader`, `demos/LigniteDesktop/MachineModelLoader.cs`)
+
+Implemented from the public specification using only .NET BCL (`System.Text.Json`, `SHA256`), with no third-party glTF library read or referenced.
+
+| Part | Source |
+|---|---|
+| GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+| Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |

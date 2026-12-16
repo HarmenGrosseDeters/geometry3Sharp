@@ -2191,7 +2191,7 @@ namespace LigniteDesktop
                 MachineModelSidecar sidecar = null;
                 string sidecarPath = System.IO.Path.ChangeExtension(glbPath, ".json");
                 if (System.IO.File.Exists(sidecarPath))
-                    sidecar = MachineModelSidecar.FromJson(System.IO.File.ReadAllText(sidecarPath));
+                    sidecar = MachineModelSidecar.LoadFile(sidecarPath);
 
                 var scene = MachineModelLoader.LoadGlbFile(glbPath);
                 var loaded = MachineModelLoader.FitAndSplitExcavator(scene, _spec, sidecar);

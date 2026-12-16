@@ -354,5 +354,39 @@ namespace geometry3Sharp.Tests
                 try { if (Directory.Exists(tempCache)) Directory.Delete(tempCache, recursive: true); } catch { }
             }
         }
+
+        [Fact]
+        public void ParseGlb_RejectsDagExponentialExpansion_MalformedJsonTypes_ZeroQuat_AndIndexCountCap()
+        {
+            // 1. Exponential empty-node DAG (2^30 paths from 31 nodes, depth 30 < MaxNodeDepth 64):
+            //    must hit MaxNodes (4096) visit cap immediately instead of hanging!
+            var dagNodes = new List<string>();
+            for (int i = 0; i < 30; ++i)
+                dagNodes.Add($"{{\"children\":[{i + 1},{i + 1}]}}");
+            dagNodes.Add("{}");
+            string dagJson = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":["
+                + string.Join(",", dagNodes)
+                + "],\"meshes\":[{\"primitives\":[]}]}";
+            var exDag = Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(dagJson, Array.Empty<byte>())));
+            Assert.Contains("DAG", exDag.Message);
+
+            // 2. Hostile JSON types (string byteLength, missing attributes, zero-length quaternion):
+            //    must throw InvalidDataException, never KeyNotFoundException / InvalidOperationException / FormatException.
+            string badBvJson = "{\"asset\":{\"version\":\"2.0\"},\"bufferViews\":[{\"buffer\":0,\"byteLength\":\"oops\"}],\"meshes\":[{\"primitives\":[]}]}";
+            Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(badBvJson, new byte[16])));
+
+            string zeroQuatJson = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"rotation\":[0,0,0,0]}],\"meshes\":[{\"primitives\":[]}]}";
+            var exQ = Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(zeroQuatJson, Array.Empty<byte>())));
+            Assert.Contains("quaternion", exQ.Message, StringComparison.OrdinalIgnoreCase);
+
+            // 3. Index accessor claiming count > MaxIndices (6,000,000) with 1-byte indices inside a small BIN buffer:
+            //    must reject BEFORE allocating a 24+ MB uint[] array.
+            byte[] posBin = new byte[36];
+            string hugeIdxJson = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":36}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}],"
+                + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"componentType\":5121,\"count\":7000000,\"type\":\"SCALAR\"}],"
+                + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]}";
+            var exIdx = Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(hugeIdxJson, posBin)));
+            Assert.Contains("cap", exIdx.Message, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }
