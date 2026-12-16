@@ -150,6 +150,17 @@ Implemented from the papers and definitions (no code ported):
 | Geodesic safety lines (`AlongSurface`) | the heat method, K. Crane, C. Weischedel, M. Wardetzky, *Geodesics in Heat*, ACM TOG 2013 (via `MeshGeodesicDistance`) |
 | Offset surface, horizontal safety lines, break lines, cut and fill volumes | own methods (no external source) |
 
+## Terrain basins (`TerrainBasins`, design note `docs/design/TERRAIN_BASINS.md`)
+
+Implemented from the papers; no code read.
+
+| Part | Source |
+|---|---|
+| Join tree of the sublevel sets by a union-find sweep over vertices sorted by height | H. Carr, J. Snoeyink, U. Axen, *Computing contour trees in all dimensions*, Computational Geometry 24(2), 2003; H. Edelsbrunner, D. Letscher, A. Zomorodian, *Topological persistence and simplification*, Discrete & Computational Geometry 28, 2002 |
+| Depression filling and spill levels (priority flood), used as a reference, not as the algorithm | R. Barnes, C. Lehman, D. Mulla, *Priority-flood: an optimal depression-filling and watershed-labeling algorithm for digital elevation models*, Computers & Geosciences 62, 2014 |
+| Basin hierarchy and fill-spill-merge, prior art for the tree | R. Barnes, S. Callaghan, R. Wickert, *Computing water flow through complex landscapes, part 3: fill-spill-merge*, Earth Surface Dynamics 9, 2021 |
+| Clipped-triangle volume and area below a level | own derivation (closed form, `docs/design/TERRAIN_BASINS.md` section 5) |
+
 ## Terrain slope design (`docs/design/TERRAIN.md`; phase 1a: `TerrainSlopeDesign`, `Slope`, `SlopeSpec`; phase 1b: `CatchLine`, the overlay and the composite)
 
 Phase 1a (the slope surface and the oracle, `docs/design/TERRAIN_1A_PLAN.md`) and phase 1b (the overlay with the terrain,
@@ -248,6 +259,7 @@ An optional package on top of Clipper2, whose C# 2.0.0 sources it carries (vendo
 | Exact area oracle of the Clipper2 tests (`ExactRegionArea`: winding numbers of the rings, vertical slabs at every vertex and crossing x, trapezoids in BigInteger rationals) | the slab (trapezoidal) decomposition of a planar arrangement: F. P. Preparata, M. I. Shamos, *Computational Geometry: An Introduction*, Springer 1985, chapter 2 (point location by the slab method); winding-number fill rules as in the row on the domain below |
 | The integer grid (`ClipperFrame`: origin at the bounds center, power-of-two scale fitted to the extent plus the offset margin) | own construction, after the integer grid of `ExactMeshArrangement` |
 | Filled Minkowski sum from the boundary sweep: A ⊕ B = (∂A ⊕ ∂B) ∪ (a + B) ∪ (A + b) for connected A, B | standard (eg M. de Berg et al., *Computational Geometry*, 3rd ed. 2008, ch. 13); own reasoning for the union with one copy each |
+| Exact 192-bit predicates, error-bounded `double` fast filters, single-pass Hobby integer-grid snap-rounding DCEL repair (`ClipperPlanarRepair`), and Morton spatial tree union (`TryExecuteSpatialTreeUnion`) (#2743) | own implementation from first principles and papers only: single-pass snap rounding after J. D. Hobby, *Computational Geometry* 13(4), 1999 and L. Guibas, D. Marimont, IJCGA 8, 1998; Morton Z-order decomposition |
 
 ## Batch ray and point queries (`spatial/MeshBatchQueries.cs`, #448)
 
@@ -328,7 +340,7 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 
 | Part | Source |
 |---|---|
-| Classic TIFF v42 container, IFD directory, strip & tile offsets, IEEE float sample format | Aldus / Adobe, *TIFF Revision 6.0*, 1992 |
+| Classic TIFF v42 container, IFD directory, strip & tile offsets, LZW (`Compression = 5`), IEEE float sample format | Aldus / Adobe, *TIFF Revision 6.0*, 1992 (section 13 for LZW); implemented from the specification, the LZW decoder adapted from PR #2741 |
 | Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
 | No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
 | Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |

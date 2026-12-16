@@ -114,6 +114,21 @@ namespace geometry3Sharp.Tests
 
         // ---- the cone of the issue ----
 
+        // Pins the known regression of the canonical input order (#2842, accepted by the owner 2026-12-15): with 128 slices the fast path's welded clip is not closed in the canonical
+        // order and falls back (the small piece budget makes the refusal quick). When #2842 is fixed this test fails: remove it and the file-order opt-out of the test below.
+        // Nightly: the refusal of the general path takes about 20 s (the piece count of 23 million is built before the budget check), the check is the run.
+        [Fact]
+        [Trait("Category", "Nightly")]
+        public void NeedleCone128_CanonicalOrder_FastPathFallsBack_PinsIssue2842()
+        {
+            var op = new MeshMiteredOffset { Mesh = NeedleCone(128), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 2000, CanonicalInputOrderEnabled = true };
+            Assert.False(op.Compute());
+            Assert.True(op.ConvexInsetFellBack);
+            var fileOrder = new MeshMiteredOffset { Mesh = NeedleCone(128), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 2000, CanonicalInputOrderEnabled = false };
+            Assert.True(fileOrder.Compute(), fileOrder.Error);
+            Assert.False(fileOrder.ConvexInsetFellBack);
+        }
+
         // MaxPieces = 100000 refuses the general path at 8 slices already (25 thousand pieces at 8, 1.5 million at 32): on master every size here is BudgetExceeded
         [Theory]
         [InlineData(32)]
@@ -123,7 +138,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 cone = NeedleCone(slices);
             var sw = Stopwatch.StartNew();
-            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 100000 };
+            // (#2842: with 128 slices the fast path falls back in the canonical input order, in the file order it does not: this case keeps the file order until the weld is fixed)
+            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 100000, CanonicalInputOrderEnabled = slices < 128 };
             Assert.True(op.Compute(), op.Error);
             double seconds = sw.Elapsed.TotalSeconds;
             output.WriteLine($"{slices} slices: {seconds:F3} s, {op.Result.TriangleCount} triangles");

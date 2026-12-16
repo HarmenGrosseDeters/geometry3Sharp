@@ -67,6 +67,10 @@ SHARED = (
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
     "benchmarks/BooleanComparison/Pinches.cs",                 # BooleanComparisonPinchesTests
     "benchmarks/BooleanComparison/InsideOutDiagnostics.cs",    # BooleanComparisonInsideOutDiagnosticsTests
+    "benchmarks/BooleanComparison/Profile.cs",                 # BooleanComparisonProfileAbTests
+    "benchmarks/BooleanComparison/Nary.cs",                    # compiled with Profile.cs
+    "benchmarks/BooleanComparison/BenchMesh.cs",               # compiled with Profile.cs
+    "benchmarks/net48-compare/NetCompat.cs",                   # compiled with Profile.cs
     "demos/G3Demos/Demos/DigChunks.cs",                         # DigChunksTests (the chunked dig engine of the tunnel digger demo)
     "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
     "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
@@ -77,15 +81,25 @@ SHARED = (
     "demos/G3Demos/Demos/TunnelChallenge.cs",                  # TunnelChallengeTests
     "demos/G3Demos/Demos/TunnelShare.cs",                      # TunnelShareTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
+    "demos/LigniteDesktop/BooleanHealthLog.cs",   # compiled into the tests (BooleanHealthLogTests)
     "demos/LigniteDesktop/AutoMineCoordinator.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/CopernicusDem.cs",   # compiled into the tests (CopernicusDemTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/ExactDigWorld.cs",   # compiled into the tests (ExactDigTests, MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/CutBlockPlan.cs",   # compiled into the tests (CutBlockPlanTests)
     "demos/LigniteDesktop/GeologySurfaces.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/MachineAvailability.cs",   # compiled into the tests (LigniteFlowCausalityTests)
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/MineTimeModel.cs",   # compiled into the tests (MineTimeModelTests, MinePlanTests, ConveyorSpreaderTests)
     "demos/LigniteDesktop/MinePlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MineWater.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MiningPlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/PitDesign.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/TerrainPlanner.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/G3Demos/Demos/ComplexShapes.cs",
@@ -436,8 +450,11 @@ def net48_filter(shard, classes=(), in_global=()):
 LINUX_SHARD_A = (
     "Terrain", "Tet", "Quality", "Triangle"
 )
+# Rebalance 2026-12-14 (the CI time analysis): the benchmark and tool steps (5.7 min) left leg b for the job `linux-tools`, so leg b had room; the
+# Quad families (about 550 s of summed test time, the second heaviest group of leg c) moved from c to b: legs a / b / c were 12.1 / 14.5 / 14.4 min
+# (median wall of the legs, 12-08 to 12-14), estimated about 12.1 / 11.7 / 12.3 min. Re-measure from the trx (trx_durations.py --by-class).
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean"
+    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad"
 )
 LINUX_FILTER_TAIL = "Category!=Nightly"
 

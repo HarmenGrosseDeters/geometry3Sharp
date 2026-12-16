@@ -83,7 +83,7 @@ namespace g3
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
-    /// <item>GeoTIFF (.tif / .tiff): uncompressed or Deflate-compressed 32-bit or 64-bit IEEE floating-point single-band
+    /// <item>GeoTIFF (.tif / .tiff): uncompressed, LZW, or Deflate-compressed 32-bit or 64-bit IEEE floating-point single-band
     /// rasters (stripped or tiled) with ModelPixelScaleTag + ModelTiepointTag or axis-aligned ModelTransformationTag
     /// and optional GDAL_NODATA / GTRasterTypeGeoKey.</item>
     /// </list>

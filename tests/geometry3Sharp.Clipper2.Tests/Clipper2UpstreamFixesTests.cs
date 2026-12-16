@@ -115,10 +115,13 @@ namespace geometry3Sharp.Clipper2.Tests
         {
             // f774daf: the order of intersections at the same point changes the output; List.Sort (introsort) left it to the
             // implementation. Two Intersection NonZero cases on a lattice of step 2 grid units (shrunk from random 3- to
-            // 16-gons), where the unstable order gave an empty result: exact 0.44 and 1.45 lattice units squared
+            // 16-gons), where the unstable order gave an empty result: exact 0.44 and 1.45 lattice units squared.
+            // On r1 raw Vatti emitted a self-crossing bowtie (+0.5 CCW + -1.0 CW = -0.5); planar repair removes the
+            // inverted negative-winding lobe to leave the simple positive triangle (+0.5 = 0.125 * 4).
             var r1 = Run(V.ClipType.Intersection, V.FillRule.NonZero, Lattice(2, -2, 2, 0, 2, -2, -1, 0, 0, -1, 1, -1, 0, 0, 0),
                 Lattice(2, 1, 0, -2, 1, -2, 2, -1, 2, -2, 0, 1, 2, -2, -2, -1, -2, 0, 2));
-            Assert.Equal(-0.125 * 4, Area(r1));
+            Assert.All(r1, p => Assert.True(V.Clipper.IsPositive(p)));
+            Assert.Equal(0.125 * 4, Area(r1));
             var r2 = Run(V.ClipType.Intersection, V.FillRule.NonZero, Lattice(2, 1, 2, -2, 2, 2, -2, -1, 2, 1, -1, -2, -2, 2, 1, 2, 2, 1, -1, 2, 1, -2, -1),
                 Lattice(2, -2, -1, -1, 1, -2, 1, 2, -1));
             Assert.Equal(0.25 * 4, Area(r2));

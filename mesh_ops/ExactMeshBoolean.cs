@@ -561,7 +561,7 @@ namespace g3
         internal double RoundingDegenerateArea = 1e-12;
         /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the effort of its
-        /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
+        /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth, and added per part of the mesh that holds defects, #2763: MeshRoundingRepair.PairTestsMaxParts, PairTestsPartTriangles). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
         /// defects left counted; it bounds the time on inputs it cannot repair. Default 5M
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
@@ -1279,6 +1279,7 @@ namespace g3
             Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
             Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
             Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["path_choice_fallback_hub"] = arr.PathChoiceFallbackHub ? 1 : 0;
             Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;

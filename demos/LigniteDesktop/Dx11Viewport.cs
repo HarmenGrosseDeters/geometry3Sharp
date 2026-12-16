@@ -44,9 +44,10 @@ namespace LigniteDesktop
     {
         public readonly Vector2 Pos; public readonly double Z;
         public readonly float Yaw, BoomSlew, BoomPitch, WheelSpin;
-        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin)
+        public readonly bool IsCutting;
+        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin, bool isCutting = true)
         {
-            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin;
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin; IsCutting = isCutting;
         }
     }
 
@@ -89,6 +90,9 @@ namespace LigniteDesktop
         struct VertexPNColor { public Vector3 Pos; public Vector3 Normal; public Vector3 Color; }
 
         [StructLayout(LayoutKind.Sequential)]
+        struct VertexPNUV { public Vector3 Pos; public Vector3 Normal; public Vector2 UV; }
+
+        [StructLayout(LayoutKind.Sequential)]
         struct TerrainCB
         {
             public Matrix4x4 ViewProj;
@@ -98,7 +102,7 @@ namespace LigniteDesktop
             public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = zRef
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
-            public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength
+            public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = reserved
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -108,7 +112,20 @@ namespace LigniteDesktop
             public Matrix4x4 World;
             public Matrix4x4 LightViewProj;
             public Vector4 SunDir;       // xyz = sun dir, w = alpha (0 => 1)
-            public Vector4 ShadowParams; // x = shadowStrength, y = beltAnimTime
+            public Vector4 ShadowParams; // x = shadowStrength, y = beltAnimTime, z = fogDist, w = aoShadowEnabled
+            public Vector4 CamPos;       // xyz = camPos, w = zRef
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct CutAtlasCB
+        {
+            public Matrix4x4 ViewProj;
+            public Matrix4x4 LightViewProj;
+            public Vector4 CamPos;      // xyz = camPos, w = zMin
+            public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize, w = zRef
+            public Vector4 SunDir;      // xyz = sun dir, w = fogDist
+            public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
+            public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -116,7 +133,7 @@ namespace LigniteDesktop
 
         const int ShadowMapSize = 2048;
 
-        const string ShadowHlsl = @"
+        internal const string ShadowHlsl = @"
 cbuffer ShadowCB : register(b0)
 {
     float4x4 LightWorldViewProj;
@@ -134,7 +151,7 @@ float4 VSMain(VSIn i) : SV_POSITION
 }
 ";
 
-        const string TerrainHlsl = @"
+        internal const string TerrainHlsl = @"
 cbuffer TerrainCB : register(b0)
 {
     float4x4 ViewProj;
@@ -149,6 +166,7 @@ cbuffer TerrainCB : register(b0)
 
 Texture2DArray<float> HeightTiles : register(t0);
 Texture2D<float> ShadowMap : register(t1);
+Texture2DArray<float> DeltaTiles : register(t2);   // height change since the original DGM, R16_SNORM: value * (zMax - zMin) metres
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -156,6 +174,15 @@ struct PSIn {
     float3 WorldPos : TEXCOORD0;
     float3 Normal : TEXCOORD1;
 };
+
+static const float2 AoDirs[8] = {
+    float2( 1.0,  0.0), float2(-1.0,  0.0),
+    float2( 0.0,  1.0), float2( 0.0, -1.0),
+    float2( 0.70710678,  0.70710678), float2(-0.70710678,  0.70710678),
+    float2( 0.70710678, -0.70710678), float2(-0.70710678, -0.70710678)
+};
+
+static const float SelfShadowSteps[9] = { 10.0, 22.0, 40.0, 68.0, 108.0, 165.0, 240.0, 340.0, 470.0 };
 
 uint LoadRaw(int2 g)
 {
@@ -170,9 +197,27 @@ uint LoadRaw(int2 g)
     return (uint)round(HeightTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * 65535.0);
 }
 
+float LoadDelta(int2 g)
+{
+    int ts = (int)TileMeta.z;
+    int maxX = (int)TileMeta.x * ts - 1;
+    int maxY = (int)TileMeta.y * ts - 1;
+    g = clamp(g, int2(0, 0), int2(maxX, maxY));
+    int tx = g.x / ts;
+    int ty = g.y / ts;
+    int lx = g.x - tx * ts;
+    int row = ts - 1 - (g.y - ty * ts);
+    return DeltaTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * (RingOrigin.w - CamPos.w);
+}
+
 float LoadH(int2 g)
 {
     return (float)(LoadRaw(g) >> 1) / 32767.0;   // bit 0 is the flag of cut / spoil ground
+}
+
+float LoadHMetres(float2 wp)
+{
+    return CamPos.w + LoadH((int2)floor(wp)) * (RingOrigin.w - CamPos.w);
 }
 
 float SampleDgm(float2 wp)
@@ -186,6 +231,30 @@ float SampleDgm(float2 wp)
     float h11 = LoadH(i0 + int2(1, 1));
     float h = lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
     return CamPos.w + h * (RingOrigin.w - CamPos.w);
+}
+
+float Hash21(float2 p)
+{
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+
+float ValueNoise2(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(i);
+    float b = Hash21(i + float2(1.0, 0.0));
+    float c = Hash21(i + float2(0.0, 1.0));
+    float d = Hash21(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+float Fbm2(float2 p)
+{
+    return 0.64 * ValueNoise2(p) + 0.36 * ValueNoise2(p * 2.13 + float2(17.3, 9.7));
 }
 
 PSIn VSMain(VSIn input)
@@ -206,67 +275,153 @@ PSIn VSMain(VSIn input)
     return o;
 }
 
-float3 PitColor(float3 wp, float3 n, bool fresh)
+float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
 {
-    // 3D tilted geological horizon (NW regional dip + Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
+    // 3D tilted geological horizon (NW regional dip + synthetic Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
     float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
     float zRefLocal = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT;
     float depth = zRefLocal - wp.z;
+
+    float macroNoise = Fbm2(wp.xy * 0.0075);
+    float microFlat = Fbm2(wp.xy * 0.095);
+    float microSlope = Fbm2(float2((wp.x + wp.y) * 0.065, wp.z * 0.28));
+    float slopeWeight = saturate((0.96 - n.z) * 4.0);
+    float spoilBlend = saturate((dz - 0.15) / 0.45);
+    bool isGrass = (depth < 25.0 && n.z >= 0.92 && spoilBlend < 0.01);
+
     float3 c;
-    if (depth < 25.0 && n.z >= 0.92)
-        c = lerp(float3(0.34, 0.40, 0.21), float3(0.27, 0.34, 0.17), saturate(depth * 0.04));      // fields, grass and woods on the original level and the dumps
+    if (isGrass) {
+        float meadow = saturate(depth * 0.04);
+        float3 grassA = lerp(float3(0.33, 0.40, 0.20), float3(0.26, 0.34, 0.17), meadow);
+        float3 grassB = lerp(float3(0.39, 0.44, 0.23), float3(0.22, 0.30, 0.15), meadow);
+        c = lerp(grassA, grassB, macroNoise);
+    }
     else if (depth < 0.0)  c = float3(0.50, 0.44, 0.30);                                              // steep dump faces
     else if (depth < 4.0)  c = float3(0.50, 0.40, 0.26);                                              // top soil
     else if (depth < 15.0) c = float3(0.78, 0.66, 0.42);                                              // loess
     else if (depth < 30.0) c = float3(0.88, 0.82, 0.60);                                              // gravel
-    else if (depth < 48.0) c = float3(0.93, 0.89, 0.72);                                              // white sand
+    else if (depth < 48.0) c = float3(0.92, 0.88, 0.71);                                              // white sand
     else if (depth < 62.0) c = float3(0.52, 0.55, 0.58);                                              // grey clay
-    else if (depth < 85.0) c = float3(0.86, 0.79, 0.57);                                              // sand
+    else if (depth < 85.0) c = float3(0.85, 0.78, 0.56);                                              // sand
     else if (depth < 100.0) c = float3(0.47, 0.35, 0.25);                                             // brown clay
-    else if (depth < 125.0) c = float3(0.90, 0.84, 0.64);                                             // gravel and sand
+    else if (depth < 125.0) c = float3(0.89, 0.83, 0.63);                                             // gravel and sand
     else if (depth < 150.0) c = float3(0.58, 0.58, 0.55);                                             // grey silt
-    else if (depth < 180.0) c = float3(0.88, 0.80, 0.58);                                             // sand
+    else if (depth < 180.0) c = float3(0.87, 0.79, 0.57);                                             // sand
     else if (depth < 200.0) c = float3(0.42, 0.31, 0.22);                                             // dark clay
     else if (depth < 235.0) c = float3(0.84, 0.77, 0.56);                                             // sand
     else if (depth < 260.0) c = float3(0.50, 0.46, 0.40);                                             // grey-brown clay
     else if (depth < 300.0) c = float3(0.62, 0.50, 0.34);
     else if (depth < 330.0) c = float3(0.86, 0.78, 0.56);
-    else if (depth < 350.0) c = float3(0.55, 0.56, 0.58);
-    else if (depth < 380.0) c = float3(0.45, 0.34, 0.24);
-    else if (depth < 405.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez upper bench
-    else if (depth < 409.0) c = float3(0.54, 0.50, 0.44);                                            // Zwischenmittel clay/sand parting
-    else if (depth < 445.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez lower bench
+    else if (depth < 347.0) c = float3(0.55, 0.56, 0.58);
+    else if (depth < 372.0) c = float3(0.068, 0.062, 0.056);                                          // Hauptfloez upper bench
+    else if (depth < 376.0) c = float3(0.54, 0.50, 0.44);                                             // Zwischenmittel clay/sand parting
+    else if (depth < 417.0) c = float3(0.068, 0.062, 0.056);                                          // Hauptfloez lower bench
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
-    float lines = 0.94 + 0.06 * sin(depth * 2.1);
-    float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+
+    // Sedimentary bedding ripples only on exposed rock/soil strata (not on grass fields or dumped spoil)
+    float bedding = 1.0;
+    if (!isGrass) {
+        float warp = (macroNoise - 0.5) * 1.8;
+        float fineBed = 0.945 + 0.055 * sin((depth + warp) * 2.05);
+        float rill = 0.96 + 0.08 * ValueNoise2(float2((wp.x - wp.y) * 0.14, wp.z * 0.04));
+        bedding = lerp(0.97 + 0.03 * sin((depth + warp) * 1.4), fineBed * rill, slopeWeight);
+    }
+
     if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
-        // Lagerstaette / Coal-seam overburden thickness mode
-        float ob = 380.0 - depth;
+        // Deposit / Coal-seam overburden thickness mode
+        float ob = 347.0 - depth;
         float iso = abs(frac(ob / 25.0) - 0.5);
         float lineMask = smoothstep(0.03, 0.08, iso);
-        if (depth >= 380.0 && depth < 405.0 || depth >= 409.0 && depth < 445.0)
-            c = float3(0.08, 0.08, 0.10) + float3(0.25, 0.18, 0.02) * (1.0 - lineMask); // exposed Hauptfloez
-        else if (depth >= 405.0 && depth < 409.0)
-            c = float3(0.25, 0.75, 0.85);                                              // Zwischenmittel parting
-        else if (depth >= 445.0)
-            c = float3(0.42, 0.36, 0.30);                                              // Liegendes below seam
+        if (depth >= 347.0 && depth < 372.0 || depth >= 376.0 && depth < 417.0)
+            c = float3(0.08, 0.08, 0.10) + float3(0.25, 0.18, 0.02) * (1.0 - lineMask);
+        else if (depth >= 372.0 && depth < 376.0)
+            c = float3(0.25, 0.75, 0.85);
+        else if (depth >= 417.0)
+            c = float3(0.42, 0.36, 0.30);
         else {
-            float t = saturate(ob / 380.0);
+            float t = saturate(ob / 347.0);
             float3 shallow = float3(0.95, 0.65, 0.12);
             float3 mid = float3(0.22, 0.62, 0.68);
             float3 deep = float3(0.18, 0.26, 0.48);
             c = t < 0.4 ? lerp(shallow, mid, t / 0.4) : lerp(mid, deep, (t - 0.4) / 0.6);
             c *= 0.65 + 0.35 * lineMask;
         }
-        if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
-    } else if (ViewMeta.x >= 1.5) {
+        if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75);
+        bedding = 1.0;
+    }
+
+    // Dumped spoil (Kippenmaterial, dz > +0.15 m): homogenized sandy-loamy overburden, never painted with virgin geological strata or coal bands
+    if (spoilBlend > 0.001) {
+        float3 spoilFlat = float3(0.75, 0.64, 0.45);
+        float3 spoilSlope = float3(0.64, 0.52, 0.35);
+        float3 spoilCol = lerp(spoilSlope, spoilFlat, smoothstep(0.86, 0.97, n.z));
+        spoilCol *= 0.91 + 0.18 * lerp(microFlat, microSlope, slopeWeight);
+        c = lerp(c * bedding, spoilCol, spoilBlend);
+        bedding = 1.0;
+    } else if (fresh) {
+        // Freshly excavated face: subtle bucket-wheel cutting grooves while preserving true strata colours
+        float wheelStriation = 0.95 + 0.05 * sin(wp.z * 3.6 + microFlat * 1.8);
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.18) * 1.04) * wheelStriation;
+    }
+
+    if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
         // Crisp 20 m elevation / bedding contours
         float cz = abs(frac(wp.z / 20.0) - 0.5);
         float cMask = smoothstep(0.025, 0.06, cz);
         c *= 0.55 + 0.45 * cMask;
     }
-    if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
-    return c * lines * (0.94 + 0.12 * grain);
+
+    // Smooth triplanar micro-variation (no 4x4 m blocky checkerboard)
+    float detail = isGrass
+        ? (0.93 + 0.14 * ValueNoise2(wp.xy * 0.055))
+        : (0.93 + 0.14 * lerp(microFlat, microSlope, slopeWeight));
+    return c * bedding * detail;
+}
+
+void ComputeTerrainAoAndCrest(float3 wp, out float ao, out float crest)
+{
+    float occNear = 0.0;
+    float occFar = 0.0;
+    float sumCardinal = 0.0;
+
+    [unroll]
+    for (int k = 0; k < 8; ++k) {
+        float2 d = AoDirs[k];
+        float hNear = LoadHMetres(wp.xy + d * 6.5);
+        float dhNear = hNear - wp.z;
+        occNear += saturate(dhNear * rsqrt(dhNear * dhNear + 42.25));
+        if (k < 4) sumCardinal += hNear;
+
+        float hFar = LoadHMetres(wp.xy + d * 30.0);
+        float dhFar = hFar - wp.z;
+        occFar += saturate(dhFar * rsqrt(dhFar * dhFar + 900.0));
+    }
+
+    float occ = saturate((occNear * 0.125) * 0.58 + (occFar * 0.125) * 0.56);
+    ao = 1.0 - occ * 0.54;
+
+    // Bench crest (convex, lap < 0) vs. toe (concave, lap > 0) curvature cue
+    float lap = sumCardinal * 0.25 - wp.z;
+    crest = clamp(-lap * 0.065, -0.075, 0.075);
+}
+
+float ComputeTerrainSelfShadow(float3 wp, float3 sunDir)
+{
+    float horizLen = max(0.05, length(sunDir.xy));
+    float2 sunXY = sunDir.xy / horizLen;
+    float sunSlope = sunDir.z / horizLen;
+    float shadow = 1.0;
+
+    [unroll]
+    for (int k = 0; k < 9; ++k) {
+        float dist = SelfShadowSteps[k];
+        float rayZ = wp.z + dist * sunSlope;
+        float terrainZ = LoadHMetres(wp.xy + sunXY * dist);
+        float penumbra = max(2.4, dist * 0.085);
+        float vis = smoothstep(-penumbra * 0.35, penumbra, rayZ - terrainZ);
+        shadow = min(shadow, vis);
+    }
+    return shadow;
 }
 
 float SampleShadow(float3 wp, float4x4 lightVP, float strength)
@@ -296,19 +451,275 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
-    bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
-    float3 albedo = PitColor(input.WorldPos, n, fresh);
-    float ndl = saturate(dot(n, normalize(SunDir.xyz)));
-    float sh = SampleShadow(input.WorldPos, LightViewProj, ViewMeta.y);
-    float3 lit = albedo * (0.36 + 0.74 * ndl * sh);
-    float dist = length(input.WorldPos - CamPos.xyz);
-    float fog = saturate((dist - SunDir.w * 0.35) / max(100.0, SunDir.w * 0.65));
-    float3 sky = float3(0.75, 0.83, 0.90);
-    return float4(lerp(lit, sky, fog * 0.85), 1.0);
+    float3 sunDir = normalize(SunDir.xyz);
+    int2 cell = int2(floor(input.WorldPos.xy));
+    bool fresh = (LoadRaw(cell) & 1u) != 0u;
+    float dz = LoadDelta(cell);
+    float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
+
+    bool diagnosticMode = (ViewMeta.x > 2.5);
+    if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
+        // cut / fill difference to the original DGM: cut (lowered) warm, fill (raised) blue, untouched ground grey
+        float t = saturate(sqrt(abs(dz) / 30.0));
+        float3 grey = float3(dot(albedo, float3(0.3, 0.59, 0.11)).xxx) * 0.8 + 0.1;
+        float3 hot = dz < 0.0 ? float3(0.95, 0.35, 0.10) : float3(0.15, 0.45, 0.95);
+        albedo = abs(dz) < 0.05 ? grey : lerp(float3(0.95, 0.92, 0.55), hot, t);
+        float iso = abs(frac(dz / 5.0) - 0.5);
+        if (abs(dz) >= 0.05) albedo *= 0.75 + 0.25 * smoothstep(0.03, 0.08, iso);   // 5 m difference lines
+    } else if (ViewMeta.x >= 3.5) {
+        // slope angle classes: crawler <= 6, conveyor <= 16, dump <= 22, <= 35 steep, above oversteep
+        float deg = degrees(acos(saturate(n.z)));
+        albedo = deg <= 6.0 ? float3(0.20, 0.70, 0.30)
+               : deg <= 16.0 ? float3(0.62, 0.80, 0.22)
+               : deg <= 22.0 ? float3(0.95, 0.82, 0.15)
+               : deg <= 35.0 ? float3(0.95, 0.52, 0.12)
+               : float3(0.85, 0.15, 0.15);
+    }
+
+    float ndl = saturate(dot(n, sunDir));
+    float shMachine = SampleShadow(input.WorldPos, LightViewProj, ViewMeta.y);
+    float ao = 1.0;
+    float crest = 0.0;
+    float shTerrain = 1.0;
+    if (ViewMeta.z > 0.5) {
+        ComputeTerrainAoAndCrest(input.WorldPos, ao, crest);
+        shTerrain = ComputeTerrainSelfShadow(input.WorldPos, sunDir);
+    }
+
+    float3 lit;
+    if (diagnosticMode) {
+        // Preserve exact neutral diagnostic colours (grey untouched ground in Cut/Fill, clear green in Slope classes)
+        float diagAo = lerp(1.0, ao, 0.45);
+        lit = albedo * (0.40 * diagAo + 0.66 * ndl * shMachine);
+    } else {
+        float sh = min(shMachine, lerp(1.0, shTerrain, 0.56));
+        float hemi = 0.5 + 0.5 * n.z;
+        float3 skyAmb = float3(0.68, 0.80, 0.94);
+        float3 groundAmb = float3(0.45, 0.38, 0.30);
+        float3 sunCol = float3(1.06, 1.01, 0.93);
+        float3 backDir = normalize(float3(-sunDir.x, -sunDir.y, 0.45));
+        float ndlBack = saturate(dot(n, backDir));
+
+        float3 ambient = lerp(groundAmb, skyAmb, hemi) * 0.46 * ao;
+        float3 direct = sunCol * (0.76 * ndl * sh + 0.09 * ndlBack * ao);
+        lit = albedo * (1.0 + crest) * (ambient + direct);
+        // Gentle highlight rolloff to keep bright sand benches detailed without crushing dark coal seams
+        lit = lit * (1.0 + lit * 0.08) / (1.0 + lit * 0.18);
+    }
+
+    float3 toFrag = input.WorldPos - CamPos.xyz;
+    float dist = length(toFrag);
+    float3 viewDir = toFrag / max(1.0, dist);
+    float fogDist = saturate((dist - SunDir.w * 0.30) / max(150.0, SunDir.w * 0.72));
+    float pitDepth = saturate((TileMeta.w - input.WorldPos.z) / 420.0);
+    float pitHaze = diagnosticMode ? 0.0 : pitDepth * saturate(dist / 3600.0) * 0.12;
+    float sunGlow = pow(saturate(dot(viewDir, sunDir)), 6.0);
+    float3 sky = lerp(float3(0.73, 0.82, 0.91), float3(0.84, 0.88, 0.91), saturate(1.0 - abs(viewDir.z) * 2.4))
+               + float3(0.09, 0.07, 0.03) * sunGlow;
+    float fogFactor = saturate(fogDist * 0.84 + pitHaze);
+    return float4(lerp(lit, sky, fogFactor), 1.0);
 }
 ";
 
-        const string MeshHlsl = @"
+        internal const string CutAtlasHlsl = @"
+cbuffer CutAtlasCB : register(b0)
+{
+    float4x4 ViewProj;
+    float4x4 LightViewProj;
+    float4 CamPos;      // xyz = camPos, w = zMin
+    float4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize, w = zRef
+    float4 SunDir;      // xyz = sun dir, w = fogDist
+    float4 GeoDip;      // xy = dip slope, zw = pit centre
+    float4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
+};
+
+Texture2DArray<float> HeightTiles : register(t0);
+Texture2D<float> ShadowMap : register(t1);
+Texture2D<float4> CutDetailTex : register(t3);
+SamplerState CutSampler : register(s0);
+
+struct VSIn {
+    float3 Pos : POSITION;
+    float3 Normal : NORMAL;
+    float2 UV : TEXCOORD0;
+};
+
+struct PSIn {
+    float4 Pos : SV_POSITION;
+    float3 WorldPos : TEXCOORD0;
+    float3 Normal : TEXCOORD1;
+    float2 UV : TEXCOORD2;
+};
+
+static const float2 AoDirs[8] = {
+    float2( 1.0,  0.0), float2(-1.0,  0.0),
+    float2( 0.0,  1.0), float2( 0.0, -1.0),
+    float2( 0.70710678,  0.70710678), float2(-0.70710678,  0.70710678),
+    float2( 0.70710678, -0.70710678), float2(-0.70710678, -0.70710678)
+};
+static const float SelfShadowSteps[9] = { 10.0, 22.0, 40.0, 68.0, 108.0, 165.0, 240.0, 340.0, 470.0 };
+
+PSIn VSMain(VSIn i)
+{
+    PSIn o;
+    o.Pos = mul(float4(i.Pos, 1.0), ViewProj);
+    o.WorldPos = i.Pos;
+    o.Normal = i.Normal;
+    o.UV = i.UV;
+    return o;
+}
+
+float LoadHMetres(float2 wp)
+{
+    int ts = (int)TileMeta.z;
+    int maxX = (int)TileMeta.x * ts - 1;
+    int maxY = (int)TileMeta.y * ts - 1;
+    int2 g = clamp((int2)floor(wp), int2(0, 0), int2(maxX, maxY));
+    int tx = g.x / ts;
+    int ty = g.y / ts;
+    int lx = g.x - tx * ts;
+    int row = ts - 1 - (g.y - ty * ts);
+    uint raw = (uint)round(HeightTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * 65535.0);
+    return CamPos.w + ((float)(raw >> 1) / 32767.0) * (ViewMeta.w - CamPos.w);
+}
+
+float3 StrataBaseColor(float3 wp)
+{
+    float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+    float zRefLocal = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT;
+    float depth = zRefLocal - wp.z;
+    float3 c;
+    if (depth < 4.0)  c = float3(0.50, 0.40, 0.26);
+    else if (depth < 15.0) c = float3(0.78, 0.66, 0.42);
+    else if (depth < 30.0) c = float3(0.88, 0.82, 0.60);
+    else if (depth < 48.0) c = float3(0.92, 0.88, 0.71);
+    else if (depth < 62.0) c = float3(0.52, 0.55, 0.58);
+    else if (depth < 85.0) c = float3(0.85, 0.78, 0.56);
+    else if (depth < 100.0) c = float3(0.47, 0.35, 0.25);
+    else if (depth < 125.0) c = float3(0.89, 0.83, 0.63);
+    else if (depth < 150.0) c = float3(0.58, 0.58, 0.55);
+    else if (depth < 180.0) c = float3(0.87, 0.79, 0.57);
+    else if (depth < 200.0) c = float3(0.42, 0.31, 0.22);
+    else if (depth < 235.0) c = float3(0.84, 0.77, 0.56);
+    else if (depth < 260.0) c = float3(0.50, 0.46, 0.40);
+    else if (depth < 300.0) c = float3(0.62, 0.50, 0.34);
+    else if (depth < 330.0) c = float3(0.86, 0.78, 0.56);
+    else if (depth < 347.0) c = float3(0.55, 0.56, 0.58);
+    else if (depth < 372.0) c = float3(0.068, 0.062, 0.056);
+    else if (depth < 376.0) c = float3(0.54, 0.50, 0.44);
+    else if (depth < 417.0) c = float3(0.068, 0.062, 0.056);
+    else c = float3(0.74, 0.68, 0.52);
+
+    if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
+        float ob = 347.0 - depth;
+        float iso = abs(frac(ob / 25.0) - 0.5);
+        float lineMask = smoothstep(0.03, 0.08, iso);
+        if (depth >= 347.0 && depth < 372.0 || depth >= 376.0 && depth < 417.0)
+            c = float3(0.08, 0.08, 0.10) + float3(0.25, 0.18, 0.02) * (1.0 - lineMask);
+        else if (depth >= 372.0 && depth < 376.0)
+            c = float3(0.25, 0.75, 0.85);
+        else if (depth >= 417.0)
+            c = float3(0.42, 0.36, 0.30);
+        else {
+            float t = saturate(ob / 347.0);
+            float3 shallow = float3(0.95, 0.65, 0.12);
+            float3 mid = float3(0.22, 0.62, 0.68);
+            float3 deep = float3(0.18, 0.26, 0.48);
+            c = t < 0.4 ? lerp(shallow, mid, t / 0.4) : lerp(mid, deep, (t - 0.4) / 0.6);
+            c *= 0.65 + 0.35 * lineMask;
+        }
+        if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75);
+    } else {
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.16) * 1.04);
+    }
+
+    if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
+        float cz = abs(frac(wp.z / 20.0) - 0.5);
+        c *= 0.55 + 0.45 * smoothstep(0.025, 0.06, cz);
+    }
+    return c;
+}
+
+float SampleShadow(float3 wp, float4x4 lightVP, float strength)
+{
+    if (strength <= 0.01) return 1.0;
+    float4 lp = mul(float4(wp, 1.0), lightVP);
+    float2 uv = lp.xy * float2(0.5, -0.5) + 0.5;
+    float z = lp.z / max(1e-5, lp.w);
+    if (uv.x <= 0.01 || uv.x >= 0.99 || uv.y <= 0.01 || uv.y >= 0.99 || z <= 0.0 || z >= 1.0)
+        return 1.0;
+    int2 c = int2(uv * 2048.0);
+    float bias = 0.0018;
+    float lit = 0.0;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            float d = ShadowMap.Load(int3(clamp(c + int2(dx, dy), int2(0, 0), int2(2047, 2047)), 0));
+            lit += (z - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return lerp(1.0 - strength, 1.0, lit / 9.0);
+}
+
+float4 PSMain(PSIn i) : SV_TARGET
+{
+    float3 n = normalize(i.Normal);
+    float3 sunDir = normalize(SunDir.xyz);
+    // Sample packed [0,1]^2 UV-atlas detail texture (generated by g3.UVAtlasGenerator) without crossing chart boundaries
+    float4 tex = CutDetailTex.Sample(CutSampler, saturate(i.UV));
+    float3 texMod = tex.rgb * 1.13;
+    float3 albedo = StrataBaseColor(i.WorldPos) * texMod;
+
+    float ao = 1.0;
+    float shTerrain = 1.0;
+    if (ViewMeta.z > 0.5) {
+        float occNear = 0.0;
+        float occFar = 0.0;
+        [unroll]
+        for (int k = 0; k < 8; ++k) {
+            float2 d = AoDirs[k];
+            float dhN = LoadHMetres(i.WorldPos.xy + d * 6.5) - i.WorldPos.z;
+            occNear += saturate(dhN * rsqrt(dhN * dhN + 42.25));
+            float dhF = LoadHMetres(i.WorldPos.xy + d * 30.0) - i.WorldPos.z;
+            occFar += saturate(dhF * rsqrt(dhF * dhF + 900.0));
+        }
+        ao = (1.0 - saturate((occNear * 0.125) * 0.58 + (occFar * 0.125) * 0.56) * 0.54) * (0.92 + 0.16 * tex.a);
+
+        float horizLen = max(0.05, length(sunDir.xy));
+        float2 sunXY = sunDir.xy / horizLen;
+        float sunSlope = sunDir.z / horizLen;
+        [unroll]
+        for (int s = 0; s < 9; ++s) {
+            float dist = SelfShadowSteps[s];
+            float penumbra = max(2.4, dist * 0.085);
+            shTerrain = min(shTerrain, smoothstep(-penumbra * 0.35, penumbra, (i.WorldPos.z + dist * sunSlope) - LoadHMetres(i.WorldPos.xy + sunXY * dist)));
+        }
+    }
+
+    float ndl = saturate(dot(n, sunDir));
+    float shMachine = SampleShadow(i.WorldPos, LightViewProj, ViewMeta.y);
+    float sh = min(shMachine, lerp(1.0, shTerrain, 0.56));
+    float hemi = 0.5 + 0.5 * n.z;
+    float3 ambient = lerp(float3(0.45, 0.38, 0.30), float3(0.68, 0.80, 0.94), hemi) * 0.46 * ao;
+    float3 backDir = normalize(float3(-sunDir.x, -sunDir.y, 0.45));
+    float3 direct = float3(1.06, 1.01, 0.93) * (0.76 * ndl * sh + 0.09 * saturate(dot(n, backDir)) * ao);
+    float3 lit = albedo * (ambient + direct);
+    lit = lit * (1.0 + lit * 0.08) / (1.0 + lit * 0.18);
+
+    float3 toFrag = i.WorldPos - CamPos.xyz;
+    float dist = length(toFrag);
+    float3 viewDir = toFrag / max(1.0, dist);
+    float fogDist = saturate((dist - SunDir.w * 0.30) / max(150.0, SunDir.w * 0.72));
+    float pitHaze = saturate((TileMeta.w - i.WorldPos.z) / 420.0) * saturate(dist / 3600.0) * 0.12;
+    float sunGlow = pow(saturate(dot(viewDir, sunDir)), 6.0);
+    float3 sky = lerp(float3(0.73, 0.82, 0.91), float3(0.84, 0.88, 0.91), saturate(1.0 - abs(viewDir.z) * 2.4))
+               + float3(0.09, 0.07, 0.03) * sunGlow;
+    return float4(lerp(lit, sky, saturate(fogDist * 0.84 + pitHaze)), 1.0);
+}
+";
+
+        internal const string MeshHlsl = @"
 cbuffer MeshCB : register(b0)
 {
     float4x4 WorldViewProj;
@@ -316,6 +727,7 @@ cbuffer MeshCB : register(b0)
     float4x4 LightViewProj;
     float4 SunDir;
     float4 ShadowParams;
+    float4 CamPos;
 };
 
 Texture2D<float> ShadowMap : register(t1);
@@ -368,25 +780,72 @@ float SampleMeshShadow(float3 wp, float4x4 lightVP, float strength)
 float4 PSMain(PSIn i) : SV_TARGET
 {
     float3 n = normalize(i.Normal);
-    float ndl = saturate(dot(n, normalize(SunDir.xyz)));
+    float3 sunDir = normalize(SunDir.xyz);
+    float ndl = saturate(dot(n, sunDir));
     float alpha = SunDir.w > 0.01 ? SunDir.w : 1.0;
     float3 col = i.Color;
-    // Animate rubber belt deck ribs along transport direction
-    if (abs(col.r - 0.10) < 0.02 && abs(col.g - 0.11) < 0.02 && abs(col.b - 0.13) < 0.02) {
+
+    bool isBelt = (abs(col.r - 0.10) < 0.02 && abs(col.g - 0.11) < 0.02 && abs(col.b - 0.13) < 0.02);
+    if (isBelt) {
         float w = sin((i.WorldPos.x * 0.45 + i.WorldPos.y * 0.45) - ShadowParams.y * 7.5);
         col *= (0.85 + 0.30 * step(0.35, w));
     }
-    float sh = alpha > 0.98 ? SampleMeshShadow(i.WorldPos, LightViewProj, ShadowParams.x) : 1.0;
-    return float4(col * (0.42 + 0.68 * ndl * sh), alpha);
+
+    if (alpha <= 0.98) {
+        float hemiT = 0.5 + 0.5 * n.z;
+        float3 litT = col * (0.48 + 0.52 * ndl * (0.75 + 0.25 * hemiT));
+        return float4(litT, alpha);
+    }
+
+    float sh = SampleMeshShadow(i.WorldPos, LightViewProj, ShadowParams.x);
+    float3 toFrag = i.WorldPos - CamPos.xyz;
+    float dist = length(toFrag);
+    float3 viewDir = -toFrag / max(1.0, dist);
+    float3 halfVec = normalize(sunDir + viewDir);
+    float ndh = saturate(dot(n, halfVec));
+    float fresnel = pow(1.0 - saturate(dot(n, viewDir)), 3.0);
+
+    // Material-aware metallic / painted / glazed specular response
+    float maxC = max(col.r, max(col.g, col.b));
+    float minC = min(col.r, min(col.g, col.b));
+    float sat = maxC - minC;
+    bool isGlass = (col.b > col.r + 0.14 && col.g > col.r + 0.08);
+    bool isSteel = (!isBelt && !isGlass && sat < 0.09 && maxC > 0.32);
+
+    float specStr = isBelt ? 0.04 : (isGlass ? 0.62 : (isSteel ? 0.36 : 0.22));
+    float shininess = isBelt ? 10.0 : (isGlass ? 64.0 : (isSteel ? 32.0 : 22.0));
+    float3 specTint = isSteel ? lerp(float3(1.0, 1.0, 1.0), col, 0.55) : float3(1.0, 0.98, 0.94);
+    float3 spec = specTint * (pow(ndh, shininess) * specStr * sh);
+
+    float hemi = 0.5 + 0.5 * n.z;
+    float3 skyAmb = float3(0.72, 0.82, 0.95);
+    float3 groundAmb = float3(0.46, 0.40, 0.32);
+    float3 ambient = lerp(groundAmb, skyAmb, hemi) * 0.48;
+    float3 direct = float3(1.05, 1.00, 0.93) * (0.72 * ndl * sh);
+    float3 lit = col * (ambient + direct) + spec;
+    if (isGlass)
+        lit += skyAmb * (0.24 * fresnel);
+
+    if (ShadowParams.z > 100.0) {
+        float fogDist = saturate((dist - ShadowParams.z * 0.30) / max(150.0, ShadowParams.z * 0.72));
+        float3 rayDir = toFrag / max(1.0, dist);
+        float sunGlow = pow(saturate(dot(rayDir, sunDir)), 6.0);
+        float3 sky = lerp(float3(0.73, 0.82, 0.91), float3(0.84, 0.88, 0.91), saturate(1.0 - abs(rayDir.z) * 2.4))
+                   + float3(0.09, 0.07, 0.03) * sunGlow;
+        lit = lerp(lit, sky, fogDist * 0.82);
+    }
+    return float4(lit, 1.0);
 }
 ";
 
-        // ---- real machine data (Wikipedia / RWE): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
+        // ---- real machine data (Wikipedia): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
         public const float DriveSpeed = 0.12f;          // m/s (about 7 m/min)
         public const float InPlaceTurnRate = 0.02f;     // rad/s turning the undercarriage on the spot
         public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
+        /// <summary> Opacity of planned excavation/dumping volume overlays (0..0.4; default 0.10 keeps terrain clearly visible). </summary>
+        public float VolumeOverlayAlpha = 0.10f;
         public double SimSeconds;
         public int ViewMode;
         public event Action<float> OnFrameTick;
@@ -399,11 +858,14 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11DepthStencilView _dsv;
         ID3D11Texture2D _depthTex;
 
-        ID3D11VertexShader _terrainVS, _meshVS, _shadowVS;
-        ID3D11PixelShader _terrainPS, _meshPS;
-        ID3D11InputLayout _terrainLayout, _meshLayout;
-        ID3D11Buffer _terrainCB, _meshCB, _shadowCB;
-        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow;
+        ID3D11VertexShader _terrainVS, _meshVS, _shadowVS, _cutAtlasVS;
+        ID3D11PixelShader _terrainPS, _meshPS, _cutAtlasPS;
+        ID3D11InputLayout _terrainLayout, _meshLayout, _cutAtlasLayout;
+        ID3D11Buffer _terrainCB, _meshCB, _shadowCB, _cutAtlasCB;
+        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow, _rsCutAtlas;
+        ID3D11Texture2D _cutTex;
+        ID3D11ShaderResourceView _cutTexSRV;
+        ID3D11SamplerState _cutSampler;
         ID3D11Texture2D _shadowTex;
         ID3D11DepthStencilView _shadowDsv;
         ID3D11ShaderResourceView _shadowSrv;
@@ -411,6 +873,28 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
         ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
         int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
+
+        sealed class CachedCutAtlasChunk
+        {
+            public ulong Hash;
+            public ID3D11Buffer VB, IB;
+            public int IndexCount, ChartCount;
+            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; ChartCount = 0; }
+        }
+        readonly Dictionary<(int Cx, int Cy), CachedCutAtlasChunk> _cutAtlasCache = new Dictionary<(int, int), CachedCutAtlasChunk>();
+        long _lastAtlasExactCuts = -1;
+        int _lastAtlasChunkCount = -1;
+        bool _cutAtlasSyncPending;
+        Vector3 _frameCamPos;
+        float _frameFogDist;
+
+        /// <summary> Enables multi-scale heightfield ambient occlusion and soft terrain self-shadowing. </summary>
+        public bool EnableTerrainShadowsAndAo = true;
+        /// <summary> Enables UV-atlas textured 3D exact-cut face rendering (via g3.UVAtlasGenerator). </summary>
+        public bool ShowExactCutAtlas = true;
+        public int AtlasChunkCount { get; private set; }
+        public int AtlasChartCount { get; private set; }
+        public int AtlasTriangleCount { get; private set; }
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -433,13 +917,16 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Texture2D _heightArray;
         ID3D11ShaderResourceView _heightSRV;
+        ID3D11Texture2D _deltaArray;
+        ID3D11ShaderResourceView _deltaSRV;
+        readonly short[] _deltaBuf = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         ID3D11Buffer _spUnderVB, _spUnderIB, _spSuperVB, _spSuperIB, _spBoomVB, _spBoomIB, _bswVB, _bswIB, _hopperVB, _hopperIB, _bridgeVB, _bridgeIB, _cableVB, _cableIB;
         int _spUnderIdx, _spSuperIdx, _spBoomIdx, _bswIdx, _hopperIdx, _bridgeIdx, _cableIdx;
-        ID3D11Buffer _bvVB, _bvIB, _convVB, _convIB, _partVB, _partIB;
-        int _bvIdx, _convIdx, _partIdx;
+        ID3D11Buffer _bvVB, _bvIB, _convVB, _convIB, _partVB, _partIB, _dustVB, _dustIB;
+        int _bvIdx, _convIdx, _partIdx, _dustIdx;
         Vector3? _bvPos;
         bool _hasActiveFlow;
         float _beltAnimTime;
@@ -645,6 +1132,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public void SetTileStore(DgmTileStore store)
         {
             _store = store;
+            ClearCutAtlasCache();
             UploadHeightArray();
             ExcX = store.WidthMetres * 0.5;
             ExcY = store.HeightMetres * 0.5;
@@ -653,12 +1141,57 @@ float4 PSMain(PSIn i) : SV_TARGET
             SetPreset("overview");
         }
 
+        void ClearCutAtlasCache()
+        {
+            foreach (var entry in _cutAtlasCache.Values) entry.Dispose();
+            _cutAtlasCache.Clear();
+            _lastAtlasExactCuts = -1;
+            _lastAtlasChunkCount = -1;
+            _cutAtlasSyncPending = false;
+            AtlasChunkCount = 0;
+            AtlasChartCount = 0;
+            AtlasTriangleCount = 0;
+        }
+
         public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
         {
             if (_store == null || _heightArray == null || tileIndices == null) return;
             foreach (int idx in tileIndices)
+            {
                 _ctx.UpdateSubresource(_store.Tiles[idx].AsSpan(), _heightArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                UpdateDeltaSlice(idx);
+            }
         }
+
+        /// <summary>
+        /// Uploads a precomputed tile height and delta slice produced on the background simulation thread
+        /// without reading live tile arrays on the render thread.
+        /// </summary>
+        public void UploadPreparedTileSlice(PreparedTileSlice slice)
+        {
+            if (slice == null || _heightArray == null || slice.Heights == null) return;
+            int idx = slice.TileIndex;
+            if (_store == null || idx < 0 || idx >= _store.Tiles.Length) return;
+            _ctx.UpdateSubresource(slice.Heights.AsSpan(), _heightArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+            if (_deltaArray != null && slice.Delta != null) {
+                if (slice.HasDelta || _deltaTouched.Contains(idx)) {
+                    _ctx.UpdateSubresource(slice.Delta.AsSpan(), _deltaArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                    if (slice.HasDelta) _deltaTouched.Add(idx); else _deltaTouched.Remove(idx);
+                }
+            }
+        }
+
+        /// <summary> the height change of a tile against the original DGM for the difference view (CPU side in DgmTileStore.ComputeDeltaTile) </summary>
+        void UpdateDeltaSlice(int idx)
+        {
+            if (_store == null || _deltaArray == null || _store.Original == null) return;
+            bool any = _store.ComputeDeltaTile(idx, _deltaBuf);
+            if (any || _deltaTouched.Contains(idx)) {
+                _ctx.UpdateSubresource(_deltaBuf.AsSpan(), _deltaArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                if (any) _deltaTouched.Add(idx); else _deltaTouched.Remove(idx);
+            }
+        }
+        readonly HashSet<int> _deltaTouched = new HashSet<int>();
 
         public void SetExcavatorSpec(ExcavatorSpec spec)
         {
@@ -929,6 +1462,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             hit = default;
             if (_store == null) return false;
             Vector3 camPos = Target - LookDir() * OrbitDist;
+            _frameCamPos = camPos;
+            _frameFogDist = _store != null ? (float)_store.WidthMetres * 1.4f : 14000f;
             GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
             if (!Matrix4x4.Invert(view * proj, out Matrix4x4 invVP)) return false;
             float nx = (2f * x / _width) - 1f;
@@ -985,12 +1520,38 @@ float4 PSMain(PSIn i) : SV_TARGET
             _terrainCB = _device.CreateBuffer((uint)Marshal.SizeOf<TerrainCB>(), BindFlags.ConstantBuffer);
             _meshCB = _device.CreateBuffer((uint)Marshal.SizeOf<MeshCB>(), BindFlags.ConstantBuffer);
             _shadowCB = _device.CreateBuffer((uint)Marshal.SizeOf<ShadowCB>(), BindFlags.ConstantBuffer);
+            _cutAtlasCB = _device.CreateBuffer((uint)Marshal.SizeOf<CutAtlasCB>(), BindFlags.ConstantBuffer);
             var shVs = Compiler.Compile(ShadowHlsl, "VSMain", "shadow.hlsl", "vs_5_0");
             _shadowVS = _device.CreateVertexShader(shVs.Span);
+
+            var cvs = Compiler.Compile(CutAtlasHlsl, "VSMain", "cutatlas.hlsl", "vs_5_0");
+            var cps = Compiler.Compile(CutAtlasHlsl, "PSMain", "cutatlas.hlsl", "ps_5_0");
+            _cutAtlasVS = _device.CreateVertexShader(cvs.Span);
+            _cutAtlasPS = _device.CreatePixelShader(cps.Span);
+            _cutAtlasLayout = _device.CreateInputLayout(new[] {
+                new InputElementDescription("POSITION", 0, Format.R32G32B32_Float, 0, 0),
+                new InputElementDescription("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
+                new InputElementDescription("TEXCOORD", 0, Format.R32G32_Float, 24, 0)
+            }, cvs.Span);
+
             _rsTerrain = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsMesh = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true });
             _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsShadow = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = 800, SlopeScaledDepthBias = 2.0f });
+            _rsCutAtlas = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = -32, SlopeScaledDepthBias = -1.5f });
+
+            const int cutTexSize = 512;
+            byte[] cutPixels = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(cutTexSize);
+            var cutTexDesc = new Texture2DDescription {
+                Width = cutTexSize, Height = cutTexSize, MipLevels = 1, ArraySize = 1,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource, Usage = ResourceUsage.Default
+            };
+            _cutTex = _device.CreateTexture2D(cutTexDesc);
+            _ctx.UpdateSubresource(cutPixels.AsSpan(), _cutTex, 0, cutTexSize * 4, 0);
+            _cutTexSRV = _device.CreateShaderResourceView(_cutTex);
+            _cutSampler = _device.CreateSamplerState(new SamplerDescription(
+                Filter.MinMagMipLinear, TextureAddressMode.Clamp, TextureAddressMode.Clamp, TextureAddressMode.Clamp));
             _shadowTex = _device.CreateTexture2D(new Texture2DDescription {
                 Width = ShadowMapSize, Height = ShadowMapSize, MipLevels = 1, ArraySize = 1,
                 Format = Format.R32_Typeless, SampleDescription = new SampleDescription(1, 0),
@@ -998,7 +1559,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             });
             _shadowDsv = _device.CreateDepthStencilView(_shadowTex, new DepthStencilViewDescription(_shadowTex, DepthStencilViewDimension.Texture2D, Format.D32_Float, 0));
             _shadowSrv = _device.CreateShaderResourceView(_shadowTex, new ShaderResourceViewDescription(_shadowTex, ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
-            _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
+            _blendAlpha = _device.CreateBlendState(BlendDescription.NonPremultiplied);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
             _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
 
@@ -1039,6 +1600,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _heightSRV?.Dispose();
             _heightArray?.Dispose();
+            _deltaSRV?.Dispose();
+            _deltaArray?.Dispose();
+            _deltaTouched.Clear();
             if (_store == null) return;
             var desc = new Texture2DDescription {
                 Width = DgmTileStore.TileSize, Height = DgmTileStore.TileSize,
@@ -1050,6 +1614,10 @@ float4 PSMain(PSIn i) : SV_TARGET
             for (int i = 0; i < _store.Tiles.Length; ++i)
                 _ctx.UpdateSubresource(_store.Tiles[i].AsSpan(), _heightArray, (uint)i, (uint)(DgmTileStore.TileSize * 2), 0);
             _heightSRV = _device.CreateShaderResourceView(_heightArray);
+            desc.Format = Format.R16_SNorm;
+            _deltaArray = _device.CreateTexture2D(desc);   // zero-initialised: no change
+            _deltaSRV = _device.CreateShaderResourceView(_deltaArray);
+            for (int i = 0; i < _store.Tiles.Length; ++i) UpdateDeltaSlice(i);
         }
 
         static void AddBox(List<VertexPNColor> v, List<uint> idx, Vector3 c, Vector3 s, Vector3 col)
@@ -1069,6 +1637,28 @@ float4 PSMain(PSIn i) : SV_TARGET
                 for (int k = 0; k < 4; ++k) v.Add(new VertexPNColor { Pos = c + f[i][k], Normal = n[i], Color = col });
                 idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
                 idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
+            }
+        }
+
+        static void AddOctahedron(List<VertexPNColor> v, List<uint> idx, Vector3 c, Vector3 radii, Vector3 col)
+        {
+            Vector3[] pts = {
+                c + new Vector3( radii.X, 0, 0), c + new Vector3(-radii.X, 0, 0),
+                c + new Vector3(0,  radii.Y, 0), c + new Vector3(0, -radii.Y, 0),
+                c + new Vector3(0, 0,  radii.Z), c + new Vector3(0, 0, -radii.Z),
+            };
+            int[,] faces = {
+                { 0, 2, 4 }, { 2, 1, 4 }, { 1, 3, 4 }, { 3, 0, 4 },
+                { 2, 0, 5 }, { 1, 2, 5 }, { 3, 1, 5 }, { 0, 3, 5 }
+            };
+            for (int f = 0; f < 8; ++f) {
+                Vector3 a = pts[faces[f, 0]], b = pts[faces[f, 1]], p = pts[faces[f, 2]];
+                Vector3 n = Vector3.Normalize(Vector3.Cross(b - a, p - a));
+                uint bv = (uint)v.Count;
+                v.Add(new VertexPNColor { Pos = a, Normal = n, Color = col });
+                v.Add(new VertexPNColor { Pos = b, Normal = n, Color = col });
+                v.Add(new VertexPNColor { Pos = p, Normal = n, Color = col });
+                idx.Add(bv); idx.Add(bv + 1); idx.Add(bv + 2);
             }
         }
 
@@ -1631,6 +2221,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_ctx == null || _rtv == null) return;
 
             Vector3 camPos = Target - LookDir() * OrbitDist;
+            _frameCamPos = camPos;
+            _frameFogDist = _store != null ? (float)_store.WidthMetres * 1.4f : 14000f;
             GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
             Matrix4x4 vp = view * proj;
             Vector3 sunDir = Vector3.Normalize(new Vector3(-0.55f, -0.65f, 0.75f));
@@ -1784,6 +2376,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.PSSetConstantBuffer(0, _terrainCB);
                 _ctx.VSSetShaderResource(0, _heightSRV);
                 _ctx.PSSetShaderResource(0, _heightSRV);
+                if (_deltaSRV != null) _ctx.PSSetShaderResource(2, _deltaSRV);
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
                 var steps = new List<float> { 1f };
@@ -1802,7 +2395,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                         SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
                         GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                        ViewMeta = new Vector4(ViewMode, shadowStrength, 0, 0)
+                        ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
@@ -1814,6 +2407,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                         _ctx.DrawIndexed((uint)_ringIndices, 0, 0);
                     }
                 }
+
+                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null)
+                    SyncAndDrawExactCutAtlas(vp, lightVP, camPos, sunDir, shadowStrength);
             }
 
             _ctx.RSSetState(_rsMesh);
@@ -1849,37 +2445,182 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
-            if (_volVB != null && _volIdx > 0) DrawTranslucentSurface(_volVB, _volIB, _volIdx, 0.28f, false);
+            if (_volVB != null && _volIdx > 0 && VolumeOverlayAlpha > 0.005f) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsMesh); // front-face cull avoids double-layering closed volume shells
+                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, VolumeOverlayAlpha);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+            }
 
             _ctx.PSSetShaderResource(1, null);
             _swapChain.Present(1, PresentFlags.None);
+        }
+
+        /// <summary>
+        /// Takes the simulation worker's barrier (the main window sets it to <c>AcquireSimExclusive</c>) for the short phase of the cut atlas sync that reads
+        /// the live exact world; null when no worker runs (the sync then reads the store directly, as before the worker existed).
+        /// </summary>
+        public Func<IDisposable> SimBarrier { get; set; }
+        /// <summary>
+        /// The exact-cut counter and the chunk count of the worker's latest published snapshot (no live read on the render thread);
+        /// null or (-1, -1) falls back to reading the store.
+        /// </summary>
+        public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
+
+        void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
+        {
+            var ew = _store.ExactWorld;
+            var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
+            long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
+            int chunkCount = probedChunks >= 0 ? probedChunks : ew.ChunkCount;
+            if (_cutAtlasSyncPending || exactCuts != _lastAtlasExactCuts || chunkCount != _lastAtlasChunkCount) {
+                // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
+                //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
+                var liveKeys = new HashSet<(int, int)>();
+                var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
+                bool morePending = false;
+                const int maxBuildPerFrame = 3;
+                using (SimBarrier?.Invoke()) {
+                    var snapshot = ew.SnapshotChunks();
+                    foreach (var c in snapshot) {
+                        var key = (c.Cx, c.Cy);
+                        liveKeys.Add(key);
+                        if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
+                            continue;
+                        if (toBuild.Count >= maxBuildPerFrame) {
+                            morePending = true;
+                            continue;
+                        }
+                        toBuild.Add((c.Cx, c.Cy, c.Hash, ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store)));
+                    }
+                }
+
+                // 2. outside the barrier: the UV atlas and the GPU buffers, from the private surfaces
+                foreach (var b in toBuild) {
+                    var key = (b.Cx, b.Cy);
+                    _cutAtlasCache.TryGetValue(key, out var existing);
+                    var entry = existing ?? new CachedCutAtlasChunk();
+                    entry.Dispose();
+                    entry.Hash = b.Hash;
+
+                    var surface = b.Surface;
+                    if (surface.TriangleCount > 0) {
+                        var atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
+                        if (atlas.Ok && atlas.Indices.Length > 0) {
+                            var verts = new VertexPNUV[atlas.Positions.Length];
+                            for (int k = 0; k < verts.Length; ++k)
+                                verts[k] = new VertexPNUV { Pos = atlas.Positions[k], Normal = atlas.Normals[k], UV = atlas.UVs[k] };
+                            entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+                            entry.IB = _device.CreateBuffer(atlas.Indices.AsSpan(), BindFlags.IndexBuffer);
+                            entry.IndexCount = atlas.Indices.Length;
+                            entry.ChartCount = atlas.ChartCount;
+                        }
+                    }
+                    _cutAtlasCache[key] = entry;
+                }
+
+                List<(int, int)> stale = null;
+                foreach (var k in _cutAtlasCache.Keys)
+                    if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
+                if (stale != null) {
+                    foreach (var k in stale) {
+                        _cutAtlasCache[k].Dispose();
+                        _cutAtlasCache.Remove(k);
+                    }
+                }
+
+                _lastAtlasExactCuts = exactCuts;
+                _lastAtlasChunkCount = chunkCount;
+                _cutAtlasSyncPending = morePending;
+
+                int nChunks = 0, nCharts = 0, nTris = 0;
+                foreach (var e in _cutAtlasCache.Values) {
+                    if (e.IndexCount > 0) {
+                        ++nChunks;
+                        nCharts += e.ChartCount;
+                        nTris += e.IndexCount / 3;
+                    }
+                }
+                AtlasChunkCount = nChunks;
+                AtlasChartCount = nCharts;
+                AtlasTriangleCount = nTris;
+            }
+
+            if (AtlasTriangleCount <= 0) return;
+
+            var cb = new CutAtlasCB {
+                ViewProj = Matrix4x4.Transpose(vp),
+                LightViewProj = Matrix4x4.Transpose(lightVP),
+                CamPos = new Vector4(camPos, (float)_store.ZMin),
+                TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
+                SunDir = new Vector4(sunDir, _frameFogDist),
+                GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
+                ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax)
+            };
+            _ctx.UpdateSubresource(cb, _cutAtlasCB);
+            _ctx.RSSetState(_rsCutAtlas);
+            _ctx.IASetInputLayout(_cutAtlasLayout);
+            _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            _ctx.VSSetShader(_cutAtlasVS);
+            _ctx.PSSetShader(_cutAtlasPS);
+            _ctx.VSSetConstantBuffer(0, _cutAtlasCB);
+            _ctx.PSSetConstantBuffer(0, _cutAtlasCB);
+            _ctx.PSSetShaderResource(0, _heightSRV);
+            if (_shadowSrv != null) _ctx.PSSetShaderResource(1, _shadowSrv);
+            _ctx.PSSetShaderResource(3, _cutTexSRV);
+            _ctx.PSSetSampler(0, _cutSampler);
+
+            uint stride = (uint)Marshal.SizeOf<VertexPNUV>();
+            foreach (var entry in _cutAtlasCache.Values) {
+                if (entry.VB == null || entry.IndexCount <= 0) continue;
+                _ctx.IASetVertexBuffer(0, entry.VB, stride);
+                _ctx.IASetIndexBuffer(entry.IB, Format.R32_UInt, 0);
+                _ctx.DrawIndexed((uint)entry.IndexCount, 0, 0);
+            }
+            _ctx.PSSetShaderResource(3, null);
         }
 
         void UpdateAndDrawParticles(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 sunDir)
         {
             var pv = new List<VertexPNColor>();
             var pi = new List<uint>();
+            var dv = new List<VertexPNColor>();
+            var di = new List<uint>();
 
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
                 float a = yaw + slew;
-                float r = (float)_builtSpec.Reach;
-                float wx = (float)ex + MathF.Cos(a) * r;
-                float wy = (float)ey + MathF.Sin(a) * r;
-                float wz = (float)ez + 14f - MathF.Sin(pitch) * r;
-                for (int k = 0; k < 8; ++k) {
-                    float ph = (_beltAnimTime * 2.2f + k * 0.37f) % 1f;
-                    float ang = k * 0.9f + _beltAnimTime;
-                    var pos = new Vector3(wx + MathF.Cos(ang) * (3f + ph * 6f), wy + MathF.Sin(ang) * (3f + ph * 6f), wz - ph * 10f + MathF.Sin(ph * MathF.PI) * 3f);
-                    var col = k % 3 == 0 ? new Vector3(0.18f, 0.16f, 0.14f) : new Vector3(0.84f, 0.68f, 0.40f);
-                    AddBox(pv, pi, pos, new Vector3(2.2f, 2.2f, 2.2f), col);
+                float dx = (float)_builtSpec.Reach - 4f;
+                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
+                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
+                float wx = (float)ex + MathF.Cos(a) * horiz;
+                float wy = (float)ey + MathF.Sin(a) * horiz;
+                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
+                for (int k = 0; k < 10; ++k) {
+                    float ph = (_beltAnimTime * 2.2f + k * 0.31f) % 1f;
+                    float ang = k * 0.85f + _beltAnimTime * 1.4f;
+                    var pos = new Vector3(wx + MathF.Cos(ang) * (2.5f + ph * 5.5f), wy + MathF.Sin(ang) * (2.5f + ph * 5.5f), wz - ph * ph * 11f + MathF.Sin(ph * MathF.PI) * 2.2f);
+                    var col = k % 3 == 0 ? new Vector3(0.22f, 0.19f, 0.16f) : new Vector3(0.84f, 0.69f, 0.44f);
+                    float sz = 1.0f + (k % 3) * 0.28f;
+                    AddBox(pv, pi, pos, new Vector3(sz, sz, sz), col);
+                }
+                for (int k = 0; k < 6; ++k) {
+                    float ph = (_beltAnimTime * 0.85f + k * 0.17f) % 1f;
+                    float ang = k * 1.05f + _beltAnimTime * 0.4f;
+                    float r = 3.5f + ph * 9.0f;
+                    var pos = new Vector3(wx + MathF.Cos(ang) * r, wy + MathF.Sin(ang) * r, wz + ph * 6.5f - 2.0f);
+                    float puff = 2.4f + ph * 4.4f;
+                    AddOctahedron(dv, di, pos, new Vector3(puff, puff, puff * 0.72f), new Vector3(0.84f, 0.77f, 0.64f));
                 }
             }
 
             if (ShowHeroExcavator && _swingTcs != null && _cur.Cutting)
                 EmitWheelDust(ExcX, ExcY, ExcZ, ExcYaw, ExcSlew, ExcBoomPitch);
             foreach (var ep in _autoExcPoses)
-                EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
+                if (ep.IsCutting)
+                    EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
 
             if (_hasActiveFlow || _autoExcPoses.Count > 0) {
                 foreach (var sp in _spreaderPoses) {
@@ -1890,24 +2631,47 @@ float4 PSMain(PSIn i) : SV_TARGET
                     float tipZ = (float)sp.Z + 17f - MathF.Sin(sp.BoomPitch) * r;
                     float gZ = _store != null ? _store.SampleHeight(Math.Clamp(tx, 10f, (float)_store.WidthMetres - 10f), Math.Clamp(ty, 10f, (float)_store.HeightMetres - 10f)) : tipZ - 14f;
                     float drop = Math.Clamp(tipZ - gZ, 4f, 35f);
-                    for (int k = 0; k < 10; ++k) {
-                        float ph = (_beltAnimTime * 1.4f + k * 0.1f) % 1f;
-                        float spread = ph * 5.5f;
+                    for (int k = 0; k < 12; ++k) {
+                        float ph = (_beltAnimTime * 1.5f + k * 0.083f) % 1f;
+                        float spread = ph * 4.5f;
                         float ang = k * 1.1f;
                         var pos = new Vector3(tx + MathF.Cos(a) * ph * 10f + MathF.Cos(ang) * spread,
                             ty + MathF.Sin(a) * ph * 10f + MathF.Sin(ang) * spread,
                             tipZ - ph * ph * drop);
-                        AddBox(pv, pi, pos, new Vector3(2.8f, 2.8f, 2.8f), new Vector3(0.82f, 0.66f, 0.36f));
+                        float sz = 1.2f + ph * 0.8f;
+                        AddBox(pv, pi, pos, new Vector3(sz, sz, sz), new Vector3(0.80f, 0.65f, 0.39f));
+                    }
+                    for (int k = 0; k < 6; ++k) {
+                        float ph = (_beltAnimTime * 0.75f + k * 0.166f) % 1f;
+                        float ang = k * 1.05f - _beltAnimTime * 0.3f;
+                        float rad = 2.5f + ph * 10f;
+                        var pos = new Vector3(tx + MathF.Cos(a) * 9.5f + MathF.Cos(ang) * rad,
+                            ty + MathF.Sin(a) * 9.5f + MathF.Sin(ang) * rad,
+                            gZ + 2.0f + ph * 7.5f);
+                        float puff = 2.8f + ph * 5.2f;
+                        AddOctahedron(dv, di, pos, new Vector3(puff, puff, puff * 0.65f), new Vector3(0.82f, 0.74f, 0.60f));
                     }
                 }
             }
 
-            if (pi.Count == 0) return;
-            _partVB?.Dispose(); _partIB?.Dispose();
-            _partIdx = pi.Count;
-            _partVB = _device.CreateBuffer(pv.ToArray().AsSpan(), BindFlags.VertexBuffer);
-            _partIB = _device.CreateBuffer(pi.ToArray().AsSpan(), BindFlags.IndexBuffer);
-            DrawMesh(_partVB, _partIB, _partIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f);
+            if (pi.Count > 0) {
+                _partVB?.Dispose(); _partIB?.Dispose();
+                _partIdx = pi.Count;
+                _partVB = _device.CreateBuffer(pv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+                _partIB = _device.CreateBuffer(pi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+                DrawMesh(_partVB, _partIB, _partIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f);
+            }
+            if (di.Count > 0) {
+                _dustVB?.Dispose(); _dustIB?.Dispose();
+                _dustIdx = di.Count;
+                _dustVB = _device.CreateBuffer(dv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+                _dustIB = _device.CreateBuffer(di.ToArray().AsSpan(), BindFlags.IndexBuffer);
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                DrawMesh(_dustVB, _dustIB, _dustIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 0.16f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+            }
         }
 
         public byte[] CapturePng()
@@ -1955,7 +2719,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 World = Matrix4x4.Transpose(world),
                 LightViewProj = Matrix4x4.Transpose(lightVP),
                 SunDir = new Vector4(sunDir, alpha),
-                ShadowParams = new Vector4(shadowStrength, _beltAnimTime, 0f, 0f)
+                ShadowParams = new Vector4(shadowStrength, _beltAnimTime, _frameFogDist, EnableTerrainShadowsAndAo ? 1f : 0f),
+                CamPos = new Vector4(_frameCamPos, _store != null ? (float)_store.ZRef : 0f)
             };
             _ctx.UpdateSubresource(cb, _meshCB);
             _ctx.IASetVertexBuffer(0, vb, (uint)Marshal.SizeOf<VertexPNColor>());
@@ -1986,24 +2751,26 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void DisposeD3D11()
         {
-            _heightSRV?.Dispose(); _heightArray?.Dispose();
+            ClearCutAtlasCache();
+            _heightSRV?.Dispose(); _heightArray?.Dispose(); _deltaSRV?.Dispose(); _deltaArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
             _spUnderVB?.Dispose(); _spUnderIB?.Dispose(); _spSuperVB?.Dispose(); _spSuperIB?.Dispose();
             _spBoomVB?.Dispose(); _spBoomIB?.Dispose(); _bswVB?.Dispose(); _bswIB?.Dispose();
             _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
-            _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose();
+            _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose(); _dustVB?.Dispose(); _dustIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
-            _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose();
-            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose();
+            _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();
+            _cutSampler?.Dispose(); _cutTexSRV?.Dispose(); _cutTex?.Dispose();
             _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
             _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
             _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose(); _certVB?.Dispose(); _certIB?.Dispose();
             _lakeVB?.Dispose(); _lakeIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
-            _terrainLayout?.Dispose(); _meshLayout?.Dispose();
-            _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
+            _terrainLayout?.Dispose(); _meshLayout?.Dispose(); _cutAtlasLayout?.Dispose();
+            _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose(); _cutAtlasVS?.Dispose(); _cutAtlasPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();
             _swapChain?.Dispose(); _ctx?.Dispose(); _device?.Dispose();
         }

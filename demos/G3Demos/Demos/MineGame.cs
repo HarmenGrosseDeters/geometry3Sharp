@@ -898,13 +898,34 @@ namespace G3Demos.Demos
         /// <summary> Theoretical digging capacity in loose m3 per hour. Bagger 288/293: 240,000 m3 per day (published, en.wikipedia.org/wiki/Bagger_288) = 10,000 m3/h. 1950s class: assumed, scaled with the wheel area. </summary>
         public double CapacityLooseM3PerHour = 10000;
         public string Source = "";
+        /// <summary>
+        /// Steepest longitudinal gradient (degrees) of the crawler travel, measured over <c>TerrainPlanner.GradeBaselineM</c>. Public sources disagree and none is for every machine:
+        /// the Bagger 288 page of en.wikipedia.org lists "maximum gradient 1:18" and calls it "5 degree incline" (1:18 is 3.18 degrees, 5 degrees would be 1:11.4); a trade paper on bucket-wheel
+        /// excavators (Bulk Solids Handling 4/1982, p. 14, machine of 1955) requires a machine "capable of standing or being moved even on inclinations of 1:6" (9.46 degrees).
+        /// Named parameter; the default is the stated ratio of the largest machine, 1:18. Range of the sources: 3.18 to 9.46 degrees.
+        /// </summary>
+        public double MaxTravelGradeDeg = Math.Atan(1.0 / 18.0) * 180.0 / Math.PI;
+        /// <summary> Steepest cross slope (degrees) across the undercarriage width. No public figure found (neither for excavators nor spreaders): ASSUMED equal to the longitudinal limit; named parameter. </summary>
+        public double MaxTravelCrossSlopeDeg = Math.Atan(1.0 / 18.0) * 180.0 / Math.PI;
+        /// <summary> Radius (m) of the level stand planum under the machine: half its width plus a margin. </summary>
+        public double StandRadiusM => Math.Max(25.0, Width * 0.5 + 3.0);
         public double MaxBench => 1.8 * Wheel;
         public double MinBerm => 1.1 * Width;
 
-        public static readonly ExcavatorSpec Bagger288 = new ExcavatorSpec { Name = "Bagger 288 (RWE)", Length = 220, Width = 46, Height = 96, Wheel = 21.6, Reach = 85, Source = "published: 220 x 46 x 96 m, wheel 21.6 m, 18 buckets; assumed: reach" };
-        public static readonly ExcavatorSpec Bagger293 = new ExcavatorSpec { Name = "Bagger 293 (RWE)", Length = 225, Width = 46, Height = 96, Wheel = 21.3, Reach = 88, Source = "published: 225 x 46 x 96 m, wheel about 21.3 m, 18 buckets; assumed: reach" };
+        public static readonly ExcavatorSpec Bagger288 = new ExcavatorSpec { Name = "Bagger 288", Length = 220, Width = 46, Height = 96, Wheel = 21.6, Reach = 85, Source = "published: 220 x 46 x 96 m, wheel 21.6 m, 18 buckets; assumed: reach" };
+        public static readonly ExcavatorSpec Bagger293 = new ExcavatorSpec { Name = "Bagger 293", Length = 225, Width = 46, Height = 96, Wheel = 21.3, Reach = 88, Source = "published: 225 x 46 x 96 m, wheel about 21.3 m, 18 buckets; assumed: reach" };
         public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, CapacityLooseM3PerHour = 3500, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
         public static readonly ExcavatorSpec[] Presets = { Bagger288, Bagger293, Class1950s };
+
+        /// <summary> The preset with this name, or null. Plans saved before the operator tag was dropped ("Bagger 288 (RWE)") still resolve. </summary>
+        public static ExcavatorSpec FindPreset(string name)
+        {
+            if (name == null) return null;
+            const string legacyTag = " (RWE)";
+            if (name.EndsWith(legacyTag, StringComparison.Ordinal)) name = name.Substring(0, name.Length - legacyTag.Length);
+            foreach (var p in Presets) if (p.Name == name) return p;
+            return null;
+        }
 
         /// <summary> the cut of one pass at a scale of <paramref name="unitMetres"/> metres per unit: radii snapped to 1/16 unit, the height the machine's bench (at most <see cref="MaxBench"/>) </summary>
         public CutParams ToCutParams(double unitMetres, double benchMetres = 0, int halfWidth = 5)

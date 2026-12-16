@@ -194,18 +194,21 @@ namespace LigniteDesktop
             double rate = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, 350.0), 0.0, 20000.0);
             double start = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, -365.0), -36500.0, 36500.0);
 
-            int num = w.Wells.Count + 1;
-            w.Wells.Add(new WaterWell {
-                Name = $"W{num}",
-                X = Math.Clamp(p.X, -1e7, 1e7),
-                Y = Math.Clamp(p.Y, -1e7, 1e7),
-                DepthM = depth,
-                ScreenTopM = top,
-                ScreenBottomM = bot,
-                QM3PerH = rate,
-                StartDay = start
-            });
-            _selectedWellIndex = w.Wells.Count - 1;
+            int num;
+            using (AcquireSimExclusive()) {
+                num = w.Wells.Count + 1;
+                w.Wells.Add(new WaterWell {
+                    Name = $"W{num}",
+                    X = Math.Clamp(p.X, -1e7, 1e7),
+                    Y = Math.Clamp(p.Y, -1e7, 1e7),
+                    DepthM = depth,
+                    ScreenTopM = top,
+                    ScreenBottomM = bot,
+                    QM3PerH = rate,
+                    StartDay = start
+                });
+                _selectedWellIndex = w.Wells.Count - 1;
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -227,15 +230,17 @@ namespace LigniteDesktop
                 Say("Select a well first (or switch to Well mode and click the terrain to place one).");
                 return;
             }
-            var well = _water.Wells[_selectedWellIndex];
-            double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, well.DepthM), 5.0, 1000.0);
-            double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, well.ScreenTopM), 0.0, depth - 1.0);
-            double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, well.ScreenBottomM), top + 1.0, depth);
-            well.DepthM = depth;
-            well.ScreenTopM = top;
-            well.ScreenBottomM = bot;
-            well.QM3PerH = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH), 0.0, 20000.0);
-            well.StartDay = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay), -36500.0, 36500.0);
+            using (AcquireSimExclusive()) {
+                var well = _water.Wells[_selectedWellIndex];
+                double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, well.DepthM), 5.0, 1000.0);
+                double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, well.ScreenTopM), 0.0, depth - 1.0);
+                double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, well.ScreenBottomM), top + 1.0, depth);
+                well.DepthM = depth;
+                well.ScreenTopM = top;
+                well.ScreenBottomM = bot;
+                well.QM3PerH = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH), 0.0, 20000.0);
+                well.StartDay = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay), -36500.0, 36500.0);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -247,12 +252,14 @@ namespace LigniteDesktop
             if (_running || _loading) return;
             if (_water == null || _selectedWellIndex < 0 || _selectedWellIndex >= _water.Wells.Count) return;
             int removed = _selectedWellIndex;
-            _water.Wells.RemoveAt(removed);
-            foreach (var p in _water.Pumps) {
-                if (p.WellIndex == removed) p.WellIndex = -1;
-                else if (p.WellIndex > removed) p.WellIndex--;
+            using (AcquireSimExclusive()) {
+                _water.Wells.RemoveAt(removed);
+                foreach (var p in _water.Pumps) {
+                    if (p.WellIndex == removed) p.WellIndex = -1;
+                    else if (p.WellIndex > removed) p.WellIndex--;
+                }
+                _selectedWellIndex = Math.Min(removed, _water.Wells.Count - 1);
             }
-            _selectedWellIndex = Math.Min(removed, _water.Wells.Count - 1);
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -278,14 +285,17 @@ namespace LigniteDesktop
             bool on = PumpEnabledCheck.IsChecked == true;
             int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
             int wellIdx = Math.Clamp(rawWellIdx, -1, w.Wells.Count - 1);
-            int num = w.Pumps.Count + 1;
-            w.Pumps.Add(new WaterPump {
-                Name = $"P{num}",
-                CapacityM3PerH = cap,
-                Enabled = on,
-                WellIndex = wellIdx
-            });
-            _selectedPumpIndex = w.Pumps.Count - 1;
+            int num;
+            using (AcquireSimExclusive()) {
+                num = w.Pumps.Count + 1;
+                w.Pumps.Add(new WaterPump {
+                    Name = $"P{num}",
+                    CapacityM3PerH = cap,
+                    Enabled = on,
+                    WellIndex = wellIdx
+                });
+                _selectedPumpIndex = w.Pumps.Count - 1;
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Added pump P{num} ({cap:F0} m³/h, {(on ? "ON" : "OFF")}).");
@@ -298,11 +308,13 @@ namespace LigniteDesktop
                 Say("Select or add a pump first.");
                 return;
             }
-            var pump = _water.Pumps[_selectedPumpIndex];
-            pump.CapacityM3PerH = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH), 0.0, 20000.0);
-            pump.Enabled = PumpEnabledCheck.IsChecked == true;
-            int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
-            pump.WellIndex = Math.Clamp(rawWellIdx, -1, _water.Wells.Count - 1);
+            using (AcquireSimExclusive()) {
+                var pump = _water.Pumps[_selectedPumpIndex];
+                pump.CapacityM3PerH = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH), 0.0, 20000.0);
+                pump.Enabled = PumpEnabledCheck.IsChecked == true;
+                int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+                pump.WellIndex = Math.Clamp(rawWellIdx, -1, _water.Wells.Count - 1);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Updated pump {_selectedPumpIndex + 1}.");
@@ -313,8 +325,10 @@ namespace LigniteDesktop
             if (_running || _loading) return;
             if (_water == null || _selectedPumpIndex < 0 || _selectedPumpIndex >= _water.Pumps.Count) return;
             int removed = _selectedPumpIndex;
-            _water.Pumps.RemoveAt(removed);
-            _selectedPumpIndex = Math.Min(removed, _water.Pumps.Count - 1);
+            using (AcquireSimExclusive()) {
+                _water.Pumps.RemoveAt(removed);
+                _selectedPumpIndex = Math.Min(removed, _water.Pumps.Count - 1);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Deleted pump {removed + 1}.");
@@ -384,7 +398,8 @@ namespace LigniteDesktop
             try {
                 if (SlopeMetricsText != null) SlopeMetricsText.Text = "Evaluating 3D columns (Bishop/Janbu/Hovland GEO-3) & FEM SSR...";
                 var w = EnsureWater();
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var darcy = _lastDarcyResult;
                 var report = await Task.Run(() => SlopeStability3D.EvaluateCriticalSlopeForTerrain(store, w, darcy, situation));
                 _lastSlopeReport = report;
@@ -392,7 +407,9 @@ namespace LigniteDesktop
                 if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
                 Viewport.ShowSlipSurface = showSlip;
                 UpdateSlopeUi(report);
-                WaterExpander?.BringIntoView();
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
+                if (SlopeExpander != null) SlopeExpander.IsExpanded = true;
+                SlopeExpander?.BringIntoView();
                 Say($"Slope 3D (NON-CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
                 return report;
             } catch (Exception ex) {
@@ -414,7 +431,8 @@ namespace LigniteDesktop
             try {
                 if (SlopeMetricsText != null) SlopeMetricsText.Text = $"Evaluating 3D slope & FEM SSR at ({point.X:F0}, {point.Y:F0}) m...";
                 var w = EnsureWater();
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var darcy = _lastDarcyResult;
                 var report = await Task.Run(() => SlopeStability3D.EvaluateSlopeAtPoint(store, w, darcy, point.X, point.Y, situation));
                 _lastSlopeReport = report;
@@ -422,7 +440,9 @@ namespace LigniteDesktop
                 if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
                 Viewport.ShowSlipSurface = showSlip;
                 UpdateSlopeUi(report);
-                WaterExpander?.BringIntoView();
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
+                if (SlopeExpander != null) SlopeExpander.IsExpanded = true;
+                SlopeExpander?.BringIntoView();
                 Say($"Slope at ({point.X:F0}, {point.Y:F0}) m (NON-CERTIFIED): Bishop Fs={report.PumpedLem.BishopFs:F2}, mu={report.PumpedLem.Geo3Utilization:F2}.");
                 return report;
             } catch (Exception ex) {
@@ -433,6 +453,14 @@ namespace LigniteDesktop
                 _solvingDarcy = false;
                 if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = true;
             }
+        }
+
+        void SlopeInspectBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (ModeSlopeInspect != null) ModeSlopeInspect.IsChecked = true;
+            Say(UiStrings.Current == UiLanguage.De
+                ? "Böschung prüfen: Klicke auf eine beliebige Böschung im 3D-Gelände."
+                : "Inspect slope: click any bench wall in the 3D terrain.");
         }
 
         async Task<McpToolResult> ExecuteSlopeAtPointMcpToolAsync(JsonObject args)
@@ -459,9 +487,14 @@ namespace LigniteDesktop
                     nonCertified = true,
                     synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
-                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    janbuNote = "Simplified Janbu with the empirical correction factor f0 (Janbu 1973; d/L from the slip base chord).",
                     x,
                     y,
+                    centerX = r.CenterX,
+                    centerY = r.CenterY,
+                    localSlopeDeg = r.LocalSlopeDeg,
+                    dominantLayer = r.DominantLayerName,
+                    darcyCoupled = r.DarcyCoupled,
                     situation = r.Situation.ToString(),
                     pumped = new {
                         r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
@@ -482,6 +515,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
@@ -494,11 +528,14 @@ namespace LigniteDesktop
         void UpdateSlopeUi(SlopeStabilityReport r)
         {
             if (SlopeMetricsText == null) return;
+            bool de = UiStrings.Current == UiLanguage.De;
             if (r == null) {
-                SlopeMetricsText.Text = "No slope stability evaluation yet (NON-CERTIFIED).";
+                SlopeMetricsText.Text = UiStrings.Get("SlopeEmptyText");
                 return;
             }
-            string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
+            string status = r.PumpedLem.Geo3Utilization <= 1.0
+                ? (de ? "GEO-3 OK (mu<=1)" : "GEO-3 OK (mu<=1)")
+                : (de ? "GEO-3 ÜBERSCHRITTEN (mu>1)" : "GEO-3 EXCEEDED (mu>1)");
             var flags = new List<string>();
             if (!r.PumpedLem.BishopConverged || !r.PumpedLem.JanbuConverged) flags.Add("LEM non-converged");
             if (r.PumpedLem.FsClamped) flags.Add("Fs clamped");
@@ -506,11 +543,20 @@ namespace LigniteDesktop
             if (!r.PumpedFemSsr.Ok) flags.Add("FEM SSR failed");
             if (r.PumpedFemSsr.DegenerateTetCount > 0) flags.Add($"{r.PumpedFemSsr.DegenerateTetCount} degen tets");
             string flagLine = flags.Count > 0 ? "\nFlags: " + string.Join(" · ", flags) : "";
+            string locLine = de
+                ? $"Ort: ({r.CenterX:F0}, {r.CenterY:F0}) m · Neigung {r.LocalSlopeDeg:F1}° · Hauptschicht: {r.DominantLayerName}"
+                : $"Spot: ({r.CenterX:F0}, {r.CenterY:F0}) m · Slope {r.LocalSlopeDeg:F1}° · Governing layer: {r.DominantLayerName}";
+            string waterNote = !r.DarcyCoupled
+                ? (de
+                    ? $"\nPorenwasserdruck u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (Ohne Darcy-3D-Lauf: konservativer Wasserspiegel ~2 m unter Böschung angenommen -> zuerst 'Darcy 3D lösen' für entwässerte Porenwasserdrücke)."
+                    : $"\nPore pressure u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (No Darcy 3D run yet: assumes conservative water table ~2 m below face -> run 'Solve Darcy 3D' for dewatered pore pressures).")
+                : $"\nPore pressure u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (Darcy 3D coupled).";
             SlopeMetricsText.Text =
                 $"{r.Disclaimer}\n" +
-                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(no f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
-                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(no f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
-                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
+                locLine + waterNote + "\n" +
+                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
+                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
+                $"3D FEM SSR (index, not a limit-state factor): Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
             SlopeMetricsText.BringIntoView();
         }
 
@@ -534,7 +580,12 @@ namespace LigniteDesktop
                     nonCertified = true,
                     synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
-                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    janbuNote = "Simplified Janbu with the empirical correction factor f0 (Janbu 1973; d/L from the slip base chord).",
+                    centerX = r.CenterX,
+                    centerY = r.CenterY,
+                    localSlopeDeg = r.LocalSlopeDeg,
+                    dominantLayer = r.DominantLayerName,
+                    darcyCoupled = r.DarcyCoupled,
                     situation = r.Situation.ToString(),
                     pumped = new {
                         r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
@@ -556,6 +607,7 @@ namespace LigniteDesktop
                         factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
                         degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
                         error = r.PumpedFemSsr.Error,
+                        method = r.PumpedFemSsr.Method, note = "index: fixed yield-fraction rule, about 0.66x a limit-analysis reference on a vertical cut (docs/design/GEOTECH_ORACLES.md); not a limit-state factor",
                         pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
                         unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
                         r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
@@ -611,11 +663,14 @@ namespace LigniteDesktop
                     KCoalMps = Math.Clamp(ParseDoubleInvariant(DarcyKCoalBox?.Text, 5e-6), 1e-11, 1e-2)
                 };
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Solving 3D steady Darcy flow on tet mesh...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var result = await Task.Run(() => DarcyGroundwater.SolveDarcyForTerrain(store, w, opts));
-                _lastDarcyResult = result;
-                _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
-                _waterContour = contour;
+                using (AcquireSimExclusive()) {
+                    _lastDarcyResult = result;
+                    _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
+                    _waterContour = contour;
+                }
 
                 Viewport.SetWaterTable(result.WaterTableSurface);
                 Viewport.SetDrawdownMap(result.DrawdownMapSurface);
@@ -661,7 +716,8 @@ namespace LigniteDesktop
                     UsePumpCurve = TransientPumpCurveCheck?.IsChecked == true
                 };
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Solving transient 3D Darcy flow (backward Euler + SparseCholesky)...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var result = await Task.Run(() => DarcyGroundwater.SolveTransientForTerrain(store, w, opts));
                 _lastTransientResult = result;
                 // Keep _lastDarcyResult synced with the final transient state for downstream couplings & Water Panel pit level
@@ -851,6 +907,7 @@ namespace LigniteDesktop
             } else {
                 WaterPerWellText.Text = "No active wells (place wells in Well mode or add via JSON/MCP).";
             }
+            if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
             WaterExpander?.BringIntoView();
         }
     }

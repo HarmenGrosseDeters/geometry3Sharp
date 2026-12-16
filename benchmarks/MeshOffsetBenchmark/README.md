@@ -12,6 +12,24 @@ dotnet run -c Release --no-build --project benchmarks/MeshOffsetBenchmark -- 3  
 DOTNET_TieredPGO=0 dotnet run -c Release --no-build --project benchmarks/MeshOffsetBenchmark -- certify 3   # isolated CertifyBand + full Compute; add "serial" for one thread
 ```
 
+## Thin-part cost (`thin`, 2026-12-15; cloud container, 4 threads, median of 3)
+
+```
+dotnet run -c Release --no-build --project benchmarks/MeshOffsetBenchmark -- thin 3
+```
+
+The box 1 x 0.7 x 0.5 inset (guide claim "Thin-part cost" in [docs/qa/guide-claims.md](../../docs/qa/guide-claims.md)); the near-limit case starts at `RelativeCellSize` 0.05 and has the retry and the sparse grid off, as in `NearLimitEmpty_CostsAtMostOneRefinement`:
+
+| case | d | ms | status | used cell | tris |
+|---|---:|---:|---|---:|---:|
+| no refinement needed | -0.2 | 42 | Success | 0.05 | 432 |
+| found after a refinement (0.235) | -0.235 | 71 | Success | 0.02937 | 680 |
+| found after a refinement (0.245, thin 0.01) | -0.245 | 205 | Success | 0.01531 | 1900 |
+| near-limit empty, default budget | -0.252 | 495 | NotResolved | 0.0063 | 0 |
+| near-limit empty, budget 1 billion | -0.252 | 4526 | Empty | 0.00315 | 0 |
+
+The default refinement budget stops the near-limit case after one refinement (about 0.5 s, `NotResolved`); without it two more refinements run (about 4.5 s, `Empty`): 7 to 9 times the cost (a reviewer run: 0.75 s against 5.4 s). The first row includes the JIT warm-up, so the small times are noisy (a 3-repetition median); the ratio of the last two rows is the claim. The guide's absolute numbers (1 s, 12.9 s, 24-310 ms) come from an earlier machine and a first grid of 0.4 million nodes.
+
 ## CertifyBand fast bounds (2026-11-26, PR #1651; Intel Xeon @ 2.30 GHz, 2 threads, .NET 10.0.115, `DOTNET_TieredPGO=0`, median of 3)
 
 Comparing `mesh_ops/MeshOffset.cs` on base `04391d3b` (**Before**) against PR #1651 (**After**, `MO-1..MO-4`, `CTB-1/CTB-2`, dynamic `ULoSq` tightening, `BandQueryState`, and `SignWitness` ball-connected sign propagation):

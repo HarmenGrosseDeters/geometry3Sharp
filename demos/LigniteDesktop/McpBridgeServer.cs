@@ -212,8 +212,8 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours.",
-                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
+                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours, 3=cut/fill difference to the original DGM, 4=slope angle classes.",
+                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 4 } }, "mode")),
                 Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
                         ["preset"] = new JsonObject { ["type"] = "string" },
@@ -222,6 +222,10 @@ namespace LigniteDesktop
                         ["targetZ"] = new JsonObject { ["type"] = "number" },
                         ["orbitDist"] = new JsonObject { ["type"] = "number" }
                     })),
+                Tool("set_dig_mode", "Choose how excavator cuts edit the ground: 'exact' (default: exact Boolean difference of the terrain chunk solids and the wheel's reach envelope; a cut that would leave ground overhanging it is refused) or 'grid' (lowers the 1 m height grid).",
+                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "exact", "grid" } } }, "mode")),
+                Tool("get_dig_log", "The last cuts with mode, fall-back reason, time, triangles and removed volumes (exact Boolean, analytic sweep, grid), plus the running totals.",
+                    Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),
                 Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
                     Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
@@ -234,7 +238,14 @@ namespace LigniteDesktop
                 Tool("stop_simulation", "Stop active Auto-Mode or excavator movement.", Schema(new JsonObject())),
                 Tool("shift_dump_conveyor", "Shift the dump bench conveyor laterally (Bandruecken) by offsetM metres.",
                     Schema(new JsonObject { ["offsetM"] = new JsonObject { ["type"] = "number", ["default"] = -30 } })),
-                Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and compute P10/P50/P90 uncertainty.",
+                Tool("place_machine", "Place or relocate an excavator ('excavator') or spreader ('spreader') and its contour-aligned bench conveyor at (x, y) metres.",
+                    Schema(new JsonObject {
+                        ["kind"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "excavator", "spreader" } },
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "low", "high", "fan" } }
+                    }, "kind", "x", "y")),
+                Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
                         ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
@@ -246,8 +257,10 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
                 Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
-                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section [wells: name, x, y, depthM/screenTopM/screenBottomM metadata, qM3PerH, startDay; pumps: name, capacityM3PerH, enabled, wellIndex where >=0 caps well at min(qM3PerH, sum(enabled capacity)) and -1 is pit sump] also the pit water balance, well/pump volumes and energy, drawdown and the 1 m permit line). Same plan, same terrain, same result.",
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section [wells: name, x, y, depthM/screenTopM/screenBottomM metadata, qM3PerH, startDay; pumps: name, capacityM3PerH, enabled, wellIndex where >=0 caps well at min(qM3PerH, sum(enabled capacity)) and -1 is pit sump] also the pit water balance, well/pump volumes and energy, drawdown and the 1 m permit line; the water results are a NON-CERTIFIED / synthetic demo estimate only). Same plan, same terrain, same result. Optional 'timeModel' (shifts, service, overhaul, failures, weather, run-up; assumed values) and 'production' (coalMtPerYear, coalDensityTPerM3, overburdenM3PerTonne: an annual plan that sets the demand factor) add fleetOee, productionUtilisation and productionFeasible to the metrics.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
+                Tool("compare_terrain_epoch", "Compare the loaded terrain with the older Copernicus DEM GLO-30 surface model (flights 2011 to 2015, downloaded at run time on first use, about 30 MB): gross cut and fill per year above a height threshold, on a 30 m grid. NON-CERTIFIED estimate. The result carries the data provider's attribution and disclaimer.",
+                    Schema(new JsonObject { ["thresholdM"] = new JsonObject { ["type"] = "number", ["default"] = 8 }, ["cellM"] = new JsonObject { ["type"] = "number", ["default"] = 30 }, ["intervalYears"] = new JsonObject { ["type"] = "number", ["default"] = 10.4 } })),
                 Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
                 Tool("set_water_well", "Add, update, move, or delete an individual dewatering well without replacing the full mine plan JSON.",
                     Schema(new JsonObject {
@@ -286,7 +299,7 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap.",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
@@ -312,7 +325,7 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
-                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
+                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, NON-CERTIFIED / synthetic, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
                     Schema(new JsonObject {
                         ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },
                         ["boreholes"] = new JsonObject { ["type"] = "integer", ["minimum"] = 3, ["maximum"] = 100, ["default"] = 16 },
@@ -321,7 +334,7 @@ namespace LigniteDesktop
                         ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
                         ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
                     })),
-                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu without f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
+                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu with the Janbu 1973 f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
                     Schema(new JsonObject {
                         ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
                         ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
@@ -346,9 +359,10 @@ namespace LigniteDesktop
                         ["planA"] = new JsonObject { ["type"] = "object" },
                         ["planB"] = new JsonObject { ["type"] = "object" }
                     })),
-                Tool("design_certified_slope", "Build a certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM.",
+                Tool("design_certified_slope", "Build a geometry-certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM. " + DemoLabels.CertifiedSlopeScopeEn,
                     Schema(new JsonObject {
                         ["isCut"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["auto"] = new JsonObject { ["type"] = "boolean", ["default"] = false, ["description"] = "Mixed platform (Directions.Auto): cut where the ground is above the toe level, fill where below; single stage; default toe offset 0." },
                         ["toePolygon"] = new JsonObject { ["type"] = "array" },
                         ["faceSlopeDeg"] = new JsonObject { ["type"] = "number", ["minimum"] = 10, ["maximum"] = 70, ["default"] = 38 },
                         ["toeElevationZ"] = new JsonObject { ["type"] = "number" },
@@ -360,6 +374,7 @@ namespace LigniteDesktop
                         ["safetyDistanceM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 250, ["default"] = 25 },
                         ["applyToTerrain"] = new JsonObject { ["type"] = "boolean", ["default"] = false }
                     })),
+                Tool("undo_terrain_edit", "Undo the latest baked certified design (apply_to_terrain / Apply to terrain): puts back the cells it wrote and its volumes.", Schema(new JsonObject())),
                 Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };

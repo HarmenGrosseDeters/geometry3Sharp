@@ -7,7 +7,7 @@ to [archive](../archive/README.md) when the item is done or dropped.
 
 | Plan | Topic | Former draft PR |
 |---|---|---|
-| [week-2026-12-15.md](week-2026-12-15.md) | draft week plan 2026-12-15 to 2026-12-20: goals, items with lane, exit criterion and tier, owner decisions | — |
+| [week-2026-12-15.md](week-2026-12-15.md) | week plan 2026-12-15 to 2026-12-21 from the 12 work-package plans: items with done-criterion and status, completion per package, owner decisions (replaces the draft of 2026-12-10) | — |
 | [open-work-plan-2026-12-12.md](open-work-plan-2026-12-12.md) | open work plan of 2026-12-12: all open issues and PRs ranked, week order, owner decisions | — |
 | [week-2026-12-08.md](week-2026-12-08.md) | week plan 2026-12-08 to 2026-12-13: lanes, queues, dependencies, open owner decisions | — |
 | [alphawrap-remove-cgal-wrap-and-second-ref.md](alphawrap-remove-cgal-wrap-and-second-ref.md) | remove `external/cgal_wrap.cpp` and evaluate a second alpha-wrap reference | #1260 |

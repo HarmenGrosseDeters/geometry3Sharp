@@ -15,10 +15,73 @@ namespace g3
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, MaxIterations }
         public class Settings
         {
-            public int MaxIterations = 50;
+            /// <summary>Iteration limit, default 200 (50 before #2655; with the default <see cref="EnergyTolerance"/> most solves end far earlier).</summary>
+            public int MaxIterations = 200;
             public double RelativeTolerance = 1e-8;
+            /// <summary>
+            /// Energy-based stop (#2655; default 1e-6 since #2655, 0 = off and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
+            /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
+            /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
+            /// Must be 0 or finite and positive.
+            /// </summary>
+            public double EnergyTolerance = 1e-6;
+            /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
+            public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
+            /// <summary>
+            /// Opt-in (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
+            /// energy E(p) = min over the rotations of E(p, R), whose gradient is -4 L f with f = G(p) - p the fixed-point residual and L the (factored) Laplacian of the global step;
+            /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
+            /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
+            /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
+            /// </summary>
+            public int QuasiNewtonHistory = 0;
+            /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
+            public int QuasiNewtonHalvings = 4;
+            /// <summary>
+            /// When true, the returned mesh of a <c>Success</c> or <c>MaxIterations</c> result is checked for self-intersections
+            /// (<see cref="gs.MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
+            /// Default false: nothing is checked and the result is bit for bit that without this option. ARAP minimizes a smooth energy and has
+            /// no contact term, so on real meshes a deformation of a few edge lengths often crosses the surface through itself
+            /// (docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md: 56 % of the motions of a Thingi10K sample, also when the solve converged).
+            /// The check costs a median 2 % of a solve.
+            /// </summary>
+            public bool CheckSelfIntersections = false;
+            /// <summary>
+            /// When true (this implies the check), a result that intersects although the input does not is not returned as it is: the handle displacements
+            /// are scaled by a fraction t in [0, 1] and the fraction is bisected <see cref="BacktrackSteps"/> times, and the solve of a fraction at which the
+            /// check is clean replaces the result (<see cref="ResultInfo.HandleFraction"/> is that fraction; the handles are then at the scaled
+            /// positions, not at the requested ones). Intersection is not monotone in t, so the fraction is the largest clean one among those tried, not
+            /// the largest clean one; if none is clean it is 0 and the mesh is a copy of the input. Default false.
+            /// </summary>
+            public bool BacktrackToClean = false;
+            /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement; checked only when <see cref="BacktrackToClean"/> is set). Default 6. The trials start from the default start, not from the caller's initial positions.</summary>
+            public int BacktrackSteps = 6;
+            /// <summary>
+            /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
+            /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value sets the iteration limit of each trial to that many, replacing <see cref="MaxIterations"/> for the trials in either direction (a value above <see cref="MaxIterations"/> gives the trials a larger budget than the first solve). A trial only has
+            /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
+            /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
+            /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
+            /// is <c>MaxIterations</c> unless it converged earlier. On the same data the converged pose at the returned fraction is itself clean in 63.7 % of the cases with 20
+            /// iterations and 79.5 % with 50 (the former default of <see cref="MaxIterations"/>, measured before the default became 200 with the energy stop), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
+            /// </summary>
+            public int BacktrackTrialIterations = 0;
+        }
+        /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
+        public enum SelfIntersectionStatus
+        {
+            /// <summary>The option is off, or the solve produced no mesh.</summary>
+            NotChecked,
+            /// <summary>The returned mesh has no self-intersection (exact check).</summary>
+            Clean,
+            /// <summary>The returned mesh intersects itself and the input does not (and no backtracking was requested).</summary>
+            Intersects,
+            /// <summary>The returned mesh intersects itself, but so does the input, so the crossings are not attributed to the deformation and nothing was backtracked.</summary>
+            InputIntersects
         }
         /// <summary>
         /// Success and MaxIterations carry a finite output mesh with exact handle positions;
@@ -37,10 +100,24 @@ namespace g3
             /// <summary>Energy of the returned mesh divided by twice the weighted sum of squared rest edge lengths (dimensionless, equal for all similarities); 0 for a rigid motion. Both are evaluated in the coordinates of each connected component normalized by its own extent, so a mesh of components of different size weights them equally, not by area. NaN when no iteration ran (all vertices are handles).</summary>
             public double Energy = double.NaN;
             public bool Converged { get { return Status == Status.Success; } }
+            /// <summary>Verdict of the self-intersection check of <see cref="Mesh"/>; <c>NotChecked</c> unless <see cref="Settings.CheckSelfIntersections"/> or <see cref="Settings.BacktrackToClean"/> is set.</summary>
+            public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
+            /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> had to scale the motion down (0: the returned mesh is a copy of the input). <see cref="Status"/> belongs to the solve of that fraction: <c>Success</c> with a fraction below 1 means converged at the scaled handles, not at the requested ones, so check this field as well as <see cref="Converged"/>.</summary>
+            public double HandleFraction = 1.0;
+            /// <summary>Number of candidate steps of <see cref="Settings.QuasiNewtonHistory"/> that were evaluated (one local step each, halvings included); 0 when it is off.</summary>
+            public int QuasiNewtonLocalSteps;
+            /// <summary>Number of iterations in which no quasi-Newton candidate lowered the energy and the plain step was taken after the history was cleared; 0 when it is off.</summary>
+            public int QuasiNewtonFallbacks;
+            /// <summary>Number of (s, y) pairs rejected by the curvature test; 0 when it is off.</summary>
+            public int QuasiNewtonSkippedPairs;
         }
 
         /// <summary>Test seam (internal): called for every Anderson candidate with the iteration, the history length it used and the candidate, which it may modify before the safeguard looks at it.</summary>
         internal Action<int, int, double[]> CandidateProbe;
+        /// <summary>Test seam (internal): called for every quasi-Newton candidate with the iteration, the halving index (0 = full step) and the candidate, which it may modify before the energy safeguard looks at it.</summary>
+        internal Action<int, int, double[]> QuasiNewtonCandidateProbe;
+        /// <summary>Test seam (internal): called for every new (s, df) pair with the iteration, the number of stored pairs before it and the two vectors, which it may modify before the curvature test.</summary>
+        internal Action<int, int, double[], double[]> QuasiNewtonPairProbe;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
@@ -178,7 +255,10 @@ namespace g3
         {
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
-                   Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance);
+                   Options.QuasiNewtonHistory >= 0 && Options.QuasiNewtonHistory <= 32 && (Options.QuasiNewtonHistory == 0 || (Options.QuasiNewtonHalvings >= 0 && Options.QuasiNewtonHalvings <= 16)) &&
+                   Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
+                   (Options.EnergyTolerance == 0 || (Options.EnergyTolerance > 0 && MathUtil.IsFinite(Options.EnergyTolerance) && Options.EnergyWindow >= 1 && Options.EnergyWindow <= 100)) &&
+                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20 && Options.BacktrackTrialIterations >= 0));
         }
 
         /// <summary>
@@ -363,6 +443,34 @@ namespace g3
 
         ResultInfo SolveCore(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
         {
+            ResultInfo result = SolveUnchecked(prep, handles, initialPositions);
+            if (result.Mesh == null || !(Options.CheckSelfIntersections || Options.BacktrackToClean)) return result;
+            if (!gs.MeshRepairMetrics.HasSelfIntersections(result.Mesh)) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
+            if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
+            if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.Intersects; return result; }
+            return Backtrack(prep, handles, result);
+        }
+
+        // Bisection of the fraction t of the handle displacement (rest position + t * (target - rest position)); lo is clean (0: the input), hi is not.
+        ResultInfo Backtrack(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, ResultInfo full)
+        {
+            ResultInfo best = null; double lo = 0, hi = 1;
+            for (int step = 0; step < Options.BacktrackSteps; ++step) {
+                double t = 0.5 * (lo + hi);
+                var scaled = new Dictionary<int, Vector3d>(handles.Count);
+                foreach (var h in handles) { Vector3d r = Mesh.GetVertex(h.Key); scaled[h.Key] = r + t * (h.Value - r); }
+                ResultInfo trial = SolveUnchecked(prep, scaled, null, Options.BacktrackTrialIterations);
+                if (trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh)) { best = trial; best.HandleFraction = t; lo = t; }
+                else hi = t;
+            }
+            if (best == null) best = new ResultInfo { Status = Status.Success, Mesh = new DMesh3(Mesh), Iterations = 0, Residual = 0, Energy = 0, HandleFraction = 0 };
+            best.SelfIntersections = SelfIntersectionStatus.Clean;
+            return best;
+        }
+
+        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions, int iterationLimit = 0)
+        {
+            int maxIterations = iterationLimit > 0 ? iterationLimit : Options.MaxIterations;
             var result = new ResultInfo { Status = Status.InvalidInput };
             var ids = prep.Ids; int n = ids.Count; var toIndex = prep.ToIndex;
             if (handles.Count != prep.HandleIds.Count) return result;
@@ -527,9 +635,28 @@ namespace g3
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
             double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
-            double energyNow;
+            double energyNow; double[] energyHistory = null;
+            int qn = Options.QuasiNewtonHistory; int dim = 3 * count;
+            QuasiNewtonMemory memory = null; double[] qnPrevX = null, qnPrevF = null, qnS = null, qnLs = null, qnDf = null, qnLdf = null, qnStep = null; bool qnHave = false;
+            if (qn > 0) {
+                memory = new QuasiNewtonMemory(qn, dim); qnPrevX = new double[dim]; qnPrevF = new double[dim]; qnS = new double[dim]; qnLs = new double[dim]; qnDf = new double[dim]; qnLdf = new double[dim]; qnStep = new double[dim];
+                depth = 0;   // replaces the Anderson acceleration
+            }
+            // v -> L v on the free coordinates, the matrix of the global step (fixed neighbors contribute to the diagonal only).
+            void LaplacianMultiply(double[] v, double[] o)
+            {
+                Array.Clear(o, 0, dim);
+                foreach (var edge in edges) {
+                    int a = free[edge.A], b = free[edge.B];
+                    for (int c = 0; c < 3; ++c) {
+                        double va = a >= 0 ? v[3 * a + c] : 0, vb = b >= 0 ? v[3 * b + c] : 0;
+                        if (a >= 0) o[3 * a + c] += edge.Weight * (va - vb);
+                        if (b >= 0) o[3 * b + c] += edge.Weight * (vb - va);
+                    }
+                }
+            }
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
-            for (int iter = 0; iter < Options.MaxIterations; ++iter) {
+            for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
                 double motion = 0;
                 for (int k = 0; k < count; ++k) {
@@ -544,6 +671,50 @@ namespace g3
                     result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
                     result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                     return result;
+                }
+                if (Options.EnergyTolerance > 0) {
+                    // energy history: energyHistory[iter % window] holds the energy `window` iterations ago when read before it is overwritten
+                    int w = Options.EnergyWindow; if (energyHistory == null) energyHistory = new double[w];
+                    bool stalled = iter >= w && energyHistory[iter % w] - energyNow <= Options.EnergyTolerance * energyNow;
+                    energyHistory[iter % w] = energyNow;
+                    if (stalled) {
+                        result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
+                        result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
+                        return result;
+                    }
+                }
+                if (qn > 0) {
+                    if (qnHave) {
+                        for (int k = 0; k < dim; ++k) { qnDf[k] = residual[k] - qnPrevF[k]; qnS[k] = current[k] - qnPrevX[k]; }
+                        if (QuasiNewtonPairProbe != null) QuasiNewtonPairProbe(iter, memory.Count, qnS, qnDf);
+                        LaplacianMultiply(qnS, qnLs); LaplacianMultiply(qnDf, qnLdf);
+                        memory.TryAdd(qnS, qnLs, qnDf, qnLdf); result.QuasiNewtonSkippedPairs = memory.SkippedPairs;
+                    }
+                    Array.Copy(current, qnPrevX, dim); Array.Copy(residual, qnPrevF, dim); qnHave = true;
+                    bool took = false;
+                    if (memory.Count > 0) {
+                        memory.Direction(residual, qnStep);
+                        double t = 1;
+                        for (int tries = 0; tries <= Options.QuasiNewtonHalvings && !took; ++tries, t *= 0.5) {
+                            for (int k = 0; k < dim; ++k) candidate[k] = current[k] - t * qnStep[k];
+                            if (QuasiNewtonCandidateProbe != null) QuasiNewtonCandidateProbe(iter, tries, candidate);
+                            Store(candidate, trial);
+                            Array.Copy(rotations, trialRotations, n);
+                            double energyCandidate; ++result.QuasiNewtonLocalSteps;
+                            if (LocalStep(trial, trialRotations, out energyCandidate) && energyCandidate <= energyNow) {
+                                took = true; energyNow = energyCandidate;
+                                var swap = rotations; rotations = trialRotations; trialRotations = swap;
+                                Array.Copy(candidate, current, dim); Array.Copy(trial, positions, n);
+                            }
+                        }
+                        if (!took) { ++result.QuasiNewtonFallbacks; memory.Clear(); }
+                    }
+                    if (!took) {
+                        Array.Copy(plain, current, dim);
+                        Store(current, positions);
+                        if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
+                    }
+                    continue;
                 }
                 bool residualGrew = false;
                 if (depth > 0) {
@@ -593,6 +764,55 @@ namespace g3
             result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
             result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.MaxIterations;
             return result;
+        }
+
+        /// <summary>
+        /// Limited-memory inverse-Hessian approximation of <see cref="Settings.QuasiNewtonHistory"/>: pairs (s, y) with s the step and y the gradient change, in the metric of the
+        /// Laplacian L (initial matrix L^-1). Stored as s, L s, y = -L df and L^-1 y = -df for the residual change df (gradient = -L f), so a direction needs only dot products.
+        /// </summary>
+        internal sealed class QuasiNewtonMemory
+        {
+            readonly int capacity, dim; readonly double[][] S, LS, Y, YT; readonly double[] rho, alpha;
+            int head, count;
+            public int SkippedPairs;
+            public QuasiNewtonMemory(int capacity, int dim)
+            {
+                this.capacity = capacity; this.dim = dim;
+                S = new double[capacity][]; LS = new double[capacity][]; Y = new double[capacity][]; YT = new double[capacity][];
+                for (int i = 0; i < capacity; ++i) { S[i] = new double[dim]; LS[i] = new double[dim]; Y[i] = new double[dim]; YT[i] = new double[dim]; }
+                rho = new double[capacity]; alpha = new double[capacity];
+            }
+            public int Count { get { return count; } }
+            public void Clear() { head = 0; count = 0; }
+            /// <summary>Adds the pair of step s (L s = ls) and residual change df (L df = ldf); rejected (counted in <see cref="SkippedPairs"/>) unless s^T y > 0 with y = -ldf and (s^T y)^2 > 1e-24 |s|^2 |y|^2.</summary>
+            public bool TryAdd(double[] s, double[] ls, double[] df, double[] ldf)
+            {
+                double sy = 0, ss = 0, yy = 0;
+                for (int k = 0; k < dim; ++k) { sy -= s[k] * ldf[k]; ss += s[k] * s[k]; yy += ldf[k] * ldf[k]; }
+                if (!(sy > 0 && sy * sy > 1e-24 * ss * yy) || !MathUtil.IsFinite(sy)) { ++SkippedPairs; return false; }
+                int slot;
+                if (count == capacity) { slot = head; head = (head + 1) % capacity; } else { slot = (head + count) % capacity; ++count; }
+                for (int k = 0; k < dim; ++k) { S[slot][k] = s[k]; LS[slot][k] = ls[k]; Y[slot][k] = -ldf[k]; YT[slot][k] = -df[k]; }
+                rho[slot] = 1.0 / sy;
+                return true;
+            }
+            /// <summary>Writes into <paramref name="qt"/> the step H g to subtract from the position, for the residual f (gradient g = -L f): qt starts as L^-1 g = -f and the two-loop recursion of Nocedal 1980 runs on it.</summary>
+            public void Direction(double[] residual, double[] qt)
+            {
+                for (int k = 0; k < dim; ++k) qt[k] = -residual[k];
+                for (int i = count - 1; i >= 0; --i) {
+                    int p = (head + i) % capacity; double a = 0;
+                    for (int k = 0; k < dim; ++k) a += LS[p][k] * qt[k];
+                    a *= rho[p]; alpha[p] = a;
+                    for (int k = 0; k < dim; ++k) qt[k] -= a * YT[p][k];
+                }
+                for (int i = 0; i < count; ++i) {
+                    int p = (head + i) % capacity; double b = 0;
+                    for (int k = 0; k < dim; ++k) b += Y[p][k] * qt[k];
+                    b *= rho[p]; double c = alpha[p] - b;
+                    for (int k = 0; k < dim; ++k) qt[k] += S[p][k] * c;
+                }
+            }
         }
 
         // Removes and returns the oldest history vector (its array is reused for the newest one).

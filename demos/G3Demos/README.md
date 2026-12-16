@@ -110,3 +110,7 @@ code path of the UI) and writes one line per case: `... <cases.json> <name regex
 
 The library project excludes `demos/**` from its compile items (`geometry3Sharp_netstandard.csproj`), as it does for
 `tests/`, `benchmarks/` and `tools/`; nothing else in the library or its package changes.
+
+## Size-relative inputs and the time limit
+
+Distances and tolerances of the Contouring offset, Tolerance-band, Terrain offset and Certified remeshing tabs can be given as a fraction of the model's largest extent (a checkbox), so an uploaded model of any size needs no unit guessing. A run is synchronous in single-threaded WebAssembly, so a button cannot interrupt it; the Repair, Contouring (offset) and Terrain offset tabs take a **time limit** instead, wired to the library's `CancelF`. The Repair tab also shows `ExactResolveReason` and `TopologyChanged`; the offset shows `SuggestedCellSize` and `RefinementLimited`.

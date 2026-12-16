@@ -85,7 +85,7 @@ namespace gs
         public int TrianglesBefore, TrianglesAfter;
         /// <summary> time of the repair or repairs of this input, in milliseconds (without the self-intersection check of a MeshAutoRepair copy, which Report.RepairMilliseconds includes) </summary>
         public long Milliseconds;
-        /// <summary> MeshRobustRepair.ResultReason of the repair that was used (eg "self-intersections": its solidify result is not clean, and the run goes on with it); empty where that repair is clean, and always empty for "MeshAutoRepair" and "MeshMiteredOffset". The final check of the result (Report.Clean, Report.NotCleanReason) reports the defects the result still has (a union can swallow the defective region, so the result can be clean while ResultReason is not) </summary>
+        /// <summary> MeshRobustRepair.ResultReason of the repair that was used ("" for every clean repair, and always empty for "MeshAutoRepair" and "MeshMiteredOffset"; an unclean MeshRobustRepair returns Apply() false and is refused with Status OpenInput) </summary>
         public string ResultReason = "";
     }
 
@@ -600,10 +600,9 @@ namespace gs
             AutoRepair = 1,
             /// <summary>
             /// MeshAutoRepair, and if the copy is still not closed, MeshRobustRepair of the input (it may solidify or wrap: the geometry
-            /// can change). A MeshRobustRepair result is used only if its Apply() is true: a refused one (false, eg ThinShellWrap, a lost part,
-            /// NestingAmbiguous, ScaleDisparity (a clean mesh flagged only by the degenerate-area diagnostic, components far apart compared with their size); the mesh may be closed but is not a repair of the input) is not used and the run fails with Status OpenInput,
-            /// Error naming the ResultReason.
-            /// MeshRobustRepair returns Apply() true also for an unclean solidify result (ResultReason = SolidifyReason, eg self-intersections); the pipeline uses such a winding-closed result, Report.RepairedInputs[].ResultReason names the reason, and the final check of the result (Report.Clean, Report.NotCleanReason) reports its defects. A MeshAutoRepair copy that self-intersects where the input does not is refused as with AutoRepair
+            /// can change). A MeshRobustRepair result is used only if its Apply() is true: a refused one (false, eg an unclean solidify or wrap such as self-intersections, ThinShellWrap, a lost part,
+            /// NestingAmbiguous, ScaleDisparity (a clean mesh flagged only by the degenerate-area diagnostic, components far apart compared with their size); the mesh may be closed but is not a clean repair of the input) is not used and the run fails with Status OpenInput,
+            /// Error naming the ResultReason. A MeshAutoRepair copy that self-intersects where the input does not is refused as with AutoRepair
             /// (Status OpenInput), without falling back to MeshRobustRepair
             /// </summary>
             AutoRepairThenRobust = 2,
@@ -1149,6 +1148,10 @@ namespace gs
         public ExactMeshBoolean.BooleanStatus BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
         /// <summary> what the last Compute() did (set also when it failed, as far as it got) </summary>
         public SolidBooleanReport Report = new SolidBooleanReport();
+
+        // the Error of ExactMeshBoolean for an open input names AllowOpenMeshes, which this pipeline sets itself and does not expose;
+        // its own text names the options it has (InputRoles, InputRepair) (#2651; a constant, like ExactMeshPartition's, #2291)
+        const string OpenInputText = "an input mesh is not closed (every edge used equally often in both directions). State what the input is: an open cutting surface used as the tool of a Difference gets the role Sheet (InputRoles); a solid with holes can be repaired (InputRepair = AutoRepair or AutoRepairThenRobust); a repair of a cutting surface cuts nothing";
 
         public SolidBooleanPipeline(IEnumerable<DMesh3> inputs, ExactMeshBoolean.Operations op)
         {
@@ -2338,7 +2341,7 @@ namespace gs
                             if (op.ExactWinding != null && k < op.ExactWinding.Length && !op.ExactWinding[k] && !isSheet(active[k]))
                                 open.Add(active[k].ToString(System.Globalization.CultureInfo.InvariantCulture));
                         if (open.Count == 0)
-                            return fail(PipelineStatus.OpenInput, "an input is not closed (InputRepair is Refuse): " + op.Error, total);
+                            return fail(PipelineStatus.OpenInput, "an input is not closed (InputRepair is Refuse): " + OpenInputText, total);
                         return fail(PipelineStatus.OpenInput, (open.Count == 1 ? "input " : "inputs ") + string.Join(", ", open) + (open.Count == 1 ? " is" : " are") +
                             " not closed (InputRepair is Refuse). State what the input is: an open cutting surface used as the tool of a Difference gets the role Sheet (InputRoles); " +
                             "a solid with holes can be repaired (InputRepair = AutoRepair or AutoRepairThenRobust; a repair of a cutting surface cuts nothing)", total);
@@ -2412,7 +2415,7 @@ namespace gs
                     if (op.Status == ExactMeshBoolean.BooleanStatus.SheetRefused && op.SheetWitnessMesh >= 0 && op.SheetWitnessMesh < active.Count)
                         refusedInput = active[op.SheetWitnessMesh];
                     captureSheetWitness(op);
-                    return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + op.Error, total);
+                    return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
                 }
                 Report.InsideOutCells = op.InsideOutCells;
                 Report.InsideOutUndecided = op.InsideOutUndecided;
@@ -4130,7 +4133,7 @@ namespace gs
             if (op.Status != ExactMeshBoolean.BooleanStatus.Success && !thinOnly) {
                 Report.RoundingRemoved = acc.AllRemoved;
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;
-                return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + op.Error, total);
+                return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
             }
             if (checkInsideOut) {
                 int insideOutCount = singleRawRightIndex >= 0 && op.InsideOutCellsOfInput != null && op.InsideOutCellsOfInput.Length > 1

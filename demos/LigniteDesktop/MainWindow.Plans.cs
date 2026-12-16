@@ -49,7 +49,7 @@ namespace LigniteDesktop
         string ApplyPlan(MinePlan p)
         {
             var o = p.Options;
-            int preset = Array.FindIndex(ExcavatorSpec.Presets, s => s.Name == o.ExcavatorPreset);
+            int preset = Array.IndexOf(ExcavatorSpec.Presets, ExcavatorSpec.FindPreset(o.ExcavatorPreset));
             ExcavatorCombo.SelectedIndex = preset < 0 ? 0 : preset;
             _spec = ExcavatorSpec.Presets[preset < 0 ? 0 : preset];
             MethodCombo.SelectedIndex = (int)o.Method;
@@ -74,7 +74,7 @@ namespace LigniteDesktop
             RebuildPlan();
             RefreshOverlay();
             if (_store == null || string.IsNullOrEmpty(p.Terrain.Id)) return "";
-            return MinePlan.TerrainRefOf(_store).Id == p.Terrain.Id ? "" : "The plan was made on a different terrain (" + p.Terrain.Summary + "); points may lie outside the loaded area.";
+            return MinePlan.TerrainRefOf(_store).Id == p.Terrain.Id ? "" : "The plan was made on a different terrain state (" + p.Terrain.Summary + "): another region or heights changed by mining or design; points may lie outside the loaded area or on different ground.";
         }
 
         void SavePlan_Click(object sender, RoutedEventArgs e)
@@ -118,7 +118,7 @@ namespace LigniteDesktop
                     baseline.Water = new PlanWater();
                 }
                 if (PlanComparisonText != null) PlanComparisonText.Text = $"Comparing '{baseline.Name}' vs '{current.Name}'...";
-                var storeCopy = _store.Clone();
+                var storeCopy = CloneLiveStore();
                 var rep = await Task.Run(() => PlanComparator.Compare(storeCopy, baseline, current));
                 UpdateComparisonUi(rep);
                 Say($"{rep.Disclaimer}: {rep.Summary}");
@@ -142,6 +142,7 @@ namespace LigniteDesktop
                 $"A ({rep.PlanA.Name}): Coal {rep.PlanA.CoalDeliveredBankM3:N0} m³ | Water {rep.PlanA.WaterEnergyKWh:N0} kWh | Pit {rep.PlanA.PitWaterLevelZ:F1}m | Fs {rep.PlanA.PumpedBishopFs:F2}\n" +
                 $"B ({rep.PlanB.Name}): Coal {rep.PlanB.CoalDeliveredBankM3:N0} m³ | Water {rep.PlanB.WaterEnergyKWh:N0} kWh | Pit {rep.PlanB.PitWaterLevelZ:F1}m | Fs {rep.PlanB.PumpedBishopFs:F2}\n" +
                 $"Delta (B - A)   : Coal {rep.Delta.CoalDeliveredBankM3:+0;-0;0} m³ | OB {rep.Delta.OverburdenDeliveredBankM3:+0;-0;0} m³ | Energy {rep.Delta.WaterEnergyKWh:+0;-0;0} kWh | Fs {rep.Delta.PumpedBishopFs:+0.000;-0.000;0.000}";
+            if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
             PlanComparisonText.BringIntoView();
         }
 
@@ -163,7 +164,7 @@ namespace LigniteDesktop
                     planA.Name = "baseline_unpumped";
                     planA.Water = new PlanWater();
                 }
-                var copy = _store.Clone();
+                var copy = CloneLiveStore();
                 var rep = await Task.Run(() => PlanComparator.Compare(copy, planA, planB));
                 UpdateComparisonUi(rep);
                 return new McpToolResult { Text = JsonSerializer.Serialize(new {
@@ -212,7 +213,7 @@ namespace LigniteDesktop
                         if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                         MinePlan p = args["plan"] is JsonObject po ? MinePlan.FromJson(po.ToJsonString()) : _plans.Load(args["name"]?.GetValue<string>() ?? "");
                         if (args["steps"] != null) p.Simulation.Steps = Math.Clamp(args["steps"].GetValue<int>(), 1, 43200);
-                        var copy = _store.Clone();   // on the UI thread: the live terrain is not changed by the run
+                        var copy = CloneLiveStore();   // cloned under AcquireExclusive so live terrain & ExactWorld are consistent
                         var m = await Task.Run(() => PlanEvaluator.EvaluateInPlace(copy, p));
                         if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) {
                             _water = p.Water;

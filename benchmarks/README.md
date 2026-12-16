@@ -26,7 +26,8 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [MeshMiteredOffsetThingi](MeshMiteredOffsetThingi/README.md) | `MeshMiteredOffset` Outward and Inward on a seeded sample of clean Thingi10K solids, judged by `MiteredOffsetOracle` and the cleanliness checks; failure rates by mode, distance and class (manual workflow `mitered-offset-thingi.yml`) |
 | [MeshOffsetThingi](MeshOffsetThingi/README.md) | `MeshOffset` (SDF + dual contouring) Outward and Inward on the same Thingi10K sample: status, closed / clean, `SelfIntersectionFree`, `BandCertified`, runtime, refusals with a repaired second column, Hausdorff to the mitered result (manual workflow `mesh-offset-thingi.yml`) |
 | [RepairFidelityThingi](RepairFidelityThingi/README.md) | `MeshRobustRepair` on the 4476 self-intersecting Thingi10K models: volume change, IoU and Hausdorff distance of the result against the input; outlier rates and worst cases (manual workflow `repair-fidelity-thingi.yml`) |
-| [RealDataModulesThingi](RealDataModulesThingi/README.md) | geodesic distances, ARAP, biharmonic deformation, hole filling and TPMS lattices on the clean Thingi10K models: oracle violations (defect classes) with rates and worst cases (manual workflow `real-data-modules-thingi.yml`) |
+| [RealDataModulesThingi](RealDataModulesThingi/README.md) | geodesic distances, ARAP, biharmonic deformation, hole filling and TPMS lattices on the clean Thingi10K models: oracle violations (defect classes) with rates and worst cases (manual workflow `real-data-modules-thingi.yml`); `scanned_sets.py` adds Objaverse (CC-BY/CC0) and Google Scanned Objects as sets for the repair and the other modules (manual workflow `real-data-scanned-sets.yml`) |
+| [RemeshReference](RemeshReference/README.md) | black-box comparison of `Remesher` with the pmp-library isotropic remesher (MIT) on the clean Thingi10K models, judged by module `remesh_ext` of RealDataModulesThingi (manual workflow `remesh-pmp-reference.yml`) |
 | [BooleanComparison](BooleanComparison/README.md) | `ExactMeshBoolean` vs. external boolean engines (CGAL, Geogram, Manifold) across Thingi10K & ABC pairs |
 | [BooleanInputOrder](BooleanInputOrder/README.md) | `ExactMeshBoolean` and `SolidBooleanPipeline` under reorderings of the input triangles and vertex ids, stage by stage, on procedural near-coincident plates |
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
@@ -66,6 +67,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
+| [MedialAxisPruningSpike](MedialAxisPruningSpike/README.md) | Research track 3 spike ([#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782), [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428)): stopped, cause understood: extraction dominates runtime (~98 %); branch reduction holds on noisy input (0.47 vs LP5x) but not on clean input; coverage collapse on 985343/1505021/1601406; re-openable lead: carried-flow pruning on noisy input, conditional on a faster medial extractor |
 | [SharpFeatureProbe](SharpFeatureProbe/README.md) | Measure-first probe for sharp-feature recovery in `MeshAlphaWrap` |
 | [SolidifyBenchmark](SolidifyBenchmark/README.md) | Time and result hashes for `MeshWindingNumberSolidify` |
 | [ReducerBenchmark](ReducerBenchmark/README.md) | Cost of certified deviation bounds (`Reducer.MaxDeviation`, `TriangleDeviationBounds`) and fold-over checks |
@@ -82,11 +84,14 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [Meshing2Benchmark](Meshing2Benchmark/README.md) | Acceptance gates, golden rows, and ALKIS/Herne corpora for `DelaunayMesh2` / `ConstrainedDelaunayMesh2` / `QualityMesh2` |
+| [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
 | [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |
 | [OracleSourcePilot](OracleSourcePilot/README.md) | Constrained-edge source coverage diagnostics for the 2D meshing oracle |
 | [TetMeshBenchmark](TetMeshBenchmark/README.md) | `MeshTetrahedralization` insertion rates, dihedral quality, size control, and crease recovery |
+| [TetCdtCensus](TetCdtCensus/README.md) | P4(c) step 0 census: PLC validity, input dihedral, cap faces, thin ratio and the segments / facets the Delaunay tetrahedralization of the vertices lacks (runner workflow `tet-cdt-census.yml`) |
+| [TetCdtReference](TetCdtReference/README.md) | P4(c) step 1 reference (milestones 1 to 3): exact rational segment recovery, facet recovery by the classical route and by the cavity route with its own predicates and a brute-force Delaunay tetrahedralization; selftest with property checks, known results and hand mutants |
 | [PolyhedralCutCellMesherBenchmark](PolyhedralCutCellMesherBenchmark/README.md) | `PolyhedralCutCellMesher` conformity, volume conservation, solver-readiness metrics, and `UniformGrid` / `AdaptiveOctree` scaling (`32^3`, `Octree5..5`, `Icosphere1` depth 4–5) |
 | [CrossFieldBenchmark](CrossFieldBenchmark/README.md) | `CrossField` solve times and smoothness on procedural closed shapes |
 | [QuadRemeshBenchmark](QuadRemeshBenchmark/README.md) | `CrossField`, `PositionField`, and `QuadRemesher` stage 2 quality and timing |
@@ -150,6 +155,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [CcdBenchmark](CcdBenchmark/README.md) | `ContinuousCollision` and `MeshSweepCollision` throughput and interval-path scaling |
 | [QuadtreeBenchmark](QuadtreeBenchmark/README.md) | `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d` queries |
 | [TerrainBenchmark](TerrainBenchmark/README.md) | Terrain slope design, DGM-to-TIN, offsets, safety lines, and cell volumes on open geodata |
+| [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |
 | [SparseCholeskyBenchmark](SparseCholeskyBenchmark/README.md) | `SparseCholesky` AMD ordering, symbolic/numeric factorization, and solve timings |

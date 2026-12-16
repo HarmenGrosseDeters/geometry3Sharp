@@ -407,7 +407,7 @@ namespace gs
         }
 
         // the distance of two points without squaring the components (which is zero below 1e-162 and infinity above 1e154)
-        static double EdgeLength(Vector3d a, Vector3d b)
+        internal static double EdgeLength(Vector3d a, Vector3d b)
         {
             Vector3d d = b - a;
             double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
@@ -425,11 +425,14 @@ namespace gs
                 Simplify = false,   // pinned: uniform output
                 Bounds = new AxisAlignedBox3d(octree.Origin, octree.Origin + octree.LeafCount * octree.LeafCellSize * Vector3d.One),
                 CandidateCells = octree.SurfaceCells,
-                NodeValueF = octree.NodeValue
+                NodeValueF = octree.NodeValue,
+                UnpropagatedNodeValueF = octree.UnpropagatedNodeValue
             };
             // tolerances relative to the grid edge (coarse or fine)
             dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                 Hermite(EdgeLength(a, b), a, b, p, out point, out normal);
+            dc.HermiteLazyF = (Vector3d a, Vector3d b, Func<Vector3d> crossingF, out Vector3d point, out Vector3d normal) =>
+                HermiteLazy(EdgeLength(a, b), a, b, crossingF, out point, out normal);
             dc.RecordCertificateData = ComputeTopologyCertificate;
             if (detectHidden) {
                 dc.HiddenGapF = (a, b) => HiddenGap(EdgeLength(a, b), a, b);
@@ -1149,6 +1152,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
+                dc.UnpropagatedFineNodeValueF = fine.UnpropagatedNodeValue;
                 if (SkipFinalGapCheck && used >= maxLevels) {
                     dc.HiddenGapF = null;
                     dc.HiddenWallF = null;
@@ -1198,6 +1202,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
+                dc.UnpropagatedFineNodeValueF = fine.UnpropagatedNodeValue;
                 if (SkipFinalGapCheck) {
                     // gap refinement has already exited above; callers that set SkipFinalGapCheck do not read hidden edges
                     dc.HiddenGapF = null;
@@ -1319,16 +1324,25 @@ namespace gs
         /// </summary>
         public bool Hermite(double cellSize, Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal)
         {
-            point = p; normal = Vector3d.Zero;
+            return HermiteLazy(cellSize, a, b, () => p, out point, out normal);
+        }
+
+        internal bool HermiteLazy(double cellSize, Vector3d a, Vector3d b, Func<Vector3d> crossingF, out Vector3d point, out Vector3d normal)
+        {
+            point = Vector3d.Zero; normal = Vector3d.Zero;
             Vector3d origin, dir;
             List<Hit> hits = collect_hits(cellSize, a, b, 0.01 * cellSize, out origin, out dir);
 
             // With a single surface on the edge, that surface is the boundary. With several, find where the
             // field crosses the iso-value between them and use the transition closest to p.
             int best = -1;
+            Vector3d p = Vector3d.Zero;
+            bool haveP = false;
             if (hits.Count == 1) {
                 best = 0;
             } else if (hits.Count > 1) {
+                p = crossingF();
+                haveP = true;
                 bool insideBefore = true;
                 double bestDist = double.MaxValue;
                 double tp = (p - origin).Dot(dir);
@@ -1350,6 +1364,9 @@ namespace gs
                 }
             }
 
+            if (!haveP)
+                p = crossingF();
+            point = p;
             // fallback: nearest input point
             double bestDistSqr = double.MaxValue;
             for (int mi = 0; mi < Meshes.Length; ++mi) {

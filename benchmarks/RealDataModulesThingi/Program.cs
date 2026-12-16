@@ -2,7 +2,7 @@
 // One process = one case (clean closed Thingi10K model x module); one JSON row on stdout (ids, sizes, verdict, ratios, defect classes; never a
 // coordinate or a mesh). The driver is thingi_modules.py (README.md).
 //
-//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]
+//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair> [budget_s]
 //
 // Every module has oracles that need no external tool. A violated oracle is a defect class: it is put into the row's "defects" (class -> worst value) and
 // the summary counts it per module; a clean row has none. The verdict is "ok" (no defect), "defects", "refused" (the library says no and says so: a status, not a
@@ -30,7 +30,7 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
@@ -51,8 +51,11 @@ static partial class Program
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
+                case "remesh_ext": RemeshExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
+                case "repair": RepairModule(mesh, diag, seed); break;
+                case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
@@ -602,7 +605,7 @@ static partial class Program
     // ---------------------------------------------------------------- tpms
     // The model is the DomainMesh of a lattice: a closed manifold solid with positive volume. Two lattices (gyroid sheet at 30 %, Schwarz D skeletal at 40 %) on the cell size
     // diag / 6 (12 cubes per cell). Oracles: Status Ok (or NotResolved: refused with the message, counted separately; any other status is a defect), the mesh passes
-    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most a quarter cube, the linear interpolation of the marching cubes edges),
+    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most half a cube plus the sliver guard (2/256 cube; proof in docs/guides/contouring-and-offsets.md), the linear interpolation of the marching cubes edges),
     // volume of the lattice over the volume of the domain equals RealizedVolumeFraction, a second Compute on the same instance and a fresh instance give the same bits.
     // The realized fraction against the target is reported (in the domain it depends on the cell count: ratio and domain size in cells are in the row).
     static void Tpms(DMesh3 mesh, double diag, ulong seed)
@@ -622,7 +625,9 @@ static partial class Program
             row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_status"] = t.Status.ToString();
             row[name + "_realized"] = t.RealizedVolumeFraction; row[name + "_target"] = frac; row[name + "_wall"] = t.MeanWallThickness; row[name + "_cubes"] = t.CellsEvaluated;
             if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
-            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
+            // a domain that holds no lattice at all (thinner than a cube: no cube of the grid inside) is a documented refusal (#2658), not a defect
+            bool emptyDomain = t.Status == TpmsStatus.ContouringFailed && t.Message == "the lattice is empty in this domain";
+            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge || emptyDomain) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
             if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
             DMesh3 res = t.Mesh;
             row[name + "_tris"] = res.TriangleCount;
@@ -642,7 +647,7 @@ static partial class Program
                 if (tree.IsInside(p)) continue;
                 tree.FindNearestTriangle(p, out double d2);
                 double dist = Math.Sqrt(d2) / cube;
-                if (dist > 0.25) { ++outside; worst = Math.Max(worst, dist); }
+                if (dist > 0.5 + 2.0 / 256) { ++outside; worst = Math.Max(worst, dist); }   // the proven bound: half a cube plus the two Snap of the sliver guard (PR 2928, #2658; was a quarter cube, an assumption)
             }
             row[name + "_outside_domain_vertices"] = outside; row[name + "_outside_worst_cubes"] = worst;
             if (outside > 0) Defect(name + "_outside_domain", worst);
@@ -753,6 +758,8 @@ static partial class Program
         if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
         DMesh3 a = builder.Meshes[0];
         for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
+        // G3_WELD=1 (the scanned-sets workflow, OBJ files of scans: the reader keeps a vertex per texture seam, so the surface is open along the seams): join the coincident edges first
+        if (Environment.GetEnvironmentVariable("G3_WELD") == "1") new MergeCoincidentEdges(a).Apply();
         return a;
     }
 }

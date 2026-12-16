@@ -122,7 +122,8 @@ namespace geometry3Sharp.Tests
             Assert.True(weak.DaysPumpsAtLimit > 100, System.Text.Json.JsonSerializer.Serialize(weak));
             Assert.True(weak.StandingWaterEndM3 > 0 && weak.WaterLevelEndZ > weak.SumpFloorZ && weak.PeakDepthOnFloorM > 0);
             Assert.True(weak.SumpPumpedM3 <= weak.SumpPumpCapacityM3PerDay * 120 + 1e-6);
-            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 12000.0))).Water;
+            // Unmodified PitTerrain() Day-30 storm + seepage inflow is ~293,000 m3/d (~12,204 m3/h); 13,000 m3/h = 312,000 m3/d clears it without hitting pump limit
+            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 13000.0))).Water;
             Assert.Equal(0, strong.DaysPumpsAtLimit);
             Assert.True(strong.StandingWaterEndM3 < 1e-6);
             var w0 = Water(0); w0.Pumps.Clear(); w0.HorizonDays = 1500;
@@ -943,6 +944,103 @@ namespace geometry3Sharp.Tests
             Assert.Contains(slope.Diagnostics, d => d.Contains("Point inspection", StringComparison.OrdinalIgnoreCase));
         }
 
+        // Janbu (1973) f0 = 1 + b1 (d/L - 1.4 (d/L)^2), b1 = 0.69 (c only), 0.31 (c-phi), 0.15 (phi only); Abramson et al., Slope Stability and Stabilization Methods.
+        // The published chart anchors are the formula values; no worked example with a full slope (and its Fs) was found that could be reproduced here.
+        static List<(double s, double zb)> ParabolicBase(double len, double depth, int n, double rotationRad = 0.0)
+        {
+            var pts = new List<(double, double)>();
+            for (int i = 0; i <= n; ++i) {
+                double t = (double)i / n, s = t * len, z = -4.0 * depth * t * (1.0 - t);
+                pts.Add((s * Math.Cos(rotationRad) - z * Math.Sin(rotationRad), s * Math.Sin(rotationRad) + z * Math.Cos(rotationRad)));
+            }
+            return pts;
+        }
+
+        [Theory]
+        [InlineData(100.0, 0.0, 1.0)]       // c only: resistance has no friction part
+        [InlineData(50.0, 50.0, 0.31)]      // c-phi
+        [InlineData(0.0, 100.0, 0.15)]      // phi only
+        public void JanbuF0_FollowsThePublishedFormulaForEachSoilType(double cohesive, double frictional, double b1Marker)
+        {
+            double b1 = cohesive > 0 && frictional == 0 ? 0.69 : b1Marker;
+            // base on a parabola 10 m deep over a 100 m chord: d/L = 0.1 exactly (the parabola's largest distance from its chord is its sagitta)
+            double f0 = SlopeStability3D.JanbuF0(ParabolicBase(100.0, 10.0, 200), cohesive, frictional, out double dOverL);
+            Assert.Equal(0.1, dOverL, 9);
+            Assert.Equal(1.0 + b1 * (0.1 - 1.4 * 0.01), f0, 9);
+            // the same slide rotated in its plane gives the same d/L and f0
+            double f0r = SlopeStability3D.JanbuF0(ParabolicBase(100.0, 10.0, 200, 0.12), cohesive, frictional, out double dOverLr);
+            Assert.Equal(dOverL, dOverLr, 9);
+            Assert.Equal(f0, f0r, 9);
+        }
+
+        [Fact]
+        public void JanbuF0_IsOneWithoutAChord_AndFlatOrPlanarBasesHaveNoDepth()
+        {
+            Assert.Equal(1.0, SlopeStability3D.JanbuF0(null, 1, 1, out _));
+            Assert.Equal(1.0, SlopeStability3D.JanbuF0(new List<(double, double)> { (3.0, 1.0) }, 1, 1, out _));
+            Assert.Equal(1.0, SlopeStability3D.JanbuF0(new List<(double, double)> { (3.0, 1.0), (3.0, 5.0) }, 1, 1, out double d0));   // no extent along the slide
+            Assert.Equal(0.0, d0);
+            double f0 = SlopeStability3D.JanbuF0(new List<(double, double)> { (0.0, 0.0), (10.0, -4.0), (20.0, -8.0) }, 1, 1, out double dl);
+            Assert.Equal(1.0, f0, 12); Assert.Equal(0.0, dl, 12);
+            // a base with no resistance at all still gets the c-phi value (no division by zero)
+            Assert.Equal(1.0 + 0.31 * (0.1 - 0.014), SlopeStability3D.JanbuF0(ParabolicBase(100.0, 10.0, 20), 0.0, 0.0, out _), 9);
+        }
+
+        [Fact]
+        public void SlopeStability3D_Janbu_AppliesF0ToTheSimplifiedResult_AndExposesTheParts()
+        {
+            // concave (bowl) slip base along x: 100 m long over 12 m depth
+            Func<double, double> bowl = x => 40.0 - 0.12 * x - 4.0 * 12.0 * (x / 100.0) * (1.0 - x / 100.0);   // tilted so the driving force is not zero (a symmetric bowl has none now that passive-toe columns count)
+            var r = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 40.0, 25, 4,
+                (x, y) => 60.0 + 0.0 * x, (x, y) => bowl(x), 0.0,
+                (_, _, _) => (20.0, 25.0, 25.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+            Assert.True(r.JanbuConverged);
+            Assert.True(r.JanbuDepthToLength > 0.0);
+            Assert.True(r.JanbuF0 > 1.0 && r.JanbuF0 < 1.35);
+            Assert.Equal(r.JanbuFsUncorrected * r.JanbuF0, r.JanbuFs, 9);
+            Assert.False(r.FsClamped);
+        }
+
+        [Fact]
+        public void SlopeStability3D_Hovland_CohesionActsOnTheSlopedBaseArea()
+        {
+            // planar base at beta, phi = 0, dry: Fs = c / (cos(beta) * gamma * h * sin(beta)) (base area = plan area / cos(beta); W = gamma * h * plan area)
+            double beta = 20.0 * Math.PI / 180.0, tanB = Math.Tan(beta), c = 30.0, gamma = 20.0, h = 20.0;
+            var r = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 20, 12,
+                (x, _) => 80.0 - x * tanB, (x, _) => 60.0 - x * tanB, 0.0,
+                (_, _, _) => (gamma, c, 0.0), (_, _, _) => 0.0, DesignSituation.Permanent_BS_P);
+            double expected = c / (Math.Cos(beta) * gamma * h * Math.Sin(beta));
+            Assert.Equal(expected, r.HovlandFs, 6);
+        }
+
+        [Fact]
+        public void JanbuF0_ChordEndsAreTheFirstLowestAndFirstHighestS_OnTies()
+        {
+            // two base points at the highest s: the first one in the list ends the chord (deterministic rule); the other has a distance from it
+            var pts = new List<(double, double)> { (0.0, 0.0), (10.0, -5.0), (10.0, 3.0), (5.0, -4.0) };
+            SlopeStability3D.JanbuF0(pts, 1, 1, out double dl);
+            var swapped = new List<(double, double)> { (0.0, 0.0), (10.0, 3.0), (10.0, -5.0), (5.0, -4.0) };
+            SlopeStability3D.JanbuF0(swapped, 1, 1, out double dl2);
+            // chord (0,0)-(10,-5), L^2 = 125; the farthest point (10,3) is 80 / L away: d / L = 80 / 125; swapped: chord (0,0)-(10,3), L^2 = 109, point (10,-5): 80 / L
+            Assert.Equal(80.0 / 125.0, dl, 12);
+            Assert.Equal(80.0 / 109.0, dl2, 12);
+        }
+
+        [Fact]
+        public void Reports_CarryTheNonCertifiedLabel()
+        {
+            Assert.Contains("NON-CERTIFIED", new DarcyResult().Disclaimer);
+            Assert.Contains("NON-CERTIFIED", new DarcyTransientResult().Disclaimer);
+            Assert.Contains("NON-CERTIFIED", new SlopeColumnMethodResult().Disclaimer);
+            Assert.Contains("NON-CERTIFIED", new SlopeStabilityReport().Disclaimer);
+            Assert.Contains("NON-CERTIFIED", new MineLifecycleReport().Disclaimer);
+            Assert.Contains("toy", new MineLifecycleReport().SubsidenceDisclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("NON-CERTIFIED", new CoupledScheduleReport().Disclaimer);
+            Assert.Contains("NON-CERTIFIED", new PlanComparisonReport().Disclaimer);
+        }
+
         [Fact]
         public void Slope_BishopWithCohesion_MatchesAnalyticFixedPoint()
         {
@@ -1114,6 +1212,70 @@ namespace geometry3Sharp.Tests
                 var simSsr = SlopeStability3D.EvaluateFemSsr(tm, scaledProps, new double[tm.Vertices.Count]);
                 Assert.True(simSsr.Ok, sim.Name);
                 Assert.Equal(refSsr.StrengthReductionFactor, simSsr.StrengthReductionFactor, sim.IsExact ? 12 : 6);
+            }
+        }
+
+        [Fact]
+        public void SlopeStability3D_RotationalSlip_IncludesPassiveToeResistance()
+        {
+            // Bench slope descending along +X from z=100 m (x<=45) to z=70 m (x>=85) with a rotational ellipsoid slip bowl
+            // whose upslope scarp has tanA > 0 and downslope passive toe rises with tanA < 0.
+            double TopZ(double x, double y) => x <= 45.0 ? 100.0 : (x >= 85.0 ? 70.0 : 100.0 - 30.0 * (x - 45.0) / 40.0);
+            double cx = 68.0, cy = 50.0, cz = 112.0, rx = 50.0, ry = 50.0, rz = 46.0;
+            double SlipZ(double x, double y)
+            {
+                double dx = (x - cx) / rx, dy = (y - cy) / ry;
+                double r2 = dx * dx + dy * dy;
+                return r2 >= 1.0 ? 500.0 : cz - rz * Math.Sqrt(1.0 - r2);
+            }
+
+            // Use EvaluateColumns3D with azimuthal grid where downslope toe columns have tanA < 0
+            var lem = SlopeStability3D.EvaluateColumns3D(
+                cx - rx, cy - ry, cx + rx, cy + ry, 20, 20,
+                TopZ, SlipZ, 0.0,
+                (_, _, _) => (19.0, 12.0, 31.0),
+                (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+
+            Assert.True(lem.ActiveColumns > 50);
+            Assert.False(lem.ZeroDrivingForce);
+            Assert.False(lem.FsClamped);
+            Assert.True(lem.BishopConverged);
+            // With passive toe resistance included, dry 37 deg stepped bench with phi=31 deg and c=12 kPa yields plausible Fs > 1.0
+            Assert.InRange(lem.BishopFs, 1.0, 5.0);
+        }
+
+        [Fact]
+        public void SlopeStability3D_EvaluateCriticalSlopeForTerrain_PopulatesDiagnosticsAndActiveOnlySlipMesh()
+        {
+            var terrain = PitTerrain();
+            var report = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, Water(0), null, DesignSituation.Transient_BS_T);
+
+            Assert.InRange(report.CenterX, 0.0, terrain.WidthMetres);
+            Assert.InRange(report.CenterY, 0.0, terrain.HeightMetres);
+            Assert.True(report.LocalSlopeDeg > 0.0, $"Expected positive local slope, got {report.LocalSlopeDeg}");
+            Assert.False(string.IsNullOrWhiteSpace(report.DominantLayerName));
+            Assert.False(report.DarcyCoupled);
+            Assert.NotNull(report.SlipSurfaceMesh);
+            Assert.NotEmpty(report.SlipSurfaceMesh.Indices);
+
+            // Verify every vertex referenced by SlipSurfaceMesh stays at/below local terrain + 0.05 m tolerance
+            // and check the color bucket reflects BishopFs (red < 1.0, amber [1.0, 1.3), green >= 1.3).
+            var seen = new HashSet<uint>();
+            foreach (uint vi in report.SlipSurfaceMesh.Indices) {
+                if (!seen.Add(vi)) continue;
+                var p = report.SlipSurfaceMesh.Positions[vi];
+                double zt = terrain.SampleHeight(Math.Clamp((double)p.X, 0.0, terrain.WidthMetres - 1.0),
+                                                 Math.Clamp((double)p.Y, 0.0, terrain.HeightMetres - 1.0));
+                Assert.True(p.Z <= zt + 0.05, $"Slip surface vertex ({p.X},{p.Y},{p.Z}) protruded above terrain z={zt}");
+
+                var c = report.SlipSurfaceMesh.Colors[vi];
+                if (report.PumpedLem.BishopFs >= 1.30)
+                    Assert.True(c.Y > c.X && c.Y > c.Z, $"Expected green color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
+                else if (report.PumpedLem.BishopFs >= 1.00)
+                    Assert.True(c.X >= 0.8f && c.Y >= 0.5f, $"Expected amber color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
+                else
+                    Assert.True(c.X > c.Y && c.X > c.Z, $"Expected red color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
             }
         }
     }

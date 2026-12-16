@@ -71,6 +71,7 @@
                     </select></label>
                 <label>Tolerance +/-: @tbp.Tolerance.ToString("F3", CultureInfo.InvariantCulture)
                     <input id="tolerance-band-value" type="range" min="0.005" max="0.1" step="0.005" @bind="tbp.Tolerance" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input type="checkbox" @bind="tbp.RelativeTolerance" @bind:after="Changed" /> Tolerance as a fraction of the scene size</label>
             }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
@@ -86,6 +87,9 @@
                     </select></label>
                 <label>Distance (negative = below): @top.Distance.ToString("F2", CultureInfo.InvariantCulture)
                     <input id="terrain-offset-value" type="range" min="-0.4" max="0.4" step="0.05" @bind="top.Distance" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input type="checkbox" @bind="top.RelativeDistance" @bind:after="Changed" /> Distance as a fraction of the terrain size</label>
+                <label>Time limit (0 = none): @top.TimeLimitSeconds s
+                    <input type="range" min="0" max="60" step="5" @bind="top.TimeLimitSeconds" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>Grid resolution: @top.GridResolution
                     <input type="range" min="8" max="48" step="4" @bind="top.GridResolution" @bind:event="onchange" @bind:after="Changed" /></label>
             }
@@ -104,6 +108,7 @@
                     </select></label>
                 <label>Maximum ball radius: @crp.MaxBallRadius.ToString("F2", CultureInfo.InvariantCulture)
                     <input id="certified-remesh-value" type="range" min="0.12" max="0.35" step="0.01" @bind="crp.MaxBallRadius" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input type="checkbox" @bind="crp.RelativeRadius" @bind:after="Changed" /> Radius as a fraction of the input size</label>
                 <label>MaxSamples: @crp.MaxSamples
                     <input type="range" min="1000" max="20000" step="1000" @bind="crp.MaxSamples" @bind:event="onchange" @bind:after="Changed" /></label>
             }
@@ -215,6 +220,8 @@
                 <label>Seed: @rp.Seed
                     <input type="range" min="1" max="20" @bind="rp.Seed" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="rp.MeasureLostArea" @bind:after="Changed" /> MeasureLostArea</label>
+                <label>Time limit (0 = none): @rp.TimeLimitSeconds s
+                    <input type="range" min="0" max="60" step="5" @bind="rp.TimeLimitSeconds" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>View
                     <select @bind="rp.View" @bind:after="Changed">
                         <option value="both">before (orange) | after (blue)</option>
@@ -247,6 +254,7 @@
                 @if (mp.Mode == "simplify") {
                     <label>Target fraction: @mp.ReduceFraction.ToString("F2", CultureInfo.InvariantCulture)
                         <input type="range" min="0.05" max="0.9" step="0.05" @bind="mp.ReduceFraction" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <label class="check"><input type="checkbox" @bind="mp.PairCoincidentVertices" @bind:after="Changed" /> PairCoincidentVertices (collapse across the seams of a soup; one-sided deviation bound)</label>
                     <label>MaxDeviation / diag (0 = off): @mp.MaxDeviationRel.ToString("F4", CultureInfo.InvariantCulture)
                         <input type="range" min="0" max="0.03" step="0.001" @bind="mp.MaxDeviationRel" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label class="check"><input type="checkbox" @bind="mp.SafePreset" @bind:after="Changed" /> PreventSelfIntersections</label>
@@ -372,6 +380,9 @@
                         </select></label>
                     <label>Distance (negative: inset): @cp.Distance.ToString("F3", CultureInfo.InvariantCulture)
                         <input type="range" min="-0.2" max="0.3" step="0.005" @bind="cp.Distance" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <label class="check"><input type="checkbox" @bind="cp.RelativeDistance" @bind:after="Changed" /> Distance as a fraction of the model size</label>
+                    <label>Time limit (0 = none): @cp.TimeLimitSeconds s
+                    <input type="range" min="0" max="60" step="5" @bind="cp.TimeLimitSeconds" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label>RelativeCellSize: @cp.RelativeCellSize.ToString("F2", CultureInfo.InvariantCulture)
                         <input type="range" min="0.1" max="0.5" step="0.05" @bind="cp.RelativeCellSize" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label>Rotation about z: @cp.RotateDeg deg
@@ -413,7 +424,7 @@
                 <label>Target quad edge / diagonal: @qp.RelativeEdge.ToString("F3", CultureInfo.InvariantCulture)
                     <input type="range" min="0.03" max="0.2" step="0.005" @bind="qp.RelativeEdge" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="qp.PureQuads" @bind:after="Changed" /> PureQuads (stage 3B integer flow)</label>
-                <label class="check"><input type="checkbox" @bind="qp.PreserveCreases" @bind:after="Changed" /> PreserveCreases (sharp CAD edges)</label>
+                <label class="check"><input type="checkbox" @bind="qp.PreserveCreases" disabled="@qp.PureQuads" @bind:after="Changed" /> PreserveCreases (sharp CAD edges@(qp.PureQuads ? "; not with PureQuads" : ""))</label>
                 <label>Crease angle: @qp.CreaseAngle deg
                     <input type="range" min="15" max="80" @bind="qp.CreaseAngle" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>SizeAdaptation
@@ -876,6 +887,9 @@
         if (ap.Shape == "uploaded") ap.Shape = "rib";
         if (up.Shape == "uploaded") up.Shape = "torus";
         if (dp.Shape == "uploaded") dp.Shape = "bar";
+        if (tbp.Scene == "uploaded") tbp.Scene = "pin";
+        if (top.Scene == "uploaded") top.Scene = "hill";
+        if (crp.Shape == "uploaded") crp.Shape = "sphere";
     }
 
     void SelectUploadedForCurrentTab()
@@ -901,6 +915,9 @@
             case "analysis": ap.Shape = "uploaded"; break;
             case "uv": up.Shape = "uploaded"; break;
             case "deform": dp.Shape = "uploaded"; break;
+            case "tolerance-band": tbp.Scene = "uploaded"; break;
+            case "terrain-offset": top.Scene = "uploaded"; break;
+            case "certified-remesh": crp.Shape = "uploaded"; break;
         }
     }
 

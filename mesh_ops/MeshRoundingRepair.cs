@@ -147,7 +147,7 @@ namespace g3
     /// Outside, Apply() returns false with OutsideRange and the mesh is not touched.
     /// Implemented from the paper, no code taken over (docs/SOURCES.md).
     /// </summary>
-    public class MeshRoundingRepair
+    public partial class MeshRoundingRepair
     {
         /// <summary> the mesh, repaired in place </summary>
         public DMesh3 Mesh;
@@ -178,7 +178,7 @@ namespace g3
         public bool FixedHard = false;
         /// <summary>
         /// edges that no edit removes or changes (undirected vertex pairs, key LockedKey): a flip, a zip and a strip zip leave their
-        /// triangles alone, a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
+        /// triangles alone (a flip of a zero-area triangle's longest edge is possible with AllowZeroAreaLockedFlips, not for an edge held here), a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
         /// AllowLockedContraction, and a contraction of another edge moves the lock of an edge at the vanishing vertex to the kept
         /// one. Changed by Apply. null: none.
         /// </summary>
@@ -187,6 +187,14 @@ namespace g3
         public Func<int, int, bool> LockedEdgeF = null;
         /// <summary> a locked edge may be contracted if the edit is within the bound (counted in LockedContractions) </summary>
         public bool AllowLockedContraction = false;
+        /// <summary>
+        /// the flip of a locked edge is allowed where it is the longest edge of a triangle of exactly zero area (three collinear doubles, eg the
+        /// rounding of an exact sliver on a seam plane, #2904) and both new triangles have a positive area: the covered set is unchanged and no
+        /// vertex moves; the edge a-b disappears and the chain a-c-b takes its place, so a LockedEdgeF rule for (a, b) no longer applies to it. Collinearity is decided with exact predicates. An edge held in LockedEdges or RuleLockedEdges stays refused (the sets would keep a stale key). Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroAreaLockedFlips = false;
+        /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
+        public int ZeroAreaLockedFlips;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -293,6 +301,20 @@ namespace g3
         public double PairTestsDefectScale = 50000;
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
+        /// <summary>
+        /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
+        /// pair of triangles joins the components of both, a false contact does not), and each group gets the budget its own defects would give alone (MaxPairTests grown by
+        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones that add most), at most MaxPairTests times PairTestsMaxGrowth (the old ceiling, 20M; MaxPairTests where the growth is off), at least the budget of all defects as one group. The budget is one pool, larger with the parts: two disjoint prisms that each needed 36 to 49 % of the budget alone (their efforts add up, and more: 0.85 to 1.86 times the sum) ran out of it together. Parts that touch only at a vertex are separate parts. One group (any mesh in one piece, or one part
+        /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
+        /// </summary>
+        public int PairTestsMaxParts = 8;
+        /// <summary>
+        /// the triangles at which a group has its full budget (PairTestsMaxParts): a group with fewer triangles adds that share of the budget its defects would give,
+        /// so specks of debris do not raise the budget of the real work (Opus review of #2763: seven one-triangle specks gave 8 times the budget). The weight is the
+        /// size and not the defects: the effort of an evaluation follows the mesh, and prism pairs whose defects sit almost all in one prism needed the budget of both
+        /// (2 of 87, #2763). The result is never below the budget of all defects as one group. 0: every group counts in full
+        /// </summary>
+        public double PairTestsPartTriangles = 1000;
         // the effective budget of the last Apply
         long pairBudget;
         internal long PairBudget { get { return pairBudget; } }
@@ -1047,6 +1069,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
+            ZeroAreaLockedFlips = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -1092,6 +1115,11 @@ namespace g3
                 inputBoundary[ev.b] = Mesh.GetVertex(ev.b);
             }
             changed.Clear();
+            // (diagnostics, #1047: off unless asked for; read only)
+            diag = CollectDiagnostics || DiagnosticsOnThisThread ? new RepairDiagnostics() : null;
+            Diagnostics = diag;
+            diagRec = null;
+            largestDiagonal = double.NaN;
             SmallestRejectedDrift = double.PositiveInfinity;
             RemainingDefectAt = Vector3d.Zero;
             RemainingDefectLocated = false;
@@ -1278,7 +1306,7 @@ namespace g3
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
-            pairBudget = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, pairs.Count + bad.Count + InitialFalseContacts);
+            pairBudget = part_pair_budget(pairs, bad);
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
@@ -1372,6 +1400,8 @@ namespace g3
                         break;
                     }
             }
+            if (diag != null)
+                diag_finish(bad, pairs, contactsLeft);
             return IsClean;
         }
 
@@ -1409,8 +1439,11 @@ namespace g3
                     // (at the effort limit no edit is accepted any more, see stopped)
                     if (stopped)
                         break;
-                    if ((retry == null || retry.Contains(tv.a) || retry.Contains(tv.b) || retry.Contains(tv.c)))
+                    if ((retry == null || retry.Contains(tv.a) || retry.Contains(tv.b) || retry.Contains(tv.c))) {
+                        if (diag != null) diag_begin(t, -1);
                         fix_degenerate(t);
+                        if (diag != null) diag_end();
+                    }
                 }
                 // (no edit adds an intersecting pair: without pairs there are none to find)
                 if (pairs.Count > 0) {
@@ -1419,8 +1452,11 @@ namespace g3
                     foreach (Index2i p in pairs) {
                         if (stopped)
                             break;
-                        if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b))
+                        if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b)) {
+                            if (diag != null) diag_begin(p.a, p.b);
                             fix_intersection(p.a, p.b);
+                            if (diag != null) diag_end();
+                        }
                     }
                     pairs = intersecting_pairs();
                 }
@@ -1489,6 +1525,7 @@ namespace g3
             // NaN), no component is removed as tiny or thin (an infinite size would remove every closed component as tiny),
             // and the repair is not clean (ScaleNotFinite: by area nothing is degenerate)
             double size = gs.MeshRepairMetrics.LargestDiagonal(boxes);
+            largestDiagonal = size;
             ScaleNotFinite = double.IsNaN(size);
             // the degenerate area: relative to the diagonal of all triangles, as MeshRobustRepair.NotCleanReason, while
             // the components lie close together (that box at most FarApart times the largest component's diagonal):
@@ -3281,6 +3318,107 @@ namespace g3
             scanUnits = 0;
         }
 
+        // #2763: the budget of the defects at the start, per part (PairTestsMaxParts): the defects grouped by connected component, the sum of
+        // pair_budget over the (at most PairTestsMaxParts) groups that add most, at most MaxPairTests times PairTestsMaxGrowth. One group: pair_budget of all
+        long part_pair_budget(List<Index2i> pairs, List<int> bad)
+        {
+            long all = pairs.Count + bad.Count + InitialFalseContacts;
+            long whole = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, all);
+            if (PairTestsMaxParts <= 1 || all == 0 || MaxPairTests <= 0)
+                return whole;
+            int n = Mesh.MaxTriangleID;
+            var comp = new int[n];
+            for (int i0 = 0; i0 < n; ++i0)
+                comp[i0] = -1;
+            int nc = 0;
+            foreach (List<int> c in connected_components(Mesh)) {
+                foreach (int t in c)
+                    comp[t] = nc;
+                ++nc;
+            }
+            if (nc <= 1)
+                return whole;
+            var parent = new int[nc];
+            for (int i = 0; i < nc; ++i)
+                parent[i] = i;
+            int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            // (the smaller root wins: the group is named by its smallest component)
+            void join(int a, int b) { a = find(a); b = find(b); if (a < b) parent[b] = a; else if (b < a) parent[a] = b; }
+            int of_tri(int t) { return t >= 0 && t < n ? comp[t] : -1; }
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a), b = of_tri(pr.b);
+                if (a >= 0 && b >= 0)
+                    join(a, b);
+            }
+            // (a false contact does not join parts: the sheets it touches are separate work, each with its own defects; it is a defect of every part it touches. Joining them lost 2 of 87 prism pairs, #2763)
+            List<List<int>> contactComps = null;
+            if (InitialFalseContacts > 0 && atPosition != null) {
+                contactComps = new List<List<int>>();
+                foreach (List<int> g in false_contacts()) {
+                    var cs = new List<int>();
+                    foreach (int v in g) {
+                        foreach (int tt in Mesh.VtxTrianglesItr(v)) {
+                            int a = of_tri(tt);
+                            if (a >= 0 && cs.Contains(a) == false)
+                                cs.Add(a);
+                        }
+                    }
+                    if (cs.Count > 0)
+                        contactComps.Add(cs);
+                }
+            }
+            var counts = new long[nc];
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a);
+                if (a >= 0) ++counts[find(a)];
+            }
+            foreach (int t in bad) {
+                int a = of_tri(t);
+                if (a >= 0) ++counts[find(a)];
+            }
+            // (a contact is a defect of every part it touches: which vertex lists first does not matter)
+            if (contactComps != null) {
+                foreach (List<int> cs in contactComps) {
+                    var seen = new List<int>();
+                    foreach (int a in cs) {
+                        int r = find(a);
+                        if (seen.Contains(r) == false) {
+                            seen.Add(r);
+                            ++counts[r];
+                        }
+                    }
+                }
+            }
+            var tris = new long[nc];
+            for (int t = 0; t < n; ++t)
+                if (comp[t] >= 0) ++tris[find(comp[t])];
+            var roots = new List<int>();
+            for (int i = 0; i < nc; ++i)
+                if (counts[i] > 0)
+                    roots.Add(i);
+            if (roots.Count <= 1)
+                return whole;
+            // (a group with few triangles adds only its share: debris far from the real defects must not raise the budget; the groups are ranked by what
+            // they add, so the cap takes the largest contributions and the sum does not depend on how the parts are numbered)
+            var add = new double[nc];
+            foreach (int r in roots) {
+                double share = PairTestsPartTriangles > 0 ? Math.Min(1.0, tris[r] / PairTestsPartTriangles) : 1.0;
+                add[r] = (double)pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[r]) * share;
+            }
+            roots.Sort((x, y) => add[y] != add[x] ? add[y].CompareTo(add[x]) : x.CompareTo(y));
+            decimal sum = 0;
+            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
+                sum += (decimal)add[roots[i]];
+            // (never below the budget of all defects in one, and never above the most one group can reach, as pair_budget grows it: MaxPairTests times
+            // PairTestsMaxGrowth, or MaxPairTests where the growth is off (scale or growth not usable). The most that a repair that cannot finish
+            // spends in all stays as before, #2763)
+            double mult = PairTestsDefectScale > 0 && PairTestsDefectScale < 9.2e18 && PairTestsMaxGrowth > 1 ? PairTestsMaxGrowth : 1.0;
+            double reach = (double)MaxPairTests * mult;
+            decimal ceiling = reach >= 7e28 || double.IsNaN(reach) ? 7e28m : (decimal)reach;
+            sum = Math.Min(sum, ceiling);
+            return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
+        }
+
         // MaxPairTests times min(max(1, defects / scale), maxGrowth), at most long.MaxValue; MaxPairTests where scale is not
         // positive or maxGrowth not above 1
         internal static long pair_budget(long maxPairTests, double scale, double maxGrowth, long defects)
@@ -3724,6 +3862,8 @@ namespace g3
         {
             if (tieExit && newI == oldI)
                 TieExits++;
+            // (diagnostics: at the tie exit the edit adds no intersection, past it one more than it removes)
+            rejectedBy = newI > oldI ? RejectNewDefect : RejectNoGain;
             long made = ExactPairTests - newSideStart;
             CountRejections++;
             CountRejectionTests += made;
@@ -4718,7 +4858,11 @@ namespace g3
             recordPending = false;
             recordPairs.Clear();
             lastEvalCached = false;
+            rejectedBy = RejectNoGain;
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            // (diagnostics, #1047: read only, after the decision)
+            if (diagRec != null)
+                diag_note(accepted);
             if (accepted && lastEvalCached)
                 CachedAccepts++;
             if (accepted && usePartners && Script == null) {
@@ -4739,8 +4883,10 @@ namespace g3
             // (the bound of the edit's component: edits stay within one; every edit removes a triangle, an edit without
             // one would get a NaN bound and be rejected)
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;
-            if (within_bound(proposed_drift(step), bound) == false)
+            if (within_bound(proposed_drift(step), bound) == false) {
+                rejectedBy = RejectDrift;
                 return false;
+            }
             // (read by try_collapse after an accept only: every path that returns true below sets it or has just cleared it, the Script one included)
             lastAcceptWasNeutral = false;
             if (Script != null)
@@ -4753,8 +4899,11 @@ namespace g3
                 if (EvaluationLimitReached == false)
                     StoppedByPairTests = pairTests > pairBudget;
                 EvaluationLimitReached = true;
+                rejectedBy = RejectLimit;
                 return false;
             }
+            // (every rejection below adds a defect, unless it is marked as one that removes none: rejectedBy)
+            rejectedBy = RejectNewDefect;
             int saveV = movedV, saveV2 = movedV2;
             Vector3d savePos = movedPos, savePos2 = movedPos2;
             // (SharedPositionsTouch: a vertex moved onto other vertices would touch them uncounted; the two vertices of a joint move
@@ -4864,8 +5013,10 @@ namespace g3
             // (the final stage: a contraction that keeps the counts, AcceptNeutralContractionsInStage; the checks above and below already
             // reject every edit with more degenerate triangles or more intersections than before)
             bool neutral = AcceptNeutralContractionsInStage && followRuleLocks && vanishing >= 0;
-            if (newB == oldB && oldI == 0 && removesContact == false && neutral == false)
+            if (newB == oldB && oldI == 0 && removesContact == false && neutral == false) {
+                rejectedBy = RejectNoGain;
                 return false;
+            }
             added_star_pairs(tris, degen);
             if (check && addedStar != null)
                 check_added_star_pairs(tris, degen);
@@ -4994,6 +5145,8 @@ namespace g3
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
+            // (here newI and newB are at most oldI and oldB: a rejection removes no defect and adds none)
+            rejectedBy = RejectNoGain;
             return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 
@@ -5413,6 +5566,28 @@ namespace g3
             return true;
         }
 
+        // (AllowZeroAreaLockedFlips) the flip of edge a-b of the triangles (a, b, c) and (b, a, d): one of them has exactly zero area with a-b its longest edge,
+        // and the two new triangles (c, d, b) and (d, c, a) both have a positive area: the covered set is the same
+        bool zero_area_long_edge_flip(int a, int b, int c, int d)
+        {
+            return ZeroAreaLongEdgeFlip(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), Mesh.GetVertex(d));
+        }
+
+        internal static bool ZeroAreaLongEdgeFlip(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d pd)
+        {
+            // (exact: IsDegenerate decides collinearity with exact predicates, as is_bad does)
+            Triangle3d t0 = new Triangle3d(pa, pb, pc), t1 = new Triangle3d(pb, pa, pd);
+            bool z0 = ExactTriangleIntersection.IsDegenerate(ref t0), z1 = ExactTriangleIntersection.IsDegenerate(ref t1);
+            if (z0 == z1)
+                return false;   // (both zero: no flip makes positive areas; none zero: not a sliver flip)
+            // the apex of the zero-area triangle lies on a-b: collinear (exact) and inside the box of a-b, then on the segment, so a-b is the longest edge
+            Vector3d x = z0 ? pc : pd;
+            if (x.x < Math.Min(pa.x, pb.x) || x.x > Math.Max(pa.x, pb.x) || x.y < Math.Min(pa.y, pb.y) || x.y > Math.Max(pa.y, pb.y) || x.z < Math.Min(pa.z, pb.z) || x.z > Math.Max(pa.z, pb.z))
+                return false;
+            Triangle3d n0 = new Triangle3d(pc, pd, pb), n1 = new Triangle3d(pd, pc, pa);
+            return ExactTriangleIntersection.IsDegenerate(ref n0) == false && ExactTriangleIntersection.IsDegenerate(ref n1) == false;
+        }
+
         bool try_flip(int eid)
         {
             if (stopped || Mesh.IsEdge(eid) == false || Mesh.IsBoundaryEdge(eid))
@@ -5425,8 +5600,12 @@ namespace g3
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
             if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
                 return false;
-            if (has_locks && locked(a, b))
-                return false;
+            bool degenerateFlip = false;
+            if (has_locks && locked(a, b)) {
+                if (AllowZeroAreaLockedFlips == false || (LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))) || zero_area_long_edge_flip(a, b, c, d) == false)
+                    return false;
+                degenerateFlip = true;
+            }
             begin_edit();
             removed.Add(et.a); removed.Add(et.b);
             added.Add(new Index3i(c, d, b)); addedFrom.Add(-1);
@@ -5456,6 +5635,7 @@ namespace g3
             addedIds.Add(et.a); addedIds.Add(et.b);
             commit_drift();
             Flips++;
+            if (degenerateFlip) ZeroAreaLockedFlips++;
             return true;
         }
 
@@ -5939,6 +6119,7 @@ namespace g3
                     var order = new List<int>();
                     foreach (int v in movable) if (FixedVertexF == null || FixedVertexF(v) == false) order.Add(v);
                     foreach (int v in movable) if (FixedVertexF != null && FixedVertexF(v)) order.Add(v);
+                    if (diag != null) diag_begin_contact(Mesh.GetVertex(g[0]));
                     foreach (int v in order) {
                         if (failed.Contains(v) || Mesh.IsVertex(v) == false || Mesh.IsBoundaryVertex(v) || Mesh.GetVtxEdgeCount(v) == 0)
                             continue;
@@ -5949,6 +6130,7 @@ namespace g3
                         }
                         failed.Add(v);
                     }
+                    if (diag != null) diag_end();
                 }
             }
             return moved;
@@ -6409,14 +6591,20 @@ namespace g3
             foreach (int t in bad) {
                 if (stopped)
                     break;
-                if (Mesh.IsTriangle(t) && is_bad(t))
+                if (Mesh.IsTriangle(t) && is_bad(t)) {
+                    if (diag != null) diag_begin(t, -1);
                     search_corners(t);
+                    if (diag != null) diag_end();
+                }
             }
             foreach (Index2i p in pairs) {
                 if (stopped)
                     break;
-                if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b))
+                if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b)) {
+                    if (diag != null) diag_begin(p.a, p.b);
                     search_corners(p.a);
+                    if (diag != null) diag_end();
+                }
             }
             return PositionSearchMoves - before;
         }
@@ -6502,14 +6690,20 @@ namespace g3
                     jointEvaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)JointExtensionEvaluationsPerDefect * working);
                 }
                 int before = JointMoves;
-                foreach (int t in bad) {
-                    if (stopped || joint_stage_over())
+                for (int i = 0; i < bad.Count; ++i) {
+                    int t = bad[i];
+                    if (stopped || joint_stage_over() || (extended && extension_exhausted())) {
+                        // (diagnostics: the triangles of this round that the stage's budget left unsearched)
+                        if (diag != null && stopped == false)
+                            diag_unsearched(bad, i, round, insideOut);
                         break;
-                    if (extended && extension_exhausted())
-                        break;
+                    }
                     if (Mesh.IsTriangle(t) && is_bad(t) && in_inside_out_component(t, insideOut) == false) {
                         long proposals = JointSearchProposals, probes = JointProbes;
-                        if (search_pairs(t, round) == false && extended) {
+                        if (diag != null) diag_begin_joint(t, round);
+                        bool movedPair = search_pairs(t, round);
+                        if (diag != null) diag_end();
+                        if (movedPair == false && extended) {
                             // (the work of a search that made no move, once the extension has been reached; a round 0 after a move included)
                             wastedProposals += JointSearchProposals - proposals;
                             wastedProbes += JointProbes - probes;
@@ -6533,8 +6727,12 @@ namespace g3
                 if (pairs.Count > 0)
                     pairs = intersecting_pairs();
                 // (the budget of the rounds of 0 spent: the extension has one of its own)
-                if (joint_stage_over() && (extended || rounds == 1))
+                if (joint_stage_over() && (extended || rounds == 1)) {
+                    // (diagnostics: the triangles the moves left, unsearched in the round 0 that would follow)
+                    if (diag != null)
+                        diag_unsearched(bad, 0, 0, insideOut);
                     break;
+                }
             }
         }
 
@@ -6686,8 +6884,10 @@ namespace g3
                     if (pairFailed[2 * round + tier].Contains(pairKey))
                         continue;
                     double ru = room_at(u), rw = room_at(w);
-                    if (!(ru > 0) || !(rw > 0))
+                    if (!(ru > 0) || !(rw > 0)) {
+                        if (diagRec != null) diagRec.NoRoom++;
                         continue;
+                    }
                     star.Clear();
                     foreach (int x in Mesh.VtxTrianglesItr(u))
                         star.Add(x);
@@ -6721,10 +6921,14 @@ namespace g3
                                 foreach (Vector3d dw in SearchDirections) {
                                     Vector3d pw = cw + sw * dw;
                                     JointProbes++;
-                                    if (pair_removes_bad(u, pu, w, pw, star, need, atLeast) == false)
+                                    if (pair_removes_bad(u, pu, w, pw, star, need, atLeast) == false) {
+                                        if (diagRec != null) diagRec.ProbeRejected++;
                                         continue;
-                                    if (joint_stage_over())
+                                    }
+                                    if (joint_stage_over()) {
+                                        if (diagRec != null) diagRec.Limit++;
                                         return false;
+                                    }
                                     JointSearchProposals++;
                                     if (try_move_pair(u, pu, w, pw)) {
                                         forget_failed_pairs(u, w);
@@ -6758,8 +6962,10 @@ namespace g3
                     Vector3d c = Mesh.GetVertex(v);
                     double room = room_at(v);
                     // (a room that is 0, negative or not a number: nothing to try)
-                    if (!(room > 0))
+                    if (!(room > 0)) {
+                        if (diagRec != null) diagRec.NoRoom++;
                         continue;
+                    }
                     // (room / 2^(SearchSizes - 1), doubled up to the room itself: exact powers of two)
                     double s = room / (1 << (SearchSizes - 1));
                     double rejected = SmallestRejectedDrift;

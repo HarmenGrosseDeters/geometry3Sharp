@@ -14,14 +14,54 @@ namespace LigniteDesktop
     public partial class MainWindow
     {
         CertifiedSlopeReport _lastCertSlope;
+        readonly TerrainEditHistory _terrainEdits = new TerrainEditHistory(16);
+
+        /// <summary> bakes a design into the live DEM, keeps the undo record and updates the viewport; the message says what changed </summary>
+        string BakeDesign(CertifiedSlopeReport rep)
+        {
+            using (AcquireSimExclusive()) {
+                var r = TerrainBake.Bake(_store, rep, rep.IsMixed ? "mixed platform" : (rep.IsCut ? "certified cut" : "certified fill"));
+                if (r.Tiles.Count > 0) {
+                    _terrainEdits.Push(r.Edit);
+                    _simWorker?.DiscardPendingTileSlices();
+                    Viewport.UpdateTileSlices(r.Tiles);
+                    PublishImmediateSnapshot();
+                }
+                return r.Summary();
+            }
+        }
+
+        void UndoTerrainEdit_Click(object sender, RoutedEventArgs e) => Say(UndoTerrainEdit());
+
+        string UndoTerrainEdit()
+        {
+            using (AcquireSimExclusive()) {
+                if (_store == null) return "Load terrain first.";
+                if (_running || _auto.IsActive) return "Stop simulation before modifying terrain.";
+                var tiles = _terrainEdits.UndoLast(_store, out string label);
+                if (tiles == null) return "Nothing to undo.";
+                _simWorker?.DiscardPendingTileSlices();
+                Viewport.UpdateTileSlices(tiles);
+                PublishImmediateSnapshot();
+                return $"Undid {label}.";
+            }
+        }
+
+        McpToolResult ExecuteUndoTerrainEditTool()
+        {
+            string msg = UndoTerrainEdit();
+            return new McpToolResult { Text = JsonSerializer.Serialize(new { message = msg }, MetricsJson) };
+        }
 
         async void DesignCertifiedSlope_Click(object sender, RoutedEventArgs e)
         {
             if (_store == null) { Say("Load terrain before running certified terrain design."); return; }
-            bool isCut = (CertDirCombo?.SelectedIndex ?? 0) == 0;
+            int dirIdx = CertDirCombo?.SelectedIndex ?? 0;
+            bool isCut = dirIdx == 0, auto = dirIdx == 2;
             var req = new CertifiedSlopeRequest {
                 IsCut = isCut,
-                ToePolygon = (isCut ? _excZone : _dumpZone).ToList(),
+                Auto = auto,
+                ToePolygon = ((isCut || (auto && _excZone.Count >= 3)) ? _excZone : _dumpZone).ToList(),
                 FaceSlopeDeg = Math.Clamp(ParseDoubleInvariant(CertSlopeDegBox?.Text, 38.0), 10.0, 70.0),
                 BenchHeightM = Math.Clamp(ParseDoubleInvariant(CertBenchHBox?.Text, 40.0), 0.0, 200.0),
                 BermWidthM = Math.Clamp(ParseDoubleInvariant(CertBermWBox?.Text, 35.0), 0.0, 150.0),
@@ -39,21 +79,18 @@ namespace LigniteDesktop
                 return;
             }
             if (_running || _auto.IsActive) { Say("Stop simulation before modifying terrain."); return; }
-            var tiles = _store.ApplyCertifiedTin(_lastCertSlope.CompositeTin, out double rem, out double fill, _lastCertSlope.ShellTin, _lastCertSlope.IsCut);
-            if (tiles.Count > 0) {
-                Viewport.UpdateTileSlices(tiles);
-                UpdateTelemetry();
-            }
-            Say($"Applied certified terrain design to 1 m DEM: excavated {rem:N0} m³, filled {fill:N0} m³.");
+            Say(BakeDesign(_lastCertSlope));
         }
 
         void ClearCertifiedSlope_Click(object sender, RoutedEventArgs e)
         {
-            _lastCertSlope = null;
-            Viewport.SetCertifiedSlope(null);
-            Viewport.ShowCertifiedSlope = false;
-            UpdateCertifiedTerrainUi(null);
-            RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                _lastCertSlope = null;
+                Viewport.SetCertifiedSlope(null);
+                Viewport.ShowCertifiedSlope = false;
+                UpdateCertifiedTerrainUi(null);
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
         }
 
         async Task<CertifiedSlopeReport> DesignCertifiedSlopeAsync(CertifiedSlopeRequest req, bool applyToTerrain)
@@ -61,24 +98,25 @@ namespace LigniteDesktop
             if (CertDesignBtn != null) CertDesignBtn.IsEnabled = false;
             try {
                 if (CertTerrainSummaryText != null) CertTerrainSummaryText.Text = "Running TerrainGridTin + TerrainSlopeDesign + TerrainCellVolumes + TerrainSafetyLines...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
+                string bakedMsg = null;
                 var rep = await Task.Run(() => CertifiedTerrainDesigner.Design(store, req));
-                _lastCertSlope = rep;
-                Viewport.SetCertifiedSlope(rep.SlopeMesh);
-                Viewport.ShowCertifiedSlope = rep.Ok;
+                using (AcquireSimExclusive()) {
+                    _lastCertSlope = rep;
+                    Viewport.SetCertifiedSlope(rep.SlopeMesh);
+                    Viewport.ShowCertifiedSlope = rep.Ok;
 
-                if (applyToTerrain && rep.Ok && rep.CompositeTin != null && _store != null) {
-                    var tiles = _store.ApplyCertifiedTin(rep.CompositeTin, out _, out _, rep.ShellTin, rep.IsCut);
-                    if (tiles.Count > 0) {
-                        Viewport.UpdateTileSlices(tiles);
-                        UpdateTelemetry();
+                    if (applyToTerrain && rep.Ok && rep.CompositeTin != null && _store != null) {
+                        bakedMsg = BakeDesign(rep);
                     }
-                }
 
-                UpdateCertifiedTerrainUi(rep);
-                RefreshOverlay();
+                    UpdateCertifiedTerrainUi(rep);
+                    PublishImmediateSnapshot(includeOverlay: true);
+                }
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
                 CertTerrainExpander?.BringIntoView();
-                Say(rep.Message);
+                Say(bakedMsg == null ? rep.Message : rep.Message + " " + bakedMsg);
                 return rep;
             } catch (Exception ex) {
                 if (CertTerrainSummaryText != null) CertTerrainSummaryText.Text = "Certified design error: " + ex.Message;
@@ -97,7 +135,7 @@ namespace LigniteDesktop
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine($"Status: {rep.Status} ({rep.StatusKind}) · Certified={rep.Certified} · LocalFrame={rep.LocalFrameUsed}");
+            sb.AppendLine($"Status: {rep.Status} ({rep.StatusKind}) · GeometryCertified={rep.Certified} (slope angle and tolerance only; not a stability proof) · LocalFrame={rep.LocalFrameUsed}");
             sb.AppendLine($"TIN: {rep.TinTriangles} tris (err<={rep.TinSurfaceErrorM:F2} m) · Shell: {rep.SlopeTriangles} tris");
             sb.AppendLine($"Geometry: {rep.BenchCount} bench(es), face {rep.FaceSlopeDeg:F1}°, inter-ramp {rep.InterRampAngleDeg:F1}°, min berm {rep.MinBermWidthM:F1} m, R1 ramp={rep.RampBuilt}");
             sb.AppendLine($"Volumes (3D bands): Cut {rep.CutVolumeM3:N0} m³ (Coal {rep.CoalCutTonnes:N0} t, OB {rep.OverburdenCutM3:N0} m³) · Fill {rep.FillVolumeM3:N0} m³");
@@ -109,6 +147,7 @@ namespace LigniteDesktop
         {
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
             bool isCut = args["isCut"]?.GetValue<bool>() ?? true;
+            bool auto = args["auto"]?.GetValue<bool>() ?? false;
             var poly = new List<Vector2>();
             if (args["toePolygon"] is JsonArray arr) {
                 foreach (var item in arr) {
@@ -118,10 +157,11 @@ namespace LigniteDesktop
                         poly.Add(new Vector2(obj["x"].GetValue<float>(), obj["y"].GetValue<float>()));
                 }
             }
-            if (poly.Count < 3) poly = (isCut ? _excZone : _dumpZone).ToList();
+            if (poly.Count < 3) poly = ((isCut || (auto && _excZone.Count >= 3)) ? _excZone : _dumpZone).ToList();
 
             var req = new CertifiedSlopeRequest {
                 IsCut = isCut,
+                Auto = auto,
                 ToePolygon = poly,
                 FaceSlopeDeg = Math.Clamp(args["faceSlopeDeg"]?.GetValue<double>() ?? ParseDoubleInvariant(CertSlopeDegBox?.Text, 38.0), 10.0, 70.0),
                 ToeElevationZ = args["toeElevationZ"] != null ? args["toeElevationZ"].GetValue<double>() : double.NaN,
@@ -134,7 +174,7 @@ namespace LigniteDesktop
             };
             bool applyToTerrain = args["applyToTerrain"]?.GetValue<bool>() ?? false;
 
-            if (CertDirCombo != null) CertDirCombo.SelectedIndex = isCut ? 0 : 1;
+            if (CertDirCombo != null) CertDirCombo.SelectedIndex = auto ? 2 : (isCut ? 0 : 1);
             if (CertSlopeDegBox != null) CertSlopeDegBox.Text = req.FaceSlopeDeg.ToString("G4", CultureInfo.InvariantCulture);
             if (CertBenchHBox != null) CertBenchHBox.Text = req.BenchHeightM.ToString("G4", CultureInfo.InvariantCulture);
             if (CertBermWBox != null) CertBermWBox.Text = req.BermWidthM.ToString("G4", CultureInfo.InvariantCulture);
@@ -151,6 +191,7 @@ namespace LigniteDesktop
                     certified = r.Certified,
                     isComplete = r.IsComplete,
                     isCut = r.IsCut,
+                    isMixed = r.IsMixed,
                     status = r.Status,
                     statusKind = r.StatusKind,
                     message = r.Message,
