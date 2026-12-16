@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     // #2230: a fan cap whose corners were snapped to a grid has thousands of small coplanar groups at its hub. The path choice then
     // falls back ("every plane put up") and every proxy queried the whole star of its hub, quadratic in the degree (65 s at 32k
-    // triangles). A fallback caused by the planes of hub triangles now takes the legacy pair path (same arrangement; the pair diagnostics differ); a fallback
+    // triangles). A fallback caused by the planes of hub triangles now takes the legacy pair path (same arrangement; the pair diagnostics may differ); a fallback
     // from planes two meshes share keeps putting every plane up.
     public class ExactMeshBooleanHubFallbackTests
     {

@@ -31,6 +31,17 @@ namespace g3
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
             /// <summary>
+            /// Opt-in (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): history length of a preconditioned L-BFGS step on the ARAP
+            /// energy E(p) = min over the rotations of E(p, R), whose gradient is -4 L f with f = G(p) - p the fixed-point residual and L the (factored) Laplacian of the global step;
+            /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
+            /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
+            /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
+            /// </summary>
+            public int QuasiNewtonHistory = 0;
+            /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
+            public int QuasiNewtonHalvings = 4;
+            /// <summary>
             /// When true, the returned mesh of a <c>Success</c> or <c>MaxIterations</c> result is checked for self-intersections
             /// (<see cref="gs.MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
             /// Default false: nothing is checked and the result is bit for bit that without this option. ARAP minimizes a smooth energy and has
@@ -93,10 +104,20 @@ namespace g3
             public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
             /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> had to scale the motion down (0: the returned mesh is a copy of the input). <see cref="Status"/> belongs to the solve of that fraction: <c>Success</c> with a fraction below 1 means converged at the scaled handles, not at the requested ones, so check this field as well as <see cref="Converged"/>.</summary>
             public double HandleFraction = 1.0;
+            /// <summary>Number of candidate steps of <see cref="Settings.QuasiNewtonHistory"/> that were evaluated (one local step each, halvings included); 0 when it is off.</summary>
+            public int QuasiNewtonLocalSteps;
+            /// <summary>Number of iterations in which no quasi-Newton candidate lowered the energy and the plain step was taken after the history was cleared; 0 when it is off.</summary>
+            public int QuasiNewtonFallbacks;
+            /// <summary>Number of (s, y) pairs rejected by the curvature test; 0 when it is off.</summary>
+            public int QuasiNewtonSkippedPairs;
         }
 
         /// <summary>Test seam (internal): called for every Anderson candidate with the iteration, the history length it used and the candidate, which it may modify before the safeguard looks at it.</summary>
         internal Action<int, int, double[]> CandidateProbe;
+        /// <summary>Test seam (internal): called for every quasi-Newton candidate with the iteration, the halving index (0 = full step) and the candidate, which it may modify before the energy safeguard looks at it.</summary>
+        internal Action<int, int, double[]> QuasiNewtonCandidateProbe;
+        /// <summary>Test seam (internal): called for every new (s, df) pair with the iteration, the number of stored pairs before it and the two vectors, which it may modify before the curvature test.</summary>
+        internal Action<int, int, double[], double[]> QuasiNewtonPairProbe;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
@@ -234,6 +255,7 @@ namespace g3
         {
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
+                   Options.QuasiNewtonHistory >= 0 && Options.QuasiNewtonHistory <= 32 && (Options.QuasiNewtonHistory == 0 || (Options.QuasiNewtonHalvings >= 0 && Options.QuasiNewtonHalvings <= 16)) &&
                    Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
                    (Options.EnergyTolerance == 0 || (Options.EnergyTolerance > 0 && MathUtil.IsFinite(Options.EnergyTolerance) && Options.EnergyWindow >= 1 && Options.EnergyWindow <= 100)) &&
                    (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20 && Options.BacktrackTrialIterations >= 0));
@@ -614,6 +636,25 @@ namespace g3
             double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
             double energyNow; double[] energyHistory = null;
+            int qn = Options.QuasiNewtonHistory; int dim = 3 * count;
+            QuasiNewtonMemory memory = null; double[] qnPrevX = null, qnPrevF = null, qnS = null, qnLs = null, qnDf = null, qnLdf = null, qnStep = null; bool qnHave = false;
+            if (qn > 0) {
+                memory = new QuasiNewtonMemory(qn, dim); qnPrevX = new double[dim]; qnPrevF = new double[dim]; qnS = new double[dim]; qnLs = new double[dim]; qnDf = new double[dim]; qnLdf = new double[dim]; qnStep = new double[dim];
+                depth = 0;   // replaces the Anderson acceleration
+            }
+            // v -> L v on the free coordinates, the matrix of the global step (fixed neighbors contribute to the diagonal only).
+            void LaplacianMultiply(double[] v, double[] o)
+            {
+                Array.Clear(o, 0, dim);
+                foreach (var edge in edges) {
+                    int a = free[edge.A], b = free[edge.B];
+                    for (int c = 0; c < 3; ++c) {
+                        double va = a >= 0 ? v[3 * a + c] : 0, vb = b >= 0 ? v[3 * b + c] : 0;
+                        if (a >= 0) o[3 * a + c] += edge.Weight * (va - vb);
+                        if (b >= 0) o[3 * b + c] += edge.Weight * (vb - va);
+                    }
+                }
+            }
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
             for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
@@ -641,6 +682,39 @@ namespace g3
                         result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                         return result;
                     }
+                }
+                if (qn > 0) {
+                    if (qnHave) {
+                        for (int k = 0; k < dim; ++k) { qnDf[k] = residual[k] - qnPrevF[k]; qnS[k] = current[k] - qnPrevX[k]; }
+                        if (QuasiNewtonPairProbe != null) QuasiNewtonPairProbe(iter, memory.Count, qnS, qnDf);
+                        LaplacianMultiply(qnS, qnLs); LaplacianMultiply(qnDf, qnLdf);
+                        memory.TryAdd(qnS, qnLs, qnDf, qnLdf); result.QuasiNewtonSkippedPairs = memory.SkippedPairs;
+                    }
+                    Array.Copy(current, qnPrevX, dim); Array.Copy(residual, qnPrevF, dim); qnHave = true;
+                    bool took = false;
+                    if (memory.Count > 0) {
+                        memory.Direction(residual, qnStep);
+                        double t = 1;
+                        for (int tries = 0; tries <= Options.QuasiNewtonHalvings && !took; ++tries, t *= 0.5) {
+                            for (int k = 0; k < dim; ++k) candidate[k] = current[k] - t * qnStep[k];
+                            if (QuasiNewtonCandidateProbe != null) QuasiNewtonCandidateProbe(iter, tries, candidate);
+                            Store(candidate, trial);
+                            Array.Copy(rotations, trialRotations, n);
+                            double energyCandidate; ++result.QuasiNewtonLocalSteps;
+                            if (LocalStep(trial, trialRotations, out energyCandidate) && energyCandidate <= energyNow) {
+                                took = true; energyNow = energyCandidate;
+                                var swap = rotations; rotations = trialRotations; trialRotations = swap;
+                                Array.Copy(candidate, current, dim); Array.Copy(trial, positions, n);
+                            }
+                        }
+                        if (!took) { ++result.QuasiNewtonFallbacks; memory.Clear(); }
+                    }
+                    if (!took) {
+                        Array.Copy(plain, current, dim);
+                        Store(current, positions);
+                        if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
+                    }
+                    continue;
                 }
                 bool residualGrew = false;
                 if (depth > 0) {
@@ -690,6 +764,55 @@ namespace g3
             result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
             result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.MaxIterations;
             return result;
+        }
+
+        /// <summary>
+        /// Limited-memory inverse-Hessian approximation of <see cref="Settings.QuasiNewtonHistory"/>: pairs (s, y) with s the step and y the gradient change, in the metric of the
+        /// Laplacian L (initial matrix L^-1). Stored as s, L s, y = -L df and L^-1 y = -df for the residual change df (gradient = -L f), so a direction needs only dot products.
+        /// </summary>
+        internal sealed class QuasiNewtonMemory
+        {
+            readonly int capacity, dim; readonly double[][] S, LS, Y, YT; readonly double[] rho, alpha;
+            int head, count;
+            public int SkippedPairs;
+            public QuasiNewtonMemory(int capacity, int dim)
+            {
+                this.capacity = capacity; this.dim = dim;
+                S = new double[capacity][]; LS = new double[capacity][]; Y = new double[capacity][]; YT = new double[capacity][];
+                for (int i = 0; i < capacity; ++i) { S[i] = new double[dim]; LS[i] = new double[dim]; Y[i] = new double[dim]; YT[i] = new double[dim]; }
+                rho = new double[capacity]; alpha = new double[capacity];
+            }
+            public int Count { get { return count; } }
+            public void Clear() { head = 0; count = 0; }
+            /// <summary>Adds the pair of step s (L s = ls) and residual change df (L df = ldf); rejected (counted in <see cref="SkippedPairs"/>) unless s^T y > 0 with y = -ldf and (s^T y)^2 > 1e-24 |s|^2 |y|^2.</summary>
+            public bool TryAdd(double[] s, double[] ls, double[] df, double[] ldf)
+            {
+                double sy = 0, ss = 0, yy = 0;
+                for (int k = 0; k < dim; ++k) { sy -= s[k] * ldf[k]; ss += s[k] * s[k]; yy += ldf[k] * ldf[k]; }
+                if (!(sy > 0 && sy * sy > 1e-24 * ss * yy) || !MathUtil.IsFinite(sy)) { ++SkippedPairs; return false; }
+                int slot;
+                if (count == capacity) { slot = head; head = (head + 1) % capacity; } else { slot = (head + count) % capacity; ++count; }
+                for (int k = 0; k < dim; ++k) { S[slot][k] = s[k]; LS[slot][k] = ls[k]; Y[slot][k] = -ldf[k]; YT[slot][k] = -df[k]; }
+                rho[slot] = 1.0 / sy;
+                return true;
+            }
+            /// <summary>Writes into <paramref name="qt"/> the step H g to subtract from the position, for the residual f (gradient g = -L f): qt starts as L^-1 g = -f and the two-loop recursion of Nocedal 1980 runs on it.</summary>
+            public void Direction(double[] residual, double[] qt)
+            {
+                for (int k = 0; k < dim; ++k) qt[k] = -residual[k];
+                for (int i = count - 1; i >= 0; --i) {
+                    int p = (head + i) % capacity; double a = 0;
+                    for (int k = 0; k < dim; ++k) a += LS[p][k] * qt[k];
+                    a *= rho[p]; alpha[p] = a;
+                    for (int k = 0; k < dim; ++k) qt[k] -= a * YT[p][k];
+                }
+                for (int i = 0; i < count; ++i) {
+                    int p = (head + i) % capacity; double b = 0;
+                    for (int k = 0; k < dim; ++k) b += Y[p][k] * qt[k];
+                    b *= rho[p]; double c = alpha[p] - b;
+                    for (int k = 0; k < dim; ++k) qt[k] += S[p][k] * c;
+                }
+            }
         }
 
         // Removes and returns the oldest history vector (its array is reused for the newest one).
