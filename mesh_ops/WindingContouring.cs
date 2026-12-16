@@ -1564,6 +1564,7 @@ namespace gs
                     }
                 }
                 bool contourFree = contourSelfIntersectionFree && (liveModified == null || liveModified.Count == 0);
+                int liveTrisBefore = mesh.TriangleCount;
                 if (UseLocalizedReplay) {
                     LastReplayStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                         mesh,
@@ -1579,6 +1580,7 @@ namespace gs
                         marginRings: 3,
                         maxReplayRounds: 2,
                         cancelF: cancelF);
+                    System.Console.Error.WriteLine("reduce_stats tris_in=" + liveTrisBefore + " tris_out=" + mesh.TriangleCount + " pass1_ms=" + LastReplayStats.Pass1Ms + " detect_ms=" + LastReplayStats.DetectMs + " replay_ms=" + LastReplayStats.ReplayMs + " rounds=" + LastReplayStats.Rounds + " si_init=" + LastReplayStats.InitialSelfIntersections + " si_final=" + LastReplayStats.FinalSelfIntersections + " fullfallback=" + LastReplayStats.UsedFullFallback + " contourfree=" + contourFree);   // (PROBE of #2427)
                     if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
                         LastPostProcessContourSICheck = 1;
                 } else {
