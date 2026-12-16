@@ -153,7 +153,7 @@ namespace LigniteDesktop
         /// <summary> R2: a throttle factor below this stops the wheel (booked as blocked) </summary>
         public const double ThrottleStopFraction = 0.02;
         bool _faceQueueSeen;
-        double _lastFaceQueueBankM3, _enqueuedSinceStepBankM3, _faceDrainBankPerSec;
+        double _lastFaceQueueBankM3, _enqueuedSinceStepBankM3, _faceDrainBankPerSec, _lastFaceBlockedSeconds;
         /// <summary> rate factor of the last step (1 = full rate) </summary>
         public double LastThrottle { get; private set; } = 1.0;
         /// <summary>R2: what the face belt takes off, as this machine estimates it (bank m3/h, smoothed over <see cref="ThrottleTimeConstantS"/>).</summary>
@@ -525,14 +525,18 @@ namespace LigniteDesktop
             if (ThrottleToBelt && _interlocks && net != null && !double.IsInfinity(capBankPerSec)) {
                 var fs = net.ResolveFaceSegment(Id);
                 if (fs != null && fs.BufferBankM3 > 0.0) {
-                    // what the face belt really took since the last step (the queue then, plus what this machine put in, minus the queue now), smoothed over a minute
+                    // what the face belt can take off, smoothed over a minute: its rated flow while its head runs free (what it took then is only what this
+                    // machine gave it, and learning that would throttle the machine down to its own rate); while the next stage holds its head, what it
+                    // really took since the last step (the queue then, plus what this machine put in, minus the queue now)
                     double q = fs.QueueBankM3;
-                    if (!_faceQueueSeen) _faceDrainBankPerSec = fs.CapacityBankM3PerHour / 3600.0;   // until measured: the belt takes its rated flow
+                    double rated = fs.CapacityBankM3PerHour / 3600.0;
+                    bool headHeld = _faceQueueSeen && fs.BlockedSeconds > _lastFaceBlockedSeconds;
+                    if (!_faceQueueSeen) _faceDrainBankPerSec = rated;
                     else if (simDt > 0f) {
-                        double took = Math.Max(0.0, _lastFaceQueueBankM3 + _enqueuedSinceStepBankM3 - q) / simDt;
+                        double took = headHeld ? Math.Max(0.0, _lastFaceQueueBankM3 + _enqueuedSinceStepBankM3 - q) / simDt : rated;
                         _faceDrainBankPerSec += (took - _faceDrainBankPerSec) * Math.Min(1.0, simDt / ThrottleTimeConstantS);
                     }
-                    _faceQueueSeen = true; _lastFaceQueueBankM3 = q; _enqueuedSinceStepBankM3 = 0.0;
+                    _faceQueueSeen = true; _lastFaceQueueBankM3 = q; _enqueuedSinceStepBankM3 = 0.0; _lastFaceBlockedSeconds = fs.BlockedSeconds;
                     // below half full: full rate. Above: dig what the belt takes, scaled down linearly to zero at a full buffer, so the queue settles back
                     // toward half full while the wheel keeps turning; it stands only when the belt takes nothing or the buffer is full
                     double band = ThrottleBandFraction * fs.BufferBankM3;

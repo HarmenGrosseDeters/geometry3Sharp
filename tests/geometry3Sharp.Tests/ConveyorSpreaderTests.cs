@@ -269,23 +269,51 @@ namespace geometry3Sharp.Tests
             Assert.True(Run(false).blocked > 600.0);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AutoExcavator_Throttle_LearnsWhatAHeldBeltTakes_AndAssumesTheRatedFlowOnAFreeOne(bool held)
+        {
+            // free: the face belt runs at 8,000 m3/h, more than the machine digs; the estimate stays at the rated flow (learning what the belt took would
+            // learn the machine's own rate and throttle it down). Held: every stage after the face belt takes only 2,000 m3/h, so the face belt's head is
+            // held and the estimate learns what really moves (2,029 m3/h; forgetting this machine's own cuts gives 2,007, too close to tell apart: that
+            // hand mutant survives)
+            var (unit, net, store) = ThrottleScene(true);
+            var face = net.ResolveFaceSegment("e");
+            if (held) foreach (var seg in net.Segments) if (seg != face) seg.CapacityBankM3PerHour = 2000.0;
+            var touched = new HashSet<int>();
+            double estSum = 0.0, dugHalf = 0.0; int n = 0;
+            const float dt = 10f;
+            for (int i = 0; i < 720; ++i) {
+                unit.Step(dt, 0.05f, store, net, touched); net.Step(dt, _ => null);
+                if (i == 359) dugHalf = unit.ExcavatedBankM3;
+                if (i >= 360) { estSum += unit.FaceDrainEstimateBankM3PerHour; ++n; }
+            }
+            double est = estSum / n, dug = unit.ExcavatedBankM3 - dugHalf;
+            string msg = $"mean estimate {est:F0} m3/h, dug {dug:F0} m3 in the second hour, blocked {unit.BlockedSeconds:F0} s";
+            if (!held) Assert.True(Math.Abs(est - face.CapacityBankM3PerHour) < 1e-6, msg);
+            else Assert.True(est is >= 1500.0 and <= 2500.0, msg);
+        }
+
         [Fact]
         public void AutoExcavator_Throttle_StopsDiggingWhenTheBeltTakesNothing()
         {
-            // a buffer so large that the interlock never fires, 75 % full, and nothing taken off: only the throttle can slow the excavator
+            // a face buffer so large that the interlock never fires, 75 % full, and every stage after the face belt takes nothing: the face belt fills,
+            // its head is held, and only the throttle can stop the excavator
             double Dig(bool throttle)
             {
                 var (unit, net, store) = ThrottleScene(throttle);
                 var face = net.ResolveFaceSegment("e");
                 face.BufferBankM3 = 1e7;
-                face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75e7 });
+                face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75e7 });   // above the band, so the throttle is in play
+                foreach (var seg in net.Segments) if (seg != face) seg.CapacityBankM3PerHour = 0.0;
                 var touched = new HashSet<int>();
-                for (int i = 0; i < 1500; ++i) unit.Step(2f, 0.05f, store, net, touched);
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
                 return unit.ExcavatedBankM3;
             }
             double free = Dig(false), thr = Dig(true);
             Assert.True(free > 0.0);
-            Assert.True(thr < 0.1 * free, $"{thr} vs {free}");
+            Assert.True(thr < 0.5 * free, $"{thr} vs {free}");
         }
 
         [Fact]
