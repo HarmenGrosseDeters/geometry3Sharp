@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // MeshRoundingRepair.AllowZeroVolumePocketRemoval (#2904): the end of a locked, fixed, zero-length edge is merged into its twin; the triangles that
+    // then coincide back to back are removed with it. Off by default.
+    public class MeshRoundingRepairPocketRemovalTests
+    {
+        // an open patch: the twins 3 and 7 sit at the same point and share three neighbours (4, 6, 8) besides the apexes of their edge, so a plain contraction is refused
+        // (the link condition) and the merge makes the triangles (3,8,4) and (7,4,8) one back-to-back pair. Vertices 0, 1, 2, 5 and the rim vertices carry the patch.
+        static DMesh3 Pocket(double s)
+        {
+            var m = new DMesh3();
+            Vector3d[] p = {
+                new Vector3d(-1, 2, 0), new Vector3d(1, 2, 0.5), new Vector3d(-2, 0, 0.25), new Vector3d(0, 0, 0), new Vector3d(-1, -1, 0.75),
+                new Vector3d(2, 0, 0.125), new Vector3d(1, -1, 0.5), new Vector3d(0, 0, 0), new Vector3d(0.5, -2, 0.375) };
+            foreach (var q in p) m.AppendVertex(q * s);
+            int[][] t = { new[]{0,1,3}, new[]{0,3,2}, new[]{2,3,4}, new[]{5,6,3}, new[]{5,3,1}, new[]{6,7,3}, new[]{6,4,7}, new[]{7,8,3}, new[]{7,4,8}, new[]{3,8,4} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            return m;
+        }
+
+        static MeshRoundingRepair Repair(DMesh3 m, bool allow)
+        {
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = allow };
+            r.Apply();
+            return r;
+        }
+
+        static string Key(DMesh3 m) => string.Join(";", m.TriangleIndices().Select(t => { Index3i tv = m.GetTriangle(t); var a = new[] { tv.a, tv.b, tv.c }; int k = Array.IndexOf(a, a.Min()); return $"{a[k]},{a[(k + 1) % 3]},{a[(k + 2) % 3]}"; }).OrderBy(x => x, StringComparer.Ordinal));
+
+        [Fact]
+        public void Fixture_PlainContractionIsRefused_AndTheTwinsShareThreeNeighbours()
+        {
+            DMesh3 m = Pocket(1);
+            Assert.True(m.FindEdge(3, 7) >= 0);
+            Assert.Equal(m.GetVertex(3), m.GetVertex(7));
+            DMesh3.EdgeCollapseInfo info;
+            Assert.NotEqual(MeshResult.Ok, new DMesh3(m, false).CollapseEdge(7, 3, out info));
+        }
+
+        [Fact]
+        public void Off_TheTwinsStay()
+        {
+            DMesh3 m = Pocket(1);
+            var r = Repair(m, false);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(10, m.TriangleCount);
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1048576.0)]
+        [InlineData(9.5367431640625e-07)]
+        public void On_MergesTheTwins_RemovesThePair_NothingMoves(double s)
+        {
+            DMesh3 m = Pocket(s);
+            DMesh3 before = new DMesh3(m, false);
+            var r = Repair(m, true);
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r.RemainingDegenerate);
+            Assert.Equal(6, m.TriangleCount);   // 10 - 2 (repeated vertex) - 2 (the back-to-back pair)
+            foreach (int v in m.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
+            Assert.Equal(Key(Reference()), Key(m));
+            // the vertex that lost all its triangles (8) and the vanished twin are gone; what is left is a valid mesh
+            Assert.False(m.IsVertex(8));
+            Assert.False(m.IsVertex(3));
+            Assert.Equal(7, m.VertexCount);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+        }
+
+        static DMesh3 Reference()
+        {
+            DMesh3 m = Pocket(1);
+            Repair(m, true);
+            return m;
+        }
+
+        // the twins share a neighbour x (4) that is not an apex of their edge, with no coincident pair: after the merge the direction b -> x would be used twice
+        static DMesh3 SharedNeighbour()
+        {
+            var m = new DMesh3();
+            // a = 0, b = 1 at one point; apexes p = 2, q = 3; shared x = 4; y1 = 5, y2 = 6 (a's side), z1 = 7, z2 = 8 (b's side)
+            Vector3d[] pt = { new Vector3d(0, 0, 0), new Vector3d(0, 0, 0), new Vector3d(-2, 1, 0), new Vector3d(2, 1, 0), new Vector3d(0, 3, 1),
+                new Vector3d(-1, 2, 0), new Vector3d(1, 2, 0.5), new Vector3d(2, -1, 0), new Vector3d(-2, -1, 0.25) };
+            foreach (var q in pt) m.AppendVertex(q);
+            int[][] t = { new[]{0,2,5}, new[]{0,5,4}, new[]{0,4,6}, new[]{0,6,3}, new[]{1,3,7}, new[]{1,7,4}, new[]{1,4,8}, new[]{1,8,2}, new[]{0,3,1}, new[]{1,2,0} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            return m;
+        }
+
+        [Fact]
+        public void TwinsSharingAnotherNeighbour_WithoutAPair_AreNotMerged_AndTheMeshIsUntouched()
+        {
+            DMesh3 m = SharedNeighbour();
+            Assert.True(m.FindEdge(0, 1) >= 0);
+            var ids = m.TriangleIndices().ToArray();
+            var tris = ids.Select(i => m.GetTriangle(i)).ToArray();
+            var r = Repair(m, true);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(ids, m.TriangleIndices().ToArray());
+            for (int k = 0; k < ids.Length; ++k) Assert.Equal(tris[k], m.GetTriangle(ids[k]));   // not even a rolled-back edit
+        }
+
+        [Fact]
+        public void TwinOnTheBoundary_IsNotMerged()
+        {
+            DMesh3 m = Pocket(1);
+            m.RemoveTriangle(0);   // (0,1,3): the twin 3 is now on the rim
+            Assert.True(m.IsBoundaryVertex(3));
+            var r = Repair(m, true);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+        }
+
+        [Fact]
+        public void EdgeAtTheVanishingVertexInLockedEdges_StaysRefused()
+        {
+            DMesh3 m = Pocket(1);
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(3, 0), MeshRoundingRepair.LockedKey(7, 4) } };
+            r.Apply();
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+        }
+
+        [Fact]
+        public void Reuse_TheCounterIsResetByEveryApply()
+        {
+            DMesh3 m = Pocket(1);
+            var r = Repair(m, true);
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            r.Apply();
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+        }
+
+        [Fact]
+        public void TwinsAtDifferentPoints_AreNotMerged()
+        {
+            DMesh3 m = Pocket(1);
+            m.SetVertex(7, new Vector3d(0, 1e-9, 0));
+            var r = Repair(m, true);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void InAnyFrame_NoVertexMoves_AndExactFramesAgreeBitForBit(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 m = Pocket(1);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+            DMesh3 before = new DMesh3(m, false);
+            var r = Repair(m, true);
+            Assert.True(r.ZeroLengthEdgesMerged <= 1);
+            foreach (int v in m.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
+            if (sim.IsExact) {
+                Assert.Equal(1, r.ZeroLengthEdgesMerged);
+                Assert.Equal(Key(Reference()), Key(m));
+            }
+        }
+
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
+    }
+}
