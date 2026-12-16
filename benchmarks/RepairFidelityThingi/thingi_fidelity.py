@@ -241,7 +241,7 @@ def run_ftetwild(c, d, out, timeout, budget, tool, binary):
 
 def ftetwild_canary(binary, work):
     """the canary of the fTetWild runs: a procedural icosphere (closed, manifold, no self-intersection) through the same path; the surface must be closed and its volume within 2 % of the
-    input's. The run is invalid if this fails"""
+    input's own (the signed volume of the icosphere faces, 4.1527; the analytic sphere is 4.1888). The run is invalid if this fails"""
     import itertools
     phi = (1 + 5 ** 0.5) / 2
     v = [(-1, phi, 0), (1, phi, 0), (-1, -phi, 0), (1, -phi, 0), (0, -1, phi), (0, 1, phi), (0, -1, -phi), (0, 1, -phi), (phi, 0, -1), (phi, 0, 1), (-phi, 0, -1), (-phi, 0, 1)]
@@ -287,9 +287,12 @@ def ftetwild_canary(binary, work):
         pa, pb, pc = pts[a], pts[b], pts[c]
         vol += (pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) - pa[1] * (pb[0] * pc[2] - pb[2] * pc[0]) + pa[2] * (pb[0] * pc[1] - pb[1] * pc[0])) / 6
     closed = all(edges.get((b, a), 0) == n == 1 for (a, b), n in edges.items())
-    ref = 4 / 3 * 3.141592653589793
+    ref = 0.0   # the input's own volume (not the analytic sphere: the faces are a polyhedron)
+    for (a, b, c) in f:
+        pa, pb, pc = v[a], v[b], v[c]
+        ref += (pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) - pa[1] * (pb[0] * pc[2] - pb[2] * pc[0]) + pa[2] * (pb[0] * pc[1] - pb[1] * pc[0])) / 6
     ok = closed and abs(vol - ref) < 0.02 * ref
-    print(f"canary {'ok' if ok else 'FAILED'}: tets {tets}, surface triangles {tris}, closed and consistently oriented {closed}, volume {vol:.4f} (sphere {ref:.4f})")
+    print(f"canary {'ok' if ok else 'FAILED'}: tets {tets}, surface triangles {tris}, closed and consistently oriented {closed}, volume {vol:.4f} (input {ref:.4f})")
     return 0 if ok else 1
 
 def num(r, k):
@@ -388,6 +391,8 @@ def summary_external(rs, ext):
     """the external tool's results (black box) on the same models: verdicts, the measures of the same table, and a pairwise comparison with our repair"""
     ours = {r["id"]: r for r in rs}
     print(f"\n## {ext[0]['tool']} on the same models ({len(ext)} cases)\n")
+    if ext[0]['tool'] == "ftetwild":
+        print("What the numbers measure: the boundary surface of fTetWild's tetrahedral mesh against the input (an envelope-based tet mesher with a default tolerance of about 1e-3 of the diagonal, a different kind of tool than a repair like MeshFix), so a Hausdorff of that order is by design and its time includes process start and file I/O.\n")
     print("verdicts: " + ", ".join(f"{k} {n}" for k, n in Counter(r["verdict"] for r in ext).most_common()) + "\n")
     ms = [r for r in ext if r["verdict"] in ("clean", "not clean") and r.get("fm_ok") is not None]
     for r in ms:

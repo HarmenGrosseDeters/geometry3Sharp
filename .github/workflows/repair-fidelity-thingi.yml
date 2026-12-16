@@ -111,13 +111,14 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           cmake --version
           git clone -q https://github.com/wildmeshing/fTetWild "$RUNNER_TEMP/ftetwild"
-          git -C "$RUNNER_TEMP/ftetwild" checkout -q 8118f810478e0e65a7bf2d8cecdc5e203a876e97   # pinned (upstream HEAD of 2026-12-16)
+          git -C "$RUNNER_TEMP/ftetwild" checkout -q 8118f810478e0e65a7bf2d8cecdc5e203a876e97   # pinned (upstream HEAD of 2026-12-16; this commit was checked out and built in the test runs of this workflow, 49689269651 and later). Only fTetWild itself is pinned: its FetchContent dependencies (libigl, geogram, TBB, ...) are fetched at their upstream versions, so a rebuild can differ; the commit and the canary are logged for that
           mkdir -p "$GITHUB_WORKSPACE/ftw"
           git -C "$RUNNER_TEMP/ftetwild" rev-parse HEAD | sed 's/^/ftetwild /' > "$GITHUB_WORKSPACE/ftw/ftetwild_sha.txt"
           cd "$RUNNER_TEMP/ftetwild"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build -j "$(nproc)"
-          BIN="$(find build -type f -perm -u+x \( -iname 'FloatTetwild_bin' -o -iname 'FloatTetwild*' \) ! -name '*.so' ! -name '*.a' | head -1)"
+          # (the exact name of the binary, as tet-compare.yml)
+          BIN="$(find build -type f -perm -u+x -name FloatTetwild_bin | head -1)"
           [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
           cp "$BIN" "$GITHUB_WORKSPACE/ftw/ftetwild_bin"
           find build -name "libtbb*.so*" -exec cp -P {} "$GITHUB_WORKSPACE/ftw/" \;   # (its tbb is built next to it, not installed)
@@ -128,6 +129,7 @@ jobs:
           path: ftw/
 
   measure:
+    # (a failed fTetWild build skips this job, and the report job then fails on its empty download: read the build job first)
     needs: [plan, build-ftetwild]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-ftetwild.result == 'success' || needs.build-ftetwild.result == 'skipped') }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
@@ -169,7 +171,7 @@ jobs:
         with:
           name: ftetwild-bin
           path: ftw
-      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 %)'
+      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 % from the input's own)'
         if: ${{ inputs.ftetwild == 'true' }}
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libgmp10
