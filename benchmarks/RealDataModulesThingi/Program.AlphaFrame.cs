@@ -101,6 +101,10 @@ static partial class Program
             bool same = rpl.TriangleCount == rcl.TriangleCount && SamePositions(rpl, rcl);
             double hl = same ? 0 : dist(rpl, rcl);
             row["lib_same_bits"] = same;
+            if (!same) {
+                row["lib_diff_kind"] = DiffKind(rpl, rcl, ulpU, out int nDiff, out double maxDiffUlps);
+                row["lib_diff_vertices"] = nDiff; row["lib_diff_max_ulps"] = maxDiffUlps;
+            }
             row["hd_lib_ulps"] = hl / ulpU;
             row["hd_lib_vs_off_p_ulps"] = dist(rpl, rp) / ulpU;
             row["hd_lib_vs_off_c_ulps"] = dist(rcl, rc) / ulpU;
@@ -212,5 +216,32 @@ static partial class Program
                 row["perturb_tris"] = rpp.TriangleCount;
             }
         }
+    }
+
+    // Why two results are not bit-identical (#2751, the shipped-path run): "zero_sign" (same vertex by index, differing only in the sign of a zero), "order" (the same multiset of
+    // positions in another vertex order, zero sign ignored), "positions" (the multiset differs: nDiff counts the vertices by index that differ, maxDiffUlps their largest coordinate
+    // difference in ulps of the input scale), "count" (another vertex count).
+    static string DiffKind(DMesh3 a, DMesh3 b, double ulpU, out int nDiff, out double maxDiffUlps)
+    {
+        nDiff = 0; maxDiffUlps = 0;
+        if (a.VertexCount != b.VertexCount || a.MaxVertexID != b.MaxVertexID) return "count";
+        Func<double, long> key = x => x == 0 ? 0L : BitConverter.DoubleToInt64Bits(x);
+        bool byIndexModuloZero = true;
+        var ka = new System.Collections.Generic.List<(long, long, long)>(); var kb = new System.Collections.Generic.List<(long, long, long)>();
+        for (int v = 0; v < a.MaxVertexID; ++v) {
+            if (a.IsVertex(v) != b.IsVertex(v)) return "count";
+            if (!a.IsVertex(v)) continue;
+            Vector3d p = a.GetVertex(v), q = b.GetVertex(v);
+            var kp = (key(p.x), key(p.y), key(p.z)); var kq = (key(q.x), key(q.y), key(q.z));
+            ka.Add(kp); kb.Add(kq);
+            if (!kp.Equals(kq)) {
+                byIndexModuloZero = false; nDiff++;
+                maxDiffUlps = Math.Max(maxDiffUlps, Math.Max(Math.Abs(p.x - q.x), Math.Max(Math.Abs(p.y - q.y), Math.Abs(p.z - q.z))) / ulpU);
+            }
+        }
+        if (byIndexModuloZero) return "zero_sign";
+        ka.Sort(); kb.Sort();
+        for (int i = 0; i < ka.Count; ++i) if (!ka[i].Equals(kb[i])) return "positions";
+        return "order";
     }
 }
