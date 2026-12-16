@@ -226,5 +226,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(g, plan.Height(450, 500), 9);                      // behind the stand (outside the sector)
             Assert.Equal(3, plan.Cuts);
         }
+
+        [Theory]
+        [InlineData("", true, 0, "")]
+        [InlineData("", false, 0, "")]
+        [InlineData("self-intersections", true, 3, "")]                                        // contacts of the exact result: accepted
+        [InlineData("self-intersections", true, 0, "self-intersections")]                     // crossings without contacts: a defect
+        [InlineData("self-intersections", false, 3, "self-intersections (rounding not clean)")]
+        [InlineData("degenerate triangles", true, 5, "degenerate triangles")]
+        [InlineData("degenerate triangles", false, 0, "degenerate triangles (rounding not clean)")]
+        public void CleanReason_AcceptsOnlyContactsOfAnExactResult(string reason, bool roundingClean, int contacts, string expected)
+        {
+            Assert.Equal(expected, SurveyReconciliation.CleanReason(reason, roundingClean, contacts));
+        }
+
+        [Fact]
+        public void IdentityBreak_FlagsAWrongDifferenceAndAcceptsRounding()
+        {
+            Assert.Equal("", SurveyReconciliation.IdentityBreak(1000.0, 900.0, 105.0, 5.0));
+            Assert.Equal("", SurveyReconciliation.IdentityBreak(1000.0, 900.0, 105.0, 5.0 + 5e-5));   // 5e-5 m3 off: rounding of the doubles
+            Assert.NotEqual("", SurveyReconciliation.IdentityBreak(1000.0, 900.0, 105.0, 5.5));        // half a cubic metre missing
+            Assert.NotEqual("", SurveyReconciliation.IdentityBreak(1000.0, 900.0, 5.0, 105.0));        // over and under swapped
+        }
     }
 }

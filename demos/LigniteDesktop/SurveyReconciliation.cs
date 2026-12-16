@@ -136,7 +136,7 @@ namespace LigniteDesktop
                         double vPlan = Volume(planMesh, x0 + 0.5, y0 + 0.5), vMined = Volume(mined, x0 + 0.5, y0 + 0.5);
                         double miss = (vPlan - vMined) - (over - under);
                         r.IdentityMissM3 = miss;
-                        if (Math.Abs(miss) > 1e-6 * Math.Max(1.0, Math.Abs(vPlan - vMined)) + 1e-6) why = $"volume identity broken by {miss.ToString("G6", CultureInfo.InvariantCulture)} m3";
+                        why = IdentityBreak(vPlan, vMined, over, under);
                     }
                     r.Contacts = contacts;
                     if (why.Length > 0) DumpPair(r, planMesh, mined, why, x0, y0);
@@ -226,12 +226,25 @@ namespace LigniteDesktop
         /// </summary>
         static string CleanReason(ExactMeshBoolean op)
         {
-            string why = MeshRobustRepair.NotCleanReason(op.Result);
-            if (why.Length == 0) return "";
-            if (why == "self-intersections" && op.RoundingClean && op.Contacts > 0) return "";
-            if (Environment.GetEnvironmentVariable("G3_SURVEY_DIAG") != null)
+            string why = CleanReason(MeshRobustRepair.NotCleanReason(op.Result), op.RoundingClean, op.Contacts);
+            if (why.Length > 0 && Environment.GetEnvironmentVariable("G3_SURVEY_DIAG") != null)
                 Console.WriteLine($"DIAG {why}; roundingClean {op.RoundingClean} contacts {op.Contacts} status {op.Status} remaining inter/degen/contacts {op.Rounding?.RemainingIntersections}/{op.Rounding?.RemainingDegenerate}/{op.Rounding?.RemainingFalseContacts}; all reasons: {MeshRobustRepair.NotCleanReasons(op.Result)}");
-            return why + (op.RoundingClean ? "" : " (rounding not clean)");
+            return why;
+        }
+
+        /// <summary> the rule of <see cref="CleanReason(ExactMeshBoolean)"/> on its three inputs (the reason of NotCleanReason, ExactMeshBoolean.RoundingClean, ExactMeshBoolean.Contacts) </summary>
+        internal static string CleanReason(string notCleanReason, bool roundingClean, int contacts)
+        {
+            if (notCleanReason.Length == 0) return "";
+            if (notCleanReason == "self-intersections" && roundingClean && contacts > 0) return "";
+            return notCleanReason + (roundingClean ? "" : " (rounding not clean)");
+        }
+
+        /// <summary> "" if V(plan) - V(mined) = over - under to 1e-6 relative (plus 1e-6 m3); else the message of the failure </summary>
+        internal static string IdentityBreak(double vPlan, double vMined, double over, double under)
+        {
+            double miss = (vPlan - vMined) - (over - under);
+            return Math.Abs(miss) > 1e-6 * Math.Max(1.0, Math.Abs(vPlan - vMined)) + 1e-6 ? $"volume identity broken by {miss.ToString("G6", CultureInfo.InvariantCulture)} m3" : "";
         }
 
         /// <summary> volume of a closed mesh about the local origin (ox, oy, 0): the sum about the world origin is cancellation noise for a small solid at UTM-like coordinates </summary>
