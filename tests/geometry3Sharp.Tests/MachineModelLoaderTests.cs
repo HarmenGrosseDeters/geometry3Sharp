@@ -306,6 +306,24 @@ namespace geometry3Sharp.Tests
             return port;
         }
 
+        internal static byte[] BuildSampleGlbForFuzz()
+        {
+            var uV = new List<Vector3>(); var uI = new List<uint>();
+            var sV = new List<Vector3>(); var sI = new List<uint>();
+            var bV = new List<Vector3>(); var bI = new List<uint>();
+            var wV = new List<Vector3>(); var wI = new List<uint>();
+            AppendBoxYUp(uV, uI, new Vector3(-20, 0, -15), new Vector3(20, 8, 15));
+            AppendBoxYUp(sV, sI, new Vector3(-15, 8, -10), new Vector3(15, 35, 10));
+            AppendBoxYUp(bV, bI, new Vector3(15, 16, -4), new Vector3(90, 26, 4));
+            AppendBoxYUp(wV, wI, new Vector3(90, 10, -2), new Vector3(112, 32, 2));
+            return BuildMultiNodeGlb(new[] {
+                ("undercarriage", uV.ToArray(), uI.ToArray()),
+                ("superstructure", sV.ToArray(), sI.ToArray()),
+                ("boom", bV.ToArray(), bI.ToArray()),
+                ("wheel", wV.ToArray(), wI.ToArray())
+            });
+        }
+
         [Fact]
         public async Task DownloadVerifiedCc0Async_CachesValidHash_AndRejectsMismatch()
         {
@@ -320,8 +338,14 @@ namespace geometry3Sharp.Tests
             listener.Start();
 
             var serverTask = Task.Run(async () => {
-                for (int k = 0; k < 2; ++k) {
+                for (int k = 0; k < 3; ++k) {
                     var ctx = await listener.GetContextAsync();
+                    if (ctx.Request.Url?.AbsolutePath == "/redirect-other-host") {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "https://example.invalid/evil.glb";
+                        ctx.Response.Close();
+                        continue;
+                    }
                     ctx.Response.ContentType = "model/gltf-binary";
                     ctx.Response.ContentLength64 = payload.Length;
                     await ctx.Response.OutputStream.WriteAsync(payload, 0, payload.Length);
@@ -333,8 +357,13 @@ namespace geometry3Sharp.Tests
             try {
                 var uri = new Uri($"http://127.0.0.1:{port}/model.glb");
 
-                // 1. Valid SHA-256 -> downloads, caches, parses cleanly
-                string cached = await MachineModelLoader.DownloadVerifiedCc0Async(uri, expectedHash, "test_valid.glb", tempCache);
+                // 0. Public API refuses loopback HTTP (loopback HTTP is allowed only via test entry point)
+                var exHttp = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    MachineModelLoader.DownloadVerifiedCc0Async(uri, expectedHash, "test_refused_http.glb", tempCache));
+                Assert.Contains("HTTPS", exHttp.Message, StringComparison.OrdinalIgnoreCase);
+
+                // 1. Valid SHA-256 -> downloads, caches, parses cleanly (via test-only loopback helper)
+                string cached = await MachineModelLoader.DownloadVerifiedCc0ForTestsAsync(uri, expectedHash, "test_valid.glb", tempCache);
                 Assert.True(File.Exists(cached));
                 Assert.True(MachineModelLoader.VerifyFileSha256(cached, expectedHash));
                 var parsed = MachineModelLoader.LoadGlbFile(cached);
@@ -343,10 +372,24 @@ namespace geometry3Sharp.Tests
                 // 2. Wrong SHA-256 -> rejected, no cached file or temp file left behind
                 string wrongHash = new string('0', 64);
                 var ex = await Assert.ThrowsAsync<InvalidDataException>(() =>
-                    MachineModelLoader.DownloadVerifiedCc0Async(uri, wrongHash, "test_bad.glb", tempCache));
+                    MachineModelLoader.DownloadVerifiedCc0ForTestsAsync(uri, wrongHash, "test_bad.glb", tempCache));
                 Assert.Contains("SHA-256 mismatch", ex.Message);
                 Assert.False(File.Exists(Path.Combine(tempCache, "test_bad.glb")));
                 Assert.Empty(Directory.GetFiles(tempCache, "*.tmp"));
+
+                // 3. HTTP 302 redirect to another host -> refused cleanly, no cached/temp file left behind
+                var redirUri = new Uri($"http://127.0.0.1:{port}/redirect-other-host");
+                var exRedir = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                    MachineModelLoader.DownloadVerifiedCc0ForTestsAsync(redirUri, expectedHash, "test_redir.glb", tempCache));
+                Assert.Contains("redirect", exRedir.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.False(File.Exists(Path.Combine(tempCache, "test_redir.glb")));
+                Assert.Empty(Directory.GetFiles(tempCache, "*.tmp"));
+
+                // 4. Redirect host policy: same host / strict subdomain allowed (mint.gg -> cdn.mint.gg); other/suffix-spoofed hosts refused
+                Assert.True(MachineModelLoader.IsAllowedRedirectHost(new Uri("https://mint.gg/a"), new Uri("https://mint.gg/b")));
+                Assert.True(MachineModelLoader.IsAllowedRedirectHost(new Uri("https://mint.gg/a"), new Uri("https://cdn.mint.gg/b")));
+                Assert.False(MachineModelLoader.IsAllowedRedirectHost(new Uri("https://mint.gg/a"), new Uri("https://evilmint.gg/b")));
+                Assert.False(MachineModelLoader.IsAllowedRedirectHost(new Uri("https://mint.gg/a"), new Uri("https://example.com/b")));
 
                 await serverTask;
             } finally {
@@ -387,6 +430,34 @@ namespace geometry3Sharp.Tests
                 + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}]}";
             var exIdx = Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(hugeIdxJson, posBin)));
             Assert.Contains("cap", exIdx.Message, StringComparison.OrdinalIgnoreCase);
+
+            // 4. Non-string entry in extensionsUsed must throw InvalidDataException (not InvalidOperationException)
+            string nonStrExtJson = "{\"asset\":{\"version\":\"2.0\"},\"extensionsUsed\":[123],\"meshes\":[{\"primitives\":[]}]}";
+            Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(nonStrExtJson, Array.Empty<byte>())));
+
+            // 5. Material baseColorTexture index / texture source out of range vs images count must throw InvalidDataException
+            string badTexSrcJson = "{\"asset\":{\"version\":\"2.0\"},\"images\":[],\"textures\":[{\"source\":0}],\"meshes\":[{\"primitives\":[]}]}";
+            Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(badTexSrcJson, Array.Empty<byte>())));
+
+            string badMatTexJson = "{\"asset\":{\"version\":\"2.0\"},\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":5}}}],\"meshes\":[{\"primitives\":[]}]}";
+            Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(badMatTexJson, Array.Empty<byte>())));
+
+            // 6. bufferView byteStride must be in [4, 252] and a multiple of 4 (glTF 2.0 §3.6.2.4)
+            foreach (int badStride in new[] { 0, 2, 6, 15, 256 }) {
+                string badStrideJson = $"{{\"asset\":{{\"version\":\"2.0\"}},\"buffers\":[{{\"byteLength\":64}}],\"bufferViews\":[{{\"buffer\":0,\"byteOffset\":0,\"byteLength\":64,\"byteStride\":{badStride}}}],\"meshes\":[{{\"primitives\":[]}}]}}";
+                var exSt = Assert.Throws<InvalidDataException>(() => MachineModelLoader.ParseGlb(BuildGlb(badStrideJson, new byte[64])));
+                Assert.Contains("byteStride", exSt.Message);
+            }
+
+            // Valid byteStride = 16 (multiple of 4 within [4, 252]) succeeds
+            byte[] strideBin = new byte[48];
+            BitConverter.GetBytes(1f).CopyTo(strideBin, 16);
+            BitConverter.GetBytes(1f).CopyTo(strideBin, 36);
+            string okStrideJson = "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":48}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48,\"byteStride\":16}],"
+                + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+                + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}";
+            var okScene = MachineModelLoader.ParseGlb(BuildGlb(okStrideJson, strideBin));
+            Assert.Equal(1, okScene.TotalTriangles);
         }
     }
 }

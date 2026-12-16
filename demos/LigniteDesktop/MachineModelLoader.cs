@@ -281,7 +281,9 @@ namespace LigniteDesktop
 
                 var bufferViews = ParseBufferViews(root, binLength, hasBin);
                 var accessors = ParseAccessors(root, bufferViews);
-                var materials = ParseMaterials(root);
+                int imageCount = root.TryGetProperty("images", out var imgCountEl) && imgCountEl.ValueKind == JsonValueKind.Array
+                    ? imgCountEl.GetArrayLength() : 0;
+                var materials = ParseMaterials(root, imageCount);
                 var scene = new GlbScene();
                 ExtractEmbeddedImages(root, bufferViews, data, binOffset, scene.Images);
 
@@ -936,11 +938,13 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Downloads a CC0 GLB into <paramref name="cacheDir"/> only if its streamed payload stays within
-        /// <paramref name="maxBytes"/> and matches <paramref name="expectedSha256Hex"/>. On hash mismatch or
-        /// size-cap overflow, any temporary file is deleted and an <see cref="InvalidDataException"/> is thrown.
+        /// Downloads a CC0 GLB over HTTPS into <paramref name="cacheDir"/> only if its streamed payload stays within
+        /// <paramref name="maxBytes"/> and matches <paramref name="expectedSha256Hex"/>. Does not follow redirects to
+        /// other hosts (only same host or strict subdomains of <paramref name="url"/> over HTTPS, max 3 hops). On hash
+        /// mismatch, cross-host redirect, or size-cap overflow, any temporary file is deleted and an
+        /// <see cref="InvalidDataException"/> is thrown.
         /// </summary>
-        public static async Task<string> DownloadVerifiedCc0Async(
+        public static Task<string> DownloadVerifiedCc0Async(
             Uri url,
             string expectedSha256Hex,
             string cacheFileName,
@@ -948,12 +952,52 @@ namespace LigniteDesktop
             HttpMessageHandler httpHandler = null,
             int maxBytes = MaxFileBytes,
             CancellationToken ct = default)
+            => DownloadVerifiedCc0CoreAsync(url, expectedSha256Hex, cacheFileName, cacheDir, httpHandler, maxBytes, allowLoopbackHttp: false, ct);
+
+        /// <summary> Test-only entry point that permits loopback HTTP (<c>http://127.0.0.1</c> / <c>localhost</c>) for local stub servers. </summary>
+        internal static Task<string> DownloadVerifiedCc0ForTestsAsync(
+            Uri url,
+            string expectedSha256Hex,
+            string cacheFileName,
+            string cacheDir = null,
+            HttpMessageHandler httpHandler = null,
+            int maxBytes = MaxFileBytes,
+            CancellationToken ct = default)
+            => DownloadVerifiedCc0CoreAsync(url, expectedSha256Hex, cacheFileName, cacheDir, httpHandler, maxBytes, allowLoopbackHttp: true, ct);
+
+        internal static bool IsAllowedRedirectHost(Uri origin, Uri target)
+        {
+            if (origin == null || target == null) return false;
+            string oh = origin.Host;
+            string th = target.Host;
+            if (string.IsNullOrEmpty(oh) || string.IsNullOrEmpty(th)) return false;
+            if (string.Equals(oh, th, StringComparison.OrdinalIgnoreCase)) return true;
+            // Allow strict subdomains for DNS hosts (e.g. mint.gg -> cdn.mint.gg), never for IP addresses or loopback
+            if (origin.HostNameType != UriHostNameType.Dns || target.HostNameType != UriHostNameType.Dns) return false;
+            if (origin.IsLoopback || target.IsLoopback) return false;
+            return th.EndsWith("." + oh, StringComparison.OrdinalIgnoreCase);
+        }
+
+        static void ValidateDownloadUri(Uri uri, bool allowLoopbackHttp)
+        {
+            bool isHttps = string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase);
+            bool isAllowedTestLoopback = allowLoopbackHttp && uri.IsLoopback && string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase);
+            if (!isHttps && !isAllowedTestLoopback)
+                throw new InvalidDataException($"Refused download scheme '{uri.Scheme}': only HTTPS is allowed.");
+        }
+
+        static async Task<string> DownloadVerifiedCc0CoreAsync(
+            Uri url,
+            string expectedSha256Hex,
+            string cacheFileName,
+            string cacheDir,
+            HttpMessageHandler httpHandler,
+            int maxBytes,
+            bool allowLoopbackHttp,
+            CancellationToken ct)
         {
             if (url == null) throw new ArgumentNullException(nameof(url));
-            bool isLoopback = url.IsLoopback;
-            if (!string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase)
-                && !(isLoopback && string.Equals(url.Scheme, "http", StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException($"Refused download scheme '{url.Scheme}': only HTTPS (or loopback HTTP for tests) is allowed.");
+            ValidateDownloadUri(url, allowLoopbackHttp);
             if (string.IsNullOrWhiteSpace(expectedSha256Hex))
                 throw new ArgumentException("Pinned SHA-256 hash is required for auto-download.", nameof(expectedSha256Hex));
             if (string.IsNullOrWhiteSpace(cacheFileName) || cacheFileName.IndexOfAny(new[] { '/', '\\' }) >= 0 || cacheFileName.Contains(".."))
@@ -967,35 +1011,71 @@ namespace LigniteDesktop
                 return targetPath;
 
             string tmpPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            using var client = httpHandler != null ? new HttpClient(httpHandler, disposeHandler: false) : new HttpClient();
+            HttpClientHandler ownedHandler = httpHandler == null ? new HttpClientHandler { AllowAutoRedirect = false } : null;
+            using var client = ownedHandler != null
+                ? new HttpClient(ownedHandler, disposeHandler: true)
+                : new HttpClient(httpHandler, disposeHandler: false);
             client.Timeout = TimeSpan.FromSeconds(60);
 
             try {
-                using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-                resp.EnsureSuccessStatusCode();
-                if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
-                    throw new InvalidDataException($"Remote GLB Content-Length ({resp.Content.Headers.ContentLength.Value:N0}) exceeds cap ({maxBytes:N0}).");
-
-                using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                long total = 0;
-                byte[] buf = new byte[65536];
-                using (var fs = File.Create(tmpPath)) {
-                    int n;
-                    while ((n = await netStream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0) {
-                        total += n;
-                        if (total > maxBytes)
-                            throw new InvalidDataException($"Downloaded GLB exceeded cap ({maxBytes:N0} bytes).");
-                        hasher.AppendData(buf, 0, n);
-                        await fs.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                const int maxRedirects = 3;
+                Uri currentUri = url;
+                HttpResponseMessage resp = null;
+                try {
+                    for (int hop = 0; ; ++hop) {
+                        resp = await client.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                        int code = (int)resp.StatusCode;
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            Uri loc = resp.Headers.Location;
+                            resp.Dispose();
+                            resp = null;
+                            if (loc == null)
+                                throw new InvalidDataException($"Refused HTTP {code} redirect without Location header.");
+                            Uri nextUri = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
+                            ValidateDownloadUri(nextUri, allowLoopbackHttp);
+                            if (!IsAllowedRedirectHost(url, nextUri))
+                                throw new InvalidDataException($"Refused cross-host redirect from '{url.Host}' to '{nextUri.Host}'.");
+                            if (hop >= maxRedirects)
+                                throw new InvalidDataException($"Refused download: exceeded maximum redirect hops ({maxRedirects}).");
+                            currentUri = nextUri;
+                            continue;
+                        }
+                        break;
                     }
-                }
-                string actualHash = Convert.ToHexString(hasher.GetHashAndReset());
-                if (!string.Equals(actualHash, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"SHA-256 mismatch for '{cacheFileName}': expected {expectedSha256Hex.Trim()}, got {actualHash}.");
 
-                File.Move(tmpPath, targetPath, overwrite: true);
-                return targetPath;
+                    // Also guard against any custom HttpMessageHandler that followed a redirect internally
+                    Uri finalUri = resp.RequestMessage?.RequestUri ?? currentUri;
+                    ValidateDownloadUri(finalUri, allowLoopbackHttp);
+                    if (!IsAllowedRedirectHost(url, finalUri))
+                        throw new InvalidDataException($"Refused cross-host redirect from '{url.Host}' to '{finalUri.Host}'.");
+
+                    resp.EnsureSuccessStatusCode();
+                    if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
+                        throw new InvalidDataException($"Remote GLB Content-Length ({resp.Content.Headers.ContentLength.Value:N0}) exceeds cap ({maxBytes:N0}).");
+
+                    using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                    using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    long total = 0;
+                    byte[] buf = new byte[65536];
+                    using (var fs = File.Create(tmpPath)) {
+                        int n;
+                        while ((n = await netStream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0) {
+                            total += n;
+                            if (total > maxBytes)
+                                throw new InvalidDataException($"Downloaded GLB exceeded cap ({maxBytes:N0} bytes).");
+                            hasher.AppendData(buf, 0, n);
+                            await fs.WriteAsync(buf, 0, n, ct).ConfigureAwait(false);
+                        }
+                    }
+                    string actualHash = Convert.ToHexString(hasher.GetHashAndReset());
+                    if (!string.Equals(actualHash, expectedSha256Hex.Trim(), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"SHA-256 mismatch for '{cacheFileName}': expected {expectedSha256Hex.Trim()}, got {actualHash}.");
+
+                    File.Move(tmpPath, targetPath, overwrite: true);
+                    return targetPath;
+                } finally {
+                    resp?.Dispose();
+                }
             } catch {
                 try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
                 throw;
@@ -1028,8 +1108,12 @@ namespace LigniteDesktop
         {
             void CheckExtArray(string propName)
             {
-                if (!root.TryGetProperty(propName, out var arr) || arr.ValueKind != JsonValueKind.Array) return;
+                if (!root.TryGetProperty(propName, out var arr)) return;
+                if (arr.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException($"glTF '{propName}' must be an array.");
                 foreach (var e in arr.EnumerateArray()) {
+                    if (e.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException($"glTF '{propName}' entries must be strings.");
                     string name = e.GetString() ?? "";
                     if (name == "KHR_draco_mesh_compression")
                         throw new InvalidDataException("Unsupported glTF extension: KHR_draco_mesh_compression (Draco-compressed GLB is not supported).");
@@ -1045,14 +1129,22 @@ namespace LigniteDesktop
 
             if (root.TryGetProperty("buffers", out var buffers) && buffers.ValueKind == JsonValueKind.Array) {
                 foreach (var b in buffers.EnumerateArray()) {
-                    if (b.TryGetProperty("uri", out var uri) && uri.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(uri.GetString()))
-                        throw new InvalidDataException("Unsupported glTF external URI in buffers: only self-contained binary GLB buffers are allowed.");
+                    if (b.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException("glTF buffer entry must be an object.");
+                    if (b.TryGetProperty("uri", out var uri)) {
+                        if (uri.ValueKind != JsonValueKind.String || !string.IsNullOrEmpty(uri.GetString()))
+                            throw new InvalidDataException("Unsupported glTF external URI in buffers: only self-contained binary GLB buffers are allowed.");
+                    }
                 }
             }
             if (root.TryGetProperty("images", out var images) && images.ValueKind == JsonValueKind.Array) {
                 foreach (var img in images.EnumerateArray()) {
-                    if (img.TryGetProperty("uri", out var uri) && uri.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(uri.GetString()))
-                        throw new InvalidDataException("Unsupported glTF external URI in images: only self-contained binary GLB images are allowed.");
+                    if (img.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException("glTF image entry must be an object.");
+                    if (img.TryGetProperty("uri", out var uri)) {
+                        if (uri.ValueKind != JsonValueKind.String || !string.IsNullOrEmpty(uri.GetString()))
+                            throw new InvalidDataException("Unsupported glTF external URI in images: only self-contained binary GLB images are allowed.");
+                    }
                 }
             }
         }
@@ -1095,10 +1187,15 @@ namespace LigniteDesktop
                 int buffer = bv.TryGetProperty("buffer", out var bEl) ? ReadInt32(bEl, "bufferView.buffer") : 0;
                 int offset = bv.TryGetProperty("byteOffset", out var oEl) ? ReadInt32(oEl, "bufferView.byteOffset") : 0;
                 int length = ReadInt32(RequireProperty(bv, "byteLength", $"bufferView[{i}]"), "bufferView.byteLength");
-                int stride = bv.TryGetProperty("byteStride", out var sEl) ? ReadInt32(sEl, "bufferView.byteStride") : 0;
+                int stride = 0;
+                if (bv.TryGetProperty("byteStride", out var sEl)) {
+                    stride = ReadInt32(sEl, "bufferView.byteStride");
+                    if (stride < 4 || stride > 252 || (stride % 4) != 0)
+                        throw new InvalidDataException($"glTF bufferView {i} byteStride ({stride}) must be between 4 and 252 and a multiple of 4.");
+                }
                 if (buffer != 0 || !hasBin)
                     throw new InvalidDataException($"glTF bufferView {i} references missing BIN chunk (buffer={buffer}).");
-                if (offset < 0 || length < 0 || stride < 0 || (long)offset + length > binLength)
+                if (offset < 0 || length < 0 || (long)offset + length > binLength)
                     throw new InvalidDataException($"glTF bufferView {i} out of BIN chunk bounds (offset={offset}, len={length}, bin={binLength}).");
                 list[i] = new BufferViewInfo(buffer, offset, length, stride);
             }
@@ -1136,14 +1233,25 @@ namespace LigniteDesktop
             return list;
         }
 
-        static MaterialInfo[] ParseMaterials(JsonElement root)
+        static MaterialInfo[] ParseMaterials(JsonElement root, int imageCount)
         {
             var texToImage = new List<int>();
             if (root.TryGetProperty("textures", out var texArr) && texArr.ValueKind == JsonValueKind.Array) {
                 if (texArr.GetArrayLength() > MaxImages * 4)
                     throw new InvalidDataException($"glTF textures count exceeds cap ({MaxImages * 4}).");
-                foreach (var t in texArr.EnumerateArray())
-                    texToImage.Add(t.ValueKind == JsonValueKind.Object && t.TryGetProperty("source", out var src) ? ReadInt32(src, "texture.source") : -1);
+                int tIdxCheck = 0;
+                foreach (var t in texArr.EnumerateArray()) {
+                    if (t.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException($"glTF texture {tIdxCheck} must be an object.");
+                    int srcImg = -1;
+                    if (t.TryGetProperty("source", out var src)) {
+                        srcImg = ReadInt32(src, "texture.source");
+                        if (srcImg < 0 || srcImg >= imageCount)
+                            throw new InvalidDataException($"glTF texture {tIdxCheck} source image index {srcImg} out of range (images={imageCount}).");
+                    }
+                    texToImage.Add(srcImg);
+                    tIdxCheck++;
+                }
             }
             if (!root.TryGetProperty("materials", out var arr) || arr.ValueKind != JsonValueKind.Array)
                 return Array.Empty<MaterialInfo>();
@@ -1164,7 +1272,11 @@ namespace LigniteDesktop
                     if (pbr.TryGetProperty("baseColorTexture", out var bct) && bct.ValueKind == JsonValueKind.Object
                         && bct.TryGetProperty("index", out var ti)) {
                         int tIdx = ReadInt32(ti, "baseColorTexture.index");
-                        if (tIdx >= 0 && tIdx < texToImage.Count) imgIdx = texToImage[tIdx];
+                        if (tIdx < 0 || tIdx >= texToImage.Count)
+                            throw new InvalidDataException($"glTF material {i} baseColorTexture index {tIdx} out of range (textures={texToImage.Count}).");
+                        imgIdx = texToImage[tIdx];
+                        if (imgIdx >= imageCount)
+                            throw new InvalidDataException($"glTF material {i} resolved image index {imgIdx} out of range (images={imageCount}).");
                     }
                 }
                 list[i] = new MaterialInfo(col, imgIdx);
