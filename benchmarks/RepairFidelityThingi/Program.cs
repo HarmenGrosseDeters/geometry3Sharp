@@ -122,9 +122,7 @@ static class Program
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
-            if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
-            Measure(row, mesh, result, diag, budget);
-            if (repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er0) && er0 is string ers0 && ers0.StartsWith("volume differs"))) {
+            Action rawProbe = () => {
                 // (#2919 probe) the same Apply with the volume check's reference switched to the raw input; fields prefixed raw_
                 try {
                     var r3 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ProbeRawReference = true };
@@ -156,7 +154,10 @@ static class Program
                     }
                     foreach (var kv in sub3) row["raw_" + kv.Key] = kv.Value;
                 } catch (Exception e3) { row["raw_error"] = Head(e3.GetType().Name + ": " + e3.Message); }
-            }
+                        };
+            if (!ok || result == null || result.TriangleCount == 0) { if (row.TryGetValue("exact_reason", out object erf) && erf is string ersf && ersf.StartsWith("volume differs")) rawProbe(); Emit(row, ok ? "not clean" : "failed"); return 0; }
+            Measure(row, mesh, result, diag, budget);
+            if (repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er0) && er0 is string ers0 && ers0.StartsWith("volume differs"))) rawProbe();
             if (Environment.GetEnvironmentVariable("G3_OI") == "1" && repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er) && er is string ers && ers.StartsWith("volume differs"))) {
                 // (A/B of #2427 OpenInputMinOccupiedIoU) the same Apply with the option at 0.99 and 0.95; the fields of the Apply are prefixed oi99_ / oi95_
                 foreach (double thr in new[] { 0.99, 0.95 }) {
