@@ -1309,6 +1309,8 @@ A first version also dropped the term at a vertex convex by more than AngleBand,
 
 An end snapped to the split vertex c is the ray S -> c: its pivot is c, so R = |S c| and delta = Pc, plus dHop where c is the child edge's B (placed to 20 Eps (|A|_1 + |B|_1), A.10 (6)). Before, R was the distance to the pivot on the parent edge, which is about 1e-15 where S lies on the parent's line (a flat sliver), and the term was 0.5 for a ray that was well determined (|S c| >= 0.2). On the real model 129288 this was the seed of the WindowLimit blow-up: E = 0.5, openings of 1e-2 of the extent, xi above xiCap, no merging.
 
+The sound term costs windows: on 2942 Thingi10K models (up to 60000 triangles) the counts of the `Ok` runs changed by a median x1.0009 (99th percentile x1.057, largest x1.89), distances stayed bit-identical on 103 of 107 sampled models (largest difference 2.5e-10, relative 3.5e-11), and model 70043 needs 338901 windows instead of 315657: it misses the default budget (256 per vertex = 334849) by 1.2 % and ends in `WindowLimit`; with `MaxWindows` at twice the default it ends `Ok`. Owner decision 2026-12-16: accepted, the default stays.
+
 An uncertain end next to a snapped end (ds = 0) runs to the side the clip parameter order gives: end 0 to -Max, end 1 to +Max (`ForcedCrossing`, #2916; the sign of N * ds gave -Max for end 1 too and dropped a right child).
 
 *(e) The cost of an opening (rule 2, xi charge).* Rule 2 opened an end by e = errU and charged xi += 2 errU (the Lipschitz argument above). That is still sound, but a ray nearly parallel to the child edge has errU of order E R^2 / h while its real cost is small. The charge is now computed:
