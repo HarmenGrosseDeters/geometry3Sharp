@@ -970,6 +970,50 @@ namespace g3.Tests
             Assert.Equal(0.0, tallRemoved);
             Assert.Equal(tallHashBefore, HashTerrainTiles(tallStore));
         }
+
+        [Fact]
+        public void EgoCutPipeline_StationaryWheelOnAt60x_AndContinuous60xBurst_CoalescesFastWithoutRunaway()
+        {
+            // Regression test for the live 60x stationary coplanar union flood (previously emitted 240 identical
+            // WheelSweepSegments/s and blew up RAM/CPU in ExactMeshBoolean.Union(A, A)).
+            var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            float dt = 1f / 60f;
+
+            // 1. Sit completely still with Wheel ON at 60x for 3 real seconds (180 frames = 720 canonical 0.25 s ticks):
+            //    Must emit EXACTLY 1 sweep segment (lossless stationary deduplication: C(P) U C(P) == C(P))!
+            for (int f = 0; f < 180; ++f)
+                engine.StepFrame(dt, 60f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot);
+            Assert.Equal(1, engine.EnqueuedSweepCount);
+            Assert.Equal(1, engine.PendingSweepCount);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var touched = new HashSet<int>();
+            var r0 = ctrl.ProcessEgoEngineStep(unit, engine, 3.0f, 3.0f, store, net, touched);
+            sw.Stop();
+            Assert.Equal(0, engine.PendingSweepCount);
+            Assert.True(r0.RemovedBankM3 > 20.0, $"Expected stationary wheel engage cut > 20 m3, got {r0.RemovedBankM3:F1} m3");
+            Assert.True(sw.ElapsedMilliseconds < 2000, $"Stationary 60x cut must complete fast, took {sw.ElapsedMilliseconds} ms");
+
+            // 2. Now hold continuous slew at 60x for 0.5 real seconds (30 frames = 120 canonical ticks = 60 deg arc)
+            //    with ZERO intermediate worker ticks, then process ALL 120 segments in ONE worker tick:
+            //    Must drain to 0 quickly (< 5 s) with zero fallbacks, zero undercuts, and I4 = 0!
+            for (int f = 0; f < 30; ++f)
+                engine.StepFrame(dt, 60f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, store.LatestHeightSnapshot);
+            Assert.True(engine.PendingSweepCount >= 100, $"Expected >= 100 queued moving sweeps in 60x burst, got {engine.PendingSweepCount}");
+
+            sw.Restart();
+            var touchedBurst = new HashSet<int>();
+            var rBurst = ctrl.ProcessEgoEngineStep(unit, engine, 6.0f, 0.5f, store, net, touchedBurst);
+            sw.Stop();
+            Assert.Equal(0, engine.PendingSweepCount);
+            Assert.Equal(0, store.FallbackCuts);
+            Assert.Equal(0, store.UndercutCuts);
+            Assert.True(rBurst.RemovedBankM3 > 500.0, $"Expected 60x sweep burst to carve > 500 m3, got {rBurst.RemovedBankM3:F1} m3");
+            Assert.True(sw.ElapsedMilliseconds < 5000, $"120-segment 60x coalesced burst must complete fast (< 5 s), took {sw.ElapsedMilliseconds} ms");
+
+            var bal = MassBalanceReport.Build(store, net, new List<SpreaderAgent>());
+            Assert.True(Math.Abs(bal.MinedUnbookedBankM3) < 1e-6, $"Mass balance I4 must stay 0, got {bal.MinedUnbookedBankM3:F6}");
+        }
     }
 }
 #endif

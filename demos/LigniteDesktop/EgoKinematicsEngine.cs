@@ -129,6 +129,8 @@ namespace LigniteDesktop
 
         double _simClockSec;
         double _simAccumSec;
+        bool _hasEmittedWheelSweep;
+        ExcavatorPoseState _lastEmittedEndPose;
         Vector2 _lastDozerGradePos;
         int _lastSlewSign;
         int _overhangBlockedSign;
@@ -180,6 +182,8 @@ namespace LigniteDesktop
             LookaheadText = "";
             _simClockSec = 0.0;
             _simAccumSec = 0.0;
+            _hasEmittedWheelSweep = false;
+            _lastEmittedEndPose = default;
             _lastDozerGradePos = new Vector2(float.NaN, float.NaN);
             _lastSlewSign = 0;
             _overhangBlockedSign = 0;
@@ -504,6 +508,7 @@ namespace LigniteDesktop
 
             // 3. Superstructure slew & wheel-sweep segment emission (NEVER drops queued sweeps on Wheel OFF!)
             if (!input.WheelOn) {
+                _hasEmittedWheelSweep = false;
                 WheelSpin -= MathF.Min(0.15f, dt * 0.25f);
                 if (MathF.Abs(slewIn) > 1e-4f) {
                     int slewSign = slewIn > 0f ? 1 : -1;
@@ -560,10 +565,28 @@ namespace LigniteDesktop
             }
 
             // Record every canonical swept segment with its sim timestamps; NEVER waits for geometry.
+            // Deduplicate zero-motion ticks while stationary (C(P) U C(P) == C(P)): emit once on wheel
+            // engage and whenever Pos, Yaw, BoomSlew, BoomPitch, or GroundPitch/Roll actually changed.
             var endPose = CurrentPoseState();
-            EnqueueSweepSegment(tickStartSec, tickEndSec, startPose, endPose, emitSlewSign, input.IgnoreBreakdowns, reallyFun);
+            if (!_hasEmittedWheelSweep || PosesDiffer(startPose, endPose) || PosesDiffer(_lastEmittedEndPose, endPose)) {
+                EnqueueSweepSegment(tickStartSec, tickEndSec, startPose, endPose, emitSlewSign, input.IgnoreBreakdowns, reallyFun);
+                _hasEmittedWheelSweep = true;
+                _lastEmittedEndPose = endPose;
+            }
 
             ActiveRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(localRefusal) ? localRefusal : (fb.SimRefusalReason ?? ""));
+        }
+
+        static bool PosesDiffer(in ExcavatorPoseState a, in ExcavatorPoseState b)
+        {
+            if (Vector2.DistanceSquared(a.Pos, b.Pos) > 1e-6f) return true;
+            if (Math.Abs(a.Z - b.Z) > 1e-4) return true;
+            if (MathF.Abs(Wrap(a.Yaw - b.Yaw)) > 1e-5f) return true;
+            if (MathF.Abs(Wrap(a.BoomSlew - b.BoomSlew)) > 1e-5f) return true;
+            if (MathF.Abs(a.BoomPitch - b.BoomPitch) > 1e-5f) return true;
+            if (MathF.Abs(a.GroundPitch - b.GroundPitch) > 1e-5f) return true;
+            if (MathF.Abs(a.GroundRoll - b.GroundRoll) > 1e-5f) return true;
+            return false;
         }
 
         void EnqueueSweepSegment(

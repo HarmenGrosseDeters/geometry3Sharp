@@ -312,18 +312,23 @@ namespace LigniteDesktop
                         while (runEnd < drained.Count && drained[runEnd].ReallyFunMode == runFun)
                             runEnd++;
 
-                        var batch = runStart == 0 && runEnd == drained.Count
-                            ? drained
-                            : drained.GetRange(runStart, runEnd - runStart);
+                        int subStart = runStart;
+                        while (subStart < runEnd) {
+                            int subCount = Math.Min(48, runEnd - subStart);
+                            var batch = subStart == 0 && subCount == drained.Count
+                                ? drained
+                                : drained.GetRange(subStart, subCount);
 
-                        ExecuteCoalescedSweepBatch(
-                            unit, store, net, touchedTiles, coalAssayFn,
-                            batch, runFun, capBankPerSec,
-                            ref totalRemoved, ref totalAttempted, ref totalRefused,
-                            ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                            ExecuteCoalescedSweepBatch(
+                                unit, store, net, touchedTiles, coalAssayFn,
+                                batch, runFun, capBankPerSec,
+                                ref totalRemoved, ref totalAttempted, ref totalRefused,
+                                ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
 
-                        long maxBatchSeq = batch[batch.Count - 1].Seq;
-                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, maxBatchSeq);
+                            long maxBatchSeq = batch[batch.Count - 1].Seq;
+                            _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, maxBatchSeq);
+                            subStart += subCount;
+                        }
                         runStart = runEnd;
                     }
 

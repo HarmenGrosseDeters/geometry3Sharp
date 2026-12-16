@@ -414,8 +414,8 @@ namespace LigniteDesktop
         /// <summary>
         /// Coalesces one or more <see cref="WheelSweepSegment"/>s in sim-time order into ONE closed,
         /// watertight <see cref="DMesh3"/> cutter (the exact union of the per-segment sweeps) using a
-        /// balanced binary merge tree of <see cref="ExactMeshBoolean.Operations.Union"/> (with an O(V)
-        /// disjoint-AABB fast path).
+        /// balanced binary merge tree of <see cref="ExactMeshBoolean.Operations.Union"/> (with lossless
+        /// stationary deduplication, high-speed chord compression above 16 segments, and an O(V) disjoint-AABB fast path).
         /// </summary>
         public static DMesh3 CoalesceSweepCutters(
             ExcavatorSpec spec,
@@ -424,15 +424,105 @@ namespace LigniteDesktop
             int semicircleSegments = DefaultSemicircleSegments)
         {
             if (segments == null || segments.Count == 0) return null;
-            var pieces = new List<DMesh3>(segments.Count);
+
+            // 1. Lossless deduplication of identical consecutive stationary poses (C(P) U C(P) == C(P))
+            var dedup = new List<WheelSweepSegment>(segments.Count);
             for (int i = 0; i < segments.Count; ++i) {
-                DMesh3 c = BuildSweepSegmentCutter(spec, segments[i], topZOverride, semicircleSegments);
+                var s = segments[i];
+                if (s == null) continue;
+                if (dedup.Count > 0 && IsStationaryDuplicate(dedup[dedup.Count - 1], s))
+                    continue;
+                dedup.Add(s);
+            }
+            if (dedup.Count == 0) return null;
+
+            // 2. For normal batches (<= 16 segments), union every individual canonical segment exact-for-exact.
+            //    For extreme high-fun-speed bursts (> 16 segments in a single tick, e.g. 60x..360x), collapse
+            //    contiguous co-directional sub-degree steps into bounded chord spans (<= 0.05 rad slew / <= 0.04 rad pitch / <= 3 m move)
+            //    so union complexity stays O(1) per sweep degree and never explodes memory or CPU.
+            IReadOnlyList<WheelSweepSegment> effective = dedup.Count <= 16 ? dedup : CompressHighSpeedChords(dedup);
+
+            var pieces = new List<DMesh3>(effective.Count);
+            for (int i = 0; i < effective.Count; ++i) {
+                DMesh3 c = BuildSweepSegmentCutter(spec, effective[i], topZOverride, semicircleSegments);
                 if (c != null && c.TriangleCount >= 4)
                     pieces.Add(c);
             }
             if (pieces.Count == 0) return null;
             if (pieces.Count == 1) return pieces[0];
             return UnionBalanced(pieces, 0, pieces.Count - 1);
+        }
+
+        static bool SamePose(in ExcavatorPoseState a, in ExcavatorPoseState b)
+        {
+            return Vector2.DistanceSquared(a.Pos, b.Pos) <= 1e-6f
+                && Math.Abs(a.Z - b.Z) <= 1e-4
+                && MathF.Abs(a.Yaw - b.Yaw) <= 1e-5f
+                && MathF.Abs(a.BoomSlew - b.BoomSlew) <= 1e-5f
+                && MathF.Abs(a.BoomPitch - b.BoomPitch) <= 1e-5f
+                && MathF.Abs(a.GroundPitch - b.GroundPitch) <= 1e-5f
+                && MathF.Abs(a.GroundRoll - b.GroundRoll) <= 1e-5f;
+        }
+
+        static bool IsStationaryDuplicate(WheelSweepSegment prev, WheelSweepSegment cur)
+            => SamePose(cur.StartPose, cur.EndPose) && SamePose(prev.EndPose, cur.EndPose);
+
+        static List<WheelSweepSegment> CompressHighSpeedChords(List<WheelSweepSegment> segs)
+        {
+            const float maxChordSlewRad = 0.055f;   // ~3.15 deg (sagitta < 0.03 m at 85 m reach)
+            const float maxChordPitchRad = 0.045f;
+            const float maxChordMoveM = 3.0f;
+
+            var merged = new List<WheelSweepSegment>(Math.Max(4, segs.Count / 4));
+            int i = 0;
+            while (i < segs.Count) {
+                var first = segs[i];
+                var last = first;
+                float accumSlew = MathF.Abs(WrapAngleDiff(first.EndPose.BoomSlew - first.StartPose.BoomSlew));
+                float accumPitch = MathF.Abs(first.EndPose.BoomPitch - first.StartPose.BoomPitch);
+                float accumMove = Vector2.Distance(first.StartPose.Pos, first.EndPose.Pos);
+                int j = i + 1;
+                while (j < segs.Count) {
+                    var next = segs[j];
+                    if (next.ReallyFunMode != first.ReallyFunMode || next.SlewSign != first.SlewSign) break;
+                    if (!SamePose(last.EndPose, next.StartPose)) break;
+                    float ds = MathF.Abs(WrapAngleDiff(next.EndPose.BoomSlew - next.StartPose.BoomSlew));
+                    float dp = MathF.Abs(next.EndPose.BoomPitch - next.StartPose.BoomPitch);
+                    float dm = Vector2.Distance(next.StartPose.Pos, next.EndPose.Pos);
+                    if (accumSlew + ds > maxChordSlewRad || accumPitch + dp > maxChordPitchRad || accumMove + dm > maxChordMoveM)
+                        break;
+                    accumSlew += ds;
+                    accumPitch += dp;
+                    accumMove += dm;
+                    last = next;
+                    j++;
+                }
+                if (ReferenceEquals(first, last)) {
+                    merged.Add(first);
+                } else {
+                    merged.Add(new WheelSweepSegment {
+                        Seq = last.Seq,
+                        UnitId = first.UnitId,
+                        SimTimeStart = first.SimTimeStart,
+                        SimTimeEnd = last.SimTimeEnd,
+                        StartPose = first.StartPose,
+                        EndPose = last.EndPose,
+                        SlewSign = first.SlewSign,
+                        IgnoreBreakdowns = first.IgnoreBreakdowns,
+                        ReallyFunMode = first.ReallyFunMode
+                    });
+                }
+                i = j;
+            }
+            return merged;
+        }
+
+        static float WrapAngleDiff(float a)
+        {
+            float r = MathF.IEEERemainder(a, 2f * MathF.PI);
+            if (r > MathF.PI) r -= 2f * MathF.PI;
+            else if (r < -MathF.PI) r += 2f * MathF.PI;
+            return r;
         }
 
         /// <summary>
@@ -513,15 +603,17 @@ namespace LigniteDesktop
                 MeshEditor.Append(merged, b);
                 return merged;
             }
-            var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = true };
-            if (op.Compute() && op.Result != null && op.Result.TriangleCount >= 4 && op.Result.IsClosed()) {
-                EnsureOutwardOrientation(op.Result);
-                return op.Result;
-            }
+            // SafeRounding = false avoids running MeshRoundingRepair at every intermediate union node;
+            // ExactDigWorld runs full RepairAndCheck once on the final terrain chunk difference.
             var opRaw = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = false };
             if (opRaw.Compute() && opRaw.Result != null && opRaw.Result.TriangleCount >= 4 && opRaw.Result.IsClosed()) {
                 EnsureOutwardOrientation(opRaw.Result);
                 return opRaw.Result;
+            }
+            var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            if (op.Compute() && op.Result != null && op.Result.TriangleCount >= 4 && op.Result.IsClosed()) {
+                EnsureOutwardOrientation(op.Result);
+                return op.Result;
             }
             // Disjoint append fallback should not happen for valid convex inputs, but keeps cutter closed
             var fallback = new DMesh3(a);
