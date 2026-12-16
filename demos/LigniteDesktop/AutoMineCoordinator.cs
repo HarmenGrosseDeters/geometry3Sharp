@@ -146,10 +146,18 @@ namespace LigniteDesktop
         public double BlockedSeconds { get; private set; }
         /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
         public bool ThrottleToBelt { get; set; } = true;
-        /// <summary> the buffer fill (fraction) above which the dig rate is reduced; it reaches zero at a full buffer </summary>
+        /// <summary> the buffer fill (fraction) above which the dig rate follows what the face belt takes off </summary>
         public const double ThrottleBandFraction = 0.5;
+        /// <summary> time constant (s) of the throttle: the belt's take-off rate is smoothed over it, and the queue is brought back to the band within it </summary>
+        public const double ThrottleTimeConstantS = 60.0;
+        /// <summary> R2: a throttle factor below this stops the wheel (booked as blocked) </summary>
+        public const double ThrottleStopFraction = 0.02;
+        bool _faceQueueSeen;
+        double _lastFaceQueueBankM3, _enqueuedSinceStepBankM3, _faceDrainBankPerSec;
         /// <summary> rate factor of the last step (1 = full rate) </summary>
         public double LastThrottle { get; private set; } = 1.0;
+        /// <summary>R2: what the face belt takes off, as this machine estimates it (bank m3/h, smoothed over <see cref="ThrottleTimeConstantS"/>).</summary>
+        public double FaceDrainEstimateBankM3PerHour => _faceDrainBankPerSec * 3600.0;
         /// <summary> dig time lost to throttling, as equivalent full-stop seconds (sum of (1 - factor) x step time) </summary>
         public double ThrottledSeconds { get; private set; }
         public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
@@ -512,16 +520,32 @@ namespace LigniteDesktop
             _lastCapBankPerSec = capBankPerSec;
 
             // R2: the slew speed follows the belt load as on real excavators (the volume flow on the boom belt sets it): full rate while the face belt's
-            // buffer is up to half full, then down linearly to zero at full. The interlock below stays as the backstop.
+            // buffer is up to half full; above, the rate the belt takes off (so a belt that keeps up costs no output). The interlock stays as the backstop.
             double throttle = 1.0;
-            if (ThrottleToBelt && _interlocks && net != null) {
+            if (ThrottleToBelt && _interlocks && net != null && !double.IsInfinity(capBankPerSec)) {
                 var fs = net.ResolveFaceSegment(Id);
-                if (fs != null && fs.BufferBankM3 > 0.0)
-                    throttle = Math.Clamp((fs.BufferBankM3 - fs.QueueBankM3) / (ThrottleBandFraction * fs.BufferBankM3), 0.0, 1.0);
+                if (fs != null && fs.BufferBankM3 > 0.0) {
+                    // what the face belt really took since the last step (the queue then, plus what this machine put in, minus the queue now), smoothed over a minute
+                    double q = fs.QueueBankM3;
+                    if (!_faceQueueSeen) _faceDrainBankPerSec = fs.CapacityBankM3PerHour / 3600.0;   // until measured: the belt takes its rated flow
+                    else if (simDt > 0f) {
+                        double took = Math.Max(0.0, _lastFaceQueueBankM3 + _enqueuedSinceStepBankM3 - q) / simDt;
+                        _faceDrainBankPerSec += (took - _faceDrainBankPerSec) * Math.Min(1.0, simDt / ThrottleTimeConstantS);
+                    }
+                    _faceQueueSeen = true; _lastFaceQueueBankM3 = q; _enqueuedSinceStepBankM3 = 0.0;
+                    // below half full: full rate. Above: dig what the belt takes, scaled down linearly to zero at a full buffer, so the queue settles back
+                    // toward half full while the wheel keeps turning; it stands only when the belt takes nothing or the buffer is full
+                    double band = ThrottleBandFraction * fs.BufferBankM3;
+                    if (q > band) {
+                        double room = Math.Clamp((fs.BufferBankM3 - q) / (fs.BufferBankM3 - band), 0.0, 1.0);
+                        throttle = Math.Clamp(_faceDrainBankPerSec * room / capBankPerSec, 0.0, 1.0);
+                        if (throttle < ThrottleStopFraction) throttle = 0.0;   // the wheel does not creep: below a few per cent of its rate it stands
+                    }
+                }
             }
             LastThrottle = throttle;
             if (!double.IsInfinity(capBankPerSec)) {
-                ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);
+                if (throttle > 0.0) ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);   // a throttle of zero is a stop: booked as blocked below
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
                 _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
@@ -571,6 +595,7 @@ namespace LigniteDesktop
             }
 
             IsBlockedDownstream = false;
+            double excavatedBeforeStrips = ExcavatedBankM3;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
                 // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
                 if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
@@ -637,6 +662,7 @@ namespace LigniteDesktop
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
+                    foreach (double v in delta) _enqueuedSinceStepBankM3 += v;
                 } else {
                     // Empty air in this strip: glide across at realistic empty-slew speed without hoarding cut budget
                     float stepRad = MathF.Abs(nextFront - prevFront);
@@ -648,6 +674,12 @@ namespace LigniteDesktop
                     airBudgetRad -= stepRad;
                     if (airBudgetRad <= 0f) break;
                 }
+            }
+
+            // R2: a throttle of zero means the belt takes nothing off: the wheel stands as if the interlock had stopped it, so it is booked as blocked (status, stall log)
+            if (throttle == 0.0 && !IsBlockedDownstream && ExcavatedBankM3 == excavatedBeforeStrips) {
+                IsBlockedDownstream = true;
+                if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt;
             }
 
             // Smooth monotonic visual BoomSlew tracking (zero backward jitter while chewing off a strip)

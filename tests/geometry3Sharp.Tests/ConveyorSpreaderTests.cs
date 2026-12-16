@@ -177,13 +177,8 @@ namespace geometry3Sharp.Tests
             Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AutoExcavator_ThrottlesToTheFaceBeltLoad_InsteadOfOnlyStopping(bool throttle)
+        static (AutoExcavatorUnit unit, ConveyorNetwork net, DgmTileStore store) ThrottleScene(bool throttle)
         {
-            // R2 (concept doc 9.10): with the face belt's buffer 75 % full the excavator digs at half rate (full rate up to half full, zero at full);
-            // without the throttle it digs at full rate until the interlock stops it at a full buffer
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
             var net = new ConveyorNetwork();
@@ -194,34 +189,93 @@ namespace geometry3Sharp.Tests
             var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts) { ThrottleToBelt = throttle };
             unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
             net.BuildTopology(store, new Vector2(300f, 500f), null);
+            return (unit, net, store);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AutoExcavator_Throttle_FollowsWhatTheFaceBeltTakes(bool throttle)
+        {
+            // R2 (concept doc 9.10/9.11): the face belt's buffer is 75 % full and the belt takes nothing off (the network is not stepped): the throttled
+            // excavator learns the take-off rate (zero) and stops before the interlock has to stop it
+            var (unit, net, store) = ThrottleScene(throttle);
             var face = net.ResolveFaceSegment("e");
             face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
             var touched = new HashSet<int>();
-            unit.Step(1f, 0.05f, store, net, touched);
-            if (throttle) Assert.InRange(unit.LastThrottle, 0.45, 0.55);
-            else Assert.Equal(1.0, unit.LastThrottle);
-            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = face.BufferBankM3 });   // full: the throttle is at zero, the interlock stops it either way
-            unit.Step(1f, 0.05f, store, net, touched);
-            Assert.True(unit.IsBlockedDownstream || unit.LastThrottle == 0.0);
-            if (throttle) Assert.Equal(0.0, unit.LastThrottle);
+            for (int i = 0; i < 300; ++i) unit.Step(1f, 0.05f, store, net, touched);   // five time constants: the take-off estimate starts at the belt's rated flow
+            // a throttle of zero is a stop by the belt: booked as blocked, although the interlock (buffer full) has not fired yet
+            // (it learns that within its time constant, so a belt that stops at once still fills the buffer: the stop comes no later than the interlock's)
+            if (throttle) { Assert.Equal(0.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream && unit.BlockedSeconds > 0.0); Assert.True(face.QueueBankM3 <= face.BufferBankM3 + unit.MaxStripBankM3 + 1e-9, $"{face.QueueBankM3}"); }
+            else { Assert.Equal(1.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream); }
         }
 
         [Fact]
-        public void AutoExcavator_ThrottledAtHalfRate_DigsLess()
+        public void AutoExcavator_Throttle_StartsFromTheBeltsRatedFlow()
         {
-            // a buffer so large that the excavator's own output does not move its fill: 75 % full all along, so the rate factor stays 0.5
+            // before it has measured anything, the throttle assumes the face belt takes its rated flow (a fresh machine at a busy belt does not stop dead)
+            var (unit, net, store) = ThrottleScene(true);
+            var face = net.ResolveFaceSegment("e");
+            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
+            unit.Step(1f, 0.05f, store, net, new HashSet<int>());
+            double capBankPerHour = unit.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor;   // performance factor 1 in this scene
+            Assert.Equal(Math.Min(1.0, face.CapacityBankM3PerHour * 0.5 / capBankPerHour), unit.LastThrottle, 9);   // room factor 0.5 at 75 % fill
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_CostsNothingWhileTheBeltKeepsUp()
+        {
             double Dig(bool throttle)
             {
-                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-                store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
-                var net = new ConveyorNetwork();
-                var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = false };
-                var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
-                var stations = new List<Station>();
-                foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
-                var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts) { ThrottleToBelt = throttle };
-                unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
-                net.BuildTopology(store, new Vector2(300f, 500f), null);
+                var (unit, net, store) = ThrottleScene(throttle);
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
+                return unit.ExcavatedBankM3;
+            }
+            double free = Dig(false), thr = Dig(true);
+            Assert.True(free > 0.0);
+            Assert.InRange(thr / free, 0.98, 1.02);
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_DigsAtTheRateASlowBeltTakes_WithoutStopping()
+        {
+            // the face belt takes 2,000 bank m3/h, a quarter of what the excavator can dig: the throttled excavator settles at the belt's rate with the
+            // queue near the band, its estimate of the take-off rate matches the belt, and the interlock never has to stop it; without the throttle it
+            // runs into the interlock again and again. 10 s steps put a cut into most steps, so an estimate that forgot this machine's own cuts would read
+            // low
+            (double dug, double blocked, double fill, double drainEst) Run(bool throttle)
+            {
+                var (unit, net, store) = ThrottleScene(throttle);
+                var face = net.ResolveFaceSegment("e");
+                face.CapacityBankM3PerHour = 2000.0;
+                face.BufferBankM3 = 1000.0;   // this scene's strips grow to ~150 m3, over half the default 250 m3 buffer: one strip past the band would fill it
+                var touched = new HashSet<int>();
+                double fillSum = 0.0, drainSum = 0.0, dugHalf = 0.0; int fillN = 0;
+                const float dt = 10f;
+                for (int i = 0; i < (int)(3600 / dt); ++i) {
+                    unit.Step(dt, 0.05f, store, net, touched); net.Step(dt, _ => null);
+                    if (i == (int)(1800 / dt) - 1) dugHalf = unit.ExcavatedBankM3;
+                    if (i >= (int)(1800 / dt)) { fillSum += face.QueueBankM3 / face.BufferBankM3; drainSum += unit.FaceDrainEstimateBankM3PerHour; ++fillN; }
+                }
+                return (unit.ExcavatedBankM3 - dugHalf, unit.BlockedSeconds, fillSum / fillN, drainSum / fillN);
+            }
+            var thr = Run(true);
+            string msg = $"dug {thr.dug:F0} blocked {thr.blocked:F0} fill {thr.fill:F2} mean drain estimate {thr.drainEst:F0}";
+            Assert.True(thr.blocked == 0.0, msg);
+            Assert.True(thr.dug is >= 900.0 and <= 1100.0, msg);   // the second half hour at the belt's 2,000 m3/h
+            Assert.True(thr.fill is >= 0.45 and <= 0.75, msg);   // mean fill of the second half hour: at the band plus up to a strip
+            Assert.True(thr.drainEst is >= 1990.0 and <= 2010.0, msg);   // mean over the second half hour (1,955 with the mutant)
+            Assert.True(Run(false).blocked > 600.0);
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_StopsDiggingWhenTheBeltTakesNothing()
+        {
+            // a buffer so large that the interlock never fires, 75 % full, and nothing taken off: only the throttle can slow the excavator
+            double Dig(bool throttle)
+            {
+                var (unit, net, store) = ThrottleScene(throttle);
                 var face = net.ResolveFaceSegment("e");
                 face.BufferBankM3 = 1e7;
                 face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75e7 });
@@ -229,10 +283,9 @@ namespace geometry3Sharp.Tests
                 for (int i = 0; i < 1500; ++i) unit.Step(2f, 0.05f, store, net, touched);
                 return unit.ExcavatedBankM3;
             }
-            double full = Dig(false), half = Dig(true);
-            // the factor halves the dig budget; slewing and stepping time (not budget-limited) keep the volume ratio above one half (0.82 here)
-            Assert.True(full > 0.0);
-            Assert.InRange(half / full, 0.4, 0.9);
+            double free = Dig(false), thr = Dig(true);
+            Assert.True(free > 0.0);
+            Assert.True(thr < 0.1 * free, $"{thr} vs {free}");
         }
 
         [Fact]
