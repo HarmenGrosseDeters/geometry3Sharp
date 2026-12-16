@@ -510,3 +510,21 @@ Measured with the UI 24 h `--trace` run, against R2b (9.11a), and repeated with 
   (capacity was then not the limit).
 - **Weak points named now:** the DIN cross-section is a design formula, not a measured rating; theoretical ratings overstate continuous
   flow, which the performance factor is meant to cover; a third spreader changes the class routing (topsoil to the last spreader).
+
+### 9.12a Fleet B+C result (2026-12-16, UI 24 h `--trace`, code 059f1ac)
+
+| run | cuts | volume m3 | excavator blocked h | spreader travel m per 1,000 loose m3 placed |
+|---|---:|---:|---:|---:|
+| seed 1, old fleet (2 spreaders, legacy ratings; canary = R2b exactly) | 6,997 | 293,358 | 2.78 | 12.4 |
+| seed 1, B+C | 8,139 | 326,664 | 0.00 | 4.2 |
+| seed 2, old fleet | 8,393 | 254,774 | 0.00 | 15.1 |
+| seed 2, B+C | 8,473 | 262,094 | 0.00 | 15.9 |
+
+- Blocked hours at most 1 % (0.72 h): **pass** on both seeds. Volume not lower: **pass** (+11.4 % / +2.9 %). Overhang columns 0; no new
+  anomaly class (same classes as the canary). Canary exact.
+- Spreader travel per placed m3: **pass** on seed 1 (-66 %), **miss** on seed 2 (+5 %): the third spreader (recultivation high dump) does most
+  of the travelling (5,072 m) while placing almost nothing (315 m3 loose).
+- Seed 2 is limited by excavator breakdowns (Bagger_1 64.5k m3 against 136.8k on seed 1), not by belts: blocked hours were already 0 with the old
+  fleet there, so the gain is small.
+- Weak points: the recultivation spreader is underused (seed 1: 41k m3 placed, buffer full 5.3 h while down; seed 2: 315 m3), so class
+  routing to the last spreader needs a look; two seeds only; the 23,900 m3/h belt figure is derived (DIN cross-section), but it is not binding.
