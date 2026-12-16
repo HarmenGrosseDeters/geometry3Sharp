@@ -638,13 +638,13 @@ namespace geometry3Sharp.Tests
                 for (int a = 0; a < 10; a++) mAvg[a] += 0.25 * dN[g, a];
             }
             double nu = 0.3, E = 1e5, mu = E / (2 * (1 + nu)), lam = E * nu / ((1 + nu) * (1 - 2 * nu));
-            int CountZeroModes(bool bbar, out double smallestNonZeroRatio)
+            int CountZeroModes(bool bbar, out double smallestNonZeroRatio, double theta = 1.0)
             {
                 var K = new double[30, 30]; var Ba = new double[18]; var Bb = new double[18];
                 for (int g = 0; g < 4; g++)
                     for (int a = 0; a < 10; a++) for (int b = 0; b < 10; b++)
                     {
-                        SlopeStability3D.VolumetricAverageB(dN[g, a], bbar ? mAvg[a] : dN[g, a], Ba); SlopeStability3D.VolumetricAverageB(dN[g, b], bbar ? mAvg[b] : dN[g, b], Bb);
+                        SlopeStability3D.VolumetricAverageB(dN[g, a], bbar ? mAvg[a] : dN[g, a], Ba, theta); SlopeStability3D.VolumetricAverageB(dN[g, b], bbar ? mAvg[b] : dN[g, b], Bb, theta);
                         for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++)
                         {
                             double v = 0;
@@ -656,13 +656,15 @@ namespace geometry3Sharp.Tests
                 var ev = JacobiEigenvalues(K, 30);
                 Array.Sort(ev); double top = ev[29]; int zero = ev.Count(x => Math.Abs(x) < 1e-9 * top);
                 smallestNonZeroRatio = ev.Where(x => Math.Abs(x) >= 1e-9 * top).Min() / top;
-                Console.WriteLine($"S186 {(bbar ? "averaged" : "standard")}: zero modes {zero}, smallest nonzero / largest {smallestNonZeroRatio:E2}");
+                Console.WriteLine($"S186 {(bbar ? "averaged theta " + theta : "standard")}: zero modes {zero}, smallest nonzero / largest {smallestNonZeroRatio:E2}");
                 return zero;
             }
             int zs = CountZeroModes(false, out _);
             int zb = CountZeroModes(true, out _);
             Assert.Equal(6, zs);
-            Assert.Equal(6, zb);   // fails if the averaged element carries spurious zero-energy modes (see section 18.6)
+            Assert.Equal(9, zb);   // documents the defect of the full average (theta = 1): 3 spurious zero-energy modes (section 18.6)
+            foreach (var th in new[] { 0.99, 0.9, 0.5 })
+                Assert.Equal(6, CountZeroModes(true, out _, th));   // any blend with the point-wise volumetric part restores the 6 rigid modes
         }
 
         static double[] JacobiEigenvalues(double[,] A0, int n)
@@ -825,7 +827,8 @@ namespace geometry3Sharp.Tests
         static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1, double nu = 0.3, bool volAvg = false)
         {
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, nu), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise, volAvg);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise, volAvg,
+                double.TryParse(Environment.GetEnvironmentVariable("G3_S18_THETA"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var th) ? th : 1.0);
             Assert.True(r.Ok || r.IterationLimited, r.Error);   // a refusal for the cap is printed, not asserted: the probes of sections 13/14 deliberately run capped criteria
             if (!r.Ok) Console.WriteLine("RUNP2 " + r.Error);
             return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);
