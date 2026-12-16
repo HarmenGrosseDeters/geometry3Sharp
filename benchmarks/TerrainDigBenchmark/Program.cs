@@ -1,4 +1,4 @@
-// Terrain cuts as a real-data class for the exact Boolean: the lignite demo's excavator cuts (ExactDigWorld, chunk solids minus the wheel's reach
+﻿// Terrain cuts as a real-data class for the exact Boolean: the lignite demo's excavator cuts (ExactDigWorld, chunk solids minus the wheel's reach
 // envelope) replayed on the NRW DGM1 Hambach block. The terrain is fetched at run time by the demo's own loader (DgmTileStore.DownloadHambach1mAsync,
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
@@ -80,6 +80,13 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
+            bool faces = Array.IndexOf(args, "--faces") >= 0;   // single-face angle statistics of the real terrain now and of the demo's cut faces after the run (FaceAngles.cs)
+            DgmTileStore original = null;
+            if (faces) {
+                original = store.Clone();
+                var real = FaceAngles.Measure(store, new[] { 5.0, 10.0 }, null);
+                Console.WriteLine("FACES real terrain: h=5 m " + FaceAngles.Describe(real[0]) + " | h=10 m " + FaceAngles.Describe(real[1]));
+            }
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // the flow model's seed (breakdowns, weather): a second seed shows whether a result depends on one random draw
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
@@ -125,6 +132,15 @@ static class Program
                             Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {ex.Id}->{ex.AssignedSpreaderId} {ex.Phase}: station {ex.StationIndex + 1}/{ex.Stations.Count}, stand z {ex.Z:F1}, slice {ex.TerraceIndex + 1}/{ex.TerraceCount} floor {ex.ActiveTerraceFloorZ:F1}, blocked {ex.BlockedSeconds / 3600:F2} h, dug {ex.ExcavatedBankM3:F0} m3"));
                     }
                     Console.WriteLine(FormattableString.Invariant($"  {simH:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                }
+            }
+            if (faces) {
+                bool Changed(double x, double y) { for (int dx = -15; dx <= 15; dx += 15) for (int dy = -15; dy <= 15; dy += 15) if (Math.Abs(store.SampleHeight(x + dx, y + dy) - original.SampleHeight(x + dx, y + dy)) > 0.3) return true; return false; }
+                var cut = FaceAngles.Measure(store, new[] { 5.0, 10.0 }, Changed);
+                Console.WriteLine("FACES demo cut faces (changed area): h=5 m " + FaceAngles.Describe(cut[0]) + " | h=10 m " + FaceAngles.Describe(cut[1]));
+                foreach (var (name, sign) in new[] { ("lowered (cut) cells", 1.0), ("raised (dump) cells", -1.0) }) {
+                    var part = FaceAngles.Measure(store, new[] { 5.0, 10.0 }, (x, y) => sign * (original.SampleHeight(x, y) - store.SampleHeight(x, y)) > 1.0);
+                    Console.WriteLine("FACES demo " + name + ": h=5 m " + FaceAngles.Describe(part[0]) + " | h=10 m " + FaceAngles.Describe(part[1]));
                 }
             }
             parallelBatches = coord.ParallelCutBatches;
