@@ -61,7 +61,8 @@ def main():
     assert ours.shape == mf.shape == (N, N), (ours.shape, mf.shape)
     ii, jj = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
     r = np.hypot((ii - N // 2) * DX, (jj - N // 2) * DX)
-    m = r >= RMIN
+    ring = (ii == 0) | (ii == N - 1) | (jj == 0) | (jj == N - 1)   # constant-head cells: drawdown is 0 there in both solvers by construction, they carry no information
+    m = (r >= RMIN) & ~ring
     s_mf = H0 - mf
     err = np.abs(ours - mf)
     ratio = err[m] / np.maximum(s_mf[m], 1e-9)

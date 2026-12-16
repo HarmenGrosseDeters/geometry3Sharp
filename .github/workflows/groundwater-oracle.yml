@@ -18,8 +18,8 @@ concurrency:
   group: groundwater-oracle
   cancel-in-progress: false
 env:
-  MF6_RELEASE: ""      # pinned tag, filled in after the first run has logged it
-  MF6_SHA256: ""       # sha256 of bin/mf6 from that run; when set, a mismatch fails the job
+  MF6_RELEASE: "30.0"  # pinned tag, filled in after the first run has logged it
+  MF6_SHA256: "16bd7ea66b1d8440af4168619f5bcc4518e69da4814ef4ceadb2b3407e1a0082"  # sha256 of bin/mf6 from that run; when set, a mismatch fails the job
 jobs:
   modflow:
     runs-on: ubuntu-latest
@@ -64,4 +64,5 @@ jobs:
           dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "FullyQualifiedName~GroundwaterOracleExport"
           test -s "$G3_GW_EXPORT_DIR/c1.json"
       - name: "Compare (includes a 1D canary with a known linear head)"
+        shell: bash   # pipefail: without it the pipe to tee hides a failing comparison (run 49804341585 was green although the script exited 1)
         run: python tools/groundwater_oracle/modflow_compare.py "$RUNNER_TEMP/export/c1.json" "$RUNNER_TEMP/mf/bin/mf6" "$RUNNER_TEMP/mfws" | tee -a "$GITHUB_STEP_SUMMARY"
