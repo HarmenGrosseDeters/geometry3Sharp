@@ -385,3 +385,20 @@ Figures: the model's spreader takes 10,000 m3/h loose with a 100 m boom (public:
 Mechanism to practice: 1 -> routing by room without head-of-line blocking, and takeover during down time and shifts; 2 -> throttling (and links sized
 for the flow they get); 3 -> scheduled shifts with an earthwork bound. Slewing blocks and high plus deep dumping cut travel (the owner's rule:
 these machines are slow, so every travel move is avoided), but stalls are not where they would gain most.
+
+### 9.8 Step R1, takeover routing: pre-registration (2026-12-16, before any measurement)
+
+Target: mechanism 1 of 9.6. When the class's spreader belt is full, the distribution point switches the packet to the spreader with the most room
+instead of holding it (`ConveyorNetwork.TakeoverWhenFull`, default on). The volume sent away from its class's spreader is booked (`TakeoverBankM3`).
+Branch `claude/lignite-takeover-routing`, from master, so that the dump-layout changes of PR 2940 (and its shift defect) stay out of the measurement.
+
+Measured with the same run as 9.6 master (UI 24 h, exact dig, `--trace`), against those numbers:
+- **Pass:** excavator hours blocked by "spreader down" plus head-of-line fall by at least 70 % (from 5.11 h); total excavator blocked hours fall by
+  at least 40 % (from 7.90 h); excavated volume at least 282,234 m3; mass balance closes; overhang columns 0. Takeover volume is reported, expected
+  to be at most 15 % of the overburden.
+- **Canary:** `--no-takeover` reproduces the 9.6 master run (same cut count 7108, same volume).
+- **Kill:** if total blocked hours fall by less than 25 %, stop and re-check the cause.
+- **Mutant:** takeover off (the canary run) must bring the blocked hours back.
+
+Spreader availability: modelled at 0.88 (MTBF 60 h, MTTR 8 h, assumed; no public figure for large spreaders was found). The master run measured 0.91
+(4.3 down hours in 48 spreader-hours). A lower breakdown rate would shrink mechanism 1, but the defect is the pass-through, not the rate.
