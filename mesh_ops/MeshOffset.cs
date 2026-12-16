@@ -533,6 +533,7 @@ namespace gs
                     dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
                     dc.Generate();
+                    if (dc.PhaseMilliseconds != null) foreach (var kv in dc.PhaseMilliseconds) PhaseMilliseconds["dc_" + kv.Key] = kv.Value;   // PROBE
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
                     resultOfRound = dc.Mesh;
