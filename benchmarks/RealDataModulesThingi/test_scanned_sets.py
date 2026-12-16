@@ -129,6 +129,72 @@ class Gate(unittest.TestCase):
                 s.summary([p])
             self.assertIn("2 inputs without the self-intersection flag", out.getvalue())
 
+class Compare(unittest.TestCase):
+    def write(self, d, name, rows):
+        p = os.path.join(d, name)
+        with open(p, "w") as f:
+            for case, verdict, extra in rows:
+                f.write(json.dumps(dict({"case": case, "id": case.split("-")[0], "module": "repair", "verdict": verdict}, **extra)) + "\n")
+        return p
+
+    def test_changes_between_two_weeks(self):
+        with tempfile.TemporaryDirectory() as d:
+            prev = self.write(d, "p.jsonl", [("a-repair", "ok", {}), ("b-repair", "refused", {}), ("c-repair", "ok", {"apply_s": 25.0}), ("d-repair", "refused", {}), ("only_prev-repair", "ok", {}), (s.CANARY + "-repair", "ok", {})])
+            cur = self.write(d, "c.jsonl", [("a-repair", "defects", {"defects": {"apply_true_not_clean": 1}}), ("b-repair", "ok", {}), ("c-repair", "ok", {"apply_s": 3.0}), ("d-repair", "refused", {}), ("only_cur-repair", "refused", {})])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(s.compare([prev], [cur]), 0)
+            t = out.getvalue()
+            self.assertIn("4 cases in both", t)
+            self.assertIn("| failure-like (refused, defects, exceptions, timeouts) | 2 | 2 | +0 |", t)
+            self.assertIn("| apply_true_not_clean | 0 | 1 | +1 |", t)
+            self.assertIn("| repair over 20 s | 1 | 0 | -1 |", t)
+            self.assertIn("new failure-like cases: 1: a-repair", t)
+            self.assertIn("no longer failure-like: 1: b-repair", t)
+
+    def test_a_row_without_a_case_is_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            rows = [("a-repair", "ok", {})]
+            prev = self.write(d, "p.jsonl", rows); cur = self.write(d, "c.jsonl", rows)
+            for p in (prev, cur):
+                with open(p, "a") as f:
+                    f.write(json.dumps({"id": "x", "module": "repair", "verdict": "refused"}) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(s.compare([prev], [cur]), 0)
+            self.assertIn("1 cases in both", out.getvalue())
+
+    def test_the_compare_step_stops_on_errors_and_handles_an_empty_glob(self):
+        t = Workflow.text(self)
+        step = t[t.index("Against the previous scheduled run"):]
+        self.assertIn("set -o pipefail", step)
+        self.assertIn("shopt -s nullglob", step)
+
+    def test_no_common_cases_is_said_not_hidden(self):
+        with tempfile.TemporaryDirectory() as d:
+            prev = self.write(d, "p.jsonl", [("a-repair", "ok", {})]); cur = self.write(d, "c.jsonl", [("z-repair", "ok", {})])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                s.compare([prev], [cur])
+            self.assertIn("no common cases", out.getvalue())
+
+class Workflow(unittest.TestCase):
+    def text(self):
+        with open(os.path.join(s.tm.ROOT, ".github", "workflows", "real-data-scanned-sets.yml")) as f:
+            return f.read()
+
+    def test_every_input_used_has_a_default_for_the_scheduled_run(self):
+        # a scheduled run has no inputs: `inputs.x` alone would be empty (and `inputs.ref` would check out nothing)
+        import re
+        for m in re.finditer(r"\$\{\{ ([^}]*inputs\.(\w+)[^}]*) \}\}", self.text()):
+            expr, name = m.group(1), m.group(2)
+            self.assertTrue("||" in expr or name == "compare_previous" or "== 'gso'" in expr, expr)
+
+    def test_weekly_schedule_and_read_only_permissions(self):
+        t = self.text()
+        self.assertIn("cron: '0 3 * * 0'", t)
+        self.assertIn("contents: read", t)
+        self.assertIn("actions: read", t)
+        self.assertNotIn("contents: write", t)
+        self.assertNotIn("secrets.", t)
+
 class Caps(unittest.TestCase):
     def test_zip_member_over_the_cap_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

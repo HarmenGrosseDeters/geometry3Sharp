@@ -154,6 +154,8 @@
                         </Grid>
                         <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
                         <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="12" Foreground="#94A3B8" />
+                        <TextBlock x:Name="DataCreditText" TextWrapping="Wrap" FontSize="10" Foreground="#64748B"
+                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
                     </StackPanel>
                 </Border>
 
@@ -208,6 +210,8 @@
                             <ComboBoxItem x:Name="ViewModeItem3" Content="Cut / fill vs. original DGM (ΔZ)" />
                             <ComboBoxItem x:Name="ViewModeItem4" Content="Slope angle classes (6 / 16 / 22 / 35°)" />
                         </ComboBox>
+                        <CheckBox x:Name="TerrainAoShadowCheck" Content="Terrain shadows &amp; ambient occlusion" IsChecked="True" Click="VisualOptions_Changed" />
+                        <CheckBox x:Name="CutAtlasCheck" Content="3D cut faces (UV atlas)" IsChecked="True" Click="VisualOptions_Changed" />
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
                         <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
@@ -295,6 +299,8 @@
                             <ComboBoxItem x:Name="OrderItem0" Content="Terrace cut (bottom to top)" />
                             <ComboBoxItem x:Name="OrderItem1" Content="Drop cut (top to bottom)" />
                         </ComboBox>
+                        <CheckBox x:Name="ExactDigCheck" Content="Exact Boolean digging (off: height grid)" IsChecked="True" Click="DigMode_Changed"
+                                  ToolTip="On: every cut is the exact difference of the terrain solids and the wheel's reach envelope. Off: cuts lower the 1 m height grid. Applies to the next cuts." />
 
                         <TextBlock x:Name="SweepLabelText" Text="Total swing arc: 80°" />
                         <Slider x:Name="SweepSlider" Minimum="20" Maximum="140" Value="80" ValueChanged="Param_Changed" />

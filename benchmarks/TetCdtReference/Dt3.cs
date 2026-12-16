@@ -109,6 +109,14 @@ namespace TetCdtReference
             }
         }
 
+        /// <summary>Is {u, v, w} (input indices) a face of some cell.</summary>
+        public bool IsFace(int u, int v, int w)
+        {
+            u += FarCount; v += FarCount; w += FarCount;
+            foreach (var t in cells) if (Array.IndexOf(t, u) >= 0 && Array.IndexOf(t, v) >= 0 && Array.IndexOf(t, w) >= 0) return true;
+            return false;
+        }
+
         /// <summary>Is {u, v} (indices into the input list given to the constructor) an edge of the tetrahedralization.</summary>
         public bool IsEdge(int u, int v)
         {

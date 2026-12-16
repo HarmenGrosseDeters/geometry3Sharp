@@ -134,6 +134,7 @@ static class Program
             var smp = new System.Threading.Thread(() => { var p2 = Process.GetCurrentProcess(); while (!stop) { p2.Refresh(); peakWs = Math.Max(peakWs, p2.WorkingSet64 / 1048576.0); peakHeap = Math.Max(peakHeap, GC.GetTotalMemory(false) / 1048576.0); System.Threading.Thread.Sleep(2); } }); smp.Start();
             var sw = Stopwatch.StartNew(); var tb = new TerrainBasins { Terrain = m }; bool ok = tb.Compute(); double sec = sw.Elapsed.TotalSeconds; stop = true; smp.Join();
             Console.WriteLine($"  attribution 2000 x 2000 quantised sine ({m.VertexCount} vertices, compute {(ok ? "ok" : "FAILED")} in {sec:F2} s, {tb.LeafCount} basins): input live managed {live:F0} MB; library allocated {(GC.GetTotalAllocatedBytes(true) - a0) / 1048576.0:F0} MB, peak managed heap {peakHeap:F0} MB = input + {peakHeap - live:F0} MB; peak working set {peakWs:F0} MB (start {ws0:F0} MB)");
+            CheckBudget("2000 x 2000 quantised sine", m.VertexCount, (GC.GetTotalAllocatedBytes(true) - a0) / 1048576.0);
             GC.KeepAlive(tb); GC.KeepAlive(m);
         }
         Phase("memprofile end", true);
@@ -344,6 +345,16 @@ static class Program
         if (!refused) Fail("NaN vertex accepted");
     }
 
+    // memory rule (owner decision 2026-12-15, #2704): TerrainBasins.Compute allocates at most 300 bytes per vertex on top of its input, plus a fixed 16 MB allowance for small meshes.
+    // Measured 2026-12-15: 250 to 274 bytes per vertex on 1M-vertex NRW tiles, TINs and a 4M-vertex grid. An absolute 500 MB cap was crossed by the library itself only above about 2M vertices.
+    const double BytesPerVertexBudget = 300, FixedAllowanceMb = 16;
+    static void CheckBudget(string label, int vertices, double allocMb)
+    {
+        double budgetMb = vertices * BytesPerVertexBudget / 1048576.0 + FixedAllowanceMb;
+        Console.WriteLine($"    memory budget {label}: {allocMb:F0} MB allocated = {allocMb * 1048576.0 / Math.Max(1, vertices):F0} bytes per vertex (budget {BytesPerVertexBudget:F0} per vertex + {FixedAllowanceMb:F0} MB = {budgetMb:F0} MB)");
+        if (allocMb > budgetMb) Fail($"{label}: Compute allocated {allocMb:F0} MB, above the budget of {BytesPerVertexBudget:F0} bytes per vertex (+ {FixedAllowanceMb:F0} MB) = {budgetMb:F0} MB");
+    }
+
     static void PerfOne(string label, DMesh3 m, ref double worst, ref double ownWorst)
     {
         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
@@ -360,7 +371,7 @@ static class Program
         if (own > ownWorst) ownWorst = own;
         double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0; worst = Math.Max(worst, peak);
         Console.WriteLine($"  perf pass {label}: {m.VertexCount} vertices, TerrainBasins' own working-set growth during Compute {own:F0} MB (sampled every 2 ms; baseline {baseWs:F0} MB), allocated {allocMb:F0} MB, process peak working set {peak:F0} MB");
-        if (allocMb > 500.0) Fail($"{label}: Compute allocated {allocMb:F0} MB, above the 500 MB rule");
+        CheckBudget(label, m.VertexCount, allocMb);
     }
 
     // a clean memory figure: before any oracle exists, Compute on every tile and variant, process peak working set after each (grid, mesh and TerrainBasins only)
@@ -375,7 +386,7 @@ static class Program
             foreach (var (nm, m) in meshes) PerfOne(Path.GetFileName(path) + " " + nm, m, ref worst, ref ownWorst);
         }
         Console.WriteLine($"  perf pass: worst process peak working set {worst:F0} MB (input grid + mesh + TerrainBasins, no oracle); worst working-set growth of TerrainBasins' own Compute {ownWorst:F0} MB. The 500 MB rule is judged on the library's own figures (growth and allocated bytes), the process peak is reported beside it.");
-        if (ownWorst > 500.0) Fail($"TerrainBasins' own working-set growth {ownWorst:F0} MB exceeds the 500 MB rule");
+        // (the memory rule is the per-vertex budget of CheckBudget: allocated bytes of Compute, not the working-set growth, which is GC-dependent and only informational)
     }
 
     // two east-west neighbouring tiles: the merged grid against the two separate runs. A lake that is closed in a separate run (it does not reach the tile border) must be the same
@@ -470,7 +481,7 @@ static class Program
         Console.WriteLine($"  {label}: {nv} vertices, {b.LeafCount} basins, median of 5 {med:F2} s (min {times[0]:F2}, max {times[4]:F2}; {secPerM:F2} s per 10^6 vertices), heap delta {mb:F0} MB, process peak working set so far {peak:F0} MB (includes oracle structures of earlier cases: informational)");
         if (nv >= 100000 && secPerM > 2.0) Fail(   // small meshes measure JIT time, not the algorithm
 $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)");
-        if (mb > 500.0) Fail($"{label}: {mb:F0} MB heap delta exceeds the 500 MB kill rule");   // the peak working set is process-wide and includes the oracle: informational only (see PerfPass for a clean figure)
+        CheckBudget(label, nv, mb);   // (the heap delta includes the warm-up run: stricter than the budget needs)   // the peak working set is process-wide and includes the oracle: informational only (see PerfPass for a clean figure)
         // plateau census: the share of vertices with an equal-height neighbour (ties are real on a quantised DGM)
         {
             long ties = 0, nvx = 0; var zz = new Dictionary<int, double>();

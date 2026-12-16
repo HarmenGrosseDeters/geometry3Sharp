@@ -16,6 +16,9 @@ namespace geometry3Sharp.Tests
     {
         const double Ulp = 2.220446049250313e-16;
 
+        // Slow: the two nightly seeds of #2363 as fuzzer chains (sphere, remesh, alpha wrap, mitered offset): 7 and 8 s alone; the seeds are the reproducers, a smaller
+        // input would not be the failing case (#1928)
+        [Trait("Category", "Slow")]
         [Theory]
         [InlineData("sphere 5 87 | RemeshQuality 844367 | AlphaWrap 604754 | MiteredOffset 946663")]
         [InlineData("patch 3 67 | Remesh 55988 | MiteredOffset 281348")]

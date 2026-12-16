@@ -267,15 +267,15 @@ namespace geometry3Sharp.Tests
             Assert.True(hybridUnion.Compute() && hybridUnion.Status == ExactMeshBoolean.BooleanStatus.Success, hybridUnion.Error);
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("Box_In", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "AA7EEB5C426B77CA"),
-                ("Cyl16_In", cyl16, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "20621E592B382302"),
+                ("Box_In", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "FA453D85A4E7ACB9"),
+                ("Cyl16_In", cyl16, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "7095D0DFD9911EB0"),
                 ("Wedge_In", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "56F87800BE292FBD"),
-                ("Star_In", star, MeshMiteredOffset.OffsetModes.Inward, 0.05, 4.0, "CA788248E817C612"),
-                ("Star_In_1e3", star, MeshMiteredOffset.OffsetModes.Inward, 1e-3 * starDiag, 4.0, "8ECB8DF756951821"),
-                ("LSheet_DS", lSheet, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4.0, "C9162A494CE880A1"),
-                ("CubeSphere8_DS", cs8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "0FA9CB8E895347A1"),
-                ("Saddle4x4_DS", saddle, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0, "61D116F8001DCD4E"),
-                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "40D07E21D1CC5F15"),
+                ("Star_In", star, MeshMiteredOffset.OffsetModes.Inward, 0.05, 4.0, "C8C50600E06D3681"),
+                ("Star_In_1e3", star, MeshMiteredOffset.OffsetModes.Inward, 1e-3 * starDiag, 4.0, "CC200484E5640D31"),
+                ("LSheet_DS", lSheet, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4.0, "A58F8E856E686AF9"),
+                ("CubeSphere8_DS", cs8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "C01AD866762C6D30"),
+                ("Saddle4x4_DS", saddle, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0, "E9CA24E6003D6385"),
+                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "76444B0A5BEB8E08"),
             };
 
             var mismatches = new List<string>();

@@ -277,16 +277,21 @@ namespace geometry3Sharp.Clipper2.Tests
         }
 
         [Theory]
-        [InlineData(FillRule.NonZero)]
-        [InlineData(FillRule.EvenOdd)]
-        public void RandomDegenerateRings_UnionIsExact(FillRule rule)
+        [InlineData(FillRule.NonZero, 0)]
+        [InlineData(FillRule.NonZero, 1)]
+        [InlineData(FillRule.EvenOdd, 0)]
+        [InlineData(FillRule.EvenOdd, 1)]
+        public void RandomDegenerateRings_UnionIsExact(FillRule rule, int half)
         {
-            // 16-gons on the lattice -4..4: many vertices on other edges and collinear overlaps; 600 pairs, about 2 s.
+            // 16-gons on the lattice -4..4: many vertices on other edges and collinear overlaps; 600 pairs split into
+            // two 300-pair halves (identical RNG sequence) so each test case stays well under the 5 s CI limit.
             // Before the fix 2 to 5 of each 600 were off (0.04 to 4 percent of the area)
             var rand = new Random(rule == FillRule.NonZero ? 41 : 42);
             var failures = new List<string>();
+            int lo = half * 300, hi = lo + 300;
             for (int i = 0; i < 600; ++i) {
                 Polygon2d a = Lattice(rand, 16, 4), b = Lattice(rand, 16, 4);
+                if (i < lo || i >= hi) continue;
                 var (error, slack, _) = Check(ClipType.Union, rule, a, b, rand);
                 if (error > slack)
                     failures.Add("pair " + i + ": off by " + error + " grid units");
@@ -295,16 +300,22 @@ namespace geometry3Sharp.Clipper2.Tests
         }
 
         [Theory]
-        [InlineData(ClipType.Intersection)]
-        [InlineData(ClipType.Difference)]
-        [InlineData(ClipType.Xor)]
-        public void RandomDegenerateRings_OtherOperations(ClipType op)
+        [InlineData(ClipType.Intersection, 0)]
+        [InlineData(ClipType.Intersection, 1)]
+        [InlineData(ClipType.Difference, 0)]
+        [InlineData(ClipType.Difference, 1)]
+        [InlineData(ClipType.Xor, 0)]
+        [InlineData(ClipType.Xor, 1)]
+        public void RandomDegenerateRings_OtherOperations(ClipType op, int half)
         {
-            // the fix acts in the output cleanup shared by all operations: 100 pairs of 12-gons, every fill rule
+            // the fix acts in the output cleanup shared by all operations: 100 pairs of 12-gons, every fill rule,
+            // split into two 50-pair halves (identical RNG sequence) to stay well under the 5 s CI limit.
             var rand = new Random(43 + (int)op);
             var failures = new List<string>();
+            int lo = half * 50, hi = lo + 50;
             for (int i = 0; i < 100; ++i) {
                 Polygon2d a = Lattice(rand, 12, 4), b = Lattice(rand, 12, 4);
+                if (i < lo || i >= hi) continue;
                 foreach (FillRule rule in new[] { FillRule.EvenOdd, FillRule.NonZero, FillRule.Positive, FillRule.Negative }) {
                     var (error, slack, _) = Check(op, rule, a, b, rand);
                     if (error > slack)

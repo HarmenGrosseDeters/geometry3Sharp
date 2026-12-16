@@ -269,7 +269,7 @@ namespace LigniteDesktop
             if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.IsEnabled = false;
             try {
                 if (LifecycleSummaryText != null) LifecycleSummaryText.Text = "Evaluating coupled hydro-geomechanical schedule (Darcy + Bishop + Subsidence)...";
-                var copy = _store.Clone();
+                var copy = CloneLiveStore();
                 var water = EnsureWater();
                 var sit = (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2);
                 var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods: 4, periodDays: 90.0, sit));
@@ -311,7 +311,7 @@ namespace LigniteDesktop
                     Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
                     IsError = true
                 };
-            var copy = _store.Clone();
+            var copy = CloneLiveStore();
             var water = EnsureWater();
             var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods, periodDays, sit));
             UpdateCoupledScheduleUi(rep);

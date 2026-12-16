@@ -553,8 +553,8 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Moved(Cylinder(16, 7), Place(Frame, FrameShift));
             Vector3d center = Frame * new Vector3d(0, 0, 1.8) + FrameShift;
             var handles = RingHandles(mesh, 16, 7, BendMotion(20, center), p => p);
-            var fast = new ArapMeshDeformer(mesh); fast.Options.MaxIterations = 400;
-            var reference = new ArapMeshDeformer(mesh); reference.Options.MaxIterations = 20000; reference.Options.AccelerationDepth = 0;
+            var fast = new ArapMeshDeformer(mesh); fast.Options.MaxIterations = 400; fast.Options.EnergyTolerance = 0;
+            var reference = new ArapMeshDeformer(mesh); reference.Options.MaxIterations = 20000; reference.Options.EnergyTolerance = 0; reference.Options.AccelerationDepth = 0;
             var a = fast.Compute(handles); var b = reference.Compute(handles);
             AssertSuccessPath(mesh, a, handles); AssertSuccessPath(mesh, b, handles);
             Assert.True(a.Iterations < b.Iterations, a.Iterations + " vs " + b.Iterations);
@@ -571,8 +571,8 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 10; ++i) { handles[i] = mesh.GetVertex(i); }
             var lift = Frame * new Vector3d(0, 0, 2.5);
             for (int i = 0; i < 10; ++i) handles[70 + i] = mesh.GetVertex(70 + i) + lift;
-            var fast = new ArapMeshDeformer(mesh); fast.Options.MaxIterations = 400;
-            var reference = new ArapMeshDeformer(mesh); reference.Options.MaxIterations = 20000; reference.Options.AccelerationDepth = 0;
+            var fast = new ArapMeshDeformer(mesh); fast.Options.MaxIterations = 400; fast.Options.EnergyTolerance = 0;
+            var reference = new ArapMeshDeformer(mesh); reference.Options.MaxIterations = 20000; reference.Options.EnergyTolerance = 0; reference.Options.AccelerationDepth = 0;
             var a = fast.Compute(handles); var b = reference.Compute(handles);
             AssertSuccessPath(mesh, a, handles); AssertSuccessPath(mesh, b, handles);
             Assert.True(a.Energy > 1e-6);
@@ -585,10 +585,11 @@ namespace geometry3Sharp.Tests
             var mesh = Patch();
             var handles = new Dictionary<int, Vector3d> { [0] = mesh.GetVertex(0), [1] = mesh.GetVertex(1), [3] = mesh.GetVertex(3) + new Vector3d(0, 0, 0.2) };
             // With Procrustes initialization, both default and plain iteration converge quickly.
-            var result = new ArapMeshDeformer(mesh).Compute(handles);
+            var strict = new ArapMeshDeformer(mesh); strict.Options.EnergyTolerance = 0; // strict motion test: these tests check stationarity
+            var result = strict.Compute(handles);
             Assert.Equal(ArapMeshDeformer.Status.Success, result.Status);
             Assert.True(result.Iterations < 50, result.Iterations.ToString());
-            var plainDefault = new ArapMeshDeformer(mesh); plainDefault.Options.AccelerationDepth = 0;
+            var plainDefault = new ArapMeshDeformer(mesh); plainDefault.Options.AccelerationDepth = 0; plainDefault.Options.EnergyTolerance = 0;
             var plainDefaultResult = plainDefault.Compute(handles);
             Assert.Equal(ArapMeshDeformer.Status.Success, plainDefaultResult.Status);
             Assert.True(plainDefaultResult.Iterations < 50, plainDefaultResult.Iterations.ToString());
@@ -597,10 +598,10 @@ namespace geometry3Sharp.Tests
             // acceleration still converges within the default budget to the same energy and vertex position.
             var unrotatedStart = new Dictionary<int, Vector3d>();
             foreach (int v in mesh.VertexIndices()) unrotatedStart[v] = mesh.GetVertex(v);
-            var fastFromRest = new ArapMeshDeformer(mesh).Compute(handles, unrotatedStart);
+            var fastFromRest = strict.Compute(handles, unrotatedStart);
             Assert.Equal(ArapMeshDeformer.Status.Success, fastFromRest.Status);
             Assert.True(fastFromRest.Iterations < 50, fastFromRest.Iterations.ToString());
-            var plain = new ArapMeshDeformer(mesh); plain.Options.MaxIterations = 20000; plain.Options.AccelerationDepth = 0;
+            var plain = new ArapMeshDeformer(mesh); plain.Options.MaxIterations = 20000; plain.Options.EnergyTolerance = 0; plain.Options.AccelerationDepth = 0;
             var reference = plain.Compute(handles, unrotatedStart);
             Assert.Equal(ArapMeshDeformer.Status.Success, reference.Status);
             Assert.True(reference.Iterations > 1000, "the plain iteration is slow here: " + reference.Iterations);

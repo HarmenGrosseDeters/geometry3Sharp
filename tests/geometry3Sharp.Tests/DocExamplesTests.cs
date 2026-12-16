@@ -17,6 +17,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class DocExamplesTests
     {
+
         [Fact]
         public void EveryExample_IsTestedAndLinked()
         {
@@ -1703,6 +1704,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SiteModelShowcaseExample_GradesUtmSiteAndTetrahedralizesSubsurface()
+        {
+            var grading = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
+            Assert.False(grading.LocalFrameFallback);
+            Assert.True(grading.UsedLocalOrigin != Vector2d.Zero);
+            Assert.Equal(3, grading.BreaklineSegments);
+            Assert.Equal(0, grading.TerrainDiffBeforeOverlaps);
+            Assert.Equal(0, grading.TerrainDiffAfterOverlaps);
+            Assert.Equal(0, grading.PadDiffAfterOverlaps);
+            Assert.Equal("", grading.ExistingSolidCleanReason);
+            Assert.Equal("", grading.DesignSolidCleanReason);
+            Assert.True(grading.ExactBooleanCutVolume > 50.0);
+            Assert.True(grading.ExactBooleanFillVolume > 50.0);
+            Assert.True(Math.Abs(grading.SlopeDiffCutVolume - grading.SlopeDesignCutVolume) <= 1e-8 * grading.SlopeDesignCutVolume);
+            Assert.True(Math.Abs(grading.SlopeDiffFillVolume - grading.SlopeDesignFillVolume) <= 1e-8 * grading.SlopeDesignFillVolume);
+            Assert.True(grading.CutVolumeRelativeDiff < 1e-4);
+            Assert.True(grading.FillVolumeRelativeDiff < 1e-4);
+
+            var tets = SiteModelShowcaseExample.TetrahedralizeSubsurfaceGround(grading.DesignSolid);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
+            Assert.True(tets.TetCount > 0);
+            Assert.Equal(0, tets.InvertedTetCount);
+            Assert.Contains("$MeshFormat", tets.Msh41Text);
+        }
+
+        [Fact]
         [Trait("Category", "Slow")] // Runs full Remesher (MaxDeviation) + TwoSided RemeshQualityPass + RemeshCertificate (~2-6 s under parallel load)
         public void Tutorial03RemeshingAndRepairExample_RunsOldAndNewRoutesAndVerifiesDifferences()
         {
@@ -1755,6 +1782,56 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.SoupWrapSnappedMovedShare > 0.5);
             Assert.True(rep.SoupWrapSnappedHausdorffConverged);
             Assert.Equal("", rep.SoupWrapSnappedNotClean);
+        }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_VoxelVsExactBooleanMatchesExactVolumeAndCleanSurface()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.CompareVoxelVsExactBoolean();
+            Assert.True(r.ExactRoundingClean);
+            Assert.Equal("", r.ExactCleanReason);
+            Assert.True(r.ExactBooleanMesh.IsClosed());
+            Assert.True(r.ExactVolumeErrorPct < 1e-10, $"ExactVolumeErrorPct={r.ExactVolumeErrorPct}");
+            Assert.True(r.VoxelTriangles > r.ExactTriangles * 10);
+            Assert.True(r.VoxelVolumeErrorPct > r.ExactVolumeErrorPct);
+            Assert.True(r.VoxelHausdorffToExact > 0.01, $"Hausdorff={r.VoxelHausdorffToExact}");
+        }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_SolidBooleanPipelineDiagnosesAndRepairsBrokenInputs()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.RunPipelineDiagnoseAndRepair();
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, r.RefuseStatus);
+            Assert.False(r.DiagnosedInput0Closed);
+            Assert.True(r.DiagnosedInput0BoundaryEdges > 0);
+            Assert.True(r.DiagnosedInput1InsideOut);
+            Assert.True(r.RemediationCount > 0);
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, r.RepairedStatus);
+            Assert.Equal(SolidBooleanResultKind.Solid, r.RepairedKind);
+            Assert.True(r.RepairedClean);
+            Assert.Equal("", r.RepairedNotCleanReason);
+            Assert.Equal(1, r.RepairedCount);
+            Assert.True(r.RepairedMesh.IsClosed());
+        }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_ContouringAndOffsetsShowsDualContouringMeshOffsetAndMitered()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.CompareContouringAndOffsets();
+            Assert.True(r.DualContourExactSelfIntFree);
+            Assert.True(r.AnalyticCornerErrorExact <= r.AnalyticCornerErrorFast);
+            Assert.True(r.DualContourExactHausdorff < r.DualContourFastHausdorff);
+            Assert.Equal(gs.MeshOffset.Status.Success, r.CertifiedStatus);
+            Assert.True(r.CertifiedBandValid);
+            Assert.True(r.CertifiedSelfIntFree);
+            Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredOutwardStatus);
+            Assert.True(r.MiteredOutwardRoundingClean);
+            Assert.Equal("", r.MiteredOutwardCleanReason);
+            Assert.True(r.MiteredOutwardTriangles < r.ClassicOffsetTriangles);
+            Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredInwardStatus);
+            Assert.True(r.MiteredInwardRoundingClean);
+            Assert.Equal("", r.MiteredInwardCleanReason);
+            Assert.True(r.MiteredInwardVolume < r.InputVolume && r.InputVolume < r.MiteredOutwardVolume);
         }
     }
 }

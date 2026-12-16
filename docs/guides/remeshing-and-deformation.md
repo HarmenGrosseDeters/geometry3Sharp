@@ -237,6 +237,14 @@ Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status`
 
 `Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions and `Success` means converged at the scaled handles; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
 
+`BacktrackTrialIterations` (default 0: the trials use `MaxIterations`) limits the iterations of each trial; 20 halves the cost on real meshes (about 3.5x instead of 7x a plain solve) while the check still guarantees the returned mesh, but the returned pose is then less converged and its `Status` is `MaxIterations` unless the trial converged earlier. A positive value replaces `MaxIterations` for the trials, also upwards.
+
+The mesh a backtrack returns is certified clean, not always the converged ARAP pose at its fraction: on Thingi10K the converged pose at the returned fraction is itself clean in 79.5 % of the cases with 50 iterations per trial (the former default; measured before the default became 200 with the energy stop) and in 63.7 % with 20 (#2708). Raise `MaxIterations` if the pose quality matters more than the time.
+
+`Options.EnergyTolerance` (default 1e-6; 0 turns it off and gives the strict motion test alone) is an energy-based stop, together with `MaxIterations` (default 200): the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With the defaults (tolerance 1e-6, `MaxIterations = 200`) a solve reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the former default of 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
+
+`Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On 56 slow-tail motions (32 Thingi10K models where the default was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6; a lower bound, the default did not reach it on 27 of 56 within 2000 iterations); on easy motions the result is equal and the time was up to 1.22 times at the 90th percentile. Thingi10K only, no drag or warm start measured. [Details](../design/ARAP_DEFORMATION.md).
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)

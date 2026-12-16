@@ -90,6 +90,7 @@ namespace DeterminismHarness
             // ---- geodesics
             list.Add(new Case("geodesic.heat", serial => GeodesicHeat(serial)));
             list.Add(new Case("geodesic.heat.intrinsic", serial => GeodesicHeatIntrinsic(serial)));
+            list.Add(new Case("geodesic.commonsubdivision", serial => GeodesicCommonSubdivision(serial)));
             list.Add(new Case("geodesic.vectorheat.logmap", serial => LogMap(serial)));
             list.Add(new Case("geodesic.path", serial => GeodesicPath(serial)));
             list.Add(new Case("geodesic.bezier", serial => GeodesicBezier(serial)));
@@ -541,6 +542,22 @@ namespace DeterminismHarness
             t.Add(m, "input");
             t.Add(g.Compute(new[] { Inputs.Nearest(m, new Vector3d(1, 1, 0)) }));
             if (g.Distance != null) t.Add(g.Distance);
+            return t;
+        }
+
+        static Trace GeodesicCommonSubdivision(bool serial)
+        {
+            DMesh3 m = Inputs.BumpySphere(10);
+            var T = new IntrinsicTriangulation(m);
+            var t = new Trace();
+            t.Add(m, "input");
+            t.Add(T.FlipToDelaunay());
+            IntrinsicCommonSubdivision cs = T.ExtractCommonSubdivision();
+            t.Add((int)cs.Status);
+            t.Add(cs.Faces.Count);
+            foreach (var f in cs.Faces) { t.Add(f.InputTriangle); t.Add(f.IntrinsicTriangle); t.Add(f.Area); foreach (Vector3d b in f.Barycentric) t.Add(b); }
+            foreach (Vector3d p in cs.Points) t.Add(p);
+            t.Add(cs.MaxInputAreaError); t.Add(cs.MaxIntrinsicAreaError);
             return t;
         }
 
