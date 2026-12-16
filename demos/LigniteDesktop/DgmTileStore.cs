@@ -403,7 +403,8 @@ namespace LigniteDesktop
         /// of the pit design (material strengths of the demo's own layers, pore pressure ratio, target Fs) in here, so a cut can never leave a face the model itself calls unstable.
         /// </summary>
         public Func<double, double, double, double, double> StableFaceDegFunc { get; set; }
-        double FaceLimitTan(double x, double y, double toeZ, double heightM)
+        /// <summary> the tangent of the steepest face the exact cut will leave at this place (the planner must plan with it, or the cut meets other ground than planned) </summary>
+        public double FaceLimitTan(double x, double y, double toeZ, double heightM)
         {
             double deg = MaxCutSlopeDeg;
             if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d >= 0.0) deg = Math.Min(deg, Math.Max(d, 10.0)); }   // 0 = no angle holds: the flattest angle the check searches (10 degrees)

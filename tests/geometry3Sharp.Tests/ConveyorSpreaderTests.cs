@@ -2607,5 +2607,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut0, store.EarthworkCutM3); Assert.Equal(fill0, store.EarthworkFillM3);
             Assert.False(store.EarthworkBySource.ContainsKey("road"));
         }
+
+        [Fact]
+        public void I10_ThePlannerSlope_IsTheSlopeTheExactCutLeaves()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            double free = store.FaceLimitTan(500, 500, 90, 30);
+            Assert.Equal(Math.Tan(DgmTileStore.MaxCutSlopeDeg * Math.PI / 180.0), free, 9);   // canary: without a stability function the constant limit holds
+            store.StableFaceDegFunc = (x, y, z, h) => 35.0;
+            Assert.Equal(Math.Tan(35.0 * Math.PI / 180.0), store.FaceLimitTan(500, 500, 90, 30), 9);
+            store.StableFaceDegFunc = (x, y, z, h) => 0.0;
+            Assert.Equal(Math.Tan(10.0 * Math.PI / 180.0), store.FaceLimitTan(500, 500, 90, 30), 9);   // no angle holds: the flattest searched
+        }
     }
 }
