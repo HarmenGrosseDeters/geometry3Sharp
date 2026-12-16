@@ -3502,14 +3502,17 @@ namespace geometry3Sharp.Tests
         /// ground there at no more than the repose angle, not end in a wall at the keep-out edge (the lignite 24 h run showed 75-84 deg dump faces beside belts).
         /// </summary>
         [Theory]
-        [InlineData(0.5)]
-        [InlineData(0.8)]
-        public void DumpTerrace_BesideABeltKeepOut_FallsAwayAtTheReposeAngle(double tanRepose)
+        [InlineData(0.5, false)]
+        [InlineData(0.8, false)]
+        [InlineData(0.5, true)]   // a belt on the diagonal: the chamfer distance must count the diagonal steps (kills a diagonal weight of 1)
+        public void DumpTerrace_BesideABeltKeepOut_FallsAwayAtTheReposeAngle(double tanRepose, bool diagonal)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
-            store.ProtectLine(new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) }, "belt");
-            store.DumpTerrace(500.0, 520.0, 100.0, 400_000.0, tanRepose, out double placed);
-            Assert.True(placed > 10_000.0, $"placed {placed:F0}");
+            if (diagonal) store.ProtectLine(new List<Vector2> { new Vector2(400f, 400f), new Vector2(600f, 600f) }, "belt");
+            else store.ProtectLine(new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) }, "belt");
+            store.DumpTerrace(diagonal ? 514.0 : 500.0, diagonal ? 486.0 : 520.0, 100.0, 400_000.0, tanRepose, out double placed);
+            if (tanRepose < 0.6) Assert.InRange(placed, 0.97 * 400_000.0, 400_000.0 + 1e-6);   // the void is large: all of it is placed (the volume solve and the placement use the same ceiling)
+            else Assert.True(placed > 100_000.0, $"placed {placed:F0}");
             double worst = 0; double wx = 0, wy = 0;
             for (int y = 380; y < 640; ++y)
                 for (int x = 380; x < 620; ++x) {
