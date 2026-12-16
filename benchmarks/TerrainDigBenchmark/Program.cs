@@ -63,7 +63,7 @@ static class Program
                 list.Append(string.Join(",", new[] { r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter }.Select(v => v.ToString("R", Inv)))).Append('\n');
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
-            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}"));
+            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}, bench raise steps [{string.Join(", ", coord.BenchRaiseSteps)}]"));
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
         Report(all, outDir, wall);

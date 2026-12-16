@@ -207,3 +207,20 @@ Decision: faces taller than the reach are worked from a higher bench (coordinato
 **Checks, fixed now.** (1) 6 h master recorder on the 6 km Hambach block, planned with H1 against the reactive run of section 8.2 (44,350 m3); the canary of the recorder must pass and the commit is logged. Pass: planned volume >= 80 % of 44,350 m3, refusals 0, overhang columns 0. (2) The same at 24 h (planned with H1 against reactive at 24 h, both run now). (3) Procedural test: a two-level scene (a 60 m face in front of a 20 m bench, reach 24 m) where the seed on the face moves up to the bench whose face fits; mutants: no move, move downhill, check without the tolerance.
 
 **Kill rule.** If (1) fails with the cause understood (for example: the raised lines stand on plateaus with little to dig, or they collide), H1 is stopped and the shortfall stays until H2; "cause not understood" means re-check first. A pass of (1) is not a validation of the design: it is one seed, one block and the non-UI recorder.
+
+**Results (2026-12-16, master recorder, 6 km Hambach block, canary OK, recorder logs commit f4a0683 plus the uncommitted fix below).**
+
+| run | cuts | refused | pulled back | terraces skipped | volume m3 |
+|---|---:|---:|---:|---:|---:|
+| (1) 6 h, H1 | 64 | 0 | 0 | 289 | 46,149 (104 % of 44,350) |
+| (2) 24 h, H1, before the fix | 315 | 8 | 0 | 675 | 202,450 |
+| (2) 24 h, reactive, before the fix | 2906 | 186 | 2532 | 0 | 211,759 |
+| (2) 24 h, H1, with the fix | 308 | 0 | 0 | 675 | 202,514 (95.6 %) |
+| (2) 24 h, reactive, with the fix | 2796 | 6 | 2602 | 0 | 211,803 |
+
+Bench raise steps on the three seeds: 2, 0, 1. Overhang columns in the world: 0 in every run.
+
+- (1) passes. (2) as measured first FAILED on the refusal count (8 against 0), with the volume share passing. Cause understood: the backstop in `ExactDigWorld.TryCut` judged the downward area of the whole result chunk, so sub-millimetre folds that earlier rounding repairs had committed (logged as `RepairFoldAreaM2`, not refused) refused every later cut through that chunk. A diagnostic run showed, for each refused cut, no ground above the cut top (footprint maximum about 4 m below the reach top) and a refused area equal to the downward area the chunks held before the cut.
+- Fix: `ExactDigWorld.NewOverhangArea` counts only result triangles that are not in the input chunk (same three vertex positions, same orientation; untouched triangles keep their vertices bit for bit because the result is the nearest double of each exact point). Test `OverhangRefusal_CountsOnlyTheRoofTheCutAdds_NotDownwardFacesAlreadyInTheChunk` (a 1e-2 m2 cave in the chunk stands in for a fold); mutants killed: old whole-chunk measure, no rotation to a canonical start vertex, every downward triangle counted. The roof tests (`ReachBelowTerrain_IsRefused...`, `CutUnderAHillside_IsRefused...`) still pass. The same fix cuts the reactive refusals from 186 to 6, and the 6 h recorded replay (`cuts-hambach-6h.csv`) from 31 to 18 refusals (0 fall-backs, 0 overhang columns).
+- (3) passes: `H1_SeedOnATallFace_MovesUpToTheBenchWhoseFaceFits` (seed on a 60 m face, one 10 m step onto the 100 m bench, footprint 8.7 m below the reach top; a bump 0.3 m above the reach top keeps the seed). Mutants killed: no move, move downhill, check without the tolerance.
+- Weak points: one seed and one block, non-UI recorder (the `--ui` recorder is on the 2883 test branch only); the planned path skips 675 terraces in 24 h and still digs 4.4 % less (faces that need H2); a pre-existing fold that the cutter splits counts as new roof area (not seen on Hambach); the folds themselves stay in the world (sub-millimetre, below the overhang-column check).

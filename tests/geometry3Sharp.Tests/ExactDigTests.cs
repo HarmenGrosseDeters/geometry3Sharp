@@ -682,6 +682,39 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OverhangRefusal_CountsOnlyTheRoofTheCutAdds_NotDownwardFacesAlreadyInTheChunk()
+        {
+            // Hambach 24 h run with planned blocks: 8 cuts with no ground above their top were refused, each with the refused area equal to the downward area
+            // already in the chunks (sub-millimetre folds earlier repairs had committed). A small cave (0.1 m square ceiling, 1e-2 m2) stands in for such a
+            // fold: a cut through the chunk with its top above the ground must be made, and it must leave the cave as it was; a cut that does make a roof is
+            // still refused (ReachBelowTerrain_IsRefused_AndNothingChanges).
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            int c = ExactDigWorld.ChunkCells;
+            var w = store.EnsureExactWorld();
+            DMesh3 m = w.ChunkMesh(31, 31);
+            var cave = new TrivialBox3Generator { Box = new Box3d(new Vector3d(31.5 * c, 31.5 * c, 30.0), new Vector3d(0.05, 0.05, 0.05)) }.Generate().MakeDMesh();
+            cave.ReverseOrientation();
+            new MeshEditor(m).AppendMesh(cave);
+            double pre = ExactDigWorld.OverhangArea(m, store.ZMin);
+            Assert.InRange(pre, 0.01 - 1e-9, 0.01 + 1e-9);
+            store.Carve(31.5 * c - 4.0, 31.5 * c, 0.0, Math.PI, Math.PI, 0.0, 8.0, 45.0, 10.0, 0.0, out double removed);
+            var r = store.DigLog[^1];
+            _out.WriteLine(r.ToString());
+            Assert.True(r.Clean, r.Reason);
+            Assert.True(r.OverhangAreaM2 <= ExactDigWorld.OverhangToleranceM2, $"{r.OverhangAreaM2}");
+            Assert.InRange(removed / (Math.PI * 64 * 5.0), 0.98, 1.0);
+            Assert.InRange(ExactDigWorld.OverhangArea(w.ChunkMesh(31, 31), store.ZMin), 0.01 - 1e-6, 0.01 + 1e-6);   // the cave is kept, unchanged
+            // the roof measure itself: a result identical to its input adds nothing, a copy with its triangles renumbered and rotated adds nothing either
+            Assert.Equal(0.0, ExactDigWorld.NewOverhangArea(m, m, store.ZMin));
+            var shuffled = new DMesh3();
+            var map = new Dictionary<int, int>();
+            foreach (int v in m.VertexIndices().Reverse()) map[v] = shuffled.AppendVertex(m.GetVertex(v));
+            foreach (int t in m.TriangleIndices()) { var tri = m.GetTriangle(t); shuffled.AppendTriangle(map[tri.b], map[tri.c], map[tri.a]); }
+            Assert.Equal(0.0, ExactDigWorld.NewOverhangArea(shuffled, m, store.ZMin));
+            Assert.InRange(ExactDigWorld.NewOverhangArea(m, new DMesh3(), store.ZMin), 0.01 - 1e-9, 0.01 + 1e-9);
+        }
+
+        [Fact]
         public void OverhangChecks_SeeACaveUnderGround()
         {
             // the state checks the invariant list reuses: a closed cave inside a chunk (a reversed box 10 m under ground) is a roof over empty space

@@ -316,6 +316,40 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Downward-facing area (m2) of the triangles of <paramref name="result"/> that are not in <paramref name="input"/> (same three vertex positions, same
+        /// orientation): the roof a cut adds. Triangles the Boolean copied unchanged keep their vertices bit for bit (the result's points are the nearest doubles
+        /// of exact points, and an untouched input vertex is its own exact point), so downward slivers that earlier repairs left in the chunk (logged as
+        /// RepairFoldAreaM2, millimetres) are not taken for a roof of this cut. A piece of such a sliver that the cutter splits counts as new.
+        /// </summary>
+        public static double NewOverhangArea(DMesh3 result, DMesh3 input, double zBottom)
+        {
+            var old = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+            foreach (int t in input.TriangleIndices()) {
+                Index3i tri = input.GetTriangle(t);
+                Vector3d a = input.GetVertex(tri.a), b = input.GetVertex(tri.b), c = input.GetVertex(tri.c);
+                if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0) old.Add(Canonical(a, b, c));
+            }
+            double down = 0;
+            foreach (int t in result.TriangleIndices()) {
+                Index3i tri = result.GetTriangle(t);
+                Vector3d a = result.GetVertex(tri.a), b = result.GetVertex(tri.b), c = result.GetVertex(tri.c);
+                if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
+                double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                if (cr < 0 && !old.Contains(Canonical(a, b, c))) down -= 0.5 * cr;
+            }
+            return down;
+        }
+
+        // the rotation of (a, b, c) that starts at the lexicographically smallest vertex (keeps the orientation)
+        static (Vector3d, Vector3d, Vector3d) Canonical(Vector3d a, Vector3d b, Vector3d c)
+        {
+            static bool Less(Vector3d p, Vector3d q) => p.x < q.x || (p.x == q.x && (p.y < q.y || (p.y == q.y && p.z < q.z)));
+            if (Less(b, a) && !Less(c, b)) return (b, c, a);
+            if (Less(c, a) && Less(c, b)) return (c, a, b);
+            return (a, b, c);
+        }
+
+        /// <summary>
         /// The world-wide no-overhang invariant as a state check, independent of the cut-time check: the 1 m2 columns of every chunk built so far whose
         /// vertical line (at a generic point of the cell, like the booking) crosses the solid more than once, i.e. has empty space under ground. Must be 0.
         /// </summary>
@@ -547,7 +581,9 @@ namespace LigniteDesktop
                     // the no-overhang invariant is judged on the Boolean's own result (its exact points rounded to the nearest double): there the only downward
                     // faces are pieces of the cutter's top inside the ground, so the area is the roof's (rounding noise ~1e-13 m2). The repair may fold slivers
                     // by up to its drift (MaxDrift, millimetres): that area is logged as RepairFoldAreaM2, not taken for a roof.
-                    overhangArea[i] = OverhangArea(op.Result, _store.ZMin);
+                    // only the downward area this cut adds counts (NewOverhangArea): sub-millimetre folds that earlier repairs left in the chunk would otherwise
+                    // refuse every later cut through it (seen on Hambach: refused area equal to the chunks' pre-existing downward area, no ground above the top)
+                    overhangArea[i] = NewOverhangArea(op.Result, chunks[i].Mesh, _store.ZMin);
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
             // 2. identical seams. A seam vertex is in principle an exact point both chunks share (their seam faces, their top edge on the seam, the cutter), so

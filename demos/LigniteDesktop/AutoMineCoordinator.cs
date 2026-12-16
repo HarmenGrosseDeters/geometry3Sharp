@@ -816,6 +816,9 @@ namespace LigniteDesktop
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
+        /// <summary> per excavator of the last BuildAndStart with planned blocks: how many 10 m steps its bench seed moved uphill to a face that fits the reach (H1), -1 if none fitted </summary>
+        public List<int> BenchRaiseSteps { get; } = new List<int>();
+        ExactDigWorld _benchGridWorld;
         /// <summary> Shifts, service, failures, weather and run-up of the excavators; null = all machines at nameplate round the clock (the default). Set before the run starts. </summary>
         public MineTimeModel TimeModel { get; set; }
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
@@ -1086,6 +1089,8 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            BenchRaiseSteps.Clear();
+            _benchGridWorld = null;
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
             excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
@@ -1186,6 +1191,17 @@ namespace LigniteDesktop
                         float sideBonus = Vector2.Dot(fromPit, miningDir) * 28f; // group excavators on Abbauseite
                         float score = sideBonus + c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
                         if (score > bestScore) { bestScore = score; seed = c.pos; }
+                    }
+                    if (baseOpts != null && baseOpts.PlannedBlocks) {
+                        // H1 (concept section 8.3): the steepest point is the middle of a face; move up to where the face a stand would cut fits the reach,
+                        // so the top slice of a tall face is worked from the higher bench instead of being skipped
+                        var spec = baseOpts.Spec ?? ExcavatorSpec.Presets[i % ExcavatorSpec.Presets.Length];
+                        var o = new MiningOptions { Spec = spec, CutDepth = 6f };
+                        _benchGridWorld ??= store.ExactWorld == null ? new ExactDigWorld(store) : null;
+                        var (raised, steps) = CutBlockPlan.RaiseToReachableBench(store, seed, Math.Min(baseOpts.HighWindow, spec.MaxBench),
+                            80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld);
+                        BenchRaiseSteps.Add(steps);
+                        seed = raised;
                     }
                     var line = TraceContourLine(store, seed, 450f, 80f);
                     Vector2 dir = line[line.Count - 1] - line[0];

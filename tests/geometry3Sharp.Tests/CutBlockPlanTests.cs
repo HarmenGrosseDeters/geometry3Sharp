@@ -189,6 +189,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // H1 check (3) of section 8.3 (procedural): a seed on a 60 m face (reach 24 m) moves uphill onto the bench above it, whose 20 m face fits the reach;
+        // a seed whose footprint holds ground 0.3 m above the reach top stays where it is (within the tolerance). Pre-registered mutants: no move, move
+        // downhill, check without the tolerance.
+        [Fact]
+        public void H1_SeedOnATallFace_MovesUpToTheBenchWhoseFaceFits()
+        {
+            const double reach = 24.0, rIn = 20.0, rOut = 60.0, sweep = 80.0 * Math.PI / 180.0;
+            double tanB = Math.Tan(38.0 * Math.PI / 180.0);
+            // x < 500: 40 m; 500..510: the 60 m face; 510..600: the bench at 100 m; 600..610: a 20 m face; beyond: 120 m
+            double Z(int x, int y) => x < 500 ? 40.0 : x < 510 ? 40.0 + 6.0 * (x - 500) : x < 600 ? 100.0 : x < 610 ? 100.0 + 2.0 * (x - 600) : 120.0;
+            var s = Terrain(Z);
+            var seed = new System.Numerics.Vector2(505.5f, 500.5f);
+            double Fit(System.Numerics.Vector2 p, out double ground)
+            {
+                ground = s.SampleHeight(p.X, p.Y);
+                var poly = CutBlockPlan.CutterFootprint(p.X, p.Y, 0.0, 0.5 * sweep, 0.5 * sweep, rIn, rOut, ground, CutBlockPlan.ColumnWindow(ground, ground + reach), tanB, s.ZMin);
+                return CutBlockPlan.FootprintMaxZ(s, poly) - (ground + reach);
+            }
+            Assert.True(Fit(seed, out _) > CutBlockPlan.ReachToleranceM);   // canary: the seed's face is far above its reach
+            var (pos, steps) = CutBlockPlan.RaiseToReachableBench(s, seed, reach, sweep, rIn, rOut, tanB);
+            double over = Fit(pos, out double g);
+            _out.WriteLine($"raised to ({pos.X:F1}, {pos.Y:F1}) ground {g:F2} after {steps} steps, footprint max - reach top {over:F2}");
+            Assert.True(steps >= 1, $"{steps}");
+            Assert.True(pos.X > seed.X + 5f, $"{pos.X}");
+            Assert.InRange(g, 99.9, 100.1);   // on the bench, not on the faces
+            Assert.True(over <= CutBlockPlan.ReachToleranceM, $"{over}");
+
+            // within the tolerance: flat 40 m with one 1 m cell 0.3 m above the reach top 32 m uphill (+x, the axis on flat ground) from the seed
+            var t = Terrain((x, y) => x == 532 && y == 500 ? 40.0 + reach + 0.3 : 40.0);
+            var (p2, k2) = CutBlockPlan.RaiseToReachableBench(t, seed, reach, sweep, rIn, rOut, tanB);
+            Assert.Equal(0, k2);
+            Assert.Equal(seed, p2);
+        }
+
         // B7a (procedural, coordinator level): planned blocks cut a reachable bench whole with no refusal and no pullback, and skip a terrace whose
         // footprint holds a face above the reach at plan time, leaving that face untouched. Same scene as the pullback tests of ConveyorSpreaderTests.
         static (DgmTileStore store, AutoExcavatorUnit unit) BenchScene(double cliffZ, bool planned, double benchZ = 98.0, int cliffY0 = 400, int cliffY1 = 600, double cliffA0 = -10, double cliffA1 = 10)
