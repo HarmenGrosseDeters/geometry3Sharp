@@ -668,6 +668,10 @@
                     <Button x:Name="BookmarkBandverteilerBtn" Content="Distributor" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBandverteiler_Click" />
                     <Button x:Name="BookmarkDeepestPitBtn" Content="Deepest Pit" Padding="8,3" Margin="0,0,8,0" FontSize="11.5" Background="#162032" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" Click="BookmarkDeepestPit_Click" />
                     <ToggleButton x:Name="LegendToggleBtn" Content="Legend" Padding="8,3" Margin="0,0,10,0" FontSize="11.5" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" BorderThickness="1" IsChecked="False" Checked="LegendToggle_Changed" Unchecked="LegendToggle_Changed" />
+                    <Border x:Name="HudFpsBadge" Background="#162032" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="HudFpsText" Text="FPS: -- | Frame: -- ms | Sim: -- ms" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" />
+                    </Border>
+                    <Button x:Name="HudCopyTraceBtn" Content="Copy Trace" Padding="7,2" Margin="0,0,10,0" FontSize="11" Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#475569" BorderThickness="1" Click="CopyPerfTrace_Click" />
                     <TextBlock x:Name="HudBunkerText" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" />
                 </WrapPanel>
             </Border>

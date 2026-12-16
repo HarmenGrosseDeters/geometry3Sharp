@@ -392,6 +392,13 @@ namespace geometry3Sharp.Tests
             Assert.True(res.CutsRefused > 0, "Expected overhang refusal");
             Assert.Equal("blocked: would leave an overhang", res.RefusalReason);
             Assert.Equal("blocked: would leave an overhang", wallUnit.LastManualRefusalReason);
+
+            // Subsequent ticks holding the same blocked slew direction must hold steady without vibrating or re-counting unreachableStrips
+            float lockedSlew = wallUnit.BoomSlew;
+            var resHeld = wallCtrl.Step(wallUnit, new ManualControlInput { SlewInput = 1.0f, WheelOn = true, FunSpeedMultiplier = 1f }, 1.2f, 0.05f, wallStore, null, null);
+            Assert.Equal(0, resHeld.CutsAttempted);
+            Assert.Equal(lockedSlew, wallUnit.BoomSlew);
+            Assert.Equal("blocked: would leave an overhang", resHeld.RefusalReason);
             Assert.Equal(excBefore, wallStore.ExcavatedM3);
             Assert.Equal(hashBefore, HashStoreTiles(wallStore));
             Assert.Null(MineInvariants.NoOverhang(wallStore));

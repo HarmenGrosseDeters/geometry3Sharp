@@ -47,7 +47,7 @@ namespace LigniteDesktop
             Viewport.OnTerrainDrag += HandleTerrainDrag;
             Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
-            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
+            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateFpsHudBadge(); UpdateTelemetry(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.OnEgoWheelToggle += () => Dispatcher.BeginInvoke(ToggleEgoWheel);
             Viewport.OnEgoCameraCycle += () => Dispatcher.BeginInvoke(CycleEgoCamera);
@@ -1837,6 +1837,10 @@ namespace LigniteDesktop
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { released = true, resumedAuto = resumed, camera = Viewport.CameraMode.ToString() }) };
                 }
 
+                case "get_perf_trace": {
+                    return new McpToolResult { Text = BuildPerfTraceJson() };
+                }
+
                 case "set_dig_mode": {
                     string ms = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
                     _digMode = ms == "exact" || ms == "boolean" ? DigMode.ExactBoolean
@@ -2139,12 +2143,80 @@ namespace LigniteDesktop
                 EgoHudTitleText.Text = $"EGO: {hud.UnitLabel} [{Viewport.CameraMode}]";
             if (EgoHudMetricsText != null) {
                 string wheelTxt = hud.WheelOn ? (de ? "AN" : "ON") : (de ? "AUS" : "OFF");
+                string keysTxt = Viewport?.ActiveEgoKeysText ?? "none";
                 EgoHudMetricsText.Text = de
-                    ? $"Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x"
-                    : $"Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x";
+                    ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x"
+                    : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x";
             }
             if (EgoHudRefusalText != null)
                 EgoHudRefusalText.Text = string.IsNullOrEmpty(hud.RefusalReason) ? "" : $"⚠ {hud.RefusalReason}";
+        }
+
+        void UpdateFpsHudBadge()
+        {
+            if (HudFpsText == null || Viewport == null) return;
+            var fp = Viewport.GetFramePerfSummary();
+            var wp = SnapshotWorkerPerfTrace();
+            HudFpsText.Text = FormattableString.Invariant(
+                $"FPS: {fp.Fps} ({fp.Width}x{fp.Height}) | Frame p50/p95: {fp.GapP50Ms:F1}/{fp.GapP95Ms:F1} ms (Draw {fp.DrawP50Ms:F1}, Pres {fp.PresentP50Ms:F1}, Tick {fp.TickP50Ms:F1}) | Sim: {wp.p50:F1}/{wp.p95:F1} ms ({wp.hz:F0} Hz)");
+            HudFpsText.Foreground = fp.Fps >= 45
+                ? System.Windows.Media.Brushes.LightGreen
+                : fp.Fps >= 20
+                    ? System.Windows.Media.Brushes.Gold
+                    : System.Windows.Media.Brushes.Salmon;
+        }
+
+        string BuildPerfTraceJson()
+        {
+            var fp = Viewport.GetFramePerfSummary();
+            var wp = SnapshotWorkerPerfTrace();
+            var spikes = Viewport.GetRecentFrameSpikes();
+            var payload = new {
+                fps = fp.Fps,
+                viewport = new { fp.Width, fp.Height },
+                egoActive = Viewport.EgoControlActive,
+                cameraMode = Viewport.CameraMode.ToString(),
+                activeKeys = Viewport.ActiveEgoKeysText,
+                frameMs = new {
+                    gapP50 = Math.Round(fp.GapP50Ms, 2),
+                    gapP95 = Math.Round(fp.GapP95Ms, 2),
+                    gapMax = Math.Round(fp.GapMaxMs, 2),
+                    cpuP50 = Math.Round(fp.CpuP50Ms, 2),
+                    cpuP95 = Math.Round(fp.CpuP95Ms, 2),
+                    cpuMax = Math.Round(fp.CpuMaxMs, 2),
+                    tickP50 = Math.Round(fp.TickP50Ms, 2),
+                    tickP95 = Math.Round(fp.TickP95Ms, 2),
+                    tickMax = Math.Round(fp.TickMaxMs, 2),
+                    drawP50 = Math.Round(fp.DrawP50Ms, 2),
+                    drawP95 = Math.Round(fp.DrawP95Ms, 2),
+                    drawMax = Math.Round(fp.DrawMaxMs, 2),
+                    presentP50 = Math.Round(fp.PresentP50Ms, 2),
+                    presentP95 = Math.Round(fp.PresentP95Ms, 2),
+                    presentMax = Math.Round(fp.PresentMaxMs, 2),
+                    atlasMax = Math.Round(fp.AtlasMaxMs, 2),
+                    spikeCount = fp.SpikeCount
+                },
+                workerMs = new {
+                    p50 = Math.Round(wp.p50, 2),
+                    p95 = Math.Round(wp.p95, 2),
+                    max = Math.Round(wp.max, 2),
+                    simHz = Math.Round(wp.hz, 1)
+                },
+                recentFrameSpikes = spikes,
+                recentEgoSteps = wp.egoEvents
+            };
+            return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        void CopyPerfTrace_Click(object sender, RoutedEventArgs e)
+        {
+            try {
+                System.Windows.Clipboard.SetText(BuildPerfTraceJson());
+                Say("Copied live FPS + frame/sim/ego trace JSON to clipboard.");
+            } catch (Exception ex) {
+                Say("Clipboard copy failed: " + ex.Message);
+            }
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
         }
 
         void EgoTakeOver_Click(object sender, RoutedEventArgs e) => TakeOverEgoControl(SelectedEgoUnitId(), ViewportCameraMode.Cab);

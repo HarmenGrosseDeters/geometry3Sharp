@@ -382,6 +382,7 @@ namespace LigniteDesktop
                         ["camera"] = new JsonObject { ["type"] = "string", ["default"] = "cab" }
                     })),
                 Tool("release_excavator", "Release manual ego control back to Auto Mode without teleporting (routes to nearest reachable station or enters Blocked).", Schema(new JsonObject())),
+                Tool("get_perf_trace", "Return live FPS, per-phase render/Present/tick/CutAtlas/worker millisecond percentiles (p50/p95/max), recent frame spikes, and recent Ego Mode input/step trace entries.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

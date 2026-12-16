@@ -100,6 +100,38 @@ namespace LigniteDesktop
         Chase = 2
     }
 
+    public readonly struct FramePerfSummary
+    {
+        public readonly int Fps;
+        public readonly int Width;
+        public readonly int Height;
+        public readonly double GapP50Ms, GapP95Ms, GapMaxMs;
+        public readonly double CpuP50Ms, CpuP95Ms, CpuMaxMs;
+        public readonly double TickP50Ms, TickP95Ms, TickMaxMs;
+        public readonly double DrawP50Ms, DrawP95Ms, DrawMaxMs;
+        public readonly double PresentP50Ms, PresentP95Ms, PresentMaxMs;
+        public readonly double AtlasMaxMs;
+        public readonly int SpikeCount;
+
+        public FramePerfSummary(
+            int fps, int w, int h,
+            double gapP50, double gapP95, double gapMax,
+            double cpuP50, double cpuP95, double cpuMax,
+            double tickP50, double tickP95, double tickMax,
+            double drawP50, double drawP95, double drawMax,
+            double presP50, double presP95, double presMax,
+            double atlasMax, int spikes)
+        {
+            Fps = fps; Width = w; Height = h;
+            GapP50Ms = gapP50; GapP95Ms = gapP95; GapMaxMs = gapMax;
+            CpuP50Ms = cpuP50; CpuP95Ms = cpuP95; CpuMaxMs = cpuMax;
+            TickP50Ms = tickP50; TickP95Ms = tickP95; TickMaxMs = tickMax;
+            DrawP50Ms = drawP50; DrawP95Ms = drawP95; DrawMaxMs = drawMax;
+            PresentP50Ms = presP50; PresentP95Ms = presP95; PresentMaxMs = presMax;
+            AtlasMaxMs = atlasMax; SpikeCount = spikes;
+        }
+    }
+
     public struct SwingSeg
     {
         public float SlewFrom, SlewTo, PitchFrom, PitchTo, Seconds;
@@ -1026,6 +1058,43 @@ float4 PSMain(PSIn i) : SV_TARGET
         double _lastTime, _fpsTimer;
         int _fpsFrames;
         public int CurrentFps { get; private set; }
+        public string ActiveEgoKeysText { get; private set; } = "none";
+
+        const int PerfRingCap = 120;
+        readonly double[] _ringGapMs = new double[PerfRingCap];
+        readonly double[] _ringCpuMs = new double[PerfRingCap];
+        readonly double[] _ringTickMs = new double[PerfRingCap];
+        readonly double[] _ringDrawMs = new double[PerfRingCap];
+        readonly double[] _ringPresentMs = new double[PerfRingCap];
+        readonly double[] _ringAtlasMs = new double[PerfRingCap];
+        int _perfRingPos, _perfRingCount;
+        double _lastFrameAtlasMs, _lastFrameDrawMs, _lastFramePresentMs;
+        readonly Queue<string> _frameSpikes = new Queue<string>(64);
+        int _totalFrameSpikes;
+
+        public FramePerfSummary GetFramePerfSummary()
+        {
+            int n = _perfRingCount;
+            if (n <= 0) return new FramePerfSummary(CurrentFps, _width, _height, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, _totalFrameSpikes);
+            static (double p50, double p95, double max) Pct(double[] src, int count)
+            {
+                var tmp = new double[count];
+                Array.Copy(src, tmp, count);
+                Array.Sort(tmp);
+                double p50 = tmp[count / 2];
+                double p95 = tmp[Math.Min(count - 1, (int)(count * 0.95))];
+                return (p50, p95, tmp[count - 1]);
+            }
+            var g = Pct(_ringGapMs, n);
+            var c = Pct(_ringCpuMs, n);
+            var t = Pct(_ringTickMs, n);
+            var d = Pct(_ringDrawMs, n);
+            var p = Pct(_ringPresentMs, n);
+            var a = Pct(_ringAtlasMs, n);
+            return new FramePerfSummary(CurrentFps, _width, _height, g.p50, g.p95, g.max, c.p50, c.p95, c.max, t.p50, t.p95, t.max, d.p50, d.p95, d.max, p.p50, p.p95, p.max, a.max, _totalFrameSpikes);
+        }
+
+        public string[] GetRecentFrameSpikes() => _frameSpikes.ToArray();
 
         public event Action<Vector3> OnTerrainClicked;
         public Func<Vector3, bool> OnTerrainLeftDown;
@@ -1233,6 +1302,14 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (IsKeyDownLive(System.Windows.Input.Key.Down, 0x28, poll)) pitch += 1f; // dip boom down (positive BoomPitch)
             bool precise = IsKeyDownLive(System.Windows.Input.Key.LeftShift, 0xA0, poll)
                 || IsKeyDownLive(System.Windows.Input.Key.RightShift, 0xA1, poll);
+            var held = new List<string>(6);
+            if (drive > 0f) held.Add("W"); else if (drive < 0f) held.Add("S");
+            if (steer > 0f) held.Add("A"); else if (steer < 0f) held.Add("D");
+            if (slew > 0f) held.Add("Left"); else if (slew < 0f) held.Add("Right");
+            if (pitch < 0f) held.Add("Up"); else if (pitch > 0f) held.Add("Down");
+            if (precise) held.Add("Shift");
+            if (wheelOn) held.Add("Wheel");
+            ActiveEgoKeysText = held.Count > 0 ? string.Join("+", held) : (poll ? "none" : "unfocused");
             return new ManualControlInput {
                 DriveThrottle = drive,
                 Steer = steer,
@@ -2445,21 +2522,49 @@ float4 PSMain(PSIn i) : SV_TARGET
         void OnRenderFrame(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
+            double gapMs = _lastTime > 0.0 ? (now - _lastTime) * 1000.0 : 16.67;
             float dt = MathF.Min(0.05f, (float)(now - _lastTime));
             _lastTime = now;
             _fpsFrames++;
-            _fpsTimer += dt;
+            _fpsTimer += Math.Max(0.0, gapMs * 0.001);
             if (_fpsTimer >= 0.5) {
                 CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
                 OnFpsUpdated?.Invoke(CurrentFps);
                 _fpsFrames = 0; _fpsTimer = 0;
             }
+
+            double t0 = _clock.Elapsed.TotalMilliseconds;
             UpdateCamera(dt);
             UpdateExcavator(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
             _beltAnimTime += dt;
+            double tTick0 = _clock.Elapsed.TotalMilliseconds;
             OnFrameTick?.Invoke(sdt);
+            double tickMs = _clock.Elapsed.TotalMilliseconds - tTick0;
+
+            _lastFrameAtlasMs = 0.0;
+            _lastFrameDrawMs = 0.0;
+            _lastFramePresentMs = 0.0;
             RenderScene();
+            double totalCpuMs = _clock.Elapsed.TotalMilliseconds - t0;
+
+            int slot = _perfRingPos;
+            _ringGapMs[slot] = gapMs;
+            _ringCpuMs[slot] = totalCpuMs;
+            _ringTickMs[slot] = tickMs;
+            _ringDrawMs[slot] = _lastFrameDrawMs;
+            _ringPresentMs[slot] = _lastFramePresentMs;
+            _ringAtlasMs[slot] = _lastFrameAtlasMs;
+            _perfRingPos = (slot + 1) % PerfRingCap;
+            if (_perfRingCount < PerfRingCap) _perfRingCount++;
+
+            if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
+                _totalFrameSpikes++;
+                string msg = FormattableString.Invariant(
+                    $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
+                if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
+                _frameSpikes.Enqueue(msg);
+            }
         }
 
         void UpdateCamera(float dt)
@@ -2590,6 +2695,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         void RenderScene()
         {
             if (_ctx == null || _rtv == null) return;
+            double drawStartMs = _clock.Elapsed.TotalMilliseconds;
 
             GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter);
             _frameCamPos = camPos;
@@ -2799,8 +2905,11 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                 }
 
-                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null)
+                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null) {
+                    double a0 = _clock.Elapsed.TotalMilliseconds;
                     SyncAndDrawExactCutAtlas(vp, lightVP, camPos, sunDir, shadowStrength);
+                    _lastFrameAtlasMs = _clock.Elapsed.TotalMilliseconds - a0;
+                }
             }
 
             _ctx.RSSetState(_rsMesh);
@@ -2846,7 +2955,10 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
 
             _ctx.PSSetShaderResource(1, null);
+            double presStartMs = _clock.Elapsed.TotalMilliseconds;
+            _lastFrameDrawMs = presStartMs - drawStartMs;
             _swapChain.Present(1, PresentFlags.None);
+            _lastFramePresentMs = _clock.Elapsed.TotalMilliseconds - presStartMs;
         }
 
         /// <summary>

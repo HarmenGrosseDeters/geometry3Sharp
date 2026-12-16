@@ -140,6 +140,54 @@ namespace LigniteDesktop
         volatile bool _egoIgnoreBreakdowns;
         volatile float _egoFunSpeedScale = 15f;
 
+        // Rolling worker tick + Ego Mode step trace (read via MCP get_perf_trace and Copy Trace button)
+        readonly object _traceLock = new object();
+        readonly double[] _workerStepRingMs = new double[120];
+        int _workerRingPos, _workerRingCount;
+        readonly Stopwatch _traceClock = Stopwatch.StartNew();
+        double _lastWorkerTickWallSec;
+        double _workerHzEma;
+        readonly Queue<string> _egoTraceRing = new Queue<string>(100);
+
+        void RecordWorkerTickTrace(double stepMs, string egoEvent = null)
+        {
+            double now = _traceClock.Elapsed.TotalSeconds;
+            lock (_traceLock) {
+                if (_lastWorkerTickWallSec > 0.0) {
+                    double dt = now - _lastWorkerTickWallSec;
+                    if (dt > 1e-4 && dt < 5.0) {
+                        double instHz = 1.0 / dt;
+                        _workerHzEma = _workerHzEma <= 0.0 ? instHz : _workerHzEma * 0.85 + instHz * 0.15;
+                    }
+                }
+                _lastWorkerTickWallSec = now;
+                _workerStepRingMs[_workerRingPos] = stepMs;
+                _workerRingPos = (_workerRingPos + 1) % _workerStepRingMs.Length;
+                if (_workerRingCount < _workerStepRingMs.Length) _workerRingCount++;
+                if (!string.IsNullOrEmpty(egoEvent)) {
+                    if (_egoTraceRing.Count >= 100) _egoTraceRing.Dequeue();
+                    _egoTraceRing.Enqueue(FormattableString.Invariant($"t={now:F2}s {egoEvent}"));
+                }
+            }
+        }
+
+        (double p50, double p95, double max, double hz, string[] egoEvents) SnapshotWorkerPerfTrace()
+        {
+            lock (_traceLock) {
+                int n = _workerRingCount;
+                double p50 = 0, p95 = 0, max = 0;
+                if (n > 0) {
+                    var tmp = new double[n];
+                    Array.Copy(_workerStepRingMs, tmp, n);
+                    Array.Sort(tmp);
+                    p50 = tmp[n / 2];
+                    p95 = tmp[Math.Min(n - 1, (int)(n * 0.95))];
+                    max = tmp[n - 1];
+                }
+                return (p50, p95, max, _workerHzEma, _egoTraceRing.ToArray());
+            }
+        }
+
         void PublishManualInputToWorker(ManualControlInput input)
         {
             lock (_egoInputLock) _pendingManualInput = input;
@@ -228,15 +276,37 @@ namespace LigniteDesktop
 
             if (_auto.IsActive) {
                 if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
-                    _auto.ManualInput = ReadPendingManualInput();
+                    var manualIn = ReadPendingManualInput();
+                    _auto.ManualInput = manualIn;
                     // Publish after a single bounded sub-step while Ego Mode is active so cab/chase pose updates stay low-latency
                     float egoSubDt = MathF.Min(1.5f, simDt);
+                    var manualUnit = _auto.Excavators.FirstOrDefault(e => e.Id == _auto.ManualExcavatorId);
+                    Vector2 p0 = manualUnit?.Pos ?? Vector2.Zero;
+                    float y0 = manualUnit?.Yaw ?? 0f, s0 = manualUnit?.BoomSlew ?? 0f, bp0 = manualUnit?.BoomPitch ?? 0f;
+                    var stepSw = Stopwatch.StartNew();
                     _auto.Step(egoSubDt, realDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    double stepMs = stepSw.Elapsed.TotalMilliseconds;
                     foreach (int t in stepTiles) touchedTiles.Add(t);
+                    var res = _auto.LastManualStep;
+                    bool hasInput = MathF.Abs(manualIn.DriveThrottle) > 1e-3f || MathF.Abs(manualIn.Steer) > 1e-3f
+                        || MathF.Abs(manualIn.SlewInput) > 1e-3f || MathF.Abs(manualIn.PitchInput) > 1e-3f
+                        || manualIn.WheelOn;
+                    if (hasInput || res.CutsAttempted > 0 || !string.IsNullOrEmpty(res.RefusalReason) || stepMs >= 20.0) {
+                        double dp = manualUnit != null ? Vector2.Distance(p0, manualUnit.Pos) : 0.0;
+                        float dy = manualUnit != null ? Wrap(manualUnit.Yaw - y0) * 180f / MathF.PI : 0f;
+                        float ds = manualUnit != null ? Wrap(manualUnit.BoomSlew - s0) * 180f / MathF.PI : 0f;
+                        float dbp = manualUnit != null ? (manualUnit.BoomPitch - bp0) * 180f / MathF.PI : 0f;
+                        string ev = FormattableString.Invariant(
+                            $"step={stepMs:F1}ms simDt={egoSubDt:F2}s in=({manualIn.DriveThrottle:F0},{manualIn.Steer:F0},{manualIn.SlewInput:F0},{manualIn.PitchInput:F0},W={(manualIn.WheelOn ? 1 : 0)}) dp={dp:F2}m dy={dy:F2}d ds={ds:F2}d dbp={dbp:F2}d cut={res.CutsAttempted}/{res.CutsRefused} vol={res.RemovedBankM3:F0}m3 slope={res.GroundSlopeDeg:F1}/{res.CrossSlopeDeg:F1}d tiles={stepTiles.Count} reason='{res.RefusalReason}'");
+                        RecordWorkerTickTrace(stepMs, ev);
+                    } else {
+                        RecordWorkerTickTrace(stepMs);
+                    }
                     return egoSubDt;
                 }
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
+                var autoSw = Stopwatch.StartNew();
                 int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
                 float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
                 float subRealDt = realDt / targetSubSteps;
@@ -250,6 +320,7 @@ namespace LigniteDesktop
                         applied += subDt;
                         if (budgetSw.ElapsedMilliseconds >= 250) break;
                     }
+                    RecordWorkerTickTrace(autoSw.Elapsed.TotalMilliseconds);
                     return applied;
                 } else {
                     float applied = 0f;
@@ -258,6 +329,7 @@ namespace LigniteDesktop
                         foreach (int t in stepTiles) touchedTiles.Add(t);
                         applied += subDt;
                     }
+                    RecordWorkerTickTrace(autoSw.Elapsed.TotalMilliseconds);
                     return applied;
                 }
             }

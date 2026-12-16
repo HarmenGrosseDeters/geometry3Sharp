@@ -106,6 +106,7 @@ namespace LigniteDesktop
         float _cutAnchorSlew;
         bool _cutAnchorInitialized;
         int _lastSlewSign;
+        int _overhangBlockedSign;
         bool _wasWheelOn;
         float _lastSpeedMs;
         double _lastGroundSlopeDeg;
@@ -125,6 +126,7 @@ namespace LigniteDesktop
             _cutAnchorSlew = unit.BoomSlew;
             _cutAnchorInitialized = true;
             _lastSlewSign = 0;
+            _overhangBlockedSign = 0;
             _wasWheelOn = false;
             _lastSpeedMs = 0f;
             _lastGroundSlopeDeg = unit.CurrentGradeDeg;
@@ -256,6 +258,7 @@ namespace LigniteDesktop
                 } else {
                     unit.ApplyManualTravel(store, candPos, candYaw, dYaw, stepLen, heading);
                     _cutAnchorSlew = unit.BoomSlew;
+                    _overhangBlockedSign = 0;
                     _lastSpeedMs = speed;
                     _lastGroundSlopeDeg = Math.Max(unit.CurrentGradeDeg, MeasureLocalBaselineGradeDeg(store, unit.Pos, heading));
                     _lastCrossSlopeDeg = TerrainPlanner.CrossSlopeDegAt(store, unit.Pos, new Vector2(-heading.Y, heading.X), unit.Spec?.Width ?? 46.0);
@@ -278,6 +281,7 @@ namespace LigniteDesktop
                 } else {
                     unit.ApplyManualInPlaceTurn(candYaw, dYaw);
                     _cutAnchorSlew = unit.BoomSlew;
+                    _overhangBlockedSign = 0;
                     _lastCrossSlopeDeg = newCross;
                     if (unit.LastManualRefusalReason == "blocked: slope")
                         unit.LastManualRefusalReason = "";
@@ -292,6 +296,7 @@ namespace LigniteDesktop
                 float dPitch = pitchIn * BoomPitchRateRadPerS * rateScale * simDt;
                 float nextPitch = Math.Clamp(unit.BoomPitch + dPitch, MinBoomPitchRad, MaxBoomPitchRad);
                 unit.ApplyManualBoomPitch(nextPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, nextPitch));
+                _overhangBlockedSign = 0;
                 if (unit.LastManualRefusalReason == "blocked: would leave an overhang")
                     unit.LastManualRefusalReason = "";
             } else if (moved) {
@@ -318,6 +323,7 @@ namespace LigniteDesktop
                     unit.LastManualRefusalReason = "";
                 _cutAnchorSlew = unit.BoomSlew;
                 _lastSlewSign = 0;
+                _overhangBlockedSign = 0;
                 _wasWheelOn = false;
                 return;
             }
@@ -353,8 +359,17 @@ namespace LigniteDesktop
             int slewSign = slewIn > 0f ? 1 : -1;
             if (_lastSlewSign != 0 && _lastSlewSign != slewSign) {
                 _cutAnchorSlew = unit.BoomSlew;
+                _overhangBlockedSign = 0;
             }
             _lastSlewSign = slewSign;
+
+            // If this slew direction was already blocked by an overhang at _cutAnchorSlew, hold steady without
+            // creeping forward and snapping back every tick (cleared when operator reverses slew, pitches boom, moves, or stops wheel).
+            if (_overhangBlockedSign == slewSign) {
+                unit.LastManualRefusalReason = "blocked: would leave an overhang";
+                unit.SetManualCuttingState(false, blockedDownstream: false);
+                return;
+            }
 
             // If still digesting the previous cut's nameplate volume budget, hold slew until budget recovers and report why in HUD
             if (!unit.HasDigBudget) {
@@ -405,6 +420,7 @@ namespace LigniteDesktop
 
                 if (stripRefused) {
                     totalRefused++;
+                    _overhangBlockedSign = slewSign;
                     unit.LastManualRefusalReason = "blocked: would leave an overhang";
                     // Stop the boom at the refusal boundary instead of slewing through an overhang
                     unit.ApplyManualBoomSlew(Wrap(_cutAnchorSlew));
