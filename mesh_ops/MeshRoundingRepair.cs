@@ -173,7 +173,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a then vanishes, its position stays.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -201,7 +201,7 @@ namespace g3
         /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
         /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
-        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (the edge b-x is locked by the same rule). Default false: output as before, bit for bit.
+        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
