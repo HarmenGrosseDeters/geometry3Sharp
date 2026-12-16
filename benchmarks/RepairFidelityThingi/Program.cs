@@ -138,7 +138,23 @@ static class Program
                             if (!string.IsNullOrEmpty(nc2)) sub["not_clean"] = Head(nc2);
                             Measure(sub, mesh, r2.Mesh, diag, budget);
                         }
-                        sub["dbg"] = MeshRobustRepair.DebugOi; foreach (var kv in sub) row[pre + kv.Key] = kv.Value;
+                        sub["dbg"] = MeshRobustRepair.DebugOi;
+                        if (r2.ResultPath != MeshRobustRepair.ResultPaths.Solidify && r2.Mesh != null) {
+                            // (same-process comparison of the occupied-space IoU on the same mesh: public sampler on |w| > 1/2 of the input, 20000 and 100000 uniform points of the input's box)
+                            var cmpTree = new DMeshAABBTree3(mesh, true); cmpTree.FastWindingNumber(Vector3d.Zero);
+                            var cmpBox = MeshRepairMetrics.TriangleBounds(mesh);
+                            double iou20, iou100, ms_, ex_;
+                            MeshRepairMetrics.VolumeIoUAtLeast(q => Math.Abs(cmpTree.FastWindingNumber(q)) > 0.5, cmpBox, r2.Mesh, 0.9999, out iou20, 20000);
+                            MeshRepairMetrics.VolumeIoUAtLeast(q => Math.Abs(cmpTree.FastWindingNumber(q)) > 0.5, cmpBox, r2.Mesh, 0.9999, out iou100, 100000);
+                            sub["cmp_pub_iou_20k"] = iou20; sub["cmp_pub_iou_100k"] = iou100;
+                            // canary: unit cube against a cube of side 0.9 (IoU 0.729)
+                            var cubeA = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+                            var cubeB = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.45, 0.45, 0.45)) }.Generate().MakeDMesh();
+                            var cubeTree = new DMeshAABBTree3(cubeA, true); cubeTree.FastWindingNumber(Vector3d.Zero);
+                            double cIoU;
+                            MeshRepairMetrics.VolumeIoUAtLeast(q => Math.Abs(cubeTree.FastWindingNumber(q)) > 0.5, MeshRepairMetrics.TriangleBounds(cubeA), cubeB, 0.9999, out cIoU, 20000);
+                            sub["cmp_canary_iou"] = cIoU;
+                        } foreach (var kv in sub) row[pre + kv.Key] = kv.Value;
                     } catch (Exception e2) { row[pre + "error"] = Head(e2.GetType().Name + ": " + e2.Message); }
                 }
             }
