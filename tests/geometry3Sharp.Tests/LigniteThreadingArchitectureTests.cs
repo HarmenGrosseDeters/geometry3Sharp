@@ -71,6 +71,10 @@ namespace g3.Tests
             var engine = new EgoKinematicsEngine();
             engine.Attach(unit, 0, snap);
 
+            // Lift boom into clear air above the 28 m bench so this genuinely tests a mid-air 360-deg slew
+            for (int f = 0; f < 40; ++f)
+                engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = -1f, WheelOn = false }, snap);
+
             // Full 360-degree mid-air slew (WheelOn = false) at 60 Hz with 15x fun-speed: zero cuts enqueued, < 5 ms per frame
             double totalSlewRad = 0.0;
             float prevSlew = engine.BoomSlew;
@@ -571,6 +575,63 @@ namespace g3.Tests
             }
             Assert.True(totalDug > 500.0, $"Expected REALLY Fun Mode to carve > 500 m3 through a 60 m cliff with no belt, got {totalDug:F1} m3");
             Assert.True(unitDig.ManualExcavatedBankM3 > 500.0);
+        }
+
+        [Fact]
+        public void EgoKinematicsEngine_BoomTerrainClipping_PreventsSinkingThroughRock_AndGuidesTopDownTerracing()
+        {
+            // 35 m bench wall starting at y=460; excavator at (500, 420) facing straight north (+Y) so 85 m boom reaches y=505 (35 m plateau)
+            var store = MakeBenchedTerrain(upperHeightM: 35.0, faceSlopeDeg: 38.0);
+            var snap = store.CaptureHeightSnapshot();
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Spec = spec, CutDepth = 6f };
+            var bench = new List<Vector2> { new Vector2(300, 420), new Vector2(700, 420) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(500, 420), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
+            };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+            unit.ApplyManualBoomSlew(MathF.PI * 0.5f); // point straight north (+Y) onto the 35 m plateau
+
+            var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+
+            // 1. Lift boom to top above the 35 m bench (floorZ > 35 m), then try dipping DOWN with Wheel OFF:
+            //    boom must stop ON the 35 m bench surface (~34.5 m), NOT sink all the way to the bottom!
+            for (int f = 0; f < 50; ++f)
+                engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = -1f, WheelOn = false }, snap);
+            double highFloorZ = ManualExcavatorController.FloorZFromBoomPitch(spec, engine.Z, engine.BoomPitch);
+            Assert.True(highFloorZ > 34.0, $"Expected lifted boom above 35 m bench, got floorZ={highFloorZ:F1}");
+
+            EgoPoseHandoff lastOff = null;
+            for (int f = 0; f < 60; ++f)
+                lastOff = engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f, WheelOn = false }, snap);
+            double offFloorZ = ManualExcavatorController.FloorZFromBoomPitch(spec, engine.Z, engine.BoomPitch);
+            Assert.True(offFloorZ >= 33.5, $"With Wheel OFF, boom must rest on top of the 35 m bench instead of sinking underground, got floorZ={offFloorZ:F1}");
+            Assert.Contains("boom resting on terrain", lastOff!.LocalRefusalReason);
+
+            // 2. Now turn Wheel ON and hold Dip DOWN: boom dips one realistic top-terrace bite (~18.4 m -> floorZ ~16.6 m)
+            //    and stops before burying the wheel under a deep undercut!
+            EgoPoseHandoff lastOn = null;
+            for (int f = 0; f < 60; ++f)
+                lastOn = engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, snap);
+            double terraceFloorZ = ManualExcavatorController.FloorZFromBoomPitch(spec, engine.Z, engine.BoomPitch);
+            Assert.InRange(terraceFloorZ, 15.0, 19.0);
+            Assert.Contains("terrace depth limit", lastOn!.LocalRefusalReason);
+
+            // 3. Lateral boom collision: point south into empty air, lower boom to floor (0 m), then try slewing north into the 35 m cliff with Wheel OFF:
+            //    must stop cleanly against the rock wall instead of ghosting through it!
+            unit.ApplyManualBoomSlew(-MathF.PI * 0.5f); // pointing south (empty flat ground at z=0)
+            engine.Detach();
+            engine.Attach(unit, 0, snap);
+            bool hitBoomCollision = false;
+            for (int f = 0; f < 400; ++f) {
+                var p = engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f, WheelOn = false }, snap);
+                if (p.LocalRefusalReason.Contains("boom collision")) { hitBoomCollision = true; break; }
+            }
+            Assert.True(hitBoomCollision, "Swinging lowered boom with Wheel OFF into a 35 m cliff must stop with boom collision");
         }
     }
 }
