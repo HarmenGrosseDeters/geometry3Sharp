@@ -74,6 +74,13 @@ namespace LigniteDesktop
         public BridgePose(Vector3 start, Vector3 end) { Start = start; End = end; }
     }
 
+    public enum ViewportCameraMode
+    {
+        Orbit = 0,
+        Cab = 1,
+        Chase = 2
+    }
+
     public struct SwingSeg
     {
         public float SlewFrom, SlewTo, PitchFrom, PitchTo, Seconds;
@@ -945,6 +952,17 @@ float4 PSMain(PSIn i) : SV_TARGET
         public float OrbitDist = 4500f;
         public float Yaw = 0.85f, Pitch = -0.62f;
         public bool FollowExcavator;
+        public ViewportCameraMode CameraMode { get; set; } = ViewportCameraMode.Orbit;
+        public bool EgoControlActive { get; set; }
+        public int ControlledExcavatorIndex { get; set; } = -1;
+        public float CabLookYaw { get; set; }
+        public float CabLookPitch { get; set; }
+        public const float CabLookMaxYawRad = 80f * MathF.PI / 180f;
+        public const float CabLookMinPitchRad = -0.75f;
+        public const float CabLookMaxPitchRad = 0.55f;
+        public event Action OnEgoWheelToggle;
+        public event Action OnEgoCameraCycle;
+        public event Action OnEgoReleaseRequested;
 
         // excavator pose (metres)
         public double ExcX = 5000, ExcY = 5000, ExcZ = 50;
@@ -1065,7 +1083,10 @@ float4 PSMain(PSIn i) : SV_TARGET
                         int dx = x - _lastX, dy = y - _lastY;
                         if (Math.Abs(dx) + Math.Abs(dy) > 3) _moved = true;
                         if (_moved) {
-                            if (_dragBtn == 2 || _dragBtn == 1) {
+                            if (CameraMode == ViewportCameraMode.Cab) {
+                                CabLookYaw = Math.Clamp(CabLookYaw - dx * 0.005f, -CabLookMaxYawRad, CabLookMaxYawRad);
+                                CabLookPitch = Math.Clamp(CabLookPitch - dy * 0.005f, CabLookMinPitchRad, CabLookMaxPitchRad);
+                            } else if (_dragBtn == 2 || _dragBtn == 1) {
                                 Vector3 f = LookDir();
                                 Vector3 flat = Vector3.Normalize(new Vector3(f.X, f.Y, 0));
                                 Vector3 right = new Vector3(flat.Y, -flat.X, 0);
@@ -1107,8 +1128,49 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         public void SetKey(System.Windows.Input.Key k, bool down)
         {
+            bool wasDown = _keys.Contains(k);
             if (down) _keys.Add(k); else _keys.Remove(k);
-            if (down && k == System.Windows.Input.Key.F) FocusExcavator();
+            if (down && !wasDown) {
+                if (EgoControlActive) {
+                    if (k == System.Windows.Input.Key.Space) { OnEgoWheelToggle?.Invoke(); return; }
+                    if (k == System.Windows.Input.Key.C) { OnEgoCameraCycle?.Invoke(); return; }
+                    if (k == System.Windows.Input.Key.Escape) { OnEgoReleaseRequested?.Invoke(); return; }
+                }
+                if (k == System.Windows.Input.Key.F) FocusExcavator();
+            }
+        }
+
+        public void ClearKeys() => _keys.Clear();
+
+        /// <summary>
+        /// Reads the currently held keyboard state into a normalized <see cref="ManualControlInput"/> struct
+        /// for the background simulation worker (W/S drive, A/D steer, Left/Right slew, Up/Down boom pitch, Shift precise).
+        /// </summary>
+        public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns)
+        {
+            float drive = 0f;
+            if (_keys.Contains(System.Windows.Input.Key.W)) drive += 1f;
+            if (_keys.Contains(System.Windows.Input.Key.S)) drive -= 1f;
+            float steer = 0f;
+            if (_keys.Contains(System.Windows.Input.Key.A)) steer += 1f;
+            if (_keys.Contains(System.Windows.Input.Key.D)) steer -= 1f;
+            float slew = 0f;
+            if (_keys.Contains(System.Windows.Input.Key.Left)) slew += 1f;
+            if (_keys.Contains(System.Windows.Input.Key.Right)) slew -= 1f;
+            float pitch = 0f;
+            if (_keys.Contains(System.Windows.Input.Key.Up)) pitch -= 1f;   // lift boom up (negative BoomPitch)
+            if (_keys.Contains(System.Windows.Input.Key.Down)) pitch += 1f; // dip boom down (positive BoomPitch)
+            bool precise = _keys.Contains(System.Windows.Input.Key.LeftShift) || _keys.Contains(System.Windows.Input.Key.RightShift);
+            return new ManualControlInput {
+                DriveThrottle = drive,
+                Steer = steer,
+                SlewInput = slew,
+                PitchInput = pitch,
+                WheelOn = wheelOn,
+                PreciseMode = precise,
+                FunSpeedMultiplier = funSpeedMult,
+                IgnoreBreakdowns = ignoreBreakdowns
+            };
         }
 
         public void FocusExcavator()
@@ -1457,14 +1519,88 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         // ------------------------------------------------------------------ picking / camera
 
+        bool TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)
+        {
+            if (ControlledExcavatorIndex >= 0 && ControlledExcavatorIndex < _autoExcPoses.Count) {
+                var ep = _autoExcPoses[ControlledExcavatorIndex];
+                ex = ep.Pos.X; ey = ep.Pos.Y; ez = ep.Z;
+                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch;
+                epitch = 0f; eroll = 0f;
+                if (_store != null) {
+                    float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
+                    float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
+                    float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
+                    float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
+                    float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
+                    epitch = MathF.Atan2(zf - zb, 48f);
+                    eroll = MathF.Atan2(zl - zr, 40f);
+                }
+                return true;
+            }
+            if (_autoExcPoses.Count > 0 && !ShowHeroExcavator) {
+                var ep = _autoExcPoses[0];
+                ex = ep.Pos.X; ey = ep.Pos.Y; ez = ep.Z;
+                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch;
+                epitch = 0f; eroll = 0f;
+                return true;
+            }
+            ex = ExcX; ey = ExcY; ez = ExcZ;
+            eyaw = ExcYaw; epitch = ExcPitch; eroll = ExcRoll; eslew = ExcSlew; ebpitch = ExcBoomPitch;
+            return true;
+        }
+
+        void GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter)
+        {
+            if (CameraMode != ViewportCameraMode.Orbit && TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)) {
+                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
+                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
+                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+
+                if (CameraMode == ViewportCameraMode.Cab) {
+                    // Eye at boom-tip cantilevered operator cabin, turning with superstructure slew & boom pitch, mouse look clamped +/-80 deg
+                    float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
+                    var relHub = new Vector3((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f);
+                    Vector3 eyeLocal = relHub + new Vector3(-7.4f, 7.6f, 4.2f);
+                    float yawLocal = CabLookYaw - 0.12f;
+                    float pitchLocal = CabLookPitch - 0.08f;
+                    Vector3 fwdLocal = new Vector3(
+                        MathF.Cos(pitchLocal) * MathF.Cos(yawLocal),
+                        MathF.Cos(pitchLocal) * MathF.Sin(yawLocal),
+                        MathF.Sin(pitchLocal));
+                    camPos = Vector3.Transform(eyeLocal, boomWorld);
+                    Vector3 lookWorld = Vector3.Normalize(Vector3.TransformNormal(fwdLocal, boomWorld));
+                    camTarget = camPos + lookWorld * 60f;
+                    fovRad = 70f * MathF.PI / 180f;
+                    nearM = 0.5f;
+                    focusCenter = Vector3.Transform(relHub, boomWorld);
+                    return;
+                }
+
+                // Chase camera: behind and above the controlled superstructure, looking past the A-frame toward the bucket wheel
+                camPos = Vector3.Transform(new Vector3(-135f, 24f, 82f), superWorld);
+                camTarget = Vector3.Transform(new Vector3(48f, 0f, 18f), superWorld);
+                fovRad = MathF.PI / 3f;
+                nearM = 0.5f;
+                focusCenter = new Vector3((float)ex, (float)ey, (float)ez + 15f);
+                return;
+            }
+
+            camPos = Target - LookDir() * OrbitDist;
+            camTarget = Target;
+            fovRad = MathF.PI / 3f;
+            nearM = MathF.Max(0.5f, OrbitDist * 0.002f);
+            focusCenter = Target;
+        }
+
         bool TryPick(int x, int y, out Vector3 hit)
         {
             hit = default;
             if (_store == null) return false;
-            Vector3 camPos = Target - LookDir() * OrbitDist;
+            GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out _);
             _frameCamPos = camPos;
             _frameFogDist = _store != null ? (float)_store.WidthMetres * 1.4f : 14000f;
-            GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
+            GetViewProj(camPos, camTarget, fovRad, nearM, out Matrix4x4 view, out Matrix4x4 proj);
             if (!Matrix4x4.Invert(view * proj, out Matrix4x4 invVP)) return false;
             float nx = (2f * x / _width) - 1f;
             float ny = 1f - (2f * y / _height);
@@ -1478,11 +1614,11 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         Vector3 LookDir() => new Vector3(MathF.Cos(Pitch) * MathF.Cos(Yaw), MathF.Cos(Pitch) * MathF.Sin(Yaw), MathF.Sin(Pitch));
 
-        void GetViewProj(Vector3 camPos, out Matrix4x4 view, out Matrix4x4 proj)
+        void GetViewProj(Vector3 camPos, Vector3 camTarget, float fovRad, float nearM, out Matrix4x4 view, out Matrix4x4 proj)
         {
-            view = Matrix4x4.CreateLookAt(camPos, Target, Vector3.UnitZ);
+            view = Matrix4x4.CreateLookAt(camPos, camTarget, Vector3.UnitZ);
             float far = MathF.Max(15000f, OrbitDist * 6f);
-            proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, (float)_width / _height, MathF.Max(0.5f, OrbitDist * 0.002f), far);
+            proj = Matrix4x4.CreatePerspectiveFieldOfView(fovRad, (float)_width / _height, MathF.Max(0.5f, nearM), far);
         }
 
         // ------------------------------------------------------------------ D3D11 setup
@@ -2122,6 +2258,14 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void UpdateCamera(float dt)
         {
+            if (EgoControlActive) {
+                // While ego control is active, WASD/Arrows/Shift drive the excavator rather than panning the orbit camera.
+                if (CameraMode == ViewportCameraMode.Orbit && FollowExcavator
+                    && TryGetControlledPose(out double ex, out double ey, out double ez, out _, out _, out _, out _, out _)) {
+                    Target = Vector3.Lerp(Target, new Vector3((float)ex, (float)ey, (float)ez + 15f), 1f - MathF.Exp(-5f * dt));
+                }
+                return;
+            }
             float fast = (_keys.Contains(System.Windows.Input.Key.LeftShift) || _keys.Contains(System.Windows.Input.Key.RightShift)) ? 2.5f : 1.0f;
             float speed = OrbitDist * 0.7f * fast * dt;
             Vector3 f = LookDir();
@@ -2220,15 +2364,17 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             if (_ctx == null || _rtv == null) return;
 
-            Vector3 camPos = Target - LookDir() * OrbitDist;
+            GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter);
             _frameCamPos = camPos;
             _frameFogDist = _store != null ? (float)_store.WidthMetres * 1.4f : 14000f;
-            GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
+            GetViewProj(camPos, camTarget, fovRad, nearM, out Matrix4x4 view, out Matrix4x4 proj);
             Matrix4x4 vp = view * proj;
             Vector3 sunDir = Vector3.Normalize(new Vector3(-0.55f, -0.65f, 0.75f));
 
-            float shadowHalf = Math.Clamp(OrbitDist * 0.85f, 260f, 1800f);
-            Matrix4x4 lightView = Matrix4x4.CreateLookAt(Target + sunDir * 1200f, Target, Vector3.UnitZ);
+            float shadowHalf = CameraMode == ViewportCameraMode.Orbit
+                ? Math.Clamp(OrbitDist * 0.85f, 260f, 1800f)
+                : 320f;
+            Matrix4x4 lightView = Matrix4x4.CreateLookAt(focusCenter + sunDir * 1200f, focusCenter, Vector3.UnitZ);
             Matrix4x4 lightProj = Matrix4x4.CreateOrthographicOffCenter(-shadowHalf, shadowHalf, -shadowHalf, shadowHalf, 50f, 3200f);
             Matrix4x4 lightVP = lightView * lightProj;
             const float shadowStrength = 0.46f;
@@ -2385,8 +2531,8 @@ float4 PSMain(PSIn i) : SV_TARGET
 
                 for (int li = steps.Count - 1; li >= 0; --li) {
                     float step = steps[li];
-                    float snapX = MathF.Round(Target.X / step) * step;
-                    float snapY = MathF.Round(Target.Y / step) * step;
+                    float snapX = MathF.Round(focusCenter.X / step) * step;
+                    float snapY = MathF.Round(focusCenter.Y / step) * step;
                     var cb = new TerrainCB {
                         ViewProj = Matrix4x4.Transpose(vp),
                         LightViewProj = Matrix4x4.Transpose(lightVP),

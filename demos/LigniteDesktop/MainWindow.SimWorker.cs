@@ -53,6 +53,25 @@ namespace LigniteDesktop
             public float[][] WaterContour;
         }
 
+        sealed class EgoHudSnapshot
+        {
+            public bool IsActive;
+            public string UnitId = "";
+            public string UnitLabel = "";
+            public int UnitIndex = -1;
+            public float SpeedMs;
+            public double GroundSlopeDeg;
+            public double CrossSlopeDeg;
+            public double GradeLimitDeg;
+            public float BoomPitchDeg;
+            public bool WheelOn;
+            public double BeltFillPct;
+            public string RefusalReason = "";
+            public double ManualBankM3;
+            public double ManualTravelM;
+            public float FunSpeedTimeScale = 1f;
+        }
+
         sealed class SimRenderSnapshot
         {
             public long Version;
@@ -84,6 +103,7 @@ namespace LigniteDesktop
             /// <summary> the exact-cut counter and chunk count of the store when the worker built this snapshot (the render thread's atlas sync compares these instead of reading the live store) </summary>
             public long ExactCuts = -1;
             public int ExactChunkCount = -1;
+            public EgoHudSnapshot EgoHud;
         }
 
         sealed class SimOverlaySnapshot
@@ -114,6 +134,21 @@ namespace LigniteDesktop
         OverlayUiState _overlayUiState = OverlayUiState.Empty;
         volatile float _requestedTimeScale = 40f;
         MiningOptions _cachedManualOptions = new MiningOptions();
+        readonly object _egoInputLock = new object();
+        ManualControlInput _pendingManualInput;
+        volatile bool _egoWheelOn;
+        volatile bool _egoIgnoreBreakdowns;
+        volatile float _egoFunSpeedScale = 1f;
+
+        void PublishManualInputToWorker(ManualControlInput input)
+        {
+            lock (_egoInputLock) _pendingManualInput = input;
+        }
+
+        ManualControlInput ReadPendingManualInput()
+        {
+            lock (_egoInputLock) return _pendingManualInput;
+        }
 
         /// <summary>
         /// Captures an immutable snapshot of all UI-owned overlay collections/fields on the UI thread and publishes
@@ -192,10 +227,13 @@ namespace LigniteDesktop
             if (store == null || simDt <= 0f) return 0f;
 
             if (_auto.IsActive) {
+                if (!string.IsNullOrEmpty(_auto.ManualExcavatorId))
+                    _auto.ManualInput = ReadPendingManualInput();
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
-                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
-                float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
+                float stepCap = !string.IsNullOrEmpty(_auto.ManualExcavatorId) ? 1.5f : maxSubStepSec;
+                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / stepCap), 1, maxSubStepsPerTick);
+                float subDt = MathF.Min(stepCap, simDt / targetSubSteps);
                 float subRealDt = realDt / targetSubSteps;
                 if (store.DigMode == DigMode.ExactBoolean) {
                     int maxSubSteps = Math.Min(targetSubSteps, 4);
@@ -266,7 +304,8 @@ namespace LigniteDesktop
 
             string autoStatus = _auto.IsActive
                 ? string.Join(" · ", _auto.Excavators.Select(e => {
-                    string stateTag = e.IsDown ? (de ? " [Störung]" : " [Down]")
+                    string stateTag = e.ControlMode == ControlMode.Manual ? (de ? " [EGO]" : " [EGO]")
+                        : e.IsDown ? (de ? " [Störung]" : " [Down]")
                         : e.IsBlockedDownstream ? (de ? " [Band voll]" : " [Belt full]")
                         : e.Phase == ExcavatorPhase.Bandruecken ? (de ? " [Bandrücken]" : " [Shift]")
                         : e.Phase == ExcavatorPhase.Advancing ? (de ? " [Fahrt]" : " [Move]")
@@ -274,6 +313,36 @@ namespace LigniteDesktop
                     return $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift){stateTag}";
                 }))
                 : null;
+
+            EgoHudSnapshot egoHud = null;
+            if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
+                int idx = _auto.Excavators.FindIndex(e => e.Id == _auto.ManualExcavatorId);
+                if (idx >= 0) {
+                    var u = _auto.Excavators[idx];
+                    var faceSeg = _conveyor.ResolveFaceSegment(u.Id);
+                    double beltFill = (faceSeg != null && faceSeg.BufferBankM3 > 1e-6)
+                        ? Math.Clamp(100.0 * faceSeg.QueueBankM3 / faceSeg.BufferBankM3, 0.0, 150.0)
+                        : 0.0;
+                    var lastStep = _auto.LastManualStep;
+                    egoHud = new EgoHudSnapshot {
+                        IsActive = true,
+                        UnitId = u.Id,
+                        UnitLabel = u.Label,
+                        UnitIndex = idx,
+                        SpeedMs = lastStep.SpeedMs,
+                        GroundSlopeDeg = Math.Max(lastStep.GroundSlopeDeg, u.CurrentGradeDeg),
+                        CrossSlopeDeg = lastStep.CrossSlopeDeg,
+                        GradeLimitDeg = u.Spec?.MaxTravelGradeDeg ?? 3.18,
+                        BoomPitchDeg = u.BoomPitch * 180f / MathF.PI,
+                        WheelOn = _egoWheelOn,
+                        BeltFillPct = beltFill,
+                        RefusalReason = u.LastManualRefusalReason ?? "",
+                        ManualBankM3 = u.ManualExcavatedBankM3,
+                        ManualTravelM = u.ManualTravelM,
+                        FunSpeedTimeScale = _egoFunSpeedScale
+                    };
+                }
+            }
 
             return new SimRenderSnapshot {
                 Version = version,
@@ -304,7 +373,8 @@ namespace LigniteDesktop
                 RequestedTimeScale = _requestedTimeScale,
                 EffectiveTimeScale = effectiveTimeScale,
                 WorkerError = err,
-                WorkerErrorCount = errCount
+                WorkerErrorCount = errCount,
+                EgoHud = egoHud
             };
         }
 
@@ -489,6 +559,7 @@ namespace LigniteDesktop
             if (ConveyorStatusText != null && snap?.ConveyorStatusText != null) ConveyorStatusText.Text = snap.ConveyorStatusText;
             if (AutoStatusText != null && snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
                 AutoStatusText.Text = snap.AutoStatusText;
+            ApplyEgoHudToUi(snap?.EgoHud, de);
         }
     }
 }

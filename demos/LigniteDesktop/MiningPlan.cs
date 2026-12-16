@@ -418,6 +418,16 @@ namespace LigniteDesktop
             ["LegendWaterTable"] = ("Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)", "Darcy-Grundwasserspiegel (NICHT ZERTIFIZIERT / synthetisch)"),
             ["LegendDrawdown"] = ("Drawdown / Slip Surface", "Absenkung / Gleitfläche"),
             ["LegendPitLake"] = ("Post-Mining Pit Lake", "Restsee (Rekultivierung)"),
+
+            ["EgoExpander"] = ("Ego Mode (Direct Excavator Control)", "Ego-Modus (Direkte Baggersteuerung)"),
+            ["EgoTakeOverBtn"] = ("Take Over (Cab)", "Übernehmen (Kabine)"),
+            ["EgoReleaseBtn"] = ("Release to Auto (Esc)", "An Auto übergeben (Esc)"),
+            ["EgoCameraBtnFmt"] = ("Camera: {0} (C)", "Kamera: {0} (C)"),
+            ["EgoWheelOnBtn"] = ("Wheel: ON (Space)", "Schaufelrad: AN (Leertaste)"),
+            ["EgoWheelOffBtn"] = ("Wheel: OFF (Space)", "Schaufelrad: AUS (Leertaste)"),
+            ["EgoFunSpeedLabelFmt"] = ("Fun-speed time scale (time only): {0:F0}x", "Zeitraffer-Faktor (nur Zeit): {0:F0}x"),
+            ["EgoIgnoreBreakdownsCheck"] = ("Ignore breakdowns while driving", "Störungen beim Selbstfahren ignorieren"),
+            ["EgoKeyHint"] = ("W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · C: camera · Esc: release", "W/S: Fahren · A/D: Lenken · ←/→: Schwenken · ↑/↓: Ausleger · Leertaste: Rad · Shift: halbe Geschw. · C: Kamera · Esc: Freigeben"),
         };
 
         public static string Get(string key, UiLanguage? lang = null)

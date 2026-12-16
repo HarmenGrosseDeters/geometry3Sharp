@@ -376,6 +376,12 @@ namespace LigniteDesktop
                     })),
                 Tool("undo_terrain_edit", "Undo the latest baked certified design (apply_to_terrain / Apply to terrain): puts back the cells it wrote and its volumes.", Schema(new JsonObject())),
                 Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
+                Tool("take_over_excavator", "Take manual ego control of an excavator in the active fleet (switches camera to cab, chase, or orbit; enforces all mine invariants).",
+                    Schema(new JsonObject {
+                        ["unitId"] = new JsonObject { ["type"] = "string", ["default"] = "Bagger_1" },
+                        ["camera"] = new JsonObject { ["type"] = "string", ["default"] = "cab" }
+                    })),
+                Tool("release_excavator", "Release manual ego control back to Auto Mode without teleporting (routes to nearest reachable station or enters Blocked).", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }
