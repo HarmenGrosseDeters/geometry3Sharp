@@ -85,6 +85,15 @@ namespace TetCdtReference
                 catch (InvalidOperationException) { okAdd++; }   // a coplanar start set has no tetrahedralization in either way
             }
             Check(okAdd == nAdd, "150 point sets built by Dt3.Add after construction (both orders): the same cells in the same order as a fresh build in that insertion order (" + okAdd + " of " + nAdd + ")");
+            // a point on the plane of a far-tetrahedron face (z = c - span with c = 1 and span = 3000000 for the 4x4x4 grid) is outside the hull: Add must refuse it in the walk and in the brute mode (kills the mutant that drops the hull-face coplanar check of the walk)
+            foreach (bool brute in new[] { false, true })
+            {
+                bool threw = false; bool was = Dt3.UseBrute; Dt3.UseBrute = brute;
+                try { var dfar = new Dt3(grid); dfar.Add(Pt.Int(1, 1, 1 - 3000000)); }
+                catch (InvalidOperationException e) { threw = e.Message.Contains("outside"); }
+                finally { Dt3.UseBrute = was; }
+                Check(threw, "a point on a far-tetrahedron face plane is refused (" + (brute ? "brute" : "walk") + " mode)");
+            }
             // negative control: the differential comparison sees a cell list that differs in one cell
             var d1 = new Dt3(grid); var d2 = new Dt3(grid); string s1 = Dump(d1), s2 = Dump(d2).Replace(";" + string.Join(",", d2.Cells[d2.Cells.Count - 1]), "");
             Check(s1 != s2, "negative control: a cell list with one cell dropped differs from the original in the comparison");

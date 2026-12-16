@@ -8,9 +8,9 @@ namespace TetCdtReference
     public enum Mutant { None, SkipSplit, WrongParam, AcceptNonDelaunay, MoveInput, SplitPresent, NoShell }
 
     public sealed class InvalidPlc : Exception { public InvalidPlc(string m) : base(m) { } }
-    /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect).</summary>
     /// <summary>The time budget of the run (a deadline set by `mesh` mode) was used up.</summary>
     public sealed class DeadlineExceeded : Exception { public DeadlineExceeded(string m) : base(m) { } }
+    /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect). The cap on splits is the deterministic work bound of segment recovery; the wall-clock deadline is a second, machine-dependent bound.</summary>
     public sealed class NotTerminated : Exception { public NotTerminated(string m) : base(m) { } }
 
     public sealed class RecoveryResult
