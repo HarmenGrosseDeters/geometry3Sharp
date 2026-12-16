@@ -753,5 +753,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(xc, PolyhedralGeodesicDistance.CollapseEndParameter(c, c, false, xc, L));       // right child, q = c
             Assert.Equal(L, PolyhedralGeodesicDistance.CollapseEndParameter(vb, c, false, xc, L));       // right child, q = vb
         }
+
+        // #2902: the angle a hop adds is delta / (R - delta) of the pivot's distance R, with no floor. The old term dHop / Max(R, 8 cEps) turned the
+        // ray by 0.494 at R = 1.4e-15 and opened the crossing to [-2.196, ..] while the true origin, 5e-15 away (below dHop), crosses the child edge
+        // at x = -4: the planar example of the review
+        [Fact]
+        public void AngleTerm_OpensTheCrossingOfAnOriginThatMovedByItsError()
+        {
+            const double dHop = 8.7e-14, cEps = 2.2e-14;
+            double sx = 0, sy = -1e-15, t0 = 1e-15, R = Math.Sqrt((t0 - sx) * (t0 - sx) + sy * sy);
+            // the true origin moved by 5e-15 <= dHop: its ray through (t0, 0) crosses the child edge y = 1 at x = t0 + (t0 - 5e-15) / 1e-15 = -4
+            double trueCrossing = t0 + (t0 - 5e-15) / 1e-15;
+            Assert.InRange(trueCrossing, -4.0000001, -3.9999999);
+            double oldE = dHop / Math.Max(R, 8 * cEps);
+            double oldLo = 1.0 - PolyhedralGeodesicDistance.TurnShift(oldE, 1.0, 1.0, 1e9);     // the stored crossing at x = 1, h = 1, d = 1
+            Assert.True(oldLo > trueCrossing, "the old range misses the true crossing: " + oldLo);        // (the defect)
+            double newE = PolyhedralGeodesicDistance.AngleTerm(dHop, R);
+            Assert.Equal(1.0, newE);                                                                       // R <= 2 delta: no bound, TurnShift caps
+            Assert.Equal(1e9, PolyhedralGeodesicDistance.TurnShift(newE, 1.0, 1.0, 1e9));
+        }
+
+        [Fact]
+        public void AngleTerm_IsTheAsinBound_AndNoBoundWithinTwiceTheError()
+        {
+            // delta / (R - delta) bounds asin(delta / R) from above for R > 2 delta; at R = 2 delta and below there is no bound
+            foreach (double q in new[] { 0.01, 0.1, 0.25, 0.4, 0.49 }) {
+                double t = PolyhedralGeodesicDistance.AngleTerm(q, 1.0);
+                Assert.True(t >= Math.Asin(q), $"q={q}: {t} < {Math.Asin(q)}");
+                Assert.True(t <= q / (1 - q) * (1 + 1e-14));
+            }
+            Assert.Equal(1.0, PolyhedralGeodesicDistance.AngleTerm(0.5, 1.0));
+            Assert.Equal(1.0, PolyhedralGeodesicDistance.AngleTerm(0.7, 1.0));
+        }
+
+        // #2902: an uncertain end next to a snapped end (ds = 0) runs to the side its parameter order gives: end 0 to -Max, end 1 to +Max. N * 0 = 0
+        // gave -Max for end 1 too, and a right child (end 0 snapped) with an uncertain end 1 got the empty range [0, 0]
+        [Fact]
+        public void ForcedCrossing_NextToASnappedEnd_FollowsTheParameterOrder()
+        {
+            Assert.Equal(double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(true, true, 0, 0));
+            Assert.Equal(-double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(false, true, 0, 0));
+            Assert.Equal(double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(true, true, -3, 0));
+            // next to a crossing that exists the sign of N * ds decides, as before
+            Assert.Equal(double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(true, false, 2, 3));
+            Assert.Equal(-double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(true, false, 2, -3));
+            Assert.Equal(-double.MaxValue, PolyhedralGeodesicDistance.ForcedCrossing(false, false, 0, 3));
+        }
     }
 }

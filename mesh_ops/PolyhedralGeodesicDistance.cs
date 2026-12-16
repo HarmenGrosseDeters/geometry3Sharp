@@ -1053,8 +1053,8 @@ namespace g3
             if (!d1) angle = Math.Max(angle, snap1 ? AngleTerm(dSnap, left ? Hyp(Qx - sx, Qy - sy) : Hyp(Px - sx, Py - sy)) : AngleTerm(dHop, Rt1));
             double Ec = w.E + 16 * Eps + angle;
             double lo, hi, open;
-            if (!ok0 && ok1) { double rrx = t0 - sx, rry = -sy; double N = dx * rry - dy * rrx; us0 = (N * ds1 > 0) ? double.MaxValue : -double.MaxValue; }
-            if (!ok1 && ok0) { double rrx = t1 - sx, rry = -sy; double N = dx * rry - dy * rrx; us1 = (N * ds0 > 0) ? double.MaxValue : -double.MaxValue; }
+            if (!ok0 && ok1) { double rrx = t0 - sx, rry = -sy; double N = dx * rry - dy * rrx; us0 = ForcedCrossing(false, snap1, N, ds1); }
+            if (!ok1 && ok0) { double rrx = t1 - sx, rry = -sy; double N = dx * rry - dy * rrx; us1 = ForcedCrossing(true, snap0, N, ds0); }
             errU = OpenedRange(ok0, ok1, us0, us1, snap0, snap1, aIsP, csx, csy, len, Ec, cEps, out lo, out hi);
             if (hi < 0 || lo > len) return;
             u0 = Math.Max(0, lo); u1 = Math.Min(len, hi);
@@ -1105,6 +1105,13 @@ namespace g3
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);
             return Math.Min(open, Math.Max(Math.Min(lo0, lo1), Math.Min(hi0, hi1)));
         }
+
+        // the side an uncertain end's crossing may run to (+-MaxValue): the other end's crossing has the denominator D = ds, the sign of N * ds says
+        // which side of it the uncertain ray is. A snapped other end has no crossing (ds = 0, its ray is the edge's end vertex): the rays from S cross
+        // the child edge with u increasing in the clip parameter t (P lies on the low-t side in both children), so end 0 runs to -Max and end 1
+        // to +Max. Before #2902 the product N * 0 gave -Max for end 1 too: a right child (end 0 snapped) with an uncertain end 1 got [0, 0] and was dropped
+        internal static double ForcedCrossing(bool end1, bool otherSnapped, double N, double dsOther) =>
+            otherSnapped ? (end1 ? double.MaxValue : -double.MaxValue) : ((N * dsOther > 0) ? double.MaxValue : -double.MaxValue);
 
         // the turn of a ray pinned at a point R from the origin when the origin moves by delta (a bound of asin(delta / R), with 16 Eps for the
         // roundings); 1 (no bound: TurnShift returns its cap) where R <= 2 delta
