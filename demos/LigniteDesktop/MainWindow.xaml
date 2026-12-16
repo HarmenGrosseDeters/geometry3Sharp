@@ -263,6 +263,7 @@
                             <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
                             <Button x:Name="SemiAutoStartBtn" Content="Semi-Auto (Zones)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
                             <Button x:Name="OptimizeCoalBtn" Content="Coal Optimization (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
+                            <Button x:Name="SurveyBtn" Content="Survey reconciliation (plan vs mined)" ToolTip="Exact Boolean of the as-mined ground against the planned strips: over- and under-excavation in m3 per bench" Click="SurveyReconcile_Click" />
                             <Button x:Name="AutoStopBtn" Content="Stop" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
                             <Button x:Name="ClearZonesBtn" Content="Clear zones" Click="ClearZones_Click" />
                         </WrapPanel>

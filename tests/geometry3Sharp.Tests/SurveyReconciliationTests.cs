@@ -1,0 +1,230 @@
+using System;
+using System.Linq;
+using g3;
+using LigniteDesktop;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> Survey reconciliation by exact boolean (issue 2958): canaries with a known volume, coplanar and frame cases </summary>
+    public class SurveyReconciliationTests
+    {
+        readonly ITestOutputHelper _out;
+        public SurveyReconciliationTests(ITestOutputHelper o) { _out = o; }
+
+        static double Flat = 50.0;   // the nominal ground; the store quantises heights to its grid step, so tests use GroundOf(store)
+        static double GroundOf(DgmTileStore s) => s.CellHeight(5, 5);
+        // chunks (cx, cy) 1..3 around the sample columns 20..60 / 20..50: a rectangle of 41 x 31 sample columns
+        static (int, int, int, int) Range => (0, 0, 5, 5);
+
+        static Func<int, int, double> Rect(double z, double baseZ, int x0, int x1, int y0, int y1)
+            => (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1 ? z : baseZ;
+
+        static DgmTileStore Store(double shift = 0) => DgmTileStore.CreateFlatForTest(-300 + shift, 150 + shift, Flat + shift, tiles: 1, digMode: DigMode.ExactBoolean);
+
+        [Fact]
+        public void Canary_PlanBelowGround_IsUnderExcavationOfKnownVolume()
+        {
+            var store = Store(); double g = GroundOf(store);
+            var r = SurveyReconciliation.Reconcile(store, Rect(g - 1.5, g, 20, 60, 20, 50), chunkRange: Range);
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            // every sample column of the rectangle lowers the piecewise-linear surface by 1.5 m over one 1 m2 hat: 41 * 31 * 1.5
+            Assert.Equal(41 * 31 * 1.5, r.UnderM3, 6);
+            Assert.Equal(0.0, r.OverM3, 9);
+            Assert.Equal(r.UnderM3, r.RefUnderM3, 6);
+        }
+
+        [Fact]
+        public void Canary_PlanAboveGround_IsOverExcavationOfKnownVolume()
+        {
+            var store = Store(); double g = GroundOf(store);
+            var r = SurveyReconciliation.Reconcile(store, Rect(g + 1.5, g, 20, 60, 20, 50), chunkRange: Range);
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.Equal(41 * 31 * 1.5, r.OverM3, 6);
+            Assert.Equal(0.0, r.UnderM3, 9);
+        }
+
+        [Fact]
+        public void Canary_BandsSplitTheVolumeExactly()
+        {
+            // plan = ground - 1.5 m over the whole region (3 x 3 chunks of 16 x 16 m): every band holds area x thickness
+            var store = Store(); double g = GroundOf(store);
+            var bands = new[] { ("below plan", double.NegativeInfinity, g - 1.5), ("low", g - 1.5, g - 1.0), ("mid", g - 1.0, g - 0.5), ("high", g - 0.5, double.PositiveInfinity) };
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) - 1.5, bands, chunkRange: (0, 0, 2, 2));
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.Equal(0.0, r.Bands[0].UnderM3, 9);
+            for (int k = 1; k <= 3; ++k) Assert.Equal(48.0 * 48.0 * 0.5, r.Bands[k].UnderM3, 6);
+            Assert.Equal(r.UnderM3, r.Bands.Sum(b => b.UnderM3), 6);
+            Assert.Equal(48.0 * 48.0 * 1.5, r.UnderM3, 6);
+        }
+
+        [Fact]
+        public void IdenticalSurfaces_GiveZeroAndAreComputedCleanly()
+        {
+            var store = Store();
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y), computeUntouched: true, chunkRange: (0, 0, 2, 2));
+            Assert.Equal(9, r.ChunksComputed);
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.Equal(0.0, r.OverM3);
+            Assert.Equal(0.0, r.UnderM3);
+        }
+
+        [Fact]
+        public void NearlyCoplanar_PlanOneMillimetreBelow_GivesThinSlabEverywhere()
+        {
+            var store = Store();
+            double eps = 0.001;
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) - eps, computeUntouched: true, chunkRange: (0, 0, 2, 2));
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.Equal(0.0, r.OverM3, 9);
+            Assert.Equal(48.0 * 48.0 * eps, r.UnderM3, 6);   // (ground and plan are the same grid, so the offset is exactly eps)   // 3 x 3 chunks of 16 x 16 m
+        }
+
+        [Fact]
+        public void FrameShift_ByPowerOfTwo_ChangesNoVolume()
+        {
+            // plan = the ground lowered by 1.5 m in a rectangle; the grid quantises heights from its own ZMin, so each frame uses its own ground
+            var s0 = Store(0); var s1 = Store(2048);
+            var a = SurveyReconciliation.Reconcile(s0, Rect(GroundOf(s0) - 1.5, GroundOf(s0), 20, 60, 20, 50), chunkRange: Range);
+            var b = SurveyReconciliation.Reconcile(s1, Rect(GroundOf(s1) - 1.5, GroundOf(s1), 20, 60, 20, 50), chunkRange: Range);
+            Assert.True(a.Clean && b.Clean);
+            Assert.InRange(Math.Abs(a.UnderM3 - b.UnderM3), 0.0, 1e-9 * a.UnderM3);   // the shifted heights differ in the last bits of the doubles (ulp at 2e3 m), not more
+            Assert.Equal(a.OverM3, b.OverM3, 9);
+        }
+
+        [Fact]
+        public void MinedGround_AgainstPlan_ReconcilesWithTheGridReference()
+        {
+            // a real exact cut (curved batter, chunk seams) against a flat plan at the floor level: over = nothing is gone below the plan, under = ground still above it
+            var store = Store();
+            store.Carve(512.0, 512.0, 0.0, Math.PI, Math.PI, 0.0, 45.0, 35.0, 30.0, 1.2, out _);
+            Assert.True(store.DigLog[^1].Clean, store.DigLog[^1].Reason);
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) < 35.0 ? store.CellHeight(x, y) : 35.0, computeUntouched: false, chunkRange: (28, 28, 36, 36));
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.InRange(r.UnderM3 / r.RefUnderM3, 0.98, 1.02);
+            Assert.InRange(r.OverM3, 0.0, 0.02 * r.UnderM3 + 1.0);
+        }
+
+        [Theory]
+        [InlineData(1, 1, 1, 0.5)]
+        [InlineData(-1, -1, -1, 0.0)]
+        [InlineData(1, 0, -1, 0.5 * 1.0 / (3.0 * 2.0 * 1.0))]       // one corner above
+        public void PositivePart_MatchesClosedForms(double a, double b, double c, double expected)
+        {
+            Assert.Equal(expected, SurveyReconciliation.PositivePart(a, b, c), 12);
+        }
+
+        [Fact]
+        public void PositivePart_MatchesSampling()
+        {
+            var rng = new Random(5);
+            for (int k = 0; k < 20; ++k) {
+                double a = rng.NextDouble() * 2 - 1, b = rng.NextDouble() * 2 - 1, c = rng.NextDouble() * 2 - 1;
+                int n = 400; double s = 0;
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < n - i; ++j) {
+                        // barycentric centroid of the sub triangles (two per cell)
+                        double u0 = (i + 1.0 / 3) / n, v0 = (j + 1.0 / 3) / n; s += Math.Max(0, a * (1 - u0 - v0) + b * u0 + c * v0);
+                        if (i + j < n - 1) { double u1 = (i + 2.0 / 3) / n, v1 = (j + 2.0 / 3) / n; s += Math.Max(0, a * (1 - u1 - v1) + b * u1 + c * v1); }
+                    }
+                s *= 0.5 / ((double)n * n);
+                Assert.Equal(s, SurveyReconciliation.PositivePart(a, b, c), 3);
+            }
+        }
+
+        [Fact]
+        public void SingleStrip_BatterWedgeIsTheOverExcavation()
+        {
+            // flat ground 100 m; one strip rIn 5 .. rOut 40, floor 80 m, batter 1:1 up to the ground at r = 60. The plan is the nominal strip (vertical wall at 40 m),
+            // so the machine took the batter wedge beyond it: over = ang * int r (60 - r) dr over 40..60
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 100, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.8, 0.8, 5.0, 40.0, 80.0, 40.0, 1.0, out _);
+            var rec = store.DigLog[^1];
+            Assert.True(rec.Clean, rec.Reason);
+            var plan = new SurveyPlan(store.Original);
+            plan.AddCut(rec);
+            var r = SurveyReconciliation.Reconcile(store, plan.Height, chunkRange: plan.ChunkRange(ExactDigWorld.ChunkCells));
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            double wedge = 1.6 * (60.0 * (60 * 60 - 40 * 40) / 2.0 - (Math.Pow(60, 3) - Math.Pow(40, 3)) / 3.0);
+            Assert.InRange(r.OverM3 / wedge, 0.97, 1.03);   // the plan wall is a 1 m ramp on the sample grid, the mined wall is exact
+            Assert.InRange(r.UnderM3, 0.0, 0.03 * wedge);
+            Assert.All(r.Chunks.Where(c => !c.Skipped), c => Assert.InRange(Math.Abs(c.IdentityMissM3), 0.0, 1e-6));
+        }
+
+        [Fact]
+        public void ProceduralStrips_OnFlatGround_ReconcileCleanWithTheVolumeIdentity()
+        {
+            // three stands, four 6 m slices each, six overlapping strips per slice: the shape of the demo's planned blocks, on flat ground
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 100, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            var plan = new SurveyPlan(store.Original);
+            var rng = new Random(11);
+            for (int round = 0; round < 3; ++round) {
+                double px = 300 + 250 * rng.NextDouble(), py = 300 + 250 * rng.NextDouble();
+                for (int slice = 0; slice < 4; ++slice) {
+                    double floor = 100 - 6 * (slice + 1), axis = rng.NextDouble() * 6.28;
+                    double[] e = CutBlockPlan.StripEdges(-0.7, 0.7, 6);
+                    for (int k = 0; k < 6; ++k) {
+                        double a0 = e[k] - (k > 0 ? CutBlockPlan.StripOverlapRad : 0), a1 = e[k + 1], mid = axis + 0.5 * (a0 + a1), half = 0.5 * (a1 - a0);
+                        store.Carve(px, py, mid, half, half, 0.0, 55.0, floor, 30.0, 1.2, out _);
+                        plan.AddCut(store.DigLog[^1]);
+                    }
+                }
+            }
+            var r = SurveyReconciliation.Reconcile(store, plan.Height, chunkRange: plan.ChunkRange(ExactDigWorld.ChunkCells));
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.True(r.ChunksComputed > 50);
+            Assert.All(r.Chunks.Where(c => !c.Skipped), c => Assert.InRange(Math.Abs(c.IdentityMissM3), 0.0, 1e-6 * Math.Max(1.0, c.OverM3 + c.UnderM3) + 1e-6));
+        }
+
+        [Fact]
+        public void TouchingSurfaces_AreCleanWithContacts()
+        {
+            // a checkerboard plan 1 m below the ground: the lowered cells touch each other only at points, so the exact difference touches itself (Contacts > 0,
+            // NotCleanReason "self-intersections" by design) and is accepted; the volume is the ground-plan gap of the cells
+            var store = Store();
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => ((x + y) & 1) == 0 ? store.CellHeight(x, y) - 1.0 : store.CellHeight(x, y), computeUntouched: true, chunkRange: (0, 0, 1, 1));
+            _out.WriteLine(r.Summary());
+            Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
+            Assert.True(r.Chunks.Sum(c => c.Contacts) > 0);
+            Assert.Equal(r.UnderM3, r.RefUnderM3, 6);
+            Assert.True(r.UnderM3 > 100);
+        }
+
+        [Fact]
+        public void Volume_UsesALocalOrigin()
+        {
+            // a unit box at UTM-like coordinates: the sum about the world origin loses digits to cancellation, about the local origin it is exact
+            double x0 = 5.64e6, y0 = 3.24e5;
+            var m = new DMesh3();
+            var v = new int[8];
+            for (int i = 0; i < 8; ++i) v[i] = m.AppendVertex(new Vector3d(x0 + ((i & 1) == 0 ? 0 : 1.0), y0 + ((i & 2) == 0 ? 0 : 1.0), (i & 4) == 0 ? 0 : 1.0));
+            int[][] q = { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } };
+            foreach (var f in q) { m.AppendTriangle(v[f[0]], v[f[1]], v[f[2]]); m.AppendTriangle(v[f[0]], v[f[2]], v[f[3]]); }
+            double local = Math.Abs(SurveyReconciliation.Volume(m, x0, y0));
+            Assert.Equal(1.0, local, 12);
+        }
+
+        [Fact]
+        public void SurveyPlan_NeverRaisesTheGround_AndKeepsTheLowestFloor()
+        {
+            var store = Store(); double g = GroundOf(store);
+            var plan = new SurveyPlan(store);
+            plan.AddStrip(500, 500, 0.0, 0.5, 0.5, 5.0, 40.0, g + 5.0);   // a floor above the ground plans no fill
+            Assert.Equal(g, plan.Height(520, 500), 9);
+            plan.AddStrip(500, 500, 0.0, 0.5, 0.5, 5.0, 40.0, g - 3.0);
+            plan.AddStrip(500, 500, 0.0, 0.5, 0.5, 5.0, 40.0, g - 1.0);   // a higher floor over the same cells does not raise the plan
+            Assert.Equal(g - 3.0, plan.Height(520, 500), 9);
+            Assert.Equal(g, plan.Height(520, 560), 9);                      // outside the strip
+            Assert.Equal(g, plan.Height(450, 500), 9);                      // behind the stand (outside the sector)
+            Assert.Equal(3, plan.Cuts);
+        }
+    }
+}

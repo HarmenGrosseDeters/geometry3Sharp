@@ -45,6 +45,27 @@ static class Program
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
+        // --survey [n]: survey reconciliation (issue 2958) of the as-mined ground against the planned strips (nominal floors of every cut), cumulative, after the
+        // run and (record) every n simulated hours; the plan is the cut list itself, the survey the exact chunk solids
+        bool survey = Array.IndexOf(args, "--survey") >= 0;
+        int surveyEveryH = int.Parse(Opt("--survey-hours", "0"), Inv);
+        SurveyPlan surveyPlan = null;
+        if (survey) { store.CaptureOriginal(); surveyPlan = new SurveyPlan(store.Original); store.DigLogged += surveyPlan.AddCut; }
+        void RunSurvey(string label)
+        {
+            if (surveyPlan == null || surveyPlan.Cuts == 0) return;
+            var bands = new List<(string, double, double)>();
+            double zLo = double.MaxValue, zHi = double.MinValue;
+            foreach (var c in all) if (!c.Refused) { zLo = Math.Min(zLo, c.FloorZ); zHi = Math.Max(zHi, c.FloorZ); }
+            for (double z = Math.Floor(zLo / 6.0) * 6.0; z <= zHi + 1e-9; z += 6.0) bands.Add(($"z {z:F0}", z - 3.0, z + 3.0));
+            if (bands.Count > 0) { bands[0] = (bands[0].Item1, double.NegativeInfinity, bands[0].Item3); bands[^1] = (bands[^1].Item1, bands[^1].Item2, double.PositiveInfinity); }
+            var rep = SurveyReconciliation.Reconcile(store, surveyPlan.Height, bands, chunkRange: surveyPlan.ChunkRange(ExactDigWorld.ChunkCells));
+            Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary());
+            Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: grid reference over {rep.RefOverM3:F1} under {rep.RefUnderM3:F1} m3; ratio over {rep.OverM3 / Math.Max(1e-9, rep.RefOverM3):F4} under {rep.UnderM3 / Math.Max(1e-9, rep.RefUnderM3):F4}"));
+            foreach (var c in rep.Chunks.Where(c => c.Failure.Length > 0)) Console.WriteLine("SURVEY FAILURE " + c);
+            var slow = rep.Chunks.OrderByDescending(c => c.Ms).Take(3).Select(c => $"({c.Cx},{c.Cy}) {c.Ms:F0} ms");
+            Console.WriteLine("SURVEY slowest chunks: " + string.Join(", ", slow));
+        }
         var proc = Process.GetCurrentProcess();
         TimeSpan cpuBefore = proc.TotalProcessorTime;
         // --trace: per-machine time series every --trace-min simulated minutes (default 10), cut events, and the anomaly report (LigniteTrace.cs, AnomalyDetectors.cs)
@@ -66,6 +87,7 @@ static class Program
                 double G(string k) => double.Parse(f[Array.IndexOf(hdr, k)], Inv);
                 store.Carve(G("px"), G("py"), G("axis"), G("lo"), G("hi"), G("rin"), G("rout"), G("floor"), G("window"), G("tanb"), out _);
             }
+            RunSurvey("after replay");
             string fp = Opt("--finprobe", null);   // x,y,r: list the fin cells (z, the four neighbours 4 m away) after the replayed cuts
             if (fp != null) {
                 var q = fp.Split(',').Select(v => double.Parse(v, Inv)).ToArray();
@@ -111,6 +133,7 @@ static class Program
                     foreach (var e in coord.Excavators)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
                 }
+                if (surveyEveryH > 0 && (i + 1) % (surveyEveryH * perHour) == 0) RunSurvey($"{(i + 1) / (double)perHour:F0} h");
                 if ((i + 1) % (12 * perHour) == 0) {   // invariants (I1-I10) as a state check, twice a day
                     var viol = MineInvariants.Check(coord, store, net, (i + 1) / (double)perHour);
                     Console.WriteLine(viol.Count == 0 ? "  INVARIANTS: all hold" : "  INVARIANTS VIOLATED: " + string.Join("; ", viol));
@@ -127,6 +150,7 @@ static class Program
                     Console.WriteLine(FormattableString.Invariant($"  {simH:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
                 }
             }
+            if (surveyEveryH == 0) RunSurvey("end of run");
             parallelBatches = coord.ParallelCutBatches;
             parallelMultiCutBatches = coord.ParallelMultiCutBatches;
             parallelSteps = coord.ParallelPreparedExcavatorSteps;
