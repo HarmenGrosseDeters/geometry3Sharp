@@ -220,6 +220,13 @@ namespace geometry3Sharp.Tests
             unit.Step(1f, 0.05f, store, net, new HashSet<int>());
             double capBankPerHour = unit.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor;   // performance factor 1 in this scene
             Assert.Equal(Math.Min(1.0, face.CapacityBankM3PerHour * 0.5 / capBankPerHour), unit.LastThrottle, 9);   // room factor 0.5 at 75 % fill
+
+            // R2b: material on the wheel reaches the belt at the throttled dig rate (and no new strip is cut meanwhile)
+            net.EnqueueCut(new double[] { 0.0, 100.0, 0.0, 0.0, 0.0 }, "e", metered: true);
+            double q0 = face.QueueBankM3, dug0 = unit.ExcavatedBankM3;
+            unit.Step(1f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3);
+            Assert.Equal(unit.LastThrottle * capBankPerHour / 3600.0, face.QueueBankM3 - q0, 9);
         }
 
         [Fact]
