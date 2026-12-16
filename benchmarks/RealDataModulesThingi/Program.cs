@@ -88,6 +88,13 @@ static partial class Program
         var poly = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
         row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
+        {   // throwaway (#2927 data): per-vertex distances as base64 doubles, three more timings, and the windows needed at 1x..4x of the default budget
+            if (st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit) { var dd = poly.Distance; var bytes = new byte[8 * dd.Length]; Buffer.BlockCopy(dd, 0, bytes, 0, bytes.Length); row["diag_dist_b64"] = Convert.ToBase64String(bytes); }
+            var ms = new List<long>();
+            for (int rep = 0; rep < 3; ++rep) { var swr = Stopwatch.StartNew(); var pr = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) }; pr.Compute(new[] { s }); ms.Add(swr.ElapsedMilliseconds); }
+            row["diag_ms_reps"] = string.Join(",", ms);
+            foreach (int mult in new[] { 2, 4 }) { var swm = Stopwatch.StartNew(); var pm = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS * 4), MaxWindows = PolyhedralGeodesicDistance.DefaultWindowsPerVertex * mesh.VertexCount * mult }; var sm = pm.Compute(new[] { s }); row["diag_x" + mult + "_status"] = sm.ToString(); row["diag_x" + mult + "_windows"] = pm.Windows; row["diag_x" + mult + "_ms"] = swm.ElapsedMilliseconds; }
+        }
         double[] dp = null;
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
