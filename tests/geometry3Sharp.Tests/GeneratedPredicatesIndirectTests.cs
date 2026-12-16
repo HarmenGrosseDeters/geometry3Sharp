@@ -144,6 +144,13 @@ namespace geometry3Sharp.Tests
         }
 
 #if NET
+        // the test project turns the quick JIT off (geometry3Sharp.Tests.csproj), so the measured calls cannot meet a tier-up (#2953)
+        [Fact]
+        public void TestProject_RunsWithoutTheQuickJit()
+        {
+            Assert.True(AppContext.TryGetSwitch("System.Runtime.TieredCompilation.QuickJit", out bool quick) && !quick);
+        }
+
         // a call that allocates in one measured call is not allocation-free; one that allocates only while warming up is
         [Fact]
         public void AllocationProbe_WarmsUp_ThenRequiresEveryMeasuredCallToAgree()
