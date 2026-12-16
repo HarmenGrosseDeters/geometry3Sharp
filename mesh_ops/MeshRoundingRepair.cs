@@ -206,6 +206,16 @@ namespace g3
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
+        /// <summary>
+        /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
+        /// of the corners is negative: the normal points below the horizon, z is up) while none of the triangles it removes was down-facing, so the edit
+        /// cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). A down-facing triangle that the edit replaces
+        /// may be replaced by another one. The decision is exact (no tolerance), per edit; the rest of the repair continues, so a fold-free
+        /// result costs no cut. Default false: output as before, bit for bit.
+        /// </summary>
+        public bool RejectFoldingEdits = false;
+        /// <summary> edits refused under RejectFoldingEdits </summary>
+        public int FoldEditsRejected;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -1066,7 +1076,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
-            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0;
+            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -4755,6 +4765,10 @@ namespace g3
             recordPairs.Clear();
             lastEvalCached = false;
             rejectedBy = RejectNoGain;
+            if (RejectFoldingEdits && edit_adds_down_facing()) {
+                FoldEditsRejected++;
+                return false;
+            }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
@@ -4766,6 +4780,40 @@ namespace g3
                 recordAt = meshEdits;
             }
             return accepted;
+        }
+
+        // (RejectFoldingEdits: the added triangles at their proposed corners, the removed ones at their stored corners)
+        bool edit_adds_down_facing()
+        {
+            var add = new Triangle3d[added.Count];
+            for (int i = 0; i < add.Length; ++i)
+                add[i] = triangle(added[i]);
+            var rem = new Triangle3d[removed.Count];
+            for (int i = 0; i < rem.Length; ++i) {
+                Index3i r = Mesh.GetTriangle(removed[i]);
+                rem[i] = new Triangle3d(Mesh.GetVertex(r.a), Mesh.GetVertex(r.b), Mesh.GetVertex(r.c));
+            }
+            return AddsDownFacingTriangle(add, rem);
+        }
+
+        // (strictly down-facing: the exact orientation of the xy projection is clockwise, ie the normal has a negative z; vertical and degenerate triangles are not)
+        static bool IsDownFacing(ref Triangle3d t)
+        {
+            return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
+        }
+
+        // an edit adds a down-facing triangle and removes none (RejectFoldingEdits)
+        internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
+        {
+            bool addsDown = false;
+            for (int i = 0; i < added.Length && addsDown == false; ++i)
+                addsDown = IsDownFacing(ref added[i]);
+            if (addsDown == false)
+                return false;
+            for (int i = 0; i < removed.Length; ++i)
+                if (IsDownFacing(ref removed[i]))
+                    return false;
+            return true;
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
