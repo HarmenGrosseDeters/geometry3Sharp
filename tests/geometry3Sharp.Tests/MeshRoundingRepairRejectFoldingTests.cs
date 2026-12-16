@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
         public void DecisionIsExactAndScaleInvariant_AtANearlyVerticalWall(double s)
         {
             // the wall tilts by one ulp of y: still strictly down-facing (not rounded to vertical)
-            double e = Math.BitIncrement(1.0) - 1.0;
+            double e = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(1.0) + 1) - 1.0;
             var tilted = Tri(0, 0, 0, s, 0, 0, 0, s * e, s);   // xy orientation: s * (s*e) > 0 is up-facing
             var tiltedDown = Tri(0, 0, 0, 0, s * e, s, s, 0, 0);
             Assert.False(Folds(new[] { tilted }, new[] { Up() }));
