@@ -481,3 +481,32 @@ Throttle v4 stays.
   the wheel, held delivery not booked, release ignores the throttle: killed. Survivor: the sweep-end gate (the strip gate already stops new
   strips; without the sweep-end gate the last strip's material is delivered after the terrace step instead of before, no mass is lost).
 - Weak points: one run, one seed; the strip is removed from the terrain up to about 8 minutes before its material has left the wheel.
+
+### 9.12 Fleet B+C: pre-registration (2026-12-16, before any measurement)
+
+Owner choice (2026-12-16 ~17:20 Berlin): B + C. B = the default fleet becomes 3 excavators and 3 spreaders (today 3 and 2). C = spreader and
+link capacities come from cited public figures for the modelled machine class, not tuned. Throttling and wheel feed (R2b) and takeover routing (R1) stay on.
+
+Cited figures (theoretical ratings; the demo keeps its performance and availability factors on top):
+- Excavator class: 240,000 m3/day = 10,000 loose m3/h (Bagger 288, Wikipedia), unchanged.
+- Spreader class: Bandabsetzer 1102 A2RsB 15400, theoretical 15,400 loose m3/h, boom 120 m (KuLaDig, LVR, dl-by-de/2.0). The demo's
+  spreader today takes 10,000 loose m3/h; it becomes 15,400 loose (12,320 bank) m3/h.
+- Belts: B 2800 steel-cord belts, 2,800 mm wide, 7.5 m/s (KuLaDig BKM 20103032/20103035, dl-by-de/2.0). No public volume rating; the
+  theoretical flow from the DIN 22101 cross-section (3-roll trough 35 deg, dynamic surcharge 15 deg, usable width 0.9 B - 0.05 m, middle roll
+  1.05 m) is A = 0.88 m2, Q = A v = 23,900 loose m3/h. The belts that feed one spreader (connecting belt from the distributor, tripper-car
+  bridge) are rated min(belt, spreader) = 15,400 loose m3/h. Face and collecting belts carry one excavator each in this topology and keep the
+  excavator's 10,000 (a larger rating would only empty the hopper faster).
+
+Room check before any run: with 3 spreaders the dump layout must place 3 dump benches with track (TraversableRange) and room
+(DumpRoomM3) for at least 24 h of their share at the cited rate; the setup log lists each bench length and room. If the block has no room for a
+third bench, the run stops there and that is the result (no forced placement).
+
+Measured with the UI 24 h `--trace` run, against R2b (9.11a), and repeated with a second seed:
+- **Pass:** excavator blocked hours (interlock plus zero-throttle stops) at most 1 % of excavator hours (0.72 h for 3 excavators);
+  spreader travel per placed m3 not higher than R2b; excavated volume not lower than R2b (293,358 m3); mass balance closes; overhang columns 0; no new
+  anomaly class in `--trace`.
+- **Canary:** `--excavators 3 --spreaders 2 --legacy-capacity` reproduces the R2b run exactly (6,997 cuts, 293,358 m3).
+- **Kill / re-check:** blocked hours fall by less than 30 % against R2b (2.78 h): stop and read the stall census before changing anything else
+  (capacity was then not the limit).
+- **Weak points named now:** the DIN cross-section is a design formula, not a measured rating; theoretical ratings overstate continuous
+  flow, which the performance factor is meant to cover; a third spreader changes the class routing (topsoil to the last spreader).
