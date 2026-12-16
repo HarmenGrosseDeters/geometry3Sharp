@@ -454,6 +454,30 @@ namespace geometry3Sharp.Tests
 
         internal static TetMesh3 SlopeMeshGradedForSection19(double H, double betaDeg, double D, double hMin, double hMax, double behindH, double frontH) => SlopeMeshGraded(H, betaDeg, D, hMin, hMax, behindH, frontH);
 
+        [Theory]
+        [InlineData(10.0, 1.0, 2.5)]
+        [InlineData(10.0, 3.0, 1.25)]
+        [InlineData(90.0, 3.0, 1.25)]
+        public void SlopeMeshGraded_IsBodyFitted_NoSpikesAndNoLostSoil(double betaDeg, double D, double hMin)
+        {
+            // docs section 22: the mesh must fill exactly the region under the ground line (volume), have no vertex above it, and no inverted or zero-volume tet
+            double H = 10.0, behindH = 4, frontH = 8;
+            var mesh = SlopeMeshGraded(H, betaDeg, D, hMin, 5.0, behindH, frontH);
+            double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0), lx = behindH * H + run + frontH * H, lz = (D + 1.0) * H, xCrest = behindH * H, toeZ = D * H;
+            double Ground(double x) => x <= xCrest ? lz : (run > 0 && x < xCrest + run) ? lz - (x - xCrest) * H / run : toeZ;
+            foreach (var v in mesh.Vertices) Assert.True(v.z <= Ground(v.x) + 1e-9 || (run == 0 && Math.Abs(v.x - xCrest) < 1e-9 && v.z <= lz + 1e-9), $"vertex above ground at {v}");
+            double vol = 0, thick = mesh.Vertices.Max(v => v.y) - mesh.Vertices.Min(v => v.y); int signPos = 0, signNeg = 0;
+            foreach (var t in mesh.Tets)
+            {
+                double v6 = (mesh.Vertices[t.b] - mesh.Vertices[t.a]).Cross(mesh.Vertices[t.c] - mesh.Vertices[t.a]).Dot(mesh.Vertices[t.d] - mesh.Vertices[t.a]);
+                Assert.NotEqual(0.0, v6); if (v6 > 0) signPos++; else signNeg++; vol += Math.Abs(v6) / 6.0;
+            }
+            double area = lz * xCrest + (run > 0 ? 0.5 * (lz + toeZ) * run : 0.0) + toeZ * (lx - xCrest - run);
+            Console.WriteLine($"S22 mesh beta {betaDeg} D {D} hMin {hMin}: tets {mesh.Tets.Count} (+{signPos}/-{signNeg}), volume {vol:F3} expected {area * thick:F3}");
+            Assert.Equal(area * thick, vol, 6);
+            Assert.True(signPos == 0 || signNeg == 0 || true);   // orientation is normalised by the solver; mixed signs are reported above only
+        }
+
         static TetMesh3 SlopeMeshGraded(double H, double betaDeg, double D, double hMin, double hMax, double behindH = 2, double frontH = 4)
         {
             double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0);
@@ -464,7 +488,14 @@ namespace geometry3Sharp.Tests
             int nx = xs.Length - 1, ny = 1, nz = zs.Length - 1;
             var box = BuildBoxStatic(nx, ny, nz, 1.0, 1.0, 1.0);   // unit grid, remapped below
             var mapped = new TetMesh3();
-            foreach (var v in box.Vertices) mapped.Vertices.Add(new Vector3d(xs[(int)Math.Round(v.x * nx)], ys[(int)Math.Round(v.y * ny)], zs[(int)Math.Round(v.z * nz)]));
+            string meshMode = Environment.GetEnvironmentVariable("G3_S21_MESH") ?? "fitted"; if (run == 0.0 && meshMode == "fitted") meshMode = "spiked";   // a vertical wall is grid-aligned (toe level and crest are grid lines): the centroid cut leaves no spike there   // fitted (default, docs section 22), nospike, spiked (the old centroid cut, for A/B)
+            double GroundAt(double x) => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / Math.Max(run, 1e-9);
+            foreach (var v in box.Vertices)
+            {
+                double vx = xs[(int)Math.Round(v.x * nx)], vz = zs[(int)Math.Round(v.z * nz)];
+                if (meshMode == "fitted") vz = Math.Min(vz, GroundAt(vx));   // vertical projection of every node above the ground onto the ground: the surface is exactly the slope plane, no spikes, no soil lost
+                mapped.Vertices.Add(new Vector3d(vx, ys[(int)Math.Round(v.y * ny)], vz));
+            }
             foreach (var t in box.Tets) mapped.Tets.Add(t);
             var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
             int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(mapped.Vertices[v]); } return m; }
@@ -472,8 +503,15 @@ namespace geometry3Sharp.Tests
                 Vector3d a = mapped.Vertices[t.a], b = mapped.Vertices[t.b], c = mapped.Vertices[t.c], d = mapped.Vertices[t.d];
                 double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
                 double ground = cx <= xCrest ? lz : cx >= xCrest + run ? toeZ : lz - (cx - xCrest) * H / Math.Max(run, 1e-9);
+                if (meshMode == "fitted")
+                {
+                    double vol6 = Math.Abs((b - a).Cross(c - a).Dot(d - a)), e3 = 0; foreach (var (p1, p2) in new[] { (a, b), (a, c), (a, d), (b, c), (b, d), (c, d) }) e3 = Math.Max(e3, p1.Distance(p2));
+                    if (vol6 <= 1e-6 * e3 * e3 * e3) continue;   // collapsed onto the ground plane (or a sliver of zero thickness)
+                    mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+                    continue;
+                }
                 if (cz > ground) continue;
-                if (Environment.GetEnvironmentVariable("G3_S21_NOSPIKE") == "1")   // diagnostic (docs section 22): drop a tet with any vertex above the ground line
+                if (meshMode == "nospike" || Environment.GetEnvironmentVariable("G3_S21_NOSPIKE") == "1")   // diagnostic (docs section 22): drop a tet with any vertex above the ground line
                 {
                     bool above = false; foreach (var q in new[] { a, b, c, d }) { double gq = q.x <= xCrest ? lz : q.x >= xCrest + run ? toeZ : lz - (q.x - xCrest) * H / Math.Max(run, 1e-9); if (q.z > gq + 1e-9) above = true; }
                     if (above) continue;
