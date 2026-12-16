@@ -46,7 +46,7 @@ static partial class Program
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
-                case "arap": if (Environment.GetEnvironmentVariable("ARAP_LB2") != "0") ArapLb2(mesh, diag, seed); else if (Environment.GetEnvironmentVariable("ARAP_LB") != "0") ArapLb(mesh, diag, seed); else if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
+                case "arap": if (Environment.GetEnvironmentVariable("ARAP_LB3") != "0") ArapLb3(mesh, diag, seed); else if (Environment.GetEnvironmentVariable("ARAP_LB2") != "0") ArapLb2(mesh, diag, seed); else if (Environment.GetEnvironmentVariable("ARAP_LB") != "0") ArapLb(mesh, diag, seed); else if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;

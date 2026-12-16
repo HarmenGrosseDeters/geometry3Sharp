@@ -254,6 +254,8 @@ namespace g3
         /// </summary>
         /// <summary>LAB ONLY (#2655 study): when set, every iteration appends (energy, timestamp).</summary>
         [ThreadStatic] public static List<(double energy, long ticks)> LabTrace;
+        /// <summary>LAB ONLY: [0] = L-BFGS local steps tried, [1] = candidates rejected after all halvings (plain fallback), [2] = pairs skipped by the curvature test, [3] = pairs accepted.</summary>
+        [ThreadStatic] public static int[] LabCounters;
         /// <summary>LAB ONLY: when set, at iteration 0 it receives (central finite difference of E along a fixed direction d, analytic -4 f^T L d, |d|), E in the solver's own coordinates.</summary>
         [ThreadStatic] internal static Action<double, double, double> LabFd;
 
@@ -692,7 +694,9 @@ namespace g3
                         var yv = new double[dim]; var ytv = new double[dim];
                         for (int k = 0; k < dim; ++k) { yv[k] = -Ldf[k]; ytv[k] = -dfv[k]; }
                         double syDot = DotV(sv, yv);
+                        if (!(syDot > 1e-12 * Math.Sqrt(DotV(sv, sv) * DotV(yv, yv))) && LabCounters != null) LabCounters[2]++;
                         if (syDot > 1e-12 * Math.Sqrt(DotV(sv, sv) * DotV(yv, yv))) {
+                            if (LabCounters != null) LabCounters[3]++;
                             if (lS.Count == lm) { lS.RemoveAt(0); lLs.RemoveAt(0); lY.RemoveAt(0); lYt.RemoveAt(0); lRho.RemoveAt(0); }
                             lS.Add(sv); lLs.Add(Ls); lY.Add(yv); lYt.Add(ytv); lRho.Add(1.0 / syDot);
                         }
@@ -715,7 +719,7 @@ namespace g3
                             for (int k = 0; k < dim; ++k) candidate[k] = current[k] - t * qt[k];
                             Store(candidate, trial);
                             Array.Copy(rotations, trialRotations, n);
-                            double energyCandidate;
+                            double energyCandidate; if (LabCounters != null) LabCounters[0]++;
                             if (LocalStep(trial, trialRotations, out energyCandidate) && energyCandidate <= energyNow) {
                                 took = true; energyNow = energyCandidate;
                                 var swap = rotations; rotations = trialRotations; trialRotations = swap;
@@ -724,6 +728,7 @@ namespace g3
                         }
                     }
                     if (!took) {
+                        if (lS.Count > 0 && LabCounters != null) LabCounters[1]++;
                         if (lS.Count > 0) { lS.Clear(); lLs.Clear(); lY.Clear(); lYt.Clear(); lRho.Clear(); }
                         Array.Copy(plain, current, dim);
                         Store(current, positions);
