@@ -1196,5 +1196,98 @@ namespace geometry3Sharp.Tests
             }
         }
     }
+
+    public class DarcyPoreCouplingTests
+    {
+        const double GammaW = 9.81, H = 10.0, XCrest = 40.0, Run = 20.0, ToeZ = 10.0, LenX = 140.0;
+        static double Ground(double x) => x <= XCrest ? 2 * H : x >= XCrest + Run ? ToeZ : 2 * H - (x - XCrest) * 0.5;
+
+        static double[] SolveHeads(TetMesh3 mesh, double leftHead, double rightHead, bool seepage)
+        {
+            var dn = new List<int>(); var dh = new List<double>(); var sn = new List<int>(); var sz = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; i++)
+            {
+                var v = mesh.Vertices[i];
+                if (Math.Abs(v.x) < 1e-9 && v.z <= leftHead + 1e-9) { dn.Add(i); dh.Add(leftHead); }
+                else if (Math.Abs(v.x - LenX) < 1e-9) { dn.Add(i); dh.Add(rightHead); }
+                else if (seepage && v.x > XCrest + 1e-9 && Math.Abs(v.z - Ground(v.x)) < 1e-9) { sn.Add(i); sz.Add(v.z); }
+            }
+            var k = Enumerable.Repeat(1e-5, mesh.Tets.Count).ToList();
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, k, dn, dh, new double[mesh.Vertices.Count], seepage ? sn : null, seepage ? sz : null, 60, 1e-6, out _, out _, out _, out bool conv);
+            Assert.True(conv);
+            return h;
+        }
+
+        // pore pressure u(x', z') in the Profile frame (crest at x' = 0, toe level z' = 0) from the nodal P1 pore pressures: tets sampled on a 0.25 m grid at the slab mid plane, then bilinear
+        static Func<double, double, double> PoreFunction(TetMesh3 mesh, double[] u)
+        {
+            const double dx = 0.25; int nx = (int)(LenX / dx) + 1, nz = (int)(2 * H / dx) + 1; var g = new double[nx, nz]; var ok = new bool[nx, nz];
+            double ym = 0.5 * (mesh.Vertices.Min(v => v.y) + mesh.Vertices.Max(v => v.y));
+            foreach (var t in mesh.Tets)
+            {
+                int[] id = { t.a, t.b, t.c, t.d }; var P = id.Select(i => mesh.Vertices[i]).ToArray();
+                double x0 = P.Min(q => q.x), x1 = P.Max(q => q.x), z0 = P.Min(q => q.z), z1 = P.Max(q => q.z);
+                for (int i = Math.Max(0, (int)Math.Ceiling(x0 / dx - 1e-9)); i <= Math.Min(nx - 1, (int)Math.Floor(x1 / dx + 1e-9)); i++)
+                    for (int j = Math.Max(0, (int)Math.Ceiling(z0 / dx - 1e-9)); j <= Math.Min(nz - 1, (int)Math.Floor(z1 / dx + 1e-9)); j++)
+                    {
+                        var q = new Vector3d(i * dx, ym, j * dx); double vol = Det(P[1] - P[0], P[2] - P[0], P[3] - P[0]); if (vol == 0) continue;
+                        double l1 = Det(q - P[0], P[2] - P[0], P[3] - P[0]) / vol, l2 = Det(P[1] - P[0], q - P[0], P[3] - P[0]) / vol, l3 = Det(P[1] - P[0], P[2] - P[0], q - P[0]) / vol, l0 = 1 - l1 - l2 - l3;
+                        const double e = -1e-9; if (l0 < e || l1 < e || l2 < e || l3 < e) continue;
+                        g[i, j] = l0 * u[id[0]] + l1 * u[id[1]] + l2 * u[id[2]] + l3 * u[id[3]]; ok[i, j] = true;
+                    }
+            }
+            return (xp, zp) =>
+            {
+                double x = xp + XCrest, z = zp + ToeZ; double fx = Math.Min(Math.Max(x / dx, 0), nx - 1.0001), fz = Math.Min(Math.Max(z / dx, 0), nz - 1.0001);
+                int i = (int)fx, j = (int)fz; double a = fx - i, b = fz - j, s = 0, w = 0;
+                for (int di = 0; di < 2; di++) for (int dj = 0; dj < 2; dj++)
+                    if (ok[i + di, j + dj]) { double wt = (di == 0 ? 1 - a : a) * (dj == 0 ? 1 - b : b); s += wt * g[i + di, j + dj]; w += wt; }
+                return w > 1e-9 ? s / w : 0.0;
+            };
+        }
+        static double Det(Vector3d a, Vector3d b, Vector3d c) => a.Dot(b.Cross(c));
+
+        static double[] PoreFromHeads(TetMesh3 mesh, double[] h) => Enumerable.Range(0, mesh.Vertices.Count).Select(i => GammaW * Math.Max(0.0, h[i] - mesh.Vertices[i].z)).ToArray();
+
+        static LimitEquilibrium.Profile Prof(Func<double, double, double> pore) => new LimitEquilibrium.Profile { H = H, Beta = Math.Atan(0.5), Gamma = 20, Cu = 10, Floor = -10, PhiDeg = 25, PoreKPa = pore };
+
+        [Fact]
+        public void Canary_C1_NoFlow_HeadIsConstant_AndBishopWithTheGridEqualsTheAnalyticHydrostaticField()
+        {
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, Math.Atan(0.5) * 180 / Math.PI, 1.0, 2.5, 5.0, 4, 8);
+            var h = SolveHeads(mesh, 17.0, 17.0, false);
+            Assert.True(h.All(v => Math.Abs(v - 17.0) < 1e-6));
+            var grid = PoreFunction(mesh, PoreFromHeads(mesh, h));
+            Func<double, double, double> analytic = (xp, zp) => GammaW * Math.Max(0.0, 17.0 - (zp + ToeZ));
+            double fg = LimitEquilibrium.BishopCircle(Prof(grid), 5, 18, 22, 600), fa = LimitEquilibrium.BishopCircle(Prof(analytic), 5, 18, 22, 600);
+            Console.WriteLine($"S20 C1 Bishop grid {fg:F4} analytic {fa:F4}");
+            Assert.False(double.IsNaN(fg) || double.IsNaN(fa));
+            Assert.InRange(fg / fa, 0.99, 1.01);
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void DarcyField_FeAgainstBishop_Section20()
+        {
+            // Nightly: two P2 solves of about 3100 tets (about 1.5 minutes each) plus the Darcy solve
+            double hMin = double.Parse(Environment.GetEnvironmentVariable("G3_E1_H") ?? "1.25", System.Globalization.CultureInfo.InvariantCulture);
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, Math.Atan(0.5) * 180 / Math.PI, 1.0, hMin, 5.0, 4, 8);
+            var heads = SolveHeads(mesh, 17.0, 10.0, true);
+            var u = PoreFromHeads(mesh, heads);
+            Console.WriteLine($"S20 heads: min {heads.Min():F2} max {heads.Max():F2}, max u {u.Max():F1} kPa, tets {mesh.Tets.Count}");
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            double feDry = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, 50.0, 4).StrengthReductionFactor;
+            var rw = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, u, 4000, 1e-3, 0.01, false, 50.0, 4);
+            double feWet = rw.StrengthReductionFactor;
+            double bDry = LimitEquilibrium.MinimiseCircular(Prof(null), out _, LimitEquilibrium.BishopCircle);
+            double bWet = LimitEquilibrium.MinimiseCircular(Prof(PoreFunction(mesh, u)), out _, LimitEquilibrium.BishopCircle);
+            double dr = (feWet / feDry - 1) / (bWet / bDry - 1);
+            Console.WriteLine($"S20 hMin {hMin}: FE dry {feDry:F4} wet {feWet:F4} (ok={rw.Ok}, it={rw.Iterations}); Bishop dry {bDry:F4} wet {bWet:F4}; FE/Bishop wet {feWet / bWet:F3}; dF/F ratio {dr:F2}");
+            Assert.InRange(feDry / 1.6396, 0.99, 1.01); Assert.InRange(bDry / 1.6197, 0.99, 1.01);   // C2
+            Assert.True(feWet < feDry && bWet < bDry);   // H3
+            Assert.InRange(feWet / bWet, 0.92, 1.08);   // H1
+            Assert.InRange(dr, 0.7, 1.4);   // H2
+        }
+    }
 }
 #endif

@@ -488,3 +488,9 @@ Pre-registered, before the first run:
 - H3: F(Darcy) < F(dry) for both methods (the water must lower the factor).
 - A missed hypothesis stays a missed hypothesis; no band is widened afterwards.
 Weak points named in advance: one soil, one K, one mesh family (hMin 1.25 only); the 3D P1 flow solution is not checked against a closed form here (Thiem and Theis are in sections 2 and 5); the unconfined free surface comes from the seepage-face loop, not from a free-surface iteration; the same field feeds both methods.
+
+### 20.1 Result (one run, hMin 1.25, 3102 tets; the registered checks were coded before the run and not changed)
+
+Heads 10.00 to 17.00 m, maximum u 166.8 kPa. C1 (no flow: heads 17 m at every node within 1e-6; Bishop with the grid field 1.6181 vs analytic hydrostatic 1.6199, ratio 0.999) passed on the coarse mesh (hMin 2.5). C2 (dry): FE 1.6396, Bishop 1.6197, both as in section 19. Darcy field: FE 1.3959 (−14.9 %, 508 iterations, Ok), Bishop 1.4179 (−12.5 %). H1: FE / Bishop = 0.984, met (band 0.92 to 1.08). H2: dF/F ratio 1.19, met (band 0.7 to 1.4; FE is a little more sensitive to the water than Bishop). H3: both factors fall, met.
+
+Named weak points, unchanged: one soil, one K, one mesh (hMin 1.25), one run; the flow solution itself is only sanity-checked (range of heads, seepage-face loop converged), not against a closed form for this geometry; the same Darcy field feeds both methods, so a wrong flow field would pass this check. Next step in this package: a transient drawdown case (pumping lowers the heads, F rises) and a MODFLOW comparison of the head field (PR 2835) for the flow itself.

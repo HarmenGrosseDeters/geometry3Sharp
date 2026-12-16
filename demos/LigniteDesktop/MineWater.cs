@@ -2872,6 +2872,8 @@ namespace LigniteDesktop
             public double H, Beta, Gamma, Cu, Floor;
             /// <summary> Effective friction angle in degrees and pore-pressure ratio u / (gamma h): used by <see cref="BishopCircle"/> only (the Spencer and moment routines are phi = 0). Cu then means the effective cohesion. </summary>
             public double PhiDeg, Ru;
+            /// <summary> Optional pore pressure u(x, z) in kPa at a slice base point (docs section 20); when set it replaces Ru in <see cref="BishopCircle"/>. </summary>
+            public Func<double, double, double> PoreKPa;
             public double Toe => H / Math.Tan(Beta);
             public double Ground(double x) => x <= 0 ? H : (x >= Toe ? 0 : H - x * Math.Tan(Beta));
         }
@@ -3042,7 +3044,8 @@ namespace LigniteDesktop
                 double h = p.Ground(xm) - z;
                 if (!(h > 0)) return double.NaN;
                 W[i] = p.Gamma * h * b; sa[i] = (cx - xm) / r; ca[i] = dz / r;     // sliding toward +x: mass left of the centre drives
-                cb[i] = p.Cu * b + (W[i] - p.Ru * p.Gamma * h * b) * tanPhi;
+                double uBase = p.PoreKPa != null ? p.PoreKPa(xm, z) : p.Ru * p.Gamma * h;
+                cb[i] = p.Cu * b + (W[i] - uBase * b) * tanPhi;
                 drive += W[i] * sa[i];
             }
             if (!(drive > 0)) return double.NaN;
