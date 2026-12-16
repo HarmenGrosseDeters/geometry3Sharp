@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
 
         static MeshRoundingRepair Repair(DMesh3 m, long budget, int parts, double partTris = 0)
         {
-            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 0, PairTestsMaxParts = parts, PairTestsPartTriangles = partTris };
+            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPairTests = budget, PairTestsDefectScale = 1e9, PairTestsMaxParts = parts, PairTestsPartTriangles = partTris };
             r.Apply();
             return r;
         }
@@ -128,8 +128,14 @@ namespace geometry3Sharp.Tests
         public void TheSum_IsCappedAtTheOldCeiling()
         {
             DMesh3 five = Copies(Defective(), 5);
-            Assert.Equal(4 * 1000000L, Scaled(five, 8, 0, 4).PairBudget);
-            Assert.Equal(1 * 1000000L, Scaled(five, 8, 0, 1).PairBudget);
+            Assert.Equal(4 * 1000000L, Scaled(five, 8, 1e9, 4).PairBudget);
+            // (growth off: the budget cannot grow, with the parts neither)
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, 1e9, 1).PairBudget);
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, 0, 4).PairBudget);
+            // (a ceiling that is not a number or cannot be held: no exception)
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, 1e9, double.NaN).PairBudget);
+            Assert.Equal(5 * 1000000L, Scaled(five, 8, 1e9, double.PositiveInfinity).PairBudget);
+            Assert.Equal(5 * 1000000L, Scaled(five, 8, 1e9, 1e30).PairBudget);
         }
 
         // a part counts in proportion to its triangles, not its defects (kills weighting by defects): a strip of 1200 triangles with one degenerate one
@@ -151,7 +157,7 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(strip[0], c, strip[2]);        // collinear: one degenerate triangle on the bottom edge
             long M = 1000000;
             // (1000 triangles and more: full share, so both parts add their M)
-            Assert.Equal(2 * M, Scaled(m, 8, 0, 4, 1000).PairBudget);
+            Assert.Equal(2 * M, Scaled(m, 8, 1e9, 4, 1000).PairBudget);
         }
 
         // never below the budget of all defects as one group (kills dropping the Max): three one-defect groups, two counted
@@ -194,7 +200,7 @@ namespace geometry3Sharp.Tests
         {
             (DMesh3 m, Func<int, int> pointId, int[] apex) = ExactBooleanContactCountTests.Cones(3, twoEach: false);
             AddSpeck(m, 100);
-            var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0, SharedPositionsTouch = true, PointIdF = pointId };
+            var r = new MeshRoundingRepair(m) { MaxPairTests = 1000000, PairTestsDefectScale = 1e9, PairTestsPartTriangles = 0, SharedPositionsTouch = true, PointIdF = pointId };
             r.Apply();
             Assert.Equal(1, r.InitialFalseContacts);
             Assert.Equal(4 * 1000000L, r.PairBudget);   // three parts touch the contact, plus the speck
@@ -227,6 +233,36 @@ namespace geometry3Sharp.Tests
             var fresh = new MeshRoundingRepair(mid) { MaxPairTests = 5000000, PairTestsDefectScale = 0, PairTestsPartTriangles = 0 };
             fresh.Apply();
             Assert.Equal(fresh.PairBudget, r.PairBudget);
+        }
+
+        static DMesh3 BoxPair(double x)
+        {
+            var all = new DMesh3();
+            foreach (var (c, e) in new[] { (new Vector3d(x, 0, 0), 0.5), (new Vector3d(x + 0.3, 0.2, 0.1), 0.5) }) {
+                var g = new TrivialBox3Generator { Box = new Box3d(c, new Vector3d(e, e, e)) };
+                g.Generate();
+                DMesh3 b = g.MakeDMesh();
+                var map = new int[b.MaxVertexID];
+                foreach (int v in b.VertexIndices()) map[v] = all.AppendVertex(b.GetVertex(v));
+                foreach (int t in b.TriangleIndices()) { Index3i tr = b.GetTriangle(t); all.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            }
+            return all;
+        }
+
+        // parts whose only defects are intersecting pairs count (kills "pairs not counted"), and a group is as large as its parts together (kills "size of the
+        // root part only"): two groups of two overlapping boxes (12 triangles each), a share of 20 triangles is reached by a pair of boxes, not by one
+        [Fact]
+        public void PartsWithOnlyIntersections_Count_AndAGroupHasTheSizeOfItsParts()
+        {
+            DMesh3 m = BoxPair(0);
+            DMesh3 far = BoxPair(100);
+            var map = new int[far.MaxVertexID];
+            foreach (int v in far.VertexIndices()) map[v] = m.AppendVertex(far.GetVertex(v));
+            foreach (int t in far.TriangleIndices()) { Index3i tr = far.GetTriangle(t); m.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            MeshRoundingRepair r = Scaled(m, 8, 1e9, 4, 20);
+            Assert.Equal(0, r.InitialDegenerate);
+            Assert.True(r.InitialIntersections > 0);
+            Assert.Equal(2 * 1000000L, r.PairBudget);
         }
     }
 }
