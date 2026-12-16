@@ -9,6 +9,8 @@ namespace TetCdtReference
 
     public sealed class InvalidPlc : Exception { public InvalidPlc(string m) : base(m) { } }
     /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect).</summary>
+    /// <summary>The time budget of the run (a deadline set by `mesh` mode) was used up.</summary>
+    public sealed class DeadlineExceeded : Exception { public DeadlineExceeded(string m) : base(m) { } }
     public sealed class NotTerminated : Exception { public NotTerminated(string m) : base(m) { } }
 
     public sealed class RecoveryResult
@@ -58,7 +60,8 @@ namespace TetCdtReference
         public static bool Trace;
         /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
         public static bool GabrielOnly;
-        public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds;   // profile counters of Fix
+        public static long Deadline = long.MaxValue;   // Stopwatch timestamp after which Fix and the cavity stage throw DeadlineExceeded
+        public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds, LastSplits;   // profile counters of Fix
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
 
         /// <summary>The working state of a recovery: the points (input first, then Steiner points), the vertex chain of every input segment, and the split counter.</summary>
@@ -108,6 +111,7 @@ namespace TetCdtReference
             for (;;)
             {
                 Passes++;
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > Deadline) throw new DeadlineExceeded("segment recovery");
                 bool split = false;
                 for (int s = 0; s < chains.Count && !split; s++)
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
@@ -158,7 +162,7 @@ namespace TetCdtReference
             if (st.Splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
             var (sn, sd) = ChooseSplit(st.Pts, st.Chains, s, k, st.Apex);
             Split(st.Pts, st.Chains, st.Segs, s, k, sn, sd);
-            st.Splits++;
+            st.Splits++; LastSplits = st.Splits;
         }
 
         public static RecoveryResult Finish(State st)

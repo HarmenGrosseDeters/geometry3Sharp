@@ -37,6 +37,7 @@ namespace TetCdtReference
             var res = new Result { Points = dt.Points.ToList(), Cells = dt.Cells.Select(c => (int[])c.Clone()).ToList() };
             for (int t = 0; t < tris.Count; t++)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("cavity stage");
                 var f = Facets.MakeFacet(pts, tris[t]);
                 LastWhy = ""; if (!RecoverFacet(res, f, pts)) { res.Failed.Add(t); res.FailReasons.Add(LastWhy); }
             }
