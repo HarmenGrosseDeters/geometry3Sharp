@@ -136,6 +136,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1 * 1000000L, Scaled(five, 8, 1e9, double.NaN).PairBudget);
             Assert.Equal(5 * 1000000L, Scaled(five, 8, 1e9, double.PositiveInfinity).PairBudget);
             Assert.Equal(5 * 1000000L, Scaled(five, 8, 1e9, 1e30).PairBudget);
+            // (a scale that cannot be reached turns the growth off as well; a budget that is not positive is returned as it is)
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, double.PositiveInfinity, 4).PairBudget);
+            foreach (long bad in new[] { 0L, -1L, long.MinValue }) {
+                var rr = new MeshRoundingRepair(new DMesh3(five)) { MaxPairTests = bad, PairTestsDefectScale = 1e9, PairTestsMaxGrowth = double.PositiveInfinity, PairTestsPartTriangles = 0 };
+                rr.Apply();
+                Assert.Equal(bad, rr.PairBudget);
+            }
         }
 
         // a part counts in proportion to its triangles, not its defects (kills weighting by defects): a strip of 1200 triangles with one degenerate one
@@ -263,6 +270,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.InitialDegenerate);
             Assert.True(r.InitialIntersections > 0);
             Assert.Equal(2 * 1000000L, r.PairBudget);
+        }
+
+        // the budget does not depend on how vertices and triangles are numbered
+        [Fact]
+        public void TheBudget_DoesNotDependOnTheNumbering()
+        {
+            DMesh3 m = Copies(Defective(), 2);
+            AddSpeck(m, 100);
+            long b = Repair(m, 5000000, 8, 1000).PairBudget;
+            foreach (int seed in new[] { 1, 2, 3 }) {
+                var rnd = new Random(seed);
+                var vs = new List<int>(m.VertexIndices());
+                var order = new List<int>(vs);
+                for (int i = order.Count - 1; i > 0; --i) { int j = rnd.Next(i + 1); (order[i], order[j]) = (order[j], order[i]); }
+                var map = new int[m.MaxVertexID];
+                var p = new DMesh3();
+                foreach (int v in order) map[v] = p.AppendVertex(m.GetVertex(v));
+                var ts = new List<int>(m.TriangleIndices());
+                for (int i = ts.Count - 1; i > 0; --i) { int j = rnd.Next(i + 1); (ts[i], ts[j]) = (ts[j], ts[i]); }
+                foreach (int t in ts) { Index3i tr = m.GetTriangle(t); p.AppendTriangle(map[tr.c], map[tr.a], map[tr.b]); }
+                Assert.Equal(b, Repair(p, 5000000, 8, 1000).PairBudget);
+            }
         }
     }
 }
