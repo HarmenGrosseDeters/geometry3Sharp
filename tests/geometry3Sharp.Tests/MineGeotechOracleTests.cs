@@ -1540,6 +1540,37 @@ namespace geometry3Sharp.Tests.LockingStudy
             Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
         }
 
+        // Section 26.3 (registered before the hook existed): the locking canary with an exact divergence-free cubic field prescribed on the whole box surface. Predictions P1-P3 are judged in the docs, the test prints and checks convergence.
+        [Trait("Category", "Nightly")]
+        [Theory]
+        [InlineData(4)]
+        [InlineData(8)]
+        public void Section26_LockingCanary_ExactDivergenceFreeCubicField(int cells)
+        {
+            const double c0 = 1e-3;
+            Func<Vector3d, Vector3d> exact = p => new Vector3d(c0 * p.x * p.x * p.x, -3.0 * c0 * p.x * p.x * p.y, 0.0);   // docs 26.4: div free, Laplace u a gradient, NOT harmonic (the harmonic cubic of 26.3 is nodally exact for every element and sees no locking)
+            foreach (double nu in new[] { 0.4999, 0.49999 })
+                foreach (string mode in new[] { "std", "avg", "mix" })
+                {
+                    var mesh = MineGeotechOracleTests.BoxForSection26(cells, cells, cells, 2.0, 2.0, 2.0);
+                    for (int i = 0; i < mesh.Vertices.Count; ++i) mesh.Vertices[i] = mesh.Vertices[i] + new Vector3d(1.0, 1.0, 0.0);   // box [1,3] x [1,3] x [0,2]
+                    var props = Enumerable.Repeat(new GeotechLayerProps(0.0, 1e9, 0.0, 100_000.0, nu), mesh.Tets.Count).ToList();
+                    IReadOnlyList<Vector3d> npos = null; double[] nd = null;
+                    try
+                    {
+                        SolverTestHooks.Prescribed = p => (Math.Abs(p.x - 1) < 1e-9 || Math.Abs(p.x - 3) < 1e-9 || Math.Abs(p.y - 1) < 1e-9 || Math.Abs(p.y - 3) < 1e-9 || Math.Abs(p.z) < 1e-9 || Math.Abs(p.z - 2) < 1e-9) ? exact(p) : (Vector3d?)null;
+                        SolverTestHooks.PoissonMax = 0.499999;
+                        SolverTestHooks.DisplacementSink = (pp, dd) => { npos = pp; nd = (double[])dd.Clone(); };
+                        var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 20000, 1e-9, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+                        Assert.True(r.Converged, $"{mode} nu {nu} cells {cells}: {r.Error}");
+                        double num = 0, den = 0;
+                        for (int i = 0; i < npos.Count; ++i) { var u = new Vector3d(nd[3 * i], nd[3 * i + 1], nd[3 * i + 2]); var e = exact(npos[i]); num += (u - e).LengthSquared; den += e.LengthSquared; }
+                        Console.WriteLine($"S26 lame-type cells {cells} nu {nu} {mode}: relative nodal error {Math.Sqrt(num / den):E3} (it {r.Iterations})");
+                    }
+                    finally { SolverTestHooks.Reset(); }
+                }
+        }
+
         [Trait("Category", "Nightly")]
         [Fact]
         public void Section25_DeepBase_LimitEquilibriumReference()
