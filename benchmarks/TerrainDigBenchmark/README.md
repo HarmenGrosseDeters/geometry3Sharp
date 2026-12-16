@@ -9,11 +9,11 @@ results: issue #2838.
 
 ```
 dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--grid]
-dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]
+dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly]
 ```
 
 - `replay` applies a fixed cut list (cut parameters only, `cuts-hambach-6h.csv`: 419 cuts of a 6 h auto-mode run with the UI defaults, 3 excavators); `--grid` replays it in the height-grid mode.
-- `record` runs the auto mode (UI defaults) for the given simulated hours and writes the cut list it made (`cuts.csv`) and the cuts per simulated hour.
+- `record` runs the auto mode (UI defaults) for the given simulated hours and writes the cut list it made (`cuts.csv`) and the cuts per simulated hour. `--ui` matches the demo's frame loop (10 km block, 1/60 s frames at time scale 40, sub-steps of at most 6 s); `--km`, `--frame-dt` and `--time-scale` set those separately; `--hourly` prints a progress line every simulated hour.
 - Both print the commit and run a canary first (flat ground, a 2 rad sector with a 45 deg batter: exact volume within 0.5 % of the analytic sweep, booking within 1 %); the run is invalid if it fails (exit 1).
 - Output: `cuts-result.csv` (per cut: status, refusal, overhang area, reason, ms, triangles, pairs, volumes, every phase) and `summary.md` (counts, per-cut quantiles, phase table, grid volume, refused cuts, skipped strips, the world-wide overhang check). Exit 3 if a cut fell back to the grid, 4 if any column of the built chunks has an overhang.
 
@@ -55,6 +55,21 @@ exact mode refuses), so later cuts of the list start from different ground; the 
 Before the no-overhang rule (older cut list, the reach band cut under ground above it) 221 of 250 cuts left a roof and the exact mode removed 22 % less
 than the grid mode.
 
+### Record run, safe-reach pullback (single run, 4-core container, net10.0 Release, exact dig on)
+
+`record --hours 6 --ui --hourly` (10 km block, 3 excavators, 2 spreaders, UI defaults, default seed), one run each, before = master, after = the safe-reach pullback:
+
+| | before | after |
+|---|---:|---:|
+| cuts / exact / refused / fall-backs | 122 / 104 / 18 / 0 | 1356 / 1346 / 10 / 0 |
+| strips pulled back / retries / skipped | 0 / 0 / 17118 | 1322 / 41 / 0 |
+| overhang columns in the world | 0 | 0 |
+| exact volume vs booked | 36078 m3 vs 36066 m3 | 38492 m3 vs 38586 m3 |
+| per cut ms: mean, p95 | 57.6, 158.3 | 18.0, 38.8 |
+| wall time | 17.3 s | 39.7 s |
+
+The pulled-back strips are narrower, so there are 11 times as many cuts for 7 % more volume.
+
 ## Long run (480 simulated hours)
 
 `record --hours 480` (43809 cuts, the list is not committed: 7.7 MB) replayed with `replay <list>`, 16 m chunks, 4 cores, commit 03f2da7:
@@ -66,6 +81,12 @@ than the grid mode.
 | per cut ms: mean, p50, p95, max | 37.5, 33.3, 81.6, 1040 |
 | exact volume vs booked | 4140747 m3 vs 4140656 m3 (-0.002 %) |
 | wall time of the replay | 1867 s (31 min) |
+
+After the follow-up seam fixes (corner vertices in the seam snap, empty shells removed; `docs/design/LIGNITE_EXACT_DIG.md` section 2 items 7
+and 8), commit fa66151 plus those fixes: 43809 / 36980 / 6829 / **0** fall-backs, 0 seam mismatches, 0 overhang cells and columns, per cut ms 40.1 /
+34.7 / 89.9 / 502, exact 4088733 m3 vs booked 4088846 m3 (0.003 %), wall 2129 s (35 min, tests ran beside it for some minutes). The run is
+identical to the one before up to cut 24611, which fell back to the grid there; the grid cut shaved the ground above the reach, the exact cut keeps it,
+so later cuts of the recorded list (planned on the old state) are refused more often (6829 instead of 4633).
 
 The same list before the two-stage repair and the chunk pre-filter fix (`docs/design/LIGNITE_EXACT_DIG.md` section 3): 77 fall-backs (40 seam
 mismatches, 37 crossings). Each fall-back is visible (`DigCutRecord.FellBack`, the cut runs on the grid); the target stays 0. The replay times the

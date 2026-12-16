@@ -2349,6 +2349,35 @@ namespace LigniteDesktop
 
         static readonly (int a, int b)[] P2Edges = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
 
+        /// <summary> Rankine tension cut-off (docs section 21, opt-in): the tensile principal stresses of the stress at <paramref name="o"/> (xx yy zz xy yz zx, tension positive) are set to zero, the compressive ones are kept. </summary>
+        /// <summary> diagnostic only (docs section 21): do not clamp the mean stress at the Drucker-Prager apex (the deviatoric stress is still returned to zero); set by the probe, reset to false after it </summary>
+        internal static bool ExperimentNoApexClamp;
+
+        internal static void ClipTensionToZero(double[] sig, int o)
+        {
+            double pm = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, s0 = sig[o] - pm, s1 = sig[o + 1] - pm, s2 = sig[o + 2] - pm;
+            double j2 = 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + sig[o + 3] * sig[o + 3] + sig[o + 4] * sig[o + 4] + sig[o + 5] * sig[o + 5];
+            if (pm + 1.1547005383792515 * Math.Sqrt(Math.Max(0.0, j2)) <= 0.0) return;   // no tensile principal stress possible
+            var A = new double[3, 3] { { sig[o], sig[o + 3], sig[o + 5] }, { sig[o + 3], sig[o + 1], sig[o + 4] }, { sig[o + 5], sig[o + 4], sig[o + 2] } };
+            var V = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            for (int sweep = 0; sweep < 20; sweep++)
+            {
+                double off = A[0, 1] * A[0, 1] + A[0, 2] * A[0, 2] + A[1, 2] * A[1, 2];
+                if (off < 1e-24 * (1.0 + A[0, 0] * A[0, 0] + A[1, 1] * A[1, 1] + A[2, 2] * A[2, 2])) break;
+                for (int pp = 0; pp < 2; pp++) for (int q = pp + 1; q < 3; q++)
+                {
+                    if (Math.Abs(A[pp, q]) < 1e-300) continue;
+                    double th = (A[q, q] - A[pp, pp]) / (2.0 * A[pp, q]), t = Math.Sign(th == 0.0 ? 1.0 : th) / (Math.Abs(th) + Math.Sqrt(th * th + 1.0)), c = 1.0 / Math.Sqrt(t * t + 1.0), sn = t * c;
+                    for (int r = 0; r < 3; r++) { double a1 = A[r, pp], a2 = A[r, q]; A[r, pp] = c * a1 - sn * a2; A[r, q] = sn * a1 + c * a2; }
+                    for (int r = 0; r < 3; r++) { double a1 = A[pp, r], a2 = A[q, r]; A[pp, r] = c * a1 - sn * a2; A[q, r] = sn * a1 + c * a2; }
+                    for (int r = 0; r < 3; r++) { double v1 = V[r, pp], v2 = V[r, q]; V[r, pp] = c * v1 - sn * v2; V[r, q] = sn * v1 + c * v2; }
+                }
+            }
+            double[] lam = { Math.Min(A[0, 0], 0.0), Math.Min(A[1, 1], 0.0), Math.Min(A[2, 2], 0.0) };
+            double Comp(int i, int j) { double sum = 0.0; for (int k = 0; k < 3; k++) sum += lam[k] * V[i, k] * V[j, k]; return sum; }
+            sig[o] = Comp(0, 0); sig[o + 1] = Comp(1, 1); sig[o + 2] = Comp(2, 2); sig[o + 3] = Comp(0, 1); sig[o + 4] = Comp(1, 2); sig[o + 5] = Comp(0, 2);
+        }
+
         /// <summary> the cap rules of the P2 solver: refused if a trial ended at the cap or the last converged trial used more than 90 % of its cap; limited (flagged) above 75 % </summary>
         public static (bool refused, bool limited) ClassifyCapUse(int lastConvergedIterations, int capOfThatTrial, bool anyCapFailure)
         {
@@ -2367,7 +2396,7 @@ namespace LigniteDesktop
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
@@ -2480,6 +2509,7 @@ namespace LigniteDesktop
             var sig = new double[nt * 24]; var disp = new double[ndof];
             var rFree = new double[freeCount]; var dFree = new double[freeCount]; var fInt = new double[ndof]; var elemF = new double[nt * 30];
             int capNow = maxIterations; bool capHit = false;
+            int apexCount = 0;
             bool TrialOnce(double F, out int iters, out int yielded, out double maxDisp)
             {
                 Array.Clear(sig, 0, sig.Length); Array.Clear(disp, 0, disp.Length);
@@ -2509,6 +2539,7 @@ namespace LigniteDesktop
                     }
                     double rn = 0.0;
                     for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) { double r = rhsFull[d] - fInt[d]; rFree[freeMap[d]] = r; rn += r * r; }
+                    if (trace != null && (it <= 5 || it % 50 == 0)) { double smT = 0.0; for (int i3 = 0; i3 < nn; ++i3) smT = Math.Max(smT, disp[3 * i3] * disp[3 * i3] + disp[3 * i3 + 1] * disp[3 * i3 + 1] + disp[3 * i3 + 2] * disp[3 * i3 + 2]); trace($"F {F:F3} it {it} rn/rhs {Math.Sqrt(rn) / Math.Max(rhsNorm, 1e-12):E3} maxDisp {Math.Sqrt(smT):E3} yielded {yielded}"); }
                     if (stallRule && it > 200 && it % 100 == 0) { if (rn > 0.94 * rnMark) return false; }
                     if (stallRule && (it == 100 || (it > 200 && it % 100 == 0))) rnMark = rn;
                     if (it > 1 && Math.Sqrt(rn) <= residualTol * Math.Max(rhsNorm, 1e-12)) {
@@ -2553,16 +2584,19 @@ namespace LigniteDesktop
                             double tr = exx + eyy + ezz;
                             sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz;
                             sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
+                            if (tensionCutoff) ClipTensionToZero(sig, o);
                             double p = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0;
                             double s0 = sig[o] - p, s1 = sig[o + 1] - p, s2 = sig[o + 2] - p, s3 = sig[o + 3], s4 = sig[o + 4], s5 = sig[o + 5];
                             double q = Math.Sqrt(Math.Max(0.0, 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + s3 * s3 + s4 * s4 + s5 * s5));
                             double target = kk[c] - 3.0 * alpha[c] * p;
                             if (q > target) {
                                 ++yLocal;
-                                if (target < 0.0 && alpha[c] > 0.0) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
+                                if (target < 0.0 && alpha[c] > 0.0 && trace != null) System.Threading.Interlocked.Increment(ref apexCount);
+                                if (target < 0.0 && alpha[c] > 0.0 && !ExperimentNoApexClamp) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
                                 else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
                             }
                         }
+                        if (yLocal > 0 && trace != null && (it == 50 || it == 100)) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded it {it} tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2} apexReturnsSoFar {apexCount}"); }
                         if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
                     });
                     yielded = yieldedNow;
@@ -2584,6 +2618,12 @@ namespace LigniteDesktop
                 return ok;
             }
 
+            if (singleTrialFactor > 0.0) {   // diagnostic (docs section 21): one trial at a given factor, nothing else
+                bool okS = Trial(singleTrialFactor, out int itS, out int yS, out double dS);
+                res.StrengthReductionFactor = singleTrialFactor; res.Iterations = itS; res.YieldedTets = yS; res.MaxDisplacementM = dS; res.Converged = okS; res.Ok = okS; res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                if (!okS) res.Error = $"single trial at F = {singleTrialFactor} did not converge (iterations {itS}, cap-ended {capHit})";
+                return res;
+            }
             double lo = 0.2, hi = 8.0;
             if (!Trial(lo, out int itLo, out int yLo, out double dLo)) { res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res; }
             int lastY = yLo; double lastD = dLo; int lastIt = itLo, lastItCap = lastCap;
@@ -2870,6 +2910,10 @@ namespace LigniteDesktop
         internal sealed class Profile
         {
             public double H, Beta, Gamma, Cu, Floor;
+            /// <summary> Effective friction angle in degrees and pore-pressure ratio u / (gamma h): used by <see cref="BishopCircle"/> only (the Spencer and moment routines are phi = 0). Cu then means the effective cohesion. </summary>
+            public double PhiDeg, Ru;
+            /// <summary> Optional pore pressure u(x, z) in kPa at a slice base point (docs section 20); when set it replaces Ru in <see cref="BishopCircle"/>. </summary>
+            public Func<double, double, double> PoreKPa;
             public double Toe => H / Math.Tan(Beta);
             public double Ground(double x) => x <= 0 ? H : (x >= Toe ? 0 : H - x * Math.Tan(Beta));
         }
@@ -3024,19 +3068,54 @@ namespace LigniteDesktop
             return moment > 0 ? p.Cu * r * r * (a1 - a0) / moment : double.NaN;
         }
 
-        /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
-        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best)
+        /// <summary> Bishop simplified factor of a circle for an effective-stress soil (c = Cu, phi = PhiDeg, pore-pressure ratio Ru): F = sum[(c b + (W - u b) tan phi) / m_alpha] / sum[W sin alpha], m_alpha = cos alpha + sin alpha tan phi / F,
+        /// vertical slices, u = Ru gamma h. NaN for an arc that is not a graph over x, or when the iteration does not converge. With PhiDeg = 0 it equals <see cref="CircleMomentFactor"/> up to the slicing. </summary>
+        internal static double BishopCircle(Profile p, double cx, double cz, double r, int n = 300)
         {
+            if (cz - r < p.Floor || !ArcRun(p, cx, cz, r, out double a0, out double a1)) return double.NaN;
+            double xa = cx + r * Math.Sin(a0), xb = cx + r * Math.Sin(a1);
+            if (!(xb > xa) || Math.Abs(a0) > Math.PI / 2 || Math.Abs(a1) > Math.PI / 2) return double.NaN;   // lower half circle only (graph over x)
+            double b = (xb - xa) / n, tanPhi = Math.Tan(p.PhiDeg * Math.PI / 180.0);
+            var W = new double[n]; var sa = new double[n]; var ca = new double[n]; var cb = new double[n];
+            double drive = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double xm = xa + (i + 0.5) * b, dz = Math.Sqrt(Math.Max(0, r * r - (xm - cx) * (xm - cx))), z = cz - dz;
+                double h = p.Ground(xm) - z;
+                if (!(h > 0)) return double.NaN;
+                W[i] = p.Gamma * h * b; sa[i] = (cx - xm) / r; ca[i] = dz / r;     // sliding toward +x: mass left of the centre drives
+                double uBase = p.PoreKPa != null ? p.PoreKPa(xm, z) : p.Ru * p.Gamma * h;
+                cb[i] = p.Cu * b + (W[i] - uBase * b) * tanPhi;
+                drive += W[i] * sa[i];
+            }
+            if (!(drive > 0)) return double.NaN;
+            double F = 1.5;
+            for (int it = 0; it < 100; it++)
+            {
+                double res = 0;
+                for (int i = 0; i < n; i++) res += cb[i] / (ca[i] + sa[i] * tanPhi / F);
+                double Fn = res / drive;
+                if (!(Fn > 0)) return double.NaN;
+                if (Math.Abs(Fn - F) < 1e-9) return Fn;
+                F = Fn;
+            }
+            return double.NaN;
+        }
+
+        /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
+        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best, Func<Profile, double, double, double, int, double> factor = null, int gridDivisor = 4, int slices = 120)
+        {
+            factor ??= CircleMomentFactor;
             best = null; double bestF = double.PositiveInfinity, bestMono = double.PositiveInfinity;
-            double step = p.H / 4;
+            double step = p.H / gridDivisor; double scale = gridDivisor / 4.0;
             var cells = new List<(double F, double cx, double cz, double r)>();
-            for (int i = 0; i <= 100; i++)
-                for (int j = 0; j <= 80; j++)
-                    for (int k = 0; k <= 80; k++)
+            for (int i = 0; i <= (int)Math.Round(100 * scale); i++)
+                for (int j = 0; j <= (int)Math.Round(80 * scale); j++)
+                    for (int k = 0; k <= (int)Math.Round(80 * scale); k++)
                     {
                         double cx = -2 * p.H + i * step, cz = 0.1 * p.H + j * step, r = 0.5 * p.H + k * step;
                         if (cz - r < p.Floor) continue;
-                        double F = CircleMomentFactor(p, cx, cz, r, 120);
+                        double F = factor(p, cx, cz, r, slices);
                         if (!double.IsNaN(F)) cells.Add((F, cx, cz, r));
                     }
             cells.Sort((u, v) => u.F.CompareTo(v.F));
@@ -3051,7 +3130,7 @@ namespace LigniteDesktop
             double Eval(double[] v)
             {
                 if (v[2] <= 0) return 1e9;
-                double F = CircleMomentFactor(p, v[0], v[1], v[2], 600);
+                double F = factor(p, v[0], v[1], v[2], Math.Max(600, 5 * slices));
                 return double.IsNaN(F) ? 1e9 : F;
             }
             foreach (var s in starts)

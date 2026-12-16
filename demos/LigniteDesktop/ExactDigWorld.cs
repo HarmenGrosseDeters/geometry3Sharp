@@ -69,6 +69,8 @@ namespace LigniteDesktop
         public int SeamSplits;
         /// <summary> seam vertices snapped onto a twin a few ulps away (<see cref="ExactDigWorld.SeamTwinDistance"/>), the same on both sides of the seam </summary>
         public int SeamSnaps;
+        /// <summary> closed shells without material (flat slivers the Boolean left touching the solid) removed from the chunk results (<see cref="ExactDigWorld.DropEmptyShells"/>) </summary>
+        public int EmptyShells;
         /// <summary> chunks rebuilt from the height grid before this cut because something else (a grid cut, a dump) changed the grid under them, cascades included </summary>
         public int ChunksResynced;
         public bool Clean => !FellBack && !Refused && Reason.Length == 0;
@@ -525,6 +527,7 @@ namespace LigniteDesktop
             var overhangArea = new double[work.Count];
             var foldArea = new double[work.Count];
             var seamSnaps = new int[work.Count];
+            var emptyShells = new int[work.Count];
             var extra = new Dictionary<long, DMesh3>();
             // 1. the Booleans. Rounding: ExactMeshBoolean's SafeRounding repairs each chunk on its own (it contracts edges of up to 1e-5 of the diagonal), so two
             // chunks could keep different vertices on their shared seam plane (seen on real terrain: one seam vertex moved 0.5 mm in one chunk). Instead the
@@ -569,6 +572,7 @@ namespace LigniteDesktop
                 try {
                     var t0 = Stopwatch.StartNew();
                     DMesh3 res = results[i];
+                    emptyShells[i] = DropEmptyShells(res, SeamTest(work[i].cx, work[i].cy));   // (after the hook and the seam steps, before the repair)
                     string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
                     checkMs[i] = t0.Elapsed.TotalMilliseconds - repairMs[i];
                     if (why.Length > 0) { errors[i] = why; return; }
@@ -592,6 +596,7 @@ namespace LigniteDesktop
                 AddPhase(ph, "dig.check_cpu", checkMs[i]);
                 rec.CandidatePairs += pairCounts[i, 0]; rec.IntersectingPairs += pairCounts[i, 1];
                 rec.SeamSnaps += seamSnaps[i];
+                rec.EmptyShells += emptyShells[i];
                 rec.RepairEdits += repairCounts[i, 0]; rec.RoundingCrossings += repairCounts[i, 1];
                 if (tiny[i]) ++rec.ChunksWithTinyTriangles;
                 if (changed[i]) ++rec.ChunksChanged;
@@ -776,6 +781,10 @@ namespace LigniteDesktop
         /// point (~1e-13 m). Hambach showed twins 1e-13 m (order swapped by rounding) and clusters up to 3e-7 m (a cutter floor meeting an old floor at a seam) </summary>
         public const double SeamTwinDistance = 1e-6;
 
+        /// <summary> seam vertices whose in-plane u (y on an x seam, x on a y seam) differs by less than this (m) are put on one vertical line: the rounding of
+        /// points of one exact line is a few ulps (~1e-12 m here); distinct lines of the terrain and the cutter are millimetres apart or more </summary>
+        public const double SeamLineSnap = 1e-9;
+
         /// <summary> true for a point on one of the four seam planes of chunk (cx, cy) </summary>
         Func<Vector3d, bool> SeamTest(int cx, int cy)
         {
@@ -880,7 +889,89 @@ namespace LigniteDesktop
                 m.SetVertex(v, seam[bi]);
                 ++moved;
             }
+            MergeCoincidentSeamVertices(m, onSeam);
             return moved;
+        }
+
+        /// <summary> a closed component of at most this volume (m3) holds no material (a flat shell: rounding noise about a local origin is ~1e-20 m3) </summary>
+        public const double EmptyShellM3 = 1e-12;
+
+        /// <summary> largest extent (m, bounding box diagonal) of an empty shell <see cref="DropEmptyShells"/> removes (seen on Hambach: 0.08 m) </summary>
+        public const double EmptyShellMaxExtentM = 1.0;
+
+        /// <summary>
+        /// Removes the closed components of a chunk's Boolean result that hold no material: a separate shell of volume at most <see cref="EmptyShellM3"/> in
+        /// absolute value (summed about a local origin), at most <see cref="EmptyShellMaxExtentM"/> across, with no face on a seam plane, that touches the rest
+        /// of the solid (one of its vertices sits at the position of a vertex of another component). Seen on Hambach, cut 24611 of the 480 h replay: where the
+        /// cutter grazes the ground next to a seam the exact result has a separate 6-triangle sliver of 2.7e-20 m3 touching the solid at two vertices, flat once
+        /// rounded; at world coordinates its volume, -6e-9 m3 of cancellation noise, made the defect check call it inside-out. Removing it changes the solid by
+        /// that volume only. Anything else (a void or chip with volume, a shell that touches nothing, a large flat sheet) is left for the defect check, which
+        /// falls the cut back. The thresholds are absolute metres (no 2^k frame invariance by design: the demo works in one frame). Returns the shells removed.
+        /// </summary>
+        internal static int DropEmptyShells(DMesh3 m, Func<Vector3d, bool> onSeam)
+        {
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            if (comps.Count < 2) return 0;
+            var compOf = new Dictionary<int, int>();   // vertex -> component
+            for (int ci = 0; ci < comps.Count; ++ci)
+                foreach (int t in comps.Components[ci].Indices) { Index3i tv = m.GetTriangle(t); compOf[tv.a] = ci; compOf[tv.b] = ci; compOf[tv.c] = ci; }
+            var byPos = new Dictionary<Vector3d, List<int>>();
+            foreach (var kv in compOf) {
+                Vector3d q = m.GetVertex(kv.Key);
+                if (!byPos.TryGetValue(q, out var l)) byPos[q] = l = new List<int>();
+                if (!l.Contains(kv.Value)) l.Add(kv.Value);
+            }
+            var drop = new List<int>();
+            int n = 0;
+            for (int ci = 0; ci < comps.Count; ++ci) {
+                var c = comps.Components[ci];
+                var tris = new HashSet<int>(c.Indices);
+                bool closed = true, seamFace = false, touches = false;
+                double vol = 0;
+                var box = AxisAlignedBox3d.Empty;
+                Vector3d o = m.GetVertex(m.GetTriangle(c.Indices[0]).a);   // (volume about a local origin: at world coordinates the terms cancel to noise)
+                foreach (int t in c.Indices) {
+                    Index3i tv = m.GetTriangle(t);
+                    Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), d = m.GetVertex(tv.c);
+                    vol += (a - o).Dot((b - o).Cross(d - o)) / 6.0;
+                    box.Contain(a); box.Contain(b); box.Contain(d);
+                    if (onSeam(a) && onSeam(b) && onSeam(d)) seamFace = true;
+                    foreach (Vector3d q in new[] { a, b, d }) if (byPos[q].Count > 1) touches = true;
+                    Index3i te = m.GetTriEdges(t);
+                    for (int k = 0; k < 3; ++k) {
+                        Index2i et = m.GetEdgeT(te[k]);
+                        if (et.b == DMesh3.InvalidID || !tris.Contains(et.a) || !tris.Contains(et.b)) closed = false;
+                    }
+                }
+                if (!closed || seamFace || !touches || Math.Abs(vol) > EmptyShellM3 || box.DiagonalLength > EmptyShellMaxExtentM) continue;
+                drop.AddRange(c.Indices);
+                ++n;
+            }
+            if (n > 0) MeshEditor.RemoveTriangles(m, drop, true);
+            return n;
+        }
+
+        /// <summary>
+        /// Collapses every edge whose two ends lie on a seam plane at the same position (a vertex snapped onto a seam vertex next to it; Hambach, cut 8677 of
+        /// the 480 h replay: the two coincident edges at it were a crossing the repair could not touch, the seam vertices being fixed). The seam keeps its
+        /// positions and its area (only zero-area triangles go), so it stays identical to the neighbour's. An edge the mesh cannot collapse stays.
+        /// Returns the collapses.
+        /// </summary>
+        internal static int MergeCoincidentSeamVertices(DMesh3 m, Func<Vector3d, bool> onSeam)
+        {
+            int n = 0;
+            for (bool again = true; again;) {
+                again = false;
+                foreach (int eid in m.EdgeIndices()) {
+                    Index2i ev = m.GetEdgeV(eid);
+                    Vector3d a = m.GetVertex(ev.a);
+                    if (a != m.GetVertex(ev.b) || !onSeam(a)) continue;
+                    int keep = Math.Min(ev.a, ev.b), remove = Math.Max(ev.a, ev.b);
+                    if (m.CollapseEdge(keep, remove, out _) == MeshResult.Ok) { ++n; again = true; break; }
+                }
+            }
+            return n;
         }
 
         /// <summary>
@@ -919,13 +1010,16 @@ namespace LigniteDesktop
                     DMesh3 other = idx.TryGetValue(kb, out int jj) ? results[jj] : extra.TryGetValue(kb, out var ex) ? ex : Get(bx, by).Mesh;
                     // corner lines of each side (a snap there could leave the other plane): left alone
                     double ca0 = xAxis ? y0 + 0.5 : x0 + 0.5, ca1 = xAxis ? y1 + 0.5 : x1 + 0.5, cb0 = xAxis ? by0 + 0.5 : bx0 + 0.5, cb1 = xAxis ? by1 + 0.5 : bx1 + 0.5;
+                    // (a vertex on a corner line takes part as a fixed target: a point the cutter makes 1e-10 m from a corner vertex in one chunk only is
+                    // snapped onto it; Hambach, cut 29810 of the 480 h replay)
                     var pts = new List<(double u, double z, int side, int vid)>();
+                    var fixedPt = new HashSet<(int side, int vid)>();
                     foreach (var (m, side) in new[] { (results[i], 0), (other, 1) })
                         foreach (int vid in m.VertexIndices()) {
                             Vector3d q = m.GetVertex(vid);
                             if ((xAxis ? q.x : q.y) != v) continue;
                             double u = xAxis ? q.y : q.x;
-                            if (u == ca0 || u == ca1 || u == cb0 || u == cb1) continue;
+                            if (u == ca0 || u == ca1 || u == cb0 || u == cb1) fixedPt.Add((side, vid));
                             pts.Add((u, q.z, side, vid));
                         }
                     pts.Sort((a, b) => a.u != b.u ? a.u.CompareTo(b.u) : a.z != b.z ? a.z.CompareTo(b.z) : a.side != b.side ? a.side.CompareTo(b.side) : a.vid.CompareTo(b.vid));
@@ -936,14 +1030,54 @@ namespace LigniteDesktop
                     for (int a = 0; a < pts.Count; ++a)
                         for (int b = a + 1; b < pts.Count && pts[b].u - pts[a].u < SeamTwinDistance; ++b)
                             if (Math.Abs(pts[b].z - pts[a].z) < SeamTwinDistance) { int ra = Find(a), rb = Find(b); if (ra != rb) parent[Math.Max(ra, rb)] = Math.Min(ra, rb); }
+                    var fixedOf = new Dictionary<int, int>();   // cluster root -> its first corner-line member
+                    for (int a = 0; a < pts.Count; ++a)
+                        if (fixedPt.Contains((pts[a].side, pts[a].vid)) && !fixedOf.ContainsKey(Find(a))) fixedOf[Find(a)] = a;
                     DMesh3 otherEd = null;
                     for (int a = 0; a < pts.Count; ++a) {
+                        if (fixedPt.Contains((pts[a].side, pts[a].vid))) continue;   // corner-line vertices never move (they are on the other plane too)
                         int r = Find(a);
+                        if (fixedOf.TryGetValue(r, out int fr)) r = fr;
                         if (pts[r].u == pts[a].u && pts[r].z == pts[a].z) continue;
                         if (Math.Abs(pts[r].u - pts[a].u) > 4 * SeamTwinDistance || Math.Abs(pts[r].z - pts[a].z) > 4 * SeamTwinDistance) continue;   // a long chain: not snapped (the seam check rejects what still differs)
                         var target = xAxis ? new Vector3d(v, pts[r].u, pts[r].z) : new Vector3d(pts[r].u, v, pts[r].z);
                         if (pts[a].side == 0) { results[i].SetVertex(pts[a].vid, target); ++snaps[i]; }
                         else { otherEd ??= Other(); otherEd.SetVertex(pts[a].vid, target); if (idx.TryGetValue(kb, out int j2)) ++snaps[j2]; }
+                    }
+                    if (otherEd != null) other = otherEd;
+                    // lines: points of one exact vertical line on the seam plane (a vertical cutter face or an older cut through it) round to u values a few ulps
+                    // apart, which zigzags the line and folds the sliver next to it (Hambach, cut 8677 of the 480 h replay: 3 ulps). u values closer than
+                    // SeamLineSnap (chained, at most 4 times that in all) take one value on both sides: the most frequent, then the smallest (so an exact
+                    // sample column keeps its value)
+                    var us = new List<(double u, int side, int vid)>();
+                    foreach (var (m, side) in new[] { (results[i], 0), (other, 1) })
+                        foreach (int vid in m.VertexIndices()) {
+                            Vector3d q = m.GetVertex(vid);
+                            if ((xAxis ? q.x : q.y) != v) continue;
+                            double u = xAxis ? q.y : q.x;
+                            if (u == ca0 || u == ca1 || u == cb0 || u == cb1) continue;
+                            us.Add((u, side, vid));
+                        }
+                    us.Sort((a, b) => a.u != b.u ? a.u.CompareTo(b.u) : a.side != b.side ? a.side.CompareTo(b.side) : a.vid.CompareTo(b.vid));
+                    for (int a = 0; a < us.Count;) {
+                        int b = a + 1;
+                        while (b < us.Count && us[b].u - us[b - 1].u < SeamLineSnap && us[b].u - us[a].u < 4 * SeamLineSnap) ++b;
+                        if (us[b - 1].u != us[a].u) {
+                            double best = us[a].u; int bestN = 0;
+                            for (int c = a; c < b;) {
+                                int d = c; while (d < b && us[d].u == us[c].u) ++d;
+                                if (d - c > bestN) { bestN = d - c; best = us[c].u; }
+                                c = d;
+                            }
+                            for (int c = a; c < b; ++c) {
+                                if (us[c].u == best) continue;
+                                DMesh3 m = us[c].side == 0 ? results[i] : (otherEd ??= Other());
+                                Vector3d q = m.GetVertex(us[c].vid);
+                                m.SetVertex(us[c].vid, xAxis ? new Vector3d(q.x, best, q.z) : new Vector3d(best, q.y, q.z));
+                                if (us[c].side == 0) ++snaps[i]; else if (idx.TryGetValue(kb, out int j3)) ++snaps[j3];
+                            }
+                        }
+                        a = b;
                     }
                     if (otherEd != null) other = otherEd;
                     // vertices one side lacks: an exact split of the seam edge that holds them
@@ -959,22 +1093,33 @@ namespace LigniteDesktop
         }
 
         /// <summary> splits, for each in-plane point (u = y on an x seam or x on a y seam, z), an edge on the seam plane that holds it exactly (strictly inside) </summary>
-        static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts)
+        internal static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts)
         {
             int n = 0;
             foreach (var (u, z) in pts) {
                 var p = new Vector2d(u, z);
-                int found = -1;
+                int found = -1, near = -1;
+                double nearD = SeamTwinDistance;
                 foreach (int e in m.EdgeIndices()) {
                     Index2i ev = m.GetEdgeV(e);
                     Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b);
                     if ((xAxis ? a.x : a.y) != v || (xAxis ? b.x : b.y) != v) continue;
                     var a2 = new Vector2d(xAxis ? a.y : a.x, a.z); var b2 = new Vector2d(xAxis ? b.y : b.x, b.z);
                     if (a2 == p || b2 == p) { found = -2; break; }   // already a vertex (of a triangle not on the seam): nothing to split
+                    // a point a hair off the edge: the exact point was on it in both chunks, but the side that made it rounded it (Hambach, cut 23455 of
+                    // the 480 h replay: the cutter top crossing an old batter edge on the seam, 1 of the 2 chunks made the vertex). Nearest edge within the
+                    // twin distance, the point well inside it
+                    Vector2d ab = b2 - a2; double len2 = ab.LengthSquared;
+                    double t = len2 > 0 ? (p - a2).Dot(ab) / len2 : -1;
+                    if (t > 0 && t < 1 && p.Distance(a2) > SeamTwinDistance && p.Distance(b2) > SeamTwinDistance) {
+                        double dist = Math.Abs(ab.x * (p.y - a2.y) - ab.y * (p.x - a2.x)) / Math.Sqrt(len2);
+                        if (dist < nearD) { nearD = dist; near = e; }
+                    }
                     if ((p.x - a2.x) * (p.x - b2.x) > 0 || (p.y - a2.y) * (p.y - b2.y) > 0) continue;
                     if (ExactPredicates.Orient2d(a2, b2, p) != 0) continue;
                     found = e; break;
                 }
+                if (found == -1) found = near;
                 if (found < 0) continue;
                 if (m.SplitEdge(found, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
                 m.SetVertex(info.vNew, xAxis ? new Vector3d(v, u, z) : new Vector3d(u, v, z));
