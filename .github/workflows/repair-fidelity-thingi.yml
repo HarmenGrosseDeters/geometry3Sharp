@@ -120,6 +120,7 @@ jobs:
           BIN="$(find build -type f -perm -u+x \( -iname 'FloatTetwild_bin' -o -iname 'FloatTetwild*' \) ! -name '*.so' ! -name '*.a' | head -1)"
           [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
           cp "$BIN" "$GITHUB_WORKSPACE/ftw/ftetwild_bin"
+          find build -name "libtbb*.so*" -exec cp -P {} "$GITHUB_WORKSPACE/ftw/" \;   # (its tbb is built next to it, not installed)
           ldd "$GITHUB_WORKSPACE/ftw/ftetwild_bin" | head -20
       - uses: actions/upload-artifact@v4
         with:
@@ -173,9 +174,11 @@ jobs:
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libgmp10
           chmod +x ftw/ftetwild_bin
+          export LD_LIBRARY_PATH="$PWD/ftw"
           cat ftw/ftetwild_sha.txt >> lib_sha.txt
           python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py ftetwild-canary "$PWD/ftw/ftetwild_bin" "$RUNNER_TEMP/ftw_canary"
           echo "FTETWILD_BIN=$PWD/ftw/ftetwild_bin" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/ftw" >> "$GITHUB_ENV"
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
