@@ -87,7 +87,8 @@ static class Program
                     if (below.Count > 0) row["below"] = below;
                 }
                 try { var loc = DegenerateLocation(op.Error ?? "", stages, mesh, d); if (loc != null) row["degenerate_at"] = loc; } catch (Exception) { }
-                // #2763: a refusal that stopped on the pair-test budget is run again with 4 and 16 times the budget (the same input, canonical order as above): the outcome says whether the budget limits it
+                // #2763: a refusal that stopped on the pair-test budget is run again with 4 times the budget and, if it is still refused, with 16 times (the same input,
+                // the same order); a rescued result gets the same checks as an ordinary success (closed, finite, clean, distance of the vertices, sampled oracle)
                 if (repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
                     var probes = new List<string>();
                     foreach (long b in new[] { 20000000L, 80000000L }) {
@@ -97,10 +98,23 @@ static class Program
                         MiteredOffsetHooks.SetRepairLog(l => log2.Add(l));
                         var op2 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
                         MiteredOffsetHooks.SetCanonicalInputOrder(op2, canonical);
-                        string outcome;
-                        try { outcome = op2.Compute() ? "Success" : "refused: " + Head(op2.Error ?? "", 160); } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
+                        string outcome; bool rescued = false;
+                        try {
+                            if (op2.Compute()) {
+                                rescued = true;
+                                DMesh3 r2 = op2.Result;
+                                string nc = !r2.IsClosed() ? "not closed" : !Invariance.AllFinite(r2) ? "non-finite" : MeshRobustRepair.NotCleanReason(r2, checkSelfIntersections: true);
+                                var rep2 = MiteredOffsetOracle.CheckSampledContainment(mesh, r2, mode, d, miter);
+                                var vt2 = new DMeshAABBTree3(mesh, autoBuild: true);
+                                double vmin2 = double.MaxValue; int below2 = 0;
+                                foreach (int vid in r2.VertexIndices()) { vt2.FindNearestTriangle(r2.GetVertex(vid), out double dq); double q = Math.Sqrt(dq) / d; if (q < vmin2) vmin2 = q; if (q < 0.9) ++below2; }
+                                outcome = $"Success res_tris={r2.TriangleCount} clean={(string.IsNullOrEmpty(nc) ? "yes" : nc)} oracle={(rep2.Passed ? "ok" : "FAIL")} in_viol={rep2.MustBeInsideViolations} out_viol={rep2.MustBeOutsideViolations} dist_viol={rep2.SurfaceDistanceViolations} min_vertex_dist_over_d={vmin2:F6} below_0_9={below2}";
+                            }
+                            else outcome = "refused: " + Head(op2.Error ?? "", 160);
+                        } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
                         finally { MiteredOffsetHooks.SetProbeBudget(0); MiteredOffsetHooks.SetRepairLog(null); }
                         probes.Add($"budget {b}: {outcome} ({sw2.ElapsedMilliseconds} ms); " + string.Join(" | ", log2));
+                        if (rescued) break;
                     }
                     row["budget_probe"] = probes;
                 }
