@@ -625,7 +625,9 @@ static partial class Program
             row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_status"] = t.Status.ToString();
             row[name + "_realized"] = t.RealizedVolumeFraction; row[name + "_target"] = frac; row[name + "_wall"] = t.MeanWallThickness; row[name + "_cubes"] = t.CellsEvaluated;
             if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
-            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
+            // a domain that holds no lattice at all (thinner than a cube: no cube of the grid inside) is a documented refusal (#2658), not a defect
+            bool emptyDomain = t.Status == TpmsStatus.ContouringFailed && t.Message == "the lattice is empty in this domain";
+            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge || emptyDomain) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
             if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
             DMesh3 res = t.Mesh;
             row[name + "_tris"] = res.TriangleCount;

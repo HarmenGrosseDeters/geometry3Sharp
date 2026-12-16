@@ -140,6 +140,7 @@ namespace LigniteDesktop
             foreach (var line in _protectedLines) c._protectedLines.Add(line);
             foreach (var kv in _protectedNames) c._protectedNames[kv.Key] = kv.Value;
             foreach (var kv in _standDiscs) c._standDiscs[kv.Key] = kv.Value;
+            c.PulledBackStrips = PulledBackStrips; c.PullbackRetries = PullbackRetries;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -607,10 +608,29 @@ namespace LigniteDesktop
         /// <summary> cuts refused because their result would be physically impossible (ground left overhanging the cut; owner rule 2026-12-15: impossible states
         /// are never applied). Nothing was changed for them and the grid did not take over. </summary>
         public long RefusedCuts { get; private set; }
-        /// <summary> strips a planner skipped because ground above the wheel's reach stands inside them (<see cref="ExactDigWorld.CertainlyOverhangs"/>): the cut
-        /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
+        /// <summary> strips a planner skipped because ground above the wheel's reach overhangs the cut even at the minimum pulled-back width (<c>rIn</c> + 2 m;
+        /// <see cref="ExactDigWorld.CertainlyOverhangs"/>); a strip that a radial pullback can still cut is counted in <see cref="PulledBackStrips"/> instead.
+        /// The face above the reach needs a machine on a higher bench </summary>
         public long UnreachableStrips { get; private set; }
         public void NoteUnreachableStrip() => ++UnreachableStrips;
+        /// <summary> strips whose outer radius was pulled back radially in front of ground above the wheel's reach so the reachable bench face still cuts cleanly without overhanging </summary>
+        public long PulledBackStrips { get; private set; }
+        public void NotePulledBackStrip() => ++PulledBackStrips;
+        /// <summary> intermediate ExactBoolean overhang refusals that triggered a radial pullback retry (counted separately from final per-strip <see cref="RefusedCuts"/>) </summary>
+        public long PullbackRetries { get; private set; }
+        public void NotePullbackRetry() => ++PullbackRetries;
+        DigCutRecord _pendingRefusal;
+        /// <summary> true if the most recent <see cref="Carve"/> call with <c>deferRefusalCount: true</c> was refused </summary>
+        internal bool HasPendingRefusal => _pendingRefusal != null;
+        /// <summary> commits a deferred strip refusal once all radial pullback retries were exhausted (counts exactly 1 in <see cref="RefusedCuts"/>).
+        /// A refusal that a later pullback retry resolved is never committed: the next <see cref="Carve"/> drops it, so it appears neither in <see cref="DigLog"/> nor in <see cref="RefusedCuts"/>
+        /// (only <see cref="PullbackRetries"/> counts it) </summary>
+        internal void CommitPendingRefusal()
+        {
+            var rec = _pendingRefusal;
+            _pendingRefusal = null;
+            if (rec != null) Log(rec);
+        }
         public string LastRefusalReason { get; private set; } = "";
 
         /// <summary> one line for the UI and the logs </summary>
@@ -620,6 +640,8 @@ namespace LigniteDesktop
             if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
             if (GridCuts > 0) s += $", {GridCuts} grid cuts";
             if (RefusedCuts > 0) s += $", {RefusedCuts} cuts REFUSED (last: {LastRefusalReason})";
+            if (PulledBackStrips > 0) s += $", {PulledBackStrips} strips pulled back (face above reach)";
+            if (PullbackRetries > 0) s += $", {PullbackRetries} pullback retries";
             if (UnreachableStrips > 0) s += $", {UnreachableStrips} strips skipped (ground above the reach)";
             if (UndercutCuts > 0) s += $", {UndercutCuts} cuts left an UNDERCUT ({UndercutColumns} columns; the no-overhang check missed them)";
             if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";
@@ -665,8 +687,9 @@ namespace LigniteDesktop
         /// height-grid cut <see cref="CarveSector"/>. Same arguments and result as CarveSector. If the Boolean is refused or not clean, nothing of it is kept and the cut is
         /// made on the grid (logged as a fall-back). Every call is logged in <see cref="DigLog"/>. <paramref name="maxVolumeM3"/> limits only the grid cut; the Boolean cut takes the whole envelope.
         /// </summary>
-        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
+        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity, bool deferRefusalCount = false)
         {
+            _pendingRefusal = null;
             var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid,
                 Px = px, Py = py, Axis = axis, Lo = lo, Hi = hi, RIn = rIn, ROut = rOut, FloorZ = floorZ, Window = maxWindow, TanBatter = tanBatter };
             List<int> touched;
@@ -684,7 +707,12 @@ namespace LigniteDesktop
                     Log(rec);
                     return EnforceProtectedLines(set);   // invariant I2 on the exact path too: a belt beside the cut is graded before the call returns
                 }
-                if (rec.Refused) { rec.UsedMode = DigMode.ExactBoolean; Log(rec); return new List<int>(); }   // impossible result: nothing applied, no grid fall-back
+                if (rec.Refused) {
+                    rec.UsedMode = DigMode.ExactBoolean;
+                    if (deferRefusalCount) _pendingRefusal = rec;
+                    else Log(rec);
+                    return new List<int>();
+                }   // impossible result: nothing applied, no grid fall-back
                 rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
