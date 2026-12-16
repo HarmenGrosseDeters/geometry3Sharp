@@ -56,5 +56,34 @@ namespace geometry3Sharp.Tests
             double a = Run(m, h, 3000, 5, 0).Energy, l = Run(m, h, 3000, 5, 5).Energy;
             Assert.True(Math.Abs(a - l) <= 1e-6 * a, $"{a} {l}");
         }
+    
+        [Fact]
+        public void SimilarityAll_ExactScalesGiveBitIdenticalEnergyAndIterations()
+        {
+            DMesh3 mesh = Bar(out var h);
+            ArapMeshDeformer.ResultInfo R(DMesh3 m, Dictionary<int, Vector3d> hh) { var d = new ArapMeshDeformer(m); d.Options.MaxIterations = 60; d.Options.EnergyTolerance = 0; d.Options.LbfgsHistory = 5; d.Options.LbfgsHalvings = 4; return d.Compute(hh); }
+            var reference = R(mesh, h);
+            foreach (Similarity s in Similarity.All()) {
+                var moved = new DMesh3(mesh);
+                foreach (int v in moved.VertexIndices()) moved.SetVertex(v, s.Apply(mesh.GetVertex(v)));
+                var mapped = new Dictionary<int, Vector3d>(); foreach (var kv in h) mapped[kv.Key] = s.Apply(kv.Value);
+                var res = R(moved, mapped);
+                if (s.IsExact) { Assert.Equal(reference.Status, res.Status); Assert.Equal(reference.Iterations, res.Iterations); Assert.Equal(BitConverter.DoubleToInt64Bits(reference.Energy), BitConverter.DoubleToInt64Bits(res.Energy)); }
+                else Assert.True(Math.Abs(res.Energy - reference.Energy) <= 1e-6 * reference.Energy);
+            }
+        }
+
+        [Fact]
+        public void DisabledPathIsBitIdenticalToTheDefaultAndReuseGivesTheSameBits()
+        {
+            DMesh3 mesh = Bar(out var h);
+            var a = new ArapMeshDeformer(mesh); a.Options.MaxIterations = 40;
+            var b = new ArapMeshDeformer(mesh); b.Options.MaxIterations = 40; b.Options.LbfgsHistory = 0; b.Options.LbfgsHalvings = 4;
+            Assert.Equal(BitConverter.DoubleToInt64Bits(a.Compute(h).Energy), BitConverter.DoubleToInt64Bits(b.Compute(h).Energy));
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 40; d.Options.LbfgsHistory = 5; d.Options.LbfgsHalvings = 4;
+            var r1 = d.Compute(h); var r2 = d.Compute(h);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r1.Energy), BitConverter.DoubleToInt64Bits(r2.Energy));
+            Assert.Equal(r1.Iterations, r2.Iterations);
+        }
     }
 }
