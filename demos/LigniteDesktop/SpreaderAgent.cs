@@ -34,8 +34,10 @@ namespace LigniteDesktop
         /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
         public const double MaxCrawlerSlopeDeg = 7.0;
         /// <summary> the one limit of a spreader crawler's grade (BSW rail and crawler path): the design slope plus the planner's grade tolerance; the move check and the audit (I1) both use it </summary>
+        /// <summary> the baseline (m) over which a crawler grade is judged: the move check looks this far ahead and the audit measures over at least this travelled stretch, like the planner's grade baseline for the excavators </summary>
+        public const double CrawlerGradeBaselineM = 8.0;
         public static double CrawlerGradeLimitDeg => MaxCrawlerSlopeDeg + TerrainPlanner.GradeToleranceDeg;
-        /// <summary> steepest grade measured on the ground between the poses of the BSW and of the crawler over travelled stretches of at least 4 m (independent audit of the moves) </summary>
+        /// <summary> steepest grade measured on the ground between the poses of the BSW and of the crawler over travelled stretches of at least <see cref="CrawlerGradeBaselineM"/> (independent audit of the moves) </summary>
         public double MaxBswGradeDeg { get; private set; }
         public double MaxCrawlerPathGradeDeg { get; private set; }
         Vector2? _auditBsw, _auditSp;
@@ -43,10 +45,10 @@ namespace LigniteDesktop
         {
             if (_auditBsw == null) { _auditBsw = BswPos; _auditSp = Pos; return; }
             double d = Vector2.Distance(BswPos, _auditBsw.Value);
-            if (d < 4.0) return;
+            if (d < CrawlerGradeBaselineM) return;
             double gb = Math.Atan(Math.Abs(store.SampleHeight(BswPos.X, BswPos.Y) - store.SampleHeight(_auditBsw.Value.X, _auditBsw.Value.Y)) / d) * 180.0 / Math.PI;
             double ds = Vector2.Distance(Pos, _auditSp.Value);
-            double gs = ds < 1.0 ? 0.0 : Math.Atan(Math.Abs(store.SampleHeight(Pos.X, Pos.Y) - store.SampleHeight(_auditSp.Value.X, _auditSp.Value.Y)) / ds) * 180.0 / Math.PI;
+            double gs = ds < 0.5 * CrawlerGradeBaselineM ? 0.0 : Math.Atan(Math.Abs(store.SampleHeight(Pos.X, Pos.Y) - store.SampleHeight(_auditSp.Value.X, _auditSp.Value.Y)) / ds) * 180.0 / Math.PI;
             MaxBswGradeDeg = Math.Max(MaxBswGradeDeg, gb); MaxCrawlerPathGradeDeg = Math.Max(MaxCrawlerPathGradeDeg, gs);
             _auditBsw = BswPos; _auditSp = Pos;
         }
@@ -447,7 +449,7 @@ namespace LigniteDesktop
             // Probe over a real crawler-track lookahead (8 m) so tiny 1 m DGM bumps never stall the spreader,
             // while true steep walls/drop-offs along the Kippstrossenband are strictly blocked.
             double lookSign = Math.Sign(delta);
-            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(8.0, Math.Abs(delta)), 0.0, dumpBench.LengthM);
+            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(CrawlerGradeBaselineM, Math.Abs(delta)), 0.0, dumpBench.LengthM);
             double lookDist = Math.Max(1.0, Math.Abs(lookD - BswDistanceM));
 
             Vector2 candBsw = dumpBench.SamplePointAt(lookD);

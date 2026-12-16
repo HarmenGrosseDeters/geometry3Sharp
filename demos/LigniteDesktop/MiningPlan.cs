@@ -587,7 +587,7 @@ namespace LigniteDesktop
             return null;
         }
 
-        /// <summary> I1 for the spreaders: the BSW rail and the crawler path were never driven steeper than <see cref="SpreaderAgent.CrawlerGradeLimitDeg"/> (measured on the ground between poses over 4 m or more). </summary>
+        /// <summary> I1 for the spreaders: the BSW rail and the crawler path were never driven steeper than <see cref="SpreaderAgent.CrawlerGradeLimitDeg"/> (measured on the ground between poses over <see cref="SpreaderAgent.CrawlerGradeBaselineM"/> or more). </summary>
         public static string SpreaderCrawlerGrade(AutoMineCoordinator coord)
         {
             double lim = SpreaderAgent.CrawlerGradeLimitDeg;
