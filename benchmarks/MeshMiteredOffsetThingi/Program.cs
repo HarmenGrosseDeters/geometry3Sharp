@@ -124,6 +124,34 @@ static class Program
                     }
                     row["budget_probe"] = probes;
                 }
+                // #2641 retry probe: a RoundingNotClean refusal without a budget stop is run again with the repair edit order variants 1, 2, 3 (same input, same order)
+                if ((op.Error ?? "").Contains("RoundingNotClean") && !repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
+                    var tries = new List<string>();
+                    foreach (int vr in new[] { 1, 2, 3 }) {
+                        var sw3 = Stopwatch.StartNew();
+                        MiteredOffsetHooks.SetProbeVariant(vr);
+                        var op3 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                        MiteredOffsetHooks.SetCanonicalInputOrder(op3, canonical);
+                        string outcome; bool rescued = false;
+                        try {
+                            if (op3.Compute()) {
+                                rescued = true;
+                                DMesh3 r3 = op3.Result;
+                                string nc = !r3.IsClosed() ? "not closed" : !Invariance.AllFinite(r3) ? "non-finite" : MeshRobustRepair.NotCleanReason(r3, checkSelfIntersections: true);
+                                var rep3 = MiteredOffsetOracle.CheckSampledContainment(mesh, r3, mode, d, miter);
+                                var vt3 = new DMeshAABBTree3(mesh, autoBuild: true);
+                                double vmin3 = double.MaxValue; int below3 = 0;
+                                foreach (int vid in r3.VertexIndices()) { vt3.FindNearestTriangle(r3.GetVertex(vid), out double dq); double q = Math.Sqrt(dq) / d; if (q < vmin3) vmin3 = q; if (q < 0.9) ++below3; }
+                                outcome = $"Success res_tris={r3.TriangleCount} clean={(string.IsNullOrEmpty(nc) ? "yes" : nc)} oracle={(rep3.Passed ? "ok" : "FAIL")} min_vertex_dist_over_d={vmin3:F6} below_0_9={below3}";
+                            }
+                            else outcome = "refused: " + Head(op3.Error ?? "", 120);
+                        } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
+                        finally { MiteredOffsetHooks.SetProbeVariant(0); }
+                        tries.Add($"variant {vr}: {outcome} ({sw3.ElapsedMilliseconds} ms)");
+                        if (rescued) break;
+                    }
+                    row["retry_probe"] = tries;
+                }
                 Emit(row, "refused");
                 return 0;
             }

@@ -11,6 +11,9 @@ namespace geometry3Sharp.Tests
     {
         /// <summary> sets <c>VerifyHook</c>: called with the boolean's result, the input and the distance (work frame) just before the result distances are verified </summary>
         /// <summary> diagnostic for the benchmark driver (#2763): every repair Apply starts with this pair-test budget (0: off) </summary>
+        /// <summary> diagnostic (#2641): repair edit order variant, 0 = off </summary>
+        public static void SetProbeVariant(int v) { MeshRoundingRepair.ProbeVariant = v; }
+
         public static void SetProbeBudget(long maxPairTests) { MeshRoundingRepair.ProbeMaxPairTests = maxPairTests; }
 
         /// <summary> diagnostic for the benchmark driver (#2641): factor on the boolean's rounding drift bound (1 = off)</summary>
