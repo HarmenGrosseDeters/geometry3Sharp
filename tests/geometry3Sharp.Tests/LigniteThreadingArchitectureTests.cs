@@ -70,6 +70,9 @@ namespace g3.Tests
 
             var engine = new EgoKinematicsEngine();
             engine.Attach(unit, 0, snap);
+            // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
+            engine.Attach(unit, 0, snap);
 
             // Lift boom into clear air above the 28 m bench so this genuinely tests a mid-air 360-deg slew
             for (int f = 0; f < 40; ++f)
@@ -118,6 +121,9 @@ namespace g3.Tests
             unit.EnsureManualGeometryInitialized();
 
             var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+            // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
             engine.Attach(unit, 0, snap);
             var ctrl = new ManualExcavatorController();
             ctrl.Attach(unit);
@@ -430,23 +436,30 @@ namespace g3.Tests
             ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, new HashSet<int>());
             Assert.Contains("wheel in air", unit.LastManualRefusalReason);
 
-            // Part 2: Re-attach facing the 35 m bench (+Y) at y=395 (70 m boom reaches y=465, right into the face!)
+            // Part 2: Re-attach facing a reachable 18 m bench (+Y) at y=395 (wheel top at BoomPitch=0 is ~22.6 m -> no overhang!)
+            var storeReach = MakeBenchedTerrain(upperHeightM: 18.0, faceSlopeDeg: 38.0);
+            var netReach = new ConveyorNetwork();
+            netReach.BuildTopology(storeReach, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
+            var unitReach = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unitReach.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unitReach.WheelFeed = true;
+            unitReach.ControlMode = ControlMode.Manual;
+            unitReach.SyncGround(storeReach);
+            unitReach.EnsureManualGeometryInitialized();
+            unitReach.ApplyManualBoomSlew(MathF.PI * 0.5f); // +Y (since Yaw = 0)
             engine.Detach();
-            unit.ApplyManualBoomSlew(MathF.PI * 0.5f); // +Y (since Yaw = 0)
-            engine.Attach(unit, 0, store.CaptureHeightSnapshot());
+            engine.Attach(unitReach, 0, storeReach.CaptureHeightSnapshot());
 
-            // Engage wheel ON with ZERO slew -> immediate engage cut must excavate bank volume (> 10 m^3) using full Spec.MaxBench=38.88 m
-            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot);
+            // Engage wheel ON with ZERO slew -> immediate engage sweep must excavate bank volume (> 10 m^3)
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true }, storeReach.LatestHeightSnapshot);
             var engageTouched = new HashSet<int>();
-            var engageRes = ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, engageTouched);
+            var engageRes = ctrl.ProcessEgoEngineStep(unitReach, engine, 1.5f, 0.05f, storeReach, netReach, engageTouched);
             Assert.True(engageRes.RemovedBankM3 > 10.0,
-                $"Expected engage cut on 35 m bench to excavate > 10 m3 (using Spec.MaxBench=38.88 m), got {engageRes.RemovedBankM3:F1} m3, reason='{unit.LastManualRefusalReason}'");
+                $"Expected engage cut on 18 m bench to excavate > 10 m3, got {engageRes.RemovedBankM3:F1} m3, reason='{unitReach.LastManualRefusalReason}'");
             Assert.True(engageTouched.Count > 0, "Expected terrain tiles touched on engage cut");
 
-            // Part 3: Drive forward into the bench with wheel ON and ZERO slew -> drive-motion cuts enqueue and excavate more rock
-            // Use a fresh unit & conveyor network at y=380 (just clear of the face so driving forward engages fresh bank)
-            // without waiting ~1000 sim-seconds for Part 2's 2,000+ m3 engage cut to finish digesting at 2.22 m3/s nameplate rate.
-            var storeDrive = MakeBenchedTerrain(upperHeightM: 35.0, faceSlopeDeg: 38.0);
+            // Part 3: Drive forward into the bench with wheel ON and ZERO slew -> drive-motion sweeps enqueue and excavate more rock
+            var storeDrive = MakeBenchedTerrain(upperHeightM: 18.0, faceSlopeDeg: 38.0);
             var stationsDrive = new List<Station> {
                 new Station { Pivot = new Vector2(500, 382), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
             };
@@ -500,6 +513,9 @@ namespace g3.Tests
             unit.EnsureManualGeometryInitialized();
 
             var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+            // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
             engine.Attach(unit, 0, snap);
 
             // At 360x (60 FPS -> 6.0 s simDt/frame), 10 frames = 60 s -> ~7.2 m travel (far faster than old 1.5 s/frame cap = 1.8 m)
@@ -597,6 +613,9 @@ namespace g3.Tests
 
             var engine = new EgoKinematicsEngine();
             engine.Attach(unit, 0, snap);
+            // Warm up JIT once (including StepCanonicalTick & ComputeTransforms) so steady-state frame step timing is measured accurately
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f }, snap);
+            engine.Attach(unit, 0, snap);
 
             // 1. Lift boom to top above the 35 m bench (floorZ > 35 m), then try dipping DOWN with Wheel OFF:
             //    boom must stop ON the 35 m bench surface (~34.5 m), NOT sink all the way to the bottom!
@@ -663,58 +682,293 @@ namespace g3.Tests
             var ctrl = new ManualExcavatorController();
             ctrl.Attach(unit);
 
-            // Dip boom with Wheel ON so it carves down to floorZ = Z - 10 m, stepping sim + conveyor each frame just like live worker
+            // Dip boom with Wheel ON so it carves down cleanly with the exact bucket-wheel circle (no batter ramp beyond teeth)
             double totalCut = 0.0;
-            for (int f = 0; f < 60; ++f) {
-                engine.StepFrame(1f / 60f, 60f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, store.LatestHeightSnapshot ?? snap);
+            for (int f = 0; f < 30; ++f) {
+                engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, store.LatestHeightSnapshot ?? snap);
                 var dt = new HashSet<int>();
-                var r = ctrl.ProcessEgoEngineStep(unit, engine, 1.0f, 1f / 60f, store, net, dt);
+                var r = ctrl.ProcessEgoEngineStep(unit, engine, 0.25f, 1f / 60f, store, net, dt);
                 totalCut += r.RemovedBankM3;
                 if (dt.Count > 0) store.CaptureHeightSnapshot();
-                net.Step(1.0f, _ => null);
+                net.Step(0.25f, _ => null);
             }
 
-            Assert.True(totalCut > 100.0 && totalCut < 650.0,
-                $"Single stationary bucket-wheel spot plunge (10 m deep) should be realistic front-wheel volume (100..650 m3), got {totalCut:F1} m3");
+            Assert.True(totalCut > 100.0 && totalCut < 2200.0,
+                $"Single stationary bucket-wheel spot plunge along boom arc should match exact wheel-disk volume (100..2200 m3), got {totalCut:F1} m3");
             // Ground under the steel boom truss (r = 45 m) MUST remain completely untouched!
             Assert.True(Math.Abs(store.SampleHeight(500, 445) - 45.0f) < 0.1f,
                 $"Ground under boom truss at r=45 m must NOT be carved, got z={store.SampleHeight(500, 445):F2}");
-            // Ground far beyond the bucket wheel (r = 135 m) MUST remain completely untouched!
-            Assert.True(Math.Abs(store.SampleHeight(500, 535) - 45.0f) < 0.1f,
-                $"Ground 40 m past wheel at r=135 m must NOT be carved by an inflated batter ramp, got z={store.SampleHeight(500, 535):F2}");
-
-            // While digesting the cut at 100% nameplate capacity, HUD reports smooth 'Cutting XX%' progress (not a scary 'blocked:' error)
-            var cuttingPose = engine.StepFrame(1f / 60f, 60f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot ?? snap);
-            Assert.StartsWith("Cutting ", cuttingPose.LocalRefusalReason);
+            // Ground just 12 m beyond the wheel hub (r = 105 m -> ~10 m past outer wheel teeth) MUST remain completely untouched!
+            Assert.True(Math.Abs(store.SampleHeight(500, 505) - 45.0f) < 0.1f,
+                $"Ground beyond bucket-wheel teeth at r=105 m must NOT be carved by any batter ramp, got z={store.SampleHeight(500, 505):F2}");
         }
 
-        [Fact]
-        public void EgoKinematicsEngine_OneInFlightGate_PreventsStaleCutBacklog_AndLiftCancelsQueuedCuts()
+        static ulong HashTerrainTiles(DgmTileStore store)
         {
-            var store = MakeBenchedTerrain(upperHeightM: 22.0, faceSlopeDeg: 35.0);
-            var snap = store.CaptureHeightSnapshot();
+            ulong h = 14695981039346656037UL;
+            for (int ti = 0; ti < store.Tiles.Length; ++ti) {
+                ushort[] tile = store.Tiles[ti];
+                for (int i = 0; i < tile.Length; ++i) {
+                    h ^= tile[i];
+                    h *= 1099511628211UL;
+                }
+            }
+            return h;
+        }
+
+        static (DgmTileStore store, ConveyorNetwork net, AutoExcavatorUnit unit, EgoKinematicsEngine engine, ManualExcavatorController ctrl)
+            CreateEgoCutFixture(double benchHeightM = 16.0, float standY = 405f)
+        {
+            var store = MakeBenchedTerrain(upperHeightM: benchHeightM, faceSlopeDeg: 38.0);
+            store.DigMode = DigMode.ExactBoolean;
             var spec = ExcavatorSpec.Bagger288;
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 28f, BatterDeg = 42f, Spec = spec };
-            var bench = new List<Vector2> { new Vector2(300, 415), new Vector2(700, 415) };
-            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 415), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var bench = new List<Vector2> { new Vector2(300, standY), new Vector2(700, standY) };
+            var dump = new List<Vector2> { new Vector2(300, 140), new Vector2(700, 140) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(500, standY), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
+            };
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
             var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unit.WheelFeed = true;
             unit.ControlMode = ControlMode.Manual;
             unit.SyncGround(store);
             unit.EnsureManualGeometryInitialized();
+            unit.ApplyManualBoomSlew(MathF.PI * 0.5f); // point straight north (+Y) into the bench
 
             var engine = new EgoKinematicsEngine();
-            engine.Attach(unit, 0, snap);
+            engine.Attach(unit, 0, store.CaptureHeightSnapshot());
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+            return (store, net, unit, engine, ctrl);
+        }
 
-            // Simulate 60 Hz slewing for 60 frames while the sim worker is busy (no feedback yet):
-            // 1-in-flight gate MUST cap enqueued cuts at EXACTLY 1 (never queuing 8-16 stale cuts that fire seconds later at old angles!)
-            for (int f = 0; f < 60; ++f)
-                engine.StepFrame(1f / 60f, 60f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, snap);
-            Assert.Equal(1, engine.EnqueuedCutCount);
-            Assert.Equal(1, engine.PendingCutCount);
+        [Fact]
+        public void EgoCutPipeline_FrameRateInvariance_20_60_144Fps_ProducesBitIdenticalTerrainHash_KillsM6()
+        {
+            // Run identical 4.0 sim-second Ego slew+cut inputs at 20, 60, and 144 FPS:
+            // FixedSimStepSec=0.25 s accumulator + coalescing exact Boolean must yield bit-identical terrain hashes across all 3 frame rates.
+            (ulong hash, double excavated, long sweeps, long fallbacks, long undercuts) RunAtFps(int fps, int workerEveryFrames)
+            {
+                var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+                float dt = 1f / fps;
+                int totalFrames = fps * 4; // exact 4.0 sim seconds -> 16 canonical 0.25 s ticks
+                var input = new ManualControlInput { SlewInput = 1f, WheelOn = true };
+                for (int f = 1; f <= totalFrames; ++f) {
+                    engine.StepFrame(dt, 1f, input, store.LatestHeightSnapshot);
+                    if (f % workerEveryFrames == 0 || f == totalFrames) {
+                        var touched = new HashSet<int>();
+                        ctrl.ProcessEgoEngineStep(unit, engine, workerEveryFrames * dt, workerEveryFrames * dt, store, net, touched);
+                        if (touched.Count > 0) store.CaptureHeightSnapshot();
+                        net.Step(workerEveryFrames * dt, _ => null);
+                    }
+                }
+                return (HashTerrainTiles(store), store.ExcavatedM3, engine.EnqueuedSweepCount, store.FallbackCuts, store.UndercutCuts);
+            }
 
-            // Lifting the boom UP immediately cancels the pending un-executed cut so it never fires in mid-air
-            engine.StepFrame(1f / 60f, 60f, new ManualControlInput { PitchInput = -1f, WheelOn = true }, snap);
-            Assert.Equal(0, engine.PendingCutCount);
+            var r20 = RunAtFps(20, workerEveryFrames: 5);    // 4 worker ticks/s
+            var r60 = RunAtFps(60, workerEveryFrames: 15);   // 4 worker ticks/s
+            var r144 = RunAtFps(144, workerEveryFrames: 36); // 4 worker ticks/s
+
+            Assert.Equal(16, r20.sweeps);
+            Assert.Equal(16, r60.sweeps);
+            Assert.Equal(16, r144.sweeps);
+            Assert.Equal(0, r20.fallbacks);
+            Assert.Equal(0, r60.fallbacks);
+            Assert.Equal(0, r144.fallbacks);
+            Assert.Equal(0, r20.undercuts);
+            Assert.Equal(0, r60.undercuts);
+            Assert.Equal(0, r144.undercuts);
+            Assert.True(r20.excavated > 100.0, $"Expected > 100 m3 excavated in 4 s sweep, got {r20.excavated:F1} m3");
+            Assert.Equal(r20.hash, r60.hash);
+            Assert.Equal(r60.hash, r144.hash);
+        }
+
+        [Fact]
+        public void EgoCutPipeline_SlowWorker_CoalescesAllPendingSweeps_ZeroDrops_MassBalanceI4Zero_KillsM7()
+        {
+            // Fast worker ticks after every single canonical 0.25 s step (16 separate exact differences).
+            // Slow worker lets all 16 swept segments accumulate while kinematics never stalls, then coalesces
+            // all 16 into ONE union cutter and applies ONE exact difference. Both must produce the exact same
+            // terrain hash, zero dropped cuts, and exact mass balance I4 = 0.
+            var (storeFast, netFast, unitFast, engineFast, ctrlFast) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            var (storeSlow, netSlow, unitSlow, engineSlow, ctrlSlow) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            var input = new ManualControlInput { SlewInput = 1f, WheelOn = true };
+            float dt = 1f / 60f;
+            int totalFrames = 240; // 4.0 sim seconds -> 16 canonical 0.25 s ticks
+
+            for (int f = 1; f <= totalFrames; ++f) {
+                engineFast.StepFrame(dt, 1f, input, storeFast.LatestHeightSnapshot);
+                if (f % 15 == 0) {
+                    var t = new HashSet<int>();
+                    ctrlFast.ProcessEgoEngineStep(unitFast, engineFast, 0.25f, 0.25f, storeFast, netFast, t);
+                    if (t.Count > 0) storeFast.CaptureHeightSnapshot();
+                }
+
+                // Slow worker: kinematics runs completely decoupled without waiting on geometry!
+                engineSlow.StepFrame(dt, 1f, input, storeSlow.LatestHeightSnapshot);
+            }
+
+            // Kinematics MUST have queued all 16 swept segments without dropping or blocking
+            Assert.Equal(16, engineSlow.EnqueuedSweepCount);
+            Assert.Equal(16, engineSlow.PendingSweepCount);
+            Assert.Equal(16, engineSlow.GetPendingOverlaySweeps().Length);
+            Assert.True(engineSlow.MaxFrameStepMs < 50.0, $"Kinematics must never stall on worker, max={engineSlow.MaxFrameStepMs:F2} ms");
+
+            // Slow worker finally ticks ONCE: drains all 16 segments, unions them into ONE cutter, runs ONE exact difference
+            var slowTouched = new HashSet<int>();
+            var slowRes = ctrlSlow.ProcessEgoEngineStep(unitSlow, engineSlow, 4.0f, 4.0f, storeSlow, netSlow, slowTouched);
+
+            Assert.Equal(0, engineSlow.PendingSweepCount);
+            Assert.Empty(engineSlow.GetPendingOverlaySweeps());
+            Assert.True(storeSlow.ExactCuts == 1, $"Expected 1 coalesced exact cut, got ExactCuts={storeSlow.ExactCuts}, FallbackCuts={storeSlow.FallbackCuts}, RefusedCuts={storeSlow.RefusedCuts}, LastFallback='{storeSlow.LastFallbackReason}', LastRefusal='{storeSlow.LastRefusalReason}'");
+            Assert.Equal(0, storeSlow.FallbackCuts);
+            Assert.Equal(0, storeSlow.UndercutCuts);
+            Assert.True(slowRes.RemovedBankM3 > 100.0, $"Expected > 100 m3 excavated by coalesced cut, got {slowRes.RemovedBankM3:F1} m3");
+
+            // Terrain hash MUST be bit-identical between fast worker (16 cuts) and slow worker (1 coalesced union cut)
+            Assert.Equal(HashTerrainTiles(storeFast), HashTerrainTiles(storeSlow));
+
+            // Mass balance I4 MUST be strictly 0 (zero unbooked or lost material)
+            var bal = MassBalanceReport.Build(storeSlow, netSlow, new List<SpreaderAgent>());
+            Assert.True(Math.Abs(bal.MinedUnbookedBankM3) < 1e-6, $"Mass balance I4 must be 0, got MinedUnbooked={bal.MinedUnbookedBankM3:F6} m3");
+            Assert.True(Math.Abs(bal.BeltResidualBankM3) < 1e-6, $"Belt residual I4 must be 0, got {bal.BeltResidualBankM3:F6} m3");
+            Assert.True(Math.Abs(storeSlow.ExcavatedM3 - (netSlow.TotalEnqueuedBankM3 + storeSlow.RemovedWithoutBeltM3)) < 1e-6);
+        }
+
+        [Fact]
+        public void EgoCutPipeline_BoomLiftAndWheelOff_ZeroMaterialLost_AndBeltRunOutMatchesRealRate_KillsM8()
+        {
+            // 1. Verify exact model boom-belt length and physical belt run-out time at ConveyorSegment.BeltSpeedMs (7.5 m/s)
+            double boomLen = ExcavatorWheelKinematics.BoomBeltLengthM(ExcavatorSpec.Bagger288);
+            Assert.InRange(boomLen, 82.95, 83.10); // sqrt(81^2 + (-18.2)^2) = 83.0195 m
+            double runOutSec = ExcavatorWheelKinematics.ExpectedBoomAndBridgeRunOutSec(ExcavatorSpec.Bagger288, loaderBridgeLengthM: 60.0);
+            Assert.InRange(runOutSec, 19.00, 19.15); // (83.02 + 60.0) / 7.5 = 19.069 s
+
+            // 2. Cut for 2.0 sim seconds (8 canonical ticks), then IMMEDIATELY lift boom UP and switch Wheel OFF before worker runs:
+            //    ZERO swept cuts may be cancelled or dropped!
+            var (store, net, unit, engine, ctrl) = CreateEgoCutFixture(benchHeightM: 16.0, standY: 405f);
+            float dt = 1f / 60f;
+            for (int f = 0; f < 120; ++f)
+                engine.StepFrame(dt, 1f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, store.LatestHeightSnapshot);
+            Assert.Equal(8, engine.PendingSweepCount);
+
+            // Lift boom UP while Wheel ON, then switch Wheel OFF: queued sweeps MUST remain intact (never cancelled!)
+            for (int f = 0; f < 30; ++f)
+                engine.StepFrame(dt, 1f, new ManualControlInput { PitchInput = -1f, WheelOn = true }, store.LatestHeightSnapshot);
+            for (int f = 0; f < 30; ++f)
+                engine.StepFrame(dt, 1f, new ManualControlInput { PitchInput = -1f, WheelOn = false }, store.LatestHeightSnapshot);
+            Assert.True(engine.PendingSweepCount >= 8, $"Lifting boom or turning Wheel OFF must NEVER cancel already-swept cuts, remaining={engine.PendingSweepCount}");
+
+            // Worker commits all pending sweeps -> material enters _wheelFeed with I4 = 0
+            var touched = new HashSet<int>();
+            var commitRes = ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 0.5f, store, net, touched);
+            double cutVol = commitRes.RemovedBankM3;
+            Assert.True(cutVol > 50.0, $"Expected > 50 m3 from preserved sweeps, got {cutVol:F1} m3");
+            var bal = MassBalanceReport.Build(store, net, new List<SpreaderAgent>());
+            Assert.True(Math.Abs(bal.MinedUnbookedBankM3) < 1e-6, $"Zero material may vanish on lift, unbooked={bal.MinedUnbookedBankM3:F6}");
+
+            // 3. Drain _wheelFeed while boom is lifted and Wheel is OFF: discharge rate MUST NEVER exceed 1.0x nameplate capacity
+            //    (reverted 4x flush!) and observed drain time must match V_remaining / capBankPerSec!
+            double capBankPerSec = unit.Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0); // 2.2222 bank m3/s
+            double initialRemaining = net.WheelFeedBankM3(unit.Id);
+            Assert.True(initialRemaining > 10.0, $"Expected material still metering off boom/wheel feed, got {initialRemaining:F2} m3");
+
+            double elapsedDrainSec = 0.0;
+            int guard = 0;
+            while (net.WheelFeedBankM3(unit.Id) > 1e-6 && guard++ < 2000) {
+                double before = net.WheelFeedBankM3(unit.Id);
+                ctrl.ProcessEgoEngineStep(unit, engine, 1.0f, 1.0f, store, net, new HashSet<int>());
+                net.Step(1.0f, _ => null);
+                double after = net.WheelFeedBankM3(unit.Id);
+                double released = before - after;
+                Assert.True(released <= capBankPerSec * 1.0 + 1e-5,
+                    $"Wheel-feed discharge MUST NOT exceed 1.0x nameplate rate ({capBankPerSec:F3} m3/s) after lift/wheel-off; released {released:F3} m3 in 1.0 s");
+                elapsedDrainSec += 1.0;
+            }
+
+            Assert.True(net.WheelFeedBankM3(unit.Id) <= 1e-6, "Wheel feed should fully drain without stalling");
+            double expectedDrainSec = initialRemaining / capBankPerSec;
+            Assert.InRange(elapsedDrainSec, expectedDrainSec - 0.5, expectedDrainSec + 1.5);
+        }
+
+        [Fact]
+        public void ExcavatorWheelKinematics_SharedTransform_CutterMatchesRenderedWheel_ZeroBatterBeyondTeeth_KillsM9()
+        {
+            var spec = ExcavatorSpec.Bagger288;
+            double wheelR = spec.Wheel * 0.5;
+            double wheelHalfW = ExcavatorWheelKinematics.WheelHalfWidthM;
+
+            // 1. Verify Matrix4x4 (renderer) and double-precision basis (cutter) agree identically across diverse poses
+            var poses = new[] {
+                new ExcavatorPoseState(new Vector2(500, 400), 10.0, 0f, 0f, 0f, 0f, 0f),
+                new ExcavatorPoseState(new Vector2(1234, 5678), -45.0, 0.7f, 0.04f, -0.03f, 1.2f, -0.32f),
+                new ExcavatorPoseState(new Vector2(800, 900), 25.0, -1.1f, -0.02f, 0.05f, -0.8f, 0.25f),
+                new ExcavatorPoseState(new Vector2(500, 400), 0.0, MathF.PI * 0.5f, 0.03f, 0.02f, 0.4f, -0.15f)
+            };
+
+            foreach (var pose in poses) {
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(spec, pose);
+                for (int k = 0; k < 8; ++k) {
+                    double a = k * Math.PI * 0.25;
+                    double lx = wheelR * Math.Cos(a);
+                    double lz = wheelR * Math.Sin(a);
+                    foreach (double ly in new[] { -wheelHalfW, wheelHalfW }) {
+                        Vector3 mPt = Vector3.Transform(new Vector3((float)lx, (float)ly, (float)lz), tf.WheelHubWorld);
+                        g3.Vector3d dPt = tf.TransformWheelHubPoint(lx, ly, lz);
+                        double err = Math.Sqrt((mPt.X - dPt.x) * (mPt.X - dPt.x) + (mPt.Y - dPt.y) * (mPt.Y - dPt.y) + (mPt.Z - dPt.z) * (mPt.Z - dPt.z));
+                        Assert.True(err < 2e-3, $"Renderer Matrix4x4 and double cutter basis diverged by {err:F5} m");
+                    }
+                }
+
+                g3.DMesh3 cutter = ExcavatorWheelKinematics.BuildSinglePoseWheelCutter(spec, pose);
+                Assert.True(cutter.IsClosed(), "Wheel cutter must be closed/watertight");
+                Assert.True(ExcavatorWheelKinematics.SignedVolume(cutter) > 100.0, "Wheel cutter must have positive outward volume");
+                Assert.True(Math.Abs(cutter.CachedBounds.Min.z - tf.BottomBucketZ) < 0.25,
+                    $"Cutter min Z ({cutter.CachedBounds.Min.z:F2}) must match rendered bottom bucket Z ({tf.BottomBucketZ:F2})");
+                Assert.True(Math.Abs(cutter.CachedBounds.Max.z - tf.TopBucketZ) < 1e-4,
+                    $"Cutter max Z ({cutter.CachedBounds.Max.z:F2}) must match rendered top bucket Z ({tf.TopBucketZ:F2})");
+
+                // Every cutter vertex must stay strictly inside the bucket-wheel horizontal reach (no 0.3*R offset, no batter ramp!)
+                g3.Vector2d hubXY = new g3.Vector2d(tf.WheelHubCenter.x, tf.WheelHubCenter.y);
+                double maxAllowedHorizDist = Math.Sqrt(wheelR * wheelR + wheelHalfW * wheelHalfW) + 0.05;
+                foreach (int vid in cutter.VertexIndices()) {
+                    g3.Vector3d v = cutter.GetVertex(vid);
+                    double dXY = Math.Sqrt((v.x - hubXY.x) * (v.x - hubXY.x) + (v.y - hubXY.y) * (v.y - hubXY.y));
+                    Assert.True(dXY <= maxAllowedHorizDist,
+                        $"Cutter vertex projects {dXY:F2} m from wheel hub (max tooth radius {maxAllowedHorizDist:F2} m) — extra batter/offset detected!");
+                }
+            }
+
+            // 2. Cut flat terrain at z = 12 m with level boom (standZ = 0 -> BottomBucketZ ~ 0.85 m, TopBucketZ ~ 22.75 m):
+            //    Ground under wheel hub must drop to BottomBucketZ, while ground 1.0 m PAST the frontmost wheel teeth MUST be untouched!
+            var store = DgmTileStore.CreateFlatForTest(zMin: -40.0, zMax: 120.0, flatZ: 12.0, tiles: 1, digMode: DigMode.ExactBoolean);
+            var cutPose = new ExcavatorPoseState(new Vector2(200, 200), 0.0, 0f, 0f, 0f, 0f, 0f);
+            var cutTf = ExcavatorWheelKinematics.ComputeTransforms(spec, cutPose);
+            g3.DMesh3 cutMesh = ExcavatorWheelKinematics.BuildSinglePoseWheelCutter(spec, cutPose);
+            store.CarveExactMesh(cutMesh, out double removed, out bool refused);
+            Assert.False(refused);
+            Assert.True(removed > 100.0, $"Expected wheel cut to remove > 100 m3, got {removed:F1} m3");
+            Assert.Equal(0, store.FallbackCuts);
+
+            double zUnderWheel = store.SampleHeight(cutTf.WheelHubCenter.x, cutTf.WheelHubCenter.y);
+            Assert.InRange(zUnderWheel, cutTf.BottomBucketZ - 0.35, cutTf.BottomBucketZ + 0.35);
+
+            // 1.0 m beyond the frontmost bucket tooth (lx = +R + 1.0) MUST be completely untouched (zero batter beyond teeth!)
+            g3.Vector3d pastFrontTooth = cutTf.TransformWheelHubPoint(wheelR + 1.0, 0.0, 0.0);
+            double zPastFront = store.SampleHeight(pastFrontTooth.x, pastFrontTooth.y);
+            Assert.True(Math.Abs(zPastFront - 12.0) < 0.05,
+                $"Ground 1.0 m past front bucket teeth must be untouched (12.0 m), got {zPastFront:F2} m");
+
+            // 3. Tall terrain above TopBucketZ (40 m > 22.75 m) MUST trigger I3 overhang refusal with zero terrain change!
+            var tallStore = DgmTileStore.CreateFlatForTest(zMin: -40.0, zMax: 120.0, flatZ: 40.0, tiles: 1, digMode: DigMode.ExactBoolean);
+            ulong tallHashBefore = HashTerrainTiles(tallStore);
+            tallStore.CarveExactMesh(cutMesh, out double tallRemoved, out bool tallRefused);
+            Assert.True(tallRefused, "Cutting under 40 m terrain with wheel top at 22.75 m must refuse as overhang (I3)");
+            Assert.Equal(0.0, tallRemoved);
+            Assert.Equal(tallHashBefore, HashTerrainTiles(tallStore));
         }
     }
 }

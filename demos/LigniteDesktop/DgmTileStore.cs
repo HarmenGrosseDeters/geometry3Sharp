@@ -881,6 +881,137 @@ namespace LigniteDesktop
             return new List<int>(touched);
         }
 
+        /// <summary>
+        /// Cuts the terrain with an arbitrary closed, watertight <see cref="g3.DMesh3"/> cutter derived directly
+        /// from <see cref="ExcavatorWheelKinematics"/> (no hand-copied polar sector or extra batter ramp).
+        /// In <see cref="DigMode.ExactBoolean"/> runs <see cref="ExactDigWorld.TryCutMesh"/>; in
+        /// <see cref="DigMode.HeightGrid"/> (or on Boolean fallback) ray-casts the exact cutter mesh onto the grid.
+        /// Enforces I3 overhang refusal cleanly before mutating any cell unless <paramref name="allowOverhang"/> is true
+        /// (explicit opt-in REALLY Fun Mode).
+        /// </summary>
+        public List<int> CarveExactMesh(
+            g3.DMesh3 cutter,
+            out double removedM3,
+            out bool refusedOverhang,
+            bool allowOverhang = false,
+            bool enforceProtectedLines = true)
+        {
+            removedM3 = 0.0;
+            refusedOverhang = false;
+            if (Tiles == null || cutter == null || cutter.TriangleCount < 4)
+                return new List<int>();
+
+            var rec = new DigCutRecord {
+                Seq = ++_digSeq,
+                RequestedMode = DigMode,
+                UsedMode = DigMode.HeightGrid,
+                CutterTriangles = cutter.TriangleCount
+            };
+            bool exactTried = false;
+            if (DigMode == DigMode.ExactBoolean) {
+                exactTried = true;
+                ExactWorld ??= new ExactDigWorld(this);
+                var set = new HashSet<int>();
+                if (ExactWorld.TryCutMesh(cutter, ref rec, set, out double booked, allowOverhang)) {
+                    removedM3 = booked;
+                    Log(rec);
+                    return enforceProtectedLines ? EnforceProtectedLines(set) : new List<int>(set);
+                }
+                if (rec.Refused) {
+                    refusedOverhang = true;
+                    rec.UsedMode = DigMode.ExactBoolean;
+                    Log(rec);
+                    return new List<int>();
+                }
+                if (rec.Reason == "empty cutter" || rec.Reason == "outside terrain") {
+                    return new List<int>();
+                }
+                rec.FellBack = true;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var touched = CarveMeshHeightGrid(cutter, allowOverhang, enforceProtectedLines, out removedM3, out refusedOverhang);
+            if (!exactTried) rec.Ms = sw.Elapsed.TotalMilliseconds; else rec.Ms += sw.Elapsed.TotalMilliseconds;
+            if (refusedOverhang) {
+                rec.Refused = true;
+                rec.Reason = "the cut would leave ground overhanging the bucket wheel";
+                Log(rec);
+                return new List<int>();
+            }
+            rec.UsedMode = DigMode.HeightGrid;
+            rec.GridRemovedM3 = removedM3;
+            Log(rec);
+            return touched;
+        }
+
+        List<int> CarveMeshHeightGrid(
+            g3.DMesh3 cutter,
+            bool allowOverhang,
+            bool enforceProtectedLines,
+            out double removedM3,
+            out bool refusedOverhang)
+        {
+            removedM3 = 0.0;
+            refusedOverhang = false;
+            int maxX = (int)WidthMetres - 1, maxY = (int)HeightMetres - 1;
+            var foot = ExactDigWorld.MeshFootprint(cutter, maxX, maxY);
+            if (foot.Count == 0) return new List<int>();
+
+            var tree = new g3.DMeshAABBTree3(cutter, true);
+            var bb = cutter.CachedBounds;
+            double zRay = Math.Max(ZMax, bb.Max.z) + 10.0;
+            double span = Math.Max(1.0, ZMax - ZMin);
+            var scratch = new List<int>(16);
+            var hits = new List<double>(16);
+            var edits = new List<(int x, int y, double zBot)>(foot.Count);
+
+            // Pass 1: evaluate cutter intervals and check I3 overhangs before mutating any cell
+            int minX = int.MaxValue, maxXv = int.MinValue, minY = int.MaxValue, maxYv = int.MinValue;
+            for (int i = 0; i < foot.Count; ++i) {
+                var (x, y) = foot[i];
+                double cx = x + 0.5, cy = y + 0.5;
+                var ray = new g3.Ray3d(new g3.Vector3d(cx, cy, zRay), new g3.Vector3d(0, 0, -1));
+                scratch.Clear();
+                tree.FindAllHitTriangles(ray, scratch);
+                if (scratch.Count < 2) continue;
+                hits.Clear();
+                for (int k = 0; k < scratch.Count; ++k) {
+                    var q = g3.MeshQueries.TriangleIntersection(cutter, scratch[k], ray);
+                    if (q.Find()) hits.Add(zRay - q.RayParameter);
+                }
+                if (hits.Count < 2) continue;
+                hits.Sort();
+                double zBot = hits[0];
+                double zTop = hits[hits.Count - 1];
+                double cur = CellHeight(x, y);
+                if (cur <= zBot + 0.02) continue;
+                if (!allowOverhang && cur > zTop + 0.25) {
+                    refusedOverhang = true;
+                    return new List<int>();
+                }
+                edits.Add((x, y, zBot));
+                if (x < minX) minX = x;
+                if (x > maxXv) maxXv = x;
+                if (y < minY) minY = y;
+                if (y > maxYv) maxYv = y;
+            }
+
+            if (edits.Count == 0) return new List<int>();
+
+            // Pass 2: apply height drops and book removed class volumes
+            var touched = new HashSet<int>();
+            for (int i = 0; i < edits.Count; ++i) {
+                var (x, y, zBot) = edits[i];
+                if (ApplyCutHeight(x, y, Math.Max(zBot, ZMin + 1.0), span, touched, out double drop, book: true))
+                    removedM3 += drop;
+            }
+            if (removedM3 > 0.0) {
+                ExcavatedM3 += removedM3;
+                ExactWorld?.InvalidateRegion(minX, maxXv, minY, maxYv);
+            }
+            return enforceProtectedLines ? EnforceProtectedLines(touched) : new List<int>(touched);
+        }
+
 
         // ------------------------------------------------------------------ digging mode (exact Boolean or height grid)
 

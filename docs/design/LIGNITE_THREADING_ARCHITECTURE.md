@@ -85,3 +85,35 @@ A 0.25 h sub-scope breakdown (`record --hours 0.25 --ui --perf-census`) isolated
 - **`backgroundJobs`**: `planSubmitted = 5`, `planCommitted = 3`, `planRejectedStale = 2`
 - **Tests**: `41/41` passing (`LigniteThreadingArchitectureTests`, `ManualExcavatorTests`, `MachineModelLoaderTests`, `McpBridgeServerTests`), Release `LigniteDesktop` + `TerrainDigBenchmark` + `net48` compatibility build all `0 errors`.
 
+## 4. Decoupled Coalescing Swept-Wheel Cut Pipeline & Shared Transform
+
+### A. Symptom Patches Reverted & Exact Belt Run-Out Math
+1. **Reverted `"lift/Space cancels queued cuts"`**: Swept cuts occurred physically at that boom angle; cancelling them violated mass conservation. Zero swept segments are ever dropped on boom lift or Wheel OFF.
+2. **Reverted `"4× residual flush"`**: `ManualExcavatorController.ProcessEgoEngineStep` meters `_wheelFeed` onto the face belt strictly at `<= 1.0× capBankPerSec * effSeconds`. Nothing exceeds nameplate (`10,000 loose m³/h / 1.25 = 8,000 bank m³/h = 2.222 bank m³/s`, `× 0.80 = 1.778 bank m³/s`) or belt speed (`7.5 m/s`).
+3. **Reverted `"1-in-flight gate"`**: `EgoKinematicsEngine` never waits for `LastProcessedCutSeq` or Boolean completion; the sweep queue is unbounded and FIFO.
+4. **Exact Belt Run-Out Constants (`ExcavatorWheelKinematics`)**:
+   - Boom belt length (Bagger 288, pivot `(4, 0, 30)` to wheel hub `(85 - 4, 0, 21.6/2 + 1 - 30)`): `L_boom = sqrt(81² + (-18.2)²) = 83.02 m`.
+   - Loader bridge (`Beladegeraet`, `ConveyorNetwork`): `L_bridge <= 140 m` (typical bench offset `40..90 m`; `L_boom + L_bridge ≈ 123..173 m`, max `223 m`).
+   - Belt speed (`ConveyorSegment.BeltSpeedMs`): `7.5 m/s`.
+   - Expected physical boom+bridge run-out at `7.5 m/s`: `16.4..23.1 sim s` (`19.07 sim s` at `60 m` bridge; max `29.7 sim s` at `140 m` bridge).
+
+### B. One Source of Truth for Wheel Pose & Swept-Circle Cutter
+- **`ExcavatorWheelKinematics.ComputeTransforms`**: Single articulated transform hierarchy (`UndercarriageWorld -> SuperstructureWorld -> BoomWorld -> WheelHubWorld -> WheelWorld`) plus exact double-precision hub center and basis vectors (`WheelRadialDir`, `WheelAxis`, `WheelUpDir`, `BottomBucketZ`, `TopBucketZ`).
+- Called identically by `Dx11Viewport` (`DrawExcavatorAt`, `GetActiveCamera`, `EmitWheelDust`), `EgoKinematicsEngine` (`SampleWheelTerrainPeak`, `ComputeBottomBucketZ`), and the Boolean cutter (`BuildSinglePoseWheelCutter`, `BuildSweepSegmentCutter`, `CoalesceSweepCutters`).
+- **Swept-circle cutter (`BuildSweepSegmentCutter`)**: Exact Beneath-Beyond 3D convex hull (`ExactPredicates.Orient3d`) of the transformed lower-semicircle bucket-wheel vertices at `StartPose` and `EndPose` plus their vertical projections to `TopBucketZ`. Zero `0.3·R` toe constant, zero batter face beyond the teeth, guaranteed closed/manifold/outward-oriented, zero false overhangs inside `[BottomBucketZ, TopBucketZ]`, and true I3 overhang refusal whenever ground stands above `TopBucketZ`.
+
+### C. Fixed-Timestep Recording, Coalescing Union, and Pending-Sweep Overlay
+- **`EgoKinematicsEngine`**: Accumulates `simDt` in `double` and advances canonical physics strictly on `FixedSimStepSec = 0.25 s` ticks (emits `WheelSweepSegment` with `SimTimeStart`/`SimTimeEnd`, `StartPose`, `EndPose` into an unbounded FIFO queue; non-mutating visual preview keeps 60/144 Hz rendering fluid between canonical ticks).
+- **`ManualExcavatorController.ProcessEgoEngineStep` + `ExactDigWorld.TryCutMesh`**: Drains ALL pending `WheelSweepSegment`s per worker tick, combines them into ONE closed union cutter via balanced-tree `ExactMeshBoolean.Operations.Union` (with O(V) disjoint-AABB fast path), and runs ONE exact terrain difference per worker tick (with deterministic binary-split fallback if a multi-segment Realistic batch hits an I3 overhang).
+- **Display latency closure**: `Dx11Viewport.SetPendingEgoSweeps` renders uncommitted sweeps from `EgoKinematicsEngine.GetPendingOverlaySweeps()` as a translucent cut-front overlay that clears automatically once `LastProcessedCutSeq` advances.
+
+### D. Hand Mutants M6–M9 (All Verified Killed)
+
+| Mutant | Mutation | Killing Test (`LigniteThreadingArchitectureTests`) |
+|---|---|---|
+| **M6** | Step canonical kinematics directly on `realDt * scale` instead of `FixedSimStepSec` | `EgoCutPipeline_FrameRateInvariance_20_60_144Fps_ProducesBitIdenticalTerrainHash_KillsM6` |
+| **M7** | Cap sweep queue at depth 1 (reintroducing 1-in-flight drop) | `EgoCutPipeline_SlowWorker_CoalescesAllPendingSweeps_ZeroDrops_MassBalanceI4Zero_KillsM7` |
+| **M8** | Reintroduce `4×` `_wheelFeed` flush when `!wheelOn` | `EgoCutPipeline_BoomLiftAndWheelOff_ZeroMaterialLost_AndBeltRunOutMatchesRealRate_KillsM8` |
+| **M9** | Add `+0.30 * R` toe offset past the front bucket wheel teeth | `ExcavatorWheelKinematics_SharedTransform_CutterMatchesRenderedWheel_ZeroBatterBeyondTeeth_KillsM9` |
+
+

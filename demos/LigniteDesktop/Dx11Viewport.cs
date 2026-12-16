@@ -979,7 +979,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11ShaderResourceView _deltaSRV;
         readonly short[] _deltaBuf = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
 
-        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
+        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB, _pendingSweepVB, _pendingSweepIB;
+        int _pendingSweepIdx;
+        (int count, long firstSeq, long lastSeq) _pendingSweepSig;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         bool _useExternalExcavator;
         MachineSplitTier _extSplitTier = MachineSplitTier.RigidFallback;
@@ -1053,19 +1055,44 @@ float4 PSMain(PSIn i) : SV_TARGET
             _egoVisY = pose.Pos.Y;
             _egoVisZ = pose.Z;
             _egoVisYaw = pose.Yaw;
+            _egoVisPitch = pose.GroundPitch;
+            _egoVisRoll = pose.GroundRoll;
             _egoVisSlew = pose.BoomSlew;
             _egoVisBoomPitch = pose.BoomPitch;
             _egoVisWheelSpin = pose.WheelSpin;
-            if (heightSnap != null) {
-                float c = MathF.Cos(pose.Yaw), s = MathF.Sin(pose.Yaw);
-                float zf = heightSnap.SampleHeight(pose.Pos.X + c * 24f, pose.Pos.Y + s * 24f);
-                float zb = heightSnap.SampleHeight(pose.Pos.X - c * 24f, pose.Pos.Y - s * 24f);
-                float zl = heightSnap.SampleHeight(pose.Pos.X - s * 20f, pose.Pos.Y + c * 20f);
-                float zr = heightSnap.SampleHeight(pose.Pos.X + s * 20f, pose.Pos.Y - c * 20f);
-                _egoVisPitch = MathF.Atan2(zf - zb, 48f);
-                _egoVisRoll = MathF.Atan2(zl - zr, 40f);
-            }
             _egoVisInit = true;
+        }
+
+        /// <summary>
+        /// Updates the translucent pending-sweep overlay showing bucket-wheel sweeps recorded by
+        /// <see cref="EgoKinematicsEngine"/> that are awaiting asynchronous ExactBoolean commit.
+        /// Closes display latency without dropping or throttling cuts.
+        /// </summary>
+        public void SetPendingEgoSweeps(IReadOnlyList<WheelSweepSegment> sweeps)
+        {
+            if (_device == null) return;
+            var sig = (sweeps == null || sweeps.Count == 0)
+                ? (0, 0L, 0L)
+                : (sweeps.Count, sweeps[0].Seq, sweeps[sweeps.Count - 1].Seq);
+            if (sig == _pendingSweepSig) return;
+            _pendingSweepSig = sig;
+            _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
+            _pendingSweepVB = null; _pendingSweepIB = null; _pendingSweepIdx = 0;
+            if (sig.Item1 == 0) return;
+
+            var pos = new List<Vector3>();
+            var norm = new List<Vector3>();
+            var idx = new List<uint>();
+            ExcavatorWheelKinematics.BuildPendingSweepOverlay(_builtSpec, sweeps, pos, norm, idx);
+            if (idx.Count == 0) return;
+
+            var col = new Vector3(0.18f, 0.85f, 0.96f);
+            var verts = new VertexPNColor[pos.Count];
+            for (int i = 0; i < pos.Count; ++i)
+                verts[i] = new VertexPNColor { Pos = pos[i], Normal = norm[i], Color = col };
+            _pendingSweepIdx = idx.Count;
+            _pendingSweepVB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+            _pendingSweepIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
         // excavator pose (metres)
@@ -1830,15 +1857,13 @@ float4 PSMain(PSIn i) : SV_TARGET
         void GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter)
         {
             if (CameraMode != ViewportCameraMode.Orbit && TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)) {
-                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
-                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
-                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, eyaw, epitch, eroll, eslew, ebpitch, 0f);
+                Matrix4x4 superWorld = tf.SuperstructureWorld;
+                Matrix4x4 boomWorld = tf.BoomWorld;
 
                 if (CameraMode == ViewportCameraMode.Cab) {
-                    // Eye at boom-tip cantilevered operator cabin, turning with superstructure slew & boom pitch, mouse look clamped +/-80 deg
-                    float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-                    var relHub = new Vector3((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f);
+                    // Eye at boom-tip cantilevered operator cabin, turning with superstructure slew & boom pitch
+                    Vector3 relHub = tf.BoomRelHubLocal;
                     Vector3 eyeLocal = relHub + new Vector3(-7.4f, 7.6f, 4.2f);
                     float yawLocal = CabLookYaw - 0.12f;
                     float pitchLocal = CabLookPitch - 0.08f;
@@ -2795,14 +2820,12 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             void DrawExcavatorAt(bool shadowPass, double ex, double ey, double ez, float eyaw, float epitch, float eroll, float eslew, float ebpitch, float ewspin)
             {
-                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
-                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, eyaw, epitch, eroll, eslew, ebpitch, ewspin);
                 if (_useExternalExcavator) {
-                    if (_extUnderIdx > 0) DrawOpaqueItem(shadowPass, _extUnderVB, _extUnderIB, _extUnderIdx, tilt);
-                    Matrix4x4 extSuper = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                    if (_extSuperIdx > 0) DrawOpaqueItem(shadowPass, _extSuperVB, _extSuperIB, _extSuperIdx, extSuper);
+                    if (_extUnderIdx > 0) DrawOpaqueItem(shadowPass, _extUnderVB, _extUnderIB, _extUnderIdx, tf.UndercarriageWorld);
+                    if (_extSuperIdx > 0) DrawOpaqueItem(shadowPass, _extSuperVB, _extSuperIB, _extSuperIdx, tf.SuperstructureWorld);
                     if (_extSplitTier != MachineSplitTier.RigidFallback) {
-                        Matrix4x4 extBoom = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(_extBoomPivot) * extSuper;
+                        Matrix4x4 extBoom = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(_extBoomPivot) * tf.SuperstructureWorld;
                         if (_extBoomIdx > 0) DrawOpaqueItem(shadowPass, _extBoomVB, _extBoomIB, _extBoomIdx, extBoom);
                         Vector3 relWheel = _extWheelPivot - _extBoomPivot;
                         Matrix4x4 extWheel = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateTranslation(relWheel) * extBoom;
@@ -2810,20 +2833,14 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                     return;
                 }
-                DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tilt);
-                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, superWorld);
-                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
-                DrawOpaqueItem(shadowPass, _boomVB, _boomIB, _boomIdx, boomWorld);
-                float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-                var relHubLocal = new Vector3((float)_builtSpec.Reach - 4f, 0, hubZ - 30f);
-                Vector3 spreaderTopLocal = relHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
+                DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tf.UndercarriageWorld);
+                DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, tf.SuperstructureWorld);
+                DrawOpaqueItem(shadowPass, _boomVB, _boomIB, _boomIdx, tf.BoomWorld);
+                Vector3 spreaderTopLocal = tf.BoomRelHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
                 float towerH = (float)_builtSpec.Height;
-                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, 5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), boomWorld));
-                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, -5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), boomWorld));
-                Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
-                    * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
-                DrawOpaqueItem(shadowPass, _wheelVB, _wheelIB, _wheelIdx, wheelWorld);
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, 5.0f, towerH), tf.SuperstructureWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), tf.BoomWorld));
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, -5.0f, towerH), tf.SuperstructureWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), tf.BoomWorld));
+                DrawOpaqueItem(shadowPass, _wheelVB, _wheelIB, _wheelIdx, tf.WheelWorld);
             }
 
             void DrawAllMachinesAndConveyors(bool shadowPass)
@@ -3007,6 +3024,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
 
             DrawAllMachinesAndConveyors(shadowPass: false);
+            if (_pendingSweepVB != null && _pendingSweepIdx > 0)
+                DrawTranslucentSurface(_pendingSweepVB, _pendingSweepIB, _pendingSweepIdx, 0.34f, false);
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
@@ -3225,13 +3244,10 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
-                float a = yaw + slew;
-                float dx = (float)_builtSpec.Reach - 4f;
-                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
-                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
-                float wx = (float)ex + MathF.Cos(a) * horiz;
-                float wy = (float)ey + MathF.Sin(a) * horiz;
-                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, yaw, 0f, 0f, slew, pitch, 0f);
+                float wx = (float)tf.WheelHubCenter.x;
+                float wy = (float)tf.WheelHubCenter.y;
+                float wz = (float)tf.WheelHubCenter.z - (float)_builtSpec.Wheel * 0.25f;
                 for (int k = 0; k < 10; ++k) {
                     float ph = (_beltAnimTime * 2.2f + k * 0.31f) % 1f;
                     float ang = k * 0.85f + _beltAnimTime * 1.4f;
@@ -3395,6 +3411,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
             _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose(); _dustVB?.Dispose(); _dustIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
+            _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();

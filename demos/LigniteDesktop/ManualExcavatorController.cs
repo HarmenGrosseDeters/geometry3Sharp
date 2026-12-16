@@ -269,14 +269,11 @@ namespace LigniteDesktop
             bool metered = !reallyFun && unit.WheelFeed && unit.InterlocksEnabled && net != null;
             bool wheelFeedBlockedByHopper = false;
             if (!isDown && metered && bridgeConnected && net.WheelFeedBankM3(unit.Id) > 1e-9) {
-                // When the operator turns the wheel OFF or raises the boom into empty air, flush any already-excavated
-                // residual rock off the boom belt faster (up to 4x, still bounded by belt buffer capacity and exact I4 mass balance;
-                // _digBudgetBankM3 still replenishes strictly at 1x nameplate so I5 is never bypassed).
-                bool wheelRaisedOrOff = !wheelOn || _stickyWheelHint.StartsWith("wheel in air", StringComparison.Ordinal);
-                double flushMult = wheelRaisedOrOff ? 4.0 : 1.0;
+                // Strictly real physical rate (<= 1.0x nameplate capacity, never sped up on boom lift or wheel-off):
+                // material already cut drains onto the face belt at the excavator's real discharge rate.
                 double want = double.IsInfinity(capBankPerSec)
                     ? double.PositiveInfinity
-                    : capBankPerSec * flushMult * Math.Max(0.0, effSeconds);
+                    : capBankPerSec * Math.Max(0.0, effSeconds);
                 double released = net.ReleaseWheelFeed(unit.Id, want);
                 if (want > 0.0 && released < want && net.WheelFeedBankM3(unit.Id) > 1e-9) {
                     double held = double.IsInfinity(want) ? (released > 0.0 ? 0.0 : 1.0) : 1.0 - released / want;
@@ -297,91 +294,53 @@ namespace LigniteDesktop
             bool cutAny = false;
 
             if (isDown) {
-                egoEngine.DrainCutQueue();
-                _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
                 simRefusal = "blocked: machine down";
             } else if (!bridgeConnected) {
-                egoEngine.DrainCutQueue();
-                _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
                 if (pose?.WheelOn == true) simRefusal = "blocked: belt disconnected";
             } else {
-                // Process at most 1 Realistic ExactBoolean cut per worker tick so tile uploads & height snapshot
-                // reach the GPU immediately after every single cut (never batching 8 cuts behind a 1-2 s stall).
-                int maxReqs = reallyFun ? 4 : 1;
-                while (maxReqs-- > 0 && egoEngine.PendingCutCount > 0) {
-                    if (!reallyFun) {
-                        if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
-                            bool hFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
-                            if (hFull) simRefusal = "blocked: belt full";
-                            break;
-                        }
-                        if (!unit.HasDigBudget) {
-                            break;
-                        }
-                        if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
-                            unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
-                            simRefusal = "blocked: belt full";
-                            break;
-                        }
-                    }
-                    if (!egoEngine.TryDequeueCutRequest(out var req)) break;
-                    if (req.UnitId != unit.Id) continue;
+                // Coalescing cut pipeline: drain ALL pending WheelSweepSegments in strict FIFO sim-time order
+                // and union them into ONE cutter applied in ONE exact Boolean difference per worker tick.
+                // Backlog can never grow and zero swept cuts are ever dropped (even on boom lift or wheel-off).
+                var drained = new List<WheelSweepSegment>();
+                egoEngine.DrainAllSweepSegments(unit.Id, drained);
+                if (drained.Count > 0) {
+                    // Split only on ReallyFunMode transitions so Realistic and Free-Play runs stay strictly separated in sim-time order
+                    int runStart = 0;
+                    while (runStart < drained.Count) {
+                        bool runFun = drained[runStart].ReallyFunMode;
+                        int runEnd = runStart + 1;
+                        while (runEnd < drained.Count && drained[runEnd].ReallyFunMode == runFun)
+                            runEnd++;
 
-                    // Align unit to the exact pose/pitch at which the 60 Hz engine issued this cut request
-                    unit.ApplyManualPoseForQueuedCut(store, req.Pos, req.Yaw, req.BoomPitch, req.FloorZ);
-                    totalAttempted++;
-                    if (req.ReallyFunMode || reallyFun) {
-                        ComputeEgoWheelCutGeometry(unit, store, req.MidWorld, req.HalfArc, req.BoomPitch,
-                            out double freeFloorZ, out _, out double freeRIn, out double freeROut, out _);
-                        freeFloorZ = Math.Min(req.FloorZ, freeFloorZ);
-                        var cutTiles = store.CarveFreePlay(
-                            req.Pos.X, req.Pos.Y, req.MidWorld, req.HalfArc, req.HalfArc,
-                            freeRIn, freeROut, freeFloorZ, tanBatter: 1.05, out double removed);
-                        foreach (int t in cutTiles) touchedTiles?.Add(t);
-                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
-                        if (removed > 0.05) {
-                            unit.RecordManualCut(removed, double.PositiveInfinity, hasMaterial: true);
-                            totalRemoved += removed;
-                            cutAny = true;
-                        }
-                        _stickyWheelHint = "";
-                        continue;
+                        var batch = runStart == 0 && runEnd == drained.Count
+                            ? drained
+                            : drained.GetRange(runStart, runEnd - runStart);
+
+                        ExecuteCoalescedSweepBatch(
+                            unit, store, net, touchedTiles, coalAssayFn,
+                            batch, runFun, capBankPerSec,
+                            ref totalRemoved, ref totalAttempted, ref totalRefused,
+                            ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+
+                        long maxBatchSeq = batch[batch.Count - 1].Seq;
+                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, maxBatchSeq);
+                        runStart = runEnd;
                     }
 
-                    bool stripRefused = ExecuteManualStrip(
-                        unit, store, net, touchedTiles, coalAssayFn,
-                        req.MidWorld, req.HalfArc, capBankPerSec,
-                        out double removedStd, out bool pulledBack,
-                        useWheelFootprint: true, boomPitchRad: req.BoomPitch);
-                    _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
-
-                    if (stripRefused) {
-                        totalRefused++;
-                        refusedOverhang = true;
-                        overhangSign = req.SlewSign;
-                        overhangAnchor = req.PrevFrontSlew;
-                        _overhangRefusalSeq = req.Seq;
+                    if (refusedOverhang) {
                         simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                         _stickyWheelHint = simRefusal;
-                        egoEngine.DrainCutQueue();
-                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
-                        break;
-                    }
-                    if (removedStd > 0.05) {
-                        totalRemoved += removedStd;
-                        cutAny = true;
+                    } else if (cutAny) {
                         _stickyWheelHint = "";
-                    } else {
-                        _stickyWheelHint = pulledBack
-                            ? "face above reach — raise boom ↑ or approach upper bench"
-                            : "wheel in air — drive closer (W) or dip boom ↓";
+                    } else if (wheelOn) {
+                        _stickyWheelHint = "wheel in air — drive closer (W) or dip boom ↓";
                     }
-                }
 
-                // Restore live pose if the operator kept slewing/moving while the cut executed
-                var latestPose = egoEngine.LatestPose;
-                if (!refusedOverhang && latestPose != null && latestPose.UnitId == unit.Id)
-                    unit.SyncPoseFromEgoHandoff(store, latestPose);
+                    // Restore live pose if the operator kept slewing/moving while the coalesced cut executed
+                    var latestPose = egoEngine.LatestPose;
+                    if (!refusedOverhang && latestPose != null && latestPose.UnitId == unit.Id)
+                        unit.SyncPoseFromEgoHandoff(store, latestPose);
+                }
             }
 
             bool wheelFeedBusy = !reallyFun && metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
@@ -722,58 +681,98 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Computes the real 3D bucket-wheel cutting footprint for live Ego Mode from the rendered boom pitch:
-        /// cuts strictly at the wheel ring (rCenter +/- wheelRadius, never carving 60 m behind the wheel under the boom truss)
-        /// and sizes the cut window to the actual terrain crest above floorZ (preventing inflated 40+ m windows and 80 m outer batter ramps).
+        /// Coalesces <paramref name="batch"/> of <see cref="WheelSweepSegment"/>s into ONE closed union cutter
+        /// via <see cref="ExcavatorWheelKinematics.CoalesceSweepCutters"/> and applies ONE exact terrain difference.
+        /// If a multi-segment Realistic batch triggers an I3 overhang refusal, recursively splits in sim-time order
+        /// so every valid non-overhanging segment is committed and only overhanging segment(s) are refused.
         /// </summary>
-        static void ComputeEgoWheelCutGeometry(
+        void ExecuteCoalescedSweepBatch(
             AutoExcavatorUnit unit,
             DgmTileStore store,
-            float midWorld,
-            float halfArc,
-            float boomPitchRad,
-            out double floorZ,
-            out double window,
-            out double rIn,
-            out double rOut,
-            out double tanB)
+            ConveyorNetwork net,
+            HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn,
+            List<WheelSweepSegment> batch,
+            bool isFunMode,
+            double capBankPerSec,
+            ref double totalRemoved,
+            ref int totalAttempted,
+            ref int totalRefused,
+            ref bool refusedOverhang,
+            ref int overhangSign,
+            ref float overhangAnchor,
+            ref bool cutAny)
         {
-            unit.EnsureManualGeometryInitialized();
-            var spec = unit.Spec ?? ExcavatorSpec.Bagger288;
-            double dx = Math.Max(10.0, spec.Reach - 4.0);
-            double wheelR = spec.Wheel * 0.5;
-            double dz0 = wheelR + 1.0 - 30.0;
-            // Exact 3D rendered horizontal wheel-hub radius matching Dx11Viewport (Matrix4x4.CreateRotationY(pitch) * Translate(4,0,30))
-            double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad) + dz0 * Math.Sin(boomPitchRad);
-            // Place cut-floor toe under the lower-front buckets (wheelCenterR + 0.30*wheelR) so the sloped batter face
-            // rises directly across the front teeth of the 3D bucket wheel instead of shooting 20+ m past the 3D model!
-            rOut = Math.Max(20.0, wheelCenterR + wheelR * 0.30);
-            double wheelBiteM = Math.Clamp(unit.ManualCutDepthM + 3.0, 7.0, Math.Max(9.0, wheelR * 0.90));
-            rIn = Math.Max(14.0, rOut - wheelBiteM);
+            if (batch == null || batch.Count == 0) return;
+            double? topOverride = isFunMode ? (store.ZMax + 20.0) : (double?)null;
+            g3.DMesh3 cutter = ExcavatorWheelKinematics.CoalesceSweepCutters(unit.Spec, batch, topOverride);
+            if (cutter == null || cutter.TriangleCount < 4) return;
 
-            double maxDeep = unit.ManualMaxDeepM;
-            floorZ = Math.Max(unit.ActiveTerraceFloorZ, unit.Z - maxDeep);
+            double[] before = (double[])store.RemovedByClass.Clone();
+            totalAttempted++;
+            var cutTiles = store.CarveExactMesh(
+                cutter,
+                out double removed,
+                out bool refused,
+                allowOverhang: isFunMode,
+                enforceProtectedLines: !isFunMode);
 
-            // Sample actual terrain crest across the wheel ring + immediate batter margin
-            double zPeak = floorZ + 4.0;
-            double sampleRMax = rOut + 22.0;
-            for (int ia = -1; ia <= 1; ++ia) {
-                double ang = midWorld + ia * halfArc;
-                double c = Math.Cos(ang), s = Math.Sin(ang);
-                for (int ir = 0; ir <= 4; ++ir) {
-                    double r = rIn + (sampleRMax - rIn) * (ir * 0.25);
-                    double h = store.SampleHeight(unit.Pos.X + c * r, unit.Pos.Y + s * r);
-                    if (h > zPeak) zPeak = h;
+            if (refused) {
+                if (!isFunMode && batch.Count > 1) {
+                    int mid = batch.Count / 2;
+                    ExecuteCoalescedSweepBatch(
+                        unit, store, net, touchedTiles, coalAssayFn,
+                        batch.GetRange(0, mid), false, capBankPerSec,
+                        ref totalRemoved, ref totalAttempted, ref totalRefused,
+                        ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                    ExecuteCoalescedSweepBatch(
+                        unit, store, net, touchedTiles, coalAssayFn,
+                        batch.GetRange(mid, batch.Count - mid), false, capBankPerSec,
+                        ref totalRemoved, ref totalAttempted, ref totalRefused,
+                        ref refusedOverhang, ref overhangSign, ref overhangAnchor, ref cutAny);
+                    return;
                 }
+                totalRefused++;
+                refusedOverhang = true;
+                var bad = batch[0];
+                overhangSign = bad.SlewSign;
+                overhangAnchor = bad.StartPose.BoomSlew;
+                _overhangRefusalSeq = Math.Max(_overhangRefusalSeq, bad.Seq);
+                return;
             }
 
-            double maxReachTopZ = unit.Z + spec.MaxBench;
-            double targetTopZ = Math.Min(maxReachTopZ, Math.Max(floorZ + 4.0, zPeak + 2.0));
-            window = Math.Max(4.0, targetTopZ - floorZ);
+            foreach (int t in cutTiles) touchedTiles?.Add(t);
 
-            tanB = unit.ManualBatterTan;
-            if (store.DigMode == DigMode.ExactBoolean)
-                tanB = Math.Min(tanB, store.FaceLimitTan(unit.Pos.X, unit.Pos.Y, floorZ, window));
+            if (removed > 1e-6) {
+                unit.RecordManualCut(removed, isFunMode ? double.PositiveInfinity : capBankPerSec, hasMaterial: true);
+                totalRemoved += removed;
+                cutAny = true;
+
+                double[] delta = new double[before.Length];
+                double sumDelta = 0.0;
+                for (int i = 0; i < delta.Length; ++i) {
+                    delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
+                    sumDelta += delta[i];
+                }
+                if (!isFunMode && net != null) {
+                    var lastSeg = batch[batch.Count - 1];
+                    var tf = ExcavatorWheelKinematics.ComputeTransforms(unit.Spec, lastSeg.EndPose);
+                    (double cal, double ash, double sul)? assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
+                        ? coalAssayFn(tf.WheelHubCenter.x, tf.WheelHubCenter.y, tf.WheelHubCenter.z)
+                        : null;
+                    bool metered = unit.WheelFeed && unit.InterlocksEnabled;
+                    double enqBefore = net.TotalEnqueuedBankM3;
+                    net.EnqueueCut(delta, unit.Id, unit.AssignedSpreaderId,
+                        assay?.cal, assay?.ash, assay?.sul, metered);
+                    double unqueued = removed - (net.TotalEnqueuedBankM3 - enqBefore);
+                    if (unqueued > 1e-9)
+                        store.NoteRemovedWithoutBelt(unqueued);
+                } else {
+                    store.NoteRemovedWithoutBelt(removed);
+                }
+            } else {
+                unit.RecordManualCut(0.0, isFunMode ? double.PositiveInfinity : capBankPerSec, hasMaterial: false);
+            }
         }
 
         /// <summary>
@@ -791,17 +790,11 @@ namespace LigniteDesktop
             float halfArc,
             double capBankPerSec,
             out double removed,
-            out bool pulledBack,
-            bool useWheelFootprint = false,
-            float boomPitchRad = 0f)
+            out bool pulledBack)
         {
             removed = 0.0;
             pulledBack = false;
-            double floorZ, window, rIn, rTerraceOut, tanB;
-            if (useWheelFootprint)
-                ComputeEgoWheelCutGeometry(unit, store, midWorld, halfArc, boomPitchRad, out floorZ, out window, out rIn, out rTerraceOut, out tanB);
-            else
-                unit.ComputeManualStripGeometry(store, out floorZ, out window, out rIn, out rTerraceOut, out tanB);
+            unit.ComputeManualStripGeometry(store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB);
 
             long refusedBefore = store.RefusedCuts;
             double[] before = (double[])store.RemovedByClass.Clone();
