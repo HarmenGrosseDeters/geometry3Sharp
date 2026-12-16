@@ -13,7 +13,7 @@ namespace TetCdtReference
     /// verifies the result exactly. Prints one CSV row (header: `MeshRun.Header`). No mesh is kept.</summary>
     static class MeshRun
     {
-        public const string Header = "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note,passes,dt_ms,gabriel_ms,split_ms,point_bits,splits";
+        public const string Header = "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note,passes,dt_ms,gabriel_ms,split_ms,point_bits,splits,variant";
 
         static long Ms(long ticks) { return ticks * 1000 / Stopwatch.Frequency; }
 
@@ -21,9 +21,10 @@ namespace TetCdtReference
         {
             string file = args[1], id = args[2]; int maxVerts = args.Length > 3 ? int.Parse(args[3]) : 400; Recovery.Cap = args.Length > 4 ? int.Parse(args[4]) : 20000;
             double dl = double.Parse(Environment.GetEnvironmentVariable("G3_DEADLINE_S") ?? "540", System.Globalization.CultureInfo.InvariantCulture); Recovery.Deadline = Stopwatch.GetTimestamp() + (long)(dl * Stopwatch.Frequency);   // below the timeout of the shard script, so a slow mesh reports its stage
+            Variant.Apply(Environment.GetEnvironmentVariable("G3_VARIANT") ?? Variant.Default);
             var sw = Stopwatch.StartNew(); int PointBits = 0; int dropped = 0; string stlNote = "";
             string Row(string status, int v, int t, int s, int st, int pr, int rc, int fl, string ver, string why, long a, long b, int bits)
-            { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits, dropped, stlNote, Recovery.Passes, Ms(Recovery.DtTicks), Ms(Recovery.GabrielTicks), Ms(Recovery.SplitTicks), PointBits, Recovery.LastSplits); }
+            { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits, dropped, stlNote, Recovery.Passes, Ms(Recovery.DtTicks), Ms(Recovery.GabrielTicks), Ms(Recovery.SplitTicks), PointBits, Recovery.LastSplits, Variant.Current); }
             List<double[]> raw; List<(int, int, int)> tris;
             try { Weld(Read(file, out stlNote), out raw, out tris); }
             catch (Exception e) { Console.WriteLine(Row("READ_ERROR", 0, 0, 0, 0, 0, 0, 0, "", e.GetType().Name, 0, 0, 0)); return 0; }
@@ -36,6 +37,7 @@ namespace TetCdtReference
             if (raw.Count > maxVerts) { Console.WriteLine(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
             var pts = Scale(raw, out int bits);
             try { Facets.CheckPlc(pts, segs, tris); }
+            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "deadline in the PLC check", 0, 0, bits)); return 0; }
             catch (InvalidPlc e) { Console.WriteLine(Row("NOT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", e.Message, 0, 0, bits)); return 0; }
             RecoveryResult seg;
             try { seg = Recovery.Run(pts, segs); }
@@ -50,7 +52,9 @@ namespace TetCdtReference
             catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_CAVITY", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "deadline in the cavity stage", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
             catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "cavity stage did not terminate", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
             long cavMs = sw.ElapsedMilliseconds - segMs;
-            var bad = Cavity.Verify(seg.Points, tris, seg.Chains, cr);
+            List<string> bad;
+            try { bad = Cavity.Verify(seg.Points, tris, seg.Chains, cr); }
+            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_VERIFY", raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, "", "deadline in the verification", segMs, cavMs, bits)); return 0; }
             string status = cr.Failed.Count > 0 ? "FAIL_FACETS" : bad.Count > 0 ? "VERIFY_FAIL" : "OK";
             string why = cr.Failed.Count > 0 ? string.Join(" | ", cr.FailReasons.GroupBy(x => x).Select(g => g.Key + " x" + g.Count())) : string.Join(" | ", bad.Take(3));
             Console.WriteLine(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));

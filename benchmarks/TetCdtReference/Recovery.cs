@@ -65,6 +65,8 @@ namespace TetCdtReference
         public static bool GabrielOnly;
         /// <summary>true: every pass re-tests every sub-segment against all points (the first version, the oracle of the cache test). false: the result of the Gabriel test is kept per sub-segment: a sub-segment that is not Gabriel stays so (points are only added), and one that is Gabriel is tested against the points added since.</summary>
         public static bool NoGabrielCache;
+        /// <summary>Variant v1 of the Steiner-count study: a sub-segment is accepted when it is an edge of the forward tetrahedralization (no second insertion order).</summary>
+        public static bool SingleOrder;
         public static bool StaleGabrielCache;   // mutant: a cached "Gabriel" is not re-tested against new points
         public static long Deadline = long.MaxValue;   // Stopwatch timestamp after which Fix and the cavity stage throw DeadlineExceeded
         public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds, LastSplits;   // profile counters of Fix
@@ -114,6 +116,7 @@ namespace TetCdtReference
             // bounding box of the input: the far points do not change), and the point is inserted last into both. The second order is therefore the input points reversed, then the
             // Steiner points in the order of creation (the first version reversed all points, so a Steiner point came first; both are "another insertion order" for the tie-break).
             Dt3 dt = null, dtRev = null;
+            long scanned = 0;
             var gcache = new Dictionary<(int, int), int>();   // sub-segment -> points tested so far (Gabriel up to there), or -1: not Gabriel
             for (;;)
             {
@@ -124,6 +127,7 @@ namespace TetCdtReference
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
                     {
                         if (Mutation == Mutant.SkipSplit) continue;
+                        if ((++scanned & 255) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > Deadline) throw new DeadlineExceeded("segment recovery");
                         int u = chains[s][k], v = chains[s][k + 1];
                         long tg = System.Diagnostics.Stopwatch.GetTimestamp(); bool gab;
                         if (NoGabrielCache) gab = IsGabriel(pts, u, v);
@@ -137,6 +141,7 @@ namespace TetCdtReference
                         if (!GabrielOnly)
                         {
                             Sync(ref dt, ref dtRev, pts, st.InputCount, false);
+                            if (dt.IsEdge(u, v) && SingleOrder) continue;
                             if (dt.IsEdge(u, v))
                             {
                                 // the second insertion order only matters when the first one has the edge (the test is "edge in both orders"), so it is built lazily
@@ -322,7 +327,7 @@ namespace TetCdtReference
             {
                 var d1 = new Dt3(r.Points);
                 // the second order is the one of `Fix`: the input points reversed, then the Steiner points in the order of creation
-                var d2 = new Dt3(r.Points, Enumerable.Range(0, r.InputCount).Reverse().Concat(Enumerable.Range(r.InputCount, r.Points.Count - r.InputCount)).ToList());
+                var d2 = SingleOrder ? d1 : new Dt3(r.Points, Enumerable.Range(0, r.InputCount).Reverse().Concat(Enumerable.Range(r.InputCount, r.Points.Count - r.InputCount)).ToList());
                 for (int s = 0; s < segs.Count; s++)
                     for (int k = 0; k + 1 < r.Chains[s].Count; k++)
                     {

@@ -319,6 +319,7 @@ namespace TetCdtReference
         public static List<string> Verify(IList<Pt> inputPts, IList<(int a, int b, int c)> tris, IList<List<int>> chains, Result r)
         {
             var bad = new List<string>(); var P = r.Points;
+            if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("verification");
             foreach (var cell in r.Cells) if (Pt.Orient(P[cell[0]], P[cell[1]], P[cell[2]], P[cell[3]]) <= 0) { bad.Add("a cell is not positive"); break; }
             var far = Volume(P, new[] { new[] { 0, 1, 2, 3 } }.Where(cl => Pt.Orient(P[0], P[1], P[2], P[3]) > 0));
             if (Pt.Orient(P[0], P[1], P[2], P[3]) < 0) far = Volume(P, new[] { new[] { 0, 2, 1, 3 } });
