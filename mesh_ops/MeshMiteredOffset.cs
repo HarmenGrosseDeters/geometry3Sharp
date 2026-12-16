@@ -1331,7 +1331,7 @@ namespace gs
             if (Mode != OffsetModes.DoubleSided)
                 boolBounds.Contain(workMesh.CachedBounds);
             double diagWork = safe_diag(boolBounds);
-            double roundingMaxDisp = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
+            double roundingMaxDisp = ProbeBoundFactor * Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
             // relative to the input's diagonal (not the boolean's, which includes the offset polyhedra), so that "d >= 1e-4 of the diagonal keeps
             // the default" holds for the diagonal the user sees
             double diagInputWork = safe_diag(workMesh.CachedBounds);
@@ -1571,6 +1571,9 @@ namespace gs
             }
             return true;
         }
+
+        // diagnostic (#2641 probe, not for use): factor on the boolean's rounding drift bound; 1 = off, bit-identical
+        internal static double ProbeBoundFactor = 1;
 
         bool resolve_self_overlapping_work_mesh(DMesh3 workMesh, double dWork, double roundingMaxDisp, bool resolvedSelfOverlap,
             out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges)

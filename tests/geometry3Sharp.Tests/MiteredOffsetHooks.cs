@@ -13,6 +13,9 @@ namespace geometry3Sharp.Tests
         /// <summary> diagnostic for the benchmark driver (#2763): every repair Apply starts with this pair-test budget (0: off) </summary>
         public static void SetProbeBudget(long maxPairTests) { MeshRoundingRepair.ProbeMaxPairTests = maxPairTests; }
 
+        /// <summary> diagnostic for the benchmark driver (#2641): factor on the boolean's rounding drift bound (1 = off)</summary>
+        public static void SetProbeBoundFactor(double f) { MeshMiteredOffset.ProbeBoundFactor = f; }
+
         /// <summary> diagnostic for the benchmark driver (#2763): one line per Apply of the rounding repair, until the hook is cleared with null </summary>
         public static void SetRepairLog(Action<string> log)
         {

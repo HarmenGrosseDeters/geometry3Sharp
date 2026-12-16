@@ -53,7 +53,9 @@ static class Program
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
         bool canonical = perm >= 50;
-        int shuffleSeed = perm >= 90 ? 0 : canonical ? perm - 50 : perm;
+        int shuffleSeed = perm >= 80 ? 0 : canonical ? perm - 50 : perm;
+        // perm 80..84 (#2641 probe): canonical order in the original frame with the rounding drift bound times 1.01, 1.02, 1.05, 1.1, 1.5
+        if (perm >= 80 && perm <= 84) { double bf = new[] { 1.01, 1.02, 1.05, 1.1, 1.5 }[perm - 80]; MiteredOffsetHooks.SetProbeBoundFactor(bf); row["bound_factor"] = bf; }
         if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
         double diag = mesh.CachedBounds.DiagonalLength;          // (of the input as it is in the file, also where the frame is changed below)
         if (perm >= 90) mesh = Framed(mesh, perm - 90);
