@@ -59,6 +59,17 @@ internal static class QuadIntMapSweep
         if (pf == null || pf.Field == null || pf.Mesh == null) return;
         DMesh3 m = pf.Mesh; CrossField cf = pf.Field; double h = pf.TargetEdgeLength;
         if (!m.IsClosed() || m.TriangleCount > 400000 || !(h > 0)) return;
+        foreach (double f in new[] { 4.0, 2.0, 1.0, 0.5, 0.25 }) {
+            string ks = "imS" + f.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "_";
+            IntegerFieldMatching.ConeFromH = false;
+            try {
+                var ims = new IntegerFieldMatching(m); ims.Compute(cf);
+                var sws = Stopwatch.StartNew();
+                var ss = SeamlessMapSolve.StiffenThenRound(ims, h * f, 3, 0.001, 32);
+                r[ks + "ms"] = sws.ElapsedMilliseconds;
+                if (ss != null && ss.Rounded) { r[ks + "flip_area"] = ss.RoundedFlippedAreaShare; r[ks + "real_area"] = ss.FlippedAreaShare; r[ks + "flips"] = ss.LastRoundedFlipped.Count; }
+            } catch (Exception ex) { r[ks + "fail"] = ex.GetType().Name; }
+        }
         foreach (int hm in new[] { 0, 1 }) {
             string kb = hm == 0 ? "imB32_" : "imH32_";
             IntegerFieldMatching.ConeFromH = hm == 1;
