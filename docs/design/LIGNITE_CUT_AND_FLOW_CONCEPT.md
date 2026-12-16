@@ -437,3 +437,28 @@ Measured with the same UI 24 h `--trace` run, against R1 (9.9):
 - **Canary:** `--no-throttle` reproduces the R1 run (7181 cuts, 294,009 m3).
 - **Kill:** if blocked hours fall by less than 30 %, stop and re-check (for example, cut packets larger than the buffer would defeat any throttle).
 - **Mutant:** throttle factor fixed at 1 must bring the blocked hours back.
+
+### 9.11 Step R2 result: stopped, cause understood; R2b continuous wheel feed pre-registered (2026-12-16)
+
+Three throttle controllers were measured with the UI 24 h `--trace` run on R1 (branch `claude/lignite-throttle`):
+- v1 (7d21800, rate by own buffer fill), v3 (315312c, follows the measured take-off, zero throttle booked as blocked) and v4 (f5d6886, rated flow
+  while the belt head runs free) all gave the same cut sequence: 7,724 cuts, 208,645 m3 (-29 % against R1's 294,009 m3). v3 blocked 16.5 h
+  (interlock plus zero-throttle stops). Canary `--no-throttle` reproduced R1 exactly (7,181 cuts, 294,009 m3). **Fail.**
+- Cause (per-step trace of Bagger_1 in a 1 h UI run): one strip removes 745-968 bank m3 and goes onto the face belt as one packet, three to
+  four times the 250 m3 buffer (queue 908 m3 right after a cut). The kill clause of 9.10 named exactly this. Any throttle is zero while the
+  queue is over the buffer, and the dig budget, already about -970 m3 after the strip, then stops refilling, so each cycle waits the drain
+  time and then the full budget repayment (about 830 s instead of 510 s). With the interlock alone the budget refills during the drain.
+- The queue over the buffer is itself a physically impossible state (a hopper holding four times its volume; standing rule): a wheel
+  delivers its strip over the time it takes to dig it, not at once.
+
+R2b, continuous wheel feed (pre-registration, before any measurement). A cut's material goes to a per-excavator wheel store in the network
+(counted as enqueued and on the belts, so the books still close) and reaches the face belt at the excavator's dig rate times the throttle.
+Release stops while the face buffer is full (booked as blocked). The next strip starts, and the sweep ends, only when the wheel store is empty.
+Throttle v4 stays.
+- **Pass:** excavator blocked hours (interlock plus zero-throttle stops) fall by at least 70 % against R1 (6.30 h); excavated volume at least
+  99 % of R1 (291,069 m3); peak face queue at most buffer plus one step of dig rate (no hopper over its volume); mass balance closes;
+  overhang columns 0.
+- **Canary:** `--no-throttle --no-wheel-feed` reproduces R1 exactly.
+- **Kill / re-check:** blocked hours fall by less than 30 %: read the census before anything else.
+- **Weak point named now:** the strip geometry stays as it is (cut first, deliver over time), so the terrain shows a strip removed before its
+  material has left the wheel; with 745-968 m3 strips that is up to about 8 minutes of dig ahead of the material.
