@@ -147,6 +147,19 @@ namespace LigniteDesktop
         internal ExactDigWorld CloneFor(DgmTileStore store)
             => new ExactDigWorld(store) { _chunks = new Dictionary<long, Chunk>(_chunks) };
 
+        /// <summary> Read-only snapshot of materialised exact-dig chunks for visual UV-atlas meshing. </summary>
+        public List<(int Cx, int Cy, int X0, int X1, int Y0, int Y1, DMesh3 Mesh, ulong Hash)> SnapshotChunks()
+        {
+            var list = new List<(int, int, int, int, int, int, DMesh3, ulong)>(_chunks.Count);
+            foreach (var kv in _chunks) {
+                int cx = unchecked((int)(uint)kv.Key);
+                int cy = unchecked((int)(kv.Key >> 32));
+                Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
+                list.Add((cx, cy, x0, x1, y0, y1, kv.Value.Mesh, kv.Value.Hash));
+            }
+            return list;
+        }
+
         static long Key(int cx, int cy) => ((long)cy << 32) | (uint)cx;
 
         int MaxSampleX => _store.TilesX * DgmTileStore.TileSize - 1;

@@ -978,5 +978,128 @@ namespace geometry3Sharp.Tests
             Assert.Equal(storeOrig.DigLog.Count, storeShiftedParallel.DigLog.Count);
             Assert.InRange(Math.Abs(storeOrig.ExcavatedM3 - storeShiftedParallel.ExcavatedM3), 0.0, 1e-3 * Math.Max(1.0, storeOrig.ExcavatedM3));
         }
+
+        [Fact]
+        public void ExactCutAtlas_ExtractsOnlyExposedCutFaces_AndBuildsValidPackedUvAtlas()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.9, 0.9, 5.0, 36.0, 34.0, 30.0, 1.0, out double removed);
+            Assert.True(removed > 1000);
+            Assert.NotNull(store.ExactWorld);
+
+            var chunks = store.ExactWorld.SnapshotChunks();
+            Assert.NotEmpty(chunks);
+
+            int builtCount = 0;
+            foreach (var c in chunks) {
+                DMesh3 surface = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                if (surface.TriangleCount == 0) continue;
+
+                // No flat bottom or vertical seam-wall triangles (at sample centres x0+0.5..x1+0.5, y0+0.5..y1+0.5) may leak
+                double wx0 = c.X0 + 0.5, wx1 = c.X1 + 0.5, wy0 = c.Y0 + 0.5, wy1 = c.Y1 + 0.5;
+                foreach (int tid in surface.TriangleIndices()) {
+                    Index3i t = surface.GetTriangle(tid);
+                    Vector3d a = surface.GetVertex(t.a), b = surface.GetVertex(t.b), p = surface.GetVertex(t.c);
+                    Assert.False(a.z <= store.ZMin + 1e-3 && b.z <= store.ZMin + 1e-3 && p.z <= store.ZMin + 1e-3);
+                    Assert.False(Math.Abs(a.x - wx0) <= 1e-4 && Math.Abs(b.x - wx0) <= 1e-4 && Math.Abs(p.x - wx0) <= 1e-4);
+                    Assert.False(Math.Abs(a.x - wx1) <= 1e-4 && Math.Abs(b.x - wx1) <= 1e-4 && Math.Abs(p.x - wx1) <= 1e-4);
+                    Assert.False(Math.Abs(a.y - wy0) <= 1e-4 && Math.Abs(b.y - wy0) <= 1e-4 && Math.Abs(p.y - wy0) <= 1e-4);
+                    Assert.False(Math.Abs(a.y - wy1) <= 1e-4 && Math.Abs(b.y - wy1) <= 1e-4 && Math.Abs(p.y - wy1) <= 1e-4);
+                }
+
+                ExactCutAtlasMesh atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
+                Assert.True(atlas.Ok, $"UVAtlas failed for chunk ({c.Cx},{c.Cy}): {atlas.Status}");
+                Assert.True(atlas.ChartCount >= 1);
+                Assert.True(atlas.Coverage > 0.0 && atlas.Coverage <= 1.0);
+                Assert.True(atlas.Indices.Length > 0 && atlas.Indices.Length % 3 == 0);
+                Assert.Equal(atlas.Positions.Length, atlas.Normals.Length);
+                Assert.Equal(atlas.Positions.Length, atlas.UVs.Length);
+
+                for (int i = 0; i < atlas.Positions.Length; ++i) {
+                    var pos = atlas.Positions[i];
+                    var n = atlas.Normals[i];
+                    var uv = atlas.UVs[i];
+                    Assert.True(float.IsFinite(pos.X) && float.IsFinite(pos.Y) && float.IsFinite(pos.Z));
+                    Assert.InRange(n.Length(), 0.99f, 1.01f);
+                    Assert.InRange(uv.X, 0f, 1f);
+                    Assert.InRange(uv.Y, 0f, 1f);
+                }
+                ++builtCount;
+            }
+            Assert.True(builtCount >= 2, $"Expected multiple cut chunks to produce UV atlases, got {builtCount}");
+
+            // Untouched chunk far from the cut must produce zero fresh-cut faces
+            DMesh3 untouched = store.ExactWorld.ChunkMesh(2, 2);
+            int cc = ExactDigWorld.ChunkCells;
+            DMesh3 emptySurface = ExactCutAtlasBuilder.ExtractExposedCutSurface(untouched, 2 * cc, 3 * cc, 2 * cc, 3 * cc, store.ZMin, store);
+            Assert.Equal(0, emptySurface.TriangleCount);
+        }
+
+        [Fact]
+        public void ExactCutAtlas_IsDeterministic_AndTranslationInvariant()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.7, 0.7, 5.0, 28.0, 36.0, 25.0, 1.0, out _);
+
+            DMesh3 surface = null;
+            foreach (var c in store.ExactWorld.SnapshotChunks()) {
+                var s = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                if (s.TriangleCount >= 20) { surface = s; break; }
+            }
+            Assert.NotNull(surface);
+
+            var a1 = ExactCutAtlasBuilder.BuildAtlas(surface);
+            var a2 = ExactCutAtlasBuilder.BuildAtlas(surface);
+            Assert.True(a1.Ok && a2.Ok);
+            Assert.Equal(a1.ChartCount, a2.ChartCount);
+            Assert.Equal(a1.Indices, a2.Indices);
+            Assert.Equal(a1.UVs, a2.UVs);
+            Assert.Equal(a1.Normals, a2.Normals);
+
+            // Rigid translation invariance: normals, shifted positions, chart count, and packed UV coverage are preserved
+            var shifted = new DMesh3(surface);
+            var delta = new Vector3d(1250.0, -780.0, 310.0);
+            foreach (int vid in shifted.VertexIndices())
+                shifted.SetVertex(vid, shifted.GetVertex(vid) + delta);
+            var aShift = ExactCutAtlasBuilder.BuildAtlas(shifted);
+            Assert.True(aShift.Ok);
+            Assert.Equal(a1.ChartCount, aShift.ChartCount);
+            Assert.Equal(a1.Indices.Length, aShift.Indices.Length);
+            Assert.InRange(Math.Abs(a1.Coverage - aShift.Coverage), 0.0, 0.02);
+            for (int i = 0; i < a1.Normals.Length; ++i) {
+                Assert.InRange((a1.Normals[i] - aShift.Normals[i]).Length(), 0f, 1e-4f);
+                var expectedPos = a1.Positions[i] + new System.Numerics.Vector3((float)delta.x, (float)delta.y, (float)delta.z);
+                Assert.InRange((expectedPos - aShift.Positions[i]).Length(), 0f, 1e-2f);
+                Assert.InRange(aShift.UVs[i].X, 0f, 1f);
+                Assert.InRange(aShift.UVs[i].Y, 0f, 1f);
+            }
+        }
+
+        [Fact]
+        public void ExactCutAtlas_TextureAndInvalidInputs_BehaveAsContracted()
+        {
+            byte[] t1 = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(64);
+            byte[] t2 = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(64);
+            Assert.Equal(64 * 64 * 4, t1.Length);
+            Assert.Equal(t1, t2);
+            byte minR = 255, maxR = 0;
+            for (int i = 0; i < t1.Length; i += 4) {
+                if (t1[i] < minR) minR = t1[i];
+                if (t1[i] > maxR) maxR = t1[i];
+            }
+            Assert.True(minR >= 100 && maxR <= 255 && maxR - minR >= 20, $"Unexpected texture range [{minR}, {maxR}]");
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(8));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(4096));
+
+            var invalidNull = ExactCutAtlasBuilder.BuildAtlas(null);
+            Assert.False(invalidNull.Ok);
+            Assert.Equal(UVAtlasStatus.InvalidMesh, invalidNull.Status);
+
+            var invalidEmpty = ExactCutAtlasBuilder.BuildAtlas(new DMesh3());
+            Assert.False(invalidEmpty.Ok);
+            Assert.Equal(UVAtlasStatus.InvalidMesh, invalidEmpty.Status);
+        }
     }
 }

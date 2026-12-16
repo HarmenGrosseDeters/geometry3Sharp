@@ -466,11 +466,16 @@ namespace LigniteDesktop
                 ? (de ? $"\nSim-Fehler ({snap.WorkerErrorCount}): {snap.WorkerError}" : $"\nWorker error ({snap.WorkerErrorCount}): {snap.WorkerError}")
                 : "";
 
+            string atlasLine = Viewport.AtlasChunkCount > 0
+                ? (de ? $"\nUV-Atlas: {Viewport.AtlasChunkCount} Chunks, {Viewport.AtlasChartCount} Charts ({Viewport.AtlasTriangleCount:N0} Dreiecke)"
+                      : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris)")
+                : "";
+
             if (MaterialText != null) MaterialText.Text = snap?.MaterialText ?? "";
             if (TelemetryText != null)
                 TelemetryText.Text = de
-                    ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{errLine}"
-                    : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{errLine}";
+                    ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
+                    : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}";
             if (KpiExcavated != null) KpiExcavated.Text = $"{(snap?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³";
             if (KpiSpoil != null) KpiSpoil.Text = $"{(snap?.SpoilLooseM3 ?? 0):N0} m³";

@@ -1284,6 +1284,8 @@ namespace LigniteDesktop
             if (ViewModeItem2 != null) ViewModeItem2.Content = UiStrings.Get("ShaderContours");
             if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
             if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
+            if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.Content = UiStrings.Get("TerrainAoShadowCheck");
+            if (CutAtlasCheck != null) CutAtlasCheck.Content = UiStrings.Get("CutAtlasCheck");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
             if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
@@ -1593,6 +1595,13 @@ namespace LigniteDesktop
             }
         }
 
+        void VisualOptions_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.EnableTerrainShadowsAndAo = TerrainAoShadowCheck?.IsChecked != false;
+            Viewport.ShowExactCutAtlas = CutAtlasCheck?.IsChecked != false;
+        }
+
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4);
@@ -1674,6 +1683,13 @@ namespace LigniteDesktop
                         workerError = _simWorker?.LastError,
                         workerErrorCount = _simWorker?.ErrorCount ?? 0,
                         effectiveTimeScale = _simWorker?.LastEffectiveTimeScale ?? _requestedTimeScale,
+                        visuals = new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            atlasChunks = Viewport.AtlasChunkCount,
+                            atlasCharts = Viewport.AtlasChartCount,
+                            atlasTriangles = Viewport.AtlasTriangleCount
+                        },
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         dig = _store == null ? null : new {
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,

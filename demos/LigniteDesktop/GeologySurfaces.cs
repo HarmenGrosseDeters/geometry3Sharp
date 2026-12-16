@@ -1546,4 +1546,264 @@ namespace LigniteDesktop
             return path;
         }
     }
+
+    /// <summary>
+    /// UV-parameterised 3D surface mesh extracted from an exact-Boolean cut chunk, generated via <see cref="UVAtlasGenerator"/>.
+    /// </summary>
+    public sealed class ExactCutAtlasMesh
+    {
+        public bool Ok;
+        public UVAtlasStatus Status;
+        public int ChartCount;
+        public double Coverage;
+        public Vector3[] Positions = Array.Empty<Vector3>();
+        public Vector3[] Normals = Array.Empty<Vector3>();
+        public Vector2[] UVs = Array.Empty<Vector2>();
+        public uint[] Indices = Array.Empty<uint>();
+    }
+
+    /// <summary>
+    /// Extracts exposed 3D cut faces from <see cref="ExactDigWorld"/> chunks, parameterises them with
+    /// <see cref="UVAtlasGenerator"/>, and synthesises a deterministic rock/bucket-wheel detail texture.
+    /// </summary>
+    public static class ExactCutAtlasBuilder
+    {
+        /// <summary>
+        /// Extracts the exposed cut-surface triangles of an exact-dig chunk solid, excluding the 4 vertical
+        /// chunk seam walls and the flat bottom plane at <paramref name="zMin"/>.
+        /// When <paramref name="store"/> is provided, only triangles touching fresh excavated cells are kept.
+        /// </summary>
+        public static DMesh3 ExtractExposedCutSurface(
+            DMesh3 chunkSolid, int x0, int x1, int y0, int y1, double zMin, DgmTileStore store = null)
+        {
+            var surface = new DMesh3();
+            if (chunkSolid == null || chunkSolid.TriangleCount == 0) return surface;
+
+            const double wallEps = 1e-4;
+            const double botEps = 1e-3;
+            double wx0 = x0 + 0.5, wx1 = x1 + 0.5, wy0 = y0 + 0.5, wy1 = y1 + 0.5;
+            var vmap = new Dictionary<int, int>();
+
+            bool IsFreshCutCell(double wx, double wy)
+            {
+                if (store == null || store.Tiles == null) return true;
+                int ix = Math.Clamp((int)Math.Floor(wx), 0, store.TilesX * DgmTileStore.TileSize - 1);
+                int iy = Math.Clamp((int)Math.Floor(wy), 0, store.TilesY * DgmTileStore.TileSize - 1);
+                ushort raw = store.RawCell(ix, iy);
+                if ((raw & 1u) == 0u) return false;
+                if (store.Original == null) return true;
+                ushort origRaw = store.Original.RawCell(ix, iy);
+                double dz = ((raw >> 1) - (origRaw >> 1)) / 32767.0 * (store.ZMax - store.ZMin);
+                return dz < -0.05;
+            }
+
+            foreach (int tid in chunkSolid.TriangleIndices()) {
+                Index3i t = chunkSolid.GetTriangle(tid);
+                Vector3d a = chunkSolid.GetVertex(t.a);
+                Vector3d b = chunkSolid.GetVertex(t.b);
+                Vector3d c = chunkSolid.GetVertex(t.c);
+
+                // Exclude flat bottom and 4 vertical chunk seam walls (sample centres lie at x0+0.5 .. x1+0.5, y0+0.5 .. y1+0.5)
+                if (a.z <= zMin + botEps && b.z <= zMin + botEps && c.z <= zMin + botEps) continue;
+                if (Math.Abs(a.x - wx0) <= wallEps && Math.Abs(b.x - wx0) <= wallEps && Math.Abs(c.x - wx0) <= wallEps) continue;
+                if (Math.Abs(a.x - wx1) <= wallEps && Math.Abs(b.x - wx1) <= wallEps && Math.Abs(c.x - wx1) <= wallEps) continue;
+                if (Math.Abs(a.y - wy0) <= wallEps && Math.Abs(b.y - wy0) <= wallEps && Math.Abs(c.y - wy0) <= wallEps) continue;
+                if (Math.Abs(a.y - wy1) <= wallEps && Math.Abs(b.y - wy1) <= wallEps && Math.Abs(c.y - wy1) <= wallEps) continue;
+
+                Vector3d cross = (b - a).Cross(c - a);
+                if (cross.LengthSquared < 1e-10) continue;
+
+                if (store != null) {
+                    double mx = (a.x + b.x + c.x) / 3.0;
+                    double my = (a.y + b.y + c.y) / 3.0;
+                    if (!IsFreshCutCell(mx, my)
+                        && !IsFreshCutCell(a.x, a.y)
+                        && !IsFreshCutCell(b.x, b.y)
+                        && !IsFreshCutCell(c.x, c.y))
+                        continue;
+                }
+
+                int MapVertex(int srcId, Vector3d p)
+                {
+                    if (!vmap.TryGetValue(srcId, out int dstId)) {
+                        dstId = surface.AppendVertex(p);
+                        vmap[srcId] = dstId;
+                    }
+                    return dstId;
+                }
+
+                int va = MapVertex(t.a, a);
+                int vb = MapVertex(t.b, b);
+                int vc = MapVertex(t.c, c);
+                if (va != vb && vb != vc && vc != va)
+                    surface.AppendTriangle(va, vb, vc);
+            }
+            return surface;
+        }
+
+        /// <summary>
+        /// Builds a packed, overlap-free UV atlas for an extracted cut surface using <see cref="UVAtlasGenerator"/>.
+        /// </summary>
+        public static ExactCutAtlasMesh BuildAtlas(DMesh3 surfaceMesh)
+        {
+            var result = new ExactCutAtlasMesh();
+            if (surfaceMesh == null || surfaceMesh.TriangleCount == 0) {
+                result.Status = UVAtlasStatus.InvalidMesh;
+                return result;
+            }
+
+            // Centre the input mesh around its vertex bounding-box centre before parameterisation so UVAtlasGenerator
+            // sees identical local coordinates regardless of world/UTM offset (translation invariance + numerical stability).
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            foreach (int vid in surfaceMesh.VertexIndices()) {
+                Vector3d v = surfaceMesh.GetVertex(vid);
+                if (!double.IsFinite(v.x) || !double.IsFinite(v.y) || !double.IsFinite(v.z)) {
+                    result.Status = UVAtlasStatus.InvalidMesh;
+                    return result;
+                }
+                bounds.Contain(v);
+            }
+            Vector3d origin = bounds.Center;
+            var centered = new DMesh3(surfaceMesh);
+            foreach (int vid in centered.VertexIndices())
+                centered.SetVertex(vid, centered.GetVertex(vid) - origin);
+
+            var gen = new UVAtlasGenerator(centered) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxAreaDistortion = 0.25,
+                MaxConformalDistortion = 1.2,
+                MaxNormalAngle = 50.0,
+                MaxCharts = 32,
+                Padding = 0.01,
+                Pack = true
+            };
+            gen.Compute();
+
+            result.Status = gen.Status;
+            result.ChartCount = gen.ChartCount;
+            result.Coverage = gen.Coverage;
+            if (gen.AtlasMesh == null || gen.UV == null
+                || gen.Status == UVAtlasStatus.Failed
+                || gen.Status == UVAtlasStatus.InvalidMesh
+                || gen.Status == UVAtlasStatus.InvalidInput)
+                return result;
+
+            DMesh3 atlas = gen.AtlasMesh;
+            int maxV = atlas.MaxVertexID;
+            var remap = new int[maxV];
+            Array.Fill(remap, -1);
+
+            var posList = new List<Vector3>(atlas.VertexCount);
+            var nrmAccum = new List<Vector3d>(atlas.VertexCount);
+            var uvList = new List<Vector2>(atlas.VertexCount);
+
+            foreach (int vid in atlas.VertexIndices()) {
+                Vector3d p = atlas.GetVertex(vid) + origin;
+                Vector2d uv = vid < gen.UV.Length ? gen.UV[vid] : Vector2d.Zero;
+                if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)
+                    || !double.IsFinite(uv.x) || !double.IsFinite(uv.y))
+                    return result;
+                remap[vid] = posList.Count;
+                posList.Add(new Vector3((float)p.x, (float)p.y, (float)p.z));
+                nrmAccum.Add(Vector3d.Zero);
+                uvList.Add(new Vector2((float)Math.Clamp(uv.x, 0.0, 1.0), (float)Math.Clamp(uv.y, 0.0, 1.0)));
+            }
+
+            var idxList = new List<uint>(atlas.TriangleCount * 3);
+            foreach (int tid in atlas.TriangleIndices()) {
+                Index3i t = atlas.GetTriangle(tid);
+                int ia = remap[t.a], ib = remap[t.b], ic = remap[t.c];
+                if (ia < 0 || ib < 0 || ic < 0) continue;
+                Vector3d pa = atlas.GetVertex(t.a);
+                Vector3d pb = atlas.GetVertex(t.b);
+                Vector3d pc = atlas.GetVertex(t.c);
+                Vector3d fn = (pb - pa).Cross(pc - pa);
+                if (fn.LengthSquared < 1e-14) continue;
+                nrmAccum[ia] += fn;
+                nrmAccum[ib] += fn;
+                nrmAccum[ic] += fn;
+                idxList.Add((uint)ia);
+                idxList.Add((uint)ib);
+                idxList.Add((uint)ic);
+            }
+
+            if (idxList.Count == 0) return result;
+
+            var normals = new Vector3[posList.Count];
+            for (int i = 0; i < posList.Count; ++i) {
+                Vector3d n = nrmAccum[i];
+                double len = n.Length;
+                normals[i] = len > 1e-12
+                    ? new Vector3((float)(n.x / len), (float)(n.y / len), (float)(n.z / len))
+                    : Vector3.UnitZ;
+            }
+
+            result.Ok = true;
+            result.Positions = posList.ToArray();
+            result.Normals = normals;
+            result.UVs = uvList.ToArray();
+            result.Indices = idxList.ToArray();
+            return result;
+        }
+
+        /// <summary>
+        /// Generates a deterministic procedural RGBA8 rock-grain and curved bucket-wheel striation detail map.
+        /// RGB stores neutral albedo modulation centred around 224/255; alpha stores subtle micro-roughness/cavity.
+        /// </summary>
+        public static byte[] GenerateCutFaceTextureRgba(int size = 512)
+        {
+            if (size < 16 || size > 2048) throw new ArgumentOutOfRangeException(nameof(size));
+            var pixels = new byte[size * size * 4];
+
+            static double Hash(int x, int y)
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return ((h ^ (h >> 16)) & 0xFFFFu) / 65535.0;
+            }
+
+            static double SmoothNoise(double x, double y, int period)
+            {
+                double fx = Math.Floor(x), fy = Math.Floor(y);
+                int ix = ((int)fx % period + period) % period;
+                int iy = ((int)fy % period + period) % period;
+                int ix1 = (ix + 1) % period;
+                int iy1 = (iy + 1) % period;
+                double tx = x - fx, ty = y - fy;
+                tx = tx * tx * (3.0 - 2.0 * tx);
+                ty = ty * ty * (3.0 - 2.0 * ty);
+                double a = Hash(ix, iy), b = Hash(ix1, iy);
+                double c = Hash(ix, iy1), d = Hash(ix1, iy1);
+                return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+            }
+
+            for (int y = 0; y < size; ++y) {
+                double v = (double)y / size;
+                for (int x = 0; x < size; ++x) {
+                    double u = (double)x / size;
+                    double n1 = SmoothNoise(u * 16.0, v * 16.0, 16);
+                    double n2 = SmoothNoise(u * 48.0, v * 48.0, 48);
+                    double n3 = SmoothNoise(u * 96.0, v * 96.0, 96);
+                    double grain = 0.50 * n1 + 0.32 * n2 + 0.18 * n3;
+
+                    // Subtle horizontal mineral bedding + gently curved bucket-wheel tooth rib grooves
+                    double bedding = Math.Sin(2.0 * Math.PI * (v * 18.0 + (n1 - 0.5) * 0.45));
+                    double wheelGroove = Math.Sin(2.0 * Math.PI * (v * 34.0 + Math.Sin(2.0 * Math.PI * u * 2.0) * 0.65));
+                    double mod = 0.88 + 0.16 * (grain - 0.5) + 0.055 * bedding + 0.045 * wheelGroove;
+
+                    double r = Math.Clamp(mod * 1.01, 0.62, 1.12);
+                    double g = Math.Clamp(mod * 0.99, 0.60, 1.10);
+                    double b = Math.Clamp(mod * 0.96, 0.58, 1.08);
+                    double cav = Math.Clamp(0.5 + 0.35 * wheelGroove + 0.25 * (grain - 0.5), 0.0, 1.0);
+
+                    int o = (y * size + x) * 4;
+                    pixels[o + 0] = (byte)Math.Clamp((int)Math.Round(r * 226.0), 0, 255);
+                    pixels[o + 1] = (byte)Math.Clamp((int)Math.Round(g * 226.0), 0, 255);
+                    pixels[o + 2] = (byte)Math.Clamp((int)Math.Round(b * 226.0), 0, 255);
+                    pixels[o + 3] = (byte)Math.Clamp((int)Math.Round(cav * 255.0), 0, 255);
+                }
+            }
+            return pixels;
+        }
+    }
 }

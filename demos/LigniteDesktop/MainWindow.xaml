@@ -210,6 +210,8 @@
                             <ComboBoxItem x:Name="ViewModeItem3" Content="Cut / fill vs. original DGM (ΔZ)" />
                             <ComboBoxItem x:Name="ViewModeItem4" Content="Slope angle classes (6 / 16 / 22 / 35°)" />
                         </ComboBox>
+                        <CheckBox x:Name="TerrainAoShadowCheck" Content="Terrain shadows &amp; ambient occlusion" IsChecked="True" Click="VisualOptions_Changed" />
+                        <CheckBox x:Name="CutAtlasCheck" Content="3D cut faces (UV atlas)" IsChecked="True" Click="VisualOptions_Changed" />
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
                         <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
