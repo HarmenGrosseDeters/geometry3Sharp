@@ -19,6 +19,7 @@ namespace TetCdtReference
         /// <summary>true: the original O(n) cavity search of every insertion (kept as the oracle of the differential test); false: walk to a cell containing the point and a breadth-first cavity search over the face neighbours (same cells in the same order).</summary>
         public static bool UseBrute;
         readonly Dictionary<(int, int, int), int[][]> adj = new Dictionary<(int, int, int), int[][]>();   // face -> the (at most two) cells that have it, by reference
+        readonly Dictionary<(int, int), int> edgeCount = new Dictionary<(int, int), int>();   // edge -> number of cells that have it (IsEdge in O(1))
         readonly HashSet<Pt> seen = new HashSet<Pt>();
         int[] lastCell;
 
@@ -66,9 +67,16 @@ namespace TetCdtReference
         bool InCircum(int[] t, int p) { return Pt.InSphere(Points[t[0]], Points[t[1]], Points[t[2]], Points[t[3]], Points[p]) > 0; }
         static readonly int[][] Faces = { new[] { 1, 2, 3 }, new[] { 0, 3, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 1 } };   // face i is opposite vertex i, outward when the cell is positive... checked in Insert
 
-        void AddAdj(int[] t) { foreach (var f in FaceKeys(t)) { if (!adj.TryGetValue(f, out var o)) adj[f] = new[] { t, null }; else o[1] = t; } }
+        static (int, int) EKey(int a, int b) { return a < b ? (a, b) : (b, a); }
+        void AddAdj(int[] t)
+        {
+            for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) { var k = EKey(t[i], t[j]); edgeCount.TryGetValue(k, out int n); edgeCount[k] = n + 1; }
+            AddFaces(t);
+        }
+        void AddFaces(int[] t) { foreach (var f in FaceKeys(t)) { if (!adj.TryGetValue(f, out var o)) adj[f] = new[] { t, null }; else o[1] = t; } }
         void RemoveAdj(int[] t)
         {
+            for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) { var k = EKey(t[i], t[j]); if (--edgeCount[k] == 0) edgeCount.Remove(k); }
             foreach (var f in FaceKeys(t))
             {
                 var o = adj[f];
@@ -141,7 +149,7 @@ namespace TetCdtReference
             var keep = new List<int[]>();
             for (int i = 0; i < cells.Count; i++) if (!inCavity[i]) keep.Add(cells[i]);
             keep.AddRange(added);
-            cells.Clear(); cells.AddRange(keep); adj.Clear(); foreach (var c in cells) AddAdj(c); lastCell = added[0];
+            cells.Clear(); cells.AddRange(keep); adj.Clear(); edgeCount.Clear(); foreach (var c in cells) AddAdj(c); lastCell = added[0];
         }
 
         void InsertWalk(int p)
@@ -200,8 +208,7 @@ namespace TetCdtReference
         public bool IsEdge(int u, int v)
         {
             u += FarCount; v += FarCount;
-            foreach (var t in cells) if (Array.IndexOf(t, u) >= 0 && Array.IndexOf(t, v) >= 0) return true;
-            return false;
+            return edgeCount.ContainsKey(EKey(u, v));
         }
     }
 }

@@ -39,6 +39,23 @@ namespace TetCdtReference
             Check(ok2 == n2, "60 registered random PLC point sets: same cells in the same order (" + ok2 + " of " + n2 + ")");
             var grid = new List<Pt>(); for (int x = 0; x <= 3; x++) for (int y = 0; y <= 3; y++) for (int z = 0; z <= 3; z++) if (x == 0 || x == 3 || y == 0 || y == 3 || z == 0 || z == 3) grid.Add(Pt.Int(x, y, z));
             Check(Same(grid, false) && Same(grid, true), "the 56 surface points of a 3 x 3 x 3 grid box: same cells in the same order");
+            // IsEdge by the edge counts equals the scan of the cells
+            int okEdge = 0, nEdge = 100;
+            for (int c = 0; c < nEdge; c++)
+            {
+                int n = rnd.Next(8, 28), range = rnd.Next(2, 5); var set = new HashSet<(int, int, int)>();
+                while (set.Count < n) set.Add((rnd.Next(0, range + 1), rnd.Next(0, range + 1), rnd.Next(0, range + 1)));
+                var pts = set.Select(t => Pt.Int(t.Item1, t.Item2, t.Item3)).ToList();
+                try
+                {
+                    var d = new Dt3(pts); bool all = true;
+                    for (int u = 0; u < pts.Count && all; u++) for (int v = u + 1; v < pts.Count; v++)
+                        { bool scan = d.Cells.Any(t => Array.IndexOf(t, u + 4) >= 0 && Array.IndexOf(t, v + 4) >= 0); if (scan != d.IsEdge(u, v)) { all = false; break; } }
+                    if (all) okEdge++;
+                }
+                catch (InvalidOperationException) { okEdge++; }
+            }
+            Check(okEdge == nEdge, "IsEdge from the edge counts equals the scan of all cells for every pair (" + okEdge + " of " + nEdge + " point sets)");
             // coplanar layers (a point coplanar with a cavity boundary face: the coplanar growth of the cavity)
             int okLay = 0, nLay = 0;
             for (int c = 0; c < 200; c++)
