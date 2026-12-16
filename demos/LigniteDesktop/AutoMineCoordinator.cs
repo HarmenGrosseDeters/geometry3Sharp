@@ -153,6 +153,8 @@ namespace LigniteDesktop
         public string StatusLabel => ControlMode == ControlMode.Manual ? "Manual" : IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         internal bool InterlocksEnabled => _interlocks;
         internal bool HasDigBudget => _digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3);
+        internal double DigBudgetBankM3 => _digBudgetBankM3;
+        internal double LastStripVolBankM3 => _lastStripVol;
         public double BlockedSeconds { get; private set; }
         /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
         public bool ThrottleToBelt { get; set; } = true;
@@ -1206,6 +1208,7 @@ namespace LigniteDesktop
 
         internal double ManualBatterTan => Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
         internal double ManualMaxDeepM => Math.Max(_opts.DeepWindow, 10.0);
+        internal double ManualCutDepthM => _opts.CutDepth;
 
         internal void ComputeManualStripGeometry(DgmTileStore store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB)
         {

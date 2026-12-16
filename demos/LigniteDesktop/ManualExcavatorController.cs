@@ -303,11 +303,10 @@ namespace LigniteDesktop
                     if (!reallyFun) {
                         if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
                             bool hFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
-                            simRefusal = hFull ? "blocked: belt full" : "digesting cut (capacity limit)";
+                            if (hFull) simRefusal = "blocked: belt full";
                             break;
                         }
                         if (!unit.HasDigBudget) {
-                            simRefusal = "digesting cut (capacity limit)";
                             break;
                         }
                         if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
@@ -392,6 +391,10 @@ namespace LigniteDesktop
                     beltFillPct = Math.Clamp(100.0 * fs.QueueBankM3 / fs.BufferBankM3, 0.0, 100.0);
             }
 
+            double remainingDigest = reallyFun ? 0.0
+                : Math.Max(Math.Max(0.0, -unit.DigBudgetBankM3), metered ? net.WheelFeedBankM3(unit.Id) : 0.0);
+            double activeStripVol = Math.Max(remainingDigest, unit.LastStripVolBankM3);
+
             egoEngine.PublishFeedback(new ManualCutFeedback {
                 LastProcessedCutSeq = _lastProcessedCutSeq,
                 HasDigBudget = reallyFun || unit.HasDigBudget,
@@ -406,6 +409,9 @@ namespace LigniteDesktop
                 BeltFillPct = beltFillPct,
                 ManualBankM3 = unit.ManualExcavatedBankM3,
                 ManualTravelM = unit.ManualTravelM,
+                RemainingDigestBankM3 = remainingDigest,
+                ActiveStripBankM3 = activeStripVol,
+                CapBankPerSec = capBankPerSec,
                 SimRefusalReason = reallyFun ? "" : simRefusal
             });
 
@@ -727,8 +733,11 @@ namespace LigniteDesktop
             double dx = Math.Max(10.0, spec.Reach - 4.0);
             double wheelR = spec.Wheel * 0.5;
             double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad);
-            rIn = Math.Max(14.0, wheelCenterR - wheelR);
             rOut = wheelCenterR + wheelR;
+            // Real bucket-wheel cutting front: only the leading half/cutting arc of the wheel (~CutDepth + 4 m, ~10 m)
+            // engages fresh rock per pass; the rear half is the discharge chute and boom truss.
+            double wheelBiteM = Math.Clamp(unit.ManualCutDepthM + 4.0, 8.0, Math.Max(10.0, wheelR));
+            rIn = Math.Max(14.0, rOut - wheelBiteM);
 
             double maxDeep = unit.ManualMaxDeepM;
             floorZ = Math.Max(unit.ActiveTerraceFloorZ, unit.Z - maxDeep);

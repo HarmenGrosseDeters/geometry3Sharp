@@ -2173,8 +2173,12 @@ namespace LigniteDesktop
                 if (EgoHudMetricsText.Text != mTxt) EgoHudMetricsText.Text = mTxt;
             }
             if (EgoHudRefusalText != null) {
-                string rTxt = string.IsNullOrEmpty(hud.RefusalReason) ? "" : $"⚠ {hud.RefusalReason}";
+                bool isCuttingProgress = !string.IsNullOrEmpty(hud.RefusalReason) && hud.RefusalReason.StartsWith("Cutting ", StringComparison.Ordinal);
+                string rTxt = string.IsNullOrEmpty(hud.RefusalReason) ? "" : (isCuttingProgress ? hud.RefusalReason : $"⚠ {hud.RefusalReason}");
                 if (EgoHudRefusalText.Text != rTxt) EgoHudRefusalText.Text = rTxt;
+                EgoHudRefusalText.Foreground = isCuttingProgress
+                    ? System.Windows.Media.Brushes.DeepSkyBlue
+                    : System.Windows.Media.Brushes.Salmon;
             }
         }
 

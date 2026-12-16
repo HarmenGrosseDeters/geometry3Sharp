@@ -142,7 +142,7 @@ namespace LigniteDesktop
         volatile bool _egoWheelOn;
         volatile bool _egoIgnoreBreakdowns;
         volatile bool _egoReallyFunMode;
-        volatile float _egoFunSpeedScale = 15f;
+        volatile float _egoFunSpeedScale = 60f;
 
         // Off-thread cut-atlas sync state (owned by SimulationWorker; UV atlas runs on Task.Run, never on render thread)
         readonly Dictionary<(int, int), ulong> _workerAtlasHashes = new Dictionary<(int, int), ulong>();

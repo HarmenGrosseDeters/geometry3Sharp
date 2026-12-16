@@ -663,20 +663,29 @@ namespace g3.Tests
             var ctrl = new ManualExcavatorController();
             ctrl.Attach(unit);
 
-            // Dip boom to +10.5 deg with Wheel ON so it triggers a single stationary engage cut at floorZ = Z - 10 m
-            for (int f = 0; f < 30; ++f)
-                engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, snap);
-            var touched = new HashSet<int>();
-            var res = ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, touched);
+            // Dip boom with Wheel ON so it carves down to floorZ = Z - 10 m, stepping sim + conveyor each frame just like live worker
+            double totalCut = 0.0;
+            for (int f = 0; f < 60; ++f) {
+                engine.StepFrame(1f / 60f, 60f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, store.LatestHeightSnapshot ?? snap);
+                var dt = new HashSet<int>();
+                var r = ctrl.ProcessEgoEngineStep(unit, engine, 1.0f, 1f / 60f, store, net, dt);
+                totalCut += r.RemovedBankM3;
+                if (dt.Count > 0) store.CaptureHeightSnapshot();
+                net.Step(1.0f, _ => null);
+            }
 
-            Assert.True(res.RemovedBankM3 > 50.0 && res.RemovedBankM3 < 1000.0,
-                $"Single stationary bucket-wheel spot cut should be realistic wheel volume (50..1000 m3), got {res.RemovedBankM3:F1} m3");
+            Assert.True(totalCut > 100.0 && totalCut < 650.0,
+                $"Single stationary bucket-wheel spot plunge (10 m deep) should be realistic front-wheel volume (100..650 m3), got {totalCut:F1} m3");
             // Ground under the steel boom truss (r = 45 m) MUST remain completely untouched!
             Assert.True(Math.Abs(store.SampleHeight(500, 445) - 45.0f) < 0.1f,
                 $"Ground under boom truss at r=45 m must NOT be carved, got z={store.SampleHeight(500, 445):F2}");
             // Ground far beyond the bucket wheel (r = 135 m) MUST remain completely untouched!
             Assert.True(Math.Abs(store.SampleHeight(500, 535) - 45.0f) < 0.1f,
                 $"Ground 40 m past wheel at r=135 m must NOT be carved by an inflated batter ramp, got z={store.SampleHeight(500, 535):F2}");
+
+            // While digesting the cut at 100% nameplate capacity, HUD reports smooth 'Cutting XX%' progress (not a scary 'blocked:' error)
+            var cuttingPose = engine.StepFrame(1f / 60f, 60f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot ?? snap);
+            Assert.StartsWith("Cutting ", cuttingPose.LocalRefusalReason);
         }
     }
 }

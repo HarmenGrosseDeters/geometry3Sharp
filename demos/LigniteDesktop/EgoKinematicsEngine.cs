@@ -93,6 +93,9 @@ namespace LigniteDesktop
         public double BeltFillPct { get; init; }
         public double ManualBankM3 { get; init; }
         public double ManualTravelM { get; init; }
+        public double RemainingDigestBankM3 { get; init; }
+        public double ActiveStripBankM3 { get; init; }
+        public double CapBankPerSec { get; init; }
         public string SimRefusalReason { get; init; } = "";
     }
 
@@ -138,6 +141,9 @@ namespace LigniteDesktop
         public string LookaheadText { get; private set; } = "";
 
         float _cutAnchorSlew;
+        float _activeStripStartSlew;
+        float _activeStripEndSlew;
+        int _activeStripSign;
         Vector2 _lastCutPos;
         float _lastCutPitch;
         Vector2 _lastDozerGradePos;
@@ -186,6 +192,9 @@ namespace LigniteDesktop
             ActiveRefusalReason = "";
             LookaheadText = "";
             _cutAnchorSlew = BoomSlew;
+            _activeStripStartSlew = BoomSlew;
+            _activeStripEndSlew = BoomSlew;
+            _activeStripSign = 0;
             _lastCutPos = Pos;
             _lastCutPitch = BoomPitch;
             _lastDozerGradePos = new Vector2(float.NaN, float.NaN);
@@ -479,9 +488,24 @@ namespace LigniteDesktop
                     RecordTiming(t0);
                     return pose;
                 }
-                // While digesting a cut, hold against solid rock (no ghosting!) — but still allow slewing freely through empty air!
+                // While actively chewing a cut at 100% nameplate capacity against rock, glide BoomSlew smoothly across
+                // the active strip (matching Auto Mode) and show live cutting progress instead of freezing with an error.
+                // Swinging away into empty air remains immediately free!
                 if ((fb.WheelFeedBusy || !fb.HasDigBudget) && (MathF.Abs(slewIn) <= 1e-4f || wheelTouchingRockAhead)) {
-                    ActiveRefusalReason = "digesting cut (capacity limit)";
+                    double rem = Math.Max(0.0, fb.RemainingDigestBankM3);
+                    double tot = Math.Max(1.0, fb.ActiveStripBankM3);
+                    float frac = Math.Clamp(1f - (float)(rem / tot), 0f, 1f);
+                    if (_activeStripSign != 0 && MathF.Abs(Wrap(_activeStripEndSlew - _activeStripStartSlew)) > 1e-4f) {
+                        float stripSpan = Wrap(_activeStripEndSlew - _activeStripStartSlew);
+                        float targetVis = Wrap(_activeStripStartSlew + stripSpan * frac);
+                        float stepVis = Wrap(targetVis - BoomSlew);
+                        if (MathF.Sign(stepVis) == _activeStripSign)
+                            BoomSlew = targetVis;
+                    }
+                    int pct = Math.Clamp((int)Math.Round(frac * 100.0), 0, 99);
+                    double cap = fb.CapBankPerSec > 1e-3 && !double.IsInfinity(fb.CapBankPerSec) ? fb.CapBankPerSec : 2.22;
+                    double etaReal = rem / (cap * Math.Max(1.0, scale));
+                    ActiveRefusalReason = FormattableString.Invariant($"Cutting {pct}% (~{etaReal:F1}s at {scale:F0}x)");
                     var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, false, travelStepM);
                     RecordTiming(t0);
                     return pose;
@@ -560,7 +584,13 @@ namespace LigniteDesktop
                                 float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, 0.5f * (a1 - a0));
                                 EnqueueCutRequest(prevFront, nextFront, midWorld, halfArc, slewSign, simDt, safeRealDt, input.IgnoreBreakdowns, reallyFunMode: false);
                                 _cutAnchorSlew = nextFront;
-                                BoomSlew = nextFront;
+                                _activeStripStartSlew = prevFront;
+                                _activeStripEndSlew = nextFront;
+                                _activeStripSign = slewSign;
+                                // When biting rock, let smooth digest interpolation carry BoomSlew across [prevFront..nextFront]
+                                // instead of snapping ahead and then stalling; in empty air, advance immediately.
+                                if (nextWheelPeakZ <= activeFloorZ + 0.5)
+                                    BoomSlew = nextFront;
                                 rem -= slewSign * ManualExcavatorController.MinStripAngleRadF;
                                 enqueuedCutThisFrame = true;
                             }
