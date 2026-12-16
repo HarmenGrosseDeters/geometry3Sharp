@@ -278,5 +278,93 @@ namespace geometry3Sharp.Clipper2.Tests
             foreach (double lease in new[] { 50.0, 200.0, 1000.0 }) Console.WriteLine("LEASE " + RunPlan($"real lease {lease} m", pit, q, lease));
         }
 #endif
+
+#if !NET48
+        static double PointSegDistSq(Vector2d p, Vector2d a, Vector2d b) { double d = SegDist(p, a, b); return d * d; }
+
+        /// <summary> set-backs from the OSM surroundings: residential 500 m, motorway and primary roads 100 m, rail 50 m, rivers 30 m (assumed values) </summary>
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void Real_OsmSurroundings_SetBacks_AgainstTheDistanceOracle()
+        {
+            string dir = OsmDir; string file = dir == null ? null : Path.Combine(dir, "hambach-surroundings-overpass.json");
+            if (file == null || !File.Exists(file) || !File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json"))) return;   // ODbL data, never committed
+            var pit = RealPit(dir);
+            var root = JsonNode.Parse(File.ReadAllText(file));
+            var areas = new List<(Polygon2d poly, double d)>(); var lines = new List<(List<Vector2d> pts, double d)>();
+            List<(double lon, double lat)> Geo(JsonNode g) => g.AsArray().Select(p => ((double)p["lon"], (double)p["lat"])).ToList();
+            foreach (var el in root["elements"].AsArray()) {
+                var tags = el["tags"]; if (tags == null) continue;
+                string hw = (string)tags["highway"], rw = (string)tags["railway"], ww = (string)tags["waterway"], lu = (string)tags["landuse"];
+                if (el["geometry"] != null) {
+                    var pts = Geo(el["geometry"]); if (pts.Count < 2) continue;
+                    var v = new List<Vector2d>(); foreach (var (lon, lat) in pts) { LonLatToUtm32(lon, lat, out double e, out double n); v.Add(new Vector2d(e, n)); }
+                    if (lu == "residential" && v.Count >= 4) { v.RemoveAt(v.Count - 1); var poly = new Polygon2d(v); if (poly.IsClockwise) poly.Reverse(); areas.Add((poly, 500.0)); }
+                    else if (hw == "motorway" || hw == "motorway_link" || hw == "primary" || hw == "primary_link") lines.Add((v, 100.0));
+                    else if (rw == "rail") lines.Add((v, 50.0));
+                    else if (ww == "river" || ww == "canal") lines.Add((v, 30.0));
+                }
+                else if (lu == "residential" && el["members"] != null) {
+                    foreach (var m in el["members"].AsArray()) {
+                        if ((string)m["role"] != "outer" || m["geometry"] == null) continue;
+                        var v = new List<Vector2d>(); foreach (var (lon, lat) in Geo(m["geometry"])) { LonLatToUtm32(lon, lat, out double e, out double n); v.Add(new Vector2d(e, n)); }
+                        if (v.Count >= 4) { v.RemoveAt(v.Count - 1); var poly = new Polygon2d(v); if (poly.IsClockwise) poly.Reverse(); areas.Add((poly, 500.0)); }
+                    }
+                }
+            }
+            Console.WriteLine($"SETBACK {areas.Count} residential areas, {lines.Count} road/rail/river ways, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
+            var pitList = new List<GeneralPolygon2d> { pit };
+            var lease = Clipper2Polygons.Offset(pitList, 200.0); Assert.True(lease.Ok, lease.Error);
+            var restricted = new List<GeneralPolygon2d>();
+            foreach (var group in areas.GroupBy(a => a.d)) {
+                var offs = Clipper2Polygons.Offset(group.Select(a => new GeneralPolygon2d(a.poly)).ToList(), group.Key); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons);
+            }
+            foreach (var group in lines.GroupBy(l => l.d)) {
+                var offs = Clipper2Polygons.OffsetPolyLines(group.Select(l => { var pl = new PolyLine2d(); foreach (var p in l.pts) pl.AppendVertex(p); return pl; }).ToList(), group.Key); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons);
+            }
+            var sw = Stopwatch.StartNew();
+            var rUnion = Clipper2Polygons.Union(restricted); Assert.True(rUnion.Ok, rUnion.Error);
+            var conflict = Clipper2Polygons.Intersection(lease.Polygons, rUnion.Polygons); var allowed = Clipper2Polygons.Difference(lease.Polygons, rUnion.Polygons);
+            Assert.True(conflict.Ok && allowed.Ok, conflict.Error + allowed.Error);
+            double aL = lease.Area, aC = conflict.Area, aA = allowed.Area;
+            Console.WriteLine($"SETBACK lease {aL / 1e6:F3} km2: conflict {aC / 1e6:F3}, allowed {aA / 1e6:F3}; pit itself conflicts {Clipper2Polygons.Intersection(pitList, rUnion.Polygons).Area / 1e6:F3} km2; union of {restricted.Count} buffers in {sw.Elapsed.TotalSeconds:F1} s");
+            Assert.True(Math.Abs(aL - aC - aA) <= 1e-6 * aL, $"lease {aL} != conflict {aC} + allowed {aA}");
+            // oracle
+            var b = Bounds(lease.Polygons); var rnd = new Random(23); int bad = 0, n2 = 0;
+            var segs = new List<(Vector2d a, Vector2d b, double d)>();
+            foreach (var l in lines) for (int i = 0; i + 1 < l.pts.Count; ++i) segs.Add((l.pts[i], l.pts[i + 1], l.d));
+            foreach (var a in areas) for (int i = 0; i < a.poly.VertexCount; ++i) segs.Add((a.poly[i], a.poly[(i + 1) % a.poly.VertexCount], a.d));
+            segs = segs.Where(sg => Math.Max(Math.Min(sg.a.x, sg.b.x) - (b.Max.x + 700), (b.Min.x - 700) - Math.Max(sg.a.x, sg.b.x)) <= 0 && Math.Max(Math.Min(sg.a.y, sg.b.y) - (b.Max.y + 700), (b.Min.y - 700) - Math.Max(sg.a.y, sg.b.y)) <= 0).ToList();
+            while (n2 < 20000) {
+                var p = new Vector2d(b.Min.x + rnd.NextDouble() * b.Width, b.Min.y + rnd.NextDouble() * b.Height);
+                bool inA = false; foreach (var a in areas) if (a.poly.Contains(p)) { inA = true; break; }
+                bool expect = inA; bool near = false;
+                foreach (var sg in segs) {
+                    double d = SegDist(p, sg.a, sg.b);
+                    if (Math.Abs(d - sg.d) < sg.d / 1000.0 + 0.2) { near = true; break; }
+                    if (d <= sg.d) expect = true;
+                }
+                if (near) continue;
+                ++n2; if (Inside(rUnion.Polygons, p) != expect) ++bad;
+            }
+            Assert.True(bad == 0, $"{bad} of {n2} points of the restricted zone disagree with the distance oracle");
+            // the allowed region as a constrained Delaunay triangulation
+            foreach (var (name, region) in new[] { ("allowed", allowed.Polygons), ("conflict", conflict.Polygons) }) {
+                if (region.Count == 0) continue;
+                var input = new ConstrainedMesh2Input();
+                foreach (var gp in region) foreach (var (r, hole) in new List<(Polygon2d, bool)>(new[] { (gp.Outer, false) }.Concat(gp.Holes.Select(h => (h, true))))) {
+                    var ids = new int[r.VertexCount]; for (int i = 0; i < ids.Length; ++i) { ids[i] = input.Points.Count; input.Points.Add(r[i]); }
+                    input.Rings.Add(new Mesh2Ring(ids, hole));
+                }
+                var tri = new ConstrainedDelaunayMesh2().Compute(input);
+                Assert.True(tri.Status == Triangulation2Status.Success, $"{name}: {tri.Status} {tri.FailureKind} {tri.FailureDetail}");
+                double ta = 0; int inv = 0;
+                foreach (var t in tri.Mesh.Triangles) { var a = tri.Mesh.Vertices[t.a]; var bb = tri.Mesh.Vertices[t.b]; var c = tri.Mesh.Vertices[t.c]; double sA = 0.5 * ((bb.x - a.x) * (c.y - a.y) - (c.x - a.x) * (bb.y - a.y)); if (sA <= 0) ++inv; ta += Math.Abs(sA); }
+                double want = Area(region);
+                Console.WriteLine($"SETBACK {name}: {region.Count} polygons, {tri.Mesh.TriangleCount} triangles, area {want / 1e6:F3} km2");
+                Assert.Equal(0, inv); Assert.True(Math.Abs(ta - want) <= 1e-6 * want, $"{name}: triangles {ta} vs {want}");
+            }
+        }
+#endif
     }
 }
