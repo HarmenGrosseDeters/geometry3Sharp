@@ -605,12 +605,14 @@ namespace LigniteDesktop
             // R2b: the wheel delivers what it has cut at its dig rate (times the throttle); while the face buffer is full it stands with the material on it
             bool metered = WheelFeed && _interlocks && net != null;
             if (metered && net.WheelFeedBankM3(Id) > 1e-9) {
-                if (!net.CanAcceptCut(Id)) {
-                    IsBlockedDownstream = true;
-                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt;
-                } else {
-                    double want = double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds);
-                    _enqueuedSinceStepBankM3 += net.ReleaseWheelFeed(Id, want);
+                double want = double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds);
+                double moved = net.ReleaseWheelFeed(Id, want);
+                _enqueuedSinceStepBankM3 += moved;
+                // the part of the step the hopper had no room for is a stop (the wheel stands with material on it)
+                if (want > 0.0 && moved < want && net.WheelFeedBankM3(Id) > 1e-9) {
+                    double held = double.IsInfinity(want) ? (moved > 0.0 ? 0.0 : 1.0) : 1.0 - moved / want;
+                    IsBlockedDownstream = held >= 0.5;
+                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += held * simDt;
                 }
             }
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {

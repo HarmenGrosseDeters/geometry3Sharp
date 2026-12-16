@@ -674,8 +674,8 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Moves up to <paramref name="maxBankM3"/> of <paramref name="excavatorId"/>'s wheel feed onto its face belt (packets split, order kept); nothing while
-        /// the face buffer is full. Returns the bank m3 moved.
+        /// Moves up to <paramref name="maxBankM3"/> of <paramref name="excavatorId"/>'s wheel feed onto its face belt (packets split, order kept), and no more
+        /// than the face buffer has room for. Returns the bank m3 moved.
         /// </summary>
         public double ReleaseWheelFeed(string excavatorId, double maxBankM3)
         {
@@ -683,6 +683,7 @@ namespace LigniteDesktop
             if (maxBankM3 <= 0.0 || !_wheelFeed.TryGetValue(key, out var feed) || feed.Count == 0) return 0.0;
             ConveyorSegment faceSeg = FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
             if (faceSeg == null || faceSeg.IsBufferFull) return 0.0;
+            maxBankM3 = Math.Min(maxBankM3, faceSeg.BufferBankM3 - faceSeg.QueueBankM3);   // the hopper never holds more than its volume
             double startDist = HopperDistanceByExcavatorId.TryGetValue(key, out double d) ? d : 0.0;
             double moved = 0.0;
             while (feed.Count > 0 && maxBankM3 - moved > 1e-9) {

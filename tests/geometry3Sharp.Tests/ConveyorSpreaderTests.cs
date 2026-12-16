@@ -223,6 +223,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoExcavator_WheelFeed_KeepsTheHopperWithinItsVolume_AndCostsNothingOnAFreeBelt()
+        {
+            // R2b: this scene's strips reach ~150 m3; with a 100 m3 hopper a strip dropped at once overfills it, the wheel feed never does; on a belt
+            // that keeps up the feed digs as much as before (throttle off in both, so only the feed differs)
+            (double dug, double peak) Run(bool feed, double buffer)
+            {
+                var (unit, net, store) = ThrottleScene(false);
+                unit.WheelFeed = feed;
+                var face = net.ResolveFaceSegment("e");
+                face.BufferBankM3 = buffer;
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
+                Assert.Equal(unit.ExcavatedBankM3, net.TotalEnqueuedBankM3, 6);   // every cut is booked when it is cut
+                return (unit.ExcavatedBankM3, face.PeakQueueBankM3);
+            }
+            var small = Run(true, 100.0);
+            Assert.True(small.peak <= 100.0 + 1e-9, $"peak {small.peak}");
+            Assert.True(Run(false, 100.0).peak > 100.0 + 20.0);
+            double on = Run(true, ConveyorSegment.DefaultBufferBankM3).dug, off = Run(false, ConveyorSegment.DefaultBufferBankM3).dug;
+            Assert.True(off > 0.0);
+            Assert.InRange(on / off, 0.97, 1.03);
+        }
+
+        [Fact]
         public void AutoExcavator_Throttle_CostsNothingWhileTheBeltKeepsUp()
         {
             double Dig(bool throttle)
@@ -266,7 +290,7 @@ namespace geometry3Sharp.Tests
             Assert.True(thr.dug is >= 900.0 and <= 1100.0, msg);   // the second half hour at the belt's 2,000 m3/h
             Assert.True(thr.fill is >= 0.45 and <= 0.75, msg);   // mean fill of the second half hour: at the band plus up to a strip
             Assert.True(thr.drainEst is >= 1990.0 and <= 2010.0, msg);   // mean over the second half hour (1,955 with the mutant)
-            Assert.True(Run(false).blocked > 600.0);
+            var free = Run(false); Assert.True(free.blocked > 600.0, $"no throttle: dug {free.dug:F0} blocked {free.blocked:F0} fill {free.fill:F2}");
         }
 
         [Theory]
@@ -331,6 +355,42 @@ namespace geometry3Sharp.Tests
             Assert.True(net.CoalDeliveredBankM3 <= cap * 1.0001, $"{net.CoalDeliveredBankM3}");
             Assert.True(net.CoalDeliveredBankM3 > 0.5 * cap);
             Assert.Equal(3.0 * cap, net.CoalDeliveredBankM3 + net.CoalInTransitBankM3, 3);
+        }
+
+        [Fact]
+        public void WheelFeed_HoldsACutUntilReleased_AtTheRateAsked_AndKeepsTheBooks()
+        {
+            // R2b (concept doc 9.11): a metered cut waits on the wheel, counted as enqueued and in transit; release moves at most what is asked,
+            // splits packets, keeps classes and never fills the face buffer past its volume; a topology rebuild keeps the wheel's material (not discarded)
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dump, new Vector2(850f, 120f));
+            var face = net.FaceSegment;
+            net.EnqueueCut(new double[] { 0.0, 300.0, 0.0, 100.0, 0.0 }, "exc0", metered: true);
+            Assert.Equal(400.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(400.0, net.TotalEnqueuedBankM3, 9);
+            Assert.Equal(0.0, face.QueueBankM3, 9);
+            Assert.Equal(300.0, net.OverburdenInTransitBankM3, 9);
+            Assert.Equal(100.0, net.CoalInTransitBankM3, 9);
+
+            Assert.Equal(120.0, net.ReleaseWheelFeed("exc0", 120.0), 9);   // splits the first packet
+            Assert.Equal(120.0, face.QueueBankM3, 9);
+            Assert.Equal(280.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(400.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+
+            Assert.Equal(130.0, net.ReleaseWheelFeed("exc0", 1e9), 9);   // no more than the 250 m3 buffer has room for
+            Assert.True(face.IsBufferFull);
+            Assert.Equal(0.0, net.ReleaseWheelFeed("exc0", 50.0), 9);   // full buffer: the wheel stands
+            Assert.Equal(150.0, net.WheelFeedBankM3("exc0"), 9);
+
+            double discardedBefore = net.DiscardedOnRebuildBankM3;
+            net.BuildTopology(store, new Vector2(700f, 750f), dump, new Vector2(850f, 120f));
+            Assert.Equal(250.0, net.DiscardedOnRebuildBankM3 - discardedBefore, 9);   // the old face queue, not the wheel
+            Assert.Equal(150.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(150.0, net.ReleaseWheelFeed("exc0", 1e9), 9);
+            Assert.Equal(100.0, net.FaceSegment.Queue.Where(q => q.MaterialClass == 3).Sum(q => q.BankVolumeM3), 9);
+            Assert.Equal(0.0, net.WheelFeedBankM3(), 9);
         }
 
         [Fact]
