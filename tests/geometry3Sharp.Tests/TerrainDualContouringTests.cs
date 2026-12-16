@@ -68,6 +68,27 @@ namespace geometry3Sharp.Tests
             Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
         }
 
+        // flat noisy clouds with 10 % missing returns: folds that need a second round of smoothing (spacing 2 m) and a smoothed vertex that stays in its cell (spacing 3 m)
+        [Theory]
+        [InlineData(2.0)]
+        [InlineData(3.0)]
+        public void NoisyPointCloud_FoldsAreSmoothedNotDropped(double sp)
+        {
+            var rnd = new Random(2 * 7);
+            var pts = new List<Vector3d>();
+            for (double x = -150; x <= 150; x += sp)
+                for (double y = -150; y <= 150; y += sp) {
+                    double px = x + (rnd.NextDouble() - 0.5) * sp * 0.9, py = y + (rnd.NextDouble() - 0.5) * sp * 0.9;
+                    if (rnd.NextDouble() < 0.1) continue;
+                    pts.Add(new Vector3d(px, py, 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23) + 0.15 * (rnd.NextDouble() - 0.5)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            Assert.Equal(0, t.RemovedTriangles);
+            Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
+        }
+
         // the fold smoothing depends on the cloud only through the grid: the 2^k frames give the same mesh bit for bit, mapped back
         [Fact]
         public void BenchedPointCloud_Pow2Frames_BitIdentical()
