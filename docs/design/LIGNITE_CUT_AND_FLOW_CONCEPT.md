@@ -136,3 +136,27 @@ Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourl
 | Surge store sizes, belt capacities and the dump target surfaces are assumptions, not published values. | Same status as `LIGNITE_MATERIAL_FLOW.md`; the time-model package calibrates throughput on public annual totals. |
 | Prior art is the public literature above; the two textbooks were not re-read in this session, and the Springer and ARENA papers were read as abstracts only. | Open; read before the flow solver design is frozen. |
 | One terrain, one seed, one build per canary. | Accepted for the demo; a second seed is part of V8. |
+
+## 8. Step B design (chosen option C, first step; prepared 2026-12-16 before code)
+
+**Block.** A stand gets a `CutBlock`: stand position, slew range `[axis - lo, axis + hi]`, inner clearance `rIn`, outer radius `rOut` = stand-off reach for one cut depth, bench floor `zFloor`, reach top `zReach` (stand + high window, at most `ExcavatorSpec.MaxBench`), slice floors from `zReach` down to `zFloor` in steps of at most 0.5 wheel diameter. Strips inside a slice are consecutive slew intervals that share their end angles bit for bit (the same `double`), so their union is the slice and no angle is cut twice or left out. Neighbouring stands along the bench take their slew limits from the same plane, so blocks of one bench tile it.
+
+**Column cutter.** No new geometry: `ExactDigWorld.BuildCutter` with `window = max chunk MaxZ in the footprint - floor + 1 m`. Its top lies above all ground in the footprint, its sides are the radial planes and the inner cylinder (vertical), its outer face leans back at the batter (the remaining ground lies below that plane, so its face points up) and turns vertical where the 80 m batter run ends. A difference with this solid has no face from the cutter's top inside ground, so the roof test (`OverhangArea`) has nothing to find. The refusal stays as the backstop and is expected to fire 0 times.
+
+**Reach check (plan time).** `FootprintMaxZ(world, footprint)`: the highest ground in the cutter's plan footprint (the 2-degree polygon of `BuildCutter`), from the chunk meshes: the maximum over chunk vertices inside the polygon, the crossings of top-surface edges with the polygon edges, and the polygon corners. The top surface is piecewise linear, so its maximum over a polygon lies at one of these points; double arithmetic is enough against δ = 0.5 m. A block is accepted for a stand only if `FootprintMaxZ <= zReach + δ` for every slice footprint; otherwise its slices above `zReach` go to the plan as "needs a higher stand" (shown in the UI coverage layer) and the block is not attempted. Ground that rises during the run cannot happen inside a block (only digging changes it there; dumps are outside the pit) and is asserted.
+
+**What goes.** `ResolveSafeReachWithoutOverhang`, the 5 m retry after a refusal, `CertainlyOverhangs` for planning and the strip trim at 1,100 m3 (the strip size becomes a parameter of the flow step). These are in the code of PR 2896, so step B is wired after it merges; the block plan, the footprint maximum and their tests are new files and do not depend on it.
+
+**Pre-registered tests** (each with a hand mutant that must make it fail):
+
+| Id | Test | Mutant it must kill |
+|---|---|---|
+| B1 | Procedural ridge 1 mm above the old reach plane between two samples (the 181 grazing refusals of the 24 h run): column cutter cut is accepted, result has `OverhangArea` 0 and `WorldOverhangColumns` 0 | cutter top at floor + window (old rule) |
+| B2 | Strips of one slice: the sum of the removed volumes equals one cut of the whole slice to 1e-9 relative; no cell left above the slice floor in the footprint | gap of 1e-3 rad between strips; overlapping strips |
+| B3 | `FootprintMaxZ` against brute force (1 cm sampling plus all chunk vertices) on 50 random procedural terrains and footprints, including footprints across chunk seams | vertices only (no edge crossings); polygon without corners |
+| B4 | Tall face 10 m above `zReach`: block rejected at plan time, 0 m3 dug, the coverage layer lists the slice | check only the first slice |
+| B5 | Invariance: translation by whole chunks and a 500 m datum shift, 2^k scale of the terrain heights, gives the same accepted blocks and volumes bit for bit | footprint maximum in world coordinates without a local origin |
+| B6 | Determinism: the block plan of a stand is the same in parallel and serial and on repeated runs | |
+| B7 | 24 h UI-matched Hambach run: 0 overhang refusals, 0 strips skipped mid-run, face-fin detector 0 hits or each hit on a block edge, mined volume per day reported against the baseline | (run check, section 6 V1 to V3) |
+
+Cost of the probes: B1 to B6 are procedural and well under 5 s each; B7 is the real-data run (27 minutes for 240 h, about 3 minutes for 24 h).
