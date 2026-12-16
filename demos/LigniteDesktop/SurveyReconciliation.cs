@@ -26,14 +26,14 @@ namespace LigniteDesktop
     {
         public int Cx, Cy;
         public double OverM3, UnderM3;
-        /// <summary> the same two volumes by an independent height-grid reference (exact per triangle of the shared grid triangulation, on the demo's 1 m grid view); NaN if not computed </summary>
+        /// <summary> the same two volumes by the independent prism reference (<see cref="PrismReference"/>, no Boolean); NaN if not computed </summary>
         public double RefOverM3 = double.NaN, RefUnderM3 = double.NaN;
         public double Ms;
         /// <summary> positions where an exact difference touches itself (ExactMeshBoolean.Contacts of the two differences): plan and ground meet along lines or points </summary>
         public int Contacts;
         /// <summary> (V(plan) - V(mined)) - (over - under): zero for two correct differences </summary>
         public double IdentityMissM3;
-        /// <summary> "": both differences were clean closed solids; otherwise the library's status or NotCleanReason. The volumes of such a chunk are the grid reference and <see cref="FellBack"/> is set </summary>
+        /// <summary> "": both differences were clean closed solids; otherwise the library's status or NotCleanReason. The volumes of such a chunk are the prism reference and <see cref="FellBack"/> is set </summary>
         public string Failure = "";
         public bool FellBack;
         public bool Skipped;
@@ -56,7 +56,7 @@ namespace LigniteDesktop
             var sb = new StringBuilder();
             var ci = CultureInfo.InvariantCulture;
             sb.Append(string.Format(ci, "over-excavation {0:F1} m3 (plan stays, survey gone), under-excavation {1:F1} m3 (survey above plan); {2} chunks computed, {3} skipped (plan = ground), {4} failed; {5:F1} s, slowest chunk {6:F2} s", OverM3, UnderM3, ChunksComputed, ChunksSkipped, ChunksFailed, TotalMs / 1000.0, MaxChunkMs / 1000.0));
-            if (ChunksFailed > 0) sb.Append(string.Format(ci, "\n  NOTE: {0} failed chunks are counted at their height-grid value (biased at walls), not in the bands", ChunksFailed));
+            if (ChunksFailed > 0) sb.Append(string.Format(ci, "\n  NOTE: {0} failed chunks are counted at their prism-reference value (exact, no Boolean), not in the bands", ChunksFailed));
             foreach (var b in Bands) sb.Append(string.Format(ci, "\n  {0}: z {1:F1}..{2:F1}: over {3:F1}, under {4:F1} m3", b.Name, b.ZLo, b.ZHi, b.OverM3, b.UnderM3));
             return sb.ToString();
         }
@@ -123,10 +123,10 @@ namespace LigniteDesktop
                 if (r.Skipped) return;
                 var t0 = Stopwatch.StartNew();
                 world.ChunkRange(r.Cx, r.Cy, out int x0, out int x1, out int y0, out int y1);
-                if (withReference) RefVolumes(store, plan, x0, x1, y0, y1, out r.RefOverM3, out r.RefUnderM3);
                 try {
                     DMesh3 mined = meshes[i];
                     DMesh3 planMesh = world.BuildPlanChunkMesh(r.Cx, r.Cy, plan);
+                    if (withReference) PrismReference(mined, planMesh, out r.RefOverM3, out r.RefUnderM3);
                     bandOver[i] = new double[bandList.Count]; bandUnder[i] = new double[bandList.Count];
                     int contacts = 0;
                     string why = Difference(planMesh, mined, bandList, configure, x0, x1, y0, y1, store.ZMin, out double over, bandOver[i], ref contacts);
@@ -153,7 +153,7 @@ namespace LigniteDesktop
                 report.MaxChunkMs = Math.Max(report.MaxChunkMs, r.Ms);
                 if (r.Failure.Length > 0) {
                     ++report.ChunksFailed; r.FellBack = true;
-                    if (!double.IsNaN(r.RefOverM3)) { r.OverM3 = r.RefOverM3; r.UnderM3 = r.RefUnderM3; }   // grid value, flagged
+                    if (!double.IsNaN(r.RefOverM3)) { r.OverM3 = r.RefOverM3; r.UnderM3 = r.RefUnderM3; }   // prism value, flagged
                     // (its split by band is not known: it is counted in the totals only)
                 } else {
                     for (int b = 0; b < bandList.Count; ++b) { report.Bands[b].OverM3 += bandOver[i][b]; report.Bands[b].UnderM3 += bandUnder[i][b]; }
@@ -272,18 +272,79 @@ namespace LigniteDesktop
             return m;
         }
 
-        /// <summary> reference: per triangle of the grid triangulation (the one of the chunk solids) the exact integral of max(plan - ground, 0) and max(ground - plan, 0), both linear on a triangle </summary>
-        static void RefVolumes(DgmTileStore store, Func<int, int, double> plan, int x0, int x1, int y0, int y1, out double over, out double under)
+        /// <summary>
+        /// Independent reference without a Boolean: over = integral of max(0, zPlan - zMined) and under = integral of max(0, zMined - zPlan) over the plan view. Both
+        /// ground solids have no overhangs, so each is the graph of a piecewise linear function over the chunk footprint, given by its upward-facing triangles
+        /// (walls project to zero area). Every pair of a plan triangle and a mined triangle is clipped in plan (convex, double arithmetic), the difference of the two
+        /// linear heights is linear on the overlap, and the positive and negative parts are integrated per fan triangle with <see cref="PositivePart"/>. Walls and
+        /// cut faces are part of the mined function, so unlike a sample-grid reference this holds where the machine cut between the samples.
+        /// </summary>
+        internal static void PrismReference(DMesh3 mined, DMesh3 plan, out double over, out double under)
         {
+            var mt = UpwardTriangles(mined); var pt = UpwardTriangles(plan);
             over = 0; under = 0;
-            double zb = store.ZMin + 0.5;
-            double D(int x, int y) => Math.Max(zb, plan(x, y)) - Math.Max(zb, store.CellHeight(x, y));
-            for (int y = y0; y < y1; ++y)
-                for (int x = x0; x < x1; ++x) {
-                    double d00 = D(x, y), d10 = D(x + 1, y), d11 = D(x + 1, y + 1), d01 = D(x, y + 1);
-                    over += PositivePart(d00, d10, d11) + PositivePart(d00, d11, d01);
-                    under += PositivePart(-d00, -d10, -d11) + PositivePart(-d00, -d11, -d01);
+            var poly = new List<(double x, double y)>(12);
+            foreach (var p in pt) {
+                foreach (var m in mt) {
+                    if (m.MaxX <= p.MinX || m.MinX >= p.MaxX || m.MaxY <= p.MinY || m.MinY >= p.MaxY) continue;
+                    ClipTriangles(p, m, poly);
+                    if (poly.Count < 3) continue;
+                    var (x0, y0) = poly[0];
+                    for (int i = 1; i + 1 < poly.Count; ++i) {
+                        var (x1, y1) = poly[i]; var (x2, y2) = poly[i + 1];
+                        double area2 = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);   // twice the area, counter-clockwise
+                        if (!(area2 > 0)) continue;
+                        double d0 = p.Z(x0, y0) - m.Z(x0, y0), d1 = p.Z(x1, y1) - m.Z(x1, y1), d2 = p.Z(x2, y2) - m.Z(x2, y2);
+                        over += area2 * PositivePart(d0, d1, d2);          // PositivePart is for an area of 1/2, so 2 * area scales it
+                        under += area2 * PositivePart(-d0, -d1, -d2);
+                    }
                 }
+            }
+        }
+
+        sealed class UpTri
+        {
+            public double Ax, Ay, Bx, By, Cx, Cy, Za, Zb, Zc, MinX, MaxX, MinY, MaxY, Det;
+            public double Z(double x, double y)
+            {
+                double l1 = ((x - Ax) * (Cy - Ay) - (Cx - Ax) * (y - Ay)) / Det, l2 = ((Bx - Ax) * (y - Ay) - (x - Ax) * (By - Ay)) / Det;
+                return Za + l1 * (Zb - Za) + l2 * (Zc - Za);
+            }
+        }
+
+        static List<UpTri> UpwardTriangles(DMesh3 m)
+        {
+            var l = new List<UpTri>();
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                double det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);   // > 0: counter-clockwise in plan = faces up
+                if (!(det > 0)) continue;
+                l.Add(new UpTri { Ax = a.x, Ay = a.y, Bx = b.x, By = b.y, Cx = c.x, Cy = c.y, Za = a.z, Zb = b.z, Zc = c.z, Det = det,
+                    MinX = Math.Min(a.x, Math.Min(b.x, c.x)), MaxX = Math.Max(a.x, Math.Max(b.x, c.x)), MinY = Math.Min(a.y, Math.Min(b.y, c.y)), MaxY = Math.Max(a.y, Math.Max(b.y, c.y)) });
+            }
+            return l;
+        }
+
+        // Sutherland-Hodgman: triangle p clipped by the three half planes of triangle m (both counter-clockwise)
+        static void ClipTriangles(UpTri p, UpTri m, List<(double x, double y)> poly)
+        {
+            poly.Clear();
+            poly.Add((p.Ax, p.Ay)); poly.Add((p.Bx, p.By)); poly.Add((p.Cx, p.Cy));
+            double[] ex = { m.Ax, m.Bx, m.Cx }, ey = { m.Ay, m.By, m.Cy };
+            var tmp = new List<(double x, double y)>(12);
+            for (int e = 0; e < 3 && poly.Count > 0; ++e) {
+                double x0 = ex[e], y0 = ey[e], x1 = ex[(e + 1) % 3], y1 = ey[(e + 1) % 3];
+                double Side(double x, double y) => (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0);   // >= 0: left of the edge = inside
+                tmp.Clear();
+                for (int i = 0; i < poly.Count; ++i) {
+                    var a = poly[i]; var b = poly[(i + 1) % poly.Count];
+                    double sa = Side(a.x, a.y), sb = Side(b.x, b.y);
+                    if (sa >= 0) tmp.Add(a);
+                    if ((sa >= 0) != (sb >= 0)) { double t = sa / (sa - sb); tmp.Add((a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))); }
+                }
+                poly.Clear(); poly.AddRange(tmp);
+            }
         }
 
         /// <summary> integral of max(d, 0) over a triangle of area 1/2 where d is linear with the given corner values </summary>

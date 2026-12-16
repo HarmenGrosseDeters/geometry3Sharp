@@ -24,7 +24,7 @@ coplanar wherever a floor was mined to the planned level, which is the point of 
 - the bands add up to the whole;
 - the volume identity `V(plan) - V(mined) = over - under` holds to 1e-6 relative: an independent check of the two separate Booleans.
 
-A failed chunk is counted with its height-grid value in the totals (flagged `FellBack`), not in the bands.
+A failed chunk is counted with its prism-reference value in the totals (flagged `FellBack`), not in the bands.
 
 ## Results (2026-12-16, master 6ca9e1d + this branch)
 
@@ -34,10 +34,14 @@ whole reconciliation about 16 s on 4 cores. With the same code on flat procedura
 each, batter 0.7-1.5): 2986 chunks, 0 failed. The failures therefore need real relief; the repro is the benchmark command, nothing is
 committed.
 
-H2 of the pre-registration (agreement with a 1 m grid reference within 1 %) is not a valid check on the real run: the reference reads the
-grid view at the sample points and the plan raster is sampled at the same points, so both miss the wall region between samples where the
-exact solids differ (reference under-excavation 22 m3, exact 2434 m3). The identity above replaces it as the independent check; the
-single-strip test pins the batter wedge against its closed form (within 3 %).
+H2 of the pre-registration (agreement with a 1 m grid reference within 1 %) was not a valid check on the real run: the grid reference read the
+heights at the sample points, as the plan raster does, so both missed the wall region between samples (reference under-excavation 22 m3,
+exact 2434 m3). It is removed (owner decision B, 2026-12-16). The independent check is now the prism reference (`PrismReference`, no
+Boolean): both solids have no overhangs, so each is the graph of a piecewise linear function given by its upward-facing triangles; every
+pair of a plan and a mined triangle is clipped in plan, and the positive and negative parts of the height difference are integrated in
+closed form. It includes the walls and cut faces. Real data (same replay): the largest difference between an exact chunk result and the
+prism value over the 203 clean chunks is 1e-3 m3, and the failed chunks are counted at their prism values, so the totals are exact to that
+level (over 41772 m3, under 2488 m3). The volume identity and the single-strip closed form stay.
 
-Survivors of the hand mutants: the `Contacts > 0` guard in `CleanReason` (no input found whose result has self-intersections without contacts) and the
-identity check (needs a faulty Boolean to fail it).
+Hand mutants: 14 applied, all killed except two equivalent ones (swapping the two barycentric weights relabels the vertices, which
+changes no integral over a whole triangle; including downward triangles adds nothing because clipping by a clockwise triangle is empty).

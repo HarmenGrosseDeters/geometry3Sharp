@@ -105,8 +105,9 @@ namespace geometry3Sharp.Tests
             var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) < 35.0 ? store.CellHeight(x, y) : 35.0, computeUntouched: false, chunkRange: (30, 30, 34, 34));
             _out.WriteLine(r.Summary());
             Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
-            // (the grid reference reads the walls wrongly, see the design note: only a loose bound; the volume identity is the oracle)
-            Assert.InRange(r.UnderM3 / r.RefUnderM3, 0.8, 1.25);
+            // the prism reference (no Boolean, walls included) must agree with the two exact differences
+            Assert.Equal(r.RefUnderM3, r.UnderM3, 5);
+            Assert.Equal(r.RefOverM3, r.OverM3, 5);
             Assert.True(r.UnderM3 > 100.0);
             Assert.All(r.Chunks.Where(c => !c.Skipped), c => Assert.InRange(Math.Abs(c.IdentityMissM3), 0.0, 1e-6 * Math.Max(1.0, c.OverM3 + c.UnderM3) + 1e-6));
         }
@@ -297,6 +298,29 @@ namespace geometry3Sharp.Tests
                 for (int b = 0; b < serial.Bands.Count; ++b) { Assert.Equal(serial.Bands[b].UnderM3, other.Bands[b].UnderM3); Assert.Equal(serial.Bands[b].OverM3, other.Bands[b].OverM3); }
                 for (int i = 0; i < serial.Chunks.Count; ++i) { Assert.Equal(serial.Chunks[i].UnderM3, other.Chunks[i].UnderM3); Assert.Equal(serial.Chunks[i].Contacts, other.Chunks[i].Contacts); }
             }
+        }
+
+        [Fact]
+        public void PrismReference_MatchesAClosedFormWithAWall()
+        {
+            // plan: flat top z = 2.2 over [0,10]^2. Mined: a mined top of two triangles (a,b,d) with heights 0, 2, 2.5 and (b,c,d) with 2, 3, 2.5 (area 30 each, mean 1.5 and 2.5, on a 10 x 6 rectangle: not symmetric about a diagonal).
+            // Over (plan above mined) = 21.376 and under = 9.376 (positive and negative part of 2.2 - z over the two triangles, closed form per triangle; over - under = 2.2 * 60 - 120 = 12 checks the sum). The plan crosses the mined top, so the position of the zero line matters. The plan's diagonal differs, so the triangles are clipped into pieces
+            var plan = Box(0, 10, 0, 6, -1, 2.2);
+            var mined = new DMesh3();
+            int a = mined.AppendVertex(new Vector3d(0, 0, 0)), b = mined.AppendVertex(new Vector3d(10, 0, 2)), c = mined.AppendVertex(new Vector3d(10, 6, 3)), d = mined.AppendVertex(new Vector3d(0, 6, 2.5));
+            int a0 = mined.AppendVertex(new Vector3d(0, 0, -1)), b0 = mined.AppendVertex(new Vector3d(10, 0, -1)), c0 = mined.AppendVertex(new Vector3d(10, 6, -1)), d0 = mined.AppendVertex(new Vector3d(0, 6, -1));
+            mined.AppendTriangle(a, b, d); mined.AppendTriangle(b, c, d);                      // top, facing up, the other diagonal than the plan's so the triangles are clipped
+            mined.AppendTriangle(a0, c0, b0); mined.AppendTriangle(a0, d0, c0);                // bottom
+            mined.AppendTriangle(a, a0, b0); mined.AppendTriangle(a, b0, b);
+            mined.AppendTriangle(b, b0, c0); mined.AppendTriangle(b, c0, c);
+            mined.AppendTriangle(c, c0, d0); mined.AppendTriangle(c, d0, d);
+            mined.AppendTriangle(d, d0, a0); mined.AppendTriangle(d, a0, a);
+            SurveyReconciliation.PrismReference(mined, plan, out double over, out double under);
+            Assert.Equal(21.376, over, 9);
+            Assert.Equal(9.376, under, 9);
+            SurveyReconciliation.PrismReference(plan, mined, out double over2, out double under2);   // roles swapped: over and under exchange
+            Assert.Equal(9.376, over2, 9);
+            Assert.Equal(21.376, under2, 9);
         }
     }
 }

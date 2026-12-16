@@ -54,7 +54,7 @@ namespace LigniteDesktop
                 Say("Survey reconciliation running ...");
                 var (rep, dO, dU, n) = await RunSurveyAsync();
                 if (rep == null) { Say("Survey reconciliation: no cuts yet (run the plan first)."); return; }
-                Say(string.Format(CultureInfo.InvariantCulture, "Survey: over-excavation {0:F0} m3, under-excavation {1:F0} m3 (this period {2:+0;-0} / {3:+0;-0}), {4} planned strips, {5} chunks, {6} failed (counted at the biased grid value), {7:F1} s",
+                Say(string.Format(CultureInfo.InvariantCulture, "Survey: over-excavation {0:F0} m3, under-excavation {1:F0} m3 (this period {2:+0;-0} / {3:+0;-0}), {4} planned strips, {5} chunks, {6} failed (counted at the prism-reference value), {7:F1} s",
                     rep.OverM3, rep.UnderM3, dO, dU, n, rep.ChunksComputed, rep.ChunksFailed, rep.TotalMs / 1000.0));
             } catch (Exception ex) { Say("Survey reconciliation failed: " + ex.Message); }
             finally { _surveyRunning = false; }
@@ -76,7 +76,7 @@ namespace LigniteDesktop
                     bands = rep.Bands.Select(b => new { b.Name, zLo = double.IsInfinity(b.ZLo) ? (double?)null : b.ZLo, zHi = double.IsInfinity(b.ZHi) ? (double?)null : b.ZHi, overM3 = b.OverM3, underM3 = b.UnderM3 }),
                     chunksComputed = rep.ChunksComputed, chunksFailed = rep.ChunksFailed, seconds = rep.TotalMs / 1000.0, slowestChunkSeconds = rep.MaxChunkMs / 1000.0,
                     failures = rep.Chunks.Where(c => c.Failure.Length > 0).Take(20).Select(c => new { c.Cx, c.Cy, c.Failure }),
-                    failureNote = rep.ChunksFailed > 0 ? "a failed chunk is counted with its height-grid value in the totals, not in the bands" : null }) };
+                    failureNote = rep.ChunksFailed > 0 ? "a failed chunk is counted with its prism-reference value in the totals, not in the bands" : null }) };
             } catch (Exception ex) { return new McpToolResult { Text = "Survey reconciliation failed: " + ex.Message, IsError = true }; }
             finally { _surveyRunning = false; }
         }

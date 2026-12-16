@@ -61,8 +61,10 @@ static class Program
             if (bands.Count > 0) { bands[0] = (bands[0].Item1, double.NegativeInfinity, bands[0].Item3); bands[^1] = (bands[^1].Item1, bands[^1].Item2, double.PositiveInfinity); }
             var rep = SurveyReconciliation.Reconcile(store, surveyPlan.Height, bands, chunkRange: surveyPlan.ChunkRange(ExactDigWorld.ChunkCells));
             Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary());
-            Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: grid reference over {rep.RefOverM3:F1} under {rep.RefUnderM3:F1} m3; ratio over {rep.OverM3 / Math.Max(1e-9, rep.RefOverM3):F4} under {rep.UnderM3 / Math.Max(1e-9, rep.RefUnderM3):F4}"));
+            Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: prism reference over {rep.RefOverM3:F1} under {rep.RefUnderM3:F1} m3; ratio over {rep.OverM3 / Math.Max(1e-9, rep.RefOverM3):F4} under {rep.UnderM3 / Math.Max(1e-9, rep.RefUnderM3):F4}"));
             foreach (var c in rep.Chunks.Where(c => c.Failure.Length > 0)) Console.WriteLine("SURVEY FAILURE " + c);
+            double maxDiff = rep.Chunks.Where(c => !c.Skipped && c.Failure.Length == 0).Select(c => Math.Max(Math.Abs(c.OverM3 - c.RefOverM3), Math.Abs(c.UnderM3 - c.RefUnderM3))).DefaultIfEmpty(0).Max();
+            Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: largest |exact - prism reference| over the clean chunks {maxDiff:G3} m3"));
             var slow = rep.Chunks.OrderByDescending(c => c.Ms).Take(3).Select(c => $"({c.Cx},{c.Cy}) {c.Ms:F0} ms");
             Console.WriteLine("SURVEY slowest chunks: " + string.Join(", ", slow));
         }
