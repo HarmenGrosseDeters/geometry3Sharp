@@ -139,6 +139,26 @@ static class Program
                             Measure(sub, mesh, r2.Mesh, diag, budget);
                         }
                         sub["dbg"] = MeshRobustRepair.DebugOi;
+                        {
+                            // (classes of the input's triangles that a weld within a hundredth of the shortest edge removes: duplicates, collapsed edges, zero area)
+                            var edgeLens = new List<double>(); int zeroArea = 0, shortEdge = 0, dupTri = 0;
+                            var seen = new HashSet<(long, long, long)>();
+                            foreach (int t in mesh.TriangleIndices()) {
+                                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; mesh.GetTriVertices(t, ref a, ref b, ref c);
+                                edgeLens.Add(Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))));
+                            }
+                            edgeLens.Sort(); double med = edgeLens.Count > 0 ? edgeLens[edgeLens.Count / 2] : 0;
+                            foreach (int t in mesh.TriangleIndices()) {
+                                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; mesh.GetTriVertices(t, ref a, ref b, ref c);
+                                double ar = Vector3d.Cross(b - a, c - a).Length * 0.5;
+                                if (ar < 1e-12 * diag * diag) zeroArea++;
+                                if (Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))) < 1e-2 * med) shortEdge++;
+                                var ks = new[] { a, b, c }; Array.Sort(ks, (u, v) => u.x != v.x ? u.x.CompareTo(v.x) : u.y != v.y ? u.y.CompareTo(v.y) : u.z.CompareTo(v.z));
+                                long H(Vector3d v) => (long)(v.x * 1e6) * 73856093L ^ (long)(v.y * 1e6) * 19349663L ^ (long)(v.z * 1e6) * 83492791L;
+                                if (!seen.Add((H(ks[0]), H(ks[1]), H(ks[2])))) dupTri++;
+                            }
+                            sub["cls_zero_area"] = zeroArea; sub["cls_short_edge"] = shortEdge; sub["cls_duplicate"] = dupTri; sub["cls_tris"] = mesh.TriangleCount;
+                        }
                         if (r2.ResultPath != MeshRobustRepair.ResultPaths.Solidify && r2.Mesh != null) {
                             // (same-process comparison of the occupied-space IoU on the same mesh: public sampler on |w| > 1/2 of the input, 20000 and 100000 uniform points of the input's box)
                             var cmpTree = new DMeshAABBTree3(mesh, true); cmpTree.FastWindingNumber(Vector3d.Zero);
