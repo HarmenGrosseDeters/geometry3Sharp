@@ -208,9 +208,8 @@ namespace g3
         public int ZeroLengthEdgesMerged;
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
-        /// of the corners is negative: the normal points below the horizon, z is up) while none of the triangles it removes was down-facing, so the edit
-        /// cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). A down-facing triangle that the edit replaces
-        /// may be replaced by another one. The decision is exact (no tolerance), per edit; the rest of the repair continues, so a fold-free
+        /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The sign is exact; the areas are compared in doubles. The decision is exact (no tolerance), per edit; the rest of the repair continues, so a fold-free
         /// result costs no cut. Default false: output as before, bit for bit.
         /// </summary>
         public bool RejectFoldingEdits = false;
@@ -4802,18 +4801,29 @@ namespace g3
             return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
         }
 
-        // an edit adds a down-facing triangle and removes none (RejectFoldingEdits)
+        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles)
+        static double DownArea(Triangle3d[] ts, out bool any)
+        {
+            any = false;
+            double sum = 0;
+            for (int i = 0; i < ts.Length; ++i) {
+                if (IsDownFacing(ref ts[i]) == false)
+                    continue;
+                any = true;
+                sum -= 0.5 * ((ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y) - (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x));
+            }
+            return sum;
+        }
+
+        // an edit adds down-facing area (RejectFoldingEdits): the added triangles have a down-facing one and more down-facing xy area than the removed ones, which
+        // keeps a sliver that was already down-facing from excusing a large new overhang
         internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
         {
-            bool addsDown = false;
-            for (int i = 0; i < added.Length && addsDown == false; ++i)
-                addsDown = IsDownFacing(ref added[i]);
-            if (addsDown == false)
+            double a = DownArea(added, out bool anyAdded);
+            if (anyAdded == false)
                 return false;
-            for (int i = 0; i < removed.Length; ++i)
-                if (IsDownFacing(ref removed[i]))
-                    return false;
-            return true;
+            double r = DownArea(removed, out bool anyRemoved);
+            return anyRemoved == false || a > r;
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
