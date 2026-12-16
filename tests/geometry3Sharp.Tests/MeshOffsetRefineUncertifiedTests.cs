@@ -54,6 +54,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TiltedCube_TightTolerance_NeedsTheSecondRound()
+        {
+            DMesh3 m = TiltedCube();
+            // 0.07 d: a half cell leaves 3 triangles (bound 0.074 d), the quarter cell around them is tried (kept: a lower bound), 0.08 d: the quarter cell round certifies
+            MeshOffset one = Run(m, D, true, true, 0.09), two = Run(m, D, true, true, 0.08);
+            Assert.Equal(1, one.RefineRounds);
+            Assert.True(one.BandCertified);
+            Assert.Equal(MeshOffset.Status.Success, two.ResultStatus);
+            Assert.True(two.RefineRounds >= 1);
+            Assert.True(two.BandCertified);
+            MeshOffset tight = Run(m, D, true, true, 0.07);
+            Assert.Equal(2, tight.RefineRounds);                    // a second round kept: lower bound than after the first
+            Assert.True(tight.BandDeviation < Run(m, D, false, true, 0.07).BandDeviation);
+            Assert.Equal(0, Run(m, D, false, true, 0.07).RefineRounds);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(tight.Result, checkSelfIntersections: true) ?? "");
+        }
+
+        [Fact]
         public void Off_IsTheDefault_AndOnWithACertifiedResultChangesNothing()
         {
             Assert.False(new MeshOffset(TiltedCube(), D).RefineUncertified);
