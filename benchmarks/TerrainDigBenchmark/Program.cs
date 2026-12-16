@@ -50,6 +50,7 @@ static class Program
         // --trace: per-machine time series every --trace-min simulated minutes (default 10), cut events, and the anomaly report (LigniteTrace.cs, AnomalyDetectors.cs)
         bool traceOn = Array.IndexOf(args, "--trace") >= 0;
         var trace = new Trace { IntervalS = double.Parse(Opt("--trace-min", "10"), Inv) * 60 };
+        var stalls = new StallTracker();   // --trace: belt-full stall events and travel per machine (StallLog.cs)
         double simT = 0;
         if (traceOn) store.DigLogged += r => {
             var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
@@ -80,7 +81,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
-            var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0 };   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // the flow model's seed (breakdowns, weather): a second seed shows whether a result depends on one random draw
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
@@ -98,12 +99,17 @@ static class Program
                 trace.FinBaseline = (double)fb.Sum(f => f.cells) / Math.Max(1, fb.Sum(f => f.samples));
                 Console.WriteLine($"trace every {trace.IntervalS / 60:F0} min; fin control rate on the untouched terrain {100 * trace.FinBaseline:F3} %");
                 LigniteTrace.Snapshot(trace, 0, coord, store, net, true);
+                stalls.SampleSpreaders(0, coord, store, true);
             }
             for (int i = 0; i < steps; ++i) {
                 simT = (i + 1) * (double)stepDt;
                 for (int s = 0; s < subSteps; ++s)
                     coord.Step(stepDt / subSteps, 0f, store, net, out _);
-                if (traceOn && (i + 1) % traceEvery == 0) LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
+                if (traceOn) stalls.Step(simT, stepDt, coord, store, net);
+                if (traceOn && (i + 1) % traceEvery == 0) {
+                    LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
+                    stalls.SampleSpreaders(simT, coord, store, ((i + 1) / traceEvery) % 3 == 0);
+                }
                 if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
@@ -137,6 +143,16 @@ static class Program
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
             if (traceOn) {
                 LigniteTrace.Write(trace, outDir, hours, Commit());
+                stalls.Write(outDir);
+                File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + stalls.Census());
+                Console.WriteLine(stalls.Census());
+                string thr = FormattableString.Invariant($"throttle {(coord.ThrottleExcavatorsToBelt ? "on" : "off")}: ") + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} throttled {e.ThrottledSeconds / 3600:F2} h, blocked {e.BlockedSeconds / 3600:F2} h")));
+                Console.WriteLine(thr);
+                string feed = FormattableString.Invariant($"wheel feed {(coord.ExcavatorWheelFeed ? "on" : "off")}: still on the wheels {net.WheelFeedBankM3():F0} bank m3; peak face queue ") + string.Join(", ", coord.Excavators.Select(e => { var f = net.ResolveFaceSegment(e.Id); return FormattableString.Invariant($"{e.Id} {f?.PeakQueueBankM3 ?? 0:F0}/{f?.BufferBankM3 ?? 0:F0}"); }));
+                Console.WriteLine(feed);
+                File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");
+                File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + thr + "\n");
+                Console.WriteLine(FormattableString.Invariant($"takeover routing {(net.TakeoverWhenFull ? "on" : "off")}: {net.TakeoverBankM3:F0} bank m3 sent to another spreader than its class's"));
                 var an = AnomalyDetectors.Run(trace);
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
             }
