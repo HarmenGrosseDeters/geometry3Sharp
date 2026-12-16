@@ -257,8 +257,7 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
         }
 
-        // a tiny component goes after a merge (this test does NOT kill the mutant that drops `touched.Add(b)` of the merge: the tiny tetrahedron is also removed by the earlier
-        // RemoveTinyComponents call; the delta review's killer needs a sphere of radius about 1e-13 with three split-and-snap twins and no lock functions, not built here)
+        // a tiny component goes after a merge (the mutant that drops `touched.Add(b)` is killed by AMergeAlone_LetsRemoveTinyComponentsRun below, not by this test)
         [Fact]
         public void AfterAMerge_TinyComponentsAreRemoved()
         {
@@ -270,6 +269,46 @@ namespace geometry3Sharp.Tests
             r.Apply();
             Assert.Equal(1, r.ZeroLengthEdgesMerged);
             Assert.Equal(6, m.TriangleCount);   // the pocket patch after the merge (10 - 4); the tiny tetrahedron is gone
+        }
+
+        static DMesh3 ClosedTinyPocket(double scale, double cx, bool locks, out int[] pocketIds)
+        {
+            DMesh3 m = Pocket(1);
+            // close the open patch with a cone over its boundary loop(s): a closed component
+            var loops = new MeshBoundaryLoops(m);
+            foreach (var loop in loops) {
+                Vector3d c = Vector3d.Zero; foreach (int v in loop.Vertices) c += m.GetVertex(v); c /= loop.VertexCount;
+                c += new Vector3d(0, 0, -1.5);
+                int ap = m.AppendVertex(c);
+                for (int i = 0; i < loop.VertexCount; ++i) {
+                    int v0 = loop.Vertices[i], v1 = loop.Vertices[(i + 1) % loop.VertexCount];
+                    if (m.AppendTriangle(v1, v0, ap) < 0) m.AppendTriangle(v0, v1, ap);
+                }
+            }
+            foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, m.GetVertex(v) * scale + new Vector3d(cx, 0, 0));
+            pocketIds = new[] { 3, 7 };
+            return m;
+        }
+
+        // B4 (delta review of c2c2da9b): the merge counts as a touch of b. With nothing else touched, no bad triangle and no pair left, that touch is what lets
+        // RemoveTinyComponents run: on this closed component of size about 2^-46 at x = 50 the run finds the component numerically thin (ScaleDisparity 1, not clean);
+        // without the touch it never runs and the result reads clean. Kills the mutant that drops `touched.Add(b)` of the merge
+        [Fact]
+        public void AMergeAlone_LetsRemoveTinyComponentsRun()
+        {
+            DMesh3 m = ClosedTinyPocket(Math.Pow(2, -46), 50, false, out _);
+            var r = new MeshRoundingRepair(m) { AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(1, r.ScaleDisparity);
+            Assert.False(r.IsClean);
+            // the same without RemoveTinyComponents: the merge alone reads clean
+            DMesh3 m2 = ClosedTinyPocket(Math.Pow(2, -46), 50, false, out _);
+            var r2 = new MeshRoundingRepair(m2) { AllowZeroVolumePocketRemoval = true, RemoveTinyComponents = false };
+            r2.Apply();
+            Assert.Equal(1, r2.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r2.ScaleDisparity);
+            Assert.True(r2.IsClean);
         }
 
         [Fact]
