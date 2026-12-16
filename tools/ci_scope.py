@@ -387,7 +387,7 @@ def platform_filter(classes=(), in_global=()):
 # Shard a: substrings of the FullyQualifiedName (2026-11-29 balance: summed net48 durations a about 7799 s, b about 7833 s; history
 # in the comment of the job in ci.yml).
 NET48_SHARD_A = (
-    "Mesh2", "Meshing2", "Terrain", "ScanVolumeTests", "RemesherSelfIntersectionTests", "MeshFidelityMetricsTests",
+    "Mesh2", "Meshing2", "Terrain", "PointCloudSurfaceTests", "RemesherSelfIntersectionTests", "MeshFidelityMetricsTests",
     "RoundingExactPairsTests", "MeshRobustRepairTests", "AlphaWrapQualityPassTests", "RemeshSizingTests", "TpmsLatticeTests",
     "MeshRoundingRepairIncrementalTests", "ScenarioS2BooleanChainTests", "QuadRemeshBooleanScenarioTests", "RoundingDirtyTreeTests",
     "TetMeshLocalAlphaTests", "TetMeshingMaxDihedralTests", "SafeRoundingDegenerateInputTests", "MeshRoundingRepairTestsJointMove",

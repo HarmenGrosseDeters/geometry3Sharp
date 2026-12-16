@@ -9,6 +9,16 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary> Point cloud to solid for survey volumes (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md, pre-registration #2959): canary with a known volume, scale and frame behaviour, simulated scan, optional real NRW laser-scan ground points. </summary>
+    /// <summary> A fact that is reported as skipped (not green) when the real laser-scan window is not given: the real-data figures are manual measurements (G3_LIDAR_XYZ, G3_LIDAR_WINDOW). </summary>
+    public sealed class LaserScanFactAttribute : FactAttribute
+    {
+        public LaserScanFactAttribute()
+        {
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("G3_LIDAR_XYZ")) || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("G3_LIDAR_WINDOW")))
+                Skip = "manual real-data measurement: set G3_LIDAR_XYZ (tools/lidar_ground_points.py output) and G3_LIDAR_WINDOW=x0,y0,size,cell";
+        }
+    }
+
     public class ScanVolumeTests
     {
         const double E0 = 324300.0, N0 = 5642300.0;        // real UTM 32N frame of the Hambach pit area
@@ -168,11 +178,10 @@ namespace geometry3Sharp.Tests
 
         /// <summary> Real NRW laser-scanning ground points (tools/lidar_ground_points.py output); set G3_LIDAR_XYZ=file and G3_LIDAR_WINDOW=x0,y0,size,cell. Not part of the normal run. </summary>
         [Trait("Category", "Nightly")]
-        [Fact]
+        [LaserScanFact]
         public void RealLaserScan_Window_IsClosedCleanWithinOnePercentOfTheGridVolumeAndTwentySeconds()
         {
             string file = Environment.GetEnvironmentVariable("G3_LIDAR_XYZ"), win = Environment.GetEnvironmentVariable("G3_LIDAR_WINDOW");
-            if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(win)) return;
             double[] v = win.Split(',').Select(s => double.Parse(s, CultureInfo.InvariantCulture)).ToArray();
             var w = new ScanVolume.Window(v[0], v[1], v[2], v[3]);
             var pts = ScanVolume.ReadXyzF64(file);
