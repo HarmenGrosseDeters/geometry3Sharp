@@ -87,7 +87,7 @@ def load_rows(paths):
                         pass
     return rows
 
-def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
+def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None, ftetwild=None):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     for c in load_cases(cases):
         if c["case"] in done:
@@ -116,6 +116,8 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
         print("row| " + json.dumps(r), flush=True)
         if meshfix and not probe:
             run_external(c, d, out, timeout, budget, tool, meshfix)
+        if ftetwild and not probe:
+            run_ftetwild(c, d, out, timeout, budget, tool, ftetwild)
 
 def run_external(c, d, out, timeout, budget, tool, binary):
     """the external repair (a black box: built and run only) on the same model, then the same measures of its result by `tool compare`; one row, case <case>-meshfix"""
@@ -145,6 +147,150 @@ def run_external(c, d, out, timeout, budget, tool, binary):
     with open(out, "a") as f:
         f.write(json.dumps(r) + "\n")
     print("row| " + json.dumps(r), flush=True)
+
+def msh_surface(msh_path, off_path):
+    """the boundary surface of a tetrahedral mesh in Gmsh MSH 2.x ASCII (type 4 elements = tets): the faces that occur once, oriented outward by the tet
+    (python, no third-party code); written as OFF over the vertices it uses. Returns (tets, surface triangles)"""
+    nodes, tets = {}, []
+    with open(msh_path, errors="replace") as f:
+        mode = None
+        for line in f:
+            line = line.strip()
+            if line.startswith("$"):
+                mode = line[1:]
+                continue
+            if mode == "MeshFormat":
+                if not line.startswith("2"):
+                    raise ValueError("unsupported msh version " + line.split()[0])
+                mode = "MeshFormatDone"
+            elif mode == "Nodes":
+                parts = line.split()
+                if len(parts) == 4:
+                    nodes[int(parts[0])] = (float(parts[1]), float(parts[2]), float(parts[3]))
+            elif mode == "Elements":
+                parts = line.split()
+                if len(parts) >= 7 and parts[1] == "4":
+                    ntags = int(parts[2])
+                    tets.append(tuple(int(x) for x in parts[3 + ntags:7 + ntags]))
+    faces = {}
+    for (a, b, c, d) in tets:
+        pa, pb, pc, pd = nodes[a], nodes[b], nodes[c], nodes[d]
+        u = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]); v = (pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]); w = (pd[0] - pa[0], pd[1] - pa[1], pd[2] - pa[2])
+        det = u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])
+        if det < 0:
+            b, c = c, b
+        for f in ((a, c, b), (a, b, d), (a, d, c), (b, c, d)):
+            k = tuple(sorted(f))
+            if k in faces:
+                faces[k] = None
+            else:
+                faces[k] = f
+    tris = [f for f in faces.values() if f is not None]
+    used = {}
+    for t in tris:
+        for x in t:
+            used.setdefault(x, len(used))
+    with open(off_path, "w") as o:
+        o.write(f"OFF\n{len(used)} {len(tris)} 0\n")
+        inv = sorted(used, key=used.get)
+        for x in inv:
+            p = nodes[x]
+            o.write(f"{p[0]!r} {p[1]!r} {p[2]!r}\n")
+        for t in tris:
+            o.write(f"3 {used[t[0]]} {used[t[1]]} {used[t[2]]}\n")
+    return len(tets), len(tris)
+
+def run_ftetwild(c, d, out, timeout, budget, tool, binary):
+    """fTetWild (MPL-2.0, a black box: built from the pinned upstream commit and run only) on the same model: the surface of its tetrahedralization, then the same measures by
+    `tool compare`; one row, case <case>-ftetwild. tool_ms is the fTetWild process only (not the surface extraction)"""
+    src = mesh_path(d, c["id"])
+    base = os.path.join(d, f"{c['id']}_ftw")
+    dst = base + "_surface.off"
+    t0 = time.time()
+    r = {"case": c["case"] + "-ftetwild", "id": c["id"], "tool": "ftetwild", "mode": c["mode"], "tris_in": c["tris"]}
+    try:
+        t1 = time.time()
+        p = subprocess.run([binary, "-i", src, "-o", base + ".msh", "--no-binary", "--level", "6"], capture_output=True, text=True, timeout=timeout, cwd=d)
+        r["tool_ms"] = round((time.time() - t1) * 1000)
+        msh = next((x for x in (base + ".msh", base + ".msh.msh") if os.path.exists(x)), None)
+        if p.returncode != 0 or msh is None:
+            r.update({"verdict": "tool failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or p.stdout or "no output"))[-200:]})
+        else:
+            try:
+                r["tets"], r["surface_tris"] = msh_surface(msh, dst)
+            except Exception as e:
+                r.update({"verdict": "tool failed", "error": ("surface: " + str(e))[:200]})
+            else:
+                q = subprocess.run(["dotnet", tool, src, "compare", dst, str(budget), "ftetwild"], capture_output=True, text=True, timeout=timeout)
+                got = [json.loads(l) for l in q.stdout.splitlines() if l.startswith("{")]
+                if got:
+                    keep = {k: r[k] for k in ("case", "tool_ms", "mode", "tets", "surface_tris")}
+                    r.update(got[0]); r.update(keep)
+                else:
+                    r.update({"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (q.stderr or ""))[-200:]})
+    except subprocess.TimeoutExpired:
+        r.update({"verdict": "timeout", "timeout_s": timeout})
+    finally:
+        for x in (dst, base + ".msh", base + ".msh.msh"):
+            if os.path.exists(x):
+                os.remove(x)
+    r["wall_s"] = round(time.time() - t0, 1)
+    with open(out, "a") as f:
+        f.write(json.dumps(r) + "\n")
+    print("row| " + json.dumps(r), flush=True)
+
+def ftetwild_canary(binary, work):
+    """the canary of the fTetWild runs: a procedural icosphere (closed, manifold, no self-intersection) through the same path; the surface must be closed and its volume within 2 % of the
+    input's. The run is invalid if this fails"""
+    import itertools
+    phi = (1 + 5 ** 0.5) / 2
+    v = [(-1, phi, 0), (1, phi, 0), (-1, -phi, 0), (1, -phi, 0), (0, -1, phi), (0, 1, phi), (0, -1, -phi), (0, 1, -phi), (phi, 0, -1), (phi, 0, 1), (-phi, 0, -1), (-phi, 0, 1)]
+    f = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9),
+         (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+    def norm(p):
+        l = (p[0] ** 2 + p[1] ** 2 + p[2] ** 2) ** 0.5
+        return (p[0] / l, p[1] / l, p[2] / l)
+    v = [norm(p) for p in v]
+    for _ in range(3):
+        mid, nf = {}, []
+        def m(a, b):
+            k = (min(a, b), max(a, b))
+            if k not in mid:
+                p = norm(tuple((v[a][i] + v[b][i]) / 2 for i in range(3)))
+                v.append(p); mid[k] = len(v) - 1
+            return mid[k]
+        for (a, b, c) in f:
+            ab, bc, ca = m(a, b), m(b, c), m(c, a)
+            nf += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        f = nf
+    os.makedirs(work, exist_ok=True)
+    src = os.path.join(work, "canary_sphere.off")
+    with open(src, "w") as o:
+        o.write(f"OFF\n{len(v)} {len(f)} 0\n")
+        for p in v: o.write(f"{p[0]!r} {p[1]!r} {p[2]!r}\n")
+        for t in f: o.write(f"3 {t[0]} {t[1]} {t[2]}\n")
+    base = os.path.join(work, "canary_out")
+    p = subprocess.run([binary, "-i", src, "-o", base + ".msh", "--no-binary", "--level", "6"], capture_output=True, text=True, timeout=600, cwd=work)
+    msh = next((x for x in (base + ".msh", base + ".msh.msh") if os.path.exists(x)), None)
+    if p.returncode != 0 or msh is None:
+        print("canary FAILED: fTetWild did not write a mesh:", (p.stderr or p.stdout)[-300:]); return 1
+    dst = os.path.join(work, "canary_surface.off")
+    tets, tris = msh_surface(msh, dst)
+    lines = open(dst).read().split("\n")
+    nv = int(lines[1].split()[0]); pts = [tuple(map(float, lines[2 + i].split())) for i in range(nv)]
+    tr = [tuple(map(int, l.split()[1:4])) for l in lines[2 + nv:] if l.strip()]
+    edges = Counter()
+    vol = 0.0
+    for (a, b, c) in tr:
+        for e in ((a, b), (b, c), (c, a)):
+            edges[e] += 1
+        pa, pb, pc = pts[a], pts[b], pts[c]
+        vol += (pa[0] * (pb[1] * pc[2] - pb[2] * pc[1]) - pa[1] * (pb[0] * pc[2] - pb[2] * pc[0]) + pa[2] * (pb[0] * pc[1] - pb[1] * pc[0])) / 6
+    closed = all(edges.get((b, a), 0) == n == 1 for (a, b), n in edges.items())
+    ref = 4 / 3 * 3.141592653589793
+    ok = closed and abs(vol - ref) < 0.02 * ref
+    print(f"canary {'ok' if ok else 'FAILED'}: tets {tets}, surface triangles {tris}, closed and consistently oriented {closed}, volume {vol:.4f} (sphere {ref:.4f})")
+    return 0 if ok else 1
 
 def num(r, k):
     v = r.get(k)
@@ -234,8 +380,8 @@ def summary(paths):
         if r.get("case") not in seen:
             seen.add(r.get("case")); (ext if r.get("tool") else rs).append(r)
     summary_repair(rs)
-    if ext:
-        summary_external(rs, ext)
+    for tool_name in sorted({r["tool"] for r in ext}):
+        summary_external(rs, [r for r in ext if r["tool"] == tool_name])
     return 0
 
 def summary_external(rs, ext):
@@ -343,16 +489,18 @@ def main():
     p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
-    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--probe", action="store_true"); p.add_argument("--meshfix", default="")
+    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--probe", action="store_true"); p.add_argument("--meshfix", default=""); p.add_argument("--ftetwild", default="")
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "RepairFidelityThingi.dll"))
+    p = sp.add_parser("ftetwild-canary"); p.add_argument("binary"); p.add_argument("work")
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
     if a.cmd == "plan":
         if not 0 <= a.shard < a.shards:
             sys.exit("shard must be in [0, shards)")
         plan(a.out, a.count, a.max_tris, a.mode, a.shard, a.shards, [x for x in a.ids.split(',') if x])
+    elif a.cmd == "ftetwild-canary": sys.exit(ftetwild_canary(a.binary, a.work))
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.probe, a.meshfix or None)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.probe, a.meshfix or None, a.ftetwild or None)
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":

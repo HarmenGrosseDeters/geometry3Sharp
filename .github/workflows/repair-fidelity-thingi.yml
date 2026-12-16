@@ -7,6 +7,8 @@ name: Repair fidelity on Thingi10K
 # rates per measure and the worst cases (model id, triangles, value; no geometry). Every row is printed to the job log as "row| <json>".
 # With the input meshfix=true MeshFix (GPL; owner OK 2026-12-11 as a black box on the runners: built and run only, its code is never read or ported) runs on every model too and its result gets the same measures; the summary compares both. Manual only (workflow_dispatch, no other trigger): the models are
 # fetched from huggingface at run time, which a PR-tier test never does; no model is committed and no row holds a mesh. GitHub-hosted runners only,
+# With the input ftetwild=true fTetWild (MPL-2.0, envelope-based tetrahedral meshing; owner OK 2026-12-15, #2900) runs as a second black box: built once from the pinned upstream commit, run on every model, the surface of its
+# tetrahedralization measured the same way; a procedural icosphere canary must pass first. No code of it is read or ported.
 # read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
 on:
   workflow_dispatch:
@@ -31,6 +33,9 @@ on:
         default: ''
       meshfix:
         description: 'Also run MeshFix (Attene; GPL, owner OK 2026-12-11: a black box, built and run on the runner only, its code is never read or ported) on every model and measure its result the same way (true or false)'
+        default: 'false'
+      ftetwild:
+        description: 'Also run fTetWild (MPL-2.0; owner OK 2026-12-15, #2900: a black box, built from a pinned upstream commit and run on the runner only, its code is never read or ported) on every model and measure the surface of its tetrahedralization the same way (true or false)'
         default: 'false'
       probe:
         description: 'Probe the orientation steps of the repair stage on the input instead of running the repair (true or false)'
@@ -69,6 +74,7 @@ jobs:
           ROUNDING: ${{ inputs.rounding }}
           IDS: ${{ inputs.ids }}
           MESHFIX: ${{ inputs.meshfix }}
+          FTETWILD: ${{ inputs.ftetwild }}
           PROBE: ${{ inputs.probe }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           BUDGET_S: ${{ inputs.budget_s }}
@@ -84,15 +90,41 @@ jobs:
               sys.exit("ids must be a comma list of model ids (at most 200)")
           if e["ROUNDING"] not in ("on", "off"):
               sys.exit("rounding must be on or off")
-          for name in ("MESHFIX", "PROBE"):
+          for name in ("MESHFIX", "FTETWILD", "PROBE"):
               if e[name] not in ("true", "false"):
                   sys.exit(f"{name.lower()} must be true or false")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
 
-  measure:
+  build-ftetwild:
     needs: plan
+    if: ${{ inputs.ftetwild == 'true' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 60
+    steps:
+      - name: 'Build fTetWild (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libgmp-dev cmake build-essential
+          git clone -q https://github.com/wildmeshing/fTetWild "$RUNNER_TEMP/ftetwild"
+          git -C "$RUNNER_TEMP/ftetwild" checkout -q 8118f810478e0e65a7bf2d8cecdc5e203a876e97   # pinned (upstream HEAD of 2026-12-16)
+          mkdir -p "$GITHUB_WORKSPACE/ftw"
+          git -C "$RUNNER_TEMP/ftetwild" rev-parse HEAD | sed 's/^/ftetwild /' > "$GITHUB_WORKSPACE/ftw/ftetwild_sha.txt"
+          cd "$RUNNER_TEMP/ftetwild"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build -j "$(nproc)"
+          BIN="$(find build -type f -perm -u+x \( -iname 'FloatTetwild_bin' -o -iname 'FloatTetwild*' \) ! -name '*.so' ! -name '*.a' | head -1)"
+          [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
+          cp "$BIN" "$GITHUB_WORKSPACE/ftw/ftetwild_bin"
+          ldd "$GITHUB_WORKSPACE/ftw/ftetwild_bin" | head -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ftetwild-bin
+          path: ftw/
+
+  measure:
+    needs: [plan, build-ftetwild]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-ftetwild.result == 'success' || needs.build-ftetwild.result == 'skipped') }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 345
     strategy:
@@ -127,6 +159,19 @@ jobs:
           BIN="$(find . -type f -perm -u+x \( -iname 'meshfix' -o -iname 'MeshFix' \) | head -1)"
           [ -n "$BIN" ] || { echo "MeshFix binary not found after the build"; ls; exit 1; }
           echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.ftetwild == 'true' }}
+        with:
+          name: ftetwild-bin
+          path: ftw
+      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 %)'
+        if: ${{ inputs.ftetwild == 'true' }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q libgmp10
+          chmod +x ftw/ftetwild_bin
+          cat ftw/ftetwild_sha.txt >> lib_sha.txt
+          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py ftetwild-canary "$PWD/ftw/ftetwild_bin" "$RUNNER_TEMP/ftw_canary"
+          echo "FTETWILD_BIN=$PWD/ftw/ftetwild_bin" >> "$GITHUB_ENV"
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -145,8 +190,9 @@ jobs:
           BUDGET_S: ${{ inputs.budget_s }}
           PROBE: ${{ inputs.probe }}
           MESHFIX: ${{ inputs.meshfix }}
+          FTETWILD: ${{ inputs.ftetwild }}
         run: |
-          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" $([ "$PROBE" = "true" ] && echo --probe) $([ "$MESHFIX" = "true" ] && echo --meshfix "$MESHFIX_BIN")
+          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" $([ "$PROBE" = "true" ] && echo --probe) $([ "$MESHFIX" = "true" ] && echo --meshfix "$MESHFIX_BIN") $([ "$FTETWILD" = "true" ] && echo --ftetwild "$FTETWILD_BIN")
       - uses: actions/upload-artifact@v4
         if: always()
         with:
