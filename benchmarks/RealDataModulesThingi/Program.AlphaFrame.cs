@@ -4,6 +4,7 @@
 // C is the same geometry in a local frame). Wrap(P) and Wrap(C) with the library defaults; Wrap(C) is translated back by T. Row fields: status of each, whether each is clean
 // (NotCleanReason), triangle counts, the vertex sampled symmetric distance (a lower bound of the Hausdorff distance) between Wrap(P) and Wrap(C) + T in units of the ulp at the offset magnitude ("hd_ulps"), times.
 // Defects (class -> value): status_differs, clean_differs (value 1: P not clean while C is, 2: the other way), hausdorff_gt_8ulp (value: hd_ulps).
+// The shipped path (library default CenterInput = true) is measured on the same P and C (fields lib_*, hd_lib_ulps; defects lib_status_differs, lib_frame_loss); the baselines above use CenterInput = false.
 // The environment variable ALPHAFRAME_OFFSET_SCALE (default 1) scales the offset; 0 is the canary (P == C: Hausdorff exactly 0, everything equal).
 using System;
 using System.Collections.Generic;
@@ -85,6 +86,26 @@ static partial class Program
             return m;
         };
         double hdSample = dist(rp, rc);   // (a sample of the Hausdorff distance, so a lower bound of it)
+        // (the shipped path, #2751: the same P and C with the library default CenterInput (true): the wrap centres its input itself. Expected: Wrap(P) and Wrap(C) + T are bit-identical
+        // (both are moved to the same lattice frame; the lattice shift is translation consistent), so hd_lib_ulps is exactly 0; "lib_frame_loss" if it is not. hd_lib_vs_off_*: the
+        // library result against the uncentred wrap in the same frame (information, no defect))
+        var wpl = new MeshAlphaWrap(P);
+        var wcl = new MeshAlphaWrap(C);
+        bool okPl = wpl.Compute(), okCl = wcl.Compute();
+        row["lib_status_p"] = wpl.Status.ToString(); row["lib_status_c"] = wcl.Status.ToString();
+        if (okPl != okCl || wpl.Status != wcl.Status) Defect("lib_status_differs", 1);
+        if (okPl && okCl && wpl.Result != null && wcl.Result != null) {
+            DMesh3 rpl = wpl.Result, rcl = wcl.Result;
+            foreach (int v in rcl.VertexIndices()) rcl.SetVertex(v, rcl.GetVertex(v) + T);
+            row["tris_lib_p"] = rpl.TriangleCount; row["tris_lib_c"] = rcl.TriangleCount;
+            bool same = rpl.TriangleCount == rcl.TriangleCount && SamePositions(rpl, rcl);
+            double hl = same ? 0 : dist(rpl, rcl);
+            row["lib_same_bits"] = same;
+            row["hd_lib_ulps"] = hl / ulpU;
+            row["hd_lib_vs_off_p_ulps"] = dist(rpl, rp) / ulpU;
+            row["hd_lib_vs_off_c_ulps"] = dist(rcl, rc) / ulpU;
+            if (hl > 0) Defect("lib_frame_loss", hl / ulpU);
+        }
         if (!okC2 || wc2.Result == null || wc2.Status != wc.Status) {
             // (without the control the main oracle cannot fire: say so, never skip silently)
             Defect("control_failed", 1);
