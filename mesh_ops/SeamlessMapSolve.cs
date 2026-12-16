@@ -44,7 +44,7 @@ namespace gs
         public bool Compute()
         {
             DMesh3 m = Mesh;
-            var cones = new List<int>(); foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) cones.Add(v);
+            var cones = new List<int>(); foreach (int v in m.VertexIndices()) if (im.IsCone(v)) cones.Add(v);
             var cut = new MeshDiscCut(m) { RequiredVertices = cones, FeatureWeight = 0 };
             if (!cut.Compute()) { Failure = "cut: " + cut.Error; return false; }
             var seam = new HashSet<int>();
@@ -119,7 +119,7 @@ namespace gs
             chol.Add(0, 0, Penalty); chol.Add(1, 1, Penalty);
             acc = chol; rhs0 = (double[])rhs.Clone(); nVarSaved = nVar; firstTVar = 2 * Classes;
             var coneVars = new List<int>(); var coneSeen = new HashSet<int>(); var canon = new List<int>();
-            foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) { int minC = int.MaxValue; foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; minC = Math.Min(minC, c); if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } } canon.Add(2 * minC); }
+            foreach (int v in m.VertexIndices()) if (im.IsCone(v)) { int minC = int.MaxValue; foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; minC = Math.Min(minC, c); if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } } canon.Add(2 * minC); }
             coneClassVars = coneVars.ToArray(); coneCanonVars = canon.ToArray();
             var x = SolveWith(null, null);
             if (x != null) { RecordCones(x, ConePosReal); ConePairsCloserReal = CloserPairs(ConePosReal); }

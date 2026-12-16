@@ -31,7 +31,9 @@ namespace gs
         /// <summary> per vertex: the exact cone index in quarter turns before rounding (an integer where the field is integrable) </summary>
         public double[] IndexReal;
         /// <summary> per vertex: the rounded index in quarter turns </summary>
-        public int[] Index;
+        public int[] Index; public int[] HMod; public static bool ConeFromH;
+        /// <summary> spike: cone test; Index != 0, or with ConeFromH the loop sum of the matchings != 0 mod 4 </summary>
+        public bool IsCone(int v) { return ConeFromH ? HMod[v] != 0 : Index[v] != 0; }
         /// <summary> per vertex: the distance of IndexReal to the nearest integer </summary>
         public double[] IndexResidual;
         public int IndexSum;
@@ -106,11 +108,12 @@ namespace gs
         public void ComputeIndices()
         {
             DMesh3 m = Mesh; int maxV = m.MaxVertexID;
-            IndexReal = new double[maxV]; Index = new int[maxV]; IndexResidual = new double[maxV];
+            IndexReal = new double[maxV]; Index = new int[maxV]; HMod = new int[maxV]; IndexResidual = new double[maxV];
             var sum = new double[maxV];
             foreach (int e in m.EdgeIndices()) { double turn = PLift[e] * (Math.PI / 2); sum[windU[e]] += turn; sum[windW[e]] -= turn; }
             IndexSum = 0; Cones = 0; MaxIndexResidual = 0; OverResidual = 0;
             foreach (int v in m.VertexIndices()) {
+                HMod[v] = (((int)Math.Round(sum[v] / (Math.PI / 2)) % 4) + 4) % 4;
                 double q = (sum[v] + defectOf[v]) / (Math.PI / 2);
                 IndexReal[v] = q;
                 // the unfolded turn around a vertex is only known up to whole turns (the frame angles wrap), so the index is a class mod 4: lifted to -1..2

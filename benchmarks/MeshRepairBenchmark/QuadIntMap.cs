@@ -59,7 +59,22 @@ internal static class QuadIntMapSweep
         if (pf == null || pf.Field == null || pf.Mesh == null) return;
         DMesh3 m = pf.Mesh; CrossField cf = pf.Field; double h = pf.TargetEdgeLength;
         if (!m.IsClosed() || m.TriangleCount > 400000 || !(h > 0)) return;
-        foreach (int nb in new[] { 32 }) {
+        foreach (int hm in new[] { 0, 1 }) {
+            string kb = hm == 0 ? "imB32_" : "imH32_";
+            IntegerFieldMatching.ConeFromH = hm == 1;
+            try {
+                var imb = new IntegerFieldMatching(m); imb.Compute(cf);
+                int tr = 0, ph = 0, hid = 0;
+                foreach (int v in m.VertexIndices()) { bool a = imb.Index[v] != 0, b = imb.HMod[v] != 0; if (a && b) tr++; else if (a) ph++; else if (b) hid++; }
+                r[kb + "true"] = tr; r[kb + "phantom"] = ph; r[kb + "hidden"] = hid;
+                var swb = Stopwatch.StartNew();
+                var sb = SeamlessMapSolve.StiffenThenRound(imb, h, 3, 0.001, 32);
+                r[kb + "ms"] = swb.ElapsedMilliseconds;
+                if (sb != null && sb.Rounded) { r[kb + "cone_classes"] = sb.ConePosReal.Count; r[kb + "cones_identical_rounded"] = sb.ConeIdenticalRounded(); r[kb + "flip_area"] = sb.RoundedFlippedAreaShare; r[kb + "real_area"] = sb.FlippedAreaShare; }
+            } catch (Exception ex) { r[kb + "fail"] = ex.GetType().Name; }
+            IntegerFieldMatching.ConeFromH = false;
+        }
+        foreach (int nb in new int[0]) {
             string kb = "imB" + nb + "_";
             try {
                 var imb = new IntegerFieldMatching(m); imb.Compute(cf);
