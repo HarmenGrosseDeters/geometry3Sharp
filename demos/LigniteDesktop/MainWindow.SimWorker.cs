@@ -138,7 +138,7 @@ namespace LigniteDesktop
         ManualControlInput _pendingManualInput;
         volatile bool _egoWheelOn;
         volatile bool _egoIgnoreBreakdowns;
-        volatile float _egoFunSpeedScale = 1f;
+        volatile float _egoFunSpeedScale = 15f;
 
         void PublishManualInputToWorker(ManualControlInput input)
         {
@@ -227,13 +227,18 @@ namespace LigniteDesktop
             if (store == null || simDt <= 0f) return 0f;
 
             if (_auto.IsActive) {
-                if (!string.IsNullOrEmpty(_auto.ManualExcavatorId))
+                if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
                     _auto.ManualInput = ReadPendingManualInput();
+                    // Publish after a single bounded sub-step while Ego Mode is active so cab/chase pose updates stay low-latency
+                    float egoSubDt = MathF.Min(1.5f, simDt);
+                    _auto.Step(egoSubDt, realDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    foreach (int t in stepTiles) touchedTiles.Add(t);
+                    return egoSubDt;
+                }
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
-                float stepCap = !string.IsNullOrEmpty(_auto.ManualExcavatorId) ? 1.5f : maxSubStepSec;
-                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / stepCap), 1, maxSubStepsPerTick);
-                float subDt = MathF.Min(stepCap, simDt / targetSubSteps);
+                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
+                float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
                 float subRealDt = realDt / targetSubSteps;
                 if (store.DigMode == DigMode.ExactBoolean) {
                     int maxSubSteps = Math.Min(targetSubSteps, 4);

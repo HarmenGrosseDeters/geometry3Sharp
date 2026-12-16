@@ -700,6 +700,65 @@ namespace geometry3Sharp.Tests
             Assert.True(float.IsFinite(unit.Pos.X) && float.IsFinite(unit.Pos.Y));
         }
 
+        [Fact]
+        public void ManualControl_BackingOffLocalBump_MovingSteer_AndDigestingCutStatus_WorkCleanly()
+        {
+            // 1. Machine starting on the edge of a 4.5 deg ramp at x=502 (50 m baseline [477..527] = 4.23 deg > 3.68 deg limit):
+            //    driving further up (+X -> 4.28 deg) is refused, while backing off (-X -> 4.18 deg) onto flatter ground is allowed
+            //    (prevents trapping on real DGM undulations while keeping I1 strictly enforced).
+            var rampStore = MakeFlatTerrainWithSteepRamp(rampStartX: 480.0, rampSlopeDeg: 4.5);
+            var spec = ExcavatorSpec.Bagger288;
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec,
+                new List<Vector2> { new Vector2(400, 500), new Vector2(600, 500) },
+                new List<Station> { new Station { Pivot = new Vector2(502, 500), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.4f, Hi = 0.4f } },
+                new MiningOptions { Spec = spec });
+            unit.GradeStands = false;
+            unit.SyncGround(rampStore);
+            unit.ControlMode = ControlMode.Manual;
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            // Driving further onto the 4.5 deg ramp (+X) must still be refused
+            Vector2 pos0 = unit.Pos;
+            var fwd = ctrl.Step(unit, new ManualControlInput { DriveThrottle = 1f, FunSpeedMultiplier = 1f }, 4.0f, 0.05f, rampStore, null, null);
+            Assert.Equal("blocked: slope", fwd.RefusalReason);
+            Assert.Equal(pos0, unit.Pos);
+
+            // Backing off (-X) toward the flat ground at x <= 480 must succeed
+            var back = ctrl.Step(unit, new ManualControlInput { DriveThrottle = -1f, FunSpeedMultiplier = 1f }, 4.0f, 0.05f, rampStore, null, null);
+            Assert.True(unit.Pos.X < pos0.X - 0.1f, $"Expected machine to back off ramp onto flatter ground, pos0={pos0.X:F2} pos1={unit.Pos.X:F2} reason='{back.RefusalReason}'");
+
+            // 2. Moving steer (W+A) turns responsively (> 0.008 rad/s) while staying <= InPlaceTurnRateRadPerS
+            var flatStore = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            var uSteer = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec,
+                new List<Vector2> { new Vector2(400, 500), new Vector2(600, 500) },
+                new List<Station> { new Station { Pivot = new Vector2(500, 500), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.4f, Hi = 0.4f } },
+                new MiningOptions { Spec = spec });
+            uSteer.GradeStands = false;
+            uSteer.SyncGround(flatStore);
+            uSteer.ControlMode = ControlMode.Manual;
+            ctrl.Attach(uSteer);
+            float yawBefore = uSteer.Yaw;
+            ctrl.Step(uSteer, new ManualControlInput { DriveThrottle = 1f, Steer = 1f, FunSpeedMultiplier = 1f }, 2.0f, 0.05f, flatStore, null, null);
+            float yawRate = MathF.Abs(WrapAngle(uSteer.Yaw - yawBefore)) / 2.0f;
+            Assert.InRange(yawRate, 0.008f, ManualExcavatorController.InPlaceTurnRateRadPerS + 1e-4f);
+
+            // 3. Nameplate dig-budget pause reports "digesting cut (capacity limit)" instead of silently halting slew
+            var benchStore = MakeBenchedPitTerrain(DigMode.HeightGrid, upperHeightM: 24.0, faceSlopeDeg: 35.0);
+            var (uCut, netCut) = CreateStationUnit(benchStore, DigMode.HeightGrid);
+            uCut.ControlMode = ControlMode.Manual;
+            ctrl.Attach(uCut);
+            // Cut one strip into the tall bench to consume the nameplate budget
+            var cut1 = ctrl.Step(uCut, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 1.0f, 0.05f, benchStore, netCut, null);
+            Assert.True(cut1.RemovedBankM3 > 10.0, $"Expected material removed on first strip, got {cut1.RemovedBankM3}");
+            // Immediately slewing again before budget refills must report the capacity-limit reason
+            var cut2 = ctrl.Step(uCut, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 0.5f, 0.05f, benchStore, netCut, null);
+            Assert.Equal("digesting cut (capacity limit)", cut2.RefusalReason);
+            // Turning the wheel off clears the capacity-limit message
+            var off = ctrl.Step(uCut, new ManualControlInput { SlewInput = 0f, WheelOn = false, FunSpeedMultiplier = 1f }, 0.5f, 0.05f, benchStore, netCut, null);
+            Assert.Equal("", off.RefusalReason);
+        }
+
         static float WrapAngle(float a)
         {
             while (a > MathF.PI) a -= 2f * MathF.PI;

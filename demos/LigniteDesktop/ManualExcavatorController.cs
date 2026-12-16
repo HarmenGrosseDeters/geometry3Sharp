@@ -239,7 +239,8 @@ namespace LigniteDesktop
             if (MathF.Abs(throttle) >= 0.05f) {
                 float speed = throttle * DriveSpeedMs * rateScale;
                 float stepLen = MathF.Abs(speed) * simDt;
-                float turnRate = steer * (MathF.Abs(speed) / MathF.Max(10f, MinTurnRadiusM)) * MathF.Sign(throttle);
+                float movingTurnCap = MathF.Max(MathF.Abs(speed) / MathF.Max(10f, MinTurnRadiusM), InPlaceTurnRateRadPerS * 0.5f * rateScale);
+                float turnRate = steer * MathF.Min(movingTurnCap, InPlaceTurnRateRadPerS * rateScale) * MathF.Sign(throttle);
                 float dYaw = turnRate * simDt;
                 float candYaw = Wrap(unit.Yaw + dYaw);
                 Vector2 heading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
@@ -291,6 +292,8 @@ namespace LigniteDesktop
                 float dPitch = pitchIn * BoomPitchRateRadPerS * rateScale * simDt;
                 float nextPitch = Math.Clamp(unit.BoomPitch + dPitch, MinBoomPitchRad, MaxBoomPitchRad);
                 unit.ApplyManualBoomPitch(nextPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, nextPitch));
+                if (unit.LastManualRefusalReason == "blocked: would leave an overhang")
+                    unit.LastManualRefusalReason = "";
             } else if (moved) {
                 // Keep cut floor aligned with the boom pitch at the new ground elevation after driving
                 unit.ApplyManualBoomPitch(unit.BoomPitch, FloorZFromBoomPitch(unit.Spec, unit.Z, unit.BoomPitch));
@@ -310,6 +313,9 @@ namespace LigniteDesktop
                     float dSlew = slewIn * SlewRateRadPerS * rateScale * simDt;
                     unit.ApplyManualBoomSlew(Wrap(unit.BoomSlew + dSlew));
                 }
+                if (unit.LastManualRefusalReason == "digesting cut (capacity limit)"
+                    || unit.LastManualRefusalReason == "blocked: would leave an overhang")
+                    unit.LastManualRefusalReason = "";
                 _cutAnchorSlew = unit.BoomSlew;
                 _lastSlewSign = 0;
                 _wasWheelOn = false;
@@ -350,11 +356,14 @@ namespace LigniteDesktop
             }
             _lastSlewSign = slewSign;
 
-            // If still digesting the previous cut's nameplate volume budget, hold slew until budget recovers
+            // If still digesting the previous cut's nameplate volume budget, hold slew until budget recovers and report why in HUD
             if (!unit.HasDigBudget) {
                 unit.SetManualCuttingState(true, blockedDownstream: false);
+                unit.LastManualRefusalReason = "digesting cut (capacity limit)";
                 return;
             }
+            if (unit.LastManualRefusalReason == "digesting cut (capacity limit)")
+                unit.LastManualRefusalReason = "";
 
             float maxSlewAdvance = MathF.Abs(slewIn) * SlewRateRadPerS * rateScale * simDt;
             // Measure continuous signed angular advance from the wrapped cut anchor so crossing +-PI never jumps by 2*PI
@@ -515,9 +524,11 @@ namespace LigniteDesktop
             double tol = TerrainPlanner.GradeToleranceDeg;
             double maxAllowed = lim + tol;
 
-            // Check local longitudinal grade over GradeBaselineM centered on candPos (catches steep faces on the very first step)
+            // Check local longitudinal grade over GradeBaselineM centered on candPos (catches steep faces on the very first step,
+            // while still allowing the operator to back away from a local DGM bump onto strictly flatter ground)
+            double curLocalGrade = MeasureLocalBaselineGradeDeg(store, unit.Pos, heading);
             double localGrade = MeasureLocalBaselineGradeDeg(store, candPos, heading);
-            if (localGrade > maxAllowed) {
+            if (localGrade > maxAllowed && localGrade > curLocalGrade + 1e-6) {
                 why = $"local baseline grade {localGrade:F2} deg (limit {lim:F2})";
                 return false;
             }

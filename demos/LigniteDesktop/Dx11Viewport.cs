@@ -990,6 +990,14 @@ float4 PSMain(PSIn i) : SV_TARGET
         public event Action OnEgoCameraCycle;
         public event Action OnEgoReleaseRequested;
 
+        // Visual-only pose smoothing for the controlled excavator in Ego Mode so Cab/Chase cameras glide at 60 FPS between worker snapshots
+        bool _egoVisInit;
+        double _egoVisX, _egoVisY, _egoVisZ;
+        float _egoVisYaw, _egoVisPitch, _egoVisRoll, _egoVisSlew, _egoVisBoomPitch, _egoVisWheelSpin;
+
+        public void FocusViewport() { if (_hwnd != IntPtr.Zero) SetFocus(_hwnd); }
+        public void ResetEgoPoseSmoothing() => _egoVisInit = false;
+
         // excavator pose (metres)
         public double ExcX = 5000, ExcY = 5000, ExcZ = 50;
         public float ExcYaw, ExcSlew, ExcBoomPitch, ExcWheelSpin, ExcPitch, ExcRoll;
@@ -1135,6 +1143,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                     OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
                     handled = true;
                     break;
+                case 0x0087: // WM_GETDLGCODE — prevent WPF/Win32 dialog navigation from stealing arrow keys from the viewport
+                    handled = true;
+                    return (IntPtr)0x0007; // DLGC_WANTARROWS | DLGC_WANTTAB | DLGC_WANTALLKEYS
                 case 0x0100: // WM_KEYDOWN
                 case 0x0104:
                     SetKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)wParam.ToInt64()), true);
@@ -1619,12 +1630,12 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         // ------------------------------------------------------------------ picking / camera
 
-        bool TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)
+        bool TryGetRawControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch, out float ewspin)
         {
             if (ControlledExcavatorIndex >= 0 && ControlledExcavatorIndex < _autoExcPoses.Count) {
                 var ep = _autoExcPoses[ControlledExcavatorIndex];
                 ex = ep.Pos.X; ey = ep.Pos.Y; ez = ep.Z;
-                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch;
+                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch; ewspin = ep.WheelSpin;
                 epitch = 0f; eroll = 0f;
                 if (_store != null) {
                     float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
@@ -1640,13 +1651,23 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_autoExcPoses.Count > 0 && !ShowHeroExcavator) {
                 var ep = _autoExcPoses[0];
                 ex = ep.Pos.X; ey = ep.Pos.Y; ez = ep.Z;
-                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch;
+                eyaw = ep.Yaw; eslew = ep.BoomSlew; ebpitch = ep.BoomPitch; ewspin = ep.WheelSpin;
                 epitch = 0f; eroll = 0f;
                 return true;
             }
             ex = ExcX; ey = ExcY; ez = ExcZ;
-            eyaw = ExcYaw; epitch = ExcPitch; eroll = ExcRoll; eslew = ExcSlew; ebpitch = ExcBoomPitch;
+            eyaw = ExcYaw; epitch = ExcPitch; eroll = ExcRoll; eslew = ExcSlew; ebpitch = ExcBoomPitch; ewspin = ExcWheelSpin;
             return true;
+        }
+
+        bool TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)
+        {
+            if (EgoControlActive && _egoVisInit) {
+                ex = _egoVisX; ey = _egoVisY; ez = _egoVisZ;
+                eyaw = _egoVisYaw; epitch = _egoVisPitch; eroll = _egoVisRoll; eslew = _egoVisSlew; ebpitch = _egoVisBoomPitch;
+                return true;
+            }
+            return TryGetRawControlledPose(out ex, out ey, out ez, out eyaw, out epitch, out eroll, out eslew, out ebpitch, out _);
         }
 
         void GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter)
@@ -2409,6 +2430,26 @@ float4 PSMain(PSIn i) : SV_TARGET
         void UpdateCamera(float dt)
         {
             if (EgoControlActive) {
+                // Smooth visual-only pose for the controlled excavator so Cab/Chase cameras and boom glide smoothly between worker snapshots
+                if (TryGetRawControlledPose(out double rx, out double ry, out double rz, out float ryaw, out float rpitch, out float rroll, out float rslew, out float rbpitch, out float rwspin)) {
+                    if (!_egoVisInit) {
+                        _egoVisX = rx; _egoVisY = ry; _egoVisZ = rz;
+                        _egoVisYaw = ryaw; _egoVisPitch = rpitch; _egoVisRoll = rroll;
+                        _egoVisSlew = rslew; _egoVisBoomPitch = rbpitch; _egoVisWheelSpin = rwspin;
+                        _egoVisInit = true;
+                    } else {
+                        float k = 1f - MathF.Exp(-20f * Math.Clamp(dt, 0.001f, 0.1f));
+                        _egoVisX += (rx - _egoVisX) * k;
+                        _egoVisY += (ry - _egoVisY) * k;
+                        _egoVisZ += (rz - _egoVisZ) * k;
+                        _egoVisYaw = WrapAngle(_egoVisYaw + WrapAngle(ryaw - _egoVisYaw) * k);
+                        _egoVisPitch += (rpitch - _egoVisPitch) * k;
+                        _egoVisRoll += (rroll - _egoVisRoll) * k;
+                        _egoVisSlew = WrapAngle(_egoVisSlew + WrapAngle(rslew - _egoVisSlew) * k);
+                        _egoVisBoomPitch += (rbpitch - _egoVisBoomPitch) * k;
+                        _egoVisWheelSpin = rwspin;
+                    }
+                }
                 // While ego control is active, WASD/Arrows/Shift drive the excavator rather than panning the orbit camera.
                 if (CameraMode == ViewportCameraMode.Orbit && FollowExcavator
                     && TryGetControlledPose(out double ex, out double ey, out double ez, out _, out _, out _, out _, out _)) {
@@ -2416,6 +2457,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 }
                 return;
             }
+            _egoVisInit = false;
             float fast = (_keys.Contains(System.Windows.Input.Key.LeftShift) || _keys.Contains(System.Windows.Input.Key.RightShift)) ? 2.5f : 1.0f;
             float speed = OrbitDist * 0.7f * fast * dt;
             Vector3 f = LookDir();
@@ -2591,7 +2633,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             {
                 if (ShowHeroExcavator)
                     DrawExcavatorAt(shadowPass, ExcX, ExcY, ExcZ, ExcYaw, ExcPitch, ExcRoll, ExcSlew, ExcBoomPitch, ExcWheelSpin);
-                foreach (var ep in _autoExcPoses) {
+                for (int ei = 0; ei < _autoExcPoses.Count; ++ei) {
+                    if (EgoControlActive && _egoVisInit && ei == ControlledExcavatorIndex) {
+                        DrawExcavatorAt(shadowPass, _egoVisX, _egoVisY, _egoVisZ, _egoVisYaw, _egoVisPitch, _egoVisRoll, _egoVisSlew, _egoVisBoomPitch, _egoVisWheelSpin);
+                        continue;
+                    }
+                    var ep = _autoExcPoses[ei];
                     float epitch = 0f, eroll = 0f;
                     if (_store != null) {
                         float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);

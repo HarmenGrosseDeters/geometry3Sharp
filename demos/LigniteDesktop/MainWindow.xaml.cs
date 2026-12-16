@@ -63,6 +63,7 @@ namespace LigniteDesktop
             ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
+            Deactivated += (_, __) => Viewport.ClearKeys();
             Closed += (_, __) => { _simWorker?.Dispose(); _mcp?.Dispose(); };
             RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
@@ -1991,17 +1992,19 @@ namespace LigniteDesktop
         void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
-            Viewport.SetKey(e.Key, true);
-            if (Viewport.EgoControlActive && IsEgoControlKey(e.Key)) e.Handled = true;
-            else if (IsCameraKey(e.Key)) e.Handled = true;
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (!e.IsRepeat) Viewport.SetKey(k, true);
+            if (Viewport.EgoControlActive && IsEgoControlKey(k)) e.Handled = true;
+            else if (IsCameraKey(k)) e.Handled = true;
         }
 
         void Window_PreviewKeyUp(object sender, KeyEventArgs e)
         {
             if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
-            Viewport.SetKey(e.Key, false);
-            if (Viewport.EgoControlActive && IsEgoControlKey(e.Key)) e.Handled = true;
-            else if (IsCameraKey(e.Key)) e.Handled = true;
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            Viewport.SetKey(k, false);
+            if (Viewport.EgoControlActive && IsEgoControlKey(k)) e.Handled = true;
+            else if (IsCameraKey(k)) e.Handled = true;
         }
 
         // ------------------------------------------------------------------ Ego Mode (Step 4)
@@ -2043,9 +2046,12 @@ namespace LigniteDesktop
             _egoWheelOn = false;
             Viewport.ControlledExcavatorIndex = unitIdx;
             Viewport.EgoControlActive = true;
+            Viewport.ResetEgoPoseSmoothing();
             Viewport.CameraMode = initialCamera;
             Viewport.CabLookYaw = 0f;
             Viewport.CabLookPitch = 0f;
+            Viewport.ClearKeys();
+            Viewport.FocusViewport();
             PublishManualInputToWorker(default);
             UpdateEgoButtonsUi();
             Say(UiStrings.Current == UiLanguage.De
@@ -2088,6 +2094,7 @@ namespace LigniteDesktop
                 Viewport.CabLookYaw = 0f;
                 Viewport.CabLookPitch = 0f;
             }
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
             UpdateEgoButtonsUi();
         }
 
@@ -2095,7 +2102,13 @@ namespace LigniteDesktop
         {
             if (!Viewport.EgoControlActive) return;
             _egoWheelOn = !_egoWheelOn;
+            Viewport.FocusViewport();
             UpdateEgoButtonsUi();
+        }
+
+        void EgoFunSpeedSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
         }
 
         void UpdateEgoButtonsUi()
