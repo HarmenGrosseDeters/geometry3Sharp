@@ -139,6 +139,9 @@ namespace geometry3Sharp.Tests
             TpmsLattice t = Make(mode, dom);
             t.Compute();
             Assert.True(t.Status == TpmsStatus.Ok, t.Status + ": " + t.Message);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(t.Mesh));
+            Assert.True(Invariance.AllFinite(t.Mesh));
+            Assert.True(t.Mesh.IsClosed());
             double over = Overshoot(t.Mesh, outside);
             Assert.True(over <= (0.5 + 2.0 / 256) * Cube, mode + ": the cut is " + over / Cube + " cubes outside the domain");
         }
