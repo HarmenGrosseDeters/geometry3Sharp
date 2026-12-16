@@ -191,12 +191,15 @@ namespace geometry3Sharp.Tests
                         if (anyObtuse) ++obtuseTets;
                     }
                     int posEdges = edgeCoef.Values.Count(v => v > 0.0), nearTotal = 0, nearPos = 0;
+                    double posSum = edgeCoef.Values.Where(v => v > 0.0).Sum(), negSum = -edgeCoef.Values.Where(v => v < 0.0).Sum();
+                    double nearPosSum = 0, nearNegSum = 0;
+                    foreach (var kv in edgeCoef) { int a0 = (int)(kv.Key / nv), c0 = (int)(kv.Key % nv); if ((a0 % (rm.Nr + 1)) <= 12 && (c0 % (rm.Nr + 1)) <= 12) { if (kv.Value > 0) nearPosSum += kv.Value; else nearNegSum -= kv.Value; } }
                     foreach (var kv in edgeCoef) {
                         int a = (int)(kv.Key / nv), c = (int)(kv.Key % nv);
                         bool near = (a % (rm.Nr + 1)) <= 12 && (c % (rm.Nr + 1)) <= 12;
                         if (near) { ++nearTotal; if (kv.Value > 0.0) ++nearPos; }
                     }
-                    Console.WriteLine($"USWEEP seed {seed} amount {amount:F1}: conv {conv} flux/Thiem {Math.Abs(qOut) / qExpected:F4} obtuseTets {100.0 * obtuseTets / mesh.Tets.Count:F1} % obtuseAngles {100.0 * obtuseAngles / angles:F1} % positiveEdges {100.0 * posEdges / edgeCoef.Count:F1} % ({posEdges}/{edgeCoef.Count}) nearWellPositive {nearPos}/{nearTotal}");
+                    Console.WriteLine($"USWEEP seed {seed} amount {amount:F1}: conv {conv} flux/Thiem {Math.Abs(qOut) / qExpected:F4} obtuseTets {100.0 * obtuseTets / mesh.Tets.Count:F1} % obtuseAngles {100.0 * obtuseAngles / angles:F1} % positiveEdges {100.0 * posEdges / edgeCoef.Count:F1} % ({posEdges}/{edgeCoef.Count}) nearWellPositive {nearPos}/{nearTotal} posSum/negSum {posSum / negSum:E3} nearWell posSum/negSum {nearPosSum / nearNegSum:E3}");
                 }
         }
 
