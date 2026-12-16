@@ -361,7 +361,7 @@ namespace LigniteDesktop
             double stationFloorZ = Z - deepWin;
             // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
             double rTerraceOut = tanB > 0.05
-                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
+                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, MaxTerraceBatterOffsetM)
                 : rOut;
 
             // Resolve safe outer radius ONCE per stand & terrace slice so all strips in the slice share one
@@ -375,10 +375,10 @@ namespace LigniteDesktop
             // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
             // thin-shaving quantization loss) and exact signed capacity accounting.
             float stripRad = double.IsInfinity(_digBudgetBankM3)
-                ? 0.14f
-                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
-            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
-            int maxStrips = 32;
+                ? MaxStripAngleRadF
+                : Math.Clamp(MinStripAngleRadF * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / StripWidthReferenceBankM3)), MinStripAngleRadF, MaxStripAngleRadF);
+            float airBudgetRad = MathF.Max(stripRad, AirSlewRateRadPerS * simDt);
+            int maxStrips = MaxStripsPerStep;
 
             IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
@@ -395,10 +395,10 @@ namespace LigniteDesktop
 
                 float prevFront = _cutFrontSlew;
                 float nextFront = Math.Clamp(prevFront + _slewDir * stripRad, lo, hi);
-                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
-                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
                 float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
+                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
                 // Look up the per-stand-and-slice safe outer radius for this angular strip.
@@ -421,7 +421,7 @@ namespace LigniteDesktop
                     double rBaseOut = rCutOut;
                     for (int pb = 0; store.DigMode == DigMode.ExactBoolean && store.HasPendingRefusal && pb < RefusalPullbackStepsM.Length; ++pb) {
                         double nextR = Math.Max(rIn + MinPulledBackWidthM, rBaseOut - RefusalPullbackStepsM[pb]);
-                        if (nextR >= rCutOut - 0.5) break;
+                        if (nextR >= rCutOut - MinPullbackProgressM) break;
                         store.NotePullbackRetry();
                         rCutOut = nextR;
                         pulledBack = true;
@@ -590,6 +590,33 @@ namespace LigniteDesktop
 
         /// <summary> Maximum angular width (rad) of a single cutting strip in <see cref="Step"/>. </summary>
         public const double MaxStripAngleRad = 0.14;
+
+        /// <summary> <see cref="MaxStripAngleRad"/> as float for the strip arithmetic in <see cref="Step"/> (same value, ~8 deg). </summary>
+        const float MaxStripAngleRadF = 0.14f;
+
+        /// <summary> Strip angular width (rad) at a dig budget of <see cref="StripWidthReferenceBankM3"/> bank m3; grows with the square root of the budget up to <see cref="MaxStripAngleRadF"/>. </summary>
+        const float MinStripAngleRadF = 0.025f;
+
+        /// <summary> Dig budget (bank m3) at which the strip width equals <see cref="MinStripAngleRadF"/>. </summary>
+        const double StripWidthReferenceBankM3 = 120.0;
+
+        /// <summary> Slew allowance (rad per simulated second) for sweeping air between cuts: a step may advance the front by at least this times its duration. </summary>
+        const float AirSlewRateRadPerS = 0.022f;
+
+        /// <summary> Maximum number of strips cut in one <see cref="Step"/> call. </summary>
+        const int MaxStripsPerStep = 32;
+
+        /// <summary> Largest outward shift (m) of an upper terrace's outer radius along the batter plane. </summary>
+        const double MaxTerraceBatterOffsetM = 65.0;
+
+        /// <summary> Angular overlap (rad) added to each side of a strip so neighbouring strips leave no uncut seam. </summary>
+        const float StripOverlapRad = 0.003f;
+
+        /// <summary> Minimum half angular width (rad) of a strip's cutter sector. </summary>
+        const float MinStripHalfArcRad = 0.006f;
+
+        /// <summary> A radial pullback retry must reduce the outer radius by at least this much (m) from the current one, otherwise the retry loop stops. </summary>
+        const double MinPullbackProgressM = 0.5;
 
         /// <summary> Number of angular bins used when building the fallback Lipschitz-smoothed per-slice safe-reach profile (~0.025 rad/bin at 80 deg). </summary>
         public const int SliceReachProfileBins = 56;

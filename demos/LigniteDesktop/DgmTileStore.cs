@@ -490,15 +490,15 @@ namespace LigniteDesktop
         DigCutRecord _pendingRefusal;
         /// <summary> true if the most recent <see cref="Carve"/> call with <c>deferRefusalCount: true</c> was refused </summary>
         internal bool HasPendingRefusal => _pendingRefusal != null;
-        /// <summary> commits a deferred strip refusal once all radial pullback retries were exhausted (counts exactly 1 in <see cref="RefusedCuts"/>) </summary>
+        /// <summary> commits a deferred strip refusal once all radial pullback retries were exhausted (counts exactly 1 in <see cref="RefusedCuts"/>).
+        /// A refusal that a later pullback retry resolved is never committed: the next <see cref="Carve"/> drops it, so it appears neither in <see cref="DigLog"/> nor in <see cref="RefusedCuts"/>
+        /// (only <see cref="PullbackRetries"/> counts it) </summary>
         internal void CommitPendingRefusal()
         {
             var rec = _pendingRefusal;
             _pendingRefusal = null;
             if (rec != null) Log(rec);
         }
-        /// <summary> clears a deferred refusal after a subsequent radial pullback retry succeeded </summary>
-        internal void ClearPendingRefusal() => _pendingRefusal = null;
         public string LastRefusalReason { get; private set; } = "";
 
         /// <summary> one line for the UI and the logs </summary>

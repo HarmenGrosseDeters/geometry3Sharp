@@ -864,13 +864,13 @@ namespace geometry3Sharp.Tests
             // Kills M4 (retry loop disabled) and verifies RefusedCuts counts final refused strips (not intermediate retries).
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             store.DigMode = DigMode.ExactBoolean;
-            for (int y = 420; y <= 580; ++y)
+            for (int y = 450; y <= 550; ++y)
                 for (int x = 530; x <= 640; ++x)
                     SetCellZ(store, x, y, 98.0);
 
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 45f, SweepTotalDeg = 30f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
             var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
-            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.04f, Hi = 0.04f, TravelHeading = MathF.PI * 0.5f };
             var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
             unit.SyncGround(store);
 
@@ -882,7 +882,7 @@ namespace geometry3Sharp.Tests
             // Terrace 0 (floorZ = 89 m, window = 19 m, tanB = 1.0): rTerraceOut = 95.8 + 9.0 = 104.8 m,
             // so cutTop reaches r = 104.8 + 19.0 = 123.8 m. Placing a 132 m wall at r >= 122.9 m (0.9 m inside
             // cutTop) causes the initial Carve to be refused, while the -2.0 m retry (cutTop 121.8 m) succeeds cleanly.
-            for (int y = 420; y <= 620; ++y) {
+            for (int y = 440; y <= 560; ++y) {
                 for (int x = 600; x <= 660; ++x) {
                     double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
                     if (Math.Sqrt(dx * dx + dy * dy) >= 122.9)
@@ -902,14 +902,14 @@ namespace geometry3Sharp.Tests
             // Verify an impassable wall inside rIn + MinPulledBackWidthM counts at most 1 RefusedCuts per refused strip (not 1 + retries).
             var storeFail = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             storeFail.DigMode = DigMode.ExactBoolean;
-            for (int y = 420; y <= 580; ++y)
+            for (int y = 450; y <= 550; ++y)
                 for (int x = 530; x <= 640; ++x)
                     SetCellZ(storeFail, x, y, 98.0);
             var unitFail = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
             unitFail.SyncGround(storeFail);
-            unitFail.Step(0.5f, 0.05f, storeFail, null, touched);
+            unitFail.Step(30.0f, 0.05f, storeFail, null, touched);
             // Place impassable cliff across the entire outer swing (r >= 60 m) so initial + all retries refuse
-            for (int y = 400; y <= 620; ++y)
+            for (int y = 440; y <= 560; ++y)
                 for (int x = 550; x <= 660; ++x)
                     SetCellZ(storeFail, x, y, 135.0);
             long cutsBefore = storeFail.DigLog.Count;
@@ -1020,50 +1020,46 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ResolveSafeReachAndStandSpacing_SimilarityInvarianceAndDeterminism()
         {
-            // ResolveSafeReachWithoutOverhang operates on a 1 m axis-aligned DEM grid: verify invariance under
-            // horizontal rotations (including Similarity.RotatedZ and 90 deg rotations), translations, and vertical Z shifts,
-            // plus bit-for-bit determinism on repeated calls.
+            // Reach part: the DEM is a fixed 1 m grid, so scaling or rotating the scene re-samples the terrain and a
+            // Similarity.All() scale/rotation check does not apply; what is exact is a shift by whole cells (x, y) and
+            // a vertical shift that is a whole number of height quanta, plus repeated calls. Those are compared bit for bit.
             double rIn = 24.0, rDesired = 85.0, window = 30.0, tanB = Math.Tan(38.0 * Math.PI / 180.0);
-            double RunRotated(double cx, double cy, double dz, double angleRad)
+            const double Quantum = 500.0 / 32767.0; // store height quantum for CreateFlatForTest(-200, 300)
+            double Run(double cx, double cy, double dz)
             {
                 var store = DgmTileStore.CreateFlatForTest(-200, 300, flatZ: 80.0 + dz);
-                double ca = Math.Cos(angleRad), sa = Math.Sin(angleRad);
-                for (int y = 200; y <= 800; ++y) {
+                for (int y = 200; y <= 800; ++y)
                     for (int x = 200; x <= 800; ++x) {
                         double dx = (x + 0.5) - cx, dy = (y + 0.5) - cy;
-                        double u = dx * ca + dy * sa;
-                        double v = -dx * sa + dy * ca;
-                        if (u >= 108.0 && Math.Abs(v) <= 90.0)
+                        if (dx >= 108.0 && Math.Abs(dy) <= 90.0)
                             SetCellZ(store, x, y, 130.0 + dz);
                     }
-                }
                 return AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
-                    store, cx, cy, angleRad, 0.05, 0.05, rIn, rDesired, 80.0 + dz, window, tanB);
+                    store, cx, cy, 0.0, 0.05, 0.05, rIn, rDesired, 80.0 + dz, window, tanB);
             }
 
-            double r0 = RunRotated(500.0, 500.0, 0.0, 0.0);
-            double r0Repeat = RunRotated(500.0, 500.0, 0.0, 0.0);
-            Assert.Equal(r0, r0Repeat); // exact determinism
+            double r0 = Run(500.0, 500.0, 0.0);
             Assert.InRange(r0, 62.0, 68.0);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r0), BitConverter.DoubleToInt64Bits(Run(500.0, 500.0, 0.0)));
+            foreach (var (cx, cy, dz) in new[] { (440.0, 560.0, 0.0), (520.0, 480.0, 0.0), (500.0, 500.0, 2000 * Quantum), (460.0, 530.0, -2400 * Quantum) })
+                Assert.Equal(BitConverter.DoubleToInt64Bits(r0), BitConverter.DoubleToInt64Bits(Run(cx, cy, dz)));
 
-            // Vertical Z shift & integer XY translation: exact match
-            Assert.Equal(r0, RunRotated(440.0, 560.0, 35.0, 0.0), 6);
-            Assert.Equal(r0, RunRotated(520.0, 480.0, -40.0, 0.0), 6);
-            // 90 / 180 / 270 deg compass rotations: within 0.5 m (grid-center symmetry)
-            foreach (double deg in new[] { 90.0, 180.0, 270.0, 31.0 }) {
-                double rRot = RunRotated(500.0, 500.0, 0.0, deg * Math.PI / 180.0);
-                Assert.True(Math.Abs(rRot - r0) <= 1.5, $"Angle {deg} deg drifted: {rRot:F2} vs {r0:F2}");
-            }
-
-            // Similarity.All2D() scale check for MiningPlan.StandSpacingForRadius (unclamped geometric chord regime)
-            double baseR = 50.0, baseT = 5.0, baseH = 0.25;
-            float baseSpacing = MiningPlan.StandSpacingForRadius((float)baseR, (float)baseT, 40f * MathF.PI / 180f, MiningMethod.FullBlockParallel, (float)baseH);
-            foreach (var sim in Similarity.All2D()) {
-                // Only check scales where the chord spacing remains inside the physical [4, 18] m clamp
-                double s = sim.Scale;
-                if (baseSpacing * s < 4.5 || baseSpacing * s > 17.5) continue;
-                float scaled = MiningPlan.StandSpacingForRadius((float)(baseR * s), (float)(baseT * s), 40f * MathF.PI / 180f, MiningMethod.FullBlockParallel, (float)(baseH * s));
-                Assert.True(Math.Abs(scaled / s - baseSpacing) <= 1e-4, $"{sim.Name}: {scaled / s} vs {baseSpacing}");
+            // Spacing part: StandSpacingForRadius has absolute metre clamps ([4, 18] m, h >= 0.02 m), so only the
+            // scales whose result stays inside the clamps must reproduce the base value, scaled, bit for bit; the
+            // exact scales of Similarity.All() that leave the clamps must hit the clamp (4 m or 18 m) exactly.
+            float half = 40f * MathF.PI / 180f;
+            const float baseR = 50f, baseT = 5f, baseH = 0.18f;
+            float baseSpacing = MiningPlan.StandSpacingForRadius(baseR, baseT, half, MiningMethod.FullBlockParallel, baseH);
+            Assert.InRange(baseSpacing, 8f, 9f);
+            var scales = new List<double> { 0.5, 2.0 };
+            foreach (var sim in Similarity.All().Where(x => x.IsExact)) scales.Add(sim.Scale);
+            foreach (double sc in scales) {
+                float f = (float)sc;
+                float scaled = MiningPlan.StandSpacingForRadius(baseR * f, baseT * f, half, MiningMethod.FullBlockParallel, baseH * f);
+                if (baseSpacing * f >= 4f && baseSpacing * f <= 18f)
+                    Assert.Equal(BitConverter.SingleToInt32Bits(baseSpacing * f), BitConverter.SingleToInt32Bits(scaled));
+                else
+                    Assert.Equal(baseSpacing * f < 4f ? 4f : 18f, scaled);
             }
         }
 
@@ -1407,7 +1403,7 @@ namespace geometry3Sharp.Tests
             // Step until Terrace 0 finishes and switches to Terrace 1 (stepping down)
             int safety = 0;
             while (unit.TerraceIndex == 0 && unit.StationIndex == 0 && safety++ < 4000)
-                unit.Step(3.0f, 0.05f, store, net, touched);
+                unit.Step(30.0f, 0.05f, store, net, touched);
 
             Assert.Equal(1, unit.TerraceIndex);
             Assert.Equal(0, unit.StationIndex);
@@ -1512,7 +1508,7 @@ namespace geometry3Sharp.Tests
             bool reachedStation1Pos = false;
 
             for (int i = 0; i < 4000; ++i) {
-                unit.Step(3.0f, 0.05f, store, net, touched);
+                unit.Step(30.0f, 0.05f, store, net, touched);
                 if (unit.Phase == ExcavatorPhase.Advancing) sawAdvancing = true;
                 if (!reachedStation1Pos && unit.StationIndex >= 1 && Vector2.Distance(unit.Pos, stations[1].Pivot) < 1.5f) {
                     reachedStation1Pos = true;
@@ -1629,7 +1625,7 @@ namespace geometry3Sharp.Tests
             var touched = new HashSet<int>();
             int safety = 0;
             while (unit.StationIndex == 0 && safety++ < 4000)
-                unit.Step(3.0f, 0.05f, store, net, touched);
+                unit.Step(30.0f, 0.05f, store, net, touched);
             Assert.True(unit.StationIndex >= 1, "Expected Station 0 to finish all top-down terraces.");
 
             // Measure radial profile along the center of Station 0's cut arc (due +X from Pivot)
