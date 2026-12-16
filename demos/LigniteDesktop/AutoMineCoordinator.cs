@@ -636,33 +636,17 @@ namespace LigniteDesktop
             FinishCuttingStepPostLoop(lo, hi, store, net);
         }
 
-        internal sealed class ParallelStepPlan
+        /// <summary> what <see cref="Step"/> will do in its strip loop this step, as far as it can be known before the step (read-only; see <see cref="TryPlanSpeculativeStep"/>) </summary>
+        internal sealed class SpeculativeStepPlan
         {
-            public float SimDt;
             public float Lo, Hi;
-            public double CapBankPerSec;
-            public double Window, RIn, RTerraceOut, TanB;
+            public double CapBankPerSec, DigBudgetBankM3;
+            public double Window, ColumnWindow, RIn, RTerraceOut, TanB, TanBColumn;
+            public bool Planned;
             public float StripRad, AirBudgetRad;
             public ConveyorSegment FaceSegment;
-            public double InitialFaceQueueM3;
-            public double FaceBufferM3;
-        }
-
-        internal sealed class PreparedStripItem
-        {
-            public bool UnreachableSkipped;
-            public ExactDigWorld.PreparedExactCut ExactCut;
-            public float PrevFront, NextFront, MidWorld, HalfArc;
-            public bool NeedsSerialContinuation;
-        }
-
-        internal sealed class PreparedExcavatorStep
-        {
-            public List<PreparedStripItem> Strips = new List<PreparedStripItem>();
-            public bool StoppedByInterlock;
-            public bool StoppedForSerialFallback;
-            public int RemainingMaxStrips;
-            public float RemainingAirBudgetRad;
+            public double InitialFaceQueueM3, FaceBufferM3;
+            public HashSet<long> Envelope;
         }
 
         /// <summary>
@@ -698,202 +682,129 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Pure read-only check + conservative chunk envelope computation for an excavator that passed <see cref="WillAttemptCutThisStep"/>.
-        /// Never mutates excavator state, so an excavator that overlaps an earlier excavator can fall back cleanly to serial <see cref="Step"/>.
+        /// Read-only forecast of this step's strip loop for an excavator that passed <see cref="WillAttemptCutThisStep"/>: the values <see cref="Step"/> computes before
+        /// its loop (budget, window, face slope, reach) and a conservative chunk envelope of every cut the loop can make. Never changes the excavator. Null when the
+        /// loop cannot be forecast (a planned terrace whose reach check has not run yet: the check builds chunks of the live world, so it runs in the step itself).
+        /// The forecast only decides which cuts are prepared ahead; <see cref="Step"/> itself makes the cuts and uses a prepared one only if it is still valid.
         /// </summary>
-        internal bool TryComputeParallelCuttingEnvelope(DgmTileStore store, ConveyorNetwork net, out HashSet<long> envelope, out ConveyorSegment faceSeg)
+        internal SpeculativeStepPlan TryPlanSpeculativeStep(float simDt, DgmTileStore store, ConveyorNetwork net)
         {
-            envelope = null;
-            faceSeg = null;
-            if (store?.Tiles == null || store.ExactWorld == null || Stations.Count == 0) return false;
-            if (Phase != ExcavatorPhase.Cutting || !_terracesInitialized || _cooldown > 0f) return false;
-            int idx = StationIndex >= Stations.Count ? 0 : StationIndex;
-            Station st = Stations[idx];
+            if (store?.Tiles == null || store.ExactWorld == null || Stations.Count == 0) return null;
+            if (Phase != ExcavatorPhase.Cutting || !_terracesInitialized || _cooldown > 0f) return null;
+            bool planned = _opts.PlannedBlocks;
+            if (planned && (!_terraceChecked || !_terraceReachable)) return null;
+            Station st = Stations[StationIndex >= Stations.Count ? 0 : StationIndex];
+
+            double effSeconds = Timeline != null ? Timeline.EffectiveSeconds(_simClock, _simClock + Math.Max(0.0, simDt)) : Math.Max(0.0, simDt);
+            double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
+                ? (Timeline != null ? 1.0 : PerformanceFactor) * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            double budget = double.PositiveInfinity;
+            if (!double.IsInfinity(capBankPerSec)) {
+                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                budget = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, effSeconds), maxReserve);
+            }
+
+            // as in Step
             double z = store.SampleHeight(Pos.X, Pos.Y);
             double window = Math.Max(1.0, Math.Max(StationReachTopZ, ActiveTerraceTopZ) - ActiveTerraceFloorZ);
             double rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+            if (store.DigMode == DigMode.ExactBoolean) tanB = Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, ActiveTerraceFloorZ, window));
             double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
             double stationFloorZ = z - deepWin;
             double rTerraceOut = tanB > 0.05
-                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
+                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, MaxTerraceBatterOffsetM)
                 : rOut;
+            double columnWindow = CutBlockPlan.ColumnWindow(ActiveTerraceFloorZ, Math.Max(StationReachTopZ, ActiveTerraceTopZ));
+            // the slope the store's cut uses: Carve clamps it again with its own window (the column window for planned blocks)
+            double tanCut = planned ? Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, ActiveTerraceFloorZ, columnWindow)) : tanB;
 
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
+            float stripRad = double.IsInfinity(budget)
+                ? MaxStripAngleRadF
+                : Math.Clamp(MinStripAngleRadF * (float)Math.Sqrt(Math.Max(1.0, budget / StripWidthReferenceBankM3)), MinStripAngleRadF, MaxStripAngleRadF);
+
             float a0 = MathF.Min(lo, hi) - 0.01f;
             float a1 = MathF.Max(lo, hi) + 0.01f;
             double worldA0 = Wrap(Yaw + a0);
             double worldTotal = Math.Min(2.0 * Math.PI, Math.Max(0.02, a1 - a0));
-
-            envelope = store.ExactWorld.ComputeSweepChunkEnvelope(Pos.X, Pos.Y, worldA0, worldTotal, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
-            faceSeg = net?.ResolveFaceSegment(Id);
-            return true;
-        }
-
-        /// <summary>
-        /// Runs the exact preamble of <see cref="Step"/> (clock, availability, wheel spin, boom pitch, dig budget) on the main thread
-        /// for a disjoint cutting excavator before parallel strip preparation. Returns null if the excavator is down this step (no cutting work left).
-        /// </summary>
-        internal ParallelStepPlan BeginCuttingStepForParallel(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net)
-        {
-            if (Stations.Count == 0 || store == null) return null;
-            if (StationIndex >= Stations.Count) StationIndex = 0;
-            Station st = Stations[StationIndex];
-
-            double clock0 = _simClock;
-            _simClock += Math.Max(0.0, simDt);
-            if (Timeline != null) {
-                var used = Timeline.Account(clock0, _simClock);
-                TimeUse.Add(used);
-                _stepEffectiveSeconds = used.EffectiveSeconds;
-            } else {
-                _stepEffectiveSeconds = Math.Max(0.0, simDt);
-            }
-
-            _activeCuttingContact = false;
-            Z = store.SampleHeight(Pos.X, Pos.Y);
-
-            if (Timeline == null && Availability != null && simDt > 0f && !Availability.Advance(simDt)) {
-                IsBlockedDownstream = false;
-                return null;
-            }
-
-            float axisRel = Wrap(st.Axis - Yaw);
-            float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
-            float targetPitch = ComputeBoomPitchForTerrace(Spec, Z, ActiveTerraceFloorZ);
-
-            WheelSpin -= MathF.Min(realDt * 7.5f, MathF.Max(realDt * 1.1f, simDt * 0.35f));
-            BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
-
-            double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
-                ? (Timeline != null ? 1.0 : PerformanceFactor) * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
-                : double.PositiveInfinity;
-            _lastCapBankPerSec = capBankPerSec;
-
-            if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
-            } else {
-                _digBudgetBankM3 = double.PositiveInfinity;
-            }
-
-            double window = Math.Max(1.0, Math.Max(StationReachTopZ, ActiveTerraceTopZ) - ActiveTerraceFloorZ);
-            double rIn = MiningPlan.ClearanceRadius(_opts);
-            double rOut = MiningPlan.OuterRadius(_opts);
-            double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
-            double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
-            double stationFloorZ = Z - deepWin;
-            double rTerraceOut = tanB > 0.05
-                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
-                : rOut;
-
-            float stripRad = double.IsInfinity(_digBudgetBankM3)
-                ? 0.14f
-                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
-            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
-            IsBlockedDownstream = false;
-
             var faceSeg = net?.ResolveFaceSegment(Id);
-            return new ParallelStepPlan {
-                SimDt = simDt,
-                Lo = lo,
-                Hi = hi,
-                CapBankPerSec = capBankPerSec,
-                Window = window,
-                RIn = rIn,
-                RTerraceOut = rTerraceOut,
-                TanB = tanB,
-                StripRad = stripRad,
-                AirBudgetRad = airBudgetRad,
+            return new SpeculativeStepPlan {
+                Lo = lo, Hi = hi,
+                CapBankPerSec = capBankPerSec, DigBudgetBankM3 = budget,
+                Window = window, ColumnWindow = columnWindow, RIn = rIn, RTerraceOut = rTerraceOut, TanB = tanB, TanBColumn = tanCut,
+                Planned = planned,
+                StripRad = stripRad, AirBudgetRad = MathF.Max(stripRad, AirSlewRateRadPerS * simDt),
                 FaceSegment = faceSeg,
                 InitialFaceQueueM3 = faceSeg?.QueueBankM3 ?? 0.0,
-                FaceBufferM3 = faceSeg?.BufferBankM3 ?? double.PositiveInfinity
+                FaceBufferM3 = faceSeg?.BufferBankM3 ?? double.PositiveInfinity,
+                // every cut of the loop lies in the sweep [lo, hi] out to rTerraceOut, with the larger window and the flatter slope (the farther batter reach)
+                Envelope = store.ExactWorld.ComputeSweepChunkEnvelope(Pos.X, Pos.Y, worldA0, worldTotal, rIn, rTerraceOut, ActiveTerraceFloorZ,
+                    Math.Max(window, planned ? columnWindow : window), Math.Min(tanB, tanCut))
             };
         }
 
         /// <summary>
-        /// Thread-safe parallel compute phase: executes this excavator's strip loop against a private <see cref="ExactDigWorld.ParallelCutContext"/>
-        /// without mutating shared <see cref="DgmTileStore"/>, <see cref="ExactDigWorld"/>, or <see cref="ConveyorNetwork"/> state.
+        /// Thread-safe, read-only: prepares the exact cuts the strip loop of <see cref="Step"/> is forecast to make this step (the same strip arithmetic, reach
+        /// pullback and refusal retries), each against a private overlay holding the excavator's earlier forecast strips. Changes nothing shared; the results
+        /// are offered to <see cref="ExactDigWorld.OfferSpeculativeCut"/>. A wrong forecast costs time only: <see cref="Step"/> uses a prepared cut only if its
+        /// arguments are the same bit for bit and everything it read is unchanged.
         /// </summary>
-        internal PreparedExcavatorStep RunParallelStrips(ParallelStepPlan plan, DgmTileStore store, int maxInnerParallelism = -1)
+        internal List<ExactDigWorld.PreparedExactCut> PrepareSpeculativeCuts(SpeculativeStepPlan plan, DgmTileStore store, int maxInnerParallelism = -1)
         {
-            var result = new PreparedExcavatorStep();
+            var result = new List<ExactDigWorld.PreparedExactCut>();
             var ctx = new ExactDigWorld.ParallelCutContext(store, store.ExactWorld);
-
+            var world = store.ExactWorld;
             float cutFront = _cutFrontSlew;
-            double digBudget = _digBudgetBankM3;
+            double digBudget = plan.DigBudgetBankM3;
             float airBudget = plan.AirBudgetRad;
             double localQueueM3 = plan.InitialFaceQueueM3;
-            int maxStrips = 32;
+            int maxStrips = MaxStripsPerStep;
             var tmpClasses = new double[store.RemovedByClass.Length];
+            double px = Pos.X, py = Pos.Y, floorZ = ActiveTerraceFloorZ;
 
             while (maxStrips-- > 0 && (digBudget > 0.0 || double.IsInfinity(digBudget))) {
-                if (_interlocks && plan.FaceSegment != null && localQueueM3 >= plan.FaceBufferM3) {
-                    result.StoppedByInterlock = true;
-                    break;
-                }
+                if (_interlocks && plan.FaceSegment != null && localQueueM3 >= plan.FaceBufferM3) break;
                 bool reachedEnd = (_slewDir > 0 && cutFront >= plan.Hi - 1e-4f) || (_slewDir < 0 && cutFront <= plan.Lo + 1e-4f);
                 if (reachedEnd) break;
 
                 float prevFront = cutFront;
                 float nextFront = Math.Clamp(prevFront + _slewDir * plan.StripRad, plan.Lo, plan.Hi);
-                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
-                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
+                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
                 float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
+                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
 
-                if (ctx.CertainlyOverhangs(Pos.X, Pos.Y, midWorld, halfArc, halfArc, plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window, plan.TanB)) {
-                    result.Strips.Add(new PreparedStripItem {
-                        UnreachableSkipped = true,
-                        PrevFront = prevFront,
-                        NextFront = nextFront,
-                        MidWorld = midWorld,
-                        HalfArc = halfArc
-                    });
-                    float stepRad = MathF.Abs(nextFront - prevFront);
-                    cutFront = nextFront;
-                    if (!double.IsInfinity(plan.CapBankPerSec))
-                        digBudget = Math.Min(digBudget, plan.CapBankPerSec * 2.0);
-                    airBudget -= stepRad;
-                    if (airBudget <= 0f) break;
-                    continue;
+                ExactDigWorld.PreparedExactCut prep = null;
+                if (plan.Planned) {
+                    prep = world.PrepareCut(ctx, px, py, midWorld, halfArc, halfArc, plan.RIn, plan.RTerraceOut, floorZ, plan.ColumnWindow, plan.TanBColumn, maxInnerParallelism);
+                    result.Add(prep);
+                } else {
+                    double rCutOut = ResolveSafeReachWithoutOverhang(ctx.CellHeight, store, px, py, midWorld, halfArc, halfArc, plan.RIn, plan.RTerraceOut, floorZ, plan.Window, plan.TanB);
+                    if (rCutOut >= 0.0) {
+                        // as CarveStripWithPullback: a refused cut is retried with the outer radius stepped back
+                        prep = world.PrepareCut(ctx, px, py, midWorld, halfArc, halfArc, plan.RIn, rCutOut, floorZ, plan.Window, plan.TanB, maxInnerParallelism);
+                        result.Add(prep);
+                        double rBaseOut = rCutOut;
+                        for (int pb = 0; prep.Refused && pb < RefusalPullbackStepsM.Length; ++pb) {
+                            double nextR = Math.Max(plan.RIn + MinPulledBackWidthM, rBaseOut - RefusalPullbackStepsM[pb]);
+                            if (nextR >= rCutOut - MinPullbackProgressM) break;
+                            rCutOut = nextR;
+                            prep = world.PrepareCut(ctx, px, py, midWorld, halfArc, halfArc, plan.RIn, rCutOut, floorZ, plan.Window, plan.TanB, maxInnerParallelism);
+                            result.Add(prep);
+                        }
+                    }
                 }
+                // a grid fall-back changes the grid in a way the overlay does not hold: the forecast ends here (the step makes the remaining cuts itself)
+                if (prep != null && prep.NeedsGridFallback) break;
 
-                var prep = store.ExactWorld.PrepareCut(ctx, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window, plan.TanB, maxInnerParallelism);
-
-                if (prep.NeedsGridFallback) {
-                    // Hand off this strip and any remaining strips to serial commit so CarveSector runs directly on store.
-                    result.Strips.Add(new PreparedStripItem {
-                        ExactCut = prep,
-                        PrevFront = prevFront,
-                        NextFront = nextFront,
-                        MidWorld = midWorld,
-                        HalfArc = halfArc,
-                        NeedsSerialContinuation = true
-                    });
-                    result.StoppedForSerialFallback = true;
-                    result.RemainingMaxStrips = maxStrips;
-                    result.RemainingAirBudgetRad = airBudget;
-                    break;
-                }
-
-                result.Strips.Add(new PreparedStripItem {
-                    ExactCut = prep,
-                    PrevFront = prevFront,
-                    NextFront = nextFront,
-                    MidWorld = midWorld,
-                    HalfArc = halfArc
-                });
-
-                double removed = prep.Succeeded ? prep.BookedM3 : 0.0;
+                double removed = prep != null && prep.Succeeded ? prep.BookedM3 : 0.0;
                 if (removed > 0.05) {
                     cutFront = nextFront;
-                    if (!double.IsInfinity(digBudget))
-                        digBudget -= removed;
-                    // Only compute exact class-delta queue growth if this excavator still has budget for another strip in this step.
+                    if (!double.IsInfinity(digBudget)) digBudget -= removed;
                     if (digBudget > 0.0 && _interlocks && plan.FaceSegment != null && prep.RemovedCol != null) {
                         Array.Clear(tmpClasses, 0, tmpClasses.Length);
                         for (int ci = 0; ci < prep.Work.Count; ++ci) {
@@ -915,162 +826,7 @@ namespace LigniteDesktop
                     if (airBudget <= 0f) break;
                 }
             }
-
             return result;
-        }
-
-        /// <summary>
-        /// Commits a <see cref="PreparedExcavatorStep"/> serially in fixed excavator order, producing bit-identical
-        /// terrain tiles, class bookings, dig logs, conveyor enqueues, and excavator state to serial <see cref="Step"/>.
-        /// </summary>
-        internal void CommitParallelStrips(
-            ParallelStepPlan plan,
-            PreparedExcavatorStep prepared,
-            DgmTileStore store,
-            ConveyorNetwork net,
-            HashSet<int> touchedTiles,
-            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn)
-        {
-            float airBudgetRad = plan.AirBudgetRad;
-            int remainingStrips = 32;
-
-            foreach (var item in prepared.Strips) {
-                remainingStrips--;
-                if (item.UnreachableSkipped) {
-                    store.NoteUnreachableStrip();
-                    float stepRad = MathF.Abs(item.NextFront - item.PrevFront);
-                    _stripStartSlew = item.PrevFront;
-                    _cutFrontSlew = item.NextFront;
-                    _lastStripVol = 0.0;
-                    if (!double.IsInfinity(plan.CapBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, plan.CapBankPerSec * 2.0);
-                    airBudgetRad -= stepRad;
-                    continue;
-                }
-
-                double[] before = (double[])store.RemovedByClass.Clone();
-                store.CommitPreparedCarve(item.ExactCut, touchedTiles, out double removed);
-
-                if (removed > 0.05) {
-                    _activeCuttingContact = true;
-                    _stripStartSlew = item.PrevFront;
-                    _cutFrontSlew = item.NextFront;
-                    _lastStripVol = removed;
-                    if (!double.IsInfinity(_digBudgetBankM3))
-                        _digBudgetBankM3 -= removed;
-
-                    ExcavatedBankM3 += removed;
-                    PassCutBankM3 += removed;
-                    double[] delta = new double[before.Length];
-                    for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
-                    var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, item.MidWorld, plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window)
-                        : null;
-                    net?.EnqueueCut(delta, Id, AssignedSpreaderId,
-                        assay?.cal, assay?.ash, assay?.sul);
-                } else {
-                    float stepRad = MathF.Abs(item.NextFront - item.PrevFront);
-                    _stripStartSlew = item.PrevFront;
-                    _cutFrontSlew = item.NextFront;
-                    _lastStripVol = 0.0;
-                    if (!double.IsInfinity(plan.CapBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, plan.CapBankPerSec * 2.0);
-                    airBudgetRad -= stepRad;
-                }
-
-                if (item.NeedsSerialContinuation) {
-                    if (removed <= 0.05 && airBudgetRad <= 0f) break;
-                    FinishCuttingStripsSerial(plan, remainingStrips, airBudgetRad, store, net, touchedTiles, coalAssayFn);
-                    FinishCuttingStepPostLoop(plan.Lo, plan.Hi, store, net);
-                    return;
-                }
-            }
-
-            if (prepared.StoppedByInterlock) {
-                IsBlockedDownstream = true;
-                if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += plan.SimDt;
-                if (!double.IsInfinity(plan.CapBankPerSec))
-                    _digBudgetBankM3 = Math.Min(_digBudgetBankM3, plan.CapBankPerSec * 2.0);
-            }
-
-            FinishCuttingStepPostLoop(plan.Lo, plan.Hi, store, net);
-        }
-
-        void FinishCuttingStripsSerial(
-            ParallelStepPlan plan,
-            int maxStrips,
-            float airBudgetRad,
-            DgmTileStore store,
-            ConveyorNetwork net,
-            HashSet<int> touchedTiles,
-            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn)
-        {
-            while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
-                if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
-                    IsBlockedDownstream = true;
-                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += plan.SimDt;
-                    if (!double.IsInfinity(plan.CapBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, plan.CapBankPerSec * 2.0);
-                    break;
-                }
-                bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= plan.Hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= plan.Lo + 1e-4f);
-                if (reachedEnd) break;
-
-                float prevFront = _cutFrontSlew;
-                float nextFront = Math.Clamp(prevFront + _slewDir * plan.StripRad, plan.Lo, plan.Hi);
-                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
-                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
-                float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
-
-                double[] before = (double[])store.RemovedByClass.Clone();
-                double removed = 0.0;
-                List<int> cutTiles;
-                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window, plan.TanB)) {
-                    store.NoteUnreachableStrip();
-                    cutTiles = new List<int>();
-                } else {
-                    cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                        plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window, plan.TanB, out removed,
-                        maxVolumeM3: double.PositiveInfinity);
-                }
-                foreach (int t in cutTiles) touchedTiles.Add(t);
-
-                if (removed > 0.05) {
-                    _activeCuttingContact = true;
-                    _stripStartSlew = prevFront;
-                    _cutFrontSlew = nextFront;
-                    _lastStripVol = removed;
-                    if (!double.IsInfinity(_digBudgetBankM3))
-                        _digBudgetBankM3 -= removed;
-
-                    ExcavatedBankM3 += removed;
-                    PassCutBankM3 += removed;
-                    double[] delta = new double[before.Length];
-                    for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
-                    var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? WheelAssay(coalAssayFn, Pos, midWorld, plan.RIn, plan.RTerraceOut, ActiveTerraceFloorZ, plan.Window)
-                        : null;
-                    net?.EnqueueCut(delta, Id, AssignedSpreaderId,
-                        assay?.cal, assay?.ash, assay?.sul);
-                } else {
-                    float stepRad = MathF.Abs(nextFront - prevFront);
-                    _stripStartSlew = prevFront;
-                    _cutFrontSlew = nextFront;
-                    _lastStripVol = 0.0;
-                    if (!double.IsInfinity(plan.CapBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, plan.CapBankPerSec * 2.0);
-                    airBudgetRad -= stepRad;
-                    if (airBudgetRad <= 0f) break;
-                }
-            }
-        }
-
-        internal void FinishCuttingStepSerial(ParallelStepPlan plan, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
-            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn)
-        {
-            FinishCuttingStripsSerial(plan, 32, plan.AirBudgetRad, store, net, touchedTiles, coalAssayFn);
-            FinishCuttingStepPostLoop(plan.Lo, plan.Hi, store, net);
         }
 
         void FinishCuttingStepPostLoop(float lo, float hi, DgmTileStore store, ConveyorNetwork net)
@@ -1461,13 +1217,20 @@ namespace LigniteDesktop
         public static double ResolveSafeReachWithoutOverhang(
             DgmTileStore store, double px, double py, double axis, double lo, double hi,
             double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
+            => store?.Tiles == null ? rDesiredOut
+             : ResolveSafeReachWithoutOverhang(store.CellHeight, store, px, py, axis, lo, hi, rIn, rDesiredOut, floorZ, window, tanBatter);
+
+        /// <summary> <see cref="ResolveSafeReachWithoutOverhang(DgmTileStore, double, double, double, double, double, double, double, double, double, double)"/> over the cell heights <paramref name="cellHeight"/> (a speculative overlay) </summary>
+        internal static double ResolveSafeReachWithoutOverhang(Func<int, int, double> cellHeight,
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
         {
-            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+            if (!ExactDigWorld.CertainlyOverhangsCore(store, cellHeight, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
                     rIn, rDesiredOut + OverhangRadialBufferM, floorZ, window, tanBatter))
                 return rDesiredOut;
             double rMin = rIn + MinPulledBackWidthM;
             if (rDesiredOut <= rMin) return -1.0;
-            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+            if (ExactDigWorld.CertainlyOverhangsCore(store, cellHeight, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
                     rIn, rMin + OverhangRadialBufferM, floorZ, window, tanBatter))
                 return -1.0;
 
@@ -1475,7 +1238,7 @@ namespace LigniteDesktop
             double bad = rDesiredOut;
             for (int iter = 0; iter < SafeReachBisectionIterations; ++iter) {
                 double mid = 0.5 * (good + bad);
-                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                if (ExactDigWorld.CertainlyOverhangsCore(store, cellHeight, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
                         rIn, mid + OverhangRadialBufferM, floorZ, window, tanBatter))
                     bad = mid;
                 else
@@ -2422,140 +2185,90 @@ namespace LigniteDesktop
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
         double StripCapacityLooseM3(double benchLengthM) => benchLengthM * DumpStrip.DumpHeightM * DumpStrip.DumpWidthM;
 
+        /// <summary>
+        /// The excavator step with the expensive part of the exact cuts done ahead in parallel. Each excavator's <see cref="AutoExcavatorUnit.Step"/> runs serially
+        /// in fixed order, exactly as without this option (every rule of the strip loop, the store's invariants, belt repairs and books stay in one place); before
+        /// it, the cuts the loops are forecast to make are prepared in parallel for excavators whose chunk envelopes are disjoint, and offered to the exact world.
+        /// A cut uses a prepared result only if its arguments match bit for bit and the cells and chunks the preparation read are unchanged
+        /// (<see cref="ExactDigWorld.SpeculationHolds"/>), so the run is bit-identical to the serial one by construction; a wrong forecast only costs time.
+        /// </summary>
         void StepExcavatorsParallelWhenDisjoint(
             float simDt, float realDt, DgmTileStore store, ConveyorNetwork net,
             HashSet<int> touched,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn)
         {
             int n = Excavators.Count;
-            // 1. O(1) allocation-free pre-check: skip parallel machinery entirely unless >= 2 excavators will actually cut this step.
-            int readyCount = 0;
-            int readyMask = 0;
             for (int i = 0; i < n; ++i) {
                 var ex = Excavators[i];
                 if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                 if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
-                if (ex.WillAttemptCutThisStep(simDt, net)) {
-                    readyCount++;
-                    if (i < 31) readyMask |= 1 << i;
-                }
             }
-
-            if (readyCount < 2) {
+            // nothing is created or computed ahead of the serial step (the exact world is made by the first exact cut, the reference level at its first use:
+            // made earlier, they would differ from the serial run)
+            if (store.ExactWorld != null && store.ZRefComputed) PrepareCutsAhead(simDt, store, net);
+            try {
                 for (int i = 0; i < n; ++i) {
                     var ex = Excavators[i];
                     ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                     net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
                 }
-                return;
+            } finally {
+                store.ExactWorld?.ClearSpeculativeCuts();
             }
+        }
 
-            store.EnsureExactWorld();
-            _ = store.ZRef; // ensure lazy ZRef histogram is populated before any parallel AccumulateClasses reads
+        void PrepareCutsAhead(float simDt, DgmTileStore store, ConveyorNetwork net)
+        {
+            int n = Excavators.Count;
+            // 1. O(1) pre-check: nothing to prepare unless >= 2 excavators will cut this step
+            int readyCount = 0;
+            var ready = new bool[n];
+            for (int i = 0; i < n; ++i)
+                if (Excavators[i].WillAttemptCutThisStep(simDt, net)) { ready[i] = true; readyCount++; }
+            if (readyCount < 2) return;
 
-            // 2. Compute O(chunks) conservative chunk envelopes only for the >= 2 excavators ready to cut.
-            var envelopes = new HashSet<long>[n];
-            var faceSegs = new ConveyorSegment[n];
-            var isCuttingCandidate = new bool[n];
+            // 2. forecasts with conservative chunk envelopes
+            var plans = new AutoExcavatorUnit.SpeculativeStepPlan[n];
             int cuttingCount = 0;
-
             for (int i = 0; i < n; ++i) {
-                if (i < 31 && (readyMask & (1 << i)) == 0) continue;
-                var ex = Excavators[i];
-                if (i >= 31 && !ex.WillAttemptCutThisStep(simDt, net)) continue;
-                if (ex.TryComputeParallelCuttingEnvelope(store, net, out var env, out var seg)) {
-                    envelopes[i] = env;
-                    faceSegs[i] = seg;
-                    isCuttingCandidate[i] = true;
-                    cuttingCount++;
-                }
+                if (!ready[i]) continue;
+                plans[i] = Excavators[i].TryPlanSpeculativeStep(simDt, store, net);
+                if (plans[i] != null) cuttingCount++;
             }
+            if (cuttingCount < 2) return;
 
-            if (cuttingCount < 2) {
-                for (int i = 0; i < n; ++i) {
-                    var ex = Excavators[i];
-                    ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                    net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
-                }
-                return;
-            }
-
-            // 2. Partition into a conflict-free parallel wave vs serial overlap fallbacks (strict fixed-index causal order).
+            // 3. a conflict-free wave in fixed excavator order: an excavator whose envelope meets an earlier one's (or shares its face belt) is not prepared ahead
+            // (the parallel preparations read chunk meshes and must not share any), nor one with a stale chunk in its envelope (the serial cut resyncs it first)
             var occupiedChunks = new HashSet<long>();
             var usedFaceSegs = new HashSet<ConveyorSegment>();
-            var parallelWave = new List<int>(cuttingCount);
-
+            var wave = new List<int>(cuttingCount);
             for (int i = 0; i < n; ++i) {
-                if (!isCuttingCandidate[i]) continue;
-                var env = envelopes[i];
+                if (plans[i] == null) continue;
+                var env = plans[i].Envelope;
                 bool overlapsChunk = env.Overlaps(occupiedChunks);
-                bool overlapsBelt = faceSegs[i] != null && usedFaceSegs.Contains(faceSegs[i]);
-                bool stale = !overlapsChunk && store.ExactWorld.HasStaleChunkInEnvelope(env);
-
-                if (overlapsChunk || overlapsBelt) {
-                    SerialOverlapFallbacks++;
-                } else if (!stale) {
-                    parallelWave.Add(i);
-                }
-
-                // Always reserve this excavator's envelope so any later excavator overlapping it also waits for serial order.
+                bool overlapsBelt = plans[i].FaceSegment != null && usedFaceSegs.Contains(plans[i].FaceSegment);
+                if (overlapsChunk || overlapsBelt) SerialOverlapFallbacks++;
+                else if (!store.ExactWorld.HasStaleChunkInEnvelope(env)) wave.Add(i);
                 occupiedChunks.UnionWith(env);
-                if (faceSegs[i] != null) usedFaceSegs.Add(faceSegs[i]);
+                if (plans[i].FaceSegment != null) usedFaceSegs.Add(plans[i].FaceSegment);
             }
+            if (wave.Count < 2) return;
 
-            if (parallelWave.Count < 2) {
-                for (int i = 0; i < n; ++i) {
-                    var ex = Excavators[i];
-                    ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                    net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+            // 4. prepare in parallel (read-only on the store and the world), offer in fixed order
+            ParallelCutBatches++;
+            ParallelPreparedExcavatorSteps += wave.Count;
+            var prepared = new List<ExactDigWorld.PreparedExactCut>[wave.Count];
+            Parallel.For(0, wave.Count, k => { prepared[k] = Excavators[wave[k]].PrepareSpeculativeCuts(plans[wave[k]], store); });
+            int withCut = 0;
+            for (int k = 0; k < wave.Count; ++k) {
+                bool any = false;
+                foreach (var p in prepared[k]) {
+                    if (p.Succeeded && p.Work != null && p.Work.Count > 0) any = true;
+                    store.ExactWorld.OfferSpeculativeCut(p);
                 }
-                return;
+                if (any) withCut++;
             }
-
-            // 3. Run exact step preamble on the main thread for wave members, then execute disjoint strips in parallel.
-            var startedInWave = new bool[n];
-            var plans = new AutoExcavatorUnit.ParallelStepPlan[n];
-            var activeIndices = new List<int>(parallelWave.Count);
-            foreach (int idx in parallelWave) {
-                startedInWave[idx] = true;
-                var plan = Excavators[idx].BeginCuttingStepForParallel(simDt, realDt, store, net);
-                if (plan != null) {
-                    plans[idx] = plan;
-                    activeIndices.Add(idx);
-                }
-            }
-
-            var prepared = new AutoExcavatorUnit.PreparedExcavatorStep[n];
-            if (activeIndices.Count >= 2) {
-                ParallelCutBatches++;
-                ParallelPreparedExcavatorSteps += activeIndices.Count;
-                Parallel.For(0, activeIndices.Count, k => {
-                    int idx = activeIndices[k];
-                    prepared[idx] = Excavators[idx].RunParallelStrips(plans[idx], store);
-                });
-                int excWithExactCut = 0;
-                foreach (int idx in activeIndices) {
-                    var p = prepared[idx];
-                    if (p == null) continue;
-                    foreach (var s in p.Strips) {
-                        if (!s.UnreachableSkipped && s.ExactCut != null) { excWithExactCut++; break; }
-                    }
-                }
-                if (excWithExactCut >= 2) ParallelMultiCutBatches++;
-            }
-
-            // 4. Commit in fixed excavator order (0..N-1) so DigLog, tile heights, bookings, and conveyor enqueues match serial bit-for-bit.
-            for (int i = 0; i < n; ++i) {
-                var ex = Excavators[i];
-                if (prepared[i] != null) {
-                    ex.CommitParallelStrips(plans[i], prepared[i], store, net, touched, coalAssayFn);
-                } else if (plans[i] != null) {
-                    ex.FinishCuttingStepSerial(plans[i], store, net, touched, coalAssayFn);
-                } else if (!startedInWave[i]) {
-                    ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                }
-                net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
-            }
+            if (withCut >= 2) ParallelMultiCutBatches++;
         }
 
         /// <summary>

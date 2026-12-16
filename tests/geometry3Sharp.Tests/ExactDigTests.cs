@@ -884,8 +884,94 @@ namespace geometry3Sharp.Tests
             Assert.True(coordParallel.ParallelCutBatches > 0, "Expected disjoint excavators to run parallel cut batches.");
             Assert.True(coordParallel.ParallelPreparedExcavatorSteps >= 2 * coordParallel.ParallelCutBatches);
             Assert.Equal(0, coordParallel.SerialOverlapFallbacks);
+            // the cuts prepared ahead are really used (not all recomputed serially), and the serial run never prepares any
+            Assert.True(storeParallel.ExactWorld.SpeculativeCutsUsed > 0, "Expected cuts prepared in parallel to be used by the serial step.");
+            Assert.Equal(0, storeSerial.ExactWorld.SpeculativeCutsUsed + storeSerial.ExactWorld.SpeculativeCutsDiscarded);
             AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
         }
+
+        // One exact cut prepared ahead (speculative context, as the parallel excavator step does) and offered to the world; between the preparation and the
+        // cut, `edit` changes the store. The cut must equal the same cut on a clone that never had a prepared one, bit for bit, and use the prepared one
+        // only when nothing it read changed.
+        static void SpeculativeCutCase(Action<DgmTileStore> edit, bool expectUsed, bool buildChunksFirst = true)
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(200, 200, 0.0, 0.5, 0.5, 5.0, 30.0, 40.0, 30.0, 1.0, out _);   // makes the exact world and the reference level
+            Assert.NotNull(store.ExactWorld);
+            int c = ExactDigWorld.ChunkCells;
+            if (buildChunksFirst)   // build the chunks around the cut, so it has existing neighbours outside its footprint (else the preparation builds its own from the cells)
+                for (int cy = 480 / c - 3; cy <= 520 / c + 3; ++cy)
+                    for (int cx = 500 / c - 3; cx <= 570 / c + 3; ++cx) store.ExactWorld.ChunkMesh(cx, cy);
+            var reference = store.Clone();
+            var spec = store.Clone();
+            // reach 36 m + 10 m of batter (window 20 m above the floor at 34 m, slope 2, below the store's face limit, which Carve applies): the footprint ends at x = 546
+            double[] a = { 500.0, 500.0, 0.0, 0.3, 0.3, 5.0, 36.0, 34.0, 20.0, 2.0 };
+            var ctx = new ExactDigWorld.ParallelCutContext(spec, spec.ExactWorld);
+            var prep = spec.ExactWorld.PrepareCut(ctx, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
+            Assert.True(prep.Succeeded);
+            spec.ExactWorld.OfferSpeculativeCut(prep);
+            edit(reference); edit(spec);
+            reference.Carve(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], out double removedRef);
+            spec.Carve(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], out double removedSpec);
+            spec.ExactWorld.ClearSpeculativeCuts();
+            Assert.Equal(expectUsed ? 1 : 0, spec.ExactWorld.SpeculativeCutsUsed);
+            Assert.Equal(expectUsed ? 0 : 1, spec.ExactWorld.SpeculativeCutsDiscarded);
+
+            Assert.True(removedRef > 100.0);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(removedRef), BitConverter.DoubleToInt64Bits(removedSpec));
+            DigCutRecord r = reference.DigLog[reference.DigLog.Count - 1], s = spec.DigLog[spec.DigLog.Count - 1];
+            Assert.True(r.UsedMode == DigMode.ExactBoolean && r.Clean, r.ToString());
+            Assert.Equal(r.Seq, s.Seq);
+            Assert.Equal(r.UsedMode, s.UsedMode);
+            Assert.Equal(r.Refused, s.Refused);
+            Assert.Equal(r.ChunksCut, s.ChunksCut);
+            Assert.Equal(r.ChunksChanged, s.ChunksChanged);
+            Assert.Equal(r.ChunksResynced, s.ChunksResynced);
+            Assert.Equal(r.TrisBefore, s.TrisBefore);
+            Assert.Equal(r.TrisAfter, s.TrisAfter);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r.BookedM3), BitConverter.DoubleToInt64Bits(s.BookedM3));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r.ExactRemovedM3), BitConverter.DoubleToInt64Bits(s.ExactRemovedM3));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(r.GridRemovedM3), BitConverter.DoubleToInt64Bits(s.GridRemovedM3));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(reference.ExcavatedM3), BitConverter.DoubleToInt64Bits(spec.ExcavatedM3));
+            for (int k = 0; k < reference.RemovedByClass.Length; ++k)
+                Assert.Equal(BitConverter.DoubleToInt64Bits(reference.RemovedByClass[k]), BitConverter.DoubleToInt64Bits(spec.RemovedByClass[k]));
+            Assert.Equal(MinePlan.TerrainRefOf(reference).Id, MinePlan.TerrainRefOf(spec).Id);
+            Assert.Equal(reference.ExactWorld.ChunkCount, spec.ExactWorld.ChunkCount);
+            Assert.Equal(reference.ExactWorld.TotalTriangles, spec.ExactWorld.TotalTriangles);
+            Assert.Equal(reference.ExactWorld.ResyncedChunks, spec.ExactWorld.ResyncedChunks);
+        }
+
+        [Fact]
+        public void SpeculativeCut_UnchangedReads_IsUsed_AndEqualsTheSerialCut()
+            => SpeculativeCutCase(_ => { }, expectUsed: true);
+
+        [Fact]
+        public void SpeculativeCut_CellInItsFootprintChanged_IsNotUsed_AndTheCutEqualsTheSerialCut()
+            // a grid cut through the footprint: cells the preparation read are lower now, and the serial cut resyncs their chunks first
+            => SpeculativeCutCase(st => st.CarveSector(520, 500, 0.0, 0.2, 0.2, 0.0, 6.0, 44.0, 30.0, 100.0, out _), expectUsed: false);
+
+        [Fact]
+        public void SpeculativeCut_CellOfAChunkNotBuiltYetChanged_IsNotUsed_AndTheCutEqualsTheSerialCut()
+            // no chunk there yet: the preparation built its chunks from the cells, the serial cut builds them from the edited cells (only the cell log sees it)
+            => SpeculativeCutCase(st => st.CarveSector(520, 500, 0.0, 0.2, 0.2, 0.0, 6.0, 44.0, 30.0, 100.0, out _), expectUsed: false, buildChunksFirst: false);
+
+        [Fact]
+        public void SpeculativeCut_ChunkReplacedWithTheSameCells_IsNotUsed_AndTheCutEqualsTheSerialCut()
+            // an exact cut 5 mm deep (less than half the grid quantum, so no cell changes and no chunk hash either) replaces chunk solids the preparation read:
+            // only the chunk identity check sees it
+            => SpeculativeCutCase(st => {
+                double h = st.CellHeight(520, 500);
+                st.Carve(520, 500, 0.0, 0.15, 0.15, 0.0, 9.0, h - 0.005, 10.0, 2.0, out double shaved);
+                var last = st.DigLog[st.DigLog.Count - 1];
+                Assert.True(last.UsedMode == DigMode.ExactBoolean && last.Clean && last.ChunksChanged > 0 && last.GridRemovedM3 == 0.0 && shaved > 0.0, last.ToString());
+            }, expectUsed: false);
+
+        [Fact]
+        public void SpeculativeCut_StaleNeighbourOutsideItsFootprint_IsNotUsed_AndTheCutEqualsTheSerialCut()
+            // a grid edit in an existing neighbour chunk (x 560..576) away from every cell the preparation read: the serial cut resyncs that neighbour
+            // (ChunksResynced), the prepared cut did not, so it must not be used
+            => SpeculativeCutCase(st => st.CarveSector(567.5, 500.5, 0.0, Math.PI, Math.PI, 0.0, 1.2, 44.0, 30.0, 100.0, out _), expectUsed: false);
 
         [Fact]
         public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()

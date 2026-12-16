@@ -252,6 +252,8 @@ namespace LigniteDesktop
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
         public double ZRef => _zRef ??= ComputeZRef(0.90);
+        /// <summary> true once <see cref="ZRef"/> was computed (it is taken from the heights at its first use, so its time of first use is part of the run) </summary>
+        internal bool ZRefComputed => _zRef.HasValue;
 
         double ComputeZRef(double percentile)
         {
@@ -712,7 +714,7 @@ namespace LigniteDesktop
                 ExactWorld ??= new ExactDigWorld(this);
                 var set = new HashSet<int>();
                 rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
-                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double booked)) {
+                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, ref rec, set, out double booked)) {
                     removedM3 = booked;
                     Log(rec);
                     return EnforceProtectedLines(set);   // invariant I2 on the exact path too: a belt beside the cut is graded before the call returns
@@ -732,37 +734,6 @@ namespace LigniteDesktop
             rec.GridRemovedM3 = removedM3;
             Log(rec);
             return touched;
-        }
-
-        /// <summary>
-        /// Commits a <see cref="ExactDigWorld.PreparedExactCut"/> computed in parallel on a disjoint chunk set,
-        /// preserving serial sequence numbering, tile writes, class bookings, and log callbacks.
-        /// </summary>
-        internal void CommitPreparedCarve(ExactDigWorld.PreparedExactCut prep, HashSet<int> touchedTiles, out double removedM3)
-        {
-            removedM3 = 0.0;
-            prep.Record.Seq = ++_digSeq;
-            if (prep.Succeeded) {
-                ExactWorld.CommitPreparedCut(prep, touchedTiles, out removedM3);
-                Log(prep.Record);
-                return;
-            }
-            if (prep.Refused) {
-                ExactWorld.CommitPreparedCut(prep, touchedTiles, out _);
-                prep.Record.UsedMode = DigMode.ExactBoolean;
-                Log(prep.Record);
-                return;
-            }
-            // Fallback to height grid (same semantics as Carve when ExactWorld.TryCut returns false and !Refused)
-            prep.Record.FellBack = prep.Record.Reason != "empty cutter" && prep.Record.Reason != "outside terrain";
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            var r = prep.Record;
-            var touched = CarveSector(r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter, out removedM3, double.PositiveInfinity);
-            foreach (int t in touched) touchedTiles.Add(t);
-            r.Ms += sw.Elapsed.TotalMilliseconds;
-            r.UsedMode = DigMode.HeightGrid;
-            r.GridRemovedM3 = removedM3;
-            Log(r);
         }
 
         void Log(DigCutRecord rec)

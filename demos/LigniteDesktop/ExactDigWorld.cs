@@ -545,301 +545,103 @@ namespace LigniteDesktop
         /// of the solid before minus after (1 m2 columns; an undercut below the top is booked too).
         /// </summary>
         internal bool TryCut(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
-            DigCutRecord rec, HashSet<int> touchedTiles, out double bookedM3)
+            ref DigCutRecord rec, HashSet<int> touchedTiles, out double bookedM3)
         {
             bookedM3 = 0;
-            var sw = Stopwatch.StartNew();
-            var ph = rec.Phases;
-            double lap = 0;
-            void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
-            DMesh3 cutter = BuildCutter(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, _store.ZMin);
-            if (cutter == null) { rec.Reason = "empty cutter"; return false; }
-            if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();
-            rec.CutterTriangles = cutter.TriangleCount;
-            double floor = Math.Max(floorZ, _store.ZMin + 1.0), top = floor + Math.Max(0.5, window);
-            double r0 = Math.Max(rIn, 0.5), rB = tanBatter > 0.05 ? rOut + Math.Min((top - floor) / tanBatter, 80.0) : rOut;
-            double total = Math.Min(lo + hi, 2 * Math.PI);
-            Lap("dig.cutter");
+            // one implementation for the serial and the parallel cut: PrepareCut on the live world (a cut prepared ahead in parallel is used instead only if
+            // it read exactly what this cut would read now, see TakeSpeculativeCut), then the commit
+            PreparedExactCut prep = TakeSpeculativeCut(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter);
+            if (prep != null) {
+                prep.Record.Seq = rec.Seq;
+                prep.Record.AnalyticSweepM3 = rec.AnalyticSweepM3;   // (computed by the caller on the live ground)
+                rec = prep.Record;
+            } else {
+                prep = PrepareCut(new ParallelCutContext(_store, this, live: true), px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, rec: rec);
+            }
+            if (prep.Succeeded) { CommitPreparedCut(prep, touchedTiles, out bookedM3); return true; }
+            if (prep.Refused) CommitPreparedCut(prep, touchedTiles, out _);   // (only chunks built for the cut; nothing of it is applied)
+            return false;
+        }
 
-            // the sample columns the cutter can change, and the chunks among them whose ground reaches above the floor. A chunk is skipped only where no
-            // material can be above the floor: otherwise a cutter crossing a seam would cut one chunk and not the other. The grid is the rounded top at the
-            // sample points only (at most half a quantum below it); a chunk mesh an earlier cut made can rise above the floor between its samples (a wedge
-            // left between two cut-down samples, crossing a seam: Hambach, cut 2808 of the 480 h replay), so a built chunk counts by its mesh's highest point.
-            var foot = Footprint(px, py, axis - lo, total, r0, rB, MaxSampleX, MaxSampleY);
-            double quantum = Math.Max(1.0, _store.ZMax - _store.ZMin) / 32767.0;
-            var workSet = new Dictionary<long, (int cx, int cy)>();
-            var meshAbove = new Dictionary<long, bool>();
-            bool MeshAbove(int cx, int cy)
-            {
-                long k = Key(cx, cy);
-                if (!meshAbove.TryGetValue(k, out bool b))
-                    meshAbove[k] = b = _chunks.TryGetValue(k, out Chunk ch) && ch.MaxZ > floor;
-                return b;
-            }
-            foreach (var (x, y) in foot) {
-                bool sampleAbove = _store.CellHeight(x, y) + quantum > floor;
-                // a sample on a seam column belongs to both chunks
-                int cxa = x / ChunkCells, cya = y / ChunkCells;
-                for (int ddx = 0; ddx <= 1; ++ddx)
-                    for (int ddy = 0; ddy <= 1; ++ddy) {
-                        int cx = cxa - ddx, cy = cya - ddy;
-                        if (cx < 0 || cy < 0) continue;
-                        if ((ddx == 1 && x != cxa * ChunkCells) || (ddy == 1 && y != cya * ChunkCells)) continue;
-                        Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
-                        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-                        if (sampleAbove || MeshAbove(cx, cy)) workSet[Key(cx, cy)] = (cx, cy);
-                    }
-            }
-            var work = new List<(int cx, int cy)>(workSet.Values);
-            work.Sort();
-            rec.FootprintColumns = foot.Count;
-            Lap("dig.footprint");
-            if (work.Count == 0) { rec.UsedMode = DigMode.ExactBoolean; rec.Ms = sw.Elapsed.TotalMilliseconds; return true; }
+        // ------------------------------------------------------------------ speculative cuts (prepared in parallel, used by the serial cut when still valid)
 
-            long resyncBefore = ResyncedChunks;
-            var chunks = new Chunk[work.Count];
-            for (int i = 0; i < work.Count; ++i) Get(work[i].cx, work[i].cy);
-            // the existing neighbours too: the seam steps below read them, and a resync there (the grid changed under one) could cascade into a chunk of
-            // this cut after its snapshot
-            int maxCx0 = (MaxSampleX - 1) / ChunkCells, maxCy0 = (MaxSampleY - 1) / ChunkCells;
-            for (int i = 0; i < work.Count; ++i)
-                foreach (var (bx, by) in new[] { (work[i].cx + 1, work[i].cy), (work[i].cx - 1, work[i].cy), (work[i].cx, work[i].cy + 1), (work[i].cx, work[i].cy - 1) })
-                    if (bx >= 0 && by >= 0 && bx <= maxCx0 && by <= maxCy0 && _chunks.ContainsKey(Key(bx, by))) Get(bx, by);
-            for (int i = 0; i < work.Count; ++i) chunks[i] = _chunks[Key(work[i].cx, work[i].cy)];   // (a later Get can have resynced an earlier one)
-            rec.ChunksResynced = (int)(ResyncedChunks - resyncBefore);
-            Lap("dig.chunks");
+        readonly Dictionary<(long, long, long, long, long, long, long, long, long, long), List<PreparedExactCut>> _speculative =
+            new Dictionary<(long, long, long, long, long, long, long, long, long, long), List<PreparedExactCut>>();
 
-            var results = new DMesh3[work.Count];
-            var changed = new bool[work.Count];
-            var errors = new string[work.Count];
-            var before = new double[work.Count];
-            var after = new double[work.Count];
-            var tiny = new bool[work.Count];
-            var libPhases = new Dictionary<string, long>[work.Count];
-            var pairCounts = new long[work.Count, 2];
-            var repairMs = new double[work.Count];
-            var checkMs = new double[work.Count];
-            var repairCounts = new long[work.Count, 2];
-            var overhangArea = new double[work.Count];
-            var oldFoldArea = new double[work.Count];
-            var foldArea = new double[work.Count];
-            var seamSnaps = new int[work.Count];
-            var emptyShells = new int[work.Count];
-            var extra = new Dictionary<long, DMesh3>();
-            // 1. the Booleans. Rounding: ExactMeshBoolean's SafeRounding repairs each chunk on its own (it contracts edges of up to 1e-5 of the diagonal), so two
-            // chunks could keep different vertices on their shared seam plane (seen on real terrain: one seam vertex moved 0.5 mm in one chunk). Instead the
-            // result is the nearest double of every exact point; the seams are then made identical (2.) and repaired with the seam fixed (3.).
-            Parallel.For(0, work.Count, i => {
-                try {
-                    // (each Boolean gets its own copy of the cutter: the parallel operations share no input that one of them could write a cache into)
-                    var op = new ExactMeshBoolean(chunks[i].Mesh, new DMesh3(cutter), ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
-                    bool ok = op.Compute();
-                    libPhases[i] = op.PhaseMilliseconds;
-                    op.Counts.TryGetValue("candidate_pairs", out pairCounts[i, 0]);
-                    op.Counts.TryGetValue("intersecting_pairs", out pairCounts[i, 1]);
-                    if (!ok || op.Result == null) { errors[i] = $"boolean {op.Status}: {op.Error}"; return; }
-                    if (pairCounts[i, 1] == 0) { results[i] = chunks[i].Mesh; return; }   // the cutter misses this chunk's surface (it cannot hold a whole chunk: floor >= ZMin + 1)
-                    changed[i] = true;
-                    results[i] = op.Result;
-                    // the no-overhang invariant is judged on the Boolean's own result (its exact points rounded to the nearest double): there the only downward
-                    // faces are pieces of the cutter's top inside the ground, so the area is the roof's (rounding noise ~1e-13 m2). The repair may fold slivers
-                    // by up to its drift (MaxDrift, millimetres): that area is logged as RepairFoldAreaM2, not taken for a roof.
-                    // only the downward area this cut adds counts (NewOverhangArea): sub-millimetre folds that earlier repairs left in the chunk would otherwise
-                    // refuse every later cut through it (seen on Hambach: refused area equal to the chunks' pre-existing downward area, no ground above the top)
-                    overhangArea[i] = NewOverhangArea(op.Result, chunks[i].Mesh, _store.ZMin);
-                    oldFoldArea[i] = OverhangArea(op.Result, _store.ZMin) - overhangArea[i];
-                } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
-            });
-            // 2. identical seams. A seam vertex is in principle an exact point both chunks share (their seam faces, their top edge on the seam, the cutter), so
-            // both round it to the same double. Two exceptions, both seen on Hambach: an exact point a sub-ulp off the seam rounds onto it in one chunk only
-            // (and its partner in the other chunk lands a few ulps away), and two exact points a few ulps apart swap their order and fold the seam face.
-            // Seam vertices closer than SeamTwinDistance (union of both sides) are snapped to one representative by a rule both sides share; then a vertex
-            // that one side imprinted where the cutter only touched the other (it lies exactly on a seam edge there) is added to the other side by an exact
-            // edge split. What still differs is rejected by the seam check.
-            if (Array.TrueForAll(errors, e => e == null))
-            {
-                for (int i = 0; i < work.Count; ++i)
-                    if (changed[i] && errors[i] == null) TestHook?.Invoke("result", work[i].cx, work[i].cy, results[i]);
-                rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps);
-            }
-            // 3. the rounding repair with every seam vertex fixed, in two stages (RepairAndCheck): first only the seam's own edges locked, kept if clean and
-            // every seam face is unchanged; else again from the copy with every edge at a seam vertex locked (fixed vertices alone are not enough: contracting
-            // an edge from a vertex a fraction of a millimetre off the seam into a seam vertex can turn the sliver next to it into a new seam triangle in one
-            // chunk only; seen on Hambach, seam area +9e-6 m2; but that full lock left near-seam crossings in 37 of 43809 cuts of the 480 h run). The
-            // slivers it leaves are exact pieces of the solid, counted.
-            Parallel.For(0, work.Count, i => {
-                if (!changed[i] || errors[i] != null) return;
-                try {
-                    var t0 = Stopwatch.StartNew();
-                    DMesh3 res = results[i];
-                    emptyShells[i] = DropEmptyShells(res, SeamTest(work[i].cx, work[i].cy));   // (after the hook and the seam steps, before the repair)
-                    string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
-                    checkMs[i] = t0.Elapsed.TotalMilliseconds - repairMs[i];
-                    if (why.Length > 0) { errors[i] = why; return; }
-                    foldArea[i] = OverhangArea(res, _store.ZMin);
-                    before[i] = SignedVolume(chunks[i].Mesh);
-                    after[i] = SignedVolume(res);
-                } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
-            });
-            string extraError = null;
-            foreach (var kv in extra) {   // neighbours outside the cut that got a snap or a split: the same repair and check
-                int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
-                TestHook?.Invoke("extra", ecx, ecy, kv.Value);
-                string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
-                if (why.Length > 0) extraError ??= $"neighbour chunk ({ecx},{ecy}) outside the cut: {why}";
-            }
-            for (int i = 0; i < work.Count; ++i) {
-                if (libPhases[i] != null)
-                    foreach (var kv in libPhases[i])
-                        if (kv.Key.IndexOf('.') < 0) AddPhase(ph, "lib." + kv.Key, kv.Value);
-                AddPhase(ph, "dig.repair_cpu", repairMs[i]);
-                AddPhase(ph, "dig.check_cpu", checkMs[i]);
-                rec.CandidatePairs += pairCounts[i, 0]; rec.IntersectingPairs += pairCounts[i, 1];
-                rec.SeamSnaps += seamSnaps[i];
-                rec.EmptyShells += emptyShells[i];
-                rec.RepairEdits += repairCounts[i, 0]; rec.RoundingCrossings += repairCounts[i, 1];
-                if (tiny[i]) ++rec.ChunksWithTinyTriangles;
-                if (changed[i]) ++rec.ChunksChanged;
-            }
-            Lap("dig.boolean");
-            // the no-overhang invariant, before anything else is decided: a cut whose result leaves ground hanging over the cut is refused whole (no chunk is
-            // changed, and no grid fall-back: the grid cut would remove a different, also unreachable, volume)
-            double roof = 0;
-            for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; rec.OldFoldAreaM2 += oldFoldArea[i]; }
-            rec.OverhangAreaM2 = roof;
-            if (roof > OverhangToleranceM2) {
-                rec.Refused = true;
-                rec.Reason = $"the cut would leave {roof:F2} m2 of ground overhanging it (ground above the cut top {top:F1} m: bench higher than the reach)";
-                rec.Ms = sw.Elapsed.TotalMilliseconds;
-                return false;
-            }
-            for (int i = 0; i < work.Count; ++i)
-                if (errors[i] != null) { Dump(rec, cutter, work, chunks); rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; return false; }
-            if (extraError != null) { Dump(rec, cutter, work, chunks); rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; return false; }
+        /// <summary> speculative cuts used by <see cref="TryCut"/> instead of computing the cut, and offered ones it found invalid or never asked for </summary>
+        public long SpeculativeCutsUsed { get; private set; }
+        public long SpeculativeCutsDiscarded { get; private set; }
 
-            // seams between two cut chunks must agree (never commit a crack: the cut is rejected and logged like a refused Boolean)
-            rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra);
-            Lap("dig.seams");
-            if (rec.SeamMismatches > 0) {
-                Dump(rec, cutter, work, chunks);
-                rec.Reason = $"seam mismatch on {rec.SeamMismatches} shared plane(s)";
-                rec.Ms = sw.Elapsed.TotalMilliseconds;
-                return false;
-            }
+        static (long, long, long, long, long, long, long, long, long, long) ArgKey(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter)
+            => (BitConverter.DoubleToInt64Bits(px), BitConverter.DoubleToInt64Bits(py), BitConverter.DoubleToInt64Bits(axis), BitConverter.DoubleToInt64Bits(lo),
+                BitConverter.DoubleToInt64Bits(hi), BitConverter.DoubleToInt64Bits(rIn), BitConverter.DoubleToInt64Bits(rOut), BitConverter.DoubleToInt64Bits(floorZ),
+                BitConverter.DoubleToInt64Bits(window), BitConverter.DoubleToInt64Bits(tanBatter));
 
-            // view and booking, per footprint column of a changed chunk (each column counted once, by the chunk that owns it: x0 <= x < x1, the last one
-            // up to the edge): the new top for the grid (highest crossing of the new solid at the sample point), and the removed intervals (old solid minus
-            // new solid along the column, at a point a little inside the cell so the line misses the vertices of the sample grid)
-            var trees = new DMeshAABBTree3[work.Count];
-            var oldTrees = new DMeshAABBTree3[work.Count];
-            var owned = new List<(int x, int y)>[work.Count];
-            var idxOf = new Dictionary<long, int>();
-            for (int i = 0; i < work.Count; ++i) { idxOf[Key(work[i].cx, work[i].cy)] = i; owned[i] = new List<(int, int)>(); }
-            foreach (var (x, y) in foot) {
-                int cx = Math.Min(x / ChunkCells, (MaxSampleX - 1) / ChunkCells), cy = Math.Min(y / ChunkCells, (MaxSampleY - 1) / ChunkCells);
-                if (idxOf.TryGetValue(Key(cx, cy), out int i) && changed[i]) owned[i].Add((x, y));
-            }
-            var newTop = new double[work.Count][];
-            var removedCol = new List<(double x, double y, double zTop, double zBot)>[work.Count];
-            var overhangCnt = new int[work.Count];
-            double zRay = _store.ZMax + 10.0;
-            Parallel.For(0, work.Count, i => {
-                if (!changed[i]) return;
-                var mesh = results[i];
-                trees[i] = new DMeshAABBTree3(mesh, true);
-                oldTrees[i] = chunks[i].Tree ?? new DMeshAABBTree3(chunks[i].Mesh, true);
-                Range(work[i].cx, work[i].cy, out int x0, out int x1, out int y0, out int y1);
-                var tops = new double[owned[i].Count];
-                var rem = new List<(double, double, double, double)>();
-                var scratch = new List<int>();
-                for (int k = 0; k < owned[i].Count; ++k) {
-                    var (x, y) = owned[i][k];
-                    // the sample point; on the chunk's own low border step 1 micrometre inside so the line does not run in the seam wall
-                    double ex = x == x0 ? 1e-6 : (x == x1 ? -1e-6 : 0.0), ey = y == y0 ? 1e-6 : (y == y1 ? -1e-6 : 0.0);
-                    int t = trees[i].FindNearestHitTriangle(new Ray3d(new Vector3d(x + 0.5 + ex, y + 0.5 + ey, zRay), new Vector3d(0, 0, -1)));
-                    tops[k] = t == DMesh3.InvalidID ? double.NaN
-                        : zRay - MeshQueries.TriangleIntersection(mesh, t, new Ray3d(new Vector3d(x + 0.5 + ex, y + 0.5 + ey, zRay), new Vector3d(0, 0, -1))).RayParameter;
-                    // the booking column, at a generic point of the cell this sample owns (inside the chunk)
-                    double bx = x + 0.5 + (x < x1 ? 0.4137 : -0.4137), by = y + 0.5 + (y < y1 ? 0.3071 : -0.3071);
-                    var hOld = ColumnHits(chunks[i].Mesh, oldTrees[i], bx, by, zRay, scratch);
-                    var hNew = ColumnHits(mesh, trees[i], bx, by, zRay, scratch);
-                    if (hOld.Count % 2 != 0 || hNew.Count % 2 != 0) continue;   // the line met an edge (measure zero): this column is not booked
-                    if (hNew.Count > 2) ++overhangCnt[i];
-                    // removed = inside the old solid and not inside the new one; the new solid lies within the old, so per old interval its length minus the new length in it
-                    for (int a = 0; a + 1 < hOld.Count; a += 2) {
-                        double lo = hOld[a], hi2 = hOld[a + 1];
-                        // walk the gaps of the new solid within [lo, hi2]
-                        double cur = lo;
-                        for (int b = 0; b + 1 < hNew.Count && cur < hi2; b += 2) {
-                            double nlo = hNew[b], nhi = hNew[b + 1];
-                            if (nhi <= cur) continue;
-                            if (nlo > cur) rem.Add((bx, by, Math.Min(nlo, hi2), cur));
-                            cur = Math.Max(cur, nhi);
-                        }
-                        if (cur < hi2) rem.Add((bx, by, hi2, cur));
-                    }
-                }
-                newTop[i] = tops;
-                removedCol[i] = rem;
-            });
-            Lap("dig.view");
+        /// <summary>
+        /// Offers a cut prepared ahead (on another thread, against a speculative <see cref="ParallelCutContext"/>) to the next <see cref="TryCut"/> with exactly
+        /// the same arguments. Only a succeeded or refused preparation with a read log is kept; the rest is computed by the cut itself.
+        /// </summary>
+        internal void OfferSpeculativeCut(PreparedExactCut prep)
+        {
+            if (prep?.Args == null || prep.CellReads == null || prep.ChunkReads == null || !(prep.Succeeded || prep.Refused)) return;
+            var a = prep.Args;
+            var k = ArgKey(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
+            if (!_speculative.TryGetValue(k, out var list)) _speculative[k] = list = new List<PreparedExactCut>();
+            list.Add(prep);
+        }
 
-            double span = Math.Max(1.0, _store.ZMax - _store.ZMin);
-            double gridDrop = 0, booked = 0;
-            int ov = 0;
-            for (int i = 0; i < work.Count; ++i) {
-                if (!changed[i]) continue;
-                for (int k = 0; k < owned[i].Count; ++k) {
-                    double z = newTop[i][k];
-                    if (double.IsNaN(z)) z = _store.ZMin + 1.0;   // nothing left in the column
-                    var (x, y) = owned[i][k];
-                    if (_store.ApplyCutHeight(x, y, z, span, touchedTiles, out double drop, book: false)) gridDrop += drop;
-                }
-                foreach (var (x, y, zt, zb) in removedCol[i]) {
-                    if (zt - zb < 1e-9) continue;
-                    _store.BookRemoved(x, y, zt, zb);
-                    booked += zt - zb;
-                }
-                ov += overhangCnt[i];
-            }
-            _store.AddExcavated(booked);
-            bookedM3 = booked;
-            rec.GridRemovedM3 = gridDrop;
+        /// <summary> drops the speculative cuts no cut asked for (the coordinator calls it at the end of its step) </summary>
+        internal void ClearSpeculativeCuts()
+        {
+            foreach (var l in _speculative.Values) SpeculativeCutsDiscarded += l.Count;
+            _speculative.Clear();
+        }
 
-            double exact = 0, tris0 = 0, tris1 = 0;
-            for (int i = 0; i < work.Count; ++i) {
-                tris0 += chunks[i].Mesh.TriangleCount; tris1 += results[i].TriangleCount;
-                Range(work[i].cx, work[i].cy, out int x0, out int x1, out int y0, out int y1);
-                if (!changed[i]) {   // (a neighbour's write on the shared column changes no height here, see ApplyCutHeight); a new object: clones share chunks
-                    var o = chunks[i];
-                    _chunks[Key(work[i].cx, work[i].cy)] = new Chunk { Mesh = o.Mesh, Tree = o.Tree, Hash = HashCells(x0, x1, y0, y1), OverhangCells = o.OverhangCells, MaxZ = o.MaxZ, TileGen = ChunkTileGen(work[i].cx, work[i].cy) };
-                    continue;
-                }
-                exact += before[i] - after[i];
-                _chunks[Key(work[i].cx, work[i].cy)] = new Chunk { Mesh = results[i], Tree = trees[i], Hash = HashCells(x0, x1, y0, y1), OverhangCells = overhangCnt[i], MaxZ = MaxZOf(results[i]), TileGen = ChunkTileGen(work[i].cx, work[i].cy) };
+        PreparedExactCut TakeSpeculativeCut(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter)
+        {
+            if (_speculative.Count == 0 || TestHook != null) return null;
+            var k = ArgKey(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter);
+            if (!_speculative.TryGetValue(k, out var list)) return null;
+            for (int i = 0; i < list.Count; ++i) {
+                var p = list[i];
+                if (!SpeculationHolds(p)) continue;
+                list.RemoveAt(i);
+                if (list.Count == 0) _speculative.Remove(k);
+                ++SpeculativeCutsUsed;
+                return p;
             }
-            foreach (var kv in extra) {   // neighbours outside the cut whose seam got a split vertex (same solid, grid unchanged)
-                var old = _chunks[kv.Key];
-                _chunks[kv.Key] = new Chunk { Mesh = kv.Value, Tree = null, Hash = old.Hash, OverhangCells = old.OverhangCells, MaxZ = MaxZOf(kv.Value), TileGen = old.TileGen };
+            return null;
+        }
+
+        /// <summary>
+        /// True if the live world now holds exactly what the speculative preparation read: every chunk slot the same chunk object (or still empty), none of
+        /// them stale (its grid hash still matches, so <see cref="Get"/> would not resync it), and every grid cell the same value. PrepareCut is a function
+        /// of its arguments and these reads (chunk solids are never changed in place), so the preparation then equals the cut computed now, bit for bit.
+        /// </summary>
+        bool SpeculationHolds(PreparedExactCut p)
+        {
+            foreach (var kv in p.ChunkReads) {
+                _chunks.TryGetValue(kv.Key, out var live);
+                if (kv.Value == null) { if (live != null) return false; continue; }
+                if (!ReferenceEquals(live, kv.Value)) return false;
+                int cx = (int)(uint)(kv.Key & 0xffffffff), cy = (int)(kv.Key >> 32);
+                Range(cx, cy, out int x0, out int x1, out int y0, out int y1);
+                if (live.Hash != HashCells(x0, x1, y0, y1)) return false;
             }
-            Lap("dig.commit");
-            rec.UsedMode = DigMode.ExactBoolean;
-            rec.ChunksCut = work.Count;
-            rec.TrisBefore = (long)tris0; rec.TrisAfter = (long)tris1;
-            rec.ExactRemovedM3 = exact;
-            rec.BookedM3 = booked;
-            rec.OverhangCells = ov;
-            rec.Ms = sw.Elapsed.TotalMilliseconds;
+            foreach (var kv in p.CellReads) {
+                int x = (int)(uint)(kv.Key & 0xffffffff), y = (int)(kv.Key >> 32);
+                if (_store.RawCell(x, y) != kv.Value) return false;
+            }
             return true;
         }
 
-        // ------------------------------------------------------------------ parallel disjoint-chunk cut preparation & serial commit
+        // ------------------------------------------------------------------ cut preparation (live or speculative) & commit
 
         /// <summary>
-        /// Thread-private read-only + local-overlay view of <see cref="ExactDigWorld"/> and <see cref="DgmTileStore"/> for
-        /// computing one excavator's exact cuts in parallel on a chunk envelope that is disjoint from all other concurrent excavators.
-        /// Never mutates <see cref="ExactDigWorld._chunks"/> or <see cref="DgmTileStore.Tiles"/>; multi-strip cuts by the same
-        /// excavator within a single step observe its own preceding strips via <see cref="_localChunks"/> and <see cref="_localCells"/>.
+        /// The view <see cref="PrepareCut"/> reads the ground through. Live (<see cref="TryCut"/>): the world and the store themselves. Speculative: a thread-private
+        /// read-only view with a local overlay, for preparing one excavator's cuts in parallel on a chunk envelope disjoint from the other excavators'; it never
+        /// mutates <see cref="ExactDigWorld._chunks"/> or <see cref="DgmTileStore.Tiles"/>, later strips of the same excavator see its earlier ones via
+        /// <see cref="_localChunks"/> and <see cref="_localCells"/>, and every read is logged for <see cref="SpeculationHolds"/>.
         /// </summary>
         internal sealed class ParallelCutContext
         {
@@ -847,20 +649,40 @@ namespace LigniteDesktop
             readonly ExactDigWorld _world;
             readonly Dictionary<long, Chunk> _localChunks = new Dictionary<long, Chunk>();
             readonly Dictionary<long, ushort> _localCells = new Dictionary<long, ushort>();
+            // read log of the cut being prepared (speculative contexts only): every grid cell and chunk slot it read, with the value it saw (null = no chunk).
+            // A speculative cut is used later only if all of them still hold (SpeculationHolds), so it equals the cut computed then.
+            Dictionary<long, ushort> _cellReads;
+            Dictionary<long, Chunk> _chunkReads;
 
-            public ParallelCutContext(DgmTileStore store, ExactDigWorld world)
+            /// <summary> live: reads and builds go to the world itself, as the serial cut does (<see cref="Get"/> with its resync); speculative: a private overlay with a read log </summary>
+            public bool IsLive { get; }
+
+            public ParallelCutContext(DgmTileStore store, ExactDigWorld world, bool live = false)
             {
                 _store = store;
                 _world = world;
+                IsLive = live;
             }
+
+            internal void BeginReadLog() { if (IsLive) return; _cellReads = new Dictionary<long, ushort>(); _chunkReads = new Dictionary<long, Chunk>(); }
+            internal (Dictionary<long, ushort> cells, Dictionary<long, Chunk> chunks) EndReadLog()
+            {
+                var r = (_cellReads, _chunkReads);
+                _cellReads = null; _chunkReads = null;
+                return r;
+            }
+
+            void LogChunk(long k, Chunk c) { if (_chunkReads != null && !_chunkReads.ContainsKey(k)) _chunkReads[k] = c; }
 
             static long CellKey(int x, int y) => ((long)y << 32) | (uint)x;
 
             public ushort RawCell(int gx, int gy)
             {
-                if (_localCells.Count > 0 && _localCells.TryGetValue(CellKey(gx, gy), out ushort raw))
-                    return raw;
-                return _store.RawCell(gx, gy);
+                long k = CellKey(gx, gy);
+                if (!(_localCells.Count > 0 && _localCells.TryGetValue(k, out ushort raw)))
+                    raw = _store.RawCell(gx, gy);
+                if (_cellReads != null && !_cellReads.ContainsKey(k)) _cellReads[k] = raw;
+                return raw;
             }
 
             public double CellHeight(int gx, int gy)
@@ -898,15 +720,18 @@ namespace LigniteDesktop
 
             public bool TryLookupChunk(long k, out Chunk chunk)
             {
-                if (_localChunks.TryGetValue(k, out chunk)) return true;
-                return _world._chunks.TryGetValue(k, out chunk);
+                bool found = _localChunks.TryGetValue(k, out chunk) || _world._chunks.TryGetValue(k, out chunk);
+                LogChunk(k, found ? chunk : null);
+                return found;
             }
 
             public Chunk GetOrBuildLocal(int cx, int cy, Dictionary<long, Chunk> builtUntouched)
             {
                 long k = Key(cx, cy);
-                if (_localChunks.TryGetValue(k, out var lc)) return lc;
-                if (_world._chunks.TryGetValue(k, out var wc)) return wc;
+                if (IsLive) return _world.Get(cx, cy);
+                if (_localChunks.TryGetValue(k, out var lc)) { LogChunk(k, lc); return lc; }
+                if (_world._chunks.TryGetValue(k, out var wc)) { LogChunk(k, wc); return wc; }
+                LogChunk(k, null);   // built from the cells it reads (logged): the serial cut builds the same chunk if the slot is still empty and the cells unchanged
                 var built = _world.BuildCore(cx, cy, CellHeight, HashCells);
                 _localChunks[k] = built;
                 builtUntouched[k] = built;
@@ -950,6 +775,11 @@ namespace LigniteDesktop
             public List<(double x, double y, double zTop, double zBot)>[] RemovedCol;
             public Dictionary<long, Chunk> ExtraChunks;
             public Dictionary<long, Chunk> BuiltUntouchedNeighbours;
+            /// <summary> speculative cuts: the cells and chunk slots the preparation read, with the values it saw (see <see cref="SpeculationHolds"/>) </summary>
+            public Dictionary<long, ushort> CellReads;
+            public Dictionary<long, Chunk> ChunkReads;
+            /// <summary> the cut's arguments (px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter) as passed in </summary>
+            public double[] Args;
         }
 
         /// <summary>
@@ -1043,20 +873,37 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Computes one exact Boolean cut in isolation against <paramref name="ctx"/> (never mutating shared chunks or tiles).
-        /// Produces bit-identical geometry, booking intervals, and grid heights to <see cref="TryCut"/>.
+        /// Computes one exact Boolean cut against <paramref name="ctx"/>; <see cref="CommitPreparedCut"/> applies it. This is the only implementation of the cut:
+        /// <see cref="TryCut"/> runs it on a live context (chunks fetched and resynced in the world, as the cut always did); a speculative context (another thread,
+        /// ahead of the serial step) changes nothing shared and logs what it read, so <see cref="TakeSpeculativeCut"/> can tell whether the result still holds.
         /// </summary>
         internal PreparedExactCut PrepareCut(
             ParallelCutContext ctx,
             double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
-            int maxInnerParallelism = -1)
+            int maxInnerParallelism = -1, DigCutRecord rec = null)
         {
-            var rec = new DigCutRecord {
+            rec ??= new DigCutRecord {
                 RequestedMode = DigMode.ExactBoolean,
                 UsedMode = DigMode.HeightGrid,
                 Px = px, Py = py, Axis = axis, Lo = lo, Hi = hi, RIn = rIn, ROut = rOut, FloorZ = floorZ, Window = window, TanBatter = tanBatter,
                 AnalyticSweepM3 = ctx.AnalyticSweep(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter)
             };
+            ctx.BeginReadLog();
+            PreparedExactCut p;
+            Dictionary<long, ushort> cellReads;
+            Dictionary<long, Chunk> chunkReads;
+            try { p = PrepareCutCore(ctx, px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, maxInnerParallelism, rec); }
+            finally { (cellReads, chunkReads) = ctx.EndReadLog(); }
+            p.CellReads = cellReads; p.ChunkReads = chunkReads;
+            p.Args = new[] { px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter };
+            return p;
+        }
+
+        PreparedExactCut PrepareCutCore(
+            ParallelCutContext ctx,
+            double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
+            int maxInnerParallelism, DigCutRecord rec)
+        {
             var prep = new PreparedExactCut { Record = rec };
             var builtUntouched = new Dictionary<long, Chunk>();
             var sw = Stopwatch.StartNew();
@@ -1110,9 +957,19 @@ namespace LigniteDesktop
             }
 
             var chunks = new Chunk[work.Count];
+            long resyncBefore = ResyncedChunks;
             for (int i = 0; i < work.Count; ++i)
                 chunks[i] = ctx.GetOrBuildLocal(work[i].cx, work[i].cy, builtUntouched);
-            rec.ChunksResynced = 0;
+            // the existing neighbours too: the seam steps below read them, and a resync there (the grid changed under one) could cascade into a chunk of
+            // this cut after its snapshot. A speculative cut only records them: it is used only if none of them changed or went stale (SpeculationHolds),
+            // so the serial cut would find nothing to resync either
+            int maxCx0 = (MaxSampleX - 1) / ChunkCells, maxCy0 = (MaxSampleY - 1) / ChunkCells;
+            for (int i = 0; i < work.Count; ++i)
+                foreach (var (bx, by) in new[] { (work[i].cx + 1, work[i].cy), (work[i].cx - 1, work[i].cy), (work[i].cx, work[i].cy + 1), (work[i].cx, work[i].cy - 1) })
+                    if (bx >= 0 && by >= 0 && bx <= maxCx0 && by <= maxCy0 && ctx.TryLookupChunk(Key(bx, by), out _) && ctx.IsLive) Get(bx, by);
+            if (ctx.IsLive)
+                for (int i = 0; i < work.Count; ++i) chunks[i] = _chunks[Key(work[i].cx, work[i].cy)];   // (a later Get can have resynced an earlier one)
+            rec.ChunksResynced = (int)(ResyncedChunks - resyncBefore);
             Lap("dig.chunks");
 
             var results = new DMesh3[work.Count];
@@ -1127,6 +984,7 @@ namespace LigniteDesktop
             var checkMs = new double[work.Count];
             var repairCounts = new long[work.Count, 2];
             var overhangArea = new double[work.Count];
+            var oldFoldArea = new double[work.Count];
             var foldArea = new double[work.Count];
             var seamSnaps = new int[work.Count];
             var emptyShells = new int[work.Count];
@@ -1144,14 +1002,19 @@ namespace LigniteDesktop
                     if (pairCounts[i, 1] == 0) { results[i] = chunks[i].Mesh; return; }
                     changed[i] = true;
                     results[i] = op.Result;
-                    overhangArea[i] = OverhangArea(op.Result, _store.ZMin);
+                    // only the downward area this cut adds counts (see TryCut)
+                    overhangArea[i] = NewOverhangArea(op.Result, chunks[i].Mesh, _store.ZMin);
+                    oldFoldArea[i] = OverhangArea(op.Result, _store.ZMin) - overhangArea[i];
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
 
             Chunk GetLocal(int cx, int cy) => ctx.GetOrBuildLocal(cx, cy, builtUntouched);
 
-            if (Array.TrueForAll(errors, e => e == null))
+            if (Array.TrueForAll(errors, e => e == null)) {
+                for (int i = 0; i < work.Count; ++i)
+                    if (changed[i] && errors[i] == null) TestHook?.Invoke("result", work[i].cx, work[i].cy, results[i]);
                 rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps, GetLocal);
+            }
 
             Parallel.For(0, work.Count, pOpts, i => {
                 if (!changed[i] || errors[i] != null) return;
@@ -1171,6 +1034,7 @@ namespace LigniteDesktop
             string extraError = null;
             foreach (var kv in extra) {
                 int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
+                TestHook?.Invoke("extra", ecx, ecy, kv.Value);
                 string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
                 if (why.Length > 0) extraError ??= $"neighbour chunk ({ecx},{ecy}) outside the cut: {why}";
             }
@@ -1191,7 +1055,7 @@ namespace LigniteDesktop
             Lap("dig.boolean");
 
             double roof = 0;
-            for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; }
+            for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; rec.OldFoldAreaM2 += oldFoldArea[i]; }
             rec.OverhangAreaM2 = roof;
             if (roof > OverhangToleranceM2) {
                 rec.Refused = true;
@@ -1202,12 +1066,13 @@ namespace LigniteDesktop
                 return prep;
             }
             for (int i = 0; i < work.Count; ++i)
-                if (errors[i] != null) { rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
-            if (extraError != null) { rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
+                if (errors[i] != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
+            if (extraError != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
 
             rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra, GetLocal);
             Lap("dig.seams");
             if (rec.SeamMismatches > 0) {
+                if (ctx.IsLive) Dump(rec, cutter, work, chunks);
                 rec.Reason = $"seam mismatch on {rec.SeamMismatches} shared plane(s)";
                 rec.Ms = sw.Elapsed.TotalMilliseconds;
                 prep.NeedsGridFallback = true;
@@ -1339,8 +1204,11 @@ namespace LigniteDesktop
             var sw = Stopwatch.StartNew();
             if (prep.BuiltUntouchedNeighbours != null) {
                 foreach (var kv in prep.BuiltUntouchedNeighbours)
-                    if (!_chunks.ContainsKey(kv.Key))
+                    if (!_chunks.ContainsKey(kv.Key)) {
+                        int bcx = (int)(uint)(kv.Key & 0xffffffff), bcy = (int)(kv.Key >> 32);
+                        kv.Value.TileGen = ChunkTileGen(bcx, bcy);   // (as if built now, like the serial Get; tiles can have other writes since the preparation)
                         _chunks[kv.Key] = kv.Value;
+                    }
             }
             if (!prep.Succeeded || prep.Work == null || prep.Work.Count == 0) {
                 bookedM3 = 0.0;
@@ -1370,6 +1238,7 @@ namespace LigniteDesktop
 
             for (int i = 0; i < prep.Work.Count; ++i) {
                 long key = Key(prep.Work[i].cx, prep.Work[i].cy);
+                prep.NewChunks[i].TileGen = ChunkTileGen(prep.Work[i].cx, prep.Work[i].cy);   // (after the writes, as the serial cut; the cut's own writes do not count)
                 _chunks[key] = prep.NewChunks[i];
             }
             if (prep.ExtraChunks != null) {
