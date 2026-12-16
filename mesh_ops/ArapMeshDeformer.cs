@@ -35,12 +35,11 @@ namespace g3
             /// energy E(p) = min over the rotations of E(p, R), whose gradient is -4 L f with f = G(p) - p the fixed-point residual and L the (factored) Laplacian of the global step;
             /// the initial inverse Hessian is L^-1, so a step without history is the plain local/global step. When above 0 it replaces the Anderson acceleration (<see cref="AccelerationDepth"/>
             /// is ignored). A candidate that does not lower the energy is retried with halved steps (<see cref="QuasiNewtonHalvings"/>), then the history is cleared and the plain step is
-            /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On the slow tail of real motions (about 6 % of the Thingi10K motions of #2655, where the default
-            /// iteration is still more than 1 % above the best energy after 200 iterations) a median 2.2x less time reaches 1e-4 of the best energy (95 % CI by model 1.9 to 2.6); on the other motions it is
-            /// as fast. It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
+            /// taken, so the energy never increases. 1 to 32; 5 is the measured value. On a frozen set of 56 slow-tail motions (32 Thingi10K models, selected because the default iteration was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2x less time (95 % CI by model 1.9 to 2.6; the default did not reach it within 2000 iterations on 27 of 56, so the ratio is a lower bound); the cost per iteration is about equal (1.04x). On easy motions the result is equal and the time was up to 1.22x at the 90th percentile in an earlier test. Thingi10K only; nothing measured for drag or warm start.
+            /// It judges the energy; the converged pose of soft motions can still differ (docs/design/ARAP_DEFORMATION.md).
             /// </summary>
             public int QuasiNewtonHistory = 0;
-            /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0.</summary>
+            /// <summary>Number of times the step of <see cref="QuasiNewtonHistory"/> is halved when its candidate does not lower the energy, 0 to 16. Default 4; checked only when <see cref="QuasiNewtonHistory"/> is above 0. One iteration costs up to <c>QuasiNewtonHalvings + 2</c> local steps (the candidates, then the plain fallback); <see cref="ResultInfo.QuasiNewtonLocalSteps"/> counts them, <see cref="Settings.MaxIterations"/> does not.</summary>
             public int QuasiNewtonHalvings = 4;
             /// <summary>
             /// When true, the returned mesh of a <c>Success</c> or <c>MaxIterations</c> result is checked for self-intersections
@@ -117,6 +116,8 @@ namespace g3
         internal Action<int, int, double[]> CandidateProbe;
         /// <summary>Test seam (internal): called for every quasi-Newton candidate with the iteration, the halving index (0 = full step) and the candidate, which it may modify before the energy safeguard looks at it.</summary>
         internal Action<int, int, double[]> QuasiNewtonCandidateProbe;
+        /// <summary>Test seam (internal): called for every new (s, df) pair with the iteration, the number of stored pairs before it and the two vectors, which it may modify before the curvature test.</summary>
+        internal Action<int, int, double[], double[]> QuasiNewtonPairProbe;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
@@ -685,6 +686,7 @@ namespace g3
                 if (qn > 0) {
                     if (qnHave) {
                         for (int k = 0; k < dim; ++k) { qnDf[k] = residual[k] - qnPrevF[k]; qnS[k] = current[k] - qnPrevX[k]; }
+                        if (QuasiNewtonPairProbe != null) QuasiNewtonPairProbe(iter, memory.Count, qnS, qnDf);
                         LaplacianMultiply(qnS, qnLs); LaplacianMultiply(qnDf, qnLdf);
                         memory.TryAdd(qnS, qnLs, qnDf, qnLdf); result.QuasiNewtonSkippedPairs = memory.SkippedPairs;
                     }
@@ -794,7 +796,7 @@ namespace g3
                 rho[slot] = 1.0 / sy;
                 return true;
             }
-            /// <summary>The quasi-Newton step to subtract from the position: qt = H gradient / ... computed in place for the residual f (gradient -L f, so qt starts as -f and the two-loop recursion of Nocedal 1980 runs on it).</summary>
+            /// <summary>Writes into <paramref name="qt"/> the step H g to subtract from the position, for the residual f (gradient g = -L f): qt starts as L^-1 g = -f and the two-loop recursion of Nocedal 1980 runs on it.</summary>
             public void Direction(double[] residual, double[] qt)
             {
                 for (int k = 0; k < dim; ++k) qt[k] = -residual[k];

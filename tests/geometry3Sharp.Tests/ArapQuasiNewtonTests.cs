@@ -240,5 +240,80 @@ namespace geometry3Sharp.Tests
             double prev = double.MaxValue;
             foreach (int it in new[] { 2, 4, 8, 16 }) { var r = Go(2, spoilAll, it); Assert.True(r.Energy <= prev * (1 + 1e-12), $"{it}"); prev = r.Energy; Assert.True(r.QuasiNewtonFallbacks > 0 || it < 4); }
         }
+    
+        [Fact]
+        public void HalvingSequence_IsOneHalfEachTime_AndTheBudgetIsHalvingsPlusOneCandidates()
+        {
+            DMesh3 mesh = Bar(out var h);
+            var seen = new Dictionary<int, List<double[]>>();
+            Action<int, int, double[]> record = (iter, tries, c) => {
+                if (iter == 6 && tries <= 2) { if (!seen.ContainsKey(tries)) seen[tries] = new List<double[]>(); seen[tries].Add((double[])c.Clone()); }
+                if (iter == 6 && tries < 2) for (int k = 0; k < c.Length; ++k) c[k] += 5.0 * Math.Sin(k + 1);    // reject the first two, keep the third
+            };
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 8; d.Options.EnergyTolerance = 0; d.Options.QuasiNewtonHistory = 5; d.Options.QuasiNewtonHalvings = 4; d.QuasiNewtonCandidateProbe = record;
+            d.Compute(h);
+            Assert.True(seen.ContainsKey(0) && seen.ContainsKey(1) && seen.ContainsKey(2));
+            double[] c0 = seen[0][0], c1 = seen[1][0], c2 = seen[2][0];
+            for (int k = 0; k < c0.Length; ++k) Assert.Equal(c0[k] - c1[k], 2 * (c1[k] - c2[k]), 9);   // x - t s with t = 1, 1/2, 1/4
+            Assert.True(Enumerable.Range(0, c0.Length).Any(i => Math.Abs(c0[i] - c1[i]) > 1e-12));
+            // the budget: every candidate spoiled, the highest halving index tried equals QuasiNewtonHalvings (0: the full step is still tried)
+            foreach (int halvings in new[] { 0, 2 }) {
+                int max = -1; int local = 0;
+                var d2 = new ArapMeshDeformer(mesh); d2.Options.MaxIterations = 12; d2.Options.EnergyTolerance = 0; d2.Options.QuasiNewtonHistory = 5; d2.Options.QuasiNewtonHalvings = halvings;
+                d2.QuasiNewtonCandidateProbe = (iter, tries, c) => { max = Math.Max(max, tries); for (int k = 0; k < c.Length; ++k) c[k] += 5.0 * Math.Sin(k + 1 + iter); };
+                var r = d2.Compute(h); local = r.QuasiNewtonLocalSteps;
+                Assert.Equal(halvings, max); Assert.True(local >= 1 && r.QuasiNewtonFallbacks >= 1);
+            }
+        }
+
+        [Fact]
+        public void LooseSafeguard_IsNotAccepted_TheEnergyNeverRisesEvenByAFewPercent()
+        {
+            DMesh3 mesh = Bar(out var h);
+            // a small smooth perturbation of the full step raises the energy by well under 1 %: it must still be rejected (the next halving is accepted)
+            Action<int, int, double[]> spoil = (iter, tries, c) => { if (tries == 0 && iter >= 10) for (int k = 0; k < c.Length; ++k) c[k] += 1e-4 * Math.Sin(k + 1); };
+            double prev = double.MaxValue;
+            for (int it = 12; it <= 30; ++it) {
+                var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = it; d.Options.EnergyTolerance = 0; d.Options.QuasiNewtonHistory = 5; d.QuasiNewtonCandidateProbe = spoil;
+                var r = d.Compute(h); Assert.True(r.Energy <= prev, $"{it}: {r.Energy:R} > {prev:R}"); prev = r.Energy;
+                // from iteration 10 on the full step is spoiled and rejected, so every such iteration costs two candidate steps (measured: 1e-4 raises the energy by less than 1 %, a loose 1.01 safeguard would accept it)
+                if (it == 24) Assert.True(r.QuasiNewtonLocalSteps >= 2 * (it - 10), r.QuasiNewtonLocalSteps.ToString());
+            }
+        }
+
+        [Fact]
+        public void RejectedPairs_AreCountedAndGiveThePlainIteration_AndAFallbackClearsTheHistory()
+        {
+            DMesh3 mesh = Bar(out var h);
+            // every pair gets a wrong-signed residual change: all are rejected, no quasi-Newton step is taken and the iteration equals the plain local/global one
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 25; d.Options.EnergyTolerance = 0; d.Options.QuasiNewtonHistory = 5;
+            d.QuasiNewtonPairProbe = (iter, count, s, df) => { for (int k = 0; k < df.Length; ++k) df[k] = -df[k] * 1.0 - 0.0; };
+            var q = d.Compute(h);
+            var plain = new ArapMeshDeformer(mesh); plain.Options.MaxIterations = 25; plain.Options.EnergyTolerance = 0; plain.Options.AccelerationDepth = 0;
+            var p = plain.Compute(h);
+            Assert.True(q.QuasiNewtonSkippedPairs >= 1, q.QuasiNewtonSkippedPairs.ToString());
+            Assert.Equal(q.Iterations - 1, q.QuasiNewtonSkippedPairs); Assert.Equal(0, q.QuasiNewtonLocalSteps);
+            Assert.Equal(Bits(p.Energy), Bits(q.Energy)); Assert.Equal(p.Iterations, q.Iterations);
+            // a fallback (all candidates of iteration 8 spoiled, no halving) empties the history: the next pair is added to an empty memory
+            var counts = new Dictionary<int, int>();
+            var d3 = new ArapMeshDeformer(mesh); d3.Options.MaxIterations = 14; d3.Options.EnergyTolerance = 0; d3.Options.QuasiNewtonHistory = 5; d3.Options.QuasiNewtonHalvings = 0;
+            d3.QuasiNewtonCandidateProbe = (iter, tries, c) => { if (iter == 8) for (int k = 0; k < c.Length; ++k) c[k] += 5.0 * Math.Sin(k + 1); };
+            d3.QuasiNewtonPairProbe = (iter, count, s, df) => counts[iter] = count;
+            var r3 = d3.Compute(h);
+            Assert.Equal(1, r3.QuasiNewtonFallbacks);
+            Assert.Equal(0, counts[9]);            // the history was cleared by the fallback at iteration 8
+            Assert.True(counts[8] >= 5 && counts[10] == 1);
+        }
+
+        [Fact]
+        public void CurvatureTest_RejectsAPairWhoseCurvatureIsFarBelowItsScale()
+        {
+            const int n = 4; var memory = new ArapMeshDeformer.QuasiNewtonMemory(2, n);
+            var s = new[] { 1.0, 0, 0, 0 };
+            // y = -ldf = (1e-13, 1, 0, 0): s^T y = 1e-13 > 0, but (s^T y)^2 = 1e-26 < 1e-24 |s|^2 |y|^2
+            Assert.False(memory.TryAdd(s, s, new double[n], new[] { -1e-13, -1.0, 0, 0 }));
+            Assert.Equal(1, memory.SkippedPairs); Assert.Equal(0, memory.Count);
+            Assert.True(memory.TryAdd(s, s, new double[n], new[] { -1e-3, -1.0, 0, 0 }));    // 1e-6 > 1e-24
+        }
     }
 }
