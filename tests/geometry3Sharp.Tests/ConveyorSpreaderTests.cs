@@ -177,6 +177,64 @@ namespace geometry3Sharp.Tests
             Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AutoExcavator_ThrottlesToTheFaceBeltLoad_InsteadOfOnlyStopping(bool throttle)
+        {
+            // R2 (concept doc 9.10): with the face belt's buffer 75 % full the excavator digs at half rate (full rate up to half full, zero at full);
+            // without the throttle it digs at full rate until the interlock stops it at a full buffer
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts) { ThrottleToBelt = throttle };
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            var face = net.ResolveFaceSegment("e");
+            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
+            var touched = new HashSet<int>();
+            unit.Step(1f, 0.05f, store, net, touched);
+            if (throttle) Assert.InRange(unit.LastThrottle, 0.45, 0.55);
+            else Assert.Equal(1.0, unit.LastThrottle);
+            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = face.BufferBankM3 });   // full: the throttle is at zero, the interlock stops it either way
+            unit.Step(1f, 0.05f, store, net, touched);
+            Assert.True(unit.IsBlockedDownstream || unit.LastThrottle == 0.0);
+            if (throttle) Assert.Equal(0.0, unit.LastThrottle);
+        }
+
+        [Fact]
+        public void AutoExcavator_ThrottledAtHalfRate_DigsLess()
+        {
+            // a buffer so large that the excavator's own output does not move its fill: 75 % full all along, so the rate factor stays 0.5
+            double Dig(bool throttle)
+            {
+                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+                var net = new ConveyorNetwork();
+                var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = false };
+                var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+                var stations = new List<Station>();
+                foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+                var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts) { ThrottleToBelt = throttle };
+                unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+                net.BuildTopology(store, new Vector2(300f, 500f), null);
+                var face = net.ResolveFaceSegment("e");
+                face.BufferBankM3 = 1e7;
+                face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75e7 });
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) unit.Step(2f, 0.05f, store, net, touched);
+                return unit.ExcavatedBankM3;
+            }
+            double full = Dig(false), half = Dig(true);
+            // the factor halves the dig budget; slewing and stepping time (not budget-limited) keep the volume ratio above one half (0.82 here)
+            Assert.True(full > 0.0);
+            Assert.InRange(half / full, 0.4, 0.9);
+        }
+
         [Fact]
         public void Belt_DeliversNoMoreThanItsCapacity_AndKeepsAllMaterial()
         {
