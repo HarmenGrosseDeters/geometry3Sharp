@@ -334,3 +334,54 @@ old rule. Mutants killed: old filter restored, minimum depth 0.
 
 Weak point: if no candidate qualifies, the seed fall-back is unchecked and may still be plateau. The window mode assumes plateau is the most common level
 within 3 km, which can fail deep inside a pit larger than the window.
+
+### 9.6 Belt-full stall census (2026-12-16, UI 24 h exact dig, `record --ui --trace`)
+
+The recorder now logs every stall (`trace-stalls.csv`, `StallLog.cs`). For each frame it records the immediate reason, read off the belt chain from
+the excavator's face belt to the spreader. It also writes a spreader time series and the travel of each machine. The selftest has a canary for the
+reason classifier. Runs: master 8751d70 (recorder files only) and PR 2940 head 5809c5b. Excavator hours are summed over the three excavators.
+
+| | master | PR 2940 |
+|---|---:|---:|
+| excavated (m3) | 282,234 | 217,728 |
+| excavator blocked by the belt (h) | 7.90 | 17.59 |
+| - spreader down (its own or behind a head-of-line packet) | 5.11 | 3.74 |
+| - link belt at capacity (`belt-admission-downstream`) | 2.62 | 12.35 |
+| - no fill room at the spreader | 0.01 | 1.47 |
+| spreader buffer full (h) | 4.77 | 20.89 |
+| - down | 4.31 | 4.38 |
+| - waiting for the dozers after a track shift | 0 | 13.17 |
+| - no room at the tip | 0.02 | 1.76 |
+| travel Absetzer_1 / Absetzer_2 (m) | 0 / 4,584 | 5,062 / 1,804 |
+
+**Mechanisms.** In both runs, missing dump room explains under 10 % of the stall time.
+1. **Spreader breakdowns pass straight to the excavators (master: 65 %).** No one takes over the flow, and one packet waiting for the broken
+   spreader holds the Bandverteiler's belt. That is the head-of-line case: it also stops excavators whose own spreader has room (2.4 h on master).
+2. **Link belts at capacity (master: 33 %).** Two excavators feed one spreader link that is sized for one excavator. The interlock stops and starts
+   each excavator at the 250 m3 buffer instead of throttling its output.
+3. **Unbounded shift earthwork (PR 2940 only).** After its first retreat shift at 10.8 h, Absetzer_2 waits 13.2 h for dozers (129,000 m3 of track
+   earthwork at 8,000 m3/h), and all sand and gravel goes to Absetzer_1. The new start stand in the pit (9.5) triggered it; the defect is that a shift
+   is accepted whatever its earthwork costs. **PR 2940 is not mergeable as it stands** (-23 % volume).
+
+Weak points: one run each, one seed. The spreader travel hours also count waiting for dozers, because the state stays Advancing; the metres are right.
+
+### 9.7 Real-world practices against the model
+
+Public sources: ABB spreader page (automatic slewing between two reversal points; the crawler moves to a new dump site only when the target height
+is reached), the SICK volume-flow note (excavator slew speed set from the measured belt load), and Wikipedia (spreaders up to 20,000 m3/h with booms
+up to 195 m; excavator 240,000 m3/day; liftable and slewable booms; feed regulated to the belt load).
+
+| practice | model | how |
+|---|---|---|
+| excavator output throttled to what downstream accepts | missing | hard interlock stop at the belt buffer; only the nameplate caps the rate |
+| high plus deep dumping from one stand | missing | one fixed mode per spreader (Hochschuettung or Tiefschuettung) |
+| slew through a block, creep only when the reachable volume is exhausted | partly | slews +-50 deg, but steps 7.5 m after every half slew, whatever the room (Absetzer_2: 4.6 km in 24 h on master) |
+| scheduled belt shifts, flow taken over meanwhile | partly | planned shift at 90 % of the strip; earthwork unbounded (mechanism 3); class-locked material is not taken over |
+| distribution point routes to the spreader with room | partly | least belt load within the class group; one held packet blocks the distributor (mechanism 1) |
+
+Figures: the model's spreader takes 10,000 m3/h loose with a 100 m boom (public: up to 20,000 m3/h and 195 m), and the excavator nameplate matches
+(10,000 m3/h). No public figure was found for dump block width or shift interval (the model uses a 60 m strip, 25 m height, 24 m shift).
+
+Mechanism to practice: 1 -> routing by room without head-of-line blocking, and takeover during down time and shifts; 2 -> throttling (and links sized
+for the flow they get); 3 -> scheduled shifts with an earthwork bound. Slewing blocks and high plus deep dumping cut travel (the owner's rule:
+these machines are slow, so every travel move is avoided), but stalls are not where they would gain most.
