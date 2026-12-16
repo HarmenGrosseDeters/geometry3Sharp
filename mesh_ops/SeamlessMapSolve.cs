@@ -20,7 +20,7 @@ namespace gs
             public readonly List<int> R = new List<int>(), C = new List<int>(); public readonly List<double> V = new List<double>();
             public void Add(int r, int c, double v) { R.Add(r); C.Add(c); V.Add(v); }
         }
-        Acc acc; double[] rhs0; int nVarSaved; int[] coneClassVars; int firstTVar;
+        Acc acc; double[] rhs0; int nVarSaved; int[] coneClassVars; int[] coneCanonVars; int firstTVar;
         public double RoundedFlippedAreaShare; public int RoundedFlippedFaces; public int RoundBatches; public double MaxRoundShift; public bool Rounded;
 
         public readonly DMesh3 Mesh; readonly IntegerFieldMatching im; readonly double h;
@@ -118,9 +118,9 @@ namespace gs
             // gauge: the first class at the origin
             chol.Add(0, 0, Penalty); chol.Add(1, 1, Penalty);
             acc = chol; rhs0 = (double[])rhs.Clone(); nVarSaved = nVar; firstTVar = 2 * Classes;
-            var coneVars = new List<int>(); var coneSeen = new HashSet<int>();
-            foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } }
-            coneClassVars = coneVars.ToArray();
+            var coneVars = new List<int>(); var coneSeen = new HashSet<int>(); var canon = new List<int>();
+            foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) { int minC = int.MaxValue; foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; minC = Math.Min(minC, c); if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } } canon.Add(2 * minC); }
+            coneClassVars = coneVars.ToArray(); coneCanonVars = canon.ToArray();
             var x = SolveWith(null, null);
             if (x != null) { RecordCones(x, ConePosReal); ConePairsCloserReal = CloserPairs(ConePosReal); }
             if (x == null) { Failure = "factorization: " + lastError; return false; }
@@ -191,7 +191,8 @@ namespace gs
         /// <summary> the number of pairs of cone classes closer than 1 cell (max norm), in the real and in the rounded solve </summary>
         public int ConePairsCloserReal, ConePairsCloserRounded;
         static int CloserPairs(List<double[]> p) { int n = 0; for (int i = 0; i < p.Count; ++i) for (int j = i + 1; j < p.Count; ++j) if (Math.Max(Math.Abs(p[i][0] - p[j][0]), Math.Abs(p[i][1] - p[j][1])) < 1) ++n; return n; }
-        void RecordCones(double[] x, List<double[]> into) { into.Clear(); for (int i = 0; i < coneClassVars.Length; i += 2) into.Add(new[] { x[coneClassVars[i]], x[coneClassVars[i + 1]] }); }
+        void RecordCones(double[] x, List<double[]> into) { into.Clear(); foreach (int i in coneCanonVars) into.Add(new[] { x[i], x[i + 1] }); }
+        public int ConeIdenticalRounded() { var seen = new HashSet<(long, long)>(); int d = 0; foreach (var p in ConePosRounded) if (!seen.Add(((long)Math.Round(p[0]), (long)Math.Round(p[1])))) ++d; return d; }
 
         /// <summary> stiffening on the REAL map first (flipped faces of the unrounded solve get ten times the weight, at most maxRounds times), then the rounding; the run with the least rounded flipped area of those is returned </summary>
         public static SeamlessMapSolve StiffenThenRound(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001, int roundBatches = 16)

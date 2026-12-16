@@ -66,7 +66,7 @@ internal static class QuadIntMapSweep
                 var swb = Stopwatch.StartNew();
                 var sb = SeamlessMapSolve.StiffenThenRound(imb, h, 3, 0.001, nb);
                 r[kb + "ms"] = swb.ElapsedMilliseconds;
-                if (sb != null && sb.Rounded) { r[kb + "cone_classes"] = sb.ConePosReal.Count; r[kb + "pairs_closer_real"] = sb.ConePairsCloserReal; r[kb + "pairs_closer_rounded"] = sb.ConePairsCloserRounded; r[kb + "flip_area"] = sb.RoundedFlippedAreaShare; r[kb + "real_area"] = sb.FlippedAreaShare; r[kb + "batches"] = sb.RoundBatches; }
+                if (sb != null && sb.Rounded) { r[kb + "cone_classes"] = sb.ConePosReal.Count; r[kb + "cones_identical_rounded"] = sb.ConeIdenticalRounded(); r[kb + "pairs_closer_real"] = sb.ConePairsCloserReal; r[kb + "pairs_closer_rounded"] = sb.ConePairsCloserRounded; r[kb + "flip_area"] = sb.RoundedFlippedAreaShare; r[kb + "real_area"] = sb.FlippedAreaShare; r[kb + "batches"] = sb.RoundBatches; }
             } catch (Exception ex) { r[kb + "fail"] = ex.GetType().Name; }
         }
         foreach (double rad in new double[0]) {
