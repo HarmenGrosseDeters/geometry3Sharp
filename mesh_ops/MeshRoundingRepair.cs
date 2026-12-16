@@ -283,14 +283,14 @@ namespace g3
         /// <summary>
         /// the budget grows with the work (RC4a, owner 2026-11-17): the effective budget is MaxPairTests times
         /// min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth), D the initial defects (intersecting pairs, degenerate
-        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 100 D), 20M). A repair that finished within
+        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 250 D), 20M) (the scale was 50000, 100 D, until #2763: owner 2026-12-16, measured on real models that needed 1.03 to 1.6 times the budget they had). A repair that finished within
         /// MaxPairTests is unchanged, bit for bit (the budget is only compared with the count). Measured on the abc-chained
         /// cases that reached 5M: unions and intersections of a model with its 1-ulp copy needed 64 to 83 pair tests per
         /// defect and at most 12.7M to finish clean (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
         /// where more pair tests buy nothing: unlimited, a difference that ends empty and clean at any budget took 112M pair
         /// tests and 60 s. 0 or less: no growth
         /// </summary>
-        public double PairTestsDefectScale = 50000;
+        public double PairTestsDefectScale = 20000;
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
         /// <summary>
