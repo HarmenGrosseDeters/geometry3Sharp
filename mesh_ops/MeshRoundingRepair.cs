@@ -311,6 +311,8 @@ namespace g3
         long pairBudget;
         // diagnostic (benchmarks): called at the end of every Apply
         internal static Action<MeshRoundingRepair> AppliedHook;
+        // diagnostic (benchmarks): where positive, every Apply starts with this MaxPairTests
+        internal static long ProbeMaxPairTests;
         internal long PairBudget { get { return pairBudget; } }
         /// <summary> the repair stopped at MaxEvaluationsPerDefect or MaxPairTests: from there on no edit is proposed (see SmallestRejectedDrift) </summary>
         public bool EvaluationLimitReached;
@@ -978,6 +980,8 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
+            if (ProbeMaxPairTests > 0)
+                MaxPairTests = ProbeMaxPairTests;
             Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;

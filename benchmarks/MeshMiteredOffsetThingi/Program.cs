@@ -87,6 +87,23 @@ static class Program
                     if (below.Count > 0) row["below"] = below;
                 }
                 try { var loc = DegenerateLocation(op.Error ?? "", stages, mesh, d); if (loc != null) row["degenerate_at"] = loc; } catch (Exception) { }
+                // #2763: a refusal that stopped on the pair-test budget is run again with 4 and 16 times the budget (the same input, canonical order as above): the outcome says whether the budget limits it
+                if (repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
+                    var probes = new List<string>();
+                    foreach (long b in new[] { 20000000L, 80000000L }) {
+                        var sw2 = Stopwatch.StartNew();
+                        var log2 = new List<string>();
+                        MiteredOffsetHooks.SetProbeBudget(b);
+                        MiteredOffsetHooks.SetRepairLog(l => log2.Add(l));
+                        var op2 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                        MiteredOffsetHooks.SetCanonicalInputOrder(op2, canonical);
+                        string outcome;
+                        try { outcome = op2.Compute() ? "Success" : "refused: " + Head(op2.Error ?? "", 160); } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
+                        finally { MiteredOffsetHooks.SetProbeBudget(0); MiteredOffsetHooks.SetRepairLog(null); }
+                        probes.Add($"budget {b}: {outcome} ({sw2.ElapsedMilliseconds} ms); " + string.Join(" | ", log2));
+                    }
+                    row["budget_probe"] = probes;
+                }
                 Emit(row, "refused");
                 return 0;
             }
