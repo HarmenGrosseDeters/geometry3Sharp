@@ -44,18 +44,19 @@ static partial class Program
             if (bad > 0) { refused = "the local frame is not exact"; skipped = true; return; }
         }
         var swP = Stopwatch.StartNew();
-        var wp = new MeshAlphaWrap(P);
+        // (CenterInput = false on every wrap here: this module measures the frame dependence of the uncentred wrap, and the default would centre P, C and the sweeps itself)
+        var wp = new MeshAlphaWrap(P) { CenterInput = false };
         bool okP = wp.Compute();
         row["wrap_p_ms"] = swP.ElapsedMilliseconds;
         var swC = Stopwatch.StartNew();
-        var wc = new MeshAlphaWrap(C);
+        var wc = new MeshAlphaWrap(C) { CenterInput = false };
         bool okC = wc.Compute();
         row["wrap_c_ms"] = swC.ElapsedMilliseconds;
-        var wc2 = new MeshAlphaWrap(C2);
+        var wc2 = new MeshAlphaWrap(C2) { CenterInput = false };
         bool okC2 = wc2.Compute();
         row["status_c2"] = wc2.Status.ToString();
         // (canary on every case: the same input twice gives the same bits; if not, the distances below mean nothing)
-        var wc3 = new MeshAlphaWrap(C);
+        var wc3 = new MeshAlphaWrap(C) { CenterInput = false };
         bool okC3 = wc3.Compute();
         bool detSame = okC3 == okC && wc3.Status == wc.Status && (!okC || SamePositions(wc.Result, wc3.Result) && wc.Result.TriangleCount == wc3.Result.TriangleCount);
         row["canary_deterministic"] = detSame;
@@ -108,7 +109,7 @@ static partial class Program
             var Ce = new DMesh3(C, true);
             Vector3d sh = new Vector3d(Math.Pow(2, e), Math.Pow(2, e), Math.Pow(2, e));
             foreach (int v in Ce.VertexIndices()) Ce.SetVertex(v, Ce.GetVertex(v) + sh);
-            var we = new MeshAlphaWrap(Ce);
+            var we = new MeshAlphaWrap(Ce) { CenterInput = false };
             bool oke = we.Compute();
             string key = "sweep_e" + (e < 0 ? "m" : "p") + Math.Abs(e);
             if (!oke || we.Result == null || we.Status != wc.Status) { row[key + "_failed"] = true; continue; }
@@ -124,7 +125,7 @@ static partial class Program
             const double grid = 1.0 / (1 << 28);
             var G = new DMesh3(C, true);
             foreach (int v in G.VertexIndices()) { Vector3d q = G.GetVertex(v); G.SetVertex(v, new Vector3d(Math.Round(q.x / grid) * grid, Math.Round(q.y / grid) * grid, Math.Round(q.z / grid) * grid)); }
-            var wg = new MeshAlphaWrap(G);
+            var wg = new MeshAlphaWrap(G) { CenterInput = false };
             bool okg = wg.Compute();
             row["ex_ok"] = okg;
             if (okg && wg.Result != null) {
@@ -139,7 +140,7 @@ static partial class Program
                     foreach (int v in Ge.VertexIndices()) Ge.SetVertex(v, Ge.GetVertex(v) + sh);
                     // (the exactness is checked, not assumed)
                     foreach (int v in Ge.VertexIndices()) { Vector3d a = Ge.GetVertex(v) - sh, b = G.GetVertex(v); if (a.x != b.x || a.y != b.y || a.z != b.z) { ++nf; break; } }
-                    var we = new MeshAlphaWrap(Ge);
+                    var we = new MeshAlphaWrap(Ge) { CenterInput = false };
                     bool oke = we.Compute();
                     if (!oke || we.Result == null || we.Status != wg.Status) { row[key + "_failed"] = true; continue; }
                     DMesh3 re = we.Result;
@@ -157,7 +158,7 @@ static partial class Program
                         Vector3d c = Q.GetBounds().Center;
                         Vector3d L = new Vector3d(Math.Round(c.x / lat) * lat, Math.Round(c.y / lat) * lat, Math.Round(c.z / lat) * lat);
                         foreach (int v in Q.VertexIndices()) Q.SetVertex(v, Q.GetVertex(v) - L);
-                        var wq = new MeshAlphaWrap(Q);
+                        var wq = new MeshAlphaWrap(Q) { CenterInput = false };
                         if (!wq.Compute() || wq.Result == null) return null;
                         DMesh3 rq = wq.Result;
                         foreach (int v in rq.VertexIndices()) rq.SetVertex(v, rq.GetVertex(v) + (L - shift));
@@ -180,7 +181,7 @@ static partial class Program
             int pv = rngP.Below(Cp.MaxVertexID); while (!Cp.IsVertex(pv)) pv = rngP.Below(Cp.MaxVertexID);
             Vector3d q = Cp.GetVertex(pv);
             Cp.SetVertex(pv, new Vector3d(Math.BitIncrement(q.x), q.y, q.z));
-            var wpp = new MeshAlphaWrap(Cp);
+            var wpp = new MeshAlphaWrap(Cp) { CenterInput = false };
             bool okp = wpp.Compute();
             if (!okp || wpp.Result == null || wpp.Status != wc.Status) row["perturb_failed"] = true;
             else {
