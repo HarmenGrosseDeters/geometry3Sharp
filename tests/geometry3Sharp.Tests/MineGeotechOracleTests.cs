@@ -415,7 +415,7 @@ namespace geometry3Sharp.Tests
             // P1: REGISTERED 10 % IS NOT MET (measured +57 %, unsafe side, locking): pinned as a characterisation
             Assert.InRange(fe.StrengthReductionFactor / fsB, 1.0, 1.8);
             double lastRatio = 0; bool capLimited = false;
-            foreach (double div in (Environment.GetEnvironmentVariable("G3_R1_DIVS") ?? "6,9").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))  /* G3_R1_DIVS limits the P2 meshes (the 9 mesh takes over 10 minutes on the fitted profile) */ {
+            foreach (double div in (Environment.GetEnvironmentVariable("G3_R1_DIVS") ?? "6").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))  /* G3_R1_DIVS selects the P2 meshes, default only the 17 m cell (the 11 m mesh, G3_R1_DIVS=6,9, takes over 10 minutes) */ {
                 double cellP2 = Math.Max(3.0, relief / div);
                 int nx2 = (int)Math.Round(Lx / cellP2), nz2 = (int)Math.Round((zHi - zFloor) / cellP2);
                 var box2 = BuildBoxStatic(nx2, 2, nz2, Lx, 2 * cellP2, zHi - zFloor);
@@ -446,6 +446,10 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(10.0, 1.0, 2.5)]
+        [InlineData(26.565, 1.0, 1.25)]
+        [InlineData(45.0, 2.0, 1.25)]
+        [InlineData(60.0, 1.0, 1.25)]
+        [InlineData(75.0, 1.0, 1.25)]
         [InlineData(10.0, 3.0, 1.25)]
         [InlineData(90.0, 3.0, 1.25)]
         public void SlopeMeshGraded_IsBodyFitted_NoSpikesAndNoLostSoil(double betaDeg, double D, double hMin)
@@ -468,7 +472,8 @@ namespace geometry3Sharp.Tests
             double area = lz * xCrest + (run > 0 ? 0.5 * (lz + toeZ) * run : 0.0) + toeZ * (lx - xCrest - run);
             Console.WriteLine($"S22 mesh beta {betaDeg} D {D} hMin {hMin}: tets {mesh.Tets.Count} (+{signPos}/-{signNeg}), min vol/emax^3 {minRatio:E2}, tets below 1e-3: {nSliver}, volume {vol:F3} expected {area * thick:F3}");
             Assert.Equal(area * thick, vol, 6);
-            Assert.True(signPos == 0 || signNeg == 0 || true);   // orientation is normalised by the solver; mixed signs are reported above only
+            Assert.Equal(0, signNeg);   // every tet is positively oriented
+            Assert.Equal(0, nSliver);   // no tet thinner than 1e-3 (volume / longest edge cubed)
         }
 
         /// <summary> Mesh of the part of a box mesh (z from 0, shifted by zFloor) below a ground function: every node above the ground is projected vertically onto it, coincident nodes are welded, collapsed tets are dropped (docs section 23). </summary>
@@ -1338,6 +1343,11 @@ namespace geometry3Sharp.Tests
         public void Probe_Section20_3()
         {
             if (Environment.GetEnvironmentVariable("G3_S20_PROBE") == null) return;
+            try { Probe203Body(); } finally { SlopeStability3D.ExperimentNoApexClamp = false; }
+        }
+
+        static void Probe203Body()
+        {
             string mode = Environment.GetEnvironmentVariable("G3_S20_PROBE");
             double hMin = double.Parse(Environment.GetEnvironmentVariable("G3_E1_H") ?? "0.625", System.Globalization.CultureInfo.InvariantCulture);
             double failX = double.Parse(Environment.GetEnvironmentVariable("G3_S20_FAILX") ?? "50", System.Globalization.CultureInfo.InvariantCulture);

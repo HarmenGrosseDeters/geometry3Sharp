@@ -2350,8 +2350,9 @@ namespace LigniteDesktop
         static readonly (int a, int b)[] P2Edges = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
 
         /// <summary> Rankine tension cut-off (docs section 21, opt-in): the tensile principal stresses of the stress at <paramref name="o"/> (xx yy zz xy yz zx, tension positive) are set to zero, the compressive ones are kept. </summary>
-        /// <summary> diagnostic only (docs section 21): do not clamp the mean stress at the Drucker-Prager apex (the deviatoric stress is still returned to zero) </summary>
+        /// <summary> diagnostic only (docs section 21): do not clamp the mean stress at the Drucker-Prager apex (the deviatoric stress is still returned to zero); set by the probe, reset to false after it </summary>
         internal static bool ExperimentNoApexClamp;
+
         internal static void ClipTensionToZero(double[] sig, int o)
         {
             double pm = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, s0 = sig[o] - pm, s1 = sig[o + 1] - pm, s2 = sig[o + 2] - pm;
@@ -3106,11 +3107,11 @@ namespace LigniteDesktop
         {
             factor ??= CircleMomentFactor;
             best = null; double bestF = double.PositiveInfinity, bestMono = double.PositiveInfinity;
-            double step = p.H / gridDivisor; int scale = gridDivisor / 4;
+            double step = p.H / gridDivisor; double scale = gridDivisor / 4.0;
             var cells = new List<(double F, double cx, double cz, double r)>();
-            for (int i = 0; i <= 100 * scale; i++)
-                for (int j = 0; j <= 80 * scale; j++)
-                    for (int k = 0; k <= 80 * scale; k++)
+            for (int i = 0; i <= (int)Math.Round(100 * scale); i++)
+                for (int j = 0; j <= (int)Math.Round(80 * scale); j++)
+                    for (int k = 0; k <= (int)Math.Round(80 * scale); k++)
                     {
                         double cx = -2 * p.H + i * step, cz = 0.1 * p.H + j * step, r = 0.5 * p.H + k * step;
                         if (cz - r < p.Floor) continue;
