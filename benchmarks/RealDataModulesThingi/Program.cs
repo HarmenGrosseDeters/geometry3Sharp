@@ -89,6 +89,12 @@ static partial class Program
         var poly = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
         row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
+        if (st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit) {   // throwaway (#2659): a hash and two sums of the polyhedral distances, to compare two library versions over the whole population
+            var dd = poly.Distance; var bytes = new byte[8 * dd.Length]; Buffer.BlockCopy(dd, 0, bytes, 0, bytes.Length);
+            row["diag_dist_sha"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).Substring(0, 24);
+            double sm = 0, mx = 0; foreach (double x in dd) if (!double.IsNaN(x) && !double.IsInfinity(x)) { sm += x; mx = Math.Max(mx, x); }
+            row["diag_dist_sum"] = sm; row["diag_dist_max"] = mx; row["diag_dist_n"] = dd.Length;
+        }
         double[] dp = null;
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
@@ -126,6 +132,17 @@ static partial class Program
                     if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
                     if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
                     if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
+                }
+                {   // throwaway (#2659): classify the flags of the check above. For a conservative enclosure the true distance d is in [lo, hi], d >= e (the line) and d <= dij:
+                    // lo < e only says the enclosure is wider than the gap to the line (fine); a real inconsistency is hi < e, lo > dij or lo > hi
+                    int loBelowE = 0, hiBelowE = 0, loAboveDij = 0, loAboveHi = 0, loBelowEBeyondWidth = 0; double worstHiBelow = 0, worstLoBelowRelWidth = 0;
+                    foreach (int v in mesh.VertexIndices()) {
+                        double lo = ex.Lower[v], hi = ex.Upper[v]; if (double.IsNaN(lo) || double.IsNaN(hi) || double.IsInfinity(dij[v]) || v == s) continue;
+                        double e = (mesh.GetVertex(v) - ps).Length, tol = 1e-9 * diag;
+                        if (lo < e * (1 - 1e-9) - tol) { ++loBelowE; if (hi < e * (1 - 1e-12)) { ++hiBelowE; worstHiBelow = Math.Max(worstHiBelow, (e - hi) / e); } worstLoBelowRelWidth = Math.Max(worstLoBelowRelWidth, (e - lo) / Math.Max(hi - lo, 1e-300)); }
+                        if (lo > dij[v] + tol) ++loAboveDij; if (lo > hi) ++loAboveHi;
+                    }
+                    row["flag_lo_below_line"] = loBelowE; row["flag_hi_below_line"] = hiBelowE; row["flag_hi_below_line_worst_rel"] = worstHiBelow; row["flag_lo_above_dijkstra"] = loAboveDij; row["flag_lo_above_hi"] = loAboveHi; row["flag_lo_below_over_width_max"] = worstLoBelowRelWidth;
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
                 row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
