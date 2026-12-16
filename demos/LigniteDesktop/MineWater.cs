@@ -2385,6 +2385,20 @@ namespace LigniteDesktop
             return (refused, refused || lastConvergedIterations > 0.75 * capOfThatTrial);
         }
 
+        /// <summary> B-bar strain-displacement block (6 x 3, rows xx yy zz xy yz zx with engineering shear) of one node at one Gauss point: the standard block with its volumetric part replaced by the
+        /// element average (<paramref name="mm"/> = mean of the node's shape-function gradient over the Gauss points). Tests: docs/design/GEOTECH_ORACLES.md section 18. </summary>
+        internal static void VolumetricAverageB(Vector3d d, Vector3d mm, double[] B, double theta = 1.0)
+        {
+            if (theta != 1.0) mm = d + (mm - d) * theta;   // blend: theta = 1 full average, theta = 0 the standard block
+            double dx = (mm.x - d.x) / 3.0, dy = (mm.y - d.y) / 3.0, dz = (mm.z - d.z) / 3.0;
+            B[0] = d.x + dx; B[1] = dy; B[2] = dz;
+            B[3] = dx; B[4] = d.y + dy; B[5] = dz;
+            B[6] = dx; B[7] = dy; B[8] = d.z + dz;
+            B[9] = d.y; B[10] = d.x; B[11] = 0.0;
+            B[12] = 0.0; B[13] = d.z; B[14] = d.y;
+            B[15] = d.z; B[16] = 0.0; B[17] = d.x;
+        }
+
         /// <summary>
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
@@ -2392,13 +2406,14 @@ namespace LigniteDesktop
         /// (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the elastic displacement), (b) the stall rule
         /// when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with <paramref name="capRaiseFactor"/> times the cap. The result is refused
         /// (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap, and flagged <c>IterationLimited</c> above 75 %: a cap must not
-        /// lower the factor silently. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
+        /// lower the factor silently. <paramref name="volumetricAverage"/> (docs section 18, default off) replaces the volumetric strain of each element by its average over the 4 Gauss points in the stiffness, the strain and the internal force (B-bar, Hughes 1980); it is the locking test, not a default. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false, bool volumetricAverage = false, double volumetricWeight = 1.0)
         {
-            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
+            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = volumetricAverage ? "elasto-plastic-p2-vol-avg" : "elasto-plastic-p2" };
+            if (volumetricAverage && nodalPorePressureKPa != null) { res.Error = "volumetricAverage does not support pore pressure yet."; return res; }
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
             var sw = Stopwatch.StartNew();
             int nt = mesh.Tets.Count;
@@ -2479,6 +2494,10 @@ namespace LigniteDesktop
                     }
                 }
             }
+            var mAvg = volumetricAverage ? new Vector3d[nt * 10] : null;   // element-average gradient of every shape function (the volumetric part of B-bar)
+            if (volumetricAverage)
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a = 0; a < 10; ++a) { Vector3d s = Vector3d.Zero; for (int g = 0; g < 4; ++g) s += dN[c * 40 + g * 10 + a]; mAvg[c * 10 + a] = s * 0.25; } }
+            void BBar(Vector3d d, Vector3d mm, double[] B) => VolumetricAverageB(d, mm, B, volumetricWeight);
             double rhsNorm = 0.0;
             for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsNorm += rhsFull[d] * rhsFull[d];
             rhsNorm = Math.Sqrt(rhsNorm);
@@ -2490,6 +2509,19 @@ namespace LigniteDesktop
                     for (int b = a; b < 10; ++b) {
                         double[] blk = new double[9];
                         for (int g = 0; g < 4; ++g) {
+                            if (volumetricAverage) {
+                                var Ba = new double[18]; var Bb = new double[18];
+                                BBar(dN[c * 40 + g * 10 + a], mAvg[c * 10 + a], Ba); BBar(dN[c * 40 + g * 10 + b], mAvg[c * 10 + b], Bb);
+                                double w2 = 0.25 * vol[c], l2 = lam[c], m2 = mu[c];
+                                for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) {
+                                    double s = 0.0;
+                                    // D: normal block lam + 2 mu on the diagonal, shear mu
+                                    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) s += Ba[3 * i + p] * (l2 + (i == j ? 2.0 * m2 : 0.0)) * Bb[3 * j + q];
+                                    for (int i = 3; i < 6; ++i) s += Ba[3 * i + p] * m2 * Bb[3 * i + q];
+                                    blk[3 * p + q] += w2 * s;
+                                }
+                                continue;
+                            }
                             Vector3d da = dN[c * 40 + g * 10 + a], db = dN[c * 40 + g * 10 + b]; double dot = da.Dot(db), wg = 0.25 * vol[c];
                             for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) {
                                 double gap = p == 0 ? da.x : p == 1 ? da.y : da.z, gbq = q == 0 ? db.x : q == 1 ? db.y : db.z;
@@ -2527,6 +2559,11 @@ namespace LigniteDesktop
                             int o = (c * 4 + g) * 6; double wg = 0.25 * vol[c];
                             for (int a = 0; a < 10; ++a) {
                                 Vector3d d = dN[c * 40 + g * 10 + a];
+                                if (volumetricAverage) {
+                                    var Bv = new double[18]; BBar(d, mAvg[c * 10 + a], Bv);
+                                    for (int p = 0; p < 3; ++p) { double s = 0.0; for (int i = 0; i < 6; ++i) s += Bv[3 * i + p] * sig[o + i]; elemF[eo + 3 * a + p] += wg * s; }
+                                    continue;
+                                }
                                 elemF[eo + 3 * a] += wg * (sig[o] * d.x + sig[o + 3] * d.y + sig[o + 5] * d.z);
                                 elemF[eo + 3 * a + 1] += wg * (sig[o + 3] * d.x + sig[o + 1] * d.y + sig[o + 4] * d.z);
                                 elemF[eo + 3 * a + 2] += wg * (sig[o + 5] * d.x + sig[o + 4] * d.y + sig[o + 2] * d.z);
@@ -2578,6 +2615,12 @@ namespace LigniteDesktop
                                 Vector3d d = dN[c * 40 + g * 10 + a]; int node = conn[10 * c + a];
                                 int fx = freeMap[3 * node], fy = freeMap[3 * node + 1], fz = freeMap[3 * node + 2];
                                 double ux = fx >= 0 ? dFree[fx] : 0.0, uy = fy >= 0 ? dFree[fy] : 0.0, uz = fz >= 0 ? dFree[fz] : 0.0;
+                                if (volumetricAverage) {
+                                    var Bs = new double[18]; BBar(d, mAvg[c * 10 + a], Bs);
+                                    exx += Bs[0] * ux + Bs[1] * uy + Bs[2] * uz; eyy += Bs[3] * ux + Bs[4] * uy + Bs[5] * uz; ezz += Bs[6] * ux + Bs[7] * uy + Bs[8] * uz;
+                                    gxy += Bs[9] * ux + Bs[10] * uy; gyz += Bs[13] * uy + Bs[14] * uz; gzx += Bs[15] * ux + Bs[17] * uz;
+                                    continue;
+                                }
                                 exx += d.x * ux; eyy += d.y * uy; ezz += d.z * uz;
                                 gxy += d.y * ux + d.x * uy; gyz += d.z * uy + d.y * uz; gzx += d.x * uz + d.z * ux;
                             }
