@@ -1959,7 +1959,7 @@ namespace geometry3Sharp.Tests
         }
     
 
-        // Pinned master results (base 280a90455, the linear-scan implementation). Meshes without libm calls only, so the
+        // Pinned master results (hashes and counts re-derived from master 903c404 with the default placement; the legacy-placement pins of base 280a90455, the linear-scan implementation, are asserted in the test below). Meshes without libm calls only, so the
         // hashes hold on every platform. The pinned Windows counts are master's too: master and this code agree on them here
         // (they may differ where C3 deduplicates windows, see ValidateControlB).
         public static IEnumerable<object[]> MasterPins()
@@ -2040,6 +2040,10 @@ namespace geometry3Sharp.Tests
                 // The legacy run keeps pending retirement, Rule 3a and Rule 3b covered end to end.
                 var gl = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
                 Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gl.Compute(new[] { src }));
+                // Bounds equal master's pre-PlaceVec pins (base 280a90455; master 903c404 with UsePlaceVec = false gives the same): the
+                // evidence that retirement, Rule 3a and Rule 3b keep master's result.
+                Assert.Equal(name == "S1" ? "67E5DF6E5A1A907CD939FDBE7E573F6EF0BC55060542D38A5654219D1EF1712B"
+                                          : "A95B7F26E8D603AFB23B9E34AC2870FB26EA41613CE1FF5D3F56DCB81D49AC8E", HashBoundsHex(gl.Lower, gl.Upper));
                 if (name == "S1") Assert.True(gl.DedupRetiredPending > 0 && gl.DedupSupersededB > 0 && gl.DedupTrimmedB > 0 && gl.DedupSubsumedW > 0);
                 else Assert.True(gl.DedupSubsumedW > 0 && gl.Merges > 0);
             }
