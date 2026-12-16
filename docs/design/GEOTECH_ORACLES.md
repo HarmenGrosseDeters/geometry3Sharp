@@ -592,3 +592,53 @@ Not re-run: R1 (real Hambach profile, other mesher, gated by G3_REAL_TERRAIN), t
 ### 23.2 R1 (real Hambach profile, gated by G3_REAL_TERRAIN=1) on the fitted mesh
 
 R1 builds its own box meshes with the same centroid cut, so it had the spikes too; it now uses `FitBoxToGround` (projection onto the profile, welded nodes, collapsed tets dropped). Results (one run, real DGM1 profile at (3640, 2160), relief 101.8 m): R1a unchanged (quadrature, columns Bishop and Hovland 1.316). R1b P1 (characterisation, registered 10 % NOT met): FE 1.632 vs the Bishop search 1.331, ratio 1.226 (spiked: 1.192; the P1 element locks, the number is a pinned characterisation). R1c P2, cell 17 m, 2928 tets: 1.442, ratio 1.083, but the run is CAP-LIMITED (a trial ended at the raised cap of 16000 iterations, 158 s): the factor is a lower bound, so the registered R1b band of 10 % (0.9 to 1.1) is UNDECIDED, not met; the test asserts only ratio >= 0.9 in that case. Before this change the same test failed at its cap refusal (since the cap rule of section 14; R1 had not been re-run after that PR because it is env gated). The finer P2 mesh (cell 11.3 m) takes over 10 minutes and was not run; the test now runs only the 17 m cell by default (env G3_R1_DIVS=6,9 adds the finer one). `FitBoxToGround` has no volume check of its own (the mesh test covers `SlopeMeshGraded` only). The exploratory probes of sections 17, 18 and 13 are environment gated and superseded by sections 22 and 23; the D = 2 comparison with Spencer was re-run through the E3 tests (+5.8 / +6.7 % at hMin 2.5 / 1.25, unexplained as before).
+
+## 24. Pre-registration: transient drawdown coupled to the slope factor (2026-12-16, before the runs; stacked on PR 2903)
+
+Aim (package P5, coupling C2 in the transient case): pumping at the left boundary lowers the heads in time; the FE factor (P2 on the body-fitted mesh, nodal pore pressure from the transient Darcy heads) and the Bishop reference on the same field must both rise with time and agree.
+
+Set-up: the slab of sections 19 to 23 (hMin 1.25, 3120 tets, c' 10, phi' 25, gamma 20, K 1e-5 m/s), steady state with left head 17 m and right head 10 m as in section 20 as initial condition; at t = 0 the head on the left face is lowered to 12 m (Dirichlet on nodes with z <= 12 m); `SolveTransientDarcy` with specific storage Ss = 1e-4 per m (diffusivity K / Ss = 0.1 m2/s, relaxation time of the 140 m domain about 2 days), dt = 3600 s, 72 steps (3 days), seepage face as before; pore pressure u = gammaW max(0, h - z) per node; FE and Bishop at t = 0, 6 h, 24 h, 72 h, plus the steady state for the lowered head as the end-point reference.
+Pre-registered, before the first run:
+- H1: both factors increase monotonically with time (F(0) < F(6 h) < F(24 h) < F(72 h)), F(0) equals the section 20 wet values (FE 1.4035, Bishop 1.4231 within 1 %).
+- H2: FE / Bishop between 0.92 and 1.08 at every time (as in section 20).
+- H3: after 72 h both factors are within 5 % of the factor of the steady state for left head 12 m, and the heads are within 0.3 m of the steady heads at the node of maximum change (if H3 fails because 3 days is not enough, that is reported as such; the time is then extended, not the band).
+- C1 canary: with the left head left at 17 m the transient solution stays at the steady state (max head change < 1e-6 m over 10 steps).
+- Kill / report: a missed hypothesis stays missed. Weak points named in advance: Ss, K and the 12 m target are invented numbers (generic, not site data); one geometry; the same field feeds both methods (tests the coupling, not the flow); the transient solver is validated by Theis (section 2) only for a radial well, not for this boundary drawdown.
+
+### 24.1 Results of the registered run (one run, hMin 1.25, 3120 tets) and what missed
+
+| time | FE (P2, Ok?) | Bishop | FE / Bishop |
+|---|---|---|---|
+| 0 (steady, left head 17 m) | 1.4035 (Ok, 2675 it) | 1.4231 | 0.986 |
+| 6 h | 1.5178 (Ok, 722 it) | 1.5525 | 0.978 |
+| 24 h | 1.5406 (refused: 3602 of 4000 it, lower bound) | 1.5611 | 0.987 |
+| 72 h | 1.5406 (refused, 3601 it) | 1.5611 | 0.987 |
+| steady, left head 12 m | 1.5406 (refused, 3601 it) | 1.5611 | 0.987 |
+
+C1 canary (unchanged boundary: heads move by 1.4e-13 m over 10 steps) passed. H2 met (0.978 to 0.987, band 0.92 to 1.08). H3 met (heads at 72 h equal the steady heads within 0.001 m, factors within 0 %). F(0) matches section 20 (1.4035 / 1.4231). H1 as registered ("F(0) < F(6 h) < F(24 h) < F(72 h)") is MISSED: both factors rise from 0 to 6 h to 24 h (+8.1 % / +9.1 % in the first 6 h; +1.5 % / +0.5 % afterwards), but 24 h, 72 h and steady are identical: the head field is already steady at 24 h. My relaxation time estimate (about 2 days for the 140 m domain with diffusivity K / Ss = 0.1 m2/s) was too long: the unconfined seepage geometry and the active seepage nodes make the pore field relax within hours, so the 72 h point carries no information. The test keeps the registered strict rise for 0 to 24 h and requires 'not falling' after it. Three of the FE solves (24 h, 72 h, steady) are refused by the cap rule (more than 90 % of the 4000 cap): the value 1.5406 is a lower bound, so FE / Bishop 0.987 is also a lower bound; not understood why the lowered-head case needs about 3600 iterations (the wet 17 m case needed 2675). Weak points as registered, plus: Ss and the 12 m target are invented; the transient is only resolved by two points (0 and 6 h) before the field is steady.
+
+### 24.2 Pre-registration of the follow-up (coordinator: cap-refused values are not results; resolve 0 to 24 h with more points)
+
+- Why the lowered-head case needs about 3600 iterations: hypothesis A (near-critical trial): the last bisection trials sit just below the failure factor, where the initial-stress iteration converges slowly (iterations grow as F approaches F_fail); then raising the cap to 16000 (8000 raised x4, run once at 24 h) gives a converged value with a factor above 1.5406 by less than the bisection tolerance (1 %) and a refusal only by the 90 % rule. Hypothesis B (a defect of the drawdown field, e.g. a near-singular pore pressure jump at the water table or the seepage face): then the converged factor differs from 1.5406 by more than 2 % or the trial does not converge at 16000. Kill rule: B is accepted if the factor at cap 8000 moves by more than 2 % against 1.5406, or no value is obtained.
+- Transient resolution: sample 0, 1, 2, 3, 6, 12 and 24 h and the steady state (FE and Bishop); prediction before the run from the 6 h value (+8.1 %) and the head relaxation: monotone rise, at least 70 % of the total rise within 3 h; the claim 'the field is steady at 24 h' is checked by the maximum head difference at 12 h and 24 h against the steady heads (band 0.05 m).
+
+### 24.3 Results of the follow-up (cap 8000 raised x4, one run per time, hMin 1.25)
+
+| time | FE (P2, all Ok) | iterations | Bishop | FE / Bishop |
+|---|---|---|---|---|
+| 0 | 1.4035 | 2675 | 1.4231 | 0.986 |
+| 1 h | 1.4264 | 867 | 1.4564 | 0.979 |
+| 2 h | 1.4797 | 12525 | 1.4921 | 0.992 |
+| 3 h | 1.4721 | 335 | 1.5201 | 0.968 |
+| 6 h | 1.5178 | 722 | 1.5525 | 0.978 |
+| 12 h | 1.5406 | 3823 | 1.5607 | 0.987 |
+| 24 h | 1.5482 | 18218 | 1.5611 | 0.992 |
+| steady (12 m) | 1.5482 | 18214 | 1.5611 | 0.992 |
+
+Why the lowered-head case needs many iterations: hypothesis A holds and B is not accepted. The converged factor at 24 h and steady is 1.5482, 0.5 % above the cap-refused 1.5406 (kill rule for A: more than 2 %), so the earlier values were lower bounds that were within the bisection tolerance; the refusal came from the 90 % rule. The iteration count is not a property of the field but of how close the last accepted trial sits to the failure factor: it varies from 335 to 18218 between neighbouring times without a trend. This is a description of the symptom, not a proof of the cause: the counts were not checked against the trial factors, and the 18k-iteration cases take about 2 minutes each. No value in the table is cap-refused any more.
+
+Transient: FE and Bishop both rise from 0 to 24 h; the registered strict rise for 0, 6, 24 h holds. The dense curve shows what the two-sample run hid: Bishop rises monotonically and reaches 70.3 % of its total rise (1.4231 to 1.5611) at 3 h (prediction at least 70 %: met, barely); FE reaches 47 % at 3 h and is NOT monotone: 2 h 1.4797 to 3 h 1.4721 is a fall of 0.5 %, which is inside the 1 % bisection tolerance, so the FE curve is monotone only within that tolerance and the "at least 70 % within 3 h" prediction is MISSED for FE. FE / Bishop stays between 0.968 and 0.992 (H2 band 0.92 to 1.08). The head difference to the steady state was printed only for 72 h (0.000 m); the registered check of 12 h and 24 h against the steady heads (0.05 m) was NOT measured. Indirect evidence only: the FE factor at 24 h equals the steady one to 4 iterations, which supports 'steady at 24 h' but is not the registered check. Weak points: the 1 % bisection tolerance is larger than the 0.5 % dip and the 1 to 3 h differences; Ss, K and the 12 m target are invented; one geometry and one mesh level (hMin 1.25, where the fitted ladder still falls 1.4 % per halving).
+
+### 24.4 The registered head check (measured afterwards, heads only, no FE solves)
+
+Maximum head difference to the steady heads over all nodes: 1 h 2.13 m, 2 h 1.28 m, 3 h 0.77 m, 6 h 0.17 m, 12 h 0.0077 m, 24 h 0.0000 m (also 48 h and 72 h). The registered check (12 h and 24 h within 0.05 m) is MET. The pore field is steady from about 12 h; the factor still rises between 12 h and 24 h (1.5406 to 1.5482) only because of the 0.5 % bisection effect described in 24.3, not because of the field, so that rise is within the bisection tolerance and is not evidence of a physical change. Env `G3_S24_HEADS_ONLY=1` runs this check alone (under one second after the Darcy solves).
