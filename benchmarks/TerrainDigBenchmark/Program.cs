@@ -3,7 +3,7 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--reactive]      (auto mode, UI defaults: writes a new cut list; --reactive: per-strip pullback instead of planned blocks)
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -22,7 +22,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--reactive]"); return 2; }
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -48,7 +48,8 @@ static class Program
         } else if (args[0] == "record") {
             double hours = double.Parse(Opt("--hours", "6"), Inv);
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true, Slices = 1, Pendel = true, SweepTotalDeg = 80, CutDepth = 6,
-                HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288 };   // UI defaults
+                HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288,
+                PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
             int steps = (int)(hours * 3600 / 6.0);
@@ -62,6 +63,7 @@ static class Program
                 list.Append(string.Join(",", new[] { r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter }.Select(v => v.ToString("R", Inv)))).Append('\n');
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
+            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}"));
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
         Report(all, outDir, wall);

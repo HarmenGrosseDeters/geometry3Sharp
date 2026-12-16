@@ -189,6 +189,93 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // B7a (procedural, coordinator level): planned blocks cut a reachable bench whole with no refusal and no pullback, and skip a terrace whose
+        // footprint holds a face above the reach at plan time, leaving that face untouched. Same scene as the pullback tests of ConveyorSpreaderTests.
+        static (DgmTileStore store, AutoExcavatorUnit unit) BenchScene(double cliffZ, bool planned, double benchZ = 98.0, int cliffY0 = 400, int cliffY1 = 600, double cliffA0 = -10, double cliffA1 = 10)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.ExactBoolean;
+            for (int y = 400; y <= 600; ++y)
+                for (int x = 535; x <= 680; ++x) {
+                    double ang = Math.Atan2(y + 0.5 - 500.0, x + 0.5 - 500.0);
+                    double z = x >= 616 && y >= cliffY0 && y <= cliffY1 && ang >= cliffA0 && ang <= cliffA1 ? cliffZ : benchZ;
+                    int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                    int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                    ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+                    store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = q;
+                }
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 38f, SweepTotalDeg = 40f,
+                PlannedBlocks = planned, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var bench = new List<System.Numerics.Vector2> { new System.Numerics.Vector2(500f, 480f), new System.Numerics.Vector2(500f, 520f) };
+            var st = new Station { Pivot = new System.Numerics.Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 8; ++i) unit.Step(4.0f, 0.05f, store, null, touched);
+            return (store, unit);
+        }
+
+        [Fact]
+        public void B7a_PlannedBlocks_CutReachableBench_SkipFaceAboveReach()
+        {
+            // no cliff above the reach (the 98 m bench continues): the terraces are cut whole
+            var (s1, u1) = BenchScene(98.0, planned: true);
+            _out.WriteLine($"reachable: excavated {s1.ExcavatedM3:F0} m3, footprint max {u1.LastTerraceFootprintMaxZ:F2}, reach top {u1.StationReachTopZ:F2}");
+            Assert.Equal(0, u1.UnreachableTerraces);
+            Assert.True(s1.ExcavatedM3 > 50.0, $"excavated {s1.ExcavatedM3:F1}");
+            Assert.Equal(0, s1.RefusedCuts);
+            Assert.Equal(0, s1.PulledBackStrips);
+            Assert.Equal(0, s1.PullbackRetries);
+            Assert.Equal(0, s1.ExactWorld.WorldOverhangColumns());
+
+            // a 132 m cliff 116 m out, 24 m above the 108 m reach top, inside the column cutter's batter footprint: the terrace is skipped at plan time
+            var (s2, u2) = BenchScene(132.0, planned: true);
+            _out.WriteLine($"cliff: excavated {s2.ExcavatedM3:F0} m3, terraces skipped {u2.UnreachableTerraces}, footprint max {u2.LastTerraceFootprintMaxZ:F2}");
+            Assert.True(u2.UnreachableTerraces > 0);
+            Assert.True(u2.LastTerraceFootprintMaxZ > u2.StationReachTopZ + CutBlockPlan.ReachToleranceM);
+            Assert.Equal(0, s2.RefusedCuts);
+            Assert.Equal(0, s2.PulledBackStrips);
+            Assert.InRange(s2.SampleHeight(625.0, 500.0), 131.5, 132.5);
+            if (s2.ExactWorld != null) Assert.Equal(0, s2.ExactWorld.WorldOverhangColumns());
+
+            // a cliff only at the edge of the sweep (0.19 to 0.33 rad, the sweep ends at 0.25 rad): still inside the strips' footprints, so the terrace is skipped
+            var (s4, u4) = BenchScene(132.0, planned: true, cliffY0: 522, cliffY1: 540);
+            _out.WriteLine($"edge cliff: excavated {s4.ExcavatedM3:F0} m3, terraces skipped {u4.UnreachableTerraces}, refused {s4.RefusedCuts}");
+            Assert.True(u4.UnreachableTerraces > 0);
+            Assert.Equal(0, s4.RefusedCuts);
+            Assert.InRange(s4.SampleHeight(630.0, 530.0), 131.5, 132.5);
+
+            // a cliff only in the thin band just past the sweep's end (0.2505 to 0.2585 rad): the strips' own overlap and minimum half arc reach into it, so the
+            // footprint must be widened by them, or a strip cuts under the cliff
+            var (s5, u5) = BenchScene(132.0, planned: true, cliffA0: 0.2505, cliffA1: 0.2585);
+            _out.WriteLine($"margin cliff: excavated {s5.ExcavatedM3:F0} m3, terraces skipped {u5.UnreachableTerraces}, refused {s5.RefusedCuts}");
+            Assert.Equal(0, s5.RefusedCuts);
+            Assert.True(u5.UnreachableTerraces > 0);
+
+            // a bench 0.2 m above the 108 m reach top (inside the tolerance): accepted and cut with the column cutter; a cutter topped at the reach would be refused
+            var (s3, u3) = BenchScene(108.2, planned: true, benchZ: 108.2);
+            _out.WriteLine($"ridge: excavated {s3.ExcavatedM3:F0} m3, footprint max {u3.LastTerraceFootprintMaxZ:F2}, refused {s3.RefusedCuts}");
+            Assert.Equal(0, u3.UnreachableTerraces);
+            Assert.True(s3.ExcavatedM3 > 50.0);
+            Assert.Equal(0, s3.RefusedCuts);
+            Assert.Equal(0, s3.ExactWorld.WorldOverhangColumns());
+        }
+
+        [Fact]
+        public void Coordinator_PassesThePlannedBlocksSwitchToItsExcavators()
+        {
+            foreach (bool planned in new[] { true, false }) {
+                var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+                store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+                var c = new AutoMineCoordinator();
+                var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f,
+                    PlannedBlocks = planned, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+                string msg = c.BuildAndStart(store, new ConveyorNetwork(), 2, 1, opts);
+                Assert.True(c.IsActive, msg);
+                Assert.All(c.Excavators, e => Assert.Equal(planned, e.Options.PlannedBlocks));
+            }
+        }
+
         [Fact]
         public void SliceFloorsAndStripEdges_AreExactAtTheEnds()
         {

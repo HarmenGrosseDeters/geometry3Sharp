@@ -157,7 +157,7 @@ namespace geometry3Sharp.Tests
         public void AutoExcavator_NeverDiggsFasterThanCapacity()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);   // a 20 m face, inside the 24 m reach: planned blocks cut it (a 120 m face is skipped at plan time)
             var net = new ConveyorNetwork();
             // a low capacity makes the cap, not the slewing and crawling, the limit (uncapped this unit digs thousands of m3/h)
             var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
@@ -730,7 +730,7 @@ namespace geometry3Sharp.Tests
                 DeepWindow = 0f,
                 BatterDeg = 38f,
                 SweepTotalDeg = 40f,
-                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+                PlannedBlocks = false, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
             };
             var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
             var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
@@ -912,7 +912,7 @@ namespace geometry3Sharp.Tests
                 for (int x = 535; x <= 680; ++x)
                     SetCellZ(store, x, y, x >= 616 ? 132.0 : 98.0);
 
-            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 38f, SweepTotalDeg = 40f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 38f, SweepTotalDeg = 40f, PlannedBlocks = false, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
             var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
             var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
             var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);

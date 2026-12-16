@@ -98,6 +98,12 @@ namespace LigniteDesktop
         double _lastCapBankPerSec;
         int _slicesSinceBeltShift;
         bool _terracesInitialized;
+        /// <summary> the plan-time reach check of the active terrace has run (planned blocks), and its result </summary>
+        bool _terraceChecked, _terraceReachable = true;
+        /// <summary> terraces skipped whole at plan time because their column-cutter footprint holds ground above the reach top + tolerance (planned blocks) </summary>
+        public long UnreachableTerraces { get; private set; }
+        /// <summary> highest ground over the active terrace's column-cutter footprint at its plan-time check (planned blocks; NaN before the first check) </summary>
+        public double LastTerraceFootprintMaxZ { get; private set; } = double.NaN;
         bool _hasEverPositioned;
         bool _activeCuttingContact;
         public float CooldownSeconds => _cooldown + (_digBudgetBankM3 < 0.0 && _lastCapBankPerSec > 0.0 && !double.IsInfinity(_lastCapBankPerSec)
@@ -202,6 +208,7 @@ namespace LigniteDesktop
             ActiveTerraceTopZ = zCrest;
             ActiveTerraceFloorZ = _terraceFloors[0];
             _terracesInitialized = true;
+            _terraceChecked = false;
 
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
@@ -365,6 +372,25 @@ namespace LigniteDesktop
             float airBudgetRad = MathF.Max(stripRad, AirSlewRateRadPerS * simDt);
             int maxStrips = MaxStripsPerStep;
 
+            // planned blocks: the column cutter's top lies ColumnHeadroomM above the highest ground the reach check accepts, so a strip cannot leave a roof
+            bool planned = _opts.PlannedBlocks;
+            double reachTopZ = Math.Max(StationReachTopZ, ActiveTerraceTopZ);
+            double columnWindow = CutBlockPlan.ColumnWindow(ActiveTerraceFloorZ, reachTopZ);
+            if (planned && !_terraceChecked) {
+                _terraceChecked = true;
+                // the footprint of the whole sweep, widened by the strips' own overlap and minimum half arc, holds every strip's footprint
+                double half = 0.5 * (hi - lo) + StripOverlapRad + MinStripHalfArcRad;
+                var poly = CutBlockPlan.CutterFootprint(Pos.X, Pos.Y, Wrap(Yaw + 0.5f * (lo + hi)), half, half, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow, tanB, store.ZMin);
+                LastTerraceFootprintMaxZ = poly == null ? double.NegativeInfinity : CutBlockPlan.FootprintMaxZ(store, poly);
+                _terraceReachable = LastTerraceFootprintMaxZ <= reachTopZ + CutBlockPlan.ReachToleranceM;
+                if (!_terraceReachable) {
+                    // not attempted: the face above the reach needs a stand on a higher bench. The sweep counts as done, so the machine steps to the next terrace or station
+                    UnreachableTerraces++;
+                    store.NoteUnreachableStrip();
+                    _cutFrontSlew = _slewDir > 0 ? hi : lo;
+                }
+            }
+
             IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
                 // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
@@ -392,13 +418,20 @@ namespace LigniteDesktop
                 // Applies to all dig modes so HeightGrid and ExactBoolean share the same safe-reach plan.
                 double removed = 0.0;
                 List<int> cutTiles;
-                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
-                bool pulledBack = rCutOut >= 0.0 && rCutOut < rTerraceOut - 1e-3;
-                if (rCutOut < 0.0) {
+                double rCutOut;
+                bool pulledBack = false;
+                if (planned) {
+                    // the terrace passed its reach check: the column cutter takes the whole strip, nothing is pulled back. A refusal here is the backstop firing
+                    // (the plan-time check missed ground), counted in RefusedCuts like any other refusal
+                    rCutOut = rTerraceOut;
+                    cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rCutOut, ActiveTerraceFloorZ, columnWindow, tanB, out removed,
+                        maxVolumeM3: double.PositiveInfinity);
+                } else if ((rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
                 } else {
+                    pulledBack = rCutOut < rTerraceOut - 1e-3;
                     cutTiles = CarveStripWithPullback(store, Pos.X, Pos.Y, midWorld, halfArc, rIn, ref rCutOut, ref pulledBack,
                         ActiveTerraceFloorZ, window, tanB, out removed);
                 }
@@ -459,6 +492,7 @@ namespace LigniteDesktop
                     TerraceIndex++;
                     ActiveTerraceTopZ = ActiveTerraceFloorZ;
                     ActiveTerraceFloorZ = _terraceFloors[TerraceIndex];
+                    _terraceChecked = false;
                     _cutFrontSlew = BoomSlew;
                     _stripStartSlew = BoomSlew;
                     _lastStripVol = 0.0;
@@ -1268,6 +1302,7 @@ namespace LigniteDesktop
                     HighWindow = (float)Math.Min(baseOpts.HighWindow, spec.MaxBench),
                     DeepWindow = baseOpts.DeepWindow,
                     BatterDeg = baseOpts.BatterDeg,
+                    PlannedBlocks = baseOpts.PlannedBlocks,
                     Terraces = 0,
                     TopDown = true,
                     BothDirections = true,
@@ -1452,6 +1487,7 @@ namespace LigniteDesktop
                     HighWindow = (float)Math.Min(baseOpts?.HighWindow ?? 24f, first.Spec.MaxBench),
                     DeepWindow = baseOpts?.DeepWindow ?? 8f,
                     BatterDeg = baseOpts?.BatterDeg ?? 38f,
+                    PlannedBlocks = baseOpts?.PlannedBlocks ?? first.Options.PlannedBlocks,
                     Terraces = 0,
                     TopDown = true,
                     BothDirections = true,

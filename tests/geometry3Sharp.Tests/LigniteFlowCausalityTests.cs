@@ -210,10 +210,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(52.0, sz, 9);
         }
 
-        static DgmTileStore PitStore()
+        static DgmTileStore PitStore(double floorZ = -40.0)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, floorZ, 80.0 - floorZ, 0.8, out _);
             return store;
         }
 
@@ -292,7 +292,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Excavators_StopWhenTheSpreadersCannotTakeMaterial_SoTheMinedVolumeStaysBounded()
         {
-            var store = PitStore();
+            var store = PitStore(floorZ: 60.0);   // a 20 m face inside the reach, so every excavator digs and then blocks (planned blocks skip a 120 m face)
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator { Flow = new FlowModelOptions { UseAvailability = false } };
             Assert.True(Start(coord, store, net) != null && coord.IsActive);

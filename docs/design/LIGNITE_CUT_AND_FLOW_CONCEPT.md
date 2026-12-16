@@ -175,3 +175,23 @@ Code: `demos/LigniteDesktop/CutBlockPlan.cs` (new file; it does not touch the cu
 Hand mutants, each of which makes at least one of these tests fail (8 of 8 killed): old cutter top, vertices only in the footprint maximum, no polygon corners, only the first slice checked, no strip overlap (fall-back), a gap of 0.01 rad between strips, reach tolerance ignored, footprint without the batter run.
 
 **Weakest point.** B7 (the 24 h Hambach run) is not done: it needs the wiring into the cut loop, which waits for PR 2896. All checks so far are procedural.
+
+### 8.2 Wiring into the cut loop (branch `claude/lignite-step-b-wiring`, on top of PR 2913)
+
+`MiningOptions.PlannedBlocks` (default on, passed through by the coordinator): when a terrace becomes active, the footprint of its whole sweep (widened by the strips' overlap and minimum half arc) is checked once with `FootprintMaxZ`. A reachable terrace is cut strip by strip with the column window and the full outer radius: no pullback, no retry. An unreachable terrace is skipped whole (`AutoExcavatorUnit.UnreachableTerraces`, also counted as skipped strips). A refusal can still happen only if the check missed ground; it then counts in `RefusedCuts` as the backstop. Off: the reactive pullback of PR 2913, unchanged. `TerrainDigBenchmark record --reactive` switches it off for A/B runs.
+
+**First real-data A/B** (master recorder `record --hours 6`, 6 km Hambach block, not the UI-matched 10 km run, one seed):
+
+| | planned blocks | reactive (PR 2913) |
+|---|---|---|
+| cuts | 91 | 784 |
+| refused / pulled back / pullback retries | 0 / 0 / 0 | 13 / 727 / 31 |
+| terraces skipped at plan time | 294 | 0 |
+| excavated | 26,921 m3 | 44,350 m3 |
+| overhang columns in the world | 0 | 0 |
+
+The planned path removes every refusal and pullback, but digs 39 % less. The cause is the weak point named in section 7: at most stands the face is taller than the reach, and the reactive path digs the toe of those faces in 727 pulled-back strips. Cutting the toe of a face taller than the bench design is what a block plan exists to prevent, so the difference is not a defect of the check; it means the plan needs stands on higher benches (or a pit design whose benches are at most the reach) before planned blocks can carry the output. Against the kill rule of section 6 (at least 80 % of the baseline volume, and no higher-bench stand helps) this is **not yet a kill**: 61 % fails the first half, and the higher-bench stand has not been tried.
+
+**Tests changed.** Four existing tests (`AutoExcavator_NeverDiggsFasterThanCapacity`, `Evaluate_WithAHalfRateTimeModel_...`, `Coordinator_GivesEveryExcavatorItsOwnTimeline_...`, `Excavators_StopWhenTheSpreadersCannotTakeMaterial_...`) dug the toe of a 120 m pit wall with a 24 m reach; their scenes now have a 20 m face, which keeps what they test (capacity, time model, interlock). The two pullback tests of PR 2913 set `PlannedBlocks = false`. New: `B7a` (reachable bench cut whole with 0 refusals and 0 pullbacks; cliff above the reach skipped and untouched; cliff only at the sweep's edge skipped; bench 0.2 m above the reach cut) and the coordinator pass-through test. 284 lignite tests pass.
+
+**Wiring mutants:** old window in the planned path, reach check ignored, no re-check after stepping down a terrace, footprint narrowed to a fifth of the sweep, coordinator dropping the switch: all killed. Survivor: the footprint without the strips' overlap and minimum half arc (0.009 rad, about 1 m at 116 m). It is below the 1 m grid: ground above the reach within that band also raises the interpolated surface inside the narrower footprint, so the procedural cases cannot separate it; the backstop refusal stays armed for it.
