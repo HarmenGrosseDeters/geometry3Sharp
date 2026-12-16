@@ -225,7 +225,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(baseR.Status, r.Status);
             Assert.True(r.Ok, r.ToString() + " " + r.NotClean + " " + r.Error);
             double ratio = r.VolumeM3 / (baseR.VolumeM3 * sim.Scale * sim.Scale * sim.Scale);
-            if (sim.IsExact) Assert.Equal(1.0, ratio);
+            if (sim.IsExact) {
+                Assert.Equal(1.0, ratio);
+                Assert.Equal(0.0, Invariance.VertexDistance(baseR.Result, Invariance.MappedBack(r.Result, sim)));   // 2^k: the same vertices bit for bit
+            }
             else Assert.InRange(ratio, 1 - 1e-9, 1 + 1e-9);
         }
 
@@ -242,6 +245,115 @@ namespace geometry3Sharp.Tests
             var op = new MeshMiteredOffset { Mesh = solid, Distance = 20 };
             Assert.True(op.Compute()); int t1 = op.Result.TriangleCount;
             Assert.True(op.Compute()); Assert.Equal(t1, op.Result.TriangleCount);
+        }
+
+        // ---------------------------------------------------------------- the refusal paths report, never hide
+
+        [Fact]
+        public void Envelope_OfAnOpenMesh_IsRefusedAndNotOk()
+        {
+            var open = PitSolids.VoidSolid(SmallPit(24, 3), 20);
+            open.RemoveTriangle(open.TriangleIndices().First());
+            var r = PitSafetyZones.Envelope(open, 20);
+            Assert.False(r.Ok);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.NotClosed.ToString(), r.Status);
+            Assert.Null(r.Result);
+        }
+
+        [Fact]
+        public void Envelope_OverThePieceBudget_IsNotOkAndNamesTheStatus()
+        {
+            var r = PitSafetyZones.Envelope(PitSolids.VoidSolid(SmallPit(24, 3), 20), 20, op => op.MaxPieces = 1);
+            Assert.False(r.Ok);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded.ToString(), r.Status);
+        }
+
+        [Fact]
+        public void Envelope_WithoutSafeRounding_IsNotOkWhenTheResultIsNotClean()
+        {
+            // the exact boolean without the rounding repair of a noisy terrain block leaves degenerate triangles (measured: not clean); Ok must say so
+            Func<double, double, double> terrain = (x, y) => 120 + 8 * Math.Sin(x / 300.0) * Math.Cos(y / 410.0);
+            var block = PitSolids.TerrainBlock(terrain, 0, 0, 600, 600, 25, -50);
+            var r = PitSafetyZones.Envelope(block, 2.0, op => op.SafeRounding = false);
+            _o.WriteLine(r.ToString());
+            Assert.Equal("Success", r.Status);
+            Assert.NotNull(r.NotClean);
+            Assert.False(r.Ok);
+        }
+
+        [Fact]
+        public void Buffer_WithATooTightBandTolerance_IsNotOkThoughSuccessful()
+        {
+            var zone = Box(0, 40, 0, 25, 0, 12);
+            var good = PitSafetyZones.Buffer(zone, 8.0);
+            Assert.True(good.Ok && good.BandCertified);
+            var r = PitSafetyZones.Buffer(zone, 8.0, op => op.BandTolerance = 1e-9);
+            Assert.Equal("Success", r.Status);
+            Assert.False(r.BandCertified);
+            Assert.False(r.Ok);
+            Assert.Contains("band not certified", r.Error);
+        }
+
+        [Theory]
+        [InlineData(null, true, true, true)]
+        [InlineData("degenerate triangles", true, true, false)]
+        [InlineData(null, false, true, false)]
+        [InlineData(null, true, false, false)]
+        public void BufferAccepted_NeedsCleanCertifiedAndIntersectionFree(string notClean, bool certified, bool selfIntFree, bool expected)
+            => Assert.Equal(expected, OffsetOutcome.BufferAccepted(notClean, certified, selfIntFree));
+
+        [Fact]
+        public void Buffer_OverTheGridLimit_IsNotOkAndNamesTheStatus()
+        {
+            var r = PitSafetyZones.Buffer(Box(0, 40, 0, 25, 0, 12), 8.0, op => { op.MaxGridNodes = 100; op.MaxStoredNodes = 100; });
+            Assert.False(r.Ok);
+            Assert.Equal(MeshOffset.Status.GridTooLarge.ToString(), r.Status);
+        }
+
+        [Fact]
+        public void Buffer_OfAnOpenMesh_IsNotOk()
+        {
+            var open = Box(0, 40, 0, 25, 0, 12);
+            open.RemoveTriangle(open.TriangleIndices().First());
+            var r = PitSafetyZones.Buffer(open, 8.0);
+            Assert.False(r.Ok);
+            Assert.NotEqual("Success", r.Status);
+        }
+
+        // ---------------------------------------------------------------- builders: guards and the terrain block
+
+        [Fact]
+        public void MiteredRing_RefusesANonConvexOrClockwisePolygon()
+        {
+            var l = new List<(double, double)> { (0, 0), (4, 0), (4, 1), (1, 1), (1, 3), (0, 3) };
+            Assert.Throws<ArgumentException>(() => PitSolids.MiteredRing(l, 1.0));
+            var cw = new List<(double, double)> { (0, 0), (0, 3), (4, 3), (4, 0) };
+            Assert.Throws<ArgumentException>(() => PitSolids.MiteredRing(cw, 1.0));
+            var square = new List<(double, double)> { (0, 0), (4, 0), (4, 3), (0, 3) };
+            var ring = PitSolids.MiteredRing(square, 2.0);
+            Assert.Equal(new List<(double, double)> { (-2, -2), (6, -2), (6, 5), (-2, 5) }, ring);
+        }
+
+        [Fact]
+        public void TerrainBlock_IsClosedCleanAndHasTheVolumeUnderTheTriangulatedSurface()
+        {
+            Func<double, double, double> terrain = (x, y) => 100 + 0.05 * x + 0.02 * y + 3 * Math.Sin(x / 40.0) * Math.Cos(y / 55.0);
+            const double x0 = 10, y0 = 20, cell = 25; const int nx = 6, ny = 4; const double bottom = -30;
+            var block = PitSolids.TerrainBlock(terrain, x0, y0, x0 + nx * cell, y0 + ny * cell, cell, bottom, 300000, 5600000, 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(block));
+            Assert.True(ExactMeshBoolean.IsWindingClosed(block));
+            // independent oracle: per cell, the volume under the two triangles of its diagonal (the diagonal alternates with i + j)
+            double oracle = 0;
+            for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                double z00 = terrain(x0 + i * cell, y0 + j * cell) - bottom, z10 = terrain(x0 + (i + 1) * cell, y0 + j * cell) - bottom;
+                double z11 = terrain(x0 + (i + 1) * cell, y0 + (j + 1) * cell) - bottom, z01 = terrain(x0 + i * cell, y0 + (j + 1) * cell) - bottom;
+                double half = cell * cell / 2.0;
+                if (((i + j) & 1) == 0) oracle += half * (z00 + z10 + z11) / 3.0 + half * (z00 + z11 + z01) / 3.0;
+                else oracle += half * (z00 + z10 + z01) / 3.0 + half * (z10 + z11 + z01) / 3.0;
+            }
+            Assert.InRange(PitSafetyZones.Volume(block) / oracle, 1 - 1e-9, 1 + 1e-9);
+            Assert.Equal(2 * nx * ny + 2 * (2 * nx + 2 * ny) + (2 * nx + 2 * ny), block.TriangleCount);   // top + sides + bottom fan
+            Assert.Throws<ArgumentException>(() => PitSolids.TerrainBlock((x, y) => -100, 0, 0, 100, 100, 25, -50));
         }
     }
 }

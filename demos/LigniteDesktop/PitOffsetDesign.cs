@@ -30,6 +30,7 @@ namespace LigniteDesktop
                 double n1x = ay / la, n1y = -ax / la, n2x = by / lb, n2y = -bx / lb;
                 double k = 1.0 + n1x * n2x + n1y * n2y;
                 if (!(k > 1e-9)) throw new ArgumentException("the polygon has a reversal");
+                if (ax * by - ay * bx < -1e-9 * la * lb) throw new ArgumentException("the polygon must be convex and counter-clockwise");
                 res.Add((p1.X + d * (n1x + n2x) / k, p1.Y + d * (n1y + n2y) / k));
             }
             return res;
@@ -222,6 +223,8 @@ namespace LigniteDesktop
         public bool BandCertified;          // MeshOffset only
         public double BandDeviationM = double.NaN;
         public bool RoundingClean = true;   // MeshMiteredOffset only
+        /// <summary> a buffer counts only when it is clean, its distance band is certified and it is free of self-intersections </summary>
+        public static bool BufferAccepted(string notClean, bool bandCertified, bool selfIntersectionFree) => notClean == null && bandCertified && selfIntersectionFree;
         public override string ToString() => $"{Kind} d={DistanceM:G6} {Status} ok={Ok} tris={Triangles} vol={VolumeM3:G9} {Milliseconds} ms {Error}{(NotClean != null ? " [not clean: " + NotClean + "]" : "")}";
     }
 
@@ -276,7 +279,7 @@ namespace LigniteDesktop
             if (ran && op.ResultStatus == MeshOffset.Status.Success && op.Result != null) {
                 o.Result = op.Result; o.Triangles = op.Result.TriangleCount; o.VolumeM3 = Volume(op.Result);
                 o.NotClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(op.Result)) ? null : MeshRobustRepair.NotCleanReason(op.Result);
-                o.Ok = o.NotClean == null && op.BandCertified && op.SelfIntersectionFree;
+                o.Ok = OffsetOutcome.BufferAccepted(o.NotClean, op.BandCertified, op.SelfIntersectionFree);
                 if (!o.Ok && o.NotClean == null) o.Error = (op.BandCertified ? "" : "band not certified; ") + (op.SelfIntersectionFree ? "" : "self-intersections");
             }
             return o;

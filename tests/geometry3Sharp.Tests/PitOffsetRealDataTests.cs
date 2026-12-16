@@ -18,6 +18,16 @@ namespace geometry3Sharp.Tests
     /// Needs the NRW download (G3_REAL_TERRAIN=1) and, for the buffers, an Overpass export in G3_OSM_OVERPASS (never committed: ODbL).
     /// G3_PIT_OFFSET_ROWS names a JSON lines file that receives one row per offset call. Every row is a measurement: a defect becomes an issue, not an assertion.
     /// </summary>
+    /// <summary> a fact that is reported as skipped (not as passed) unless the environment variable is "1" </summary>
+    public sealed class EnvFactAttribute : FactAttribute
+    {
+        public EnvFactAttribute(string variable) { if (Environment.GetEnvironmentVariable(variable) != "1") Skip = $"manual measurement: set {variable}=1"; }
+    }
+    public sealed class EnvTheoryAttribute : TheoryAttribute
+    {
+        public EnvTheoryAttribute(string variable) { if (Environment.GetEnvironmentVariable(variable) != "1") Skip = $"manual measurement: set {variable}=1"; }
+    }
+
     public class PitOffsetRealDataTests
     {
         readonly ITestOutputHelper _o;
@@ -47,10 +57,9 @@ namespace geometry3Sharp.Tests
         }
         static double Orient((double X, double Y) a, (double X, double Y) b, (double X, double Y) c) => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
 
-        [Fact]
+        [EnvFact("G3_REAL_TERRAIN")]
         public void RealHambachPit_EnvelopeAndBuffers()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;
             string sha = Environment.GetEnvironmentVariable("G3_REF_SHA") ?? "unknown";
             Row(new { kind = "run", sha, utc = DateTime.UtcNow.ToString("o") });
 
@@ -156,12 +165,11 @@ namespace geometry3Sharp.Tests
     
 
         /// <summary> the gap of the first run: real residential areas and motorways around the pit (OSM export in G3_OSM_SURROUNDINGS, never committed; (c) OpenStreetMap contributors, ODbL) </summary>
-        [Fact]
+        [EnvFact("G3_REAL_TERRAIN")]
         public void RealHambachPit_SettlementsAndMotorwayBuffers()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;
             string osm = Environment.GetEnvironmentVariable("G3_OSM_SURROUNDINGS");
-            if (string.IsNullOrEmpty(osm) || !File.Exists(osm)) return;
+            Assert.True(!string.IsNullOrEmpty(osm) && File.Exists(osm), "G3_OSM_SURROUNDINGS must name the Overpass export");
             var store = DgmTileStore.DownloadHambach1mAsync(int.Parse(Environment.GetEnvironmentVariable("G3_PIT_KM") ?? "12")).GetAwaiter().GetResult();
             double W = store.WidthMetres, H = store.HeightMetres;
             var pp = new PitDesignParameters();
@@ -206,13 +214,12 @@ namespace geometry3Sharp.Tests
 
         // ---------------------------------------------------------------- load: more floor vertices and more benches than the fitted pit
 
-        [Theory]
+        [EnvTheory("G3_PIT_STRESS")]
         [InlineData(48, 11)]
         [InlineData(96, 11)]
         [InlineData(192, 11)]
         public void Stress_FloorVerticesAndBenches(int n, int benches)
         {
-            if (Environment.GetEnvironmentVariable("G3_PIT_STRESS") != "1") return;
             var pp = new PitDesignParameters { BenchCount = benches, FloorZ = -280 };
             var design = PitDesign.Create(PitFloor.Ellipse(1000, 1000, 420, 330, n, 0.4), pp);
             Assert.True(design.Valid, string.Join("; ", design.Issues));
@@ -228,12 +235,11 @@ namespace geometry3Sharp.Tests
 
         // ---------------------------------------------------------------- failure hunt: triangle order, rotation, Inward corridor, small set-backs
 
-        [Theory]
+        [EnvTheory("G3_PIT_STRESS")]
         [InlineData(24)]
         [InlineData(48)]
         public void Stress_OrderRotationAndModes(int n)
         {
-            if (Environment.GetEnvironmentVariable("G3_PIT_STRESS") != "1") return;
             var pp = new PitDesignParameters { BenchCount = 11, FloorZ = -280 };
             int fails = 0, calls = 0;
             foreach (double rot in new[] { 0.0, 0.4, 1.1 }) {
@@ -256,7 +262,7 @@ namespace geometry3Sharp.Tests
 
         // ---------------------------------------------------------------- terrain block cost: the real rim block against a procedural analogue
 
-        [Theory]
+        [EnvTheory("G3_PIT_STRESS")]
         [InlineData(300)]
         [InlineData(600)]
         [InlineData(900)]
@@ -265,7 +271,6 @@ namespace geometry3Sharp.Tests
         [InlineData(1800)]
         public void TerrainBlock_Scaling_RealAndProcedural(int sideM)
         {
-            if (Environment.GetEnvironmentVariable("G3_PIT_STRESS") != "1") return;
             // procedural analogue: gentle swell plus 3 cm hash noise on 25 m cells (the vertical noise of a 1 m DGM at that cell size is of that order)
             double Noise(double x, double y) { unchecked { long h = (long)Math.Round(x / 25) * 73856093L ^ (long)Math.Round(y / 25) * 19349663L; h ^= h >> 13; h *= 0x5bd1e995L; h ^= h >> 15; return ((h & 0xffff) / 65535.0 - 0.5) * 0.06; } }
             Func<double, double, double> proc = (x, y) => 120 + 8 * Math.Sin(x / 300.0) * Math.Cos(y / 410.0) + Noise(x, y);
@@ -277,10 +282,9 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
+        [EnvFact("G3_PIT_STRESS")]
         public void TerrainBlock_StageCensus_Procedural()
         {
-            if (Environment.GetEnvironmentVariable("G3_PIT_STRESS") != "1") return;
             double Noise(double x, double y) { unchecked { long h = (long)Math.Round(x / 25) * 73856093L ^ (long)Math.Round(y / 25) * 19349663L; h ^= h >> 13; h *= 0x5bd1e995L; h ^= h >> 15; return ((h & 0xffff) / 65535.0 - 0.5) * 0.06; } }
             Func<double, double, double> proc = (x, y) => 120 + 8 * Math.Sin(x / 300.0) * Math.Cos(y / 410.0) + Noise(x, y);
             var block = PitSolids.TerrainBlock(proc, 0, 0, 900, 900, 25, -50, 318000, 5636000, 0);
@@ -297,7 +301,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the 1500 m procedural block that is refused at UTM: which factor matters (frame, noise, set-back)? </summary>
-        [Theory]
+        [EnvTheory("G3_PIT_STRESS")]
         [InlineData("utm", 0.06, 2.0)]
         [InlineData("local", 0.06, 2.0)]
         [InlineData("utm", 0.0, 2.0)]
@@ -305,7 +309,6 @@ namespace geometry3Sharp.Tests
         [InlineData("local", 0.0, 2.0)]
         public void TerrainBlock_RefusalFactors(string frame, double noiseAmp, double d)
         {
-            if (Environment.GetEnvironmentVariable("G3_PIT_STRESS") != "1") return;
             double Noise(double x, double y) { unchecked { long h = (long)Math.Round(x / 25) * 73856093L ^ (long)Math.Round(y / 25) * 19349663L; h ^= h >> 13; h *= 0x5bd1e995L; h ^= h >> 15; return ((h & 0xffff) / 65535.0 - 0.5) * noiseAmp; } }
             Func<double, double, double> proc = (x, y) => 120 + 8 * Math.Sin(x / 300.0) * Math.Cos(y / 410.0) + Noise(x, y);
             bool utm = frame == "utm";

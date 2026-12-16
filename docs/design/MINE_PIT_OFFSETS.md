@@ -25,7 +25,9 @@ A failure (refusal, frame flip, uncertified band, more than 20 s) is a library d
 
 ## 3. Results
 
-**Procedural (CI).** All of H1 to H4 and the canaries pass: 21 tests, the pit solid matches an independent integral of the stair to 1e-6, the mitered box canary is exact to 1e-9 at UTM coordinates, the zone 1 mm inside the envelope overlaps (volume 3.2e-4 m3) and 1 mm outside does not.
+Everything below the procedural paragraph is a **manual measurement** (the tests are reported as skipped in CI without `G3_REAL_TERRAIN=1` / `G3_PIT_STRESS=1`; the OSM export stays out of the repository, (c) OpenStreetMap contributors, ODbL).
+
+**Procedural (CI).** All of H1 to H4 and the canaries pass, the refusal paths (open mesh, piece budget, grid limit, too tight band, no safe rounding) report `Ok = false` with their status, the pit solid matches an independent integral of the stair to 1e-6, the mitered box canary is exact to 1e-9 at UTM coordinates, the zone 1 mm inside the envelope overlaps (volume 3.2e-4 m3) and 1 mm outside does not.
 
 **Real Hambach, fitted pit** (12 km DGM1 through the demo loader, `PitFit` with the seam base: floor -279.9 m, 11 benches, 13 floor vertices, 620 input triangles). Envelopes of 5, 20 and 50 m are Success and clean in the local and in the UTM frame, with the same volume to 1e-9 and no frame flip (the triangle count differs by up to 12, for example 722 against 710, the known frame-dependent triangulation). Time 0.4 to 1.5 s.
 
