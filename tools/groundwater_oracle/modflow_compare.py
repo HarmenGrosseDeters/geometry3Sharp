@@ -34,13 +34,35 @@ def run_mf6(exe, ws):
     return gwf.output.head().get_data()[0]
 
 
+def canary(exe, ws):
+    """1D confined flow between two constant heads: the MODFLOW head must be linear (known result); otherwise the install or the harness is invalid"""
+    sim = flopy.mf6.MFSimulation(sim_name="can", exe_name=exe, sim_ws=ws + "_canary")
+    flopy.mf6.ModflowTdis(sim, time_units="seconds", nper=1, perioddata=[(1.0, 1, 1.0)])
+    flopy.mf6.ModflowIms(sim, complexity="SIMPLE", outer_dvclose=1e-10, inner_dvclose=1e-12)
+    gwf = flopy.mf6.ModflowGwf(sim, modelname="can")
+    flopy.mf6.ModflowGwfdis(gwf, nlay=1, nrow=1, ncol=21, delr=10.0, delc=10.0, top=10.0, botm=0.0)
+    flopy.mf6.ModflowGwfnpf(gwf, icelltype=0, k=1e-4)
+    flopy.mf6.ModflowGwfic(gwf, strt=50.0)
+    flopy.mf6.ModflowGwfchd(gwf, stress_period_data=[((0, 0, 0), 60.0), ((0, 0, 20), 40.0)])
+    flopy.mf6.ModflowGwfoc(gwf, head_filerecord="can.hds", saverecord=[("HEAD", "LAST")])
+    sim.write_simulation()
+    ok, _ = sim.run_simulation(silent=True)
+    h = gwf.output.head().get_data()[0, 0]
+    expected = np.linspace(60.0, 40.0, 21)
+    if not ok or np.abs(h - expected).max() > 1e-6:
+        raise SystemExit("canary failed: MODFLOW 1D linear-head case is wrong, the run is invalid")
+    print("canary OK (1D linear head)")
+
+
 def main():
+    canary(sys.argv[2], sys.argv[3])
     ours = np.array(json.load(open(sys.argv[1]))["headNodeGrid"], dtype=float)   # [row=y][col=x], mid-depth
     mf = run_mf6(sys.argv[2], sys.argv[3])
     assert ours.shape == mf.shape == (N, N), (ours.shape, mf.shape)
     ii, jj = np.meshgrid(np.arange(N), np.arange(N), indexing="ij")
     r = np.hypot((ii - N // 2) * DX, (jj - N // 2) * DX)
-    m = r >= RMIN
+    ring = (ii == 0) | (ii == N - 1) | (jj == 0) | (jj == N - 1)   # constant-head cells: drawdown is 0 there in both solvers by construction, they carry no information
+    m = (r >= RMIN) & ~ring
     s_mf = H0 - mf
     err = np.abs(ours - mf)
     ratio = err[m] / np.maximum(s_mf[m], 1e-9)
