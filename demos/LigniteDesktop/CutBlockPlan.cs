@@ -54,11 +54,14 @@ namespace LigniteDesktop
         /// polygon (or on its boundary), at a crossing of a solid edge with a polygon edge, or at a polygon corner. All three are evaluated; double arithmetic
         /// (errors of 1e-12 m) is far inside <see cref="ReachToleranceM"/>. Chunks not built yet are built from the grid. NegativeInfinity if the polygon misses the terrain.
         /// </summary>
-        public static double FootprintMaxZ(DgmTileStore store, IReadOnlyList<Vector2d> poly)
+        public static double FootprintMaxZ(DgmTileStore store, IReadOnlyList<Vector2d> poly) => FootprintMaxZ(store, poly, null);
+
+        /// <summary> <see cref="FootprintMaxZ(DgmTileStore, IReadOnlyList{Vector2d})"/> with a grid world to reuse across calls while the store has no exact world yet (planning before the first cut) </summary>
+        public static double FootprintMaxZ(DgmTileStore store, IReadOnlyList<Vector2d> poly, ExactDigWorld gridWorld)
         {
             if (store == null || poly == null || poly.Count < 3) return double.NegativeInfinity;
             // before the first exact cut the solids are the grid, so a world of the store's own grid gives the same chunks
-            ExactDigWorld w = store.ExactWorld ?? new ExactDigWorld(store);
+            ExactDigWorld w = store.ExactWorld ?? gridWorld ?? new ExactDigWorld(store);
             int C = ExactDigWorld.ChunkCells;
             double xmin = double.MaxValue, ymin = double.MaxValue, xmax = double.MinValue, ymax = double.MinValue;
             foreach (var p in poly) { xmin = Math.Min(xmin, p.x); xmax = Math.Max(xmax, p.x); ymin = Math.Min(ymin, p.y); ymax = Math.Max(ymax, p.y); }
@@ -179,6 +182,37 @@ namespace LigniteDesktop
             var e = new double[count + 1];
             for (int i = 0; i <= count; ++i) e[i] = i == count ? a1 : a0 + (a1 - a0) * i / count;
             return e;
+        }
+
+        /// <summary>
+        /// H1 of docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 8.3: moves a bench seed uphill along the terrain gradient in <paramref name="stepM"/> steps
+        /// (at most <paramref name="maxSteps"/>) until the face a stand there would cut fits the reach: the column-cutter footprint of a sweep of
+        /// <paramref name="sweepRad"/> facing uphill, floor at the ground and reach top at ground + <paramref name="highWindow"/>, holds no ground above the
+        /// reach top + <see cref="ReachToleranceM"/>. Returns the first such point and the number of steps, or the seed and -1 if none passes.
+        /// </summary>
+        public static (System.Numerics.Vector2 pos, int steps) RaiseToReachableBench(DgmTileStore store, System.Numerics.Vector2 seed, double highWindow, double sweepRad,
+            double rIn, double rOut, double tanBatter, double stepM = 10.0, int maxSteps = 40, ExactDigWorld gridWorld = null)
+        {
+            if (store == null) return (seed, -1);
+            gridWorld ??= store.ExactWorld == null ? new ExactDigWorld(store) : null;
+            var p = seed;
+            float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
+            for (int k = 0; k <= maxSteps; ++k) {
+                double gx = (store.SampleHeight(p.X + 25f, p.Y) - store.SampleHeight(p.X - 25f, p.Y)) / 50.0;
+                double gy = (store.SampleHeight(p.X, p.Y + 25f) - store.SampleHeight(p.X, p.Y - 25f)) / 50.0;
+                double gl = Math.Sqrt(gx * gx + gy * gy);
+                double z = store.SampleHeight(p.X, p.Y);
+                double reachTop = z + highWindow;
+                double axis = gl > 1e-6 ? Math.Atan2(gy, gx) : 0.0;
+                var poly = CutterFootprint(p.X, p.Y, axis, 0.5 * sweepRad, 0.5 * sweepRad, rIn, rOut, z, ColumnWindow(z, reachTop), tanBatter, store.ZMin);
+                if (poly != null && FootprintMaxZ(store, poly, gridWorld) <= reachTop + ReachToleranceM) return (p, k);
+                if (gl <= 1e-6) break;   // flat and still too high around: nowhere uphill to go
+                var next = p + new System.Numerics.Vector2((float)(gx / gl * stepM), (float)(gy / gl * stepM));
+                next = new System.Numerics.Vector2(Math.Clamp(next.X, 150f, w - 150f), Math.Clamp(next.Y, 150f, h - 150f));
+                if (System.Numerics.Vector2.DistanceSquared(next, p) < 1e-4f) break;   // clamped at the window edge
+                p = next;
+            }
+            return (seed, -1);
         }
 
         /// <summary> result of the plan-time reach check of a block </summary>

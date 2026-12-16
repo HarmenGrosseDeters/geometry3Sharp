@@ -3,8 +3,9 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel]      (auto mode, UI defaults: writes a new cut list)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
 //     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
+//     --reactive: per-strip pullback instead of the planned cut blocks; --bottom-up: terraces bottom-to-top also without --ui
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -24,7 +25,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--serial|--parallel]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
         if (args[0] == "selftest") return SelfTest.Run();
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
@@ -34,6 +35,8 @@ static class Program
         Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
         if (!Canary()) return 1;
 
+        // --ui: as the demo's Auto Mode runs with its defaults (same flags as PR 2901): the 10 km region the UI loads and the render loop's step (frame time
+        // 1/60 s x time scale 40, cut into sub-steps of at most 6 s), terraces bottom-to-top unless --top-down
         bool ui = Array.IndexOf(args, "--ui") >= 0;
         bool hourly = Array.IndexOf(args, "--hourly") >= 0;
         bool parallelCuts = Array.IndexOf(args, "--serial") < 0;
@@ -71,14 +74,16 @@ static class Program
         } else if (args[0] == "record") {
             double hours = double.Parse(Opt("--hours", "6"), Inv);
             var spec = ExcavatorSpec.Presets[Math.Clamp(int.Parse(Opt("--spec", "0"), Inv), 0, ExcavatorSpec.Presets.Length - 1)];   // the UI's excavator combo (0 = Bagger 288)
-            bool topDown = Array.IndexOf(args, "--top-down") >= 0;   // UI terrace order: default bottom-to-top
+            bool topDown = ui ? Array.IndexOf(args, "--top-down") >= 0 : Array.IndexOf(args, "--bottom-up") < 0;   // UI: bottom-to-top unless --top-down; old recorder: top-down
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true, Slices = 1, Pendel = true, SweepTotalDeg = 80, CutDepth = 6,
-                HighWindow = (float)Math.Min(30, spec.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = int.Parse(Opt("--terraces", "0"), Inv), TopDown = topDown, BothDirections = true, Spec = spec };   // UI defaults
+                HighWindow = (float)Math.Min(30, spec.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = int.Parse(Opt("--terraces", "0"), Inv), TopDown = topDown, BothDirections = true, Spec = spec,
+                PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
+            Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
             // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
             float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
             float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
@@ -135,6 +140,7 @@ static class Program
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
             }
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
+            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}, bench raise steps [{string.Join(", ", coord.BenchRaiseSteps)}]"));
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
         double cpuSec = (proc.TotalProcessorTime - cpuBefore).TotalSeconds;
@@ -146,13 +152,17 @@ static class Program
         string cutsCsvHash = File.Exists(Path.Combine(outDir, "cuts.csv")) ? Sha256Hex(File.ReadAllBytes(Path.Combine(outDir, "cuts.csv"))) : "-";
         // the no-overhang invariant as a state check over every chunk the run built (independent of the cut-time check that refuses)
         int overhangColumns = store.ExactWorld?.WorldOverhangColumns() ?? 0;
+        // the repair folds the cut-time check leaves out (it judges only the roof a cut adds): logged so these defects stay visible
+        var folds = store.ExactWorld?.WorldFolds() ?? (0, 0, 0.0, 0.0);
+        string foldLine = FormattableString.Invariant($"downward folds in the world: {folds.triangles} triangles in {folds.chunks} chunks, plan area {folds.totalM2:G3} m2, largest triangle {folds.maxTriangleM2:G3} m2; old fold area inside cut chunks (not judged): sum {all.Sum(r => r.OldFoldAreaM2):G3} m2, max per cut {(all.Count > 0 ? all.Max(r => r.OldFoldAreaM2) : 0):G3} m2\n");
         string tail = string.Concat(
             FormattableString.Invariant($"mode={(parallelCuts ? "parallel" : "serial")}  wall={wall:F2} s  cpu={cpuSec:F2} s  avg_cores={avgCores:F2}/{Environment.ProcessorCount} ({cpuPct:F1}%)\n"),
             FormattableString.Invariant($"parallel_batches={parallelBatches}  parallel_multicut_batches={parallelMultiCutBatches}  parallel_exc_steps={parallelSteps}  overlap_fallbacks={overlapFallbacks}  exact_chunks={store.ExactWorld?.ChunkCount ?? 0}  exact_tris={store.ExactWorld?.TotalTriangles ?? 0}\n"),
             $"terrain_sha256={terrainHash}\n",
             $"cutlog_sha256={cutLogHash}\n",
             $"cutscsv_sha256={cutsCsvHash}\n",
-            FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n"));
+            FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n"),
+            foldLine);
         File.AppendAllText(Path.Combine(outDir, "summary.md"), tail);
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
@@ -212,9 +222,9 @@ static class Program
     static void Report(List<DigCutRecord> log, string outDir, double wall)
     {
         var keys = log.SelectMany(r => r.Phases.Keys).Distinct().OrderBy(k => k).ToList();
-        var csv = new StringBuilder("seq,used,fellback,refused,overhang_m2,repair_fold_m2,reason,chunks,changed,ms,tris_before,tris_after,cutter_tris,footprint,candidate_pairs,intersecting_pairs,exact_m3,booked_m3,analytic_m3,grid_m3,overhang_cells,seam_mismatches,tiny_chunks,resynced,repair_edits,rounding_crossings," + string.Join(",", keys) + "\n");
+        var csv = new StringBuilder("seq,used,fellback,refused,overhang_m2,repair_fold_m2,old_fold_m2,reason,chunks,changed,ms,tris_before,tris_after,cutter_tris,footprint,candidate_pairs,intersecting_pairs,exact_m3,booked_m3,analytic_m3,grid_m3,overhang_cells,seam_mismatches,tiny_chunks,resynced,repair_edits,rounding_crossings," + string.Join(",", keys) + "\n");
         foreach (var r in log)
-            csv.Append(FormattableString.Invariant($"{r.Seq},{r.UsedMode},{r.FellBack},{r.Refused},{r.OverhangAreaM2:F4},{r.RepairFoldAreaM2:G3},\"{r.Reason.Replace('"', '\'')}\",{r.ChunksCut},{r.ChunksChanged},{r.Ms:F2},{r.TrisBefore},{r.TrisAfter},{r.CutterTriangles},{r.FootprintColumns},{r.CandidatePairs},{r.IntersectingPairs},{r.ExactRemovedM3:F3},{r.BookedM3:F3},{r.AnalyticSweepM3:F3},{r.GridRemovedM3:F3},{r.OverhangCells},{r.SeamMismatches},{r.ChunksWithTinyTriangles},{r.ChunksResynced},{r.RepairEdits},{r.RoundingCrossings},"))
+            csv.Append(FormattableString.Invariant($"{r.Seq},{r.UsedMode},{r.FellBack},{r.Refused},{r.OverhangAreaM2:F4},{r.RepairFoldAreaM2:G3},{r.OldFoldAreaM2:G3},\"{r.Reason.Replace('"', '\'')}\",{r.ChunksCut},{r.ChunksChanged},{r.Ms:F2},{r.TrisBefore},{r.TrisAfter},{r.CutterTriangles},{r.FootprintColumns},{r.CandidatePairs},{r.IntersectingPairs},{r.ExactRemovedM3:F3},{r.BookedM3:F3},{r.AnalyticSweepM3:F3},{r.GridRemovedM3:F3},{r.OverhangCells},{r.SeamMismatches},{r.ChunksWithTinyTriangles},{r.ChunksResynced},{r.RepairEdits},{r.RoundingCrossings},"))
                .Append(string.Join(",", keys.Select(k => r.Phases.TryGetValue(k, out double v) ? v.ToString("F2", Inv) : "0"))).Append('\n');
         File.WriteAllText(Path.Combine(outDir, "cuts-result.csv"), csv.ToString());
 
