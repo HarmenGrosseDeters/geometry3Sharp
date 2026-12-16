@@ -516,7 +516,7 @@ namespace LigniteDesktop
             double rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
-            tanB = Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, ActiveTerraceFloorZ, window));   // plan with the face the cut will really leave (invariant I10 clamps it inside the store)
+            if (store.DigMode == DigMode.ExactBoolean) tanB = Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, ActiveTerraceFloorZ, window));   // exact dig: plan with the face the cut will really leave (invariant I10 clamps it inside the store); the grid dig plans with the configured batter as before
             double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
             double stationFloorZ = Z - deepWin;
             // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
