@@ -5466,11 +5466,6 @@ namespace g3
             return true;
         }
 
-        static bool same_set(Index3i x, Index3i y)
-        {
-            return (x.a == y.a || x.a == y.b || x.a == y.c) && (x.b == y.a || x.b == y.b || x.b == y.c) && (x.c == y.a || x.c == y.b || x.c == y.c);
-        }
-
         internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
 
         // contract edge (a, b): b is kept, at position p
@@ -5478,7 +5473,7 @@ namespace g3
         bool try_collapse(int a, int b, Vector3d p)
         {
             int eid = Mesh.FindEdge(a, b);
-            // (the merge first; where it refuses, the plain contraction below gets its turn, so the option never does worse than the default)
+            // (the merge first; where it refuses, the plain contraction below gets its turn, so, edit by edit, the option does no worse than the default; the final counts are not guaranteed to be better)
             if (AllowZeroVolumePocketRemoval && eid >= 0 && stopped == false && IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b))
                 return true;
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)

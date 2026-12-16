@@ -196,6 +196,8 @@ namespace geometry3Sharp.Tests
                 var r = Repair(m, true);
                 Assert.Equal(1, r.ZeroLengthEdgesMerged);
                 Assert.Equal(0, r.RemainingIntersections);
+                // (G7: the clean flag reads the position index at the end of Apply; a twin that stayed in it is a false contact)
+                Assert.Equal(0, r.RemainingFalseContacts);
             } finally { MeshRoundingRepair.CheckOnThisThread = false; }
         }
 
@@ -233,6 +235,17 @@ namespace geometry3Sharp.Tests
             } finally { MeshRoundingRepair.CheckOnThisThread = false; }
         }
 
+        [Fact]
+        public void WithPointIds_TheVanishedTwinLeavesThePositionIndex_NoCheckMode()
+        {
+            DMesh3 m = Pocket(1);
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, PointIdF = v => v, FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r.RemainingFalseContacts);
+            Assert.True(r.IsClean);
+        }
+
         // the vertex that only the fold used is removed with it and `RemoveTinyComponents` can run after a merge
         [Fact]
         public void WithRemoveTinyComponentsOn_AMergeStillWorks()
@@ -244,7 +257,8 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
         }
 
-        // B4: the merge counts as a touch of b, which is what lets RemoveTinyComponents run (with nothing else touched and no bad triangle left)
+        // a tiny component goes after a merge (this test does NOT kill the mutant that drops `touched.Add(b)` of the merge: the tiny tetrahedron is also removed by the earlier
+        // RemoveTinyComponents call; the delta review's killer needs a sphere of radius about 1e-13 with three split-and-snap twins and no lock functions, not built here)
         [Fact]
         public void AfterAMerge_TinyComponentsAreRemoved()
         {
