@@ -734,6 +734,16 @@ namespace gs
             }
         }
 
+        public static bool ProbeSkipTop;
+        static bool TopRadiusAbove(Vector3d v0, Vector3d v1, Vector3d v2, double tol)
+        {
+            Vector3d l0 = new Vector3d(1, 0, 0), l1 = new Vector3d(0, 1, 0), l2 = new Vector3d(0, 0, 1);
+            Vector3d c = (1.0 / 3.0) * (l0.x * v0 + l0.y * v1 + l0.z * v2 + (l1.x * v0 + l1.y * v1 + l1.z * v2) + (l2.x * v0 + l2.y * v1 + l2.z * v2));
+            if (!MathUtil.IsFinite(c.x) || !MathUtil.IsFinite(c.y) || !MathUtil.IsFinite(c.z)) return false;
+            double r = Math.Max(bary_radius_upper(c, v0, v1, v2, l0), Math.Max(bary_radius_upper(c, v0, v1, v2, l1), bary_radius_upper(c, v0, v1, v2, l2)));
+            return r > tol;
+        }
+
         static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
             out int uncertified)
         {
@@ -744,8 +754,20 @@ namespace gs
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
-                dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
-                    d, tol, maxDepth, default(SignWitness), -2, out ok);
+                Vector3d L0 = new Vector3d(1, 0, 0), L1 = new Vector3d(0, 1, 0), L2 = new Vector3d(0, 0, 1);
+                if (ProbeSkipTop && maxDepth > 0 && TopRadiusAbove(v0, v1, v2, tol)) {
+                    // PROBE (#2724): the top evaluation fails for sure (dev >= r > tol), skip its query and split at once (no witness handed down)
+                    Vector3d m01 = 0.5 * (L0 + L1), m12 = 0.5 * (L1 + L2), m20 = 0.5 * (L2 + L0);
+                    bool o0, o1, o2, o3;
+                    double e0 = triangle_deviation(st, tree, v0, v1, v2, L0, m01, m20, d, tol, maxDepth - 1, default(SignWitness), -2, out o0);
+                    double e1 = triangle_deviation(st, tree, v0, v1, v2, m01, L1, m12, d, tol, maxDepth - 1, default(SignWitness), -2, out o1);
+                    double e2 = triangle_deviation(st, tree, v0, v1, v2, m20, m12, L2, d, tol, maxDepth - 1, default(SignWitness), -2, out o2);
+                    double e3 = triangle_deviation(st, tree, v0, v1, v2, m01, m12, m20, d, tol, maxDepth - 1, default(SignWitness), -2, out o3);
+                    dev[ti] = Math.Max(Math.Max(e0, e1), Math.Max(e2, e3)); ok = o0 && o1 && o2 && o3;
+                    bad[ti] = !ok;
+                    return;
+                }
+                dev[ti] = triangle_deviation(st, tree, v0, v1, v2, L0, L1, L2, d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
             };
             if (parallel) {

@@ -118,6 +118,20 @@ static class Program
             row["pr_cores"] = Environment.ProcessorCount;
         }
         row[p + "ms"] = sw.ElapsedMilliseconds;
+        if (p == "" && ok && op.Result != null && op.Result.TriangleCount > 1000000) {
+            row["bd_bits"] = BitConverter.DoubleToInt64Bits(op.BandDeviation).ToString(); row["unc_tris"] = op.UncertifiedTriangles; row["band_cert"] = op.BandCertified;
+            long e0 = MeshOffset.ProbeBandEvals, q0 = MeshOffset.ProbeBandQueries; row["pr_band_evals_base"] = e0;
+            try {
+                MeshOffset.ProbeSkipTop = true; MeshOffset.ProbeBandEvals = 0; MeshOffset.ProbeBandQueries = 0;
+                var sw2 = Stopwatch.StartNew();
+                var op2 = new MeshOffset(new DMesh3(input), signedDistance) { MaxStoredNodes = 25000000 };
+                bool ok2 = op2.Compute();
+                row["sk_ms"] = sw2.ElapsedMilliseconds; row["sk_ok"] = ok2;
+                foreach (var kv in op2.PhaseMilliseconds) row["sk_ms_" + kv.Key] = kv.Value;
+                row["sk_bd_bits"] = BitConverter.DoubleToInt64Bits(op2.BandDeviation).ToString(); row["sk_unc_tris"] = op2.UncertifiedTriangles; row["sk_band_cert"] = op2.BandCertified;
+                row["sk_tris"] = op2.Result == null ? -1 : op2.Result.TriangleCount; row["sk_evals"] = MeshOffset.ProbeBandEvals; row["sk_queries"] = MeshOffset.ProbeBandQueries;
+            } finally { MeshOffset.ProbeSkipTop = false; MeshOffset.ProbeBandEvals = e0; MeshOffset.ProbeBandQueries = q0; }
+        }
         var st = op.ResultStatus;
         row[p + "status"] = st.ToString();
         row[p + "cell"] = op.UsedCellSize;
