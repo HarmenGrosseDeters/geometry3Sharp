@@ -138,6 +138,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5 * 1000000L, Scaled(five, 8, 1e9, 1e30).PairBudget);
             // (a scale that cannot be reached turns the growth off as well; a budget that is not positive is returned as it is)
             Assert.Equal(1 * 1000000L, Scaled(five, 8, double.PositiveInfinity, 4).PairBudget);
+            Assert.Equal(1 * 1000000L, Scaled(five, 8, 1e30, 4).PairBudget);
             foreach (long bad in new[] { 0L, -1L, long.MinValue }) {
                 var rr = new MeshRoundingRepair(new DMesh3(five)) { MaxPairTests = bad, PairTestsDefectScale = 1e9, PairTestsMaxGrowth = double.PositiveInfinity, PairTestsPartTriangles = 0 };
                 rr.Apply();
@@ -292,6 +293,19 @@ namespace geometry3Sharp.Tests
                 foreach (int t in ts) { Index3i tr = m.GetTriangle(t); p.AppendTriangle(map[tr.c], map[tr.a], map[tr.b]); }
                 Assert.Equal(b, Repair(p, 5000000, 8, 1000).PairBudget);
             }
+        }
+
+        // the cap takes the groups that add most, whatever their numbers (kills "rank by index"): a speck that comes first in the mesh must not take a place
+        [Fact]
+        public void TheCap_DoesNotTakeTheFirstNumberedGroup()
+        {
+            var withSpeck = new DMesh3();
+            AddSpeck(withSpeck, 100);
+            DMesh3 parts = Copies(Defective(), 2);
+            var map = new int[parts.MaxVertexID];
+            foreach (int v in parts.VertexIndices()) map[v] = withSpeck.AppendVertex(parts.GetVertex(v));
+            foreach (int t in parts.TriangleIndices()) { Index3i tr = parts.GetTriangle(t); withSpeck.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            Assert.Equal(Repair(parts, 5000000, 2, 1000).PairBudget, Repair(withSpeck, 5000000, 2, 1000).PairBudget);
         }
     }
 }
