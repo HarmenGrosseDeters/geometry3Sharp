@@ -19,6 +19,32 @@ namespace LigniteDesktop
     }
 
     /// <summary>
+    /// Sub-step arithmetic shared by the auto and manual-belt simulation paths: at most
+    /// <see cref="MaxSubStepSec"/> simulated seconds per sub-step and <see cref="MaxSubStepsPerTick"/> sub-steps per
+    /// tick, so one tick applies at most 192 s (time beyond that is dropped and reported through the applied time).
+    /// </summary>
+    public static class SimSubStepping
+    {
+        public const float MaxSubStepSec = 6f;
+        public const int MaxSubStepsPerTick = 32;
+
+        /// <summary>Number of sub-steps for <paramref name="simDt"/>: clamp(ceil(simDt / 6), 1, 32).</summary>
+        public static int SubStepCount(float simDt)
+            => Math.Clamp((int)MathF.Ceiling(simDt / MaxSubStepSec), 1, MaxSubStepsPerTick);
+
+        /// <summary>Length of each sub-step: min(6, simDt / subSteps).</summary>
+        public static float SubStepDt(float simDt, int subSteps)
+            => MathF.Min(MaxSubStepSec, simDt / subSteps);
+
+        public static int Plan(float simDt, out float subDt)
+        {
+            int n = SubStepCount(simDt);
+            subDt = SubStepDt(simDt, n);
+            return n;
+        }
+    }
+
+    /// <summary>
     /// Runs the open-pit simulation (excavators, exact Boolean cuts, conveyors, spreaders,
     /// delta-tile preparation, and render-snapshot construction) on a dedicated background thread.
     /// The render thread only reads <see cref="LatestSnapshot"/> and <see cref="LatestOverlay"/>
@@ -54,6 +80,10 @@ namespace LigniteDesktop
         int _exclusiveOwnerThreadId = -1;
         int _exclusiveDepth;
         bool _overlayRefreshRequested;
+
+        // Test seam: invoked on the worker thread after it marked itself busy and before it re-checks the pause requests.
+        internal Action BeforePauseRecheckHook;
+        internal int PauseRequestsForTest => Volatile.Read(ref _pauseRequests);
 
         float _pendingRealDt;
         float _timeScale = 40f;
@@ -116,11 +146,14 @@ namespace LigniteDesktop
         public void NotifyRenderFrame(float realDt, float timeScale)
         {
             if (_disposed) return;
+            bool active = _isActive();
             lock (_timingLock) {
-                _pendingRealDt = Math.Min(0.50f, _pendingRealDt + Math.Max(0f, realDt));
+                // Real time of an inactive period is not simulated later: the first tick after start must not
+                // apply up to 0.5 s x scale of stale time.
+                _pendingRealDt = active ? Math.Min(0.50f, _pendingRealDt + Math.Max(0f, realDt)) : 0f;
                 _timeScale = Math.Max(1f, timeScale);
             }
-            if (Volatile.Read(ref _pauseRequests) == 0 && _isActive())
+            if (Volatile.Read(ref _pauseRequests) == 0 && active)
                 _wakeEvent.Set();
         }
 
@@ -375,6 +408,7 @@ namespace LigniteDesktop
                 touched.Clear();
                 float appliedSimDt = 0f;
                 float effectiveScale = timeScale;
+                bool stepFailed = false;
                 try {
                     if (realDt > 1e-5f && _isActive()) {
                         float requestedSimDt = realDt * timeScale;
@@ -384,9 +418,21 @@ namespace LigniteDesktop
                         effectiveScale = appliedSimDt / realDt;
                         Volatile.Write(ref _lastEffectiveTimeScale, effectiveScale);
                     }
+                } catch {
+                    stepFailed = true;
+                    throw;
                 } finally {
                     // Always prepare any tiles mutated before an exception so GPU terrain never drifts from CPU tiles.
-                    PrepareTouchedTiles(touched, sliceEpoch);
+                    // A failure here must not replace the original step exception.
+                    if (stepFailed) {
+                        try {
+                            PrepareTouchedTiles(touched, sliceEpoch);
+                        } catch (Exception prepEx) {
+                            Trace.WriteLine("LigniteDesktop SimulationWorker tile preparation failed after step error: " + prepEx);
+                        }
+                    } else {
+                        PrepareTouchedTiles(touched, sliceEpoch);
+                    }
                 }
 
                 double stepMs = sw.Elapsed.TotalMilliseconds;
@@ -465,6 +511,7 @@ namespace LigniteDesktop
                 // _pendingRealDt so no real time is lost on pause.
                 _pausedEvent.Reset();
                 Thread.MemoryBarrier();
+                BeforePauseRecheckHook?.Invoke();
                 if (Volatile.Read(ref _pauseRequests) > 0 || _disposed) {
                     _pausedEvent.Set();
                     continue;

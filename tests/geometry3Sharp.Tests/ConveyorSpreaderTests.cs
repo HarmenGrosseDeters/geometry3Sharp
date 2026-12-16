@@ -859,8 +859,9 @@ namespace geometry3Sharp.Tests
 
             // On a running worker thread, PublishImmediateSnapshot and ClearPendingUploads MUST require AcquireExclusive
             // (kills mutant removing EnsureExclusiveHeld).
+            int liveActive = 0;
             using var liveWorker = new SimulationWorker<string, string>(
-                isActive: () => false,
+                isActive: () => System.Threading.Volatile.Read(ref liveActive) == 1,
                 getStore: () => store,
                 stepSimulation: (simDt, realDt, touched) => simDt,
                 buildSnapshot: (ver, stepMs, effScale) => $"live-{ver}",
@@ -870,13 +871,23 @@ namespace geometry3Sharp.Tests
             Assert.Throws<InvalidOperationException>(() => liveWorker.PublishImmediateSnapshot("unsafe"));
             Assert.Throws<InvalidOperationException>(() => liveWorker.ClearPendingUploads());
 
+            // Let the live worker apply some simulated time so the reset below is observable (kills mutant keeping the total).
+            System.Threading.Volatile.Write(ref liveActive, 1);
+            liveWorker.NotifyRenderFrame(0.1f, 10f);
+            var applySw = System.Diagnostics.Stopwatch.StartNew();
+            while (liveWorker.TotalAppliedSimSeconds <= 0.0 && applySw.ElapsedMilliseconds < 5000)
+                System.Threading.Thread.Sleep(2);
+            Assert.True(liveWorker.TotalAppliedSimSeconds > 0.0, "Live worker did not apply any time.");
+
             using (liveWorker.AcquireExclusive()) {
+                System.Threading.Volatile.Write(ref liveActive, 0);
                 liveWorker.PublishImmediateSnapshot("safe-snap", "safe-ov");
                 Assert.Equal("safe-snap", liveWorker.LatestSnapshot);
                 Assert.Equal("safe-ov", liveWorker.LatestOverlay);
                 liveWorker.ClearPendingUploads();
                 Assert.Null(liveWorker.LatestSnapshot);
                 Assert.Null(liveWorker.LatestOverlay);
+                Assert.Equal(0.0, liveWorker.TotalAppliedSimSeconds);
             }
 
             // RequestOverlayRefresh must asynchronously produce a new overlay without AcquireExclusive.
@@ -885,6 +896,166 @@ namespace geometry3Sharp.Tests
             while (liveWorker.LatestOverlay == null && sw.ElapsedMilliseconds < 2000)
                 System.Threading.Thread.Sleep(5);
             Assert.NotNull(liveWorker.LatestOverlay);
+        }
+
+        [Fact]
+        public void SimulationWorker_DirtyTileQueue_IsFifoByFirstDirtyTime_NotDictionarySlotOrder()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0, tiles: 2);
+            int[][] steps = { new[] { 0, 1, 2 }, new[] { 0, 3 } };
+            int call = 0;
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    foreach (int t in steps[call++]) touched.Add(t);
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"s{ver}",
+                startThread: false);
+
+            worker.StepOnceForTest(0.1f, 10f);
+            Assert.True(worker.TryDequeueTileSlice(out var first));
+            Assert.Equal(0, first.TileIndex);
+            worker.RecycleTileSlice(first);
+
+            // Tile 0 is dirty again and tile 3 is new: a Dictionary would hand out the freed slot 0 first.
+            worker.StepOnceForTest(0.1f, 10f);
+            var order = new List<int>();
+            while (worker.TryDequeueTileSlice(out var sl)) {
+                order.Add(sl.TileIndex);
+                worker.RecycleTileSlice(sl);
+            }
+            Assert.Equal(new[] { 1, 2, 0, 3 }, order);
+        }
+
+        [Fact]
+        public void SimulationWorker_RealTimeNotifiedBeforePause_IsNotLostWhenWorkerYieldsToExclusive()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var hookEntered = new System.Threading.ManualResetEventSlim(false);
+            var hookRelease = new System.Threading.ManualResetEventSlim(false);
+            double realSum = 0;
+            int ticks = 0;
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    realSum += realDt;
+                    System.Threading.Interlocked.Increment(ref ticks);
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => $"s{ver}");
+
+            int hookCalls = 0;
+            worker.BeforePauseRecheckHook = () => {
+                // Only the first pass: the worker is busy, has not yet re-checked the pause requests.
+                if (System.Threading.Interlocked.Increment(ref hookCalls) != 1) return;
+                hookEntered.Set();
+                hookRelease.Wait(5000);
+            };
+
+            worker.NotifyRenderFrame(0.125f, 2f);
+            Assert.True(hookEntered.Wait(5000), "Worker never reached the pause re-check.");
+
+            var acquired = System.Threading.Tasks.Task.Run(() => {
+                using (worker.AcquireExclusive()) { }
+            });
+            var spin = System.Diagnostics.Stopwatch.StartNew();
+            while (worker.PauseRequestsForTest == 0 && spin.ElapsedMilliseconds < 5000)
+                System.Threading.Thread.SpinWait(100);
+            Assert.True(worker.PauseRequestsForTest > 0);
+            hookRelease.Set();
+            Assert.True(acquired.Wait(5000), "AcquireExclusive did not complete.");
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (worker.CompletedTicks < 1 && sw.ElapsedMilliseconds < 5000)
+                System.Threading.Thread.Sleep(2);
+            Assert.True(worker.CompletedTicks >= 1, "Worker did not apply the notified time after the pause.");
+            Assert.Equal(0.125 * 2.0, worker.TotalAppliedSimSeconds, 6);
+            Assert.Equal(0.125, realSum, 6);
+        }
+
+        [Fact]
+        public void SimulationWorker_RealTimeAccumulatedWhileInactive_IsDroppedOnStart()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            int active = 0;
+            var tickDone = new System.Threading.ManualResetEventSlim(false);
+            float firstRealDt = -1f;
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => System.Threading.Volatile.Read(ref active) == 1,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => {
+                    if (firstRealDt < 0f) firstRealDt = realDt;
+                    return simDt;
+                },
+                buildSnapshot: (ver, stepMs, effScale) => { tickDone.Set(); return $"s{ver}"; });
+
+            for (int i = 0; i < 10; ++i)
+                worker.NotifyRenderFrame(0.1f, 100f);   // 1 s of real time while inactive
+            System.Threading.Volatile.Write(ref active, 1);
+            worker.NotifyRenderFrame(0.016f, 100f);
+            Assert.True(tickDone.Wait(5000), "Worker did not tick after start.");
+            Assert.Equal(0.016f, firstRealDt, 4);
+            Assert.Equal(0.016 * 100.0, worker.TotalAppliedSimSeconds, 4);
+        }
+
+        [Fact]
+        public void SimulationWorker_TileSlicePreparationFailure_DoesNotHideStepException()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            int errors = 0;
+            using var worker = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => throw new InvalidOperationException("prepare-failed"),
+                stepSimulation: (simDt, realDt, touched) => throw new InvalidOperationException("step-failed"),
+                buildSnapshot: (ver, stepMs, effScale) => $"s{ver}",
+                onWorkerError: _ => errors++,
+                startThread: false);
+
+            worker.StepOnceForTest(0.016f, 40f);
+            Assert.Equal("step-failed", worker.LastError);
+            Assert.Equal(1, worker.ErrorCount);
+            Assert.Equal(1, errors);
+
+            // A preparation failure without a step failure is still reported.
+            using var worker2 = new SimulationWorker<string, string>(
+                isActive: () => true,
+                getStore: () => throw new InvalidOperationException("prepare-failed"),
+                stepSimulation: (simDt, realDt, touched) => simDt,
+                buildSnapshot: (ver, stepMs, effScale) => $"s{ver}",
+                startThread: false);
+            worker2.StepOnceForTest(0.016f, 40f);
+            Assert.Equal("prepare-failed", worker2.LastError);
+            Assert.Equal(1, worker2.ErrorCount);
+        }
+
+        [Fact]
+        public void SimSubStepping_CapsSubStepAt6Seconds_And32SubStepsPerTick()
+        {
+            // x3000 on a lagging 0.5 s frame: 1500 s requested, 32 x 6 s = 192 s applied (no 46.9 s sub-steps).
+            int n = SimSubStepping.Plan(0.5f * 3000f, out float subDt);
+            Assert.Equal(32, n);
+            Assert.Equal(6f, subDt);
+            Assert.Equal(192f, n * subDt);
+
+            // Below the cap the whole request is applied, split into the fewest sub-steps of at most 6 s.
+            n = SimSubStepping.Plan(0.7f, out subDt);
+            Assert.Equal(1, n);
+            Assert.Equal(0.7f, subDt);
+            n = SimSubStepping.Plan(12f, out subDt);
+            Assert.Equal(2, n);
+            Assert.Equal(6f, subDt);
+            n = SimSubStepping.Plan(13f, out subDt);
+            Assert.Equal(3, n);
+            Assert.Equal(13f / 3f, subDt);
+            n = SimSubStepping.Plan(192f, out subDt);
+            Assert.Equal(32, n);
+            Assert.Equal(6f, subDt);
+            n = SimSubStepping.Plan(0.001f, out subDt);
+            Assert.Equal(1, n);
+            Assert.Equal(0.001f, subDt);
         }
 
         [Fact]

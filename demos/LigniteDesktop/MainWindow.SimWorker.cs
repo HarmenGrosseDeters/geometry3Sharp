@@ -183,16 +183,13 @@ namespace LigniteDesktop
 
         float StepSimulationOnWorker(float simDt, float realDt, HashSet<int> touchedTiles)
         {
-            const float maxSubStepSec = 6f;
-            const int maxSubStepsPerTick = 32;
             var store = _store;
             if (store == null || simDt <= 0f) return 0f;
 
             if (_auto.IsActive) {
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
-                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
-                float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
+                int targetSubSteps = SimSubStepping.Plan(simDt, out float subDt);
                 float subRealDt = realDt / targetSubSteps;
                 if (store.DigMode == DigMode.ExactBoolean) {
                     int maxSubSteps = Math.Min(targetSubSteps, 4);
@@ -218,8 +215,7 @@ namespace LigniteDesktop
 
             if (_auto.FreezesBelts || !_conveyorEnabled || _conveyor.Segments.Count == 0) return 0f;
 
-            int mSub = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
-            float mSubDt = MathF.Min(maxSubStepSec, simDt / mSub);
+            int mSub = SimSubStepping.Plan(simDt, out float mSubDt);
             var hero = Volatile.Read(ref _heroPose);
             _conveyor.UpdateExcavatorTail(store, new Vector2(hero.X, hero.Y), hero.Yaw);
             float mApplied = 0f;
