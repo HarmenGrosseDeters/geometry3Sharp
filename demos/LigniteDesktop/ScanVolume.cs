@@ -38,6 +38,8 @@ namespace LigniteDesktop
             public double GridVolume;
             public double Seconds;
             public int InputPoints;
+            /// <summary> area (m2) of the cells without a scan point: filled from the nearest cells for the wrap, reported so that a caller sees how much of the surface is not measured </summary>
+            public double GapAreaM2;
             /// <summary> empty when closed, manifold and free of self-intersections (MeshRobustRepair.NotCleanReason) </summary>
             public string NotClean;
             public bool Ok => Status == MeshAlphaWrap.WrapStatus.Success && Mesh != null && string.IsNullOrEmpty(NotClean);
@@ -114,7 +116,7 @@ namespace LigniteDesktop
             var sw = Stopwatch.StartNew();
             wrap.Compute();
             sw.Stop();
-            var res = new Result { Status = wrap.Status, Mesh = wrap.Result, GridVolume = grid, Seconds = sw.Elapsed.TotalSeconds, InputPoints = input.Count };
+            var res = new Result { GapAreaM2 = empty * w.Cell * w.Cell, Status = wrap.Status, Mesh = wrap.Result, GridVolume = grid, Seconds = sw.Elapsed.TotalSeconds, InputPoints = input.Count };
             if (wrap.Result != null) {
                 res.NotClean = MeshRobustRepair.NotCleanReason(wrap.Result) ?? "";
                 res.Volume = VolumeAbout(wrap.Result, new Vector3d(w.X0 + w.Size / 2, w.Y0 + w.Size / 2, datumZ));
@@ -183,12 +185,37 @@ namespace LigniteDesktop
             return t.Compute() && t.Status == TerrainGridTinStatus.Ok ? t.Result : null;
         }
 
-        /// <summary> 2.5D dual contouring straight from the points (no grid snapping): sharp crests and toes, quadtree merge by <paramref name="tolerance"/> (RMS distance). Null if it fails. </summary>
-        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance)
+        /// <summary> The scan plus one point at the filled height in every cell without a point (the same fill as the wrap's block); <paramref name="gapAreaM2"/> is the area of those cells. </summary>
+        public static List<Vector3d> FillGaps(IReadOnlyList<Vector3d> scan, Window w, out double gapAreaM2)
         {
-            var d = new TerrainDualContouring(scan) { CellSize = w.Cell, Tolerance = tolerance };
+            int empty = CellHeights(scan, w, out double[,] cz);
+            var has = new bool[w.N, w.N];
+            foreach (Vector3d p in scan) {
+                int i = (int)Math.Floor((p.x - w.X0) / w.Cell), j = (int)Math.Floor((p.y - w.Y0) / w.Cell);
+                if (i >= 0 && j >= 0 && i < w.N && j < w.N) has[i, j] = true;
+            }
+            var pts = new List<Vector3d>(scan);
+            for (int i = 0; i < w.N; i++) for (int j = 0; j < w.N; j++)
+                if (!has[i, j]) pts.Add(new Vector3d(w.X0 + (i + 0.5) * w.Cell, w.Y0 + (j + 0.5) * w.Cell, cz[i, j]));
+            gapAreaM2 = empty * w.Cell * w.Cell;
+            return pts;
+        }
+
+        /// <summary>
+        /// 2.5D dual contouring straight from the points (no grid snapping): sharp crests and toes, quadtree merge by <paramref name="tolerance"/> (RMS distance). The dual
+        /// contouring covers only where there are points; with <paramref name="fillGaps"/> (default) the empty cells are filled as for the wrap, and <paramref name="gapAreaM2"/>
+        /// says how much area that was (interim until the library reports uncovered area, #2974). Null if it fails.
+        /// </summary>
+        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance, out double gapAreaM2, bool fillGaps = true)
+        {
+            List<Vector3d> input = scan;
+            if (fillGaps) input = FillGaps(scan, w, out gapAreaM2);
+            else { int e = CellHeights(scan, w, out _); gapAreaM2 = e * w.Cell * w.Cell; }
+            var d = new TerrainDualContouring(input) { CellSize = w.Cell, Tolerance = tolerance };
             return d.Compute() ? d.Result : null;
         }
+
+        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance) { return DualContour(scan, w, tolerance, out _); }
 
         /// <summary> Volume of a height-field mesh above the datum (sum of the prisms under its triangles) and its footprint; flipped = triangles that are not counter-clockwise seen from above. </summary>
         public static double HeightFieldVolume(DMesh3 mesh, double datumZ, out double footprint, out int flipped)

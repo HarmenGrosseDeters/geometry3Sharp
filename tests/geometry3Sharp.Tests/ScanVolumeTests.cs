@@ -164,6 +164,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void DualContour_ReportsTheGapArea_AndTheFillCoversIt()
+        {
+            var w = new ScanVolume.Window(E0, N0, 128, 4);
+            var scan = ScanVolume.SimulateScan(BenchedPit(w), w, 0.06, 5)
+                .Where(p => !(p.x > E0 + 40 && p.x < E0 + 72 && p.y > N0 + 40 && p.y < N0 + 72)).ToList();   // a 32 x 32 m patch without points (8 x 8 cells, a building)
+            var mid = new Vector3d(E0 + 56, N0 + 56, 0);
+            DMesh3 filled = ScanVolume.DualContour(scan, w, 0.15, out double gapFilled);
+            DMesh3 open = ScanVolume.DualContour(scan, w, 0.15, out double gapOpen, fillGaps: false);
+            Assert.InRange(gapFilled, 32 * 32 - 4 * 4 * 8, 32 * 32 + 4 * 4 * 8);   // the patch edge is not cell aligned: 8 x 8 cells plus or minus one row
+            Assert.Equal(gapFilled, gapOpen);
+            Assert.NotNull(ScanVolume.HeightLookup(filled, w)(mid.x, mid.y));
+            Assert.NotNull(open);   // without the fill the library may or may not bridge a gap, depending on the cells around it (the real 500 m window left one uncovered): only the reported area is certain
+            ScanVolume.HeightFieldVolume(filled, 0, out _, out int flipped);
+            Assert.Equal(0, flipped);
+        }
+
+        [Fact]
+        public void FillGaps_AddsOnePointPerEmptyCell_AtTheFilledHeight_AndReportsTheArea()
+        {
+            var w = new ScanVolume.Window(E0, N0, 8, 2);
+            var scan = new List<Vector3d> { new Vector3d(E0 + 1, N0 + 1, 10), new Vector3d(E0 + 7, N0 + 7, 20) };
+            var filled = ScanVolume.FillGaps(scan, w, out double area);
+            Assert.Equal(14 * 4, area);
+            Assert.Equal(2 + 14, filled.Count);
+            Assert.Contains(filled, p => p.x == E0 + 3 && p.y == N0 + 1 && p.z == 10);   // cell (1,0): nearest ring has only the point of cell (0,0)
+        }
+
+        [Fact]
         public void HeightFieldPaths_GiveTheSameMeshInTheUtmFrameAndAfterATranslation()
         {
             var w = new ScanVolume.Window(E0, N0, 128, 4);
