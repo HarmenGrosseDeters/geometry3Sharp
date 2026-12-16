@@ -20,6 +20,8 @@ namespace gs
             public readonly List<int> R = new List<int>(), C = new List<int>(); public readonly List<double> V = new List<double>();
             public void Add(int r, int c, double v) { R.Add(r); C.Add(c); V.Add(v); }
         }
+        public double RoundedSeamResidual; public int RoundedSeamBad, RoundedFlipOnBadSeam;
+        List<int> seamListF; Func<int, int, int> cornerOfF;
         Acc acc; double[] rhs0; int nVarSaved; int[] coneClassVars; int[] coneCanonVars; int firstTVar;
         public double RoundedFlippedAreaShare; public int RoundedFlippedFaces; public int RoundBatches; public double MaxRoundShift; public bool Rounded;
 
@@ -77,8 +79,8 @@ namespace gs
             }
             var classId = new Dictionary<int, int>(); ClassOfCorner = new int[3 * maxT];
             foreach (int t in m.TriangleIndices()) for (int k = 0; k < 3; ++k) { int r = find(3 * t + k); if (!classId.TryGetValue(r, out int c)) { c = classId.Count; classId[r] = c; } ClassOfCorner[3 * t + k] = c; }
-            Classes = classId.Count;
-            var seamList = seam.OrderBy(x => x).ToList();
+            Classes = classId.Count; cornerOfF = cornerOf;
+            var seamList = seam.OrderBy(x => x).ToList(); seamListF = seamList;
             int nVar = 2 * (Classes + seamList.Count);
             var chol = new Acc();
             var rhs = new double[nVar];
@@ -245,6 +247,19 @@ namespace gs
                 if (!(det > 0)) { ++RoundedFlippedFaces; fa += area; LastRoundedFlipped.Add(t); }
             }
             RoundedFlippedAreaShare = ta > 0 ? fa / ta : 0; Rounded = true;
+            // spike: seam residual of the rounded solution (does the penalty hold after pinning?)
+            RoundedSeamResidual = 0; RoundedSeamBad = 0; RoundedFlipOnBadSeam = 0; var badTri = new HashSet<int>();
+            for (int i = 0; i < seamListF.Count; ++i) {
+                int e = seamListF[i]; Index2i et = Mesh.GetEdgeT(e), ev = Mesh.GetEdgeV(e); int rho = im.PLift[e] + Psi[et.a] - Psi[et.b]; double worst = 0;
+                for (int s2 = 0; s2 < 2; ++s2) {
+                    int v = s2 == 0 ? ev.a : ev.b; int c1 = ClassOfCorner[cornerOfF(et.a, v)], c2 = ClassOfCorner[cornerOfF(et.b, v)];
+                    Rot(-rho * RotationSenseForTest, x[2 * c1], x[2 * c1 + 1], out double rx, out double ry);
+                    worst = Math.Max(worst, Math.Max(Math.Abs(x[2 * c2] - rx - x[2 * (Classes + i)]), Math.Abs(x[2 * c2 + 1] - ry - x[2 * (Classes + i) + 1])));
+                }
+                RoundedSeamResidual = Math.Max(RoundedSeamResidual, worst);
+                if (worst > 0.05) { ++RoundedSeamBad; badTri.Add(et.a); badTri.Add(et.b); }
+            }
+            foreach (int t in LastRoundedFlipped) if (badTri.Contains(t)) ++RoundedFlipOnBadSeam;
             return true;
         }
 
