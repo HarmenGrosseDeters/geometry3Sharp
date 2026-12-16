@@ -423,3 +423,17 @@ Throttling (R2) smooths that limit but cannot lift it. Only a balanced fleet or 
 
 R1 is kept: it removes the pass-through, with no regression. Weak point: one run. The takeover share is a geotechnical deviation (clay and topsoil
 dumped by the other spreader) that a real operation would limit; it is booked, not bounded.
+
+### 9.10 Step R2, throttle instead of stop: pre-registration (2026-12-16, before any measurement)
+
+Real excavators set their slew speed from the measured belt load (SICK volume-flow note; Wikipedia). The demo stops an excavator dead when its face
+belt buffer is full, and lets it dig at full rate again once there is room. R2 (`AutoExcavatorUnit.ThrottleToBelt`, default on) scales the
+excavator's dig rate by the free part of its face-belt buffer: full rate up to half full, then linearly down to zero at full. The interlock stays
+as the backstop. The time at reduced rate is booked as throttled time (equivalent full-stop hours), not as blocked time. Built on R1 (PR 2943).
+
+Measured with the same UI 24 h `--trace` run, against R1 (9.9):
+- **Pass:** excavator blocked hours fall by at least 70 % (from 6.30 h); excavated volume at least 99 % of R1 (291,069 m3); mass balance closes;
+  overhang columns 0. Throttled hours are reported. They are expected to be about the blocked hours they replace, because the limit is capacity.
+- **Canary:** `--no-throttle` reproduces the R1 run (7181 cuts, 294,009 m3).
+- **Kill:** if blocked hours fall by less than 30 %, stop and re-check (for example, cut packets larger than the buffer would defeat any throttle).
+- **Mutant:** throttle factor fixed at 1 must bring the blocked hours back.
