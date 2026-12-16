@@ -124,6 +124,24 @@ static class Program
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
             Measure(row, mesh, result, diag, budget);
+            if (repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er) && er is string ers && ers.StartsWith("volume differs"))) {
+                // (A/B of #2427 OpenInputMinOccupiedIoU) the same Apply with the option at 0.99 and 0.95; the fields of the Apply are prefixed oi99_ / oi95_
+                foreach (double thr in new[] { 0.99, 0.95 }) {
+                    string pre = thr == 0.99 ? "oi99_" : "oi95_";
+                    try {
+                        var r2 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, OpenInputMinOccupiedIoU = thr };
+                        var sw2 = Stopwatch.StartNew();
+                        bool ok2 = r2.Apply();
+                        var sub = new Dictionary<string, object> { ["apply_ms"] = sw2.ElapsedMilliseconds, ["apply"] = ok2, ["path"] = r2.ResultPath.ToString(), ["reason"] = Head(r2.ResultReason), ["exact_reason"] = Head(r2.ExactResolveReason), ["tris_out"] = r2.Mesh?.TriangleCount ?? 0, ["repair_iou"] = r2.RepairVolumeIoU };
+                        if (ok2 && r2.Mesh != null && r2.Mesh.TriangleCount > 0) {
+                            string nc2 = MeshRobustRepair.NotCleanReason(r2.Mesh, true);
+                            if (!string.IsNullOrEmpty(nc2)) sub["not_clean"] = Head(nc2);
+                            Measure(sub, mesh, r2.Mesh, diag, budget);
+                        }
+                        foreach (var kv in sub) row[pre + kv.Key] = kv.Value;
+                    } catch (Exception e2) { row[pre + "error"] = Head(e2.GetType().Name + ": " + e2.Message); }
+                }
+            }
             Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
