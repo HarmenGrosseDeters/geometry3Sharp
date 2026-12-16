@@ -1375,6 +1375,8 @@ namespace LigniteDesktop
         static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
 
         /// <summary> the repair's result may add at most <see cref="OverhangToleranceM2"/> of overhang in either stage; G3_DIG_NOFOLDGUARD switches the test off for an A/B run </summary>
+        // (G3_DIG_FOLDREJECT=1: the repair refuses single edits that fold the surface, #2904; default off until measured)
+        static readonly bool FoldReject = Environment.GetEnvironmentVariable("G3_DIG_FOLDREJECT") == "1";
         static readonly bool StageFoldGuard = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDGUARD") == null;
 
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
@@ -1407,7 +1409,7 @@ namespace LigniteDesktop
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
                 LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
-                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
+                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -1425,7 +1427,7 @@ namespace LigniteDesktop
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
                     LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
+                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
                 };
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
@@ -1440,7 +1442,8 @@ namespace LigniteDesktop
                         repair = new MeshRoundingRepair(res) {
                             SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                             FixedVertexF = OnSeam,
-                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                            RejectFoldingEdits = FoldReject
                         };
                         repair.Apply();
                     }
