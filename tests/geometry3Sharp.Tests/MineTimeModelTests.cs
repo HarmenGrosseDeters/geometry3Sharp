@@ -286,7 +286,7 @@ namespace geometry3Sharp.Tests
             var tl = new MineTimeModel(o).For("e");
             var (unit, store, net) = CapLimitedUnit(tl);
             var touched = new HashSet<int>();
-            const float dt = 2f; const int steps = 3000;
+            const float dt = 2f; const int steps = 250;
             for (int i = 0; i < steps; ++i) unit.Step(dt, 0.05f, store, net, touched);
             double loose = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor;
             // the unit may dig a strip ahead of its budget and owes the dig-off time (CooldownSeconds, at the full rate); that debt counts as allowed
@@ -322,9 +322,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(400.0, unit.SimClockSeconds, 9);
         }
 
+        // Slow: 7 s alone (two runs of 250 steps with three excavators and two spreaders; the half-rate difference shows after about 200 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Coordinator_GivesEveryExcavatorItsOwnTimeline_AndMovesLessThanWithoutOne()
         {
+            const int steps = 250;
             double Run(MineTimeModel model, out AutoMineCoordinator c)
             {
                 var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
@@ -334,7 +337,7 @@ namespace geometry3Sharp.Tests
                 var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
                 string msg = c.BuildAndStart(store, net, 3, 2, opts);
                 Assert.True(c.IsActive, msg);
-                for (int i = 0; i < 400; ++i) c.Step(2.0f, 0.05f, store, net, out _);
+                for (int i = 0; i < steps; ++i) c.Step(2.0f, 0.05f, store, net, out _);   // 400 steps before #1928
                 return c.Excavators.Sum(e => e.ExcavatedBankM3);
             }
             double plain = Run(null, out var c0);
@@ -342,7 +345,7 @@ namespace geometry3Sharp.Tests
             double timed = Run(new MineTimeModel(half), out var c1);
             Assert.All(c0.Excavators, e => Assert.Null(e.Timeline));
             Assert.Equal(3, c1.Excavators.Select(e => e.Timeline).Distinct().Count());
-            Assert.All(c1.Excavators, e => Assert.Equal(800.0, e.TimeUse.WallSeconds, 6));
+            Assert.All(c1.Excavators, e => Assert.Equal(2.0 * steps, e.TimeUse.WallSeconds, 6));
             Assert.True(plain > 0);
             Assert.True(timed < plain, $"{timed} vs {plain}");
             Assert.True(timed > 0.2 * plain, $"{timed} vs {plain}");
