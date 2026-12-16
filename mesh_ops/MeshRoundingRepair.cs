@@ -209,7 +209,7 @@ namespace g3
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
         /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
-        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The sign is exact; the areas are compared in doubles. The decision is exact (no tolerance), per edit; the rest of the repair continues, so a fold-free
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is a double heuristic that only refuses (it never commits an edit). The decision is per edit; the rest of the repair continues, so a fold-free
         /// result costs no cut. Default false: output as before, bit for bit.
         /// </summary>
         public bool RejectFoldingEdits = false;
@@ -4880,6 +4880,7 @@ namespace g3
             lastEvalCached = false;
             rejectedBy = RejectNoGain;
             if (RejectFoldingEdits && edit_adds_down_facing()) {
+                // (a refused edit returns before diag_note: the diagnostics do not count it; FoldEditsRejected does)
                 FoldEditsRejected++;
                 return false;
             }

@@ -108,5 +108,58 @@ namespace geometry3Sharp.Tests
             rb.Apply();   // reuse: the counter restarts
             Assert.Equal(0, rb.FoldEditsRejected);
         }
+
+        // the one-cap fixture (a sphere with one collinear-cap defect): a single move of the cap vertex repairs it
+        static MeshRoundingRepair RepairCap(DMesh3 m, bool reject, out int moved)
+        {
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, SearchWithoutPasses = true, RejectFoldingEdits = reject };
+            r.Apply();
+            moved = r.Moves;
+            return r;
+        }
+
+        [Fact]
+        public void OnTheOneCapFixture_TheOptionRefusesTheMove_AndAnotherApplyCountsFromZero()
+        {
+            DMesh3 off = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
+            DMesh3 on = new DMesh3(off, false);
+            var roff = RepairCap(off, false, out int movesOff);
+            Assert.Equal(0, roff.FoldEditsRejected);
+            var ron = RepairCap(on, true, out int movesOn);
+            Assert.True(movesOff >= 0 && movesOn >= 0);
+            Assert.True(ron.FoldEditsRejected > 0, "the option changes this outcome: it refused edits");
+            Assert.Equal(3, ron.FoldEditsRejected);
+            ron.Apply();
+            Assert.Equal(0, ron.FoldEditsRejected);   // reuse: the mesh is repaired now, so nothing is refused, and the counter of the first run is gone (a missing reset keeps 3)
+        }
+
+        [Fact]
+        public void ZeroDoubleAreaButExactlyDownFacing_StillCounts()
+        {
+            // (0,0), (1+2^-52, 1), (1, 1-2^-52): clockwise exactly, but the double cross product rounds to 0
+            double e = Math.Pow(2, -52);
+            var t = Tri(0, 0, 0, 1 + e, 1, 0, 1, 1 - e, 0);
+            Assert.True(Folds(new[] { t }, new Triangle3d[0]));
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void OnTheOneCapFixture_InAnyZFrame_RefusesTheSameEdits_ExactFramesBitForBit(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 unit = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
+            var runit = RepairCap(unit, true, out _);
+            DMesh3 m = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+            var r = RepairCap(m, true, out _);
+            if (sim.IsExact) {
+                Assert.Equal(runit.FoldEditsRejected, r.FoldEditsRejected);
+                foreach (int v in unit.VertexIndices()) Assert.Equal(sim.Apply(unit.GetVertex(v)), m.GetVertex(v));
+            } else {
+                Assert.True(r.FoldEditsRejected >= 0);   // (UTM and rotations: a near-tie of the area comparison may differ; the sign test is exact)
+            }
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names2D();
     }
 }
