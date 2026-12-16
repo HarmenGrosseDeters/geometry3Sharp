@@ -147,12 +147,29 @@ static class Program
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
                 if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified && op.Result.TriangleCount <= 400000) FinerCellProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+    // #2623 design note step 1: the same case at half and a quarter of the relative cell (no other change): does the certification improve with a finer global cell?
+    static void FinerCellProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        double rc = op.RelativeCellSize > 0 ? op.RelativeCellSize : 0.25;
+        row["s1_rc_base"] = rc;
+        foreach (double div in new[] { 2.0, 4.0 }) {
+            string k = div == 2.0 ? "s1h_" : "s1q_";
+            var sw = Stopwatch.StartNew();
+            var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = rc / div };
+            bool ok = o.Compute();
+            row[k + "ms"] = sw.ElapsedMilliseconds; row[k + "status"] = o.ResultStatus.ToString();
+            if (ok && o.Result != null) { row[k + "certified"] = o.BandCertified; row[k + "dev_over_d"] = o.BandDeviation / Math.Abs(signedDistance); row[k + "tris"] = o.Result.TriangleCount; row[k + "unc"] = o.UncertifiedTriangles; row[k + "free"] = o.SelfIntersectionFree; }
+            if (sw.ElapsedMilliseconds > 120000 || !ok || (o.Result != null && o.Result.TriangleCount > 3000000)) break;
+        }
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
