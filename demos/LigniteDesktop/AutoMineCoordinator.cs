@@ -1691,6 +1691,7 @@ namespace LigniteDesktop
                 } else {
                     float bestScore = float.MinValue;
                     foreach (var d in dumpCandidates) {
+                        if (recult && !IsRecultStand(store, d.pos)) continue;
                         if (opt.SelectedBenches.Any(b => Vector2.Distance(b.BenchLine[0], d.pos) < minBenchDumpSep)) continue;
                         if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(550f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
@@ -1935,7 +1936,7 @@ namespace LigniteDesktop
 
                         float score;
                         if (recult) {
-                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
+                            if (MathF.Abs(dropTowardPit) > 12f || !IsRecultStand(store, d.pos)) continue;
                             score = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
                         } else {
                             if (dropTowardPit < 8f) continue;
@@ -2502,6 +2503,44 @@ namespace LigniteDesktop
         public const int DumpCandidatesMeasured = 16;
         /// <summary> measured fill room (loose m3) of each spreader's dump bench when Auto Mode started (<see cref="DumpRoomM3"/>) </summary>
         public List<double> DumpRoomAtStartM3 { get; } = new List<double>();
+
+        /// <summary> a recultivation (high-dump) spreader stands on dumped or mined ground at least this far below the plateau (<see cref="PlateauZ"/>) </summary>
+        public const float RecultMinBelowPlateauM = 25f;
+        /// <summary> ... and at most this far below it (deeper ground belongs to the low-dump spreaders) </summary>
+        public const float RecultMaxBelowPlateauM = 150f;
+        /// <summary> half size of the square window <see cref="PlateauZ"/> looks at </summary>
+        public const float PlateauWindowM = 3000f;
+
+        /// <summary>
+        /// Height of the unmined plateau around <paramref name="p"/>: the most common height (2 m bins, 50 m sample grid) in a window of
+        /// +-<see cref="PlateauWindowM"/> clipped to the block. Unmined plateau is the one level that covers much ground; the pit's heights spread over
+        /// hundreds of metres and an outer dump is small. Local, because the Hambach plateau falls ~40 m across the block; not
+        /// <see cref="DgmTileStore.ZRef"/> (90th percentile), which lies on the outer dump's crown there (211 m vs a ~80-115 m plateau); and not the highest
+        /// ground nearby, which next to an outer dump makes plateau look like pit.
+        /// </summary>
+        public static float PlateauZ(DgmTileStore store, Vector2 p)
+        {
+            if (store == null || store.Tiles == null) return 0f;
+            float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
+            float x0 = MathF.Max(0f, p.X - PlateauWindowM), x1 = MathF.Min(w - 1f, p.X + PlateauWindowM);
+            float y0 = MathF.Max(0f, p.Y - PlateauWindowM), y1 = MathF.Min(h - 1f, p.Y + PlateauWindowM);
+            var counts = new Dictionary<int, int>();
+            for (float y = y0; y <= y1; y += 50f)
+                for (float x = x0; x <= x1; x += 50f) {
+                    int bin = (int)MathF.Floor(store.SampleHeight(x, y) / 2f);
+                    counts[bin] = counts.TryGetValue(bin, out int c) ? c + 1 : 1;
+                }
+            int best = 0, bestN = -1;
+            foreach (var kv in counts) if (kv.Value > bestN || (kv.Value == bestN && kv.Key > best)) { best = kv.Key; bestN = kv.Value; }
+            return best * 2f + 1f;
+        }
+
+        /// <summary> whether <paramref name="p"/> is a stand for the recultivation spreader: inside the pit (on mined or dumped ground), not on unmined plateau </summary>
+        internal static bool IsRecultStand(DgmTileStore store, Vector2 p)
+        {
+            float d = PlateauZ(store, p) - store.SampleHeight(p.X, p.Y);
+            return d >= RecultMinBelowPlateauM && d <= RecultMaxBelowPlateauM;
+        }
 
         /// <summary>
         /// Picks a dump bench from scored candidates: the <see cref="DumpCandidatesMeasured"/> best-scored candidates are measured in score order (ties keep

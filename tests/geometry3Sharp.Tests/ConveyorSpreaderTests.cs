@@ -3499,5 +3499,37 @@ namespace geometry3Sharp.Tests
             // and the auto layout uses it (switch on by default)
             Assert.True(new AutoMineCoordinator().LevelSpreaderTrack);
         }
+
+        [Fact]
+        public void DumpLayout_PutsTheRecultivationSpreaderInsideThePit_NotOnThePlateau()
+        {
+            // Hambach in small: an 80 m plateau, a pit, and an outer dump crown high enough to lift ZRef (90th percentile) far above the plateau. With the
+            // old rule (recultivation stands at z >= ZRef - 140, dump candidates below ZRef - 30) the high-dump spreader stood on the unmined plateau.
+            const int T = DgmTileStore.TileSize;
+            var raw = new float[4][];   // 2 x 2 tiles, index ty * 2 + tx with ty from the south, rows north first
+            for (int t = 0; t < 4; ++t) {
+                raw[t] = new float[T * T];
+                for (int row = 0; row < T; ++row)
+                    for (int col = 0; col < T; ++col)
+                {
+                    int x = (t % 2) * T + col, y = (t / 2) * T + (T - 1 - row);
+                    bool innerDump = x >= 600 && x < 1600 && y >= 700 && y < 1500;   // the pit, partly refilled: an inner dump surface 50 m below the plateau
+                    raw[t][row * T + col] = y < 400 ? 140f : innerDump ? 30f : 80f;  // the outer dump crown: the south 400 m, 20 % of the block
+                }
+            }
+            raw[2][(T - 1 - 100) * T + 850] = -45f;   // height range for the pit floor (at 850, 1100, carved below anyway)
+            var store = DgmTileStore.FromRasterTiles(2, 2, raw, 0, 0, "test");
+            store.CarveSector(850.0, 1100.0, 0.0, Math.PI, Math.PI, 0.0, 200.0, -40.0, 120.0, 0.8, out _);   // the working pit
+            Assert.True(store.ZRef > 130.0, $"canary: ZRef {store.ZRef} must lie on the crown, not on the plateau");
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            string msg = coord.BuildAndStart(store, new ConveyorNetwork(), 2, 2, opts);
+            Assert.True(coord.IsActive, msg);
+            var (_, _, recult, _) = coord.Spreaders[1];
+            Assert.Equal(DumpMode.Hochschuettung, recult.Mode);
+            float z = store.SampleHeight(recult.Pos.X, recult.Pos.Y);
+            Assert.True(z <= 60f, $"recultivation spreader at {recult.Pos} z {z:F1}: on the 80 m plateau");
+            Assert.Equal(81f, AutoMineCoordinator.PlateauZ(store, recult.Pos));   // the plateau, not the crown (ZRef)
+        }
 }
 }

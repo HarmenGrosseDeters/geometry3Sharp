@@ -317,3 +317,20 @@ UI-matched 24 h (`record --ui`, exact dig, planned blocks):
 The layout rule does what it claims: the deep-dump spreader now travels along its bench. It does not pass check 1 of 9.3: Absetzer_1 is stalled for 16 % of the run, twice as long as before, on a bench with less room. Cause not yet measured. Candidates: the shorter bench fills sooner, and there is still no planned shift. Next comes the rest of 9.2: blocks with target surfaces and a planned shift. The refusals are a separate finding (the reach check judged a steeper face than the cut gets; separate PR).
 
 A 3 h `record --ui --trace` run reports the same critical outside-basin anomaly with and without the rule. Absetzer_2, the recultivation high dump, stands on the unmined plateau from t = 0. That comes from where its dump bench is chosen, not from the crawler track: a separate defect.
+
+### 9.5 Recultivation spreader start stand (2026-12-16)
+
+Cause of the outside-basin anomaly: the recultivation candidates had to lie at z >= ZRef - 140 m, and every dump candidate below ZRef - 30 m. ZRef is the
+90th height percentile. On the 10 km Hambach block it is 211 m, on the outer dump's crown, while the plateau is ~80-115 m (it falls ~40 m across
+the block). So the whole plateau counted as "in the pit", and the flat-ground score put Absetzer_2 on unmined plateau (z 81 m, nothing higher within 400 m).
+
+Rule: a recultivation stand lies 25-150 m below the local plateau (`AutoMineCoordinator.PlateauZ`, the most common height in a +-3 km window, 2 m bins).
+A local level was chosen because a single height fails on the tilted plateau (block mode 103 m vs 80 m at the old stand). The highest ground nearby (the
+trace detector's measure) was not used, because next to an outer dump it makes plateau look like pit. The rule applies in `BuildAndStart` and `StartOptimized`.
+
+Results: the Hambach UI 3 h trace has 0 anomalies, and Absetzer_2 starts at z -62 m, 33 m below the 400 m ring. Test
+`DumpLayout_PutsTheRecultivationSpreaderInsideThePit_NotOnThePlateau` (plateau + outer dump crown that lifts ZRef + inner dump terrace) fails on the
+old rule. Mutants killed: old filter restored, minimum depth 0.
+
+Weak point: if no candidate qualifies, the seed fall-back is unchecked and may still be plateau. The window mode assumes plateau is the most common level
+within 3 km, which can fail deep inside a pit larger than the window.
