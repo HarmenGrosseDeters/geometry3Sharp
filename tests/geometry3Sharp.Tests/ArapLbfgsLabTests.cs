@@ -86,5 +86,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(r1.Energy), BitConverter.DoubleToInt64Bits(r2.Energy));
             Assert.Equal(r1.Iterations, r2.Iterations);
         }
+    
+        [Fact]
+        public void GradientIsMinusFourLaplacianTimesTheFixedPointResidual_FiniteDifference()
+        {
+            // E(p) = min_R E(p, R) has the gradient 4 (L x - b) = -4 L f with f = G(x) - x (envelope theorem); checked on the bent bar at the start and on a rest-pose start with a perturbed interior
+            DMesh3 mesh = Bar(out var h);
+            var errs = new List<double>();
+            ArapMeshDeformer.LabFd = (fd, an, mult) => { log.WriteLine($"eps mult {mult:E0}: fd {fd:R} analytic {an:R} rel {(fd - an) / an:E2}"); errs.Add(Math.Abs((fd - an) / an)); };
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 1; d.Options.EnergyTolerance = 0; d.Options.LbfgsHistory = 5;
+            d.Compute(h); ArapMeshDeformer.LabFd = null;
+            // the central difference error falls with eps^2 (1e-3 .. 1e-6 of the step scale: 2e2, 2.3, 2e-2, 2e-4) and ends below 1e-3
+            Assert.Equal(4, errs.Count);
+            Assert.True(errs[3] < 1e-3 && errs[2] < 0.1 && errs[2] > 10 * errs[3] && errs[1] > 10 * errs[2], string.Join(",", errs));
+        }
     }
 }

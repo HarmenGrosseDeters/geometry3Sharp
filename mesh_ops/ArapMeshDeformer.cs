@@ -254,6 +254,8 @@ namespace g3
         /// </summary>
         /// <summary>LAB ONLY (#2655 study): when set, every iteration appends (energy, timestamp).</summary>
         [ThreadStatic] public static List<(double energy, long ticks)> LabTrace;
+        /// <summary>LAB ONLY: when set, at iteration 0 it receives (central finite difference of E along a fixed direction d, analytic -4 f^T L d, |d|), E in the solver's own coordinates.</summary>
+        [ThreadStatic] internal static Action<double, double, double> LabFd;
 
         public ResultInfo Solve(Preparation preparation, IReadOnlyDictionary<int, Vector3d> handlePositions,
                                 IReadOnlyDictionary<int, Vector3d> initialPositions = null)
@@ -664,6 +666,22 @@ namespace g3
                         result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                         return result;
                     }
+                }
+                if (LabFd != null && iter == 0) {
+                    var dv = new double[dim]; uint seedv = 12345; double dn = 0;
+                    for (int k = 0; k < dim; ++k) { seedv = seedv * 1664525u + 1013904223u; dv[k] = (seedv >> 8) / (double)(1 << 24) - 0.5; dn += dv[k] * dv[k]; }
+                    var Ld = new double[dim]; LMul(dv, Ld); double an = 0; for (int k = 0; k < dim; ++k) an += -4 * residual[k] * Ld[k];
+                    var cb = LabFd; LabFd = null; double lastFd = 0;
+                    foreach (double mult in new[] { 1e-3, 1e-4, 1e-5, 1e-6 }) {
+                        double eps = mult * Math.Sqrt(dim), Ep = 0, Em = 0;
+                        for (int sgn = -1; sgn <= 1; sgn += 2) {
+                            var cand = new double[dim]; for (int k = 0; k < dim; ++k) cand[k] = current[k] + sgn * eps * dv[k];
+                            Store(cand, trial); var rot = new Matrix3d[n]; Array.Copy(rotations, rot, n); double e; LocalStep(trial, rot, out e);
+                            if (sgn < 0) Em = e; else Ep = e;
+                        }
+                        lastFd = (Ep - Em) / (2 * eps); cb(lastFd, an, mult);
+                    }
+                    Store(current, trial);
                 }
                 if (lm > 0) {
                     // preconditioned L-BFGS (lab): gradient gamma = -L f, H0 = L^-1, so L^-1 gamma = -f.
