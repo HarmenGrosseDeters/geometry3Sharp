@@ -528,3 +528,18 @@ Measured with the UI 24 h `--trace` run, against R2b (9.11a), and repeated with 
   fleet there, so the gain is small.
 - Weak points: the recultivation spreader is underused (seed 1: 41k m3 placed, buffer full 5.3 h while down; seed 2: 315 m3), so class
   routing to the last spreader needs a look; two seeds only; the 23,900 m3/h belt figure is derived (DIN cross-section), but it is not binding.
+
+### 9.13 Step R4, slewing blocks: pre-registration (2026-12-16, before any measurement)
+
+Cause found in 9.12a: a spreader advances 7.5 m along its bench after every half slew, whether or not it placed anything there; a lightly fed
+spreader (the recultivation spreader gets only topsoil) therefore travels on time, not on volume (5,072 m for 315 m3 on seed 2). Real spreaders
+fill a block by slewing from one stand and move on only when the block is full (9.7, owner 2026-12-16: every travel move is avoided).
+R4 (`SpreaderAgent.AdvanceOnlyWhenArcFull`, default on): at a slew reversal the spreader advances only if the half arc just swept had no room at
+any point (the discharge tip never found ground below its target level). Recorder `--old-advance` restores the old rule.
+Measured with the UI 24 h `--trace` run on fleet B+C (9.12a), seeds 1 and 2:
+- **Pass:** spreader travel per 1,000 loose m3 placed falls by at least 50 % on both seeds (from 4.2 and 15.9 m); excavated volume not lower
+  than 9.12a (326,664 / 262,094 m3) minus 1 %; excavator blocked hours stay at most 0.72 h; overhang columns 0; no new anomaly class.
+- **Canary:** `--old-advance` reproduces 9.12a seed 1 exactly (8,139 cuts, 326,664 m3).
+- **Kill / re-check:** travel falls by less than 20 % on either seed.
+- **Weak point named now:** a spreader that never advances on a partly full arc builds its dump to target level inside one arc, so the
+  dump surface may show block steps; the dump-mound anomaly counts are reported.
