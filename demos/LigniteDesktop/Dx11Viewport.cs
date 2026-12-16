@@ -930,6 +930,12 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
+        bool _useExternalExcavator;
+        MachineSplitTier _extSplitTier = MachineSplitTier.RigidFallback;
+        Vector3 _extBoomPivot = new Vector3(4f, 0f, 30f);
+        Vector3 _extWheelPivot = new Vector3(81f, 0f, 11.8f);
+        ID3D11Buffer _extUnderVB, _extUnderIB, _extSuperVB, _extSuperIB, _extBoomVB, _extBoomIB, _extWheelVB, _extWheelIB;
+        int _extUnderIdx, _extSuperIdx, _extBoomIdx, _extWheelIdx;
         ID3D11Buffer _spUnderVB, _spUnderIB, _spSuperVB, _spSuperIB, _spBoomVB, _spBoomIB, _bswVB, _bswIB, _hopperVB, _hopperIB, _bridgeVB, _bridgeIB, _cableVB, _cableIB;
         int _spUnderIdx, _spSuperIdx, _spBoomIdx, _bswIdx, _hopperIdx, _bridgeIdx, _cableIdx;
         ID3D11Buffer _bvVB, _bvIB, _convVB, _convIB, _partVB, _partIB, _dustVB, _dustIB;
@@ -1259,6 +1265,80 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _builtSpec = spec ?? ExcavatorSpec.Bagger288;
             RebuildExcavatorMeshes();
+        }
+
+        public void ClearExternalExcavatorModel()
+        {
+            _useExternalExcavator = false;
+            DisposeExternalExcavatorBuffers();
+        }
+
+        public void SetExternalExcavatorModel(LoadedExcavatorModel model)
+        {
+            DisposeExternalExcavatorBuffers();
+            if (model == null || _device == null) { _useExternalExcavator = false; return; }
+
+            // Optionally decode first embedded baseColor texture (PNG/JPEG) via WPF BitmapDecoder to bake per-vertex albedo
+            byte[] texBgra = null;
+            int texW = 0, texH = 0;
+            if (model.Images.Count > 0 && model.Images[0].Bytes != null && model.Images[0].Bytes.Length > 0) {
+                try {
+                    using var ms = new System.IO.MemoryStream(model.Images[0].Bytes);
+                    var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(ms,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    if (dec.Frames.Count > 0) {
+                        var fmt = new System.Windows.Media.Imaging.FormatConvertedBitmap(dec.Frames[0], System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                        texW = fmt.PixelWidth;
+                        texH = fmt.PixelHeight;
+                        if (texW > 0 && texH > 0 && (long)texW * texH <= 16_777_216L) {
+                            texBgra = new byte[texW * texH * 4];
+                            fmt.CopyPixels(texBgra, texW * 4, 0);
+                        }
+                    }
+                } catch { texBgra = null; }
+            }
+
+            void UploadPart(MachinePartKind kind, ref ID3D11Buffer vb, ref ID3D11Buffer ib, ref int count, out Vector3 pivot)
+            {
+                pivot = Vector3.Zero;
+                count = 0;
+                if (!model.Parts.TryGetValue(kind, out var part) || part == null || part.Vertices.Length == 0 || part.Indices.Length == 0)
+                    return;
+                pivot = part.Pivot;
+                var verts = new VertexPNColor[part.Vertices.Length];
+                for (int i = 0; i < part.Vertices.Length; ++i) {
+                    var mv = part.Vertices[i];
+                    Vector3 col = mv.Color;
+                    if (texBgra != null) {
+                        float u = mv.UV.X - MathF.Floor(mv.UV.X);
+                        float v = mv.UV.Y - MathF.Floor(mv.UV.Y);
+                        int px = Math.Clamp((int)(u * (texW - 1)), 0, texW - 1);
+                        int py = Math.Clamp((int)(v * (texH - 1)), 0, texH - 1);
+                        int o = (py * texW + px) * 4;
+                        col *= new Vector3(texBgra[o + 2] / 255f, texBgra[o + 1] / 255f, texBgra[o] / 255f);
+                    }
+                    verts[i] = new VertexPNColor { Pos = mv.Pos, Normal = mv.Normal, Color = col };
+                }
+                vb = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+                ib = _device.CreateBuffer(part.Indices.AsSpan(), BindFlags.IndexBuffer);
+                count = part.Indices.Length;
+            }
+
+            UploadPart(MachinePartKind.Undercarriage, ref _extUnderVB, ref _extUnderIB, ref _extUnderIdx, out _);
+            UploadPart(MachinePartKind.Superstructure, ref _extSuperVB, ref _extSuperIB, ref _extSuperIdx, out _);
+            UploadPart(MachinePartKind.Boom, ref _extBoomVB, ref _extBoomIB, ref _extBoomIdx, out _extBoomPivot);
+            UploadPart(MachinePartKind.Wheel, ref _extWheelVB, ref _extWheelIB, ref _extWheelIdx, out _extWheelPivot);
+            _extSplitTier = model.SplitTier;
+            _useExternalExcavator = (_extUnderIdx + _extSuperIdx + _extBoomIdx + _extWheelIdx) > 0;
+        }
+
+        void DisposeExternalExcavatorBuffers()
+        {
+            _extUnderVB?.Dispose(); _extUnderIB?.Dispose(); _extUnderVB = null; _extUnderIB = null; _extUnderIdx = 0;
+            _extSuperVB?.Dispose(); _extSuperIB?.Dispose(); _extSuperVB = null; _extSuperIB = null; _extSuperIdx = 0;
+            _extBoomVB?.Dispose(); _extBoomIB?.Dispose(); _extBoomVB = null; _extBoomIB = null; _extBoomIdx = 0;
+            _extWheelVB?.Dispose(); _extWheelIB?.Dispose(); _extWheelVB = null; _extWheelIB = null; _extWheelIdx = 0;
         }
 
         public void SetMachinePoses(
@@ -2408,6 +2488,19 @@ float4 PSMain(PSIn i) : SV_TARGET
             {
                 Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
                     * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                if (_useExternalExcavator) {
+                    if (_extUnderIdx > 0) DrawOpaqueItem(shadowPass, _extUnderVB, _extUnderIB, _extUnderIdx, tilt);
+                    Matrix4x4 extSuper = Matrix4x4.CreateRotationZ(eslew) * tilt;
+                    if (_extSuperIdx > 0) DrawOpaqueItem(shadowPass, _extSuperVB, _extSuperIB, _extSuperIdx, extSuper);
+                    if (_extSplitTier != MachineSplitTier.RigidFallback) {
+                        Matrix4x4 extBoom = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(_extBoomPivot) * extSuper;
+                        if (_extBoomIdx > 0) DrawOpaqueItem(shadowPass, _extBoomVB, _extBoomIB, _extBoomIdx, extBoom);
+                        Vector3 relWheel = _extWheelPivot - _extBoomPivot;
+                        Matrix4x4 extWheel = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateTranslation(relWheel) * extBoom;
+                        if (_extWheelIdx > 0) DrawOpaqueItem(shadowPass, _extWheelVB, _extWheelIB, _extWheelIdx, extWheel);
+                    }
+                    return;
+                }
                 DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tilt);
                 Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
                 DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, superWorld);
@@ -2898,6 +2991,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         void DisposeD3D11()
         {
             ClearCutAtlasCache();
+            DisposeExternalExcavatorBuffers();
             _heightSRV?.Dispose(); _heightArray?.Dispose(); _deltaSRV?.Dispose(); _deltaArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();

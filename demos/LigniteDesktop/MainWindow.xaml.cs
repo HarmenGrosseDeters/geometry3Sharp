@@ -2151,6 +2151,61 @@ namespace LigniteDesktop
             if (!_init) return;
             _egoIgnoreBreakdowns = EgoIgnoreBreakdownsCheck?.IsChecked == true;
         }
+
+        // ------------------------------------------------------------------ Optional GLB 3D Machine Model (Step 5)
+
+        void LoadLocalGlb_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog {
+                Title = "Load local GLB 2.0 excavator model (bring-your-own)",
+                Filter = "glTF Binary (*.glb)|*.glb|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() != true) return;
+            ApplyExternalGlbFile(dlg.FileName, "Local GLB");
+        }
+
+        async void DownloadCc0Model_Click(object sender, RoutedEventArgs e)
+        {
+            var entry = MachineModelLoader.MintCc0Excavator;
+            if (ModelStatusText != null) ModelStatusText.Text = $"Downloading CC0 model ({entry.Licence}) and verifying SHA-256...";
+            try {
+                string cached = await MachineModelLoader.DownloadVerifiedCc0Async(
+                    new Uri(entry.DownloadUrl), entry.ExpectedSha256, entry.FileName);
+                ApplyExternalGlbFile(cached, $"{entry.DisplayName} [{entry.Licence}]");
+            } catch (Exception ex) {
+                Viewport.ClearExternalExcavatorModel();
+                if (ModelStatusText != null) ModelStatusText.Text = $"CC0 download/verification failed (procedural kept): {ex.Message}";
+                Say("External model download refused: " + ex.Message);
+            }
+        }
+
+        void ResetProceduralModel_Click(object sender, RoutedEventArgs e)
+        {
+            Viewport.ClearExternalExcavatorModel();
+            if (ModelStatusText != null) ModelStatusText.Text = "Active: Procedural articulated BWE (default).";
+        }
+
+        void ApplyExternalGlbFile(string glbPath, string sourceLabel)
+        {
+            try {
+                MachineModelSidecar sidecar = null;
+                string sidecarPath = System.IO.Path.ChangeExtension(glbPath, ".json");
+                if (System.IO.File.Exists(sidecarPath))
+                    sidecar = MachineModelSidecar.FromJson(System.IO.File.ReadAllText(sidecarPath));
+
+                var scene = MachineModelLoader.LoadGlbFile(glbPath);
+                var loaded = MachineModelLoader.FitAndSplitExcavator(scene, _spec, sidecar);
+                Viewport.SetExternalExcavatorModel(loaded);
+                string warn = string.IsNullOrEmpty(loaded.ScaleWarning) ? "" : $" | {loaded.ScaleWarning}";
+                if (ModelStatusText != null)
+                    ModelStatusText.Text = $"Active: {sourceLabel} ({loaded.TotalTriangles:N0} tris, {loaded.SplitTier}) — {loaded.SplitDiagnostic}{warn}";
+                Say($"Loaded external GLB ({loaded.SplitTier}): {loaded.SplitDiagnostic}");
+            } catch (Exception ex) {
+                Viewport.ClearExternalExcavatorModel();
+                if (ModelStatusText != null) ModelStatusText.Text = $"GLB refused (procedural kept): {ex.Message}";
+                Say("GLB model refused: " + ex.Message);
+            }
+        }
     }
 }
 

@@ -341,13 +341,20 @@
                         <CheckBox x:Name="PendelCheck" Content="Alternate slice direction" IsChecked="True" Click="Param_Changed" />
                     </StackPanel>
                 </Expander>
-                <Expander x:Name="BaggerExpander" Header="Excavator Spec" IsExpanded="False">
+                <Expander x:Name="BaggerExpander" Header="Excavator Spec &amp; 3D Model" IsExpanded="False">
                     <StackPanel>
                         <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">
                             <ComboBoxItem Content="Bagger 288 (220 x 46 x 96 m, Wheel 21.6 m)" />
                             <ComboBoxItem Content="Bagger 293 (225 x 46 x 96 m, Wheel 21.3 m)" />
                             <ComboBoxItem Content="Type 1950s (180 x 30 x 60 m, Wheel 16 m)" />
                         </ComboBox>
+                        <TextBlock x:Name="ModelSourceLabelText" Text="3D Mesh (default: procedural articulated)" FontWeight="SemiBold" Margin="0,4,0,2" />
+                        <WrapPanel>
+                            <Button x:Name="LoadLocalGlbBtn" Content="Load local .glb ..." Click="LoadLocalGlb_Click" />
+                            <Button x:Name="DownloadCc0ModelBtn" Content="Fetch Mint CC0 .glb" Click="DownloadCc0Model_Click" />
+                            <Button x:Name="ResetProceduralModelBtn" Content="Procedural (default)" Click="ResetProceduralModel_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="ModelStatusText" Text="Active: Procedural articulated BWE (default)." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
                 <Expander x:Name="ConveyorExpander" Header="Conveyor Belt Net &amp; Spreader" IsExpanded="False">
