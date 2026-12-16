@@ -109,11 +109,12 @@ done since and what is open.
   judges a case on regression only, and in manual runs. Owner 2026-12-10: an exception applies only above 5M arrangement pieces (`ExactMeshBoolean` phase
   `pieces`), and the scaling target is linear in pieces, at most about 25 us per piece on 4 cores (about 125 s at 5M); a
   slower or superlinear run is a defect even on a listed model. Below 5M pieces the 20 s rule holds (1087141, 1.6M pieces,
-  is 16.6 s on master `50d04c0e`, so it is not exempt).
+  is 16.6 s on master `50d04c0e`, so it is not exempt). A repair exception (90151, owner 2026-12-15) is granted for the volume check of a large open input and is judged on regression of the listed time, not by pieces.
 
   | Model | Operation | Master time (4 cores) | Pieces | Why exempt | Benchmarked in |
   |---|---|---|---|---|---|
   | Thingi10K 55928 with its rotated, shifted copy | `ExactMeshBoolean` union and difference | 312 s (`50d04c0e`, 20.7 us per piece) | 15.1M | an open, self-intersecting model; about 67 s of the time is a floor that output-identical levers cannot remove ([EXACT_BOOLEAN_TAIL_55928.md](../design/EXACT_BOOLEAN_TAIL_55928.md), [#2409](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2409)) | `tools/runtime-watch/cases.json` (`boolean-thingi-55928-union`, `-difference`), `benchmarks/ExtremeBooleans`, `benchmarks/SolidBooleanAudit/ENDPOINT_BUDGET.md` |
+| Thingi10K 90151 | `MeshRobustRepair.Apply` (default, `SafeRounding`) | 42.6 s on a hosted 2-core runner (`815c142e`; repair stage 4.9 s, exact volume check 19-20 s) | 424k input triangles | an open (0.067 % open edges), self-intersecting thin-walled model: the volume check of the open input needs about 97k winding-number samples (the IoU 0.993 is near the 0.99 threshold) and every sample is expensive; the certified-cell lever measured no gain ([#2431](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2431), owner 2026-12-15) | `benchmarks/RepairFidelityThingi` via `repair-fidelity-thingi.yml` (manual) |
 
   A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried.
 - A PR that changes only `tools/`, `benchmarks/` or `docs/` files that the library build and the test projects do not read

@@ -254,6 +254,7 @@
                 @if (mp.Mode == "simplify") {
                     <label>Target fraction: @mp.ReduceFraction.ToString("F2", CultureInfo.InvariantCulture)
                         <input type="range" min="0.05" max="0.9" step="0.05" @bind="mp.ReduceFraction" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <label class="check"><input type="checkbox" @bind="mp.PairCoincidentVertices" @bind:after="Changed" /> PairCoincidentVertices (collapse across the seams of a soup; one-sided deviation bound)</label>
                     <label>MaxDeviation / diag (0 = off): @mp.MaxDeviationRel.ToString("F4", CultureInfo.InvariantCulture)
                         <input type="range" min="0" max="0.03" step="0.001" @bind="mp.MaxDeviationRel" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label class="check"><input type="checkbox" @bind="mp.SafePreset" @bind:after="Changed" /> PreventSelfIntersections</label>
@@ -423,7 +424,7 @@
                 <label>Target quad edge / diagonal: @qp.RelativeEdge.ToString("F3", CultureInfo.InvariantCulture)
                     <input type="range" min="0.03" max="0.2" step="0.005" @bind="qp.RelativeEdge" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="qp.PureQuads" @bind:after="Changed" /> PureQuads (stage 3B integer flow)</label>
-                <label class="check"><input type="checkbox" @bind="qp.PreserveCreases" @bind:after="Changed" /> PreserveCreases (sharp CAD edges)</label>
+                <label class="check"><input type="checkbox" @bind="qp.PreserveCreases" disabled="@qp.PureQuads" @bind:after="Changed" /> PreserveCreases (sharp CAD edges@(qp.PureQuads ? "; not with PureQuads" : ""))</label>
                 <label>Crease angle: @qp.CreaseAngle deg
                     <input type="range" min="15" max="80" @bind="qp.CreaseAngle" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>SizeAdaptation

@@ -40,9 +40,9 @@ At a fixed small budget the cost per iteration is the same (the accepted candida
 | --- | --- | ---: | ---: | ---: |
 | plain, 5 iterations | MaxIterations | 5.9e-4 | 0.0051444 | 3449 ms |
 | default, 5 iterations | MaxIterations | 2.9e-4 | 0.0051072 | 3356 ms |
-| default, 50 iterations | MaxIterations | 4.2e-6 | 0.0050887 | 17625 ms |
+| former default, 50 iterations | MaxIterations | 4.2e-6 | 0.0050887 | 17625 ms |
 
-The 100k grid still does not reach the default tolerance within the default budget of 50 iterations (residual 4.2e-6, status `MaxIterations`, finite mesh with exact handles); it was not run to convergence at this size. Each measurement is a single run on a shared 4-core container; the iteration counts are exact, the times are indicative. The first-version rows above (packed-long versus `Index2i` key) are unchanged history.
+The 100k grid still does not reach the default tolerance within the former default budget of 50 iterations (the default is now 200 with the energy stop of 1e-6; these numbers predate it) (residual 4.2e-6, status `MaxIterations`, finite mesh with exact handles); it was not run to convergence at this size. Each measurement is a single run on a shared 4-core container; the iteration counts are exact, the times are indicative. The first-version rows above (packed-long versus `Index2i` key) are unchanged history.
 
 ## Drag: `Prepare` / `Solve` and `InitialPositions`
 

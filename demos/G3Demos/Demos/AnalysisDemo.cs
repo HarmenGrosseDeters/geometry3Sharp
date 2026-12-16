@@ -67,6 +67,7 @@ namespace G3Demos.Demos
                     res.Meshes.Add(RenderMesh.Of(mesh, "#94a3b8", 0.7, edges: true));
                     res.Groups.Add(new StatusGroup($"MeshWallThickness ({p.ThicknessMethod})")
                         .Check("Compute() returned", false, "true", "false")
+                        .Add("reason", mesh.TriangleCount == 0 ? "the mesh is empty" : "Compute() returns false only for an empty mesh or a cancelled run", RowState.Warn)
                         .Add("time", $"{ms} ms"));
                     res.OutputHash = "wt:failed";
                     res.Headline = $"Wall thickness ({p.ThicknessMethod}) failed ({ms} ms)";
@@ -95,6 +96,8 @@ namespace G3Demos.Demos
                     .Add("valid vertices", $"{valid} / {mesh.VertexCount}")
                     .Add("min / max thickness", $"{MeshCheck.F(mn)} / {MeshCheck.F(mx)}")
                     .Add("mean / median (area-weighted)", $"{MeshCheck.F(wt.Statistics.Mean)} / {MeshCheck.F(wt.Statistics.Median)}")
+                    .Add("vertices without a thickness (NaN)", $"{mesh.VertexCount - valid}" + (mesh.VertexCount - valid > 0 && !mc.Closed ? " (the mesh is open: rays leave through the gap, so some vertices have no value)" : ""), mesh.VertexCount - valid > 0 ? RowState.Warn : RowState.Info)
+                    .Add("ComponentsFlippedByNesting", $"{wt.ComponentsFlippedByNesting}" + (wt.ComponentsFlippedByNesting > 0 ? " (an outward shell inside another is read as a cavity by parity)" : ""), wt.ComponentsFlippedByNesting > 0 ? RowState.Warn : RowState.Info)
                     .Add("p5 / p95", $"{MeshCheck.F(wt.Statistics.Quantile(0.05))} / {MeshCheck.F(wt.Statistics.Quantile(0.95))}")
                     .Add("time", $"{ms} ms");
                 res.Groups.Add(g);

@@ -121,6 +121,9 @@ namespace gs
         public SortedDictionary<int, int> IndexHistogram = new SortedDictionary<int, int>();
         /// <summary> the sum of the indices of all faces (an integer multiple of 1/4); chi on a closed surface </summary>
         public double IndexSum;
+        /// <summary> face edges whose wrapped field difference is an exact half turn (+-pi) in the last Compute(): a diagnostic of the
+        /// tie rule of WrapOdd (the two faces of such an edge count it with opposite signs) </summary>
+        internal int HalfTurnTies;
 
         double[] vAngle, vMag;
         Vector3d[] vN, vE;
@@ -169,7 +172,7 @@ namespace gs
         public CrossFieldStatus Compute()
         {
             Status = CrossFieldStatus.NotComputed; Error = null;
-            Iterations = 0; Converged = false; Eigenvalue = double.NaN; Components = 0; IndexSum = 0;
+            Iterations = 0; Converged = false; Eigenvalue = double.NaN; Components = 0; IndexSum = 0; HalfTurnTies = 0;
             SingularFaces = new List<int>(); IndexHistogram = new SortedDictionary<int, int>();
             vAngle = null; vMag = null; vN = null; vE = null; vHas = null; fIndex = null; fDir = null;
 
@@ -436,6 +439,7 @@ namespace gs
             fIndex = new int[Mesh.MaxTriangleID]; fDir = new Vector3d[Mesh.MaxTriangleID];
             // (in parallel: each face writes only its own entries; the lists are then built serially in face order)
             int[] tidArr = System.Linq.Enumerable.ToArray(Mesh.TriangleIndices());
+            var fTies = new int[tidArr.Length];
             gParallel.ForRange(tidArr.Length, ti2 => {
                 int tid = tidArr[ti2];
                 Index3i t = pm.Tris[ti2];
@@ -445,11 +449,18 @@ namespace gs
                     int e = triEdge[3 * ti2 + k];
                     double r = ea[e] == i ? rho[e] : -rho[e];
                     sr += r;
-                    sd += Wrap(CoreMath.Atan2(x[2 * j + 1], x[2 * j]) - CoreMath.Atan2(x[2 * i + 1], x[2 * i]) - Symmetry * r);
+                    // the other face of the edge computes the exact negative of this argument (r and the angle difference change
+                    // sign, rounding is symmetric), so an odd wrap makes the two terms cancel exactly, also at a half turn
+                    double de = WrapOdd(CoreMath.Atan2(x[2 * j + 1], x[2 * j]) - CoreMath.Atan2(x[2 * i + 1], x[2 * i]) - Symmetry * r);
+                    if (Math.Abs(de) == Math.PI) fTies[ti2]++;
+                    sd += de;
                 }
+                // (the holonomy term sr belongs to this face alone, no partner face adds its negative, so it keeps the plain Wrap; a face on an open
+                // mesh boundary has no partner for its edge ties either, so there a tie is -pi when the raw argument is negative, deterministically)
                 fIndex[tid] = (int)Math.Round((sd + Symmetry * Wrap(sr)) / (2 * Math.PI));
                 fDir[tid] = FaceDirectionFrom(pm, ti2, t, nrm, vE_, vB, phi, mag);
             });
+            foreach (int t2 in fTies) HalfTurnTies += t2;
             foreach (int tid in tidArr) {
                 int idx = fIndex[tid];
                 if (idx == 0) continue;
@@ -640,6 +651,15 @@ namespace gs
             double s = 0;
             for (int i = 0; i < a.Length; ++i) s += a[i] * b[i];
             return s;
+        }
+
+        // Wrap with an odd tie rule, WrapOdd(-a) == -WrapOdd(a) exactly: the half turn keeps its sign (+pi stays +pi, -pi stays -pi;
+        // Wrap maps both to +pi, so the two faces of an edge with a tied difference did not cancel). It equals Wrap bit for bit unless a
+        // step of the reduction lands exactly on -pi (an exact equality test, a < -pi against a <= -pi): the reduction steps of -a are
+        // the exact negatives of those of a.
+        internal static double WrapOdd(double a)
+        {
+            return a < 0 ? -Wrap(-a) : Wrap(a);
         }
 
         static double Wrap(double a)

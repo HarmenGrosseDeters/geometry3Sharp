@@ -17,3 +17,4 @@ Measured performance investigations, profiling studies, and scaling analyses for
 | [QUAD_REMESHER_THINGI10K.md](QUAD_REMESHER_THINGI10K.md) | `QuadRemesher` success rate on 850 closed Thingi10K models and the remeshed last run (#2535) |
 | [REMESHER_PHASE2_MEASURED.md](REMESHER_PHASE2_MEASURED.md) | Measured cost and quality impact of `Remesher` quality and self-intersection safeguards (`ApplySafePreset`) |
 | [REMESHER_DEFAULT_QUALITY.md](REMESHER_DEFAULT_QUALITY.md) | Real-data (Thingi10K) numbers behind the `MinTriangleQuality` 0.2 default (#2664): degenerate triangles 75 % to 0, self-intersecting results 97 % to 41 %, 1.6x time |
+| [REAL_DATA_2D_THINGI10K.md](REAL_DATA_2D_THINGI10K.md) | Thingi10K real-data census and A/B benchmark for standalone `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `Clipper2`, and `SnapRounding2` (#2743) |

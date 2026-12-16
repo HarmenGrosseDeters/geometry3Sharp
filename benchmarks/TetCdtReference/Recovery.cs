@@ -60,7 +60,20 @@ namespace TetCdtReference
         public static bool GabrielOnly;
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
 
+        /// <summary>The working state of a recovery: the points (input first, then Steiner points), the vertex chain of every input segment, and the split counter.</summary>
+        public sealed class State
+        {
+            public List<Pt> Pts; public List<List<int>> Chains; public IList<(int u, int v)> Segs; public int[] Apex; public int InputCount; public int Splits;
+        }
+
         public static RecoveryResult Run(IList<Pt> input, IList<(int u, int v)> segments)
+        {
+            var st = Begin(input, segments);
+            Fix(st);
+            return Finish(st);
+        }
+
+        public static State Begin(IList<Pt> input, IList<(int u, int v)> segments)
         {
             var pts = input.ToList();
             // the input must be a PLC as far as segments go: crossing, touching and overlapping segments have no recovery (exact test, integer points)
@@ -80,28 +93,54 @@ namespace TetCdtReference
             }
             if (Mutation == Mutant.SplitPresent)
                 for (int s = 0; s < chains.Count; s++) Split(pts, chains, segments, s, 0, 1, 2);
-            int splits = 0;
+            return new State { Pts = pts, Chains = chains, Segs = segments, Apex = apex, InputCount = input.Count };
+        }
+
+        /// <summary>Split sub-segments until every one is accepted (the milestone 1 loop). The split counter is shared with the facet stage.</summary>
+        public static void Fix(State st)
+        {
+            var pts = st.Pts; var chains = st.Chains;
             for (;;)
             {
-                var dt = new Dt3(pts);
-                var dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList());
+                // the tetrahedralizations are built only when a sub-segment fails the Gabriel test, and once per pass
+                Dt3 dt = null, dtRev = null;
                 bool split = false;
                 for (int s = 0; s < chains.Count && !split; s++)
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
                     {
                         if (Mutation == Mutant.SkipSplit) continue;
-                        if (Accepted(pts, dt, dtRev, chains[s][k], chains[s][k + 1])) continue;
-                        if (Mutation == Mutant.AcceptNonDelaunay && Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(chains[s][k], w) && dt.IsEdge(w, chains[s][k + 1]))) continue;   // mutant: a path of two edges will do
-                        if (splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
-                        var (sn, sd) = ChooseSplit(pts, chains, s, k, apex);
-                        Split(pts, chains, segments, s, k, sn, sd);
-                        splits++;
+                        int u = chains[s][k], v = chains[s][k + 1];
+                        if (IsGabriel(pts, u, v)) continue;
+                        if (!GabrielOnly)
+                        {
+                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                            if (dt.IsEdge(u, v) && dtRev.IsEdge(u, v)) continue;
+                        }
+                        if (Mutation == Mutant.AcceptNonDelaunay)
+                        {
+                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                            if (Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(u, w) && dt.IsEdge(w, v))) continue;   // mutant: a path of two edges will do
+                        }
+                        SplitSub(st, s, k);
                         split = true;
                     }
                 if (!split) break;
             }
-            if (Mutation == Mutant.MoveInput) pts[0] = Pt.Lerp(pts[0], Pt.Int(100, 100, 100), 1, 1000);
-            return new RecoveryResult { Points = pts, Chains = chains, InputCount = input.Count };
+        }
+
+        /// <summary>Split the sub-segment k of segment s (exact position by the shell rule), counting the split against the cap.</summary>
+        public static void SplitSub(State st, int s, int k)
+        {
+            if (st.Splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
+            var (sn, sd) = ChooseSplit(st.Pts, st.Chains, s, k, st.Apex);
+            Split(st.Pts, st.Chains, st.Segs, s, k, sn, sd);
+            st.Splits++;
+        }
+
+        public static RecoveryResult Finish(State st)
+        {
+            if (Mutation == Mutant.MoveInput) st.Pts[0] = Pt.Lerp(st.Pts[0], Pt.Int(100, 100, 100), 1, 1000);
+            return new RecoveryResult { Points = st.Pts, Chains = st.Chains, InputCount = st.InputCount };
         }
 
         static readonly BigInteger Scale = BigInteger.Pow(2, 100);

@@ -282,6 +282,8 @@ namespace G3Demos.Demos
             g.Check("Compute() returned", run.Ok, "true", "false");
             g.Add("Status", run.Status ?? "-", run.Ok ? RowState.Good : RowState.Bad);
             if (!string.IsNullOrEmpty(run.Error)) g.Add("Error", run.Error, RowState.Bad);
+            if (run.Status == "PointLimitReached")
+                g.Add("Option", "the Steiner-point cap MaxSteinerPoints (library default 2,000,000) was reached: use a larger alpha or a smaller input; Result is set but Compute() is false", RowState.Warn);
             if (run.Exception != null) g.Add("exception", run.Exception, RowState.Bad);
             g.Add("time", $"{run.Ms} ms");
             double offset = double.NaN;
