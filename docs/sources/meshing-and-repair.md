@@ -155,7 +155,7 @@ Papers only.
 ## Tetrahedral meshing (`MeshTetrahedralization`, `Delaunay3.RefinementSupport`, `docs/design/TET_MESHING.md`)
 
 Papers only: TetGen (AGPL), fTetWild / TetWild (MPL), the CDT of Diazzi et al. (GPL / LGPL), CGAL (GPL) are not to be read or ported.
-fTetWild is run as a black box only (`.github/workflows/tet-compare.yml`; README build steps and `--help`, no source read).
+fTetWild is run as a black box only (`.github/workflows/tet-compare.yml` and, as a second reference beside MeshFix, `.github/workflows/repair-fidelity-thingi.yml` with the input `ftetwild`; MPL-2.0, owner OK 2026-12-16, #2900; README build steps and `--help`, no source read).
 
 | Implemented (stage 1) | Source |
 |---|---|

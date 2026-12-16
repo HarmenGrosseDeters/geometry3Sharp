@@ -45,6 +45,11 @@ Read both before you change anything. If anything below conflicts with them, the
   defect on `master`. Errors that threw keep throwing, and ordinary inputs keep their last bits and their order.
 - **One PR per feature, never stacked on another PR.** Bring `origin/master` in with a merge commit; never rebase,
   amend or force-push a pushed branch.
+  - **Exception for demos and prototypes (owner 2026-12-16):** a PR that changes only `demos/`, the tests of a demo or
+    a benchmark tool of a demo may be stacked on another such PR. The body names the base PR and the merge order, each
+    layer gets its own review and its own green `full-ci`, and a PR is retargeted to `master` (not rebased) when its
+    base merges. Library code (everything outside `demos/` and demo tools, in particular `math/`, `mesh_ops/` and
+    anything exact or API-visible) keeps the rule above: never stacked.
 - **Benchmarks** compare against current `origin/master`, on the same machine, with the runs interleaved.
 - **Reply to a review in one PR comment per push**, with the numbers of the review's findings:
   - the head SHA;
