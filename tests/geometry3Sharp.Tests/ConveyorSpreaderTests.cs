@@ -1349,7 +1349,7 @@ namespace geometry3Sharp.Tests
             Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
         };
 
-        static (AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net) StartPit(int seed, int exc = 2, int sp = 1)
+        internal static (AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net) StartPit(int seed, int exc = 2, int sp = 1)
         {
             var store = MineTestTerrain.TerracedPit(seed);
             var net = new ConveyorNetwork();
@@ -2478,6 +2478,28 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 20000; ++i) { net.Step(1.0, sp); sp.Step(1.0, store, net.DumpBenchSegment, out _); if (sp.ConsumePassWrapped()) ++wraps; mn = Math.Min(mn, sp.BswDistanceM); mx = Math.Max(mx, sp.BswDistanceM); }
             if (ridges) { Assert.True(mx - mn < 20.0, $"canary: the ridges must box the spreader in, range {mn:F0}..{mx:F0}"); Assert.True(wraps >= 1, "a boxed-in spreader must end its pass"); }
             else Assert.True(mx - mn > 40.0, $"flat ground must not box the spreader in, range {mn:F0}..{mx:F0}");
+        }
+
+        /// <summary> A digital twin replays: two headless runs with the same inputs give the same cuts and the same ground, bit for bit (also with the cuts made on several threads) </summary>
+        [Fact]
+        public void TheHeadlessRun_IsDeterministic_TwoRunsGiveTheSameCutsAndTheSameGround()
+        {
+            (string cuts, double sum, double excavated, double placed) Run()
+            {
+                var (coord, store, net) = LigniteInvariantTests.StartPit(9, 3, 2);
+                var cuts = new System.Text.StringBuilder();
+                store.DigLogged += r => cuts.Append(r.Px.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Py.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Lo.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Hi.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(';');
+                for (int i = 0; i < 700; ++i) coord.Step(6f, 0.05f, store, net, out _);
+                double sum = 0.0;
+                for (int x = 0; x < (int)store.WidthMetres; x += 17) for (int y = 0; y < (int)store.HeightMetres; y += 17) sum += store.SampleHeight(x + 0.5, y + 0.5) * ((x * 31 + y) % 7 + 1);
+                return (cuts.ToString(), sum, coord.Excavators.Sum(e => e.ExcavatedBankM3), coord.Spreaders.Sum(sp => sp.agent.PlacedLooseM3));
+            }
+            var a = Run(); var b = Run();
+            Assert.True(a.excavated > 1000.0, "the run must dig, or equality says nothing");
+            Assert.Equal(a.cuts, b.cuts);
+            Assert.Equal(a.sum, b.sum);
+            Assert.Equal(a.excavated, b.excavated);
+            Assert.Equal(a.placed, b.placed);
         }
     }
 }
