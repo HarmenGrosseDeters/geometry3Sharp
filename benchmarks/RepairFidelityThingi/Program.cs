@@ -124,7 +124,40 @@ static class Program
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
             Measure(row, mesh, result, diag, budget);
-            if (repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er) && er is string ers && ers.StartsWith("volume differs"))) {
+            if (repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er0) && er0 is string ers0 && ers0.StartsWith("volume differs"))) {
+                // (#2919 probe) the same Apply with the volume check's reference switched to the raw input; fields prefixed raw_
+                try {
+                    var r3 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ProbeRawReference = true };
+                    var sw3 = Stopwatch.StartNew();
+                    bool ok3 = r3.Apply();
+                    var sub3 = new Dictionary<string, object> { ["apply_ms"] = sw3.ElapsedMilliseconds, ["apply"] = ok3, ["path"] = r3.ResultPath.ToString(), ["exact_reason"] = Head(r3.ExactResolveReason), ["tris_out"] = r3.Mesh?.TriangleCount ?? 0, ["repair_iou"] = r3.RepairVolumeIoU };
+                    if (ok3 && r3.Mesh != null && r3.Mesh.TriangleCount > 0) {
+                        string nc3 = MeshRobustRepair.NotCleanReason(r3.Mesh, true);
+                        if (!string.IsNullOrEmpty(nc3)) sub3["not_clean"] = Head(nc3);
+                        Measure(sub3, mesh, r3.Mesh, diag, budget);
+                    }
+                    if (r3.ProbeRawMesh != null) {
+                        // what the weld removed: the area share of the raw triangles whose centroid is farther than 1e-4 diag from the welded mesh (real surface), duplicates, zero area
+                        var raw = r3.ProbeRawMesh; var wel = r3.ProbeWeldedMesh ?? raw;
+                        double dg = MeshRepairMetrics.TriangleBounds(raw).DiagonalLength;
+                        var wt = new DMeshAABBTree3(wel, true); wt.Build();
+                        double areaAll = 0, areaFar = 0; int far = 0, dup = 0, zero = 0; var seen = new HashSet<(long, long, long)>();
+                        foreach (int t in raw.TriangleIndices()) {
+                            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; raw.GetTriVertices(t, ref a, ref b, ref c);
+                            double ar = Vector3d.Cross(b - a, c - a).Length * 0.5; areaAll += ar;
+                            if (ar < 1e-12 * dg * dg) zero++;
+                            wt.FindNearestTriangle((a + b + c) / 3, out double dsq);
+                            if (dsq > 1e-8 * dg * dg) { far++; areaFar += ar; }
+                            var ks = new[] { a, b, c }; Array.Sort(ks, (u, v) => u.x != v.x ? u.x.CompareTo(v.x) : u.y != v.y ? u.y.CompareTo(v.y) : u.z.CompareTo(v.z));
+                            long H(Vector3d v) => (long)(v.x * 1e6 / dg) * 73856093L ^ (long)(v.y * 1e6 / dg) * 19349663L ^ (long)(v.z * 1e6 / dg) * 83492791L;
+                            if (!seen.Add((H(ks[0]), H(ks[1]), H(ks[2])))) dup++;
+                        }
+                        sub3["weld_tris_raw"] = raw.TriangleCount; sub3["weld_tris_welded"] = wel.TriangleCount; sub3["weld_far_tris"] = far; sub3["weld_far_area_share"] = areaAll > 0 ? areaFar / areaAll : 0; sub3["weld_dup"] = dup; sub3["weld_zero_area"] = zero;
+                    }
+                    foreach (var kv in sub3) row["raw_" + kv.Key] = kv.Value;
+                } catch (Exception e3) { row["raw_error"] = Head(e3.GetType().Name + ": " + e3.Message); }
+            }
+            if (Environment.GetEnvironmentVariable("G3_OI") == "1" && repair.ResultPath == MeshRobustRepair.ResultPaths.Solidify && (row.TryGetValue("exact_reason", out object er) && er is string ers && ers.StartsWith("volume differs"))) {
                 // (A/B of #2427 OpenInputMinOccupiedIoU) the same Apply with the option at 0.99 and 0.95; the fields of the Apply are prefixed oi99_ / oi95_
                 foreach (double thr in new[] { 0.99, 0.95 }) {
                     string pre = thr == 0.99 ? "oi99_" : "oi95_";

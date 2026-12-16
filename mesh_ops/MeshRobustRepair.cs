@@ -1020,6 +1020,7 @@ namespace gs
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
             givenWelded = WeldedOriented(Mesh);
+            if (ProbeRawReference) { ProbeRawMesh = new DMesh3(Mesh); ProbeWeldedMesh = givenWelded == null ? null : new DMesh3(givenWelded); }
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
@@ -2379,6 +2380,13 @@ namespace gs
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
             input_solid(input);
+            if (ProbeRawReference && ProbeRawMesh != null) {
+                if (probeRawSolid == null) {
+                    DMesh3 rawFlat = WithoutFlatSheets(ProbeRawMesh);
+                    probeRawSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
+                }
+                inputSolid = probeRawSolid; inputSolidOf = input;
+            }
             var resultSolid = unoriented_solid(res);
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
@@ -2415,6 +2423,9 @@ namespace gs
             return "";
         }
         public static string DebugOi = "";
+        public bool ProbeRawReference;
+        public DMesh3 ProbeRawMesh, ProbeWeldedMesh;
+        MeshRepairMetrics.SolidReference probeRawSolid;
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
         MeshRepairMetrics.SolidReference inputOccupied;
