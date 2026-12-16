@@ -203,6 +203,171 @@ namespace LigniteDesktop
                 unit.LastManualRefusalReason);
         }
 
+        long _lastProcessedCutSeq;
+        long _overhangRefusalSeq;
+
+        /// <summary>
+        /// Simulation-thread half of the decoupled 60 Hz Ego architecture:
+        /// syncs the latest lock-free <see cref="EgoPoseHandoff"/> from <paramref name="egoEngine"/>,
+        /// advances the machine clock &amp; nameplate budget, meters already-cut material through
+        /// <see cref="ConveyorNetwork.ReleaseWheelFeed"/>, drains queued <see cref="ManualCutRequest"/>s
+        /// in strict FIFO sequence order, and publishes updated <see cref="ManualCutFeedback"/> back.
+        /// </summary>
+        public ManualStepResult ProcessEgoEngineStep(
+            AutoExcavatorUnit unit,
+            EgoKinematicsEngine egoEngine,
+            float simDt,
+            float realDt,
+            DgmTileStore store,
+            ConveyorNetwork net,
+            HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
+        {
+            if (unit == null || egoEngine == null || store == null || simDt <= 0f)
+                return new ManualStepResult(0f, 0f, _lastGroundSlopeDeg, _lastCrossSlopeDeg, 0.0, 0, 0, unit?.LastManualRefusalReason ?? "");
+
+            var pose = egoEngine.LatestPose;
+            if (pose != null && pose.UnitId == unit.Id)
+                unit.SyncPoseFromEgoHandoff(store, pose);
+
+            bool ignoreBreakdowns = pose?.IgnoreBreakdowns ?? false;
+            unit.AdvanceManualClock(simDt, store, ignoreBreakdowns, out double effSeconds, out bool isDown);
+
+            double capBankPerSec = unit.Spec != null && unit.Spec.CapacityLooseM3PerHour > 0
+                ? (unit.Timeline != null ? 1.0 : unit.PerformanceFactor) * unit.Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            unit.ReplenishManualDigBudget(capBankPerSec, effSeconds, simDt);
+
+            bool bridgeConnected = net == null || !net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bc) || bc;
+            bool metered = unit.WheelFeed && unit.InterlocksEnabled && net != null;
+            bool wheelFeedBlockedByHopper = false;
+            if (!isDown && metered && bridgeConnected && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                double want = double.IsInfinity(capBankPerSec)
+                    ? double.PositiveInfinity
+                    : capBankPerSec * Math.Max(0.0, effSeconds);
+                double released = net.ReleaseWheelFeed(unit.Id, want);
+                if (want > 0.0 && released < want && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                    double held = double.IsInfinity(want) ? (released > 0.0 ? 0.0 : 1.0) : 1.0 - released / want;
+                    if (held >= 0.5) {
+                        wheelFeedBlockedByHopper = true;
+                        unit.NoteManualBeltBlocked((float)(held * simDt), held * effSeconds, capBankPerSec);
+                    }
+                }
+            }
+
+            double totalRemoved = 0.0;
+            int totalAttempted = 0;
+            int totalRefused = 0;
+            bool refusedOverhang = false;
+            int overhangSign = 0;
+            float overhangAnchor = unit.BoomSlew;
+            string simRefusal = "";
+            bool cutAny = false;
+
+            if (isDown) {
+                egoEngine.DrainCutQueue();
+                simRefusal = "blocked: machine down";
+            } else if (!bridgeConnected) {
+                egoEngine.DrainCutQueue();
+                if (pose?.WheelOn == true) simRefusal = "blocked: belt disconnected";
+            } else {
+                int maxReqs = 8;
+                while (maxReqs-- > 0 && egoEngine.PendingCutCount > 0) {
+                    if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                        bool hFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
+                        simRefusal = hFull ? "blocked: belt full" : "digesting cut (capacity limit)";
+                        break;
+                    }
+                    if (!unit.HasDigBudget) {
+                        simRefusal = "digesting cut (capacity limit)";
+                        break;
+                    }
+                    if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
+                        unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
+                        simRefusal = "blocked: belt full";
+                        break;
+                    }
+                    if (!egoEngine.TryDequeueCutRequest(out var req)) break;
+                    if (req.UnitId != unit.Id) continue;
+
+                    // Align unit to the exact pose/pitch at which the 60 Hz engine issued this cut request
+                    unit.ApplyManualPoseForQueuedCut(store, req.Pos, req.Yaw, req.BoomPitch, req.FloorZ);
+                    totalAttempted++;
+                    bool stripRefused = ExecuteManualStrip(
+                        unit, store, net, touchedTiles, coalAssayFn,
+                        req.MidWorld, req.HalfArc, capBankPerSec,
+                        out double removed);
+                    _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
+
+                    if (stripRefused) {
+                        totalRefused++;
+                        refusedOverhang = true;
+                        overhangSign = req.SlewSign;
+                        overhangAnchor = req.PrevFrontSlew;
+                        _overhangRefusalSeq = req.Seq;
+                        simRefusal = "blocked: would leave an overhang";
+                        egoEngine.DrainCutQueue();
+                        break;
+                    }
+                    if (removed > 0.05) {
+                        totalRemoved += removed;
+                        cutAny = true;
+                    }
+                }
+
+                // Restore live pose if the operator kept slewing/moving while the cut executed
+                var latestPose = egoEngine.LatestPose;
+                if (!refusedOverhang && latestPose != null && latestPose.UnitId == unit.Id)
+                    unit.SyncPoseFromEgoHandoff(store, latestPose);
+            }
+
+            bool wheelFeedBusy = metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
+            bool beltFull = wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id));
+            if (string.IsNullOrEmpty(simRefusal) && beltFull && (pose?.WheelOn == true || wheelFeedBusy))
+                simRefusal = "blocked: belt full";
+
+            unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull), blockedDownstream: beltFull || !bridgeConnected);
+            unit.LastManualRefusalReason = !string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? "");
+
+            double beltFillPct = 0.0;
+            if (net != null) {
+                var fs = net.ResolveFaceSegment(unit.Id);
+                if (fs != null && fs.BufferBankM3 > 1e-6)
+                    beltFillPct = Math.Clamp(100.0 * fs.QueueBankM3 / fs.BufferBankM3, 0.0, 100.0);
+            }
+
+            egoEngine.PublishFeedback(new ManualCutFeedback {
+                LastProcessedCutSeq = _lastProcessedCutSeq,
+                HasDigBudget = unit.HasDigBudget,
+                WheelFeedBusy = wheelFeedBusy,
+                BeltFull = beltFull,
+                BeltDisconnected = !bridgeConnected,
+                IsDown = isDown,
+                LastCutRefusedOverhang = refusedOverhang,
+                OverhangRefusedSlewSign = overhangSign,
+                OverhangStopAnchorSlew = overhangAnchor,
+                OverhangRefusalSeq = _overhangRefusalSeq,
+                BeltFillPct = beltFillPct,
+                ManualBankM3 = unit.ManualExcavatedBankM3,
+                ManualTravelM = unit.ManualTravelM,
+                SimRefusalReason = simRefusal
+            });
+
+            _lastSpeedMs = pose?.SpeedMs ?? 0f;
+            _lastGroundSlopeDeg = pose?.GroundSlopeDeg ?? _lastGroundSlopeDeg;
+            _lastCrossSlopeDeg = pose?.CrossSlopeDeg ?? _lastCrossSlopeDeg;
+
+            return new ManualStepResult(
+                simDt,
+                _lastSpeedMs,
+                _lastGroundSlopeDeg,
+                _lastCrossSlopeDeg,
+                totalRemoved,
+                totalAttempted,
+                totalRefused,
+                unit.LastManualRefusalReason);
+        }
+
         void StepSub(
             AutoExcavatorUnit unit,
             ManualControlInput input,

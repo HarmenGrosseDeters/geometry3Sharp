@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -107,9 +108,115 @@ namespace LigniteDesktop
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
 
-        // copy-on-write tiles: after Clone() both stores share the tile arrays; a store copies a tile (2 MB) the first time it writes to it
+        /// <summary>
+        /// Immutable, lock-free heightfield snapshot for 60 Hz Ego kinematics & camera reads.
+        /// Created in O(tiles) time via copy-on-write sharing (<see cref="DgmTileStore.CaptureHeightSnapshot"/>);
+        /// any subsequent tile write on <see cref="DgmTileStore"/> clones that tile array before mutating it,
+        /// so readers never observe torn heights and never lock the simulation thread.
+        /// </summary>
+        public sealed class TerrainHeightSnapshot
+        {
+            public int TilesX { get; }
+            public int TilesY { get; }
+            public double WidthMetres => TilesX * (double)TileSize;
+            public double HeightMetres => TilesY * (double)TileSize;
+            public double ZMin { get; }
+            public double ZMax { get; }
+            public long Version { get; }
+            readonly ushort[][] _tiles;
+
+            internal TerrainHeightSnapshot(int tilesX, int tilesY, double zMin, double zMax, ushort[][] tiles, long version)
+            {
+                TilesX = tilesX;
+                TilesY = tilesY;
+                ZMin = zMin;
+                ZMax = zMax;
+                _tiles = tiles;
+                Version = version;
+            }
+
+            double Texel(int gx, int gy)
+            {
+                int maxX = TilesX * TileSize - 1, maxY = TilesY * TileSize - 1;
+                gx = gx < 0 ? 0 : (gx > maxX ? maxX : gx);
+                gy = gy < 0 ? 0 : (gy > maxY ? maxY : gy);
+                int tx = gx / TileSize, ty = gy / TileSize;
+                int row = TileSize - 1 - (gy - ty * TileSize);
+                ushort q = _tiles[ty * TilesX + tx][row * TileSize + (gx - tx * TileSize)];
+                return ZMin + (q >> 1) * ((ZMax - ZMin) / 32767.0);
+            }
+
+            /// <summary> Bilinear height in metres, identical to <see cref="DgmTileStore.SampleHeight"/>. </summary>
+            public float SampleHeight(double x, double y)
+            {
+                if (_tiles == null || TilesX == 0) return 0f;
+                double fx = x - 0.5, fy = y - 0.5;
+                int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
+                double tx = fx - ix, ty = fy - iy;
+                double a = Texel(ix, iy), b = Texel(ix + 1, iy), c = Texel(ix, iy + 1), d = Texel(ix + 1, iy + 1);
+                return (float)((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
+            }
+
+            /// <summary> Longitudinal baseline grade (degrees) over <see cref="TerrainPlanner.GradeBaselineM"/>. </summary>
+            public double BaselineGradeDegAt(Vector2 pos, Vector2 unitDir)
+            {
+                float half = (float)(TerrainPlanner.GradeBaselineM * 0.5);
+                double zFwd = SampleHeight(pos.X + unitDir.X * half, pos.Y + unitDir.Y * half);
+                double zBack = SampleHeight(pos.X - unitDir.X * half, pos.Y - unitDir.Y * half);
+                return Math.Atan(Math.Abs(zFwd - zBack) / TerrainPlanner.GradeBaselineM) * 180.0 / Math.PI;
+            }
+
+            /// <summary> Cross slope (degrees) across <paramref name="widthM"/> along <paramref name="unitNormal"/>. </summary>
+            public double CrossSlopeDegAt(Vector2 pos, Vector2 unitNormal, double widthM)
+            {
+                if (widthM <= 1e-3) return 0.0;
+                float half = (float)(widthM * 0.5);
+                double zL = SampleHeight(pos.X - unitNormal.X * half, pos.Y - unitNormal.Y * half);
+                double zR = SampleHeight(pos.X + unitNormal.X * half, pos.Y + unitNormal.Y * half);
+                return Math.Atan(Math.Abs(zR - zL) / widthM) * 180.0 / Math.PI;
+            }
+        }
+
+        // copy-on-write tiles: after Clone() or CaptureHeightSnapshot() readers share the tile arrays; a store copies a tile (2 MB) the first time it writes to it
         bool[] _shared;
         long[] _tileExternalWriteGen;
+        long[] _tileWriteGen;
+        long[] _tileNonBeltWriteGen;
+        long _totalTileWriteGen;
+        long _totalNonBeltWriteGen;
+        internal bool InMaintainBeltGrade { get; set; }
+        TerrainHeightSnapshot _latestHeightSnapshot;
+
+        /// <summary> Monotonic per-tile write counter (incremented on every terrain edit to tile <paramref name="idx"/>, including exact Boolean cuts). </summary>
+        internal long TileWriteGen(int idx)
+            => _tileWriteGen != null && idx >= 0 && idx < _tileWriteGen.Length ? _tileWriteGen[idx] : 0;
+
+        /// <summary> Monotonic per-tile write counter excluding <see cref="ConveyorNetwork.MaintainBeltGrade"/>'s own repairs (prevents two settled belts on the same tile from ping-ponging). </summary>
+        internal long TileNonBeltWriteGen(int idx)
+            => _tileNonBeltWriteGen != null && idx >= 0 && idx < _tileNonBeltWriteGen.Length ? _tileNonBeltWriteGen[idx] : 0;
+
+        /// <summary> Monotonic global tile write counter across all tiles. </summary>
+        internal long TotalTileWriteGen => Volatile.Read(ref _totalTileWriteGen);
+
+        /// <summary> Monotonic global tile write counter excluding <see cref="ConveyorNetwork.MaintainBeltGrade"/>'s own repairs. </summary>
+        internal long TotalNonBeltWriteGen => Volatile.Read(ref _totalNonBeltWriteGen);
+
+        /// <summary>
+        /// Captures an immutable <see cref="TerrainHeightSnapshot"/> in O(tiles) time via copy-on-write sharing
+        /// and publishes it atomically for lock-free 60 Hz Ego reads.
+        /// </summary>
+        public TerrainHeightSnapshot CaptureHeightSnapshot()
+        {
+            if (Tiles == null || TilesX <= 0 || TilesY <= 0) return null;
+            if (_shared == null || _shared.Length != Tiles.Length) _shared = new bool[Tiles.Length];
+            Array.Fill(_shared, true);
+            var snap = new TerrainHeightSnapshot(TilesX, TilesY, ZMin, ZMax, (ushort[][])Tiles.Clone(), TotalTileWriteGen);
+            Volatile.Write(ref _latestHeightSnapshot, snap);
+            return snap;
+        }
+
+        /// <summary> Most recently published immutable height snapshot (or captures one if none exists yet). </summary>
+        public TerrainHeightSnapshot LatestHeightSnapshot => Volatile.Read(ref _latestHeightSnapshot);
 
         internal long TileExternalWriteGen(int idx)
             => _tileExternalWriteGen != null && idx >= 0 && idx < _tileExternalWriteGen.Length ? _tileExternalWriteGen[idx] : 0;
@@ -117,6 +224,18 @@ namespace LigniteDesktop
         ushort[] WritableTile(int idx, bool fromExactWorld = false)
         {
             if (_shared != null && _shared[idx]) { Tiles[idx] = (ushort[])Tiles[idx].Clone(); _shared[idx] = false; }
+            if (Tiles != null) {
+                if (_tileWriteGen == null || _tileWriteGen.Length != Tiles.Length)
+                    _tileWriteGen = new long[Tiles.Length];
+                _tileWriteGen[idx]++;
+                Interlocked.Increment(ref _totalTileWriteGen);
+                if (!InMaintainBeltGrade) {
+                    if (_tileNonBeltWriteGen == null || _tileNonBeltWriteGen.Length != Tiles.Length)
+                        _tileNonBeltWriteGen = new long[Tiles.Length];
+                    _tileNonBeltWriteGen[idx]++;
+                    Interlocked.Increment(ref _totalNonBeltWriteGen);
+                }
+            }
             if (!fromExactWorld && Tiles != null) {
                 if (_tileExternalWriteGen == null || _tileExternalWriteGen.Length != Tiles.Length)
                     _tileExternalWriteGen = new long[Tiles.Length];
@@ -140,7 +259,9 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology
+                _tileWriteGen = _tileWriteGen != null ? (long[])_tileWriteGen.Clone() : null,
+                _totalTileWriteGen = _totalTileWriteGen,
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
@@ -411,17 +532,62 @@ namespace LigniteDesktop
         bool _enforcing;
         /// <summary> Steepest cut face (degrees from horizontal) a bucket-wheel cut may leave. ASSUMED limit for the demo (to be replaced by the geotech parameters), not a certified value. </summary>
         public static double MaxCutSlopeDeg { get; set; } = 65.0;
+        Func<double, double, double, double, double> _stableFaceDegFunc;
         /// <summary>
         /// Steepest stable face (degrees) for a cut of <c>heightM</c> whose toe is at <c>toeZ</c>, at (x, y). Null = the constant <see cref="MaxCutSlopeDeg"/> only. The demo wires the bench-face stability
         /// of the pit design (material strengths of the demo's own layers, pore pressure ratio, target Fs) in here, so a cut can never leave a face the model itself calls unstable.
         /// </summary>
-        public Func<double, double, double, double, double> StableFaceDegFunc { get; set; }
+        public Func<double, double, double, double, double> StableFaceDegFunc
+        {
+            get => _stableFaceDegFunc;
+            set { _stableFaceDegFunc = value; _faceLimitTanCache.Clear(); }
+        }
+
+        readonly ConcurrentDictionary<(long x, long y, long toeZ, long h, long maxSlope, long shift, long zRef), double> _faceLimitTanCache =
+            new ConcurrentDictionary<(long, long, long, long, long, long, long), double>();
+        GeologyModel _faceLimitCacheGeology;
+        long _faceLimitCacheHits, _faceLimitCacheMisses;
+        /// <summary> Cache hit counter for <see cref="FaceLimitTan"/> (diagnostic). </summary>
+        public long FaceLimitCacheHits => Volatile.Read(ref _faceLimitCacheHits);
+        /// <summary> Cache miss counter for <see cref="FaceLimitTan"/> (diagnostic). </summary>
+        public long FaceLimitCacheMisses => Volatile.Read(ref _faceLimitCacheMisses);
+
         /// <summary> the tangent of the steepest face the exact cut will leave at this place (the planner must plan with it, or the cut meets other ground than planned) </summary>
         public double FaceLimitTan(double x, double y, double toeZ, double heightM)
         {
             double deg = MaxCutSlopeDeg;
-            if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d >= 0.0) deg = Math.Min(deg, Math.Max(d, 10.0)); }   // 0 = no angle holds: the flattest angle the check searches (10 degrees)
-            return Math.Tan(deg * Math.PI / 180.0);
+            var fn = _stableFaceDegFunc;
+            if (fn == null) return Math.Tan(deg * Math.PI / 180.0);
+
+            // Invalidate cache if the geology model reference changed (bit-exact pure memoization).
+            var geo = Geology;
+            if (!ReferenceEquals(Volatile.Read(ref _faceLimitCacheGeology), geo)) {
+                _faceLimitTanCache.Clear();
+                Volatile.Write(ref _faceLimitCacheGeology, geo);
+            }
+
+            long zRefBits = _zRef.HasValue ? BitConverter.DoubleToInt64Bits(_zRef.Value) : long.MinValue;
+            var key = (
+                BitConverter.DoubleToInt64Bits(x),
+                BitConverter.DoubleToInt64Bits(y),
+                BitConverter.DoubleToInt64Bits(toeZ),
+                BitConverter.DoubleToInt64Bits(heightM),
+                BitConverter.DoubleToInt64Bits(deg),
+                BitConverter.DoubleToInt64Bits(GeologyHorizonShiftM),
+                zRefBits);
+            if (_faceLimitTanCache.TryGetValue(key, out double cached)) {
+                Interlocked.Increment(ref _faceLimitCacheHits);
+                return cached;
+            }
+            Interlocked.Increment(ref _faceLimitCacheMisses);
+            double d = fn(x, y, toeZ, heightM);
+            if (double.IsFinite(d) && d >= 0.0) deg = Math.Min(deg, Math.Max(d, 10.0));   // 0 = no angle holds: the flattest angle the check searches (10 degrees)
+            double tan = Math.Tan(deg * Math.PI / 180.0);
+            // Re-key with post-call _zRef in case fn triggered lazy ZRef computation on first call
+            long postZRefBits = _zRef.HasValue ? BitConverter.DoubleToInt64Bits(_zRef.Value) : long.MinValue;
+            if (_faceLimitTanCache.Count > 4096) _faceLimitTanCache.Clear();
+            _faceLimitTanCache[(key.Item1, key.Item2, key.Item3, key.Item4, key.Item5, key.Item6, postZRefBits)] = tan;
+            return tan;
         }
         /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
         public int ProtectedLineRepairs { get; private set; }
@@ -446,6 +612,34 @@ namespace LigniteDesktop
             foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
             _protectedLines.Add(line);
         }
+        /// <summary> Returns all tile indices touched by <paramref name="line"/> (exact Liang-Barsky segment test with <paramref name="margin"/> m border). </summary>
+        internal List<int> LineTileIndices(IReadOnlyList<Vector2> line, float margin = 8f)
+        {
+            var result = new List<int>();
+            if (line == null || line.Count < 2 || TilesX <= 0 || TilesY <= 0) return result;
+            var seen = new HashSet<int>();
+            int maxTx = TilesX - 1, maxTy = TilesY - 1;
+            for (int i = 0; i + 1 < line.Count; ++i) {
+                Vector2 a = line[i], b = line[i + 1];
+                int tx0 = Math.Clamp((int)MathF.Floor((MathF.Min(a.X, b.X) - margin) / TileSize), 0, maxTx);
+                int tx1 = Math.Clamp((int)MathF.Floor((MathF.Max(a.X, b.X) + margin) / TileSize), 0, maxTx);
+                int ty0 = Math.Clamp((int)MathF.Floor((MathF.Min(a.Y, b.Y) - margin) / TileSize), 0, maxTy);
+                int ty1 = Math.Clamp((int)MathF.Floor((MathF.Max(a.Y, b.Y) + margin) / TileSize), 0, maxTy);
+                for (int ty = ty0; ty <= ty1; ++ty) {
+                    for (int tx = tx0; tx <= tx1; ++tx) {
+                        int ti = ty * TilesX + tx;
+                        if (seen.Contains(ti)) continue;
+                        float x0 = tx * TileSize - margin, y0 = ty * TileSize - margin;
+                        if (SegmentTouchesRect(a, b, x0, y0, x0 + TileSize + 2 * margin, y0 + TileSize + 2 * margin)) {
+                            seen.Add(ti);
+                            result.Add(ti);
+                        }
+                    }
+                }
+            }
+            return result;
+        }
+
         /// <summary> True if a tile under the line (exact segment test, 8 m margin) is among <paramref name="tiles"/>: only then can the edit have changed the line's ground. </summary>
         internal bool LineInTiles(IReadOnlyList<Vector2> line, HashSet<int> tiles)
         {

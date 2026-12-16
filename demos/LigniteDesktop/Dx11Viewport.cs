@@ -1022,13 +1022,42 @@ float4 PSMain(PSIn i) : SV_TARGET
         public event Action OnEgoCameraCycle;
         public event Action OnEgoReleaseRequested;
 
-        // Visual-only pose smoothing for the controlled excavator in Ego Mode so Cab/Chase cameras glide at 60 FPS between worker snapshots
+        // Visual-only pose smoothing for the controlled excavator in Ego Mode, or direct 60 Hz pose from EgoKinematicsEngine
         bool _egoVisInit;
+        bool _egoDirectPoseDriven;
         double _egoVisX, _egoVisY, _egoVisZ;
         float _egoVisYaw, _egoVisPitch, _egoVisRoll, _egoVisSlew, _egoVisBoomPitch, _egoVisWheelSpin;
 
         public void FocusViewport() { if (_hwnd != IntPtr.Zero) SetFocus(_hwnd); }
-        public void ResetEgoPoseSmoothing() => _egoVisInit = false;
+        public void ResetEgoPoseSmoothing() { _egoVisInit = false; _egoDirectPoseDriven = false; }
+
+        /// <summary>
+        /// Updates the controlled excavator render pose directly from the decoupled 60 Hz
+        /// <see cref="EgoKinematicsEngine"/> reading an immutable <see cref="DgmTileStore.TerrainHeightSnapshot"/>.
+        /// Never waits on the simulation worker.
+        /// </summary>
+        public void SetLiveEgoPose(EgoPoseHandoff pose, DgmTileStore.TerrainHeightSnapshot heightSnap)
+        {
+            if (pose == null) { _egoDirectPoseDriven = false; return; }
+            _egoDirectPoseDriven = true;
+            _egoVisX = pose.Pos.X;
+            _egoVisY = pose.Pos.Y;
+            _egoVisZ = pose.Z;
+            _egoVisYaw = pose.Yaw;
+            _egoVisSlew = pose.BoomSlew;
+            _egoVisBoomPitch = pose.BoomPitch;
+            _egoVisWheelSpin = pose.WheelSpin;
+            if (heightSnap != null) {
+                float c = MathF.Cos(pose.Yaw), s = MathF.Sin(pose.Yaw);
+                float zf = heightSnap.SampleHeight(pose.Pos.X + c * 24f, pose.Pos.Y + s * 24f);
+                float zb = heightSnap.SampleHeight(pose.Pos.X - c * 24f, pose.Pos.Y - s * 24f);
+                float zl = heightSnap.SampleHeight(pose.Pos.X - s * 20f, pose.Pos.Y + c * 20f);
+                float zr = heightSnap.SampleHeight(pose.Pos.X + s * 20f, pose.Pos.Y - c * 20f);
+                _egoVisPitch = MathF.Atan2(zf - zb, 48f);
+                _egoVisRoll = MathF.Atan2(zl - zr, 40f);
+            }
+            _egoVisInit = true;
+        }
 
         // excavator pose (metres)
         public double ExcX = 5000, ExcY = 5000, ExcZ = 50;
@@ -2527,20 +2556,20 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastTime = now;
             _fpsFrames++;
             _fpsTimer += Math.Max(0.0, gapMs * 0.001);
-            if (_fpsTimer >= 0.5) {
+            if (_fpsTimer >= 1.0) {
                 CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
                 OnFpsUpdated?.Invoke(CurrentFps);
                 _fpsFrames = 0; _fpsTimer = 0;
             }
 
             double t0 = _clock.Elapsed.TotalMilliseconds;
-            UpdateCamera(dt);
-            UpdateExcavator(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
             _beltAnimTime += dt;
             double tTick0 = _clock.Elapsed.TotalMilliseconds;
             OnFrameTick?.Invoke(sdt);
             double tickMs = _clock.Elapsed.TotalMilliseconds - tTick0;
+            UpdateCamera(dt);
+            UpdateExcavator(dt);
 
             _lastFrameAtlasMs = 0.0;
             _lastFrameDrawMs = 0.0;
@@ -2570,24 +2599,26 @@ float4 PSMain(PSIn i) : SV_TARGET
         void UpdateCamera(float dt)
         {
             if (EgoControlActive) {
-                // Smooth visual-only pose for the controlled excavator so Cab/Chase cameras and boom glide smoothly between worker snapshots
-                if (TryGetRawControlledPose(out double rx, out double ry, out double rz, out float ryaw, out float rpitch, out float rroll, out float rslew, out float rbpitch, out float rwspin)) {
-                    if (!_egoVisInit) {
-                        _egoVisX = rx; _egoVisY = ry; _egoVisZ = rz;
-                        _egoVisYaw = ryaw; _egoVisPitch = rpitch; _egoVisRoll = rroll;
-                        _egoVisSlew = rslew; _egoVisBoomPitch = rbpitch; _egoVisWheelSpin = rwspin;
-                        _egoVisInit = true;
-                    } else {
-                        float k = 1f - MathF.Exp(-20f * Math.Clamp(dt, 0.001f, 0.1f));
-                        _egoVisX += (rx - _egoVisX) * k;
-                        _egoVisY += (ry - _egoVisY) * k;
-                        _egoVisZ += (rz - _egoVisZ) * k;
-                        _egoVisYaw = WrapAngle(_egoVisYaw + WrapAngle(ryaw - _egoVisYaw) * k);
-                        _egoVisPitch += (rpitch - _egoVisPitch) * k;
-                        _egoVisRoll += (rroll - _egoVisRoll) * k;
-                        _egoVisSlew = WrapAngle(_egoVisSlew + WrapAngle(rslew - _egoVisSlew) * k);
-                        _egoVisBoomPitch += (rbpitch - _egoVisBoomPitch) * k;
-                        _egoVisWheelSpin = rwspin;
+                if (!_egoDirectPoseDriven) {
+                    // Fallback visual-only pose smoothing when driven via worker snapshots instead of EgoKinematicsEngine
+                    if (TryGetRawControlledPose(out double rx, out double ry, out double rz, out float ryaw, out float rpitch, out float rroll, out float rslew, out float rbpitch, out float rwspin)) {
+                        if (!_egoVisInit) {
+                            _egoVisX = rx; _egoVisY = ry; _egoVisZ = rz;
+                            _egoVisYaw = ryaw; _egoVisPitch = rpitch; _egoVisRoll = rroll;
+                            _egoVisSlew = rslew; _egoVisBoomPitch = rbpitch; _egoVisWheelSpin = rwspin;
+                            _egoVisInit = true;
+                        } else {
+                            float k = 1f - MathF.Exp(-20f * Math.Clamp(dt, 0.001f, 0.1f));
+                            _egoVisX += (rx - _egoVisX) * k;
+                            _egoVisY += (ry - _egoVisY) * k;
+                            _egoVisZ += (rz - _egoVisZ) * k;
+                            _egoVisYaw = WrapAngle(_egoVisYaw + WrapAngle(ryaw - _egoVisYaw) * k);
+                            _egoVisPitch += (rpitch - _egoVisPitch) * k;
+                            _egoVisRoll += (rroll - _egoVisRoll) * k;
+                            _egoVisSlew = WrapAngle(_egoVisSlew + WrapAngle(rslew - _egoVisSlew) * k);
+                            _egoVisBoomPitch += (rbpitch - _egoVisBoomPitch) * k;
+                            _egoVisWheelSpin = rwspin;
+                        }
                     }
                 }
                 // While ego control is active, WASD/Arrows/Shift drive the excavator rather than panning the orbit camera.
@@ -2781,7 +2812,16 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                     var ep = _autoExcPoses[ei];
                     float epitch = 0f, eroll = 0f;
-                    if (_store != null) {
+                    var hSnap = _store?.LatestHeightSnapshot;
+                    if (hSnap != null) {
+                        float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
+                        float zf = hSnap.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
+                        float zb = hSnap.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
+                        float zl = hSnap.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
+                        float zr = hSnap.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
+                        epitch = MathF.Atan2(zf - zb, 48f);
+                        eroll = MathF.Atan2(zl - zr, 40f);
+                    } else if (_store != null) {
                         float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
                         float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
                         float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
@@ -2972,8 +3012,73 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// </summary>
         public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
 
+        /// <summary>
+        /// When true, cut-atlas chunks are built off-thread and pushed via <see cref="EnqueueBuiltCutAtlasChunk"/>,
+        /// so the render thread never takes <see cref="SimBarrier"/> and never runs UV atlas generation.
+        /// </summary>
+        public bool ExternalCutAtlasFeed { get; set; }
+
+        readonly System.Collections.Concurrent.ConcurrentQueue<(int Cx, int Cy, ulong Hash, Vector3[] Positions, Vector3[] Normals, Vector2[] UVs, uint[] Indices, int ChartCount)> _readyAtlasQueue =
+            new System.Collections.Concurrent.ConcurrentQueue<(int, int, ulong, Vector3[], Vector3[], Vector2[], uint[], int)>();
+        HashSet<(int, int)> _pendingAtlasLiveKeys;
+
+        public void EnqueueBuiltCutAtlasChunk(int cx, int cy, ulong hash, Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices, int chartCount)
+            => _readyAtlasQueue.Enqueue((cx, cy, hash, positions, normals, uvs, indices, chartCount));
+
+        public void PublishCutAtlasLiveKeys(HashSet<(int, int)> liveKeys)
+            => Volatile.Write(ref _pendingAtlasLiveKeys, liveKeys);
+
         void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
         {
+            if (ExternalCutAtlasFeed) {
+                bool changed = false;
+                int uploaded = 0;
+                while (uploaded < 8 && _readyAtlasQueue.TryDequeue(out var b)) {
+                    var key = (b.Cx, b.Cy);
+                    _cutAtlasCache.TryGetValue(key, out var existing);
+                    var entry = existing ?? new CachedCutAtlasChunk();
+                    entry.Dispose();
+                    entry.Hash = b.Hash;
+                    if (b.Positions != null && b.Indices != null && b.Indices.Length > 0) {
+                        var verts = new VertexPNUV[b.Positions.Length];
+                        for (int k = 0; k < verts.Length; ++k)
+                            verts[k] = new VertexPNUV { Pos = b.Positions[k], Normal = b.Normals[k], UV = b.UVs[k] };
+                        entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+                        entry.IB = _device.CreateBuffer(b.Indices.AsSpan(), BindFlags.IndexBuffer);
+                        entry.IndexCount = b.Indices.Length;
+                        entry.ChartCount = b.ChartCount;
+                    }
+                    _cutAtlasCache[key] = entry;
+                    changed = true;
+                    uploaded++;
+                }
+                var liveKeys = Interlocked.Exchange(ref _pendingAtlasLiveKeys, null);
+                if (liveKeys != null && _cutAtlasCache.Count > 0) {
+                    List<(int, int)> stale = null;
+                    foreach (var k in _cutAtlasCache.Keys)
+                        if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
+                    if (stale != null) {
+                        foreach (var k in stale) {
+                            _cutAtlasCache[k].Dispose();
+                            _cutAtlasCache.Remove(k);
+                        }
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    int nChunks = 0, nCharts = 0, nTris = 0;
+                    foreach (var e in _cutAtlasCache.Values) {
+                        if (e.IndexCount > 0) {
+                            ++nChunks;
+                            nCharts += e.ChartCount;
+                            nTris += e.IndexCount / 3;
+                        }
+                    }
+                    AtlasChunkCount = nChunks;
+                    AtlasChartCount = nCharts;
+                    AtlasTriangleCount = nTris;
+                }
+            } else {
             var ew = _store.ExactWorld;
             var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
             long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
@@ -3049,6 +3154,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 AtlasChunkCount = nChunks;
                 AtlasChartCount = nCharts;
                 AtlasTriangleCount = nTris;
+            }
             }
 
             if (AtlasTriangleCount <= 0) return;

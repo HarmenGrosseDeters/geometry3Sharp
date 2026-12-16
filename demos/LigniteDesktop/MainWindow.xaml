@@ -668,11 +668,11 @@
                     <Button x:Name="BookmarkBandverteilerBtn" Content="Distributor" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBandverteiler_Click" />
                     <Button x:Name="BookmarkDeepestPitBtn" Content="Deepest Pit" Padding="8,3" Margin="0,0,8,0" FontSize="11.5" Background="#162032" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" Click="BookmarkDeepestPit_Click" />
                     <ToggleButton x:Name="LegendToggleBtn" Content="Legend" Padding="8,3" Margin="0,0,10,0" FontSize="11.5" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" BorderThickness="1" IsChecked="False" Checked="LegendToggle_Changed" Unchecked="LegendToggle_Changed" />
-                    <Border x:Name="HudFpsBadge" Background="#162032" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
-                        <TextBlock x:Name="HudFpsText" Text="FPS: -- | Frame: -- ms | Sim: -- ms" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" />
+                    <Border x:Name="HudFpsBadge" Width="485" Background="#162032" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="HudFpsText" Text="FPS: -- | Frame: -- ms | Sim: -- ms" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </Border>
                     <Button x:Name="HudCopyTraceBtn" Content="Copy Trace" Padding="7,2" Margin="0,0,10,0" FontSize="11" Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#475569" BorderThickness="1" Click="CopyPerfTrace_Click" />
-                    <TextBlock x:Name="HudBunkerText" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    <TextBlock x:Name="HudBunkerText" Width="320" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </WrapPanel>
             </Border>
 
@@ -698,18 +698,25 @@
                 </StackPanel>
             </Border>
 
-            <!-- Ego Mode Operator HUD Bar (sits above HwndHost viewport to avoid Win32 airspace clipping) -->
-            <Border x:Name="EgoHudPanel" Grid.Row="2" Visibility="Collapsed" Background="#14233A" BorderBrush="#F59E0B" BorderThickness="0,1,0,1" Padding="10,5">
+            <!-- Ego Mode Operator HUD Bar (sits above HwndHost viewport to avoid Win32 airspace clipping; fixed height prevents 4K layout passes) -->
+            <Border x:Name="EgoHudPanel" Grid.Row="2" Height="34" Visibility="Collapsed" Background="#14233A" BorderBrush="#F59E0B" BorderThickness="0,1,0,1" Padding="10,4">
                 <Border.LayoutTransform>
                     <ScaleTransform ScaleX="{Binding ScaleX, ElementName=HudScaleTransform}" ScaleY="{Binding ScaleY, ElementName=HudScaleTransform}" />
                 </Border.LayoutTransform>
-                <WrapPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="EgoHudTitleText" Text="EGO: Bagger 288" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" Margin="0,0,12,0" VerticalAlignment="Center" />
-                    <TextBlock x:Name="EgoHudMetricsText" Text="Speed: 0.00 m/s · Slope: 0.0° / 3.2° · Pitch: 0.0° · Wheel: OFF · Belt: 0% · Dug: 0 m³" FontFamily="Consolas" FontSize="11.5" Foreground="#E2E8F0" Margin="0,0,12,0" VerticalAlignment="Center" />
-                    <TextBlock x:Name="EgoHudRefusalText" Text="" FontWeight="Bold" FontSize="12" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
-                    <Button x:Name="EgoHudCamBtn" Content="Camera (C)" Padding="7,2" Margin="0,0,6,0" FontSize="11" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#38BDF8" BorderThickness="1" Click="EgoCamera_Click" />
-                    <Button x:Name="EgoHudReleaseBtn" Content="Release (Esc)" Padding="7,2" Margin="0" FontSize="11" Background="#7F1D1D" Foreground="#FEE2E2" BorderBrush="#DC2626" BorderThickness="1" Click="EgoRelease_Click" />
-                </WrapPanel>
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="EgoHudTitleText" Grid.Column="0" Text="EGO: Bagger 288" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="EgoHudMetricsText" Grid.Column="1" Text="Speed: 0.00 m/s · Slope: 0.0° / 3.2° · Pitch: 0.0° · Wheel: OFF · Belt: 0% · Dug: 0 m³" FontFamily="Consolas" FontSize="11.5" Foreground="#E2E8F0" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="EgoHudRefusalText" Grid.Column="2" Text="" FontWeight="Bold" FontSize="12" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <Button x:Name="EgoHudCamBtn" Grid.Column="3" Content="Camera (C)" Padding="7,2" Margin="0,0,6,0" FontSize="11" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#38BDF8" BorderThickness="1" Click="EgoCamera_Click" />
+                    <Button x:Name="EgoHudReleaseBtn" Grid.Column="4" Content="Release (Esc)" Padding="7,2" Margin="0" FontSize="11" Background="#7F1D1D" Foreground="#FEE2E2" BorderBrush="#DC2626" BorderThickness="1" Click="EgoRelease_Click" />
+                </Grid>
             </Border>
 
             <local:Dx11Viewport x:Name="Viewport" Grid.Row="3" />

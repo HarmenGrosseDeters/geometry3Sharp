@@ -136,9 +136,61 @@ namespace LigniteDesktop
         MiningOptions _cachedManualOptions = new MiningOptions();
         readonly object _egoInputLock = new object();
         ManualControlInput _pendingManualInput;
+        readonly EgoKinematicsEngine _egoEngine = new EgoKinematicsEngine();
         volatile bool _egoWheelOn;
         volatile bool _egoIgnoreBreakdowns;
         volatile float _egoFunSpeedScale = 15f;
+
+        // Off-thread cut-atlas sync state (owned by SimulationWorker; UV atlas runs on Task.Run, never on render thread)
+        readonly Dictionary<(int, int), ulong> _workerAtlasHashes = new Dictionary<(int, int), ulong>();
+        long _workerLastAtlasExactCuts = -1;
+        int _workerLastAtlasChunkCount = -1;
+
+        void DispatchChangedCutAtlasChunksOnWorker(DgmTileStore store)
+        {
+            var ew = store?.ExactWorld;
+            if (ew == null) return;
+            long cuts = store.ExactCuts;
+            int chunks = ew.ChunkCount;
+            if (cuts == _workerLastAtlasExactCuts && chunks == _workerLastAtlasChunkCount) return;
+            _workerLastAtlasExactCuts = cuts;
+            _workerLastAtlasChunkCount = chunks;
+
+            var snapshot = ew.SnapshotChunks();
+            var liveKeys = new HashSet<(int, int)>(snapshot.Count);
+            var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
+            foreach (var c in snapshot) {
+                var key = (c.Cx, c.Cy);
+                liveKeys.Add(key);
+                if (_workerAtlasHashes.TryGetValue(key, out ulong prev) && prev == c.Hash) continue;
+                _workerAtlasHashes[key] = c.Hash;
+                var surf = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                toBuild.Add((c.Cx, c.Cy, c.Hash, surf));
+            }
+            if (_workerAtlasHashes.Count > liveKeys.Count) {
+                var stale = new List<(int, int)>();
+                foreach (var k in _workerAtlasHashes.Keys) if (!liveKeys.Contains(k)) stale.Add(k);
+                foreach (var k in stale) _workerAtlasHashes.Remove(k);
+            }
+            Viewport?.PublishCutAtlasLiveKeys(liveKeys);
+            if (toBuild.Count == 0) return;
+
+            // Build UV atlases asynchronously on a thread-pool worker; render thread only uploads ready buffers (< 0.1 ms).
+            var vp = Viewport;
+            System.Threading.Tasks.Task.Run(() => {
+                foreach (var b in toBuild) {
+                    if (b.Surface != null && b.Surface.TriangleCount > 0) {
+                        var atlas = ExactCutAtlasBuilder.BuildAtlas(b.Surface);
+                        if (atlas.Ok && atlas.Indices.Length > 0)
+                            vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, atlas.Positions, atlas.Normals, atlas.UVs, atlas.Indices, atlas.ChartCount);
+                        else
+                            vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, null, null, null, null, 0);
+                    } else {
+                        vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, null, null, null, null, 0);
+                    }
+                }
+            });
+        }
 
         // Rolling worker tick + Ego Mode step trace (read via MCP get_perf_trace and Copy Trace button)
         readonly object _traceLock = new object();
@@ -244,6 +296,7 @@ namespace LigniteDesktop
 
         void InitSimulationWorker()
         {
+            _auto.EgoEngine = _egoEngine;
             _simWorker = new SimulationWorker<SimRenderSnapshot, SimOverlaySnapshot>(
                 isActive: IsBackgroundSimActive,
                 getStore: () => _store,
@@ -378,6 +431,7 @@ namespace LigniteDesktop
 
             BuildMachinePosesData(store, _conveyorEnabled,
                 out bool showHero, out var autoExcs, out var spreaders, out var hoppers, out var bridges);
+            DispatchChangedCutAtlasChunksOnWorker(store);
 
             string autoStatus = _auto.IsActive
                 ? string.Join(" · ", _auto.Excavators.Select(e => {
@@ -401,19 +455,20 @@ namespace LigniteDesktop
                         ? Math.Clamp(100.0 * faceSeg.QueueBankM3 / faceSeg.BufferBankM3, 0.0, 150.0)
                         : 0.0;
                     var lastStep = _auto.LastManualStep;
+                    var liveEgo = _egoEngine.IsActive && _egoEngine.UnitId == u.Id ? _egoEngine.LatestPose : null;
                     egoHud = new EgoHudSnapshot {
                         IsActive = true,
                         UnitId = u.Id,
                         UnitLabel = u.Label,
                         UnitIndex = idx,
-                        SpeedMs = lastStep.SpeedMs,
-                        GroundSlopeDeg = Math.Max(lastStep.GroundSlopeDeg, u.CurrentGradeDeg),
-                        CrossSlopeDeg = lastStep.CrossSlopeDeg,
+                        SpeedMs = liveEgo?.SpeedMs ?? lastStep.SpeedMs,
+                        GroundSlopeDeg = liveEgo != null ? liveEgo.GroundSlopeDeg : Math.Max(lastStep.GroundSlopeDeg, u.CurrentGradeDeg),
+                        CrossSlopeDeg = liveEgo?.CrossSlopeDeg ?? lastStep.CrossSlopeDeg,
                         GradeLimitDeg = u.Spec?.MaxTravelGradeDeg ?? 3.18,
-                        BoomPitchDeg = u.BoomPitch * 180f / MathF.PI,
+                        BoomPitchDeg = (liveEgo?.BoomPitch ?? u.BoomPitch) * 180f / MathF.PI,
                         WheelOn = _egoWheelOn,
                         BeltFillPct = beltFill,
-                        RefusalReason = u.LastManualRefusalReason ?? "",
+                        RefusalReason = !string.IsNullOrEmpty(liveEgo?.LocalRefusalReason) ? liveEgo.LocalRefusalReason : (u.LastManualRefusalReason ?? ""),
                         ManualBankM3 = u.ManualExcavatedBankM3,
                         ManualTravelM = u.ManualTravelM,
                         FunSpeedTimeScale = _egoFunSpeedScale
