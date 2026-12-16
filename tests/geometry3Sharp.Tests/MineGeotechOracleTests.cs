@@ -529,7 +529,7 @@ namespace geometry3Sharp.Tests
         {
             var mesh = SlopeMeshGraded(H, beta, D, hMin, hMax, behindH, frontH);
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, phiDeg, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-3, fTol, stall, 50.0, 16) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, fTol, stall, 50.0, 4) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
             Assert.True(r.Ok, r.Error);
             Console.WriteLine($"GRADED{(p2 ? "-P2" : "-P1")} beta={beta} phi={phiDeg} hMin={hMin} hMax={hMax} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
             return r.StrengthReductionFactor;
