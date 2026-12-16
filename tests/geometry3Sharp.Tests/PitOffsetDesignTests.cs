@@ -165,6 +165,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SampledMinDistance_SeesTheNearVertexOfEitherMesh()
+        {
+            // a big plate and a small cube above its middle: the plate's vertices and edge midpoints are far from the cube, the cube's vertices are 2 m above the plate
+            var plate = Box(0, 100, 0, 100, 0, 10);
+            var cube = Box(10, 20, 70, 80, 12, 14);   // not above the diagonal midpoints of the plate
+            Assert.Equal(2.0, PitSafetyZones.SampledMinDistance(plate, cube), 9);
+            Assert.Equal(2.0, PitSafetyZones.SampledMinDistance(cube, plate), 9);
+        }
+
+        [Fact]
         public void Buffer_OfAProtectedFootprint_SeparatesFromTheEnvelope()
         {
             var design = SmallPit(24, 3);
