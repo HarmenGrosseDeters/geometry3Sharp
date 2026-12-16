@@ -119,16 +119,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OnTheOneCapFixture_TheOptionRefusesTheMove_AndAnotherApplyCountsFromZero()
+        public void OnTheOneCapFixture_TheOptionRefusesThreeEdits_AMoveElsewhereIsMade_AndReuseCountsFromZero()
         {
             DMesh3 off = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
             DMesh3 on = new DMesh3(off, false);
+            DMesh3 input = new DMesh3(off, false);
             var roff = RepairCap(off, false, out int movesOff);
             Assert.Equal(0, roff.FoldEditsRejected);
             var ron = RepairCap(on, true, out int movesOn);
-            Assert.True(movesOff >= 0 && movesOn >= 0);
-            Assert.True(ron.FoldEditsRejected > 0, "the option changes this outcome: it refused edits");
-            Assert.Equal(3, ron.FoldEditsRejected);
+            Assert.Equal(3, ron.FoldEditsRejected);   // the option changes this outcome: it refuses three edits ...
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(off));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on));
+            Assert.Equal(movesOff, movesOn);
+            // ... and the vertex that the off run moves ends elsewhere with the option on (a different move repairs the cap)
+            Assert.True(input.VertexIndices().Any(v => off.GetVertex(v) != on.GetVertex(v)), "the two results differ");
             ron.Apply();
             Assert.Equal(0, ron.FoldEditsRejected);   // reuse: the mesh is repaired now, so nothing is refused, and the counter of the first run is gone (a missing reset keeps 3)
         }
@@ -152,14 +156,27 @@ namespace geometry3Sharp.Tests
             DMesh3 m = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
             foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
             var r = RepairCap(m, true, out _);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             if (sim.IsExact) {
+                Assert.True(r.FoldEditsRejected > 0);
                 Assert.Equal(runit.FoldEditsRejected, r.FoldEditsRejected);
+                Assert.Equal(runit.Moves, r.Moves);
+                Assert.Equal(unit.TriangleCount, m.TriangleCount);
                 foreach (int v in unit.VertexIndices()) Assert.Equal(sim.Apply(unit.GetVertex(v)), m.GetVertex(v));
-            } else {
-                Assert.True(r.FoldEditsRejected >= 0);   // (UTM and rotations: a near-tie of the area comparison may differ; the sign test is exact)
             }
+            // (frames that are not 2^k scales (1e3, 1e-3, rotations, UTM) round the corners, so the fixture's near-tie differs: there the option may refuse no edit at all, checked by running it; only the clean result is asserted)
         }
 
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names2D();
+
+        [Fact]
+        public void TheOptionIsOffByDefault_AndANewRepairRefusesNothing()
+        {
+            DMesh3 m = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Collinear, 0, 1, 200);
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, SearchWithoutPasses = true };
+            Assert.False(r.RejectFoldingEdits);
+            r.Apply();
+            Assert.Equal(0, r.FoldEditsRejected);
+        }
     }
 }
