@@ -178,14 +178,21 @@ static class Program
         return Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
     }
 
+    /// <summary> the build that produced a run: the full SHA of HEAD, "-dirty" when the working tree differs from it, and the branch; runs of different builds must never look alike in a log </summary>
     static string Commit()
     {
         string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
-        if (!string.IsNullOrEmpty(sha)) return sha;
-        try {
-            var p = Process.Start(new ProcessStartInfo("git", "rev-parse HEAD") { RedirectStandardOutput = true, UseShellExecute = false });
-            string s = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return s;
-        } catch (Exception) { return "unknown"; }
+        string Git(string args) {
+            try {
+                var p = Process.Start(new ProcessStartInfo("git", args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
+                string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return p.ExitCode == 0 ? o : null;
+            } catch (Exception) { return null; }
+        }
+        string head = string.IsNullOrEmpty(sha) ? Git("rev-parse HEAD") : sha;
+        if (head == null) return "unknown";
+        string status = Git("status --porcelain --untracked-files=no");
+        string branch = Git("rev-parse --abbrev-ref HEAD");
+        return head + (string.IsNullOrEmpty(status) ? "" : "-dirty") + (branch != null && branch != "HEAD" ? " (" + branch + ")" : "");
     }
 
     /// <summary> flat ground at 50 m, a 2 rad sector of the ring 0.5..30 m with a 45 deg batter to 40 m, floor 30 m: exact volume against the analytic sweep </summary>
