@@ -543,3 +543,20 @@ Measured with the UI 24 h `--trace` run on fleet B+C (9.12a), seeds 1 and 2:
 - **Kill / re-check:** travel falls by less than 20 % on either seed.
 - **Weak point named now:** a spreader that never advances on a partly full arc builds its dump to target level inside one arc, so the
   dump surface may show block steps; the dump-mound anomaly counts are reported.
+
+### 9.13a Step R4 result (2026-12-16, UI 24 h `--trace`, code 0d1fa45, fleet B+C)
+
+| run | cuts | volume m3 | blocked h | spreader travel m | stands kept (A1/A2/A3) |
+|---|---:|---:|---:|---:|---|
+| seed 1, `--old-advance` (canary = 9.12a seed 1 exactly) | 8,139 | 326,664 | 0.00 | 1,690 | 0 |
+| seed 1, R4 | 8,139 | 326,664 | 0.00 | 0 | 1,291 / 1,261 / 987 |
+| seed 2, R4 (9.12a: 5,080 m) | 8,473 | 262,094 | 0.00 | 0 | 1,407 / 1,415 / 1,334 |
+
+- Spreader travel -100 % on both seeds: **pass**. Volume unchanged (the same cuts): **pass**. Blocked 0 h: **pass**. Placed volumes within
+  0.1 % of 9.12a. Overhang columns 0. Canary exact.
+- Anomalies: the same classes; dump-mound 2 to 0 on seed 1; no-shift-progress 4 to 5 (Absetzer_3 no longer makes its one track shift). That
+  detector flags 12 h without a shift while placing, which slewing blocks make normal; it is a time rule, not a defect signal, and needs a
+  volume-based threshold (open).
+- Reading: the room around one stand (tens of thousands of m3 within the 100 m boom) holds a whole day at these rates, so every 7.5 m advance
+  was travel without need. Weak points: 24 h is too short to see the move-on behaviour in the full run (covered only by the unit tests); the
+  recultivation spreader still places little (topsoil only; seed 1 it stands 5.3 h with a full buffer while down).
