@@ -84,6 +84,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [Meshing2Benchmark](Meshing2Benchmark/README.md) | Acceptance gates, golden rows, and ALKIS/Herne corpora for `DelaunayMesh2` / `ConstrainedDelaunayMesh2` / `QualityMesh2` |
+| [SnapRoundingIncrementalBenchmark](SnapRoundingIncrementalBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `SnapRounding2` incremental SRR rounds (`r >= 2`) and 1-step adjacency skip (#2852) |
 | [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
 | [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
