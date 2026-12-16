@@ -134,7 +134,7 @@ namespace LigniteDesktop
         public const double GammaW = 9.81;
 
         /// <summary> Lowest Bishop factor over a coarse grid of circles with a local refinement. lakeZ: external water level; waterTableZ: level of the (horizontal) water table in the slope. </summary>
-        public static double MinFs(IReadOnlyList<(double x, double z)> ground, GeotechLayerProps dump, double gammaSat, double lakeZ, double waterTableZ, out double[] circle, double minChordM = 0.0, Func<double, double, double> head = null)
+        public static double MinFs(IReadOnlyList<(double x, double z)> ground, GeotechLayerProps dump, double gammaSat, double lakeZ, double waterTableZ, out double[] circle, double minChordM = 0.0, Func<double, double, double> head = null, double minDepthM = 0.0)
         {
             circle = null;
             double zTop = ground.Max(p => p.z), zFloor = ground.Min(p => p.z);
@@ -147,7 +147,7 @@ namespace LigniteDesktop
                 double cx = xTop - 0.5 * H + 5.5 * H * i / 13, cz = zTop + 0.1 * H + 2.9 * H * j / 7;
                 for (int k = 0; k < 12; ++k) {
                     double lowZ = zFloor + (zTop - zFloor) * (0.0 + 1.0 * k / 11.0), r = cz - lowZ;
-                    double f = BishopCircle(ground, dump, gammaSat, lakeZ, waterTableZ, cx, cz, r, 80, minChordM, head);
+                    double f = BishopCircle(ground, dump, gammaSat, lakeZ, waterTableZ, cx, cz, r, 80, minChordM, head, minDepthM);
                     if (f < best) { best = f; bx = cx; bz = cz; br = r; }
                 }
             }
@@ -157,7 +157,7 @@ namespace LigniteDesktop
                 double cx0 = bx, cz0 = bz, r0 = br;
                 for (int i = -2; i <= 2; ++i) for (int j = -2; j <= 2; ++j) for (int k = -2; k <= 2; ++k) {
                     double r = r0 + k * sr * 0.5; if (r <= 1) continue;
-                    double f = BishopCircle(ground, dump, gammaSat, lakeZ, waterTableZ, cx0 + i * sx * 0.5, cz0 + j * sz * 0.5, r, 80, minChordM, head);
+                    double f = BishopCircle(ground, dump, gammaSat, lakeZ, waterTableZ, cx0 + i * sx * 0.5, cz0 + j * sz * 0.5, r, 80, minChordM, head, minDepthM);
                     if (f < best) { best = f; bx = cx0 + i * sx * 0.5; bz = cz0 + j * sz * 0.5; br = r; }
                 }
             }
@@ -174,7 +174,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> Bishop factor of one circle (NaN or +inf when the circle is not a valid slip surface). Sliding toward +x. </summary>
-        public static double BishopCircle(IReadOnlyList<(double x, double z)> ground, GeotechLayerProps dump, double gammaSat, double lakeZ, double wtZ, double cx, double cz, double r, int n = 80, double minChordM = 0.0, Func<double, double, double> head = null)
+        public static double BishopCircle(IReadOnlyList<(double x, double z)> ground, GeotechLayerProps dump, double gammaSat, double lakeZ, double wtZ, double cx, double cz, double r, int n = 80, double minChordM = 0.0, Func<double, double, double> head = null, double minDepthM = 0.0)
         {
             double zFloor = ground.Min(p => p.z);
             if (cz - r < zFloor - 1e-9) return double.PositiveInfinity;
@@ -191,10 +191,11 @@ namespace LigniteDesktop
             // lower half circle only, and the arc must leave the ground at both ends (no circle that sits below the ground over the whole domain edge)
             if (x0 <= ground[0].x + 1e-6 || x1 >= ground[ground.Count - 1].x - 1e-6) return double.PositiveInfinity;
             if (x1 - x0 < minChordM) return double.PositiveInfinity;
+            double maxDepth = 0.0;
             double b = (x1 - x0) / n, drive = 0.0; var num = new double[n]; var sa = new double[n]; var ca = new double[n];
             for (int i = 0; i < n; ++i) {
                 double xm = x0 + (i + 0.5) * b, dz = Math.Sqrt(Math.Max(0, r * r - (xm - cx) * (xm - cx))), zb = cz - dz, g = GroundZ(ground, xm);
-                double h = g - zb;
+                double h = g - zb; maxDepth = Math.Max(maxDepth, h);
                 if (!(h > 0) || dz <= 1e-9) return double.PositiveInfinity;
                 // lake and pore water by Archimedes: the hydrostatic part of the lake load (water on the slope surface and the matching base pressure) is a buoyancy of the soil below the lake level;
                 // only the excess pore pressure of a water table above the lake (rapid drawdown) acts on the base. No large pressures cancel numerically on thin slices.
@@ -207,6 +208,7 @@ namespace LigniteDesktop
                 num[i] = dump.CohesionKPa * b + Math.Max(0.0, Wp - u * b) * tanPhi;
                 drive += Wp * s;
             }
+            if (maxDepth < minDepthM) return double.PositiveInfinity;   // surficial slides are not the mechanism of the design check
             if (!(drive > 0)) return double.PositiveInfinity;
             double F = 1.5;
             for (int it = 0; it < 80; ++it) {
@@ -286,6 +288,19 @@ namespace LigniteDesktop
             return h;
         }
 
+        /// <summary> Pore pressure right after the lake falls from lakeOld to lakeNew: the water load on the ground above each node drops, and an undrained saturated soil follows with Skempton's B
+        /// (Morgenstern 1963 for rapid drawdown): head falls by B x (lake column above the ground at the node, before minus after). B = 0 keeps the old field (no response, the most pessimistic bound). </summary>
+        public double[] AfterLoadRemoval(double[] hOld, double lakeOld, double lakeNew, double b)
+        {
+            var h = (double[])hOld.Clone();
+            for (int i = 0; i < h.Length; ++i) {
+                var v = _mesh.Vertices[i]; double g = GroundAt(v.x);
+                double column = Math.Max(0.0, lakeOld - g) - Math.Max(0.0, lakeNew - g);
+                h[i] = column == 0.0 ? hOld[i] : Math.Max(v.z, hOld[i] - b * column);                                          // no negative pore pressure
+            }
+            return h;
+        }
+
         /// <summary> Transient heads after the lake is lowered to newLakeZ at t = 0 (the aquifer head stays); hourly steps. </summary>
         public double[][] SolveDrawdown(double[] h0, double newLakeZ, double aquiferHead, int hours, out bool converged)
         {
@@ -362,6 +377,8 @@ namespace LigniteDesktop
         public double MinFsDrawdown { get; set; } = 1.10;
         public double DrawdownM { get; set; } = 2.0;
         public int DrawdownHours { get; set; } = 24;
+        /// <summary> Skempton's B of the saturated dump for the response to the drop of the water load (1 = fully saturated; ASSUMED) </summary>
+        public double DrawdownB { get; set; } = 1.0;
         /// <summary> overburden that can be placed as shore per year (bank m3), e.g. the extraction schedule's rate; NaN = only the spreader capacity limits the dump </summary>
         public double DumpSupplyM3PerYear { get; set; } = double.NaN;
         /// <summary> deep-seated circles only: chord at least this share of the slope's horizontal run (reported beside the all-circle minimum) </summary>
@@ -400,6 +417,8 @@ namespace LigniteDesktop
         public List<(double level, double fs)> DeepCurve { get; } = new List<(double, double)>();
         public double DeepFsDrawdown { get; set; }
         public double FsDrawdown24h { get; set; }
+        /// <summary> rapid drawdown without any pore pressure response to the load removal (B = 0): an extreme bound, not a design value (shallow slides on the submerged face have no effective stress) </summary>
+        public double FsDrawdownNoResponse { get; set; }
         /// <summary> deep-seated circles only, final state (regional head behind the dump) </summary>
         public double DeepFsFinal => DeepCurve.Count > 0 ? DeepCurve[DeepCurve.Count - 1].fs : double.NaN;
         public bool DumpSupplyLimited { get; set; }
@@ -465,12 +484,15 @@ namespace LigniteDesktop
             }
             rep.MinFsFilling = rep.StabilityCurve.Where(c => c.level < basin.FinalZ - 1e-9).Select(c => c.fs).DefaultIfEmpty(double.PositiveInfinity).Min();
             rep.FsFinal = rep.StabilityCurve.Last().fs;
-            // rapid drawdown: the lake falls by DrawdownM at once; the field of the final state is the initial condition (no dissipation = the conservative bound), then the transient Darcy field after DrawdownHours
+            // rapid drawdown: the lake falls DrawdownM at once. Instant field: the pore pressure follows the removed water load with B (default 1); B = 0 (no response) is reported as the extreme bound;
+            // then the transient Darcy field after DrawdownHours (dissipation toward the new lake level)
             double lowZ = basin.FinalZ - o.DrawdownM;
-            var hInst = sec.Head(hFinal);
+            double[] hInit = sec.AfterLoadRemoval(hFinal, basin.FinalZ, lowZ, o.DrawdownB);
+            var hInst = sec.Head(hInit);
             rep.FsDrawdown = ShoreStability.MinFs(ground, o.DumpMaterial, o.DumpGammaSatKNPerM3, lowZ, lowZ, out _, 0.0, hInst);
             rep.DeepFsDrawdown = ShoreStability.MinFs(ground, o.DumpMaterial, o.DumpGammaSatKNPerM3, lowZ, lowZ, out _, deepChord, hInst);
-            var hist = sec.SolveDrawdown(hFinal, lowZ, Math.Max(hReg, basin.FinalZ), Math.Max(1, o.DrawdownHours), out bool trConv);
+            rep.FsDrawdownNoResponse = ShoreStability.MinFs(ground, o.DumpMaterial, o.DumpGammaSatKNPerM3, lowZ, lowZ, out _, 0.0, sec.Head(hFinal));
+            var hist = sec.SolveDrawdown(hInit, lowZ, Math.Max(hReg, basin.FinalZ), Math.Max(1, o.DrawdownHours), out bool trConv);
             rep.FsDrawdown24h = trConv ? ShoreStability.MinFs(ground, o.DumpMaterial, o.DumpGammaSatKNPerM3, lowZ, lowZ, out _, 0.0, sec.Head(hist[hist.Length - 1])) : double.NaN;
             if (!(rep.MinFsFilling >= o.MinFsFilling)) rep.Violations.Add($"filling Fs {rep.MinFsFilling:F2} < {o.MinFsFilling:F2}");
             if (!(rep.FsFinal >= o.MinFsFinal)) rep.Violations.Add($"final Fs {rep.FsFinal:F2} < {o.MinFsFinal:F2}");

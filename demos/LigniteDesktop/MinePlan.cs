@@ -325,8 +325,6 @@ namespace LigniteDesktop
         public double LakeEvapMmPerYear { get; set; } = 650.0;
         /// <summary> additional constant inflow (m3 per year) beside the Rhine-type transfer, which is scaled to the lake volume (docs/design/MINE_PIT_LAKE.md) </summary>
         public double RiverFeedM3PerYear { get; set; } = 0.0;
-        /// <summary> not used any more (the lake-aquifer exchange comes from the Darcy section of the shore); kept so saved options still load </summary>
-        public double ConductanceM2PerDay { get; set; } = 8_000.0;
         /// <summary> permeability of the shore dump in m/s (ASSUMED: sand and gravel) </summary>
         public double DumpPermeabilityMps { get; set; } = 1e-5;
     }

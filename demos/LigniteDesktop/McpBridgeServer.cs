@@ -295,14 +295,14 @@ namespace LigniteDesktop
                     Schema(new JsonObject {
                         ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 60, ["default"] = 10 },
                         ["periodDays"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3650, ["default"] = 180 },
-                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 40 },
-                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
+                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 80 },
+                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 0 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
-                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
+                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 80, ["default"] = 40 },
                         ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
                 Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level (NON-CERTIFIED / synthetic demo estimate only).",
@@ -367,7 +367,7 @@ namespace LigniteDesktop
                         ["faceSlopeDeg"] = new JsonObject { ["type"] = "number", ["minimum"] = 10, ["maximum"] = 70, ["default"] = 38 },
                         ["toeElevationZ"] = new JsonObject { ["type"] = "number" },
                         ["toeElevationOffsetM"] = new JsonObject { ["type"] = "number" },
-                        ["benchHeightM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 200, ["default"] = 40 },
+                        ["benchHeightM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 200, ["default"] = 80 },
                         ["bermWidthM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 150, ["default"] = 35 },
                         ["includeRamp"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
                         ["rampGradePct"] = new JsonObject { ["type"] = "number", ["minimum"] = 2, ["maximum"] = 20, ["default"] = 8 },

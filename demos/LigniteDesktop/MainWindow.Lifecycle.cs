@@ -72,7 +72,7 @@ namespace LigniteDesktop
         {
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
             if (args["lakeYear"] != null && PitLakeYearSlider != null)
-                PitLakeYearSlider.Value = Math.Clamp(args["lakeYear"].GetValue<int>(), 0, 40);
+                PitLakeYearSlider.Value = Math.Clamp(args["lakeYear"].GetValue<int>(), 0, 80);
             if (args["showPitLake"] != null && ShowPitLakeCheck != null)
                 ShowPitLakeCheck.IsChecked = args["showPitLake"].GetValue<bool>();
             if (args["showSubsidence"] != null && ShowSubsidenceCheck != null)
@@ -254,8 +254,8 @@ namespace LigniteDesktop
             var opts = new MineLifecycleOptions {
                 Periods = Math.Clamp(args["periods"]?.GetValue<int>() ?? 10, 1, 60),
                 PeriodDays = Math.Clamp(args["periodDays"]?.GetValue<int>() ?? 180, 1, 3650),
-                LakeRecoveryYears = Math.Clamp(args["lakeRecoveryYears"]?.GetValue<int>() ?? 40, 1, 200),
-                RiverFeedM3PerYear = Math.Max(0.0, args["riverFeedM3PerYear"]?.GetValue<double>() ?? 40_000_000.0),
+                LakeRecoveryYears = Math.Clamp(args["lakeRecoveryYears"]?.GetValue<int>() ?? new MineLifecycleOptions().LakeRecoveryYears, 1, 200),
+                RiverFeedM3PerYear = Math.Max(0.0, args["riverFeedM3PerYear"]?.GetValue<double>() ?? new MineLifecycleOptions().RiverFeedM3PerYear),
                 SkeletalStorageCoeff = Math.Max(0.0, args["skeletalStorageCoeff"]?.GetValue<double>() ?? 1.5e-3)
             };
             var rep = MineLifecycleEvaluator.Evaluate(_store, EnsureWater(), _lastDarcyResult, opts);

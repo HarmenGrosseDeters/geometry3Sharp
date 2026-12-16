@@ -7,6 +7,12 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     // Pre-registered checks of docs/design/MINE_PIT_LAKE.md section 5.
+    /// <summary> Fact that is skipped (shown as skipped, not passed) unless the environment variable is 1; real-data checks run on a runner or with network access. </summary>
+    public sealed class RealTerrainFactAttribute : FactAttribute
+    {
+        public RealTerrainFactAttribute() { if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") Skip = "needs the NRW DGM1 download: set G3_REAL_TERRAIN=1"; }
+    }
+
     public class PitLakeTests
     {
         /// <summary> paraboloid bowl: n cells, volume at the rim = depth * area / 2 </summary>
@@ -125,6 +131,77 @@ namespace geometry3Sharp.Tests
             int small = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 200, SpecificYield = 0.03 }).FillYears;
             int large = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 200, SpecificYield = 0.5 }).FillYears;
             Assert.True(large > small, $"{large} vs {small}");
+        }
+
+
+        [Fact]
+        public void Drawdown_Benchmark_FullDrawdownOfAStaticLake_IsTheInfiniteSlopeWithWaterAtTheSurface()
+        {
+            // closed form (Skempton B = 1, Morgenstern 1963; infinite slope, water table at the ground, phi only): F = (1 - gw/gsat) tan(phi) / tan(beta) = 1.328 for 1:5, phi 27, gsat 20.5.
+            // The finite circles of the model give a little less (a finite slope with a toe is not the infinite slope).
+            var gs = new List<(double x, double z)> { (-400, 400), (0, 400), (2000, 0), (2400, 0) };
+            var m = new GeotechLayerProps(18.5, 0.0, 27.0, 22000, 0.33);
+            var sec = new ShoreSection(gs, 1e-5, 1e-4);
+            double[] h0 = sec.SolveSteady(300, 300, out _, out _);
+            double reference = (1 - ShoreStability.GammaW / 20.5) * Math.Tan(27.0 * Math.PI / 180) / 0.2;
+            double full = ShoreStability.MinFs(gs, m, 20.5, -50, -50, out _, 0.0, sec.Head(sec.AfterLoadRemoval(h0, 300, -50, 1.0)));
+            Assert.InRange(full / reference, 0.93, 1.02);
+            // no response to the load removal (B = 0) keeps the full old head as excess pore pressure: no effective stress on the submerged face, factor near zero
+            double none = ShoreStability.MinFs(gs, m, 20.5, -50, -50, out _, 0.0, sec.Head(sec.AfterLoadRemoval(h0, 300, -50, 0.0)));
+            Assert.True(none < 0.15 * full, $"{none} vs {full}");
+            // a response stronger than the load removal cannot pull the head below the ground (no suction): B = 10 stays within 2 % of B = 1 (without the clamp the head goes far below the ground)
+            double strong = ShoreStability.MinFs(gs, m, 20.5, -50, -50, out _, 0.0, sec.Head(sec.AfterLoadRemoval(h0, 300, -50, 10.0)));
+            Assert.InRange(strong / full, 0.98, 1.02);
+            // no drop, no change
+            var same = sec.AfterLoadRemoval(h0, 300, 300, 1.0);
+            for (int i = 0; i < h0.Length; ++i) Assert.True(Math.Abs(same[i] - h0[i]) < 1e-9);
+        }
+
+        [Fact]
+        public void Drawdown_InstantFactorWithResponse_IsAboveTheNoResponseBound_AndFallsWithTheDrop()
+        {
+            var basin = Reference();
+            var a = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 2, DrawdownM = 5 });
+            var b = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 2, DrawdownM = 40 });
+            Assert.True(a.FsDrawdown > a.FsDrawdownNoResponse + 0.3, $"{a.FsDrawdown} vs {a.FsDrawdownNoResponse}");
+            Assert.True(b.FsDrawdown < a.FsDrawdown);
+            Assert.True(b.FsDrawdown24h >= b.FsDrawdown - 1e-6);
+        }
+
+        [Fact]
+        public void Rain_OnTheCatchment_AddsWater_WhenNothingSpills()
+        {
+            var basin = Bowl(1e9, -150, 60, 20);
+            var dry = Quiet(new PitLakeOptions { Years = 200, TransferMeanAvailability = 0.12 });
+            var wet = Quiet(new PitLakeOptions { Years = 200, TransferMeanAvailability = 0.12 }); wet.RainMmPerYear = 800; wet.CatchmentM2 = 5e7;   // Quiet() zeroes the rain, so set it after
+            var rd = PitLakeSimulator.Run(basin, dry); var rw = PitLakeSimulator.Run(basin, wet);
+            Assert.Equal(0.0, rd.CumSpillM3, 3);
+            Assert.True(rw.Years[19].VolumeM3 > rd.Years[19].VolumeM3 * 1.3, $"{rw.Years[19].VolumeM3} vs {rd.Years[19].VolumeM3}");   // the rain shows in the stored volume (the dump hold may fix the fill year)
+            Assert.True(rw.Years[0].NetSurfaceM3 > 3.9e7);                                           // 0.8 m of rain on 5e7 m2 is 4e7 m3 per year
+        }
+
+        [Fact]
+        public void YearlyRecords_AddUpToTheLakeVolume_Independently()
+        {
+            var basin = Reference();
+            var rep = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 60, CatchmentM2 = 1e7, WellInflowM3PerYear = 1e7, ExtraInflowM3PerYear = 5e6 });
+            double sum = rep.Years.Sum(y => y.TransferInM3 + y.WellInM3 + y.ExtraInM3 + y.GroundwaterNetM3 + y.NetSurfaceM3 - y.SpillM3);
+            Assert.InRange(sum / rep.Years[^1].VolumeM3, 0.999999, 1.000001);                        // a sum of the printed yearly terms, not of the internal accumulator
+        }
+
+        [RealTerrainFact]
+        public void RealHambachPit_LakeOfTheDemoLifecycle_KeepsTheInvariants_ManualMeasurement()
+        {
+            // real-data check (DGM1 of the pit, 6 km window; the demo's own loader): the numbers are a manual measurement, only the cheap invariants are asserted
+            var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
+            var rep = MineLifecycleEvaluator.Evaluate(store, new PlanWater(), null, new MineLifecycleOptions { Periods = 4, LakeRecoveryYears = 120 });
+            Assert.NotNull(rep.Lake);
+            Console.WriteLine($"PITLAKE real pit: floor {rep.PitFloorZ:F1} rim {rep.PitRimZ:F1} final level {rep.Lake.FinalLevelZ:F1} final volume {rep.Lake.FinalVolumeM3:E2} wedge {rep.Lake.WedgeVolumeM3:E2} fill {rep.Lake.FillYears} yr (filled {rep.Lake.Filled}) dump {rep.Lake.Dump.Count} yr (supply limited {rep.Lake.DumpSupplyLimited}) Fs fill {rep.Lake.MinFsFilling:F2} final {rep.Lake.FsFinal:F2} drawdown {rep.Lake.FsDrawdown:F2} violations: {string.Join("; ", rep.Lake.Violations)}");
+            Assert.True(Math.Abs(rep.Lake.MassBalanceResidualM3) < 1e-8 * Math.Max(1.0, rep.Lake.FinalVolumeM3));
+            Assert.All(rep.Lake.Years, y => Assert.True(y.LevelZ <= rep.Lake.FinalLevelZ + 1e-6 && y.LevelZ <= rep.PitRimZ));
+            Assert.All(rep.Lake.Dump, d => Assert.True(d.VolumeBankM3 <= d.CapacityBankM3 + 1e-6));
+            Assert.Equal(rep.Lake.WedgeVolumeM3, rep.Lake.Dump.Sum(d => d.VolumeBankM3), 3);
+            Assert.True(rep.Lake.FillYears >= 10, "a lake of a pit this size is not full within a decade");
         }
 
         [Fact]
