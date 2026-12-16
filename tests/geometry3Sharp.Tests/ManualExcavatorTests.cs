@@ -757,6 +757,26 @@ namespace geometry3Sharp.Tests
             // Turning the wheel off clears the capacity-limit message
             var off = ctrl.Step(uCut, new ManualControlInput { SlewInput = 0f, WheelOn = false, FunSpeedMultiplier = 1f }, 0.5f, 0.05f, benchStore, netCut, null);
             Assert.Equal("", off.RefusalReason);
+
+            // 4. Taking over an excavator at negative elevation (Z = -10.5 m) BEFORE Auto Mode initializes terraces
+            //    must initialize StationReachTopZ / ActiveTerraceFloorZ from live Z instead of leaving a 1 m cut window!
+            var negStore = CreateProceduralStore((x, y) => {
+                if (y <= 360.0) return -10.5;
+                return Math.Min(15.5, -10.5 + (y - 360.0) * Math.Tan(32.0 * Math.PI / 180.0));
+            }, zMin: -60.0, zMax: 80.0, mode: DigMode.HeightGrid);
+            var negOpts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 32f, BatterDeg = 42f, Spec = spec };
+            var negUnit = new AutoExcavatorUnit("Bagger_2", "Bagger 289", "Absetzer_1", spec,
+                new List<Vector2> { new Vector2(300, 400), new Vector2(700, 400) },
+                new List<Station> { new Station { Pivot = new Vector2(500, 321), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } },
+                negOpts);
+            negUnit.GradeStands = false;
+            var negCoord = new AutoMineCoordinator();
+            negCoord.Excavators.Add(negUnit);
+            // Notice negUnit.StationReachTopZ is 0.0 and ActiveTerraceFloorZ is 0.0 before TakeOverExcavator!
+            Assert.True(negCoord.TakeOverExcavator(negUnit.Id, negStore, null));
+            Assert.True(negUnit.StationReachTopZ > negUnit.Z + 20.0, $"Expected StationReachTopZ > Z + 20, got {negUnit.StationReachTopZ:F2} at Z={negUnit.Z:F2}");
+            var negRes = negCoord.ManualController.Step(negUnit, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 1.2f, 0.05f, negStore, null, null);
+            Assert.True(negRes.RemovedBankM3 > 10.0, $"Expected real cut volume at Z=-10.5 m without fake overhang refusal, got {negRes.RemovedBankM3:F2} m3 (refused={negRes.CutsRefused}, reason='{negRes.RefusalReason}')");
         }
 
         static float WrapAngle(float a)

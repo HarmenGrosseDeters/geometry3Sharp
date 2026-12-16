@@ -1080,11 +1080,30 @@ namespace LigniteDesktop
                 _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
         }
 
+        /// <summary>
+        /// Ensures manual cut geometry (<see cref="ActiveTerraceFloorZ"/>, <see cref="StationReachTopZ"/>,
+        /// <see cref="ActiveTerraceTopZ"/>) is synced from live <see cref="Z"/> and <see cref="BoomPitch"/> when
+        /// taking over a unit before Auto Mode has initialized terraces (e.g. during Positioning or Bandruecken).
+        /// </summary>
+        internal void EnsureManualGeometryInitialized()
+        {
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : Math.Max(_opts.HighWindow, 1.0);
+            double liveReachTop = Z + high;
+            if (StationReachTopZ <= Z + 0.5 || ActiveTerraceTopZ <= ActiveTerraceFloorZ + 0.5) {
+                double floorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
+                ActiveTerraceFloorZ = floorZ;
+                StationReachTopZ = liveReachTop;
+                ActiveTerraceTopZ = Math.Max(liveReachTop, floorZ + 1.0);
+            }
+        }
+
         internal void ComputeManualStripGeometry(DgmTileStore store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB)
         {
+            EnsureManualGeometryInitialized();
             double maxDeep = Math.Max(_opts.DeepWindow, 10.0);
             floorZ = Math.Max(ActiveTerraceFloorZ, Z - maxDeep);
-            window = Math.Max(1.0, Math.Max(StationReachTopZ, ActiveTerraceTopZ) - floorZ);
+            double liveReachTop = Z + (_opts.Kind == CutKind.Deep ? 0.0 : Math.Max(_opts.HighWindow, 1.0));
+            window = Math.Max(1.0, Math.Max(Math.Max(StationReachTopZ, ActiveTerraceTopZ), liveReachTop) - floorZ);
             rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
@@ -1729,6 +1748,8 @@ namespace LigniteDesktop
                 ReleaseExcavator(store, net);
             target.ControlMode = ControlMode.Manual;
             target.LastManualRefusalReason = "";
+            if (store != null) target.SyncGround(store);
+            target.EnsureManualGeometryInitialized();
             ManualController.Attach(target);
             ManualExcavatorId = target.Id;
             return true;

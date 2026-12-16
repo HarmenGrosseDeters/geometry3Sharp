@@ -1179,25 +1179,60 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         public void ClearKeys() => _keys.Clear();
 
+        bool IsHostWindowForeground()
+        {
+            if (_hwnd == IntPtr.Zero) return false;
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            const uint GA_ROOT = 2;
+            IntPtr root = GetAncestor(_hwnd, GA_ROOT);
+            return fg == root || fg == _hwnd;
+        }
+
+        bool IsKeyDownLive(System.Windows.Input.Key key, int vk, bool pollForeground)
+            => _keys.Contains(key) || (pollForeground && (GetAsyncKeyState(vk) & 0x8000) != 0);
+
+        protected override bool TranslateAcceleratorCore(ref System.Windows.Interop.MSG msg, System.Windows.Input.ModifierKeys modifiers)
+        {
+            if (EgoControlActive && (msg.message == 0x0100 || msg.message == 0x0104 || msg.message == 0x0101 || msg.message == 0x0105)) {
+                var k = System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)msg.wParam.ToInt64());
+                if (k is System.Windows.Input.Key.W or System.Windows.Input.Key.S or System.Windows.Input.Key.A or System.Windows.Input.Key.D
+                    or System.Windows.Input.Key.Left or System.Windows.Input.Key.Right or System.Windows.Input.Key.Up or System.Windows.Input.Key.Down
+                    or System.Windows.Input.Key.Space or System.Windows.Input.Key.C or System.Windows.Input.Key.Escape
+                    or System.Windows.Input.Key.LeftShift or System.Windows.Input.Key.RightShift) {
+                    bool down = msg.message == 0x0100 || msg.message == 0x0104;
+                    bool isRepeat = down && ((msg.lParam.ToInt64() & 0x40000000L) != 0);
+                    if (!isRepeat) SetKey(k, down);
+                    return true;
+                }
+            }
+            return base.TranslateAcceleratorCore(ref msg, modifiers);
+        }
+
         /// <summary>
         /// Reads the currently held keyboard state into a normalized <see cref="ManualControlInput"/> struct
         /// for the background simulation worker (W/S drive, A/D steer, Left/Right slew, Up/Down boom pitch, Shift precise).
+        /// Polls foreground Win32 key state via <see cref="GetAsyncKeyState"/> in addition to the message set so
+        /// WPF/HwndHost focus transitions never drop held driving keys.
         /// </summary>
         public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns)
         {
+            bool poll = IsHostWindowForeground()
+                && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase);
             float drive = 0f;
-            if (_keys.Contains(System.Windows.Input.Key.W)) drive += 1f;
-            if (_keys.Contains(System.Windows.Input.Key.S)) drive -= 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.W, 0x57, poll)) drive += 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.S, 0x53, poll)) drive -= 1f;
             float steer = 0f;
-            if (_keys.Contains(System.Windows.Input.Key.A)) steer += 1f;
-            if (_keys.Contains(System.Windows.Input.Key.D)) steer -= 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.A, 0x41, poll)) steer += 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.D, 0x44, poll)) steer -= 1f;
             float slew = 0f;
-            if (_keys.Contains(System.Windows.Input.Key.Left)) slew += 1f;
-            if (_keys.Contains(System.Windows.Input.Key.Right)) slew -= 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.Left, 0x25, poll)) slew += 1f;
+            if (IsKeyDownLive(System.Windows.Input.Key.Right, 0x27, poll)) slew -= 1f;
             float pitch = 0f;
-            if (_keys.Contains(System.Windows.Input.Key.Up)) pitch -= 1f;   // lift boom up (negative BoomPitch)
-            if (_keys.Contains(System.Windows.Input.Key.Down)) pitch += 1f; // dip boom down (positive BoomPitch)
-            bool precise = _keys.Contains(System.Windows.Input.Key.LeftShift) || _keys.Contains(System.Windows.Input.Key.RightShift);
+            if (IsKeyDownLive(System.Windows.Input.Key.Up, 0x26, poll)) pitch -= 1f;   // lift boom up (negative BoomPitch)
+            if (IsKeyDownLive(System.Windows.Input.Key.Down, 0x28, poll)) pitch += 1f; // dip boom down (positive BoomPitch)
+            bool precise = IsKeyDownLive(System.Windows.Input.Key.LeftShift, 0xA0, poll)
+                || IsKeyDownLive(System.Windows.Input.Key.RightShift, 0xA1, poll);
             return new ManualControlInput {
                 DriveThrottle = drive,
                 Steer = steer,
@@ -3138,6 +3173,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         [DllImport("user32.dll")] static extern IntPtr SetCapture(IntPtr hwnd);
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
     }
 }
 
