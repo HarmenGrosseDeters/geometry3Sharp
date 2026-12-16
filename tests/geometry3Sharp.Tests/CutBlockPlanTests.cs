@@ -223,6 +223,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal(seed, p2);
         }
 
+        // H1 judges the stand the plan builds, not the line point: MiningPlan puts each pivot StandOff in front of (downhill of) the bench line traced through
+        // the seed. Judged on the line point, the seed stops on the crest of the 60 m face and the stand lands at its foot, with the whole face in its
+        // footprint (on the terraced test pit every terrace was then skipped at plan time and no excavator dug). Judged at the stand, the line moves on until
+        // the stand itself is on the bench. Mutants: standOff ignored, stand put uphill of the line.
+        [Fact]
+        public void H1_JudgesTheStandInFrontOfTheLine_NotTheLinePoint()
+        {
+            const double reach = 24.0, rIn = 20.0, rOut = 60.0, standOff = 54.0, sweep = 80.0 * Math.PI / 180.0;
+            double tanB = Math.Tan(38.0 * Math.PI / 180.0);
+            // a gentle 0.03 tilt everywhere (the walk needs a gradient), the 60 m face at 500..510 and a 20 m face at 600..610
+            double Z(int x, int y) => x < 500 ? 40.0 + 0.03 * (x - 500) : x < 510 ? 40.0 + 6.0 * (x - 500) : x < 600 ? 100.0 + 0.03 * (x - 510)
+                : x < 610 ? 102.7 + 2.0 * (x - 600) : 122.7 + 0.03 * (x - 610);
+            var s = Terrain(Z);
+            var seed = new System.Numerics.Vector2(505.5f, 500.5f);
+            double Fit(double sx, double sy, out double ground)
+            {
+                ground = s.SampleHeight(sx, sy);
+                var poly = CutBlockPlan.CutterFootprint(sx, sy, 0.0, 0.5 * sweep, 0.5 * sweep, rIn, rOut, ground, CutBlockPlan.ColumnWindow(ground, ground + reach), tanB, s.ZMin);
+                return CutBlockPlan.FootprintMaxZ(s, poly) - (ground + reach);
+            }
+            // canary: judged on the line point, the raised line's real stand (standOff downhill) has the 60 m face in its footprint
+            var (onLine, _) = CutBlockPlan.RaiseToReachableBench(s, seed, reach, sweep, rIn, rOut, tanB);
+            double overOld = Fit(onLine.X - standOff, onLine.Y, out double gOld);
+            _out.WriteLine($"line-point judged: line at {onLine.X:F1}, stand ground {gOld:F2}, footprint max - reach top {overOld:F2}");
+            Assert.True(overOld > CutBlockPlan.ReachToleranceM, $"{overOld}");
+            var (pos, steps) = CutBlockPlan.RaiseToReachableBench(s, seed, reach, sweep, rIn, rOut, tanB, standOffM: standOff);
+            double over = Fit(pos.X - standOff, pos.Y, out double g);
+            _out.WriteLine($"stand judged: line at {pos.X:F1} after {steps} steps, stand ground {g:F2}, footprint max - reach top {over:F2}");
+            Assert.True(steps >= 1, $"{steps}");
+            Assert.InRange(g, 99.9, 103.0);   // the stand is on the bench, not at the foot of the 60 m face
+            Assert.True(over <= CutBlockPlan.ReachToleranceM, $"{over}");
+        }
+
         // B7a (procedural, coordinator level): planned blocks cut a reachable bench whole with no refusal and no pullback, and skip a terrace whose
         // footprint holds a face above the reach at plan time, leaving that face untouched. Same scene as the pullback tests of ConveyorSpreaderTests.
         static (DgmTileStore store, AutoExcavatorUnit unit) BenchScene(double cliffZ, bool planned, double benchZ = 98.0, int cliffY0 = 400, int cliffY1 = 600, double cliffA0 = -10, double cliffA1 = 10)

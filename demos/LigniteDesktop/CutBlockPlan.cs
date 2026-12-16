@@ -189,9 +189,11 @@ namespace LigniteDesktop
         /// (at most <paramref name="maxSteps"/>) until the face a stand there would cut fits the reach: the column-cutter footprint of a sweep of
         /// <paramref name="sweepRad"/> facing uphill, floor at the ground and reach top at ground + <paramref name="highWindow"/>, holds no ground above the
         /// reach top + <see cref="ReachToleranceM"/>. Returns the first such point and the number of steps, or the seed and -1 if none passes.
+        /// The seed is a point of the bench line; the stand is <paramref name="standOffM"/> downhill of it (<see cref="MiningPlan.StandOff"/>: the plan puts
+        /// each pivot that far in front of the line), so the footprint, its floor and its reach top are those of that stand. 0 judges a stand on the line itself.
         /// </summary>
         public static (System.Numerics.Vector2 pos, int steps) RaiseToReachableBench(DgmTileStore store, System.Numerics.Vector2 seed, double highWindow, double sweepRad,
-            double rIn, double rOut, double tanBatter, double stepM = 10.0, int maxSteps = 40, ExactDigWorld gridWorld = null)
+            double rIn, double rOut, double tanBatter, double stepM = 10.0, int maxSteps = 40, ExactDigWorld gridWorld = null, double standOffM = 0.0)
         {
             if (store == null) return (seed, -1);
             gridWorld ??= store.ExactWorld == null ? new ExactDigWorld(store) : null;
@@ -201,10 +203,12 @@ namespace LigniteDesktop
                 double gx = (store.SampleHeight(p.X + 25f, p.Y) - store.SampleHeight(p.X - 25f, p.Y)) / 50.0;
                 double gy = (store.SampleHeight(p.X, p.Y + 25f) - store.SampleHeight(p.X, p.Y - 25f)) / 50.0;
                 double gl = Math.Sqrt(gx * gx + gy * gy);
-                double z = store.SampleHeight(p.X, p.Y);
-                double reachTop = z + highWindow;
                 double axis = gl > 1e-6 ? Math.Atan2(gy, gx) : 0.0;
-                var poly = CutterFootprint(p.X, p.Y, axis, 0.5 * sweepRad, 0.5 * sweepRad, rIn, rOut, z, ColumnWindow(z, reachTop), tanBatter, store.ZMin);
+                // the stand the plan builds for a line through p: standOffM in front of the face, i.e. downhill (MiningPlan.Build: pivot = face - normal * StandOff)
+                double sx = Math.Clamp(p.X - Math.Cos(axis) * standOffM, 1.0, w - 1.0), sy = Math.Clamp(p.Y - Math.Sin(axis) * standOffM, 1.0, h - 1.0);
+                double z = store.SampleHeight(sx, sy);
+                double reachTop = z + highWindow;
+                var poly = CutterFootprint(sx, sy, axis, 0.5 * sweepRad, 0.5 * sweepRad, rIn, rOut, z, ColumnWindow(z, reachTop), tanBatter, store.ZMin);
                 if (poly != null && FootprintMaxZ(store, poly, gridWorld) <= reachTop + ReachToleranceM) return (p, k);
                 if (gl <= 1e-6) break;   // flat and still too high around: nowhere uphill to go
                 var next = p + new System.Numerics.Vector2((float)(gx / gl * stepM), (float)(gy / gl * stepM));

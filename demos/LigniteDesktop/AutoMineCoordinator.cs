@@ -1877,7 +1877,8 @@ namespace LigniteDesktop
                         var o = new MiningOptions { Spec = spec, CutDepth = 6f };
                         _benchGridWorld ??= store.ExactWorld == null ? new ExactDigWorld(store) : null;
                         var (raised, steps) = CutBlockPlan.RaiseToReachableBench(store, seed, Math.Min(baseOpts.HighWindow, spec.MaxBench),
-                            80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld);
+                            80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld,
+                            standOffM: MiningPlan.StandOff(o));   // the stations stand StandOff in front of the line traced through the seed: judge that stand, not the line
                         BenchRaiseSteps.Add(steps);
                         seed = raised;
                     }
