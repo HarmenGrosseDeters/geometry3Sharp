@@ -104,7 +104,11 @@ namespace LigniteDesktop
             sb.AppendLine(rep.Disclaimer);
             sb.AppendLine($"Sequencing (synthetic, {rep.Periods.Count} periods): {(rep.TotalCoalTonnes / 1e6):F1} Mt coal, {(rep.TotalOverburdenM3 / 1e6):F1} Mm³ OB (ratio {rep.OverallStrippingRatio:F1}:1)");
             sb.AppendLine($"Subsidence (toy linear model without reference): peak {rep.PeakSubsidenceM:F3} m · mean {rep.MeanSubsidenceM:F3} m");
-            sb.Append($"Pit lake (NON-CERTIFIED / synthetic, {rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
+            sb.AppendLine($"Pit lake (NON-CERTIFIED, {rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
+            if (rep.Lake != null) {
+                var l = rep.Lake;
+                sb.Append($"Shore: dump {l.WedgeVolumeM3 / 1e6:F0} Mm³ in {l.Dump.Count} yr of spreader work · filled in {(l.Filled ? l.FillYears.ToString() : ">" + l.FillYears)} yr · Fs filling {l.MinFsFilling:F2} / final {l.FsFinal:F2} / drawdown {l.FsDrawdown:F2}{(l.Violations.Count > 0 ? " · CHECK FAILED: " + string.Join("; ", l.Violations) : "")}");
+            }
             LifecycleSummaryText.Text = sb.ToString();
         }
 
