@@ -151,6 +151,55 @@ namespace geometry3Sharp.Tests
         }
         static double Vol(TetMesh3 m, Index4i t) => (m.Vertices[t.b] - m.Vertices[t.a]).Cross(m.Vertices[t.c] - m.Vertices[t.a]).Dot(m.Vertices[t.d] - m.Vertices[t.a]) / 6.0;
 
+        [Fact]
+        public void U1_Sweep_FluxBiasAgainstObtuseDihedralsAndPositiveOffDiagonals()
+        {
+            if (Environment.GetEnvironmentVariable("G3_U_SWEEP") != "1") return;   // diagnostic (docs 27.3), prints a table, asserts nothing
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            foreach (int seed in new[] { 11, 23 })
+                foreach (double amount in new[] { 0.0, 0.1, 0.2, 0.3 }) {
+                    var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, amount, out _, out _);
+                    var mesh = rm.Mesh;
+                    var dirNodes = new List<int>(); var dirHead = new List<double>();
+                    for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw); dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR); }
+                    DarcyGroundwater.SolveSteadyDarcy(mesh, Enumerable.Repeat(K, mesh.Tets.Count).ToArray(), dirNodes, dirHead, new double[mesh.Vertices.Count], null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+                    double qOut = 0; for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) qOut += flux[rm.Id(rm.Nr, j, k)];
+                    // mesh diagnostics
+                    var edgeCoef = new Dictionary<long, double>(); int obtuseTets = 0, obtuseAngles = 0, angles = 0;
+                    int nv = mesh.Vertices.Count;
+                    foreach (var t in mesh.Tets) {
+                        int[] id = { t.a, t.b, t.c, t.d }; var p = id.Select(i => mesh.Vertices[i]).ToArray();
+                        double vol = Math.Abs(Vol(mesh, t));
+                        var n = new Vector3d[4]; // inward-scaled face normals -> gradients
+                        for (int i = 0; i < 4; ++i) {
+                            int a = (i + 1) % 4, bb = (i + 2) % 4, c = (i + 3) % 4;
+                            var nn = (p[bb] - p[a]).Cross(p[c] - p[a]);
+                            if (nn.Dot(p[i] - p[a]) < 0) nn = -nn;
+                            n[i] = nn;   // points to the side of vertex i; |nn| = 2 * face area
+                        }
+                        // grad N_i = n_i / (6 vol) (|n_i| = 2 A_i, h_i = 3 vol / A_i, |grad| = 1/h_i = A_i / (3 vol) = |n_i| / (6 vol))
+                        bool anyObtuse = false;
+                        for (int i = 0; i < 4; ++i)
+                            for (int j = i + 1; j < 4; ++j) {
+                                double kij = n[i].Dot(n[j]) / (36.0 * vol * vol) * vol;
+                                long key = (long)Math.Min(id[i], id[j]) * nv + Math.Max(id[i], id[j]);
+                                edgeCoef[key] = (edgeCoef.TryGetValue(key, out double cur) ? cur : 0.0) + kij;
+                                ++angles;
+                                if (n[i].Dot(n[j]) > 0.0) { ++obtuseAngles; anyObtuse = true; }   // grad_i . grad_j > 0 <=> dihedral angle between faces i, j > 90 deg
+                            }
+                        if (anyObtuse) ++obtuseTets;
+                    }
+                    int posEdges = edgeCoef.Values.Count(v => v > 0.0), nearTotal = 0, nearPos = 0;
+                    foreach (var kv in edgeCoef) {
+                        int a = (int)(kv.Key / nv), c = (int)(kv.Key % nv);
+                        bool near = (a % (rm.Nr + 1)) <= 12 && (c % (rm.Nr + 1)) <= 12;
+                        if (near) { ++nearTotal; if (kv.Value > 0.0) ++nearPos; }
+                    }
+                    Console.WriteLine($"USWEEP seed {seed} amount {amount:F1}: conv {conv} flux/Thiem {Math.Abs(qOut) / qExpected:F4} obtuseTets {100.0 * obtuseTets / mesh.Tets.Count:F1} % obtuseAngles {100.0 * obtuseAngles / angles:F1} % positiveEdges {100.0 * posEdges / edgeCoef.Count:F1} % ({posEdges}/{edgeCoef.Count}) nearWellPositive {nearPos}/{nearTotal}");
+                }
+        }
+
         [Theory(Skip = "registered tolerance MISSED (flux +3.6 / +3.8 %, band 3 %), see GEOTECH_ORACLES.md 27.2; run with the Skip removed to reproduce")]
         [InlineData(11)]
         [InlineData(23)]
