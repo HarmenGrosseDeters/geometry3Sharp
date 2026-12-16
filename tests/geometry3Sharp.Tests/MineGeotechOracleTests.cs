@@ -1726,6 +1726,7 @@ namespace geometry3Sharp.Tests.LockingStudy
                         double num = 0, den = 0;
                         for (int i = 0; i < npos.Count; ++i) { var u = new Vector3d(nd[3 * i], nd[3 * i + 1], nd[3 * i + 2]); var e = exact(npos[i]); num += (u - e).LengthSquared; den += e.LengthSquared; }
                         Console.WriteLine($"S26 lame-type cells {cells} nu {nu} {mode}: relative nodal error {Math.Sqrt(num / den):E3} (it {r.Iterations})");
+                        Assert.True(Math.Sqrt(num / den) < 5e-3, $"{mode} nu {nu} cells {cells}: the hook must reproduce the prescribed field (docs 26.5: measured 3e-6 to 2e-3)");   // kills a hook that ignores the prescribed values; says nothing about locking (26.5)
                     }
                     finally { SolverTestHooks.Reset(); }
                 }
