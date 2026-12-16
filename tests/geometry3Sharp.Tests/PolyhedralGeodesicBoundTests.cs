@@ -781,6 +781,7 @@ namespace geometry3Sharp.Tests
                 double t = PolyhedralGeodesicDistance.AngleTerm(q, 1.0);
                 Assert.True(t >= Math.Asin(q), $"q={q}: {t} < {Math.Asin(q)}");
                 Assert.True(t <= q / (1 - q) * (1 + 1e-14));
+                Assert.True(t > q / (1 - q), $"q={q}: the roundings of the quotient and of R are covered by the factor 1 + 16 Eps");   // (kills dropping it, review of #2927)
             }
             Assert.Equal(1.0, PolyhedralGeodesicDistance.AngleTerm(0.5, 1.0));
             Assert.Equal(1.0, PolyhedralGeodesicDistance.AngleTerm(0.7, 1.0));
