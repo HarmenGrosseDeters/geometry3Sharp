@@ -669,6 +669,18 @@ namespace geometry3Sharp.Tests
             AssertAboveStraight(m, g, src);
         }
 
+        // #2902: the hop's angle is delta / (R - delta) per end with a snapped end measured at its vertex, no floor Max(R, 8 cEps) (GEODESICS.md
+        // A.7 (d')). On the rotated pyramid that costs windows (3340 before, 3433 now, merges unchanged at 265) and the result still agrees with the oracle:
+        // this runs against the base's library too (public API only) and fails there, which is the "new test fails on the base" rule for the bugfix label
+        [Fact]
+        public void SoundAngleTerm_RotatedPyramid_NeedsTheCountOfTheSoundBound()
+        {
+            var (m, src) = PinMesh("pyramid rotated");
+            var g = Run(m, src);
+            Assert.Equal((3433L, 265L), (g.Windows, g.Merges));
+            AssertAgreesWithOracle(m, g, src);
+        }
+
         [Theory]
         [InlineData("jittered plane rotated")]
         [InlineData("pyramid rotated")]
