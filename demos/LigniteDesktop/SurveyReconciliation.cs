@@ -139,6 +139,7 @@ namespace LigniteDesktop
                         if (Math.Abs(miss) > 1e-6 * Math.Max(1.0, Math.Abs(vPlan - vMined)) + 1e-6) why = $"volume identity broken by {miss.ToString("G6", CultureInfo.InvariantCulture)} m3";
                     }
                     r.Contacts = contacts;
+                    if (why.Length > 0) DumpPair(r, planMesh, mined, why, x0, y0);
                     if (why.Length > 0) { r.Failure = why; } else { r.OverM3 = over; r.UnderM3 = under; }
                 } catch (Exception e) { r.Failure = "exception " + e.GetType().Name + ": " + e.Message; }
                 r.Ms = t0.Elapsed.TotalMilliseconds;
@@ -161,6 +162,25 @@ namespace LigniteDesktop
             }
             report.TotalMs = sw.Elapsed.TotalMilliseconds;
             return report;
+        }
+
+        /// <summary> debugging aid: with G3_SURVEY_DUMP=dir a failing chunk pair is written there (OBJ of the plan and the mined solid, in the store's frame, plus a note); never committed </summary>
+        static void DumpPair(SurveyChunkResult r, DMesh3 plan, DMesh3 mined, string why, int x0, int y0)
+        {
+            string dir = Environment.GetEnvironmentVariable("G3_SURVEY_DUMP");
+            if (string.IsNullOrEmpty(dir)) return;
+            System.IO.Directory.CreateDirectory(dir);
+            void Obj(string name, DMesh3 m)
+            {
+                var sb = new StringBuilder();
+                var map = new Dictionary<int, int>(); int n = 0;
+                foreach (int vid in m.VertexIndices()) { map[vid] = ++n; var v = m.GetVertex(vid); sb.Append(string.Format(CultureInfo.InvariantCulture, "v {0:R} {1:R} {2:R}\n", v.x, v.y, v.z)); }
+                foreach (int tid in m.TriangleIndices()) { var t = m.GetTriangle(tid); sb.Append($"f {map[t.a]} {map[t.b]} {map[t.c]}\n"); }
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, name), sb.ToString());
+            }
+            string id = $"chunk_{r.Cx}_{r.Cy}";
+            Obj(id + "_mined.obj", mined); Obj(id + "_plan.obj", plan);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, id + ".txt"), $"chunk ({r.Cx},{r.Cy}), frame: world metres, sample column origin ({x0},{y0}) = x {x0 + 0.5}, y {y0 + 0.5}\nfailure: {why}\nops: plan minus mined, then mined minus plan, ExactMeshBoolean default options\n");
         }
 
         // a minus b as a clean closed solid; its volume (about a local origin) in total and per band
