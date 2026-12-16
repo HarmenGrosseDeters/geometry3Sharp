@@ -187,7 +187,7 @@ namespace gs
         public List<int> LastRealFlipped = new List<int>();
 
         /// <summary> stiffening on the REAL map first (flipped faces of the unrounded solve get ten times the weight, at most maxRounds times), then the rounding; the run with the least rounded flipped area of those is returned </summary>
-        public static SeamlessMapSolve StiffenThenRound(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001)
+        public static SeamlessMapSolve StiffenThenRound(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001, int roundBatches = 16)
         {
             DMesh3 m = im.Mesh; var w = new double[m.MaxTriangleID]; for (int i = 0; i < w.Length; ++i) w[i] = 1;
             SeamlessMapSolve last = null;
@@ -200,7 +200,7 @@ namespace gs
                 foreach (int t in sm.LastRealFlipped) { up.Add(t); Index3i nbs = m.GetTriNeighbourTris(t); for (int k = 0; k < 3; ++k) if (nbs[k] != DMesh3.InvalidID) up.Add(nbs[k]); }
                 foreach (int t in up) w[t] *= 10;
             }
-            last.Round();
+            last.Round(roundBatches);
             return last;
         }
 
