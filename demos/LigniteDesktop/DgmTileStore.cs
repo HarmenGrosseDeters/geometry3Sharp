@@ -647,6 +647,15 @@ namespace LigniteDesktop
         /// <paramref name="volume"/>) is reported by the caller as a mass-balance deviation.
         /// </summary>
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
+            => DumpTerrace(cx, cy, targetZ, volume, tanRepose, null, out placedLooseM3);
+
+        /// <summary>
+        /// <see cref="DumpTerrace(double, double, double, double, double, out double)"/> with a per-cell ceiling: no cell is filled above
+        /// <paramref name="cellCap"/>(x, y) (cell centre, metres), which may be lower than <paramref name="targetZ"/>. The dump plan uses it to keep the
+        /// spreader's own crawler track clear (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9): a cap that rises from the track at the repose
+        /// slope keeps every skirt off the track by construction. Null: no ceiling besides <paramref name="targetZ"/>.
+        /// </summary>
+        public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, Func<double, double, double> cellCap, out double placedLooseM3)
         {
             placedLooseM3 = 0;
             if (volume > 0) SpoilRequestedLooseM3 += volume;
@@ -690,6 +699,7 @@ namespace LigniteDesktop
             var actY = new List<int>(nx * ny / 2);
             var actCur = new List<double>(nx * ny / 2);
             var actDist = new List<double>(nx * ny / 2);
+            var actCap = new List<double>(nx * ny / 2);
             double zMinLocal = capZ;
             double zMinBoundary = capZ;
             for (int y = y0; y <= y1; ++y) {
@@ -706,11 +716,14 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
                     if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
                     if (cur >= capZ) continue;
+                    double capK = cellCap == null ? capZ : Math.Min(capZ, cellCap(x + 0.5, y + 0.5));
+                    if (cur >= capK) continue;
                     if (cur < zMinLocal) zMinLocal = cur;
                     actX.Add(x);
                     actY.Add(y);
                     actCur.Add(cur);
                     actDist.Add(d);
+                    actCap.Add(capK);
                 }
             }
             if (actCur.Count == 0) return new List<int>();
@@ -728,7 +741,7 @@ namespace LigniteDesktop
                 double baseCrown = zMinLocal + p;
                 for (int k = 0; k < count; ++k) {
                     double env = baseCrown - actDist[k] * tanR;
-                    if (env > capZ) env = capZ;
+                    if (env > actCap[k]) env = actCap[k];
                     double gain = env - actCur[k];
                     if (gain > 0.0) sum += gain;
                 }
@@ -752,7 +765,7 @@ namespace LigniteDesktop
             double placed = 0.0;
             for (int k = 0; k < count; ++k) {
                 double env = finalCrown - actDist[k] * tanR;
-                if (env > capZ) env = capZ;
+                if (env > actCap[k]) env = actCap[k];
                 double cur = actCur[k];
                 if (env <= cur) continue;
                 int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);

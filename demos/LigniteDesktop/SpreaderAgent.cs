@@ -106,6 +106,49 @@ namespace LigniteDesktop
         double _failedCooldownS;
         int _endReversalsWithoutDump;
 
+        /// <summary>
+        /// Dump plan (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9): spoil is never placed on the belt side or on the spreader's own crawler track.
+        /// Off: the old behaviour, in which a skirt can reach the track and the spreader reverses at its own spoil (section 9.1).
+        /// </summary>
+        public bool KeepClear { get; set; } = true;
+        /// <summary> half width of the crawler keep-clear band around the spreader's stand line: half the crawler footprint (assumed 15 m) plus a 5 m margin </summary>
+        public const double TrackHalfWidthM = 20.0;
+
+        /// <summary>
+        /// Signed distance (m) of (x, y) from the belt polyline: positive on the dump side, negative behind the belt. The spreader's stand line is at
+        /// <see cref="BridgeLengthM"/>.
+        /// </summary>
+        public double DumpSideOffset(ConveyorSegment dumpBench, double x, double y)
+        {
+            var pts = dumpBench.Points;
+            double best = double.PositiveInfinity, sign = 1.0;
+            for (int i = 0; i + 1 < pts.Count; ++i) {
+                double ax = pts[i].X, ay = pts[i].Y, dx = pts[i + 1].X - ax, dy = pts[i + 1].Y - ay;
+                double ll = dx * dx + dy * dy;
+                double t = ll > 1e-12 ? Math.Clamp(((x - ax) * dx + (y - ay) * dy) / ll, 0.0, 1.0) : 0.0;
+                double qx = ax + t * dx - x, qy = ay + t * dy - y;
+                double dd = qx * qx + qy * qy;
+                if (dd < best) { best = dd; sign = dx * (y - ay) - dy * (x - ax) >= 0 ? 1.0 : -1.0; }   // + = left of the belt direction
+            }
+            double side = DumpToRight ? -1.0 : 1.0;   // the dump side is the left normal times this (SyncPoseFromBsw)
+            return Math.Sqrt(best) * sign * side;
+        }
+
+        /// <summary>
+        /// The ceiling the dump plan puts on each cell: nothing behind the belt; up to the planum on the belt and the crawler band (the track may be levelled,
+        /// never raised above its planum); beyond the band the ceiling rises at the repose slope, so no skirt reaches the track.
+        /// </summary>
+        public Func<double, double, double> TrackCap(ConveyorSegment dumpBench, double tanRepose)
+        {
+            if (dumpBench == null || dumpBench.Points.Count < 2) return null;
+            double planum = BenchPlanumZ, edge = BridgeLengthM + TrackHalfWidthM;
+            return (x, y) => {
+                double d = DumpSideOffset(dumpBench, x, y);
+                if (d < 0.0) return double.NegativeInfinity;
+                return planum + Math.Max(0.0, d - edge) * tanRepose;
+            };
+        }
+
         public bool ConsumePassWrapped()
         {
             if (!_passWrapped) return false;
@@ -374,7 +417,7 @@ namespace LigniteDesktop
                 double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
 
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
-                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
+                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, KeepClear ? TrackCap(dumpBench, tanRepose) : null, out double placedLoose);
                 // Causality: spoil the terrain did not take stays in the spreader's buffer (no "deviation" that silently vanishes). It is dumped again
                 // once the discharge point has moved; while the buffer is full the belts in front hold and the excavators stop.
                 double returnedLoose = Math.Max(0.0, looseVol - placedLoose);
