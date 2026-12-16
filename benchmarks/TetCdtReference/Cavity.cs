@@ -333,11 +333,13 @@ namespace TetCdtReference
             var edges = new HashSet<(int, int)>();
             foreach (var cell in r.Cells) for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) edges.Add(cell[i] < cell[j] ? (cell[i], cell[j]) : (cell[j], cell[i]));
             foreach (var ch in chains) for (int k = 0; k + 1 < ch.Count; k++) { int u = ch[k] + 4, v = ch[k + 1] + 4; if (!edges.Contains(u < v ? (u, v) : (v, u))) bad.Add("a sub-segment is not an edge"); }
+            var fs = FaceSet(r.Cells);   // once for all triangles (the cells do not change)
             for (int t = 0; t < tris.Count; t++)
             {
+                if ((t & 7) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("verification");
+                Recovery.StageCounter = t;
                 var f = Facets.MakeFacet(inputPts, tris[t]);
                 var q = P; Pt a = q[f.A + 4], b = q[f.B + 4], cc = q[f.C + 4];
-                var fs = FaceSet(r.Cells);
                 var mem = Enumerable.Range(4, q.Count - 4).Where(i => Facets.Locate(q, a, b, cc, f.E, q[i]) > 0).ToHashSet();
                 var sum = (BigInteger.Zero, BigInteger.One);
                 foreach (var k in fs) if (mem.Contains(k.Item1) && mem.Contains(k.Item2) && mem.Contains(k.Item3)) { var d = Facets.AreaOf(q[k.Item1], q[k.Item2], q[k.Item3], a, b, cc); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
