@@ -811,6 +811,20 @@ namespace LigniteDesktop
 
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
+            // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
+            if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
+                var copy = new DMesh3(res, false, MeshComponents.None);
+                string other = RepairAndCheckCore(copy, onSeam, planes, zBottom, !DegenerateSeamRepair, out _, out _, out _, out _);
+                string main = RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+                if ((other.Length == 0) != (main.Length == 0))
+                    Console.WriteLine($"SHADOW differs: options {(DegenerateSeamRepair ? "on" : "off")} '{main}' vs {(DegenerateSeamRepair ? "off" : "on")} '{other}'");
+                return main;
+            }
+            return RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+        }
+
+        static string RepairAndCheckCore(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, bool degenerate, out double repairMs, out long edits, out long crossings, out bool tiny)
+        {
             var t0 = Stopwatch.StartNew();
             SnapNearSeam(res, onSeam);
             bool OnSeam(int v) => onSeam(res.GetVertex(v));
@@ -825,7 +839,7 @@ namespace LigniteDesktop
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
                 LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
-                AllowZeroAreaLockedFlips = DegenerateSeamRepair, AllowZeroVolumePocketRemoval = DegenerateSeamRepair
+                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -843,11 +857,11 @@ namespace LigniteDesktop
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
                     LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                    AllowZeroAreaLockedFlips = DegenerateSeamRepair, AllowZeroVolumePocketRemoval = DegenerateSeamRepair
+                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
                 };
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
-                if (DegenerateSeamRepair) {
+                if (degenerate) {
                     bool same = true;
                     for (int i = 0; same && i < planes.Length; i++) {
                         var f = SeamFace(res, planes[i].xAxis, planes[i].v);
