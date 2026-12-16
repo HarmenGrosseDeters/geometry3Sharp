@@ -173,6 +173,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Predicate_NewTrianglesAreJudgedExactly_NotByTheFloatingPointCross()
+        {
+            // (c,d,b) and (d,c,a) are not degenerate although a float cross product of their edges could round to zero or not: decided exactly
+            double[] A = { -3, -1, 0 }, B = { 3, 1, 0 }, C = { 0, 0, 0 }, D = { 1, 1.0 / 3.0, 0 };
+            Assert.True(P(A, B, C, D));
+        }
+
+        [Fact]
+        public void Predicate_BoxTestCoversEveryAxis()
+        {
+            Assert.False(P(new double[] { 0, 0, 0 }, new double[] { 0, 2, 0 }, new double[] { 0, 3, 0 }, new double[] { 1, 1, 0 }));   // apex beyond b along y
+            Assert.False(P(new double[] { 0, 0, 0 }, new double[] { 0, 0, 2 }, new double[] { 0, 0, 3 }, new double[] { 1, 0, 1 }));   // along z
+            Assert.False(P(new double[] { 0, 0, 0 }, new double[] { 0, 2, 0 }, new double[] { 0, -1, 0 }, new double[] { 1, 1, 0 }));   // below a along y
+            Assert.False(P(new double[] { 0, 0, 0 }, new double[] { 0, 0, 2 }, new double[] { 0, 0, -1 }, new double[] { 1, 0, 1 }));   // below a along z
+        }
+
+        [Fact]
+        public void OrdinaryFlipWithTheOptionOn_IsNotCountedAsAZeroAreaFlip()
+        {
+            // two triangles forming a bent quad, nothing locked: the repair's normal flips are not zero-area flips
+            DMesh3 m = CubeWithFlap(1);
+            var r = new MeshRoundingRepair(m) { RemoveTinyComponents = false, AllowZeroAreaLockedFlips = true };
+            r.Apply();
+            Assert.Equal(0, r.ZeroAreaLockedFlips);
+            Assert.True(r.Flips > 0 || r.Collapses > 0);
+        }
+
+        [Fact]
         public void RuleLockedEdge_StaysRefused()
         {
             DMesh3 m = CubeWithFlap(1);
