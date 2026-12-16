@@ -68,7 +68,11 @@ static class Program
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             var stages = MiteredOffsetHooks.StageProbe.Attach(op);
-            bool ok = op.Compute();
+            var repairLog = new List<string>();
+            MiteredOffsetHooks.SetRepairLog(l => repairLog.Add(l));
+            bool ok;
+            try { ok = op.Compute(); } finally { MiteredOffsetHooks.SetRepairLog(null); }
+            row["repair_log"] = repairLog;
             row["stage_partition"] = stages.Partition; row["stage_normals"] = stages.Normals; row["stage_flags"] = stages.PlaneFlags; row["stage_pieces"] = stages.Pieces;
             row["patches"] = stages.Patches; row["active_patches"] = stages.ActivePatches; row["piece_tris"] = stages.PieceTriangles;
             { var c = MiteredOffsetHooks.RunCounters(op); row["boolean_pieces"] = c.pieces; row["convex_fell_back"] = c.convexFellBack; row["small_runs"] = c.smallRuns; row["thin_runs"] = c.thinRuns; }

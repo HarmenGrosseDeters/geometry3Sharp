@@ -10,6 +10,13 @@ namespace geometry3Sharp.Tests
     public static class MiteredOffsetHooks
     {
         /// <summary> sets <c>VerifyHook</c>: called with the boolean's result, the input and the distance (work frame) just before the result distances are verified </summary>
+        /// <summary> diagnostic for the benchmark driver (#2763): one line per Apply of the rounding repair, until the hook is cleared with null </summary>
+        public static void SetRepairLog(Action<string> log)
+        {
+            if (log == null) { MeshRoundingRepair.AppliedHook = null; return; }
+            MeshRoundingRepair.AppliedHook = r => log($"budget={r.PairBudget} pair_tests={r.PairTests} by_pair_tests={r.StoppedByPairTests} evals={r.Evaluations}/{r.MaxEvaluations} limit={r.EvaluationLimitReached} init_deg={r.InitialDegenerate} init_int={r.InitialIntersections} rem_deg={r.RemainingDegenerate} rem_int={r.RemainingIntersections} tris={r.Mesh.TriangleCount} comps={System.Linq.Enumerable.Count(MeshRoundingRepair.connected_components(r.Mesh))}");
+        }
+
         public static void SetVerifyHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.VerifyHook = hook; }
 
         /// <summary> sets <c>CanonicalInputOrderEnabled</c> (#2764): the work mesh is renumbered by coordinates before anything is built </summary>

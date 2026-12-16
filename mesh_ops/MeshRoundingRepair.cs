@@ -309,6 +309,8 @@ namespace g3
         public double PairTestsPartTriangles = 1000;
         // the effective budget of the last Apply
         long pairBudget;
+        // diagnostic (benchmarks): called at the end of every Apply
+        internal static Action<MeshRoundingRepair> AppliedHook;
         internal long PairBudget { get { return pairBudget; } }
         /// <summary> the repair stopped at MaxEvaluationsPerDefect or MaxPairTests: from there on no edit is proposed (see SmallestRejectedDrift) </summary>
         public bool EvaluationLimitReached;
@@ -986,6 +988,7 @@ namespace g3
                 return apply();
             } finally {
                 VolumeAfter = signed_volume(centre);
+                AppliedHook?.Invoke(this);
             }
         }
 
