@@ -150,7 +150,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", lod.LodCleanReason);
             Assert.Equal(772, lod.LodTriangles);
             Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
-            Assert.InRange(lod.HausdorffUpper, 0.18885, 0.18895);
+            // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
+            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);
@@ -746,7 +747,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", lod.LodCleanReason);
             Assert.Equal(772, lod.LodTriangles);
             Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
-            Assert.InRange(lod.HausdorffUpper, 0.18885, 0.18895);
+            // Moved from 0.1889 with #2828 (canonical offset input order retriangulates the bracket).
+            Assert.InRange(lod.HausdorffUpper, 0.18715, 0.18725);
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);

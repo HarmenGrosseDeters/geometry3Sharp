@@ -190,7 +190,7 @@ using (var ms = new MemoryStream()) {
 
 `Reducer` decimates `LightweightBracket` with `MaxDeviation = 0.18` mm, `MaxDeviationTwoSided = true`, and `PreventSelfIntersections = true`, cutting `1278` triangles to `772` (`39.6%` reduction) while keeping `NotCleanReason == ""`.
 
-Symmetric `MeshHausdorffDistance` (default mode, converged at `Tolerance = 0.01` mm) reports `UpperBound = 0.1889 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the prism envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral clearance). This certifies surface Hausdorff deviation and prism containment at this single tolerance only; it is not structural, thermal, or manufacturing certification of the part.
+Symmetric `MeshHausdorffDistance` (default mode, converged at `Tolerance = 0.01` mm) reports `UpperBound = 0.1872 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the prism envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral clearance). This certifies surface Hausdorff deviation and prism containment at this single tolerance only; it is not structural, thermal, or manufacturing certification of the part.
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_certified_lod -->
 ```csharp
@@ -241,7 +241,7 @@ All values below come verbatim from `LightweightPartShowcaseTests.LightweightPar
 | `LightweightBracket` (`3.25` mm skin + infill) | `1278` tris, `34523.71` mm³ (`24.01%` vol drop) | Closed manifold (`NotCleanReason == ""`; mass drop assuming uniform density) |
 | Volumetric `MeshTetrahedralization` | `2868` verts, `10063` tets, `10.05` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
 | `QuadRemesher` (`PreserveCreases`) | `780` faces, `660` quads (`84.6%`), `1.051` mm Hausdorff | Exact `751`-vert / `780`-face OBJ & PLY (`0.00` drift) |
-| Certified LOD (`Reducer`) | `772` tris (`-39.6%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1889 <= 0.20` mm (geometric proximity at this tolerance only) |
+| Certified LOD (`Reducer`) | `772` tris (`-39.6%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1872 <= 0.20` mm (geometric proximity at this tolerance only) |
 | Exact containment (`MeshEnvelope`) | `EnvelopeStatus.Ready`, `0` outside tris | `100%` LOD triangles inside `0.45` mm envelope (geometric check only) |
 
 Note: the Certified LOD `MeshHausdorffDistance` and `MeshEnvelope` checks verify geometric proximity at this single tolerance only, not structural or manufacturing certification of the part.
