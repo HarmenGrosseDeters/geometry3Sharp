@@ -72,7 +72,7 @@ static partial class Program
     static void ArapLb2(DMesh3 mesh, double diag, ulong seed)
     {
         var total = Stopwatch.StartNew();
-        row["lb_probe"] = "round12";
+        row["lb_probe"] = "round13"; bool longMode = Environment.GetEnvironmentVariable("ARAP_LB2_LONG") != "0";   // round 13: Anderson only, 2000 iterations, 1 repeat (how long does the incumbent need?)
         string id = (string)row["id"];
         bool inputClean = !MeshRepairMetrics.HasSelfIntersections(mesh); row["input_clean"] = inputClean;
         if (!inputClean) { skipped = true; return; }
@@ -109,7 +109,7 @@ static partial class Program
         foreach (var (name, h) in motions) {
             string t = name + "_";
             if (!LbSlowSet2.Contains(id + ":" + name) && Environment.GetEnvironmentVariable("ARAP_LB2_ALL") != "1") continue;
-            if (total.Elapsed.TotalSeconds > 420) { row[t + "skip"] = "time"; continue; }
+            if (total.Elapsed.TotalSeconds > (longMode ? 700 : 420)) { row[t + "skip"] = "time"; continue; }
             var dr = new ArapMeshDeformer(mesh); dr.Options.EnergyTolerance = 0; dr.Options.MaxIterations = 200;
             var sw0 = Stopwatch.StartNew(); var probe = dr.Compute(h); double msPerIter = Math.Max(0.05, sw0.ElapsedMilliseconds / (double)Math.Max(1, probe.Iterations));
             int refIters = (int)Math.Min(20000, Math.Max(200, 100000 / msPerIter));
@@ -120,9 +120,9 @@ static partial class Program
             var itersTo = new Dictionary<string, List<int[]>> { ["inc"] = new List<int[]>(), ["lb"] = new List<int[]>() };
             var msTo = new Dictionary<string, List<double[]>> { ["inc"] = new List<double[]>(), ["lb"] = new List<double[]>() };
             var finalGap = new Dictionary<string, double>();
-            for (int rep = 0; rep < 3; ++rep) {
-                foreach (var arm in (rep % 2 == 0 ? new[] { "inc", "lb" } : new[] { "lb", "inc" })) {
-                    var d = new ArapMeshDeformer(mesh); d.Options.EnergyTolerance = 0; d.Options.MaxIterations = 200;
+            for (int rep = 0; rep < (longMode ? 1 : 3); ++rep) {
+                foreach (var arm in (longMode ? new[] { "inc" } : rep % 2 == 0 ? new[] { "inc", "lb" } : new[] { "lb", "inc" })) {
+                    var d = new ArapMeshDeformer(mesh); d.Options.EnergyTolerance = 0; d.Options.MaxIterations = longMode ? 2000 : 200;
                     if (arm == "lb") { d.Options.LbfgsHistory = 5; d.Options.LbfgsHalvings = 4; }
                     var trace = new List<(double energy, long ticks)>(); ArapMeshDeformer.LabTrace = trace;
                     long start = Stopwatch.GetTimestamp(); var r = d.Compute(h); long end = Stopwatch.GetTimestamp(); ArapMeshDeformer.LabTrace = null;
@@ -135,11 +135,11 @@ static partial class Program
                     finalGap[arm] = (r.Energy - E) / E;
                 }
             }
-            foreach (var arm in new[] { "inc", "lb" }) {
+            foreach (var arm in (longMode ? new[] { "inc" } : new[] { "inc", "lb" })) {
                 row[t + arm + "_final_gap"] = finalGap[arm];
                 for (int k = 0; k < 3; ++k) {
                     var its = itersTo[arm].Select(x => x[k]).ToList(); var mss = msTo[arm].Select(x => x[k]).OrderBy(x => x).ToList();
-                    row[t + arm + "_it_" + k] = its[0]; row[t + arm + "_ms_" + k] = mss[1];   // iterations are deterministic; ms median of 3
+                    row[t + arm + "_it_" + k] = its[0]; row[t + arm + "_ms_" + k] = mss[mss.Count / 2];   // iterations are deterministic; ms median of 3
                 }
             }
         }
