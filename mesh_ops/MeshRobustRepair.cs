@@ -1024,6 +1024,7 @@ namespace gs
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
+            if (OpenInputMinOccupiedIoU > 0) DebugOi += " [stages mesh_after_cap=" + Mesh.TriangleCount + " welded=" + (givenWelded == null ? -1 : givenWelded.TriangleCount) + " welded_oriented=" + (givenWelded == null ? -1 : oriented_copy(givenWelded).TriangleCount) + " mesh_oriented=" + oriented_copy(Mesh).TriangleCount + " caps=" + CurvedSheetsCapped + "] ";
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
