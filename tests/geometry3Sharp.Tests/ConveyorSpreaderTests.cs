@@ -2689,11 +2689,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void B3_AnAttemptThatThrows_ClosesItsEdit()
+        public void B3_AnAttemptThatThrows_ClosesItsEdit_AndLeavesNothingBehind()
         {
             var (store, coord) = PlanningWorld();
-            Assert.Throws<InvalidOperationException>(() => coord.TryPlanningAttempt(store, new HashSet<int>(), () => throw new InvalidOperationException("planner"), out _));
+            double z0 = store.SampleHeight(600.0, 500.0), cut0 = store.EarthworkCutM3;
+            Assert.Throws<InvalidOperationException>(() => coord.TryPlanningAttempt(store, new HashSet<int>(), () => { RoadAttempt(store, true); throw new InvalidOperationException("planner"); }, out _));
             Assert.False(store.Recording);
+            Assert.Equal(z0, store.SampleHeight(600.0, 500.0), 6);
+            Assert.Equal(cut0, store.EarthworkCutM3);
         }
+
     }
 }

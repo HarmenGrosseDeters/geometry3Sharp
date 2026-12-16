@@ -788,7 +788,15 @@ namespace LigniteDesktop
             store.BeginEdit("advance");
             (List<Vector2> route, double earthM3) r;
             TerrainEdit made;
-            try { r = attempt(); } finally { made = store.EndEdit(); }
+            try { r = attempt(); }
+            catch {   // an attempt that throws leaves nothing behind either: the edit is closed and taken back with its books, then the exception goes on
+                var half = store.EndEdit();
+                store.RestoreEarthwork(books);
+                if (half != null) foreach (int t in store.Undo(half)) touchedTiles.Add(t);
+                if (_pendingTouched.Count > pendingBefore) _pendingTouched.RemoveRange(pendingBefore, _pendingTouched.Count - pendingBefore);
+                throw;
+            }
+            made = store.EndEdit();
             if (r.route == null && made != null) {
                 store.RestoreEarthwork(books);
                 foreach (int t in store.Undo(made)) touchedTiles.Add(t);
