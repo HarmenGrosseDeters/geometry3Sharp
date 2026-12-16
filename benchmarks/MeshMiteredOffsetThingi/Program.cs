@@ -8,6 +8,9 @@
 // in the absolute frame; default master = both off); --perm N (N > 0) lists the triangles of the input in a seeded random order (the same solid, N = 0: the file's
 // order), to measure how often the outcome depends on the order. N >= 50: the work mesh is renumbered by coordinates first (CanonicalInputOrderEnabled, #2764) after the
 // permutation N - 50 (50: the file's order), so two such orders of one case must give the identical row. The row names both.
+// N = 90 to 94 (#2764 frame check): the canonical order, the file's triangle order, and the input rotated by one of five fixed rotations about an axis through the origin
+// (seeded, 10 to 350 degrees); N = 95: mirrored at x = 0 (winding flipped). The distance is that of the unrotated input (a fraction of its bounding box diagonal), so all
+// frames offset the same solid by the same distance; a flip of the outcome between N = 50 and N = 90 to 95 is a dependence on the coordinate frame.
 //
 // verdict: ok (Success, clean, oracle passed), empty (an Inward inset that consumed the solid: Compute() true, no result),
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
@@ -81,9 +84,10 @@ static class Program
                 return 0;
             }
         }
-        int shuffleSeed = perm >= 50 ? perm - 50 : perm;
+        int shuffleSeed = perm >= 90 ? 0 : perm >= 50 ? perm - 50 : perm;
         if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
-        double diag = mesh.CachedBounds.DiagonalLength;
+        double diag = mesh.CachedBounds.DiagonalLength;          // (of the input as it is in the file, also where the frame is changed below)
+        if (perm >= 90) mesh = Framed(mesh, perm - 90);
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
@@ -141,6 +145,31 @@ static class Program
             Emit(row, "error");
         }
         return 0;
+    }
+
+
+    // #2764 frame check: the same solid in another coordinate frame: k = 0 to 4 rotations about seeded axes through the origin (10 to 350 degrees), k = 5 a mirror at x = 0
+    // (the winding is flipped, so the solid stays outward)
+    static DMesh3 Framed(DMesh3 m, int k)
+    {
+        var rnd = new Random(7000 + k);
+        Matrix3d rot = Matrix3d.Identity;
+        if (k < 5) {
+            var axis = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+            rot = Matrix3d.AxisAngleD(axis, 10 + 340 * rnd.NextDouble());
+        }
+        var r = new DMesh3();
+        var map = new int[m.MaxVertexID];
+        foreach (int v in m.VertexIndices()) {
+            Vector3d p = m.GetVertex(v);
+            map[v] = r.AppendVertex(k < 5 ? rot * p : new Vector3d(-p.x, p.y, p.z));
+        }
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tr = m.GetTriangle(t);
+            if (k < 5) r.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]);
+            else r.AppendTriangle(map[tr.a], map[tr.c], map[tr.b]);
+        }
+        return r;
     }
 
     // Where the result is closer than 0.98 d to the input: one coordinate-free line per vertex (worst first, at most 12): the deficit
