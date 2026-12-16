@@ -824,7 +824,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ResolveSafeReachWithoutOverhang_EnforcesRadialAndAngularProbeBuffers_KillsM5()
+        public void ResolveSafeReachWithoutOverhang_EnforcesRadialAndAngularProbeBuffers()
         {
             // floorZ = 80, window = 30, tanB = 1.0 -> batter projection = 30.0 m.
             // For rDesired = 68.0 m, the unbuffered cut top ends at r = 98.0 m (x = 598).
@@ -862,7 +862,7 @@ namespace geometry3Sharp.Tests
         public void CarveStripWithPullback_ExactRefusal_RetriesPulledBackAndCountsRetriesSeparatelyFromRefusedCuts()
         {
             // Step() resolves a safe reach per strip before it cuts, so the retry loop is exercised directly: the radius handed in is
-            // deliberately beyond the safe reach. Kills M4 (retry loop disabled) and checks that RefusedCuts counts final refused strips only.
+            // deliberately beyond the safe reach. Checks that a disabled retry loop is caught and that RefusedCuts counts final refused strips only.
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
             double rIn = MiningPlan.ClearanceRadius(opts), floorZ = 89.0, window = 19.0, tanB = 1.0, rOut = 104.8, halfArc = 0.04;
             DgmTileStore MakeStore(Func<double, bool> wall, double wallZ)
@@ -884,7 +884,7 @@ namespace geometry3Sharp.Tests
             var store = MakeStore(r => r >= 122.9, 132.0);
             double rCut = rOut; bool pulledBack = false;
             AutoExcavatorUnit.CarveStripWithPullback(store, 500.0, 500.0, 0.0, halfArc, rIn, ref rCut, ref pulledBack, floorZ, window, tanB, out double removed);
-            Assert.True(store.PullbackRetries > 0, "Expected ExactBoolean refusal to trigger a radial pullback retry (kills M4).");
+            Assert.True(store.PullbackRetries > 0, "Expected ExactBoolean refusal to trigger a radial pullback retry.");
             Assert.True(pulledBack);
             Assert.True(rCut < rOut - 0.5 && rCut >= rIn + AutoExcavatorUnit.MinPulledBackWidthM, $"rCut {rCut:F2}");
             Assert.True(removed > 0.0, "the retry must cut");
@@ -901,6 +901,64 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, storeFail.DigLog.Count(r => r.Refused));
             Assert.Equal(AutoExcavatorUnit.RefusalPullbackStepsM.Length, storeFail.PullbackRetries);
             Assert.Equal(0, storeFail.PulledBackStrips);
+        }
+
+        [Fact]
+        public void ResolveSafeReachWithoutOverhang_CliffBeyondMinimumPulledBackWidth_ReturnsMinusOne()
+        {
+            // floorZ = 80, window = 30, tanB = 1 -> the probe footprint of a cut to rOut reaches rOut + 30 m. The minimum pulled-back cut
+            // (rIn + MinPulledBackWidthM = 22 m) is probed out to 22 + 2.5 + 30 = 54.5 m, a 0.5 m minimum width only out to 53.0 m. A cliff column at
+            // r = 53.5 m overhangs the first and is outside the second, so only the 2 m floor returns -1 (the strip is skipped).
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            for (int y = 470; y <= 530; ++y)
+                SetCellZ(store, 553, y, 130.0);   // cell centre r = 53.5 m on the axis
+            double rIn = 20.0, rDesired = 68.0, floorZ = 80.0, window = 30.0, tanB = 1.0;
+            Assert.Equal(2.0, AutoExcavatorUnit.MinPulledBackWidthM);
+            Assert.Equal(-1.0, AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                store, 500.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB));
+
+            // the same cliff 1.5 m further out leaves a safe pulled-back width: a radius is returned, never above the minimum width's neighbourhood
+            var storeFar = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            for (int y = 470; y <= 530; ++y)
+                SetCellZ(storeFar, 560, y, 130.0);   // r = 60.5 m
+            double r = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                storeFar, 500.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB);
+            Assert.InRange(r, rIn + AutoExcavatorUnit.MinPulledBackWidthM, 60.5 - 30.0);
+        }
+
+        [Fact]
+        public void CarveStripWithPullback_RetryRadiusIsFlooredAtMinimumPulledBackWidth()
+        {
+            // The first radius is only 2.6 m wider than rIn, so the 1 m retry step (rOut - 1 = rIn + 1.6) falls under the floor: the retry cuts at exactly
+            // rIn + MinPulledBackWidthM (a 0.5 m floor would cut rIn + 1.6).
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            double rIn = MiningPlan.ClearanceRadius(opts), floorZ = 89.0, window = 19.0, tanB = 1.0, rOut = rIn + 2.6, halfArc = 0.04;
+            var st = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            st.DigMode = DigMode.ExactBoolean;
+            double wallR = rIn + 21.3;   // the 132 m wall lies inside the first cut's top (rOut + 19 m) and outside the retry's (rIn + 2 m + 19 m)
+            for (int y = 440; y <= 560; ++y)
+                for (int x = 500; x <= 500 + (int)(wallR) + 30; ++x) {
+                    double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
+                    SetCellZ(st, x, y, Math.Sqrt(dx * dx + dy * dy) >= wallR ? 132.0 : 98.0);
+                }
+            double rCut = rOut; bool pulledBack = false;
+            AutoExcavatorUnit.CarveStripWithPullback(st, 500.0, 500.0, 0.0, halfArc, rIn, ref rCut, ref pulledBack, floorZ, window, tanB, out double removed);
+            Assert.Equal(0, st.RefusedCuts);
+            Assert.True(pulledBack);
+            Assert.Equal(1, st.PullbackRetries);
+            Assert.Equal(rIn + AutoExcavatorUnit.MinPulledBackWidthM, rCut, 9);
+            Assert.True(removed > 0.0);
+        }
+
+        [Fact]
+        public void DgmTileStore_Clone_CopiesPullbackCounters()
+        {
+            var a = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            a.NotePulledBackStrip(); a.NotePulledBackStrip(); a.NotePullbackRetry(); a.NoteUnreachableStrip();
+            var c = a.Clone();
+            Assert.Equal(2, c.PulledBackStrips);
+            Assert.Equal(1, c.PullbackRetries);
+            Assert.Equal(1, c.UnreachableStrips);
         }
 
         [Fact]
@@ -1277,7 +1335,7 @@ namespace geometry3Sharp.Tests
             // Step until Terrace 0 finishes and switches to Terrace 1 (stepping down)
             int safety = 0;
             while (unit.TerraceIndex == 0 && unit.StationIndex == 0 && safety++ < 4000)
-                unit.Step(30.0f, 0.05f, store, net, touched);
+                unit.Step(3.0f, 0.05f, store, net, touched);
 
             Assert.Equal(1, unit.TerraceIndex);
             Assert.Equal(0, unit.StationIndex);
@@ -1382,7 +1440,7 @@ namespace geometry3Sharp.Tests
             bool reachedStation1Pos = false;
 
             for (int i = 0; i < 4000; ++i) {
-                unit.Step(30.0f, 0.05f, store, net, touched);
+                unit.Step(3.0f, 0.05f, store, net, touched);
                 if (unit.Phase == ExcavatorPhase.Advancing) sawAdvancing = true;
                 if (!reachedStation1Pos && unit.StationIndex >= 1 && Vector2.Distance(unit.Pos, stations[1].Pivot) < 1.5f) {
                     reachedStation1Pos = true;
@@ -1499,7 +1557,7 @@ namespace geometry3Sharp.Tests
             var touched = new HashSet<int>();
             int safety = 0;
             while (unit.StationIndex == 0 && safety++ < 4000)
-                unit.Step(30.0f, 0.05f, store, net, touched);
+                unit.Step(3.0f, 0.05f, store, net, touched);
             Assert.True(unit.StationIndex >= 1, "Expected Station 0 to finish all top-down terraces.");
 
             // Measure radial profile along the center of Station 0's cut arc (due +X from Pivot)

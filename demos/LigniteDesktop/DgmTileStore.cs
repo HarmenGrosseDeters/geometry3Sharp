@@ -136,6 +136,7 @@ namespace LigniteDesktop
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
             c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax; c.UndercutCuts = UndercutCuts; c.UndercutColumns = UndercutColumns;
             c.RefusedCuts = RefusedCuts; c.LastRefusalReason = LastRefusalReason; c.UnreachableStrips = UnreachableStrips;
+            c.PulledBackStrips = PulledBackStrips; c.PullbackRetries = PullbackRetries;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -477,8 +478,9 @@ namespace LigniteDesktop
         /// <summary> cuts refused because their result would be physically impossible (ground left overhanging the cut; owner rule 2026-12-15: impossible states
         /// are never applied). Nothing was changed for them and the grid did not take over. </summary>
         public long RefusedCuts { get; private set; }
-        /// <summary> strips a planner skipped because ground above the wheel's reach stands inside them (<see cref="ExactDigWorld.CertainlyOverhangs"/>): the cut
-        /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
+        /// <summary> strips a planner skipped because ground above the wheel's reach overhangs the cut even at the minimum pulled-back width (<c>rIn</c> + 2 m;
+        /// <see cref="ExactDigWorld.CertainlyOverhangs"/>); a strip that a radial pullback can still cut is counted in <see cref="PulledBackStrips"/> instead.
+        /// The face above the reach needs a machine on a higher bench </summary>
         public long UnreachableStrips { get; private set; }
         public void NoteUnreachableStrip() => ++UnreachableStrips;
         /// <summary> strips whose outer radius was pulled back radially in front of ground above the wheel's reach so the reachable bench face still cuts cleanly without overhanging </summary>
