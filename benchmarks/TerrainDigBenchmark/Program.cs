@@ -81,7 +81,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0 };   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0 };   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
@@ -147,6 +147,9 @@ static class Program
                 Console.WriteLine(stalls.Census());
                 string thr = FormattableString.Invariant($"throttle {(coord.ThrottleExcavatorsToBelt ? "on" : "off")}: ") + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} throttled {e.ThrottledSeconds / 3600:F2} h, blocked {e.BlockedSeconds / 3600:F2} h")));
                 Console.WriteLine(thr);
+                string feed = FormattableString.Invariant($"wheel feed {(coord.ExcavatorWheelFeed ? "on" : "off")}: still on the wheels {net.WheelFeedBankM3():F0} bank m3; peak face queue ") + string.Join(", ", coord.Excavators.Select(e => { var f = net.ResolveFaceSegment(e.Id); return FormattableString.Invariant($"{e.Id} {f?.PeakQueueBankM3 ?? 0:F0}/{f?.BufferBankM3 ?? 0:F0}"); }));
+                Console.WriteLine(feed);
+                File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + thr + "\n");
                 Console.WriteLine(FormattableString.Invariant($"takeover routing {(net.TakeoverWhenFull ? "on" : "off")}: {net.TakeoverBankM3:F0} bank m3 sent to another spreader than its class's"));
                 var an = AnomalyDetectors.Run(trace);
