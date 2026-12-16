@@ -1628,7 +1628,7 @@ namespace LigniteDesktop
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
                             fallbackCuts = _store.FallbackCuts, lastFallbackReason = _store.LastFallbackReason,
                             exactMeanMs = _store.ExactCuts > 0 ? _store.ExactCutMsTotal / _store.ExactCuts : 0, exactMaxMs = _store.ExactCutMsMax,
-                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips, pulledBackStrips = _store.PulledBackStrips
+                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips, pulledBackStrips = _store.PulledBackStrips, pullbackRetries = _store.PullbackRetries
                         },
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
                         spoilLooseM3 = _store?.SpoilLooseM3 ?? 0,

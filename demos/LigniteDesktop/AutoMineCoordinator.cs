@@ -100,6 +100,11 @@ namespace LigniteDesktop
         bool _terracesInitialized;
         bool _hasEverPositioned;
         bool _activeCuttingContact;
+        bool _sliceReachPrepared;
+        double _activeSliceUniformROut = -1.0;
+        double[] _activeSliceReachProfile;
+        double _activeSliceLoWorld;
+        double _activeSliceHiWorld;
         public float CooldownSeconds => _cooldown + (_digBudgetBankM3 < 0.0 && _lastCapBankPerSec > 0.0 && !double.IsInfinity(_lastCapBankPerSec)
             ? (float)(-_digBudgetBankM3 / _lastCapBankPerSec)
             : 0f);
@@ -202,6 +207,9 @@ namespace LigniteDesktop
             ActiveTerraceTopZ = zCrest;
             ActiveTerraceFloorZ = _terraceFloors[0];
             _terracesInitialized = true;
+            _sliceReachPrepared = false;
+            _activeSliceUniformROut = -1.0;
+            _activeSliceReachProfile = null;
 
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
@@ -356,6 +364,13 @@ namespace LigniteDesktop
                 ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
                 : rOut;
 
+            // Resolve safe outer radius ONCE per stand & terrace slice so all strips in the slice share one
+            // concentric outer arc (or, if one extreme edge hits an unreachable wall, a smooth <= 1 m Lipschitz
+            // radial profile), eliminating radial fins between neighbouring strips.
+            if (!_sliceReachPrepared) {
+                PrepareActiveSliceReach(store, st, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+            }
+
             // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
             // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
             // thin-shaving quantization loss) and exact signed capacity accounting.
@@ -386,40 +401,44 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
-                // radius back before the wall instead of skipping the whole angular wedge (which would leave uncut
-                // noses or thin radial fins). Skip only when even the inner clearance would overhang.
-                // Applies to all dig modes so HeightGrid and ExactBoolean share the same safe-reach plan.
+                // Look up the per-stand-and-slice safe outer radius for this angular strip.
+                // Applies to all dig modes so HeightGrid and ExactBoolean share the same smooth safe-reach plan.
                 double removed = 0.0;
                 List<int> cutTiles;
-                double rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                double rCutOut = LookupActiveSliceRadius(midWorld, rTerraceOut);
                 bool pulledBack = rCutOut >= 0.0 && rCutOut < rTerraceOut - 1e-3;
                 if (rCutOut < 0.0) {
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
                 } else {
-                    long refusedBefore = store.RefusedCuts;
                     cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
                         rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
-                        maxVolumeM3: double.PositiveInfinity);
+                        maxVolumeM3: double.PositiveInfinity, deferRefusalCount: true);
                     // Multi-step non-cumulative radial pullback on ExactBoolean overhang refusal: if sub-metre
                     // facets between 1 m grid samples still graze cutTop, step back radially from rBaseOut toward
-                    // rIn + 2 m instead of skipping the wedge. Never cuts above reach; impossible cuts stay refused.
+                    // rIn + MinPulledBackWidthM. Intermediate retries are counted in PullbackRetries; RefusedCuts
+                    // increments at most once per strip if all retries fail. Never cuts above reach.
                     double rBaseOut = rCutOut;
-                    double[] pullbacks = { 2.0, 5.0, 10.0, 20.0 };
-                    for (int pb = 0; store.DigMode == DigMode.ExactBoolean && store.RefusedCuts > refusedBefore && pb < pullbacks.Length; ++pb) {
-                        double nextR = Math.Max(rIn + 2.0, rBaseOut - pullbacks[pb]);
+                    for (int pb = 0; store.DigMode == DigMode.ExactBoolean && store.HasPendingRefusal && pb < RefusalPullbackStepsM.Length; ++pb) {
+                        double nextR = Math.Max(rIn + MinPulledBackWidthM, rBaseOut - RefusalPullbackStepsM[pb]);
                         if (nextR >= rCutOut - 0.5) break;
+                        store.NotePullbackRetry();
                         rCutOut = nextR;
                         pulledBack = true;
-                        refusedBefore = store.RefusedCuts;
                         cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
                             rIn, rCutOut, ActiveTerraceFloorZ, window, tanB, out removed,
-                            maxVolumeM3: double.PositiveInfinity);
+                            maxVolumeM3: double.PositiveInfinity, deferRefusalCount: true);
                     }
-                    if (pulledBack && store.RefusedCuts == refusedBefore)
-                        store.NotePulledBackStrip();
+                    if (store.HasPendingRefusal) {
+                        store.CommitPendingRefusal();
+                    } else {
+                        if (pulledBack) {
+                            store.NotePulledBackStrip();
+                            // Propagate ExactBoolean backoff into the slice profile with the MaxNeighbourRadiusStepM
+                            // Lipschitz bound so subsequent strips never jump back out and create a radial fin.
+                            PropagateSliceBackoff(midWorld, rCutOut);
+                        }
+                    }
                 }
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
@@ -478,6 +497,9 @@ namespace LigniteDesktop
                     TerraceIndex++;
                     ActiveTerraceTopZ = ActiveTerraceFloorZ;
                     ActiveTerraceFloorZ = _terraceFloors[TerraceIndex];
+                    _sliceReachPrepared = false;
+                    _activeSliceUniformROut = -1.0;
+                    _activeSliceReachProfile = null;
                     _cutFrontSlew = BoomSlew;
                     _stripStartSlew = BoomSlew;
                     _lastStripVol = 0.0;
@@ -541,41 +563,232 @@ namespace LigniteDesktop
         public const double OverhangRadialBufferM = 2.5;
 
         /// <summary>
+        /// Fixed angular expansion (rad, ~1.15 deg, ~1.7 m arc at 85 m reach) applied when probing <see cref="ExactDigWorld.CertainlyOverhangs"/>.
+        /// Keeping this buffer constant restores strict monotonicity of the overhang predicate in the outer radius.
+        /// </summary>
+        public const double OverhangAngularBufferRad = 0.020;
+
+        /// <summary>
         /// Additional radial pullback safety back-off (m) applied when a strip hits ground above reach,
         /// keeping the cut wall clear of the 1 m grid boundary at the foot of a taller bench.
         /// </summary>
         public const double OverhangSafetyBackoffM = 2.0;
 
         /// <summary>
-        /// Finds the largest safe outer cut radius in <c>[rIn + 2 m, rDesiredOut]</c> whose swept volume does not
-        /// extend under ground higher than <c>floorZ + window</c>. Uses a radial/angular probe buffer around the
-        /// 1 m DEM grid so sub-grid slopes and diagonal facets do not trigger exact-Boolean overhang refusals.
+        /// Minimum radial cut width (m) beyond <c>rIn</c> required for a pulled-back cut (<c>rMin = rIn + MinPulledBackWidthM</c>).
+        /// </summary>
+        public const double MinPulledBackWidthM = 2.0;
+
+        /// <summary> Bisection iterations used to locate the largest safe outer cut radius (10 steps = ~0.07 m resolution over 70 m). </summary>
+        public const int SafeReachBisectionIterations = 10;
+
+        /// <summary>
+        /// Maximum outer-radius change (m) allowed between neighbouring strips (even at the widest strip step
+        /// <see cref="MaxStripAngleRad"/>) within one stand and terrace slice when the fallback profile is used.
+        /// </summary>
+        public const double MaxNeighbourRadiusStepM = 1.5;
+
+        /// <summary> Maximum angular width (rad) of a single cutting strip in <see cref="Step"/>. </summary>
+        public const double MaxStripAngleRad = 0.14;
+
+        /// <summary> Number of angular bins used when building the fallback Lipschitz-smoothed per-slice safe-reach profile (~0.025 rad/bin at 80 deg). </summary>
+        public const int SliceReachProfileBins = 56;
+
+        /// <summary>
+        /// Non-cumulative radial pullback step offsets (m) tried on ExactBoolean overhang refusal.
+        /// Capped at 2.0 m so even a sub-metre ExactBoolean refusal never introduces a large radial fin between neighbouring strips.
+        /// </summary>
+        public static readonly double[] RefusalPullbackStepsM = { 1.0, 2.0 };
+
+        /// <summary>
+        /// Finds the largest safe outer cut radius in <c>[rIn + MinPulledBackWidthM, rDesiredOut]</c> whose swept volume does not
+        /// extend under ground higher than <c>floorZ + window</c>. Uses fixed radial (<see cref="OverhangRadialBufferM"/>) and
+        /// angular (<see cref="OverhangAngularBufferRad"/>) probe buffers so the predicate is strictly monotone in <c>rOut</c>.
         /// Returns <c>-1</c> if even the minimum radius would overhang (caller skips the strip).
         /// </summary>
         public static double ResolveSafeReachWithoutOverhang(
             DgmTileStore store, double px, double py, double axis, double lo, double hi,
             double rIn, double rDesiredOut, double floorZ, double window, double tanBatter)
         {
-            double angBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, rDesiredOut));
-            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + angBuf, hi + angBuf, rIn, rDesiredOut + OverhangRadialBufferM, floorZ, window, tanBatter))
+            if (!ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                    rIn, rDesiredOut + OverhangRadialBufferM, floorZ, window, tanBatter))
                 return rDesiredOut;
-            double rMin = rIn + 2.0;
+            double rMin = rIn + MinPulledBackWidthM;
             if (rDesiredOut <= rMin) return -1.0;
-            double minAngBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, rMin));
-            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + minAngBuf, hi + minAngBuf, rIn, rMin + OverhangRadialBufferM, floorZ, window, tanBatter))
+            if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                    rIn, rMin + OverhangRadialBufferM, floorZ, window, tanBatter))
                 return -1.0;
 
             double good = rMin;
             double bad = rDesiredOut;
-            for (int iter = 0; iter < 10; ++iter) {
+            for (int iter = 0; iter < SafeReachBisectionIterations; ++iter) {
                 double mid = 0.5 * (good + bad);
-                double midAngBuf = Math.Min(0.035, OverhangRadialBufferM / Math.Max(20.0, mid));
-                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + midAngBuf, hi + midAngBuf, rIn, mid + OverhangRadialBufferM, floorZ, window, tanBatter))
+                if (ExactDigWorld.CertainlyOverhangs(store, px, py, axis, lo + OverhangAngularBufferRad, hi + OverhangAngularBufferRad,
+                        rIn, mid + OverhangRadialBufferM, floorZ, window, tanBatter))
                     bad = mid;
                 else
                     good = mid;
             }
             return Math.Max(rMin, good - OverhangSafetyBackoffM);
+        }
+
+        /// <summary>
+        /// Builds a smooth safe outer-radius profile over <paramref name="bins"/> angular sub-wedges spanning
+        /// <c>[axis - lo, axis + hi]</c> for one stand and slice, enforcing <c>|r[i] - r[i-1]| &lt;= maxStepM</c>
+        /// across contiguous reachable bins (two-pass Lipschitz envelope; never raises any bin above its local safe bound).
+        /// </summary>
+        public static double[] ResolveSmoothSliceReachProfile(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rDesiredOut, double floorZ, double window, double tanBatter,
+            int bins = SliceReachProfileBins, double maxStepM = MaxNeighbourRadiusStepM)
+        {
+            int n = Math.Max(1, bins);
+            var profile = new double[n];
+            double span = Math.Max(1e-4, lo + hi);
+            double binW = span / n;
+            double halfBin = 0.5 * binW;
+            for (int i = 0; i < n; ++i) {
+                double midA = (axis - lo) + (i + 0.5) * binW;
+                profile[i] = ResolveSafeReachWithoutOverhang(store, px, py, midA, halfBin, halfBin,
+                    rIn, rDesiredOut, floorZ, window, tanBatter);
+            }
+            double step = Math.Max(0.0, maxStepM);
+            // Forward pass: limit upward jumps from left neighbour
+            for (int i = 1; i < n; ++i) {
+                if (profile[i] >= 0.0 && profile[i - 1] >= 0.0)
+                    profile[i] = Math.Min(profile[i], profile[i - 1] + step);
+            }
+            // Backward pass: limit upward jumps from right neighbour
+            for (int i = n - 2; i >= 0; --i) {
+                if (profile[i] >= 0.0 && profile[i + 1] >= 0.0)
+                    profile[i] = Math.Min(profile[i], profile[i + 1] + step);
+            }
+            return profile;
+        }
+
+        /// <summary>
+        /// Fast conservative check for whether any terrain inside the ring sector <c>[rIn, rOut]</c> (including its
+        /// batter slope up to <c>floorZ + window</c>) rises above the cut envelope. Used to distinguish pulled-back
+        /// strips that still reach cuttable bench face from empty-air strips in front of an unreachable cliff.
+        /// </summary>
+        static bool SectorHasCuttableGround(
+            DgmTileStore store, double px, double py, double axis, double lo, double hi,
+            double rIn, double rOut, double floorZ, double window, double tanBatter)
+        {
+            if (store == null || rOut <= rIn) return false;
+            double batterExt = tanBatter > 0.05 ? Math.Min(window / tanBatter, 80.0) : 0.0;
+            double rMax = rOut + batterExt;
+            double span = Math.Max(1e-4, lo + hi);
+            int angSteps = Math.Clamp((int)Math.Ceiling(span / 0.04), 3, 25);
+            int radSteps = Math.Clamp((int)Math.Ceiling((rMax - rIn) / 4.0), 4, 28);
+            double w = store.WidthMetres - 1.0, h = store.HeightMetres - 1.0;
+            for (int ia = 0; ia <= angSteps; ++ia) {
+                double a = (axis - lo) + span * ((double)ia / angSteps);
+                double ca = Math.Cos(a), sa = Math.Sin(a);
+                for (int ir = 0; ir <= radSteps; ++ir) {
+                    double r = rIn + (rMax - rIn) * ((double)ir / radSteps);
+                    double sx = px + ca * r, sy = py + sa * r;
+                    if (sx < 1.0 || sy < 1.0 || sx >= w || sy >= h) continue;
+                    double envZ = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
+                    if (store.SampleHeight(sx, sy) > envZ + 0.05) return true;
+                }
+            }
+            return false;
+        }
+
+        void PrepareActiveSliceReach(DgmTileStore store, Station st, double rIn, double rTerraceOut, double floorZ, double window, double tanB)
+        {
+            _sliceReachPrepared = true;
+            _activeSliceLoWorld = st.Axis - st.Lo;
+            _activeSliceHiWorld = st.Axis + st.Hi;
+            // First try one single safe outer radius for the entire swing of this stand and slice (0 m neighbour jump,
+            // true concentric BWE arc). Accept it whenever it is un-pulled-back OR still reaches cuttable ground.
+            double rWhole = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, st.Axis, st.Lo, st.Hi,
+                rIn, rTerraceOut, floorZ, window, tanB);
+            if (rWhole >= 0.0 && (rWhole >= rTerraceOut - 1e-3 || SectorHasCuttableGround(store, Pos.X, Pos.Y, st.Axis, st.Lo, st.Hi, rIn, rWhole, floorZ, window, tanB))) {
+                _activeSliceUniformROut = rWhole;
+                _activeSliceReachProfile = null;
+                return;
+            }
+            // Fallback when part of the swing hits an unreachable cliff that would pull the whole arc into empty air:
+            // build a Lipschitz-smoothed profile over only the bins whose pulled-back reach still touches cuttable ground
+            // (marking empty-air bins behind unreachable cliffs as -1 so they are skipped and never drag down reachable bins).
+            _activeSliceUniformROut = -1.0;
+            int n = SliceReachProfileBins;
+            var profile = new double[n];
+            double span = Math.Max(1e-4, st.Lo + st.Hi);
+            double binW = span / n;
+            double halfBin = 0.5 * binW;
+            for (int i = 0; i < n; ++i) {
+                double midA = (st.Axis - st.Lo) + (i + 0.5) * binW;
+                double rb = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midA, halfBin, halfBin,
+                    rIn, rTerraceOut, floorZ, window, tanB);
+                if (rb >= 0.0 && rb < rTerraceOut - 1e-3
+                    && !SectorHasCuttableGround(store, Pos.X, Pos.Y, midA, halfBin, halfBin, rIn, rb, floorZ, window, tanB)) {
+                    rb = -1.0;
+                }
+                profile[i] = rb;
+            }
+            double stepPerBin = MaxNeighbourRadiusStepM * Math.Min(1.0, binW / MaxStripAngleRad);
+            const int maxBridgeGapBins = 4;
+            int lastValid = -1;
+            for (int i = 0; i < n; ++i) {
+                if (profile[i] < 0.0) continue;
+                if (lastValid >= 0 && (i - lastValid) <= maxBridgeGapBins)
+                    profile[i] = Math.Min(profile[i], profile[lastValid] + (i - lastValid) * stepPerBin);
+                lastValid = i;
+            }
+            lastValid = -1;
+            for (int i = n - 1; i >= 0; --i) {
+                if (profile[i] < 0.0) continue;
+                if (lastValid >= 0 && (lastValid - i) <= maxBridgeGapBins)
+                    profile[i] = Math.Min(profile[i], profile[lastValid] + (lastValid - i) * stepPerBin);
+                lastValid = i;
+            }
+            _activeSliceReachProfile = profile;
+        }
+
+        int SliceProfileBinIndex(float midWorld)
+        {
+            if (_activeSliceReachProfile == null || _activeSliceReachProfile.Length == 0) return -1;
+            double span = Math.Max(1e-4, _activeSliceHiWorld - _activeSliceLoWorld);
+            double rel = Wrap((float)(midWorld - _activeSliceLoWorld));
+            if (rel < -0.5) rel += 2.0 * Math.PI;
+            double u = Math.Clamp(rel / span, 0.0, 1.0 - 1e-9);
+            return Math.Clamp((int)(u * _activeSliceReachProfile.Length), 0, _activeSliceReachProfile.Length - 1);
+        }
+
+        void PropagateSliceBackoff(float midWorld, double newR)
+        {
+            if (_activeSliceUniformROut >= 0.0) {
+                if (newR < _activeSliceUniformROut) _activeSliceUniformROut = newR;
+                return;
+            }
+            int idx = SliceProfileBinIndex(midWorld);
+            if (idx < 0 || _activeSliceReachProfile[idx] < 0.0 || newR >= _activeSliceReachProfile[idx]) return;
+            _activeSliceReachProfile[idx] = newR;
+            for (int i = idx + 1; i < _activeSliceReachProfile.Length; ++i) {
+                if (_activeSliceReachProfile[i] < 0.0) break;
+                double cap = _activeSliceReachProfile[i - 1] + MaxNeighbourRadiusStepM;
+                if (_activeSliceReachProfile[i] <= cap) break;
+                _activeSliceReachProfile[i] = cap;
+            }
+            for (int i = idx - 1; i >= 0; --i) {
+                if (_activeSliceReachProfile[i] < 0.0) break;
+                double cap = _activeSliceReachProfile[i + 1] + MaxNeighbourRadiusStepM;
+                if (_activeSliceReachProfile[i] <= cap) break;
+                _activeSliceReachProfile[i] = cap;
+            }
+        }
+
+        double LookupActiveSliceRadius(float midWorld, double rTerraceOut)
+        {
+            if (_activeSliceUniformROut >= 0.0)
+                return Math.Min(_activeSliceUniformROut, rTerraceOut);
+            int idx = SliceProfileBinIndex(midWorld);
+            if (idx < 0) return -1.0;
+            double r = _activeSliceReachProfile[idx];
+            return r < 0.0 ? -1.0 : Math.Min(r, rTerraceOut);
         }
 
         static float MoveToward(float current, float target, float maxDelta)
@@ -1219,7 +1432,8 @@ namespace LigniteDesktop
                     BothDirections = true,
                     Spec = spec
                 };
-                var passes = MiningPlan.Build(line, opts);
+                float? benchSwingR = EstimateBenchSafeSwingRadiusM(store, line, opts);
+                var passes = MiningPlan.Build(line, opts, benchSwingR);
                 var stations = passes.SelectMany(p => p.Stations).ToList();
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
@@ -1232,6 +1446,39 @@ namespace LigniteDesktop
             IsActive = true;
             string modeStr = (hasExcZone || hasDumpZone) ? "Halbautomatik" : "Auto-Betrieb";
             return $"{modeStr} aktiv: {Excavators.Count} Bagger · {Spreaders.Count} Absetzer · Bandverteiler -> Kohle/Kippe.";
+        }
+
+        /// <summary>
+        /// Probes safe swing reach at up to 3 sample stands along <paramref name="benchLine"/> so
+        /// <see cref="MiningPlan.Build"/> derives stand spacing from the actual pulled-back swing radius
+        /// rather than only the nominal machine reach.
+        /// </summary>
+        static float? EstimateBenchSafeSwingRadiusM(DgmTileStore store, IList<Vector2> benchLine, MiningOptions opts)
+        {
+            if (store == null || benchLine == null || benchLine.Count < 2 || opts == null) return null;
+            var nominal = MiningPlan.Build(benchLine, opts);
+            var sts = nominal.SelectMany(p => p.Stations).ToList();
+            if (sts.Count == 0) return null;
+            double rIn = MiningPlan.ClearanceRadius(opts);
+            double rOut = MiningPlan.OuterRadius(opts);
+            double tanB = Math.Tan(opts.BatterDeg * Math.PI / 180.0);
+            double deepWin = opts.Kind == CutKind.High ? 0.0 : opts.DeepWindow;
+            double highWin = opts.Kind == CutKind.Deep ? 0.0 : opts.HighWindow;
+            int[] picks = sts.Count >= 3 ? new[] { sts.Count / 4, sts.Count / 2, (3 * sts.Count) / 4 } : new[] { 0 };
+            var radii = new List<double>(picks.Length);
+            foreach (int idx in picks) {
+                var st = sts[idx];
+                double standZ = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                double floorZ = standZ - deepWin;
+                double window = Math.Max(1.0, highWin + deepWin);
+                double rSafe = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                    store, st.Pivot.X, st.Pivot.Y, st.Axis, st.Lo, st.Hi, rIn, rOut, floorZ, window, tanB);
+                if (rSafe > 0.0) radii.Add(rSafe);
+            }
+            if (radii.Count == 0) return null;
+            radii.Sort();
+            double med = radii[radii.Count / 2];
+            return med < rOut - 1.0 ? (float)med : (float?)null;
         }
 
         static void SamplePolygonGrid(DgmTileStore store, IReadOnlyList<Vector2> poly, float step, List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)> dst)
@@ -1403,7 +1650,8 @@ namespace LigniteDesktop
                     BothDirections = true,
                     Spec = first.Spec
                 };
-                var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
+                float? benchSwingR = EstimateBenchSafeSwingRadiusM(store, contour, opts);
+                var stations = MiningPlan.Build(contour, opts, benchSwingR).SelectMany(p => p.Stations).ToList();
                 var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
                 replacement.SyncGround(store);
                 Excavators[0] = replacement;

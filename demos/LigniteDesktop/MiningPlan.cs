@@ -70,9 +70,42 @@ namespace LigniteDesktop
         /// </summary>
         public static float ClearanceRadius(MiningOptions o) => MathF.Min(InnerRadius(o), MathF.Max(14f, (float)o.Spec.Width * 0.45f));
 
+        /// <summary>
+        /// Maximum radial cusp (scallop) height (m) permitted between two adjacent circular swing arcs along a bench.
+        /// Stand spacing is derived from the swing radius via <c>2 * sqrt(2*R*h - h^2)</c> (or <c>sqrt(2*R*h - h^2)</c>
+        /// for one-sided half-block swings) so adjacent arcs overlap cleanly without leaving cusps on the face.
+        /// </summary>
+        public const float MaxArcCuspHeightM = 0.25f;
+
+        /// <summary>
+        /// Derives crawler stand spacing (m) along the bench from the effective swing outer radius <paramref name="swingRadiusM"/>,
+        /// cut depth <paramref name="cutDepthM"/>, and swing half-angle <paramref name="sweepHalfRad"/> so adjacent circular arcs
+        /// overlap without cusps exceeding <paramref name="maxCuspHeightM"/>.
+        /// </summary>
+        public static float StandSpacingForRadius(
+            float swingRadiusM, float cutDepthM, float sweepHalfRad, MiningMethod method, float maxCuspHeightM = MaxArcCuspHeightM)
+        {
+            float r = MathF.Max(4f, swingRadiusM);
+            float t = Math.Clamp(cutDepthM, 1f, r * 0.8f);
+            float d = MathF.Max(1f, r - t);
+            float thetaMax = MathF.Acos(Math.Clamp(d / r, 0.05f, 1f));
+            float cover = MathF.Min(Math.Clamp(sweepHalfRad, 2f * Deg, 85f * Deg), thetaMax);
+            float h = Math.Clamp(maxCuspHeightM, 0.02f, MathF.Min(t * 0.5f, r * 0.25f));
+            float halfChordAtCusp = MathF.Sqrt(MathF.Max(0.25f, 2f * r * h - h * h));
+            float halfChordAtFace = r * MathF.Sin(cover);
+            switch (method) {
+                case MiningMethod.ContinuousParallel:
+                    return 3f;
+                case MiningMethod.HalfBlockParallel:
+                    return Math.Clamp(MathF.Min(halfChordAtCusp, 0.85f * halfChordAtFace), 2f, 12f);
+                default:
+                    return Math.Clamp(MathF.Min(2f * halfChordAtCusp, 0.85f * 2f * halfChordAtFace), 4f, 18f);
+            }
+        }
+
         static float Wrap(float a) { while (a > MathF.PI) a -= 2 * MathF.PI; while (a < -MathF.PI) a += 2 * MathF.PI; return a; }
 
-        public static List<MiningPass> Build(IList<Vector2> marks, MiningOptions o)
+        public static List<MiningPass> Build(IList<Vector2> marks, MiningOptions o, float? swingRadiusOverrideM = null)
         {
             var passes = new List<MiningPass>();
             if (marks.Count < 2) return passes;
@@ -124,11 +157,15 @@ namespace LigniteDesktop
                 return passes;
             }
 
-            float stepAlong, loA, hiA;
+            float effectiveSwingR = swingRadiusOverrideM.HasValue && swingRadiusOverrideM.Value > 4f
+                ? MathF.Min(rOut, swingRadiusOverrideM.Value)
+                : rOut;
+            float stepAlong = StandSpacingForRadius(effectiveSwingR, t, userHalf, o.Method);
+            float loA, hiA;
             switch (o.Method) {
-                case MiningMethod.HalfBlockParallel: stepAlong = Math.Clamp(0.45f * D * MathF.Tan(cover), 6f, 12f); loA = hiA = 0; break;
-                case MiningMethod.ContinuousParallel: stepAlong = 3f; loA = hiA = 2.5f * Deg; break;
-                default: stepAlong = Math.Clamp(0.45f * 2f * D * MathF.Tan(cover), 8f, 18f); loA = hiA = userHalf; break;
+                case MiningMethod.HalfBlockParallel: loA = hiA = 0; break;
+                case MiningMethod.ContinuousParallel: loA = hiA = 2.5f * Deg; break;
+                default: loA = hiA = userHalf; break;
             }
 
             for (int k = 0; k < Math.Max(1, o.Slices); ++k) {

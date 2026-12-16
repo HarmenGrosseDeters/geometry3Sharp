@@ -2,8 +2,8 @@
 // envelope) replayed on the NRW DGM1 Hambach block. The terrain is fetched at run time by the demo's own loader (DgmTileStore.DownloadHambach1mAsync,
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk n] [--out dir] [--limit n]
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace]
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -22,7 +22,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace]"); return 2; }
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -31,8 +31,15 @@ static class Program
         Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
         if (!Canary()) return 1;
 
-        var store = DgmTileStore.DownloadHambach1mAsync(6, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
+        bool ui = Array.IndexOf(args, "--ui") >= 0;
+        bool hourly = Array.IndexOf(args, "--hourly") >= 0;
+        bool machines = Array.IndexOf(args, "--machines") >= 0;
+        bool trace = Array.IndexOf(args, "--trace") >= 0;
+        int km = int.Parse(Opt("--km", ui ? "10" : "6"), Inv);
+        var store = DgmTileStore.DownloadHambach1mAsync(km, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
+        var initialTiles = store.Tiles.Select(t => (ushort[])t.Clone()).ToArray();
+        var touchedTiles = new HashSet<int>();
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
         var sw = Stopwatch.StartNew();
@@ -43,7 +50,8 @@ static class Program
             foreach (string l in lines.Skip(1).Take(limit)) {
                 string[] f = l.Split(',');
                 double G(string k) => double.Parse(f[Array.IndexOf(hdr, k)], Inv);
-                store.Carve(G("px"), G("py"), G("axis"), G("lo"), G("hi"), G("rin"), G("rout"), G("floor"), G("window"), G("tanb"), out _);
+                var tt = store.Carve(G("px"), G("py"), G("axis"), G("lo"), G("hi"), G("rin"), G("rout"), G("floor"), G("window"), G("tanb"), out _);
+                foreach (int ti in tt) touchedTiles.Add(ti);
             }
         } else if (args[0] == "record") {
             double hours = double.Parse(Opt("--hours", "6"), Inv);
@@ -51,11 +59,27 @@ static class Program
                 HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288 };   // UI defaults
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
-            int steps = (int)(hours * 3600 / 6.0);
+            float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
+            float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
+            int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
+            int perHour = Math.Max(1, (int)Math.Round(3600.0 / stepDt));
+            int steps = (int)Math.Round(hours * perHour);
+            int printEvery = (hourly || machines) ? perHour : (perHour * 24);
             for (int i = 0; i < steps; ++i) {
-                coord.Step(6f, 0f, store, net, out _);
-                if ((i + 1) % 14400 == 0)   // every 24 simulated hours
-                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) * 6.0 / 3600:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                for (int s = 0; s < subSteps; ++s) {
+                    coord.Step(stepDt / subSteps, 0f, store, net, out var stepTouched);
+                    foreach (int ti in stepTouched) touchedTiles.Add(ti);
+                }
+                if ((i + 1) % printEvery == 0 || i == steps - 1) {
+                    double simH = (i + 1) * stepDt / 3600.0;
+                    if (machines || trace) {
+                        foreach (var (sid, _, sp, bench) in coord.Spreaders)
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {sid} {sp.Mode} {sp.State}: buffer {sp.PendingBankM3:F0}/{sp.BufferBankM3:F0} m3, placed {sp.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sid)}, z {sp.Z:F1} m"));
+                        foreach (var ex in coord.Excavators)
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {ex.Id}->{ex.AssignedSpreaderId} {ex.StatusLabel}: station {ex.StationIndex + 1}/{ex.Stations.Count}, stand z {ex.Z:F1}, slice {ex.TerraceIndex + 1}/{ex.TerraceCount} floor {ex.ActiveTerraceFloorZ:F1}, reach top {ex.StationReachTopZ:F1}, blocked {ex.BlockedSeconds / 3600:F2} h ({100.0 * ex.BlockedSeconds / Math.Max(1.0, simH * 3600.0):F1}%), dug {ex.ExcavatedBankM3:F0} m3"));
+                    }
+                    Console.WriteLine(FormattableString.Invariant($"  {simH:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                }
             }
             var list = new StringBuilder("px,py,axis,lo,hi,rin,rout,floor,window,tanb\n");
             foreach (var r in all)
@@ -65,12 +89,91 @@ static class Program
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
         Report(all, outDir, wall);
+        string faceSummary = MeasureFaceQuality(store, initialTiles, touchedTiles, all);
+        File.AppendAllText(Path.Combine(outDir, "summary.md"), faceSummary);
+        Console.Write(faceSummary);
         // the no-overhang invariant as a state check over every chunk the run built (independent of the cut-time check that refuses)
         int overhangColumns = store.ExactWorld?.WorldOverhangColumns() ?? 0;
-        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
+        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
         File.AppendAllText(Path.Combine(outDir, "summary.md"), tail);
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
+    }
+
+    static string MeasureFaceQuality(DgmTileStore store, ushort[][] initialTiles, HashSet<int> touchedTiles, List<DigCutRecord> log)
+    {
+        // 1. Neighbour outer-radius jumps across consecutive accepted cuts on the same stand & slice
+        var okCuts = log.Where(r => !r.FellBack && !r.Refused && (r.ExactRemovedM3 > 0.05 || r.GridRemovedM3 > 0.05)).ToList();
+        var byStandSlice = new Dictionary<(int px, int py, int floor), List<DigCutRecord>>();
+        foreach (var r in okCuts) {
+            var key = ((int)Math.Round(r.Px * 2.0), (int)Math.Round(r.Py * 2.0), (int)Math.Round(r.FloorZ * 2.0));
+            if (!byStandSlice.TryGetValue(key, out var list)) byStandSlice[key] = list = new List<DigCutRecord>();
+            list.Add(r);
+        }
+        var jumps = new List<double>();
+        var adjJumps = new List<double>();
+        foreach (var kv in byStandSlice) {
+            var s = kv.Value;
+            for (int i = 1; i < s.Count; ++i) {
+                double d = Math.Abs(s[i].ROut - s[i - 1].ROut);
+                jumps.Add(d);
+                double da = Math.Abs(Math.IEEERemainder(s[i].Axis - s[i - 1].Axis, 2.0 * Math.PI));
+                if (da <= AutoExcavatorUnit.MaxStripAngleRad + 0.02) adjJumps.Add(d);
+            }
+        }
+
+        // 2. Face height deviation on excavated cut-face cells (zAfter < zBefore - 0.1 m and local slope >= 12 deg):
+        //    (a) along-contour +/-4 m second difference |z(p) - 0.5*(z(p + 4t) + z(p - 4t))| (directly detects radial fins/stripes)
+        //    (b) local 5x5 plane fit residual |z(p) - z_plane(p)|
+        int w = (int)store.WidthMetres, h = (int)store.HeightMetres;
+        double span = store.ZMax - store.ZMin;
+        double ZBefore(int gx, int gy) {
+            int tx = gx / DgmTileStore.TileSize, ty = gy / DgmTileStore.TileSize;
+            int cell = (DgmTileStore.TileSize - 1 - (gy - ty * DgmTileStore.TileSize)) * DgmTileStore.TileSize + (gx - tx * DgmTileStore.TileSize);
+            return store.ZMin + (initialTiles[ty * store.TilesX + tx][cell] >> 1) * (span / 32767.0);
+        }
+        double ZAfter(int gx, int gy) {
+            int tx = gx / DgmTileStore.TileSize, ty = gy / DgmTileStore.TileSize;
+            int cell = (DgmTileStore.TileSize - 1 - (gy - ty * DgmTileStore.TileSize)) * DgmTileStore.TileSize + (gx - tx * DgmTileStore.TileSize);
+            return store.ZMin + (store.Tiles[ty * store.TilesX + tx][cell] >> 1) * (span / 32767.0);
+        }
+        var contourDevs = new List<double>();
+        var planeDevs = new List<double>();
+        double minTan = Math.Tan(12.0 * Math.PI / 180.0);
+        foreach (int ti in touchedTiles) {
+            int tx = ti % store.TilesX, ty = ti / store.TilesX;
+            int x0 = Math.Max(6, tx * DgmTileStore.TileSize), x1 = Math.Min(w - 7, (tx + 1) * DgmTileStore.TileSize - 1);
+            int y0 = Math.Max(6, ty * DgmTileStore.TileSize), y1 = Math.Min(h - 7, (ty + 1) * DgmTileStore.TileSize - 1);
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    double za = ZAfter(x, y);
+                    double zb = ZBefore(x, y);
+                    if (za >= zb - 0.1) continue; // not excavated
+                    double gx = 0.5 * (ZAfter(x + 1, y) - ZAfter(x - 1, y));
+                    double gy = 0.5 * (ZAfter(x, y + 1) - ZAfter(x, y - 1));
+                    double gmag = Math.Sqrt(gx * gx + gy * gy);
+                    if (gmag < minTan) continue; // flat bench floor, not the cut face
+                    double txv = -gy / gmag, tyv = gx / gmag;
+                    double zp = store.SampleHeight(x + 0.5 + 4.0 * txv, y + 0.5 + 4.0 * tyv);
+                    double zm = store.SampleHeight(x + 0.5 - 4.0 * txv, y + 0.5 - 4.0 * tyv);
+                    contourDevs.Add(Math.Abs(za - 0.5 * (zp + zm)));
+
+                    // 5x5 local plane fit centered at (x, y) (symmetric offsets: sum(dx)=sum(dy)=sum(dx*dy)=0 -> closed-form)
+                    double sumZ = 0;
+                    for (int dy = -2; dy <= 2; ++dy)
+                        for (int dx = -2; dx <= 2; ++dx)
+                            sumZ += ZAfter(x + dx, y + dy);
+                    // At (dx, dy) = (0, 0), the least-squares plane value is simply the 5x5 mean sumZ / 25
+                    planeDevs.Add(Math.Abs(za - sumZ / 25.0));
+                }
+            }
+        }
+        var sb = new StringBuilder();
+        sb.AppendLine(FormattableString.Invariant($"neighbour radius jumps adjacent (n={adjJumps.Count}): median {Q(adjJumps, 0.5):F2} m, p90 {Q(adjJumps, 0.9):F2} m, max {adjJumps.DefaultIfEmpty(0).Max():F2} m"));
+        sb.AppendLine(FormattableString.Invariant($"neighbour radius jumps all-in-slice (n={jumps.Count}): median {Q(jumps, 0.5):F2} m, p90 {Q(jumps, 0.9):F2} m, max {jumps.DefaultIfEmpty(0).Max():F2} m"));
+        sb.AppendLine(FormattableString.Invariant($"face contour dev +/-4 m (n={contourDevs.Count} cells): p50 {Q(contourDevs, 0.5):F2} m, p90 {Q(contourDevs, 0.9):F2} m, p99 {Q(contourDevs, 0.99):F2} m, max {contourDevs.DefaultIfEmpty(0).Max():F2} m"));
+        sb.AppendLine(FormattableString.Invariant($"face 5x5 plane dev (n={planeDevs.Count} cells): p50 {Q(planeDevs, 0.5):F2} m, p90 {Q(planeDevs, 0.9):F2} m, p99 {Q(planeDevs, 0.99):F2} m, max {planeDevs.DefaultIfEmpty(0).Max():F2} m"));
+        return sb.ToString();
     }
 
     static string Commit()

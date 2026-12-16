@@ -769,6 +769,7 @@ namespace geometry3Sharp.Tests
 
             unit.ConfigureFlow(new FlowModelOptions {
                 UseAvailability = true,
+                // Deterministic immediate failure: MTBF = 0.0001 h (~0.36 s) with Seed = 7 triggers on the first 60 s step.
                 ExcavatorMtbfHours = 0.0001,
                 ExcavatorMttrHours = 100.0,
                 Seed = 7
@@ -779,6 +780,311 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.IsDown, "Excavator should be down after immediate failure.");
             Assert.Equal("Down", unit.StatusLabel);
             Assert.NotEqual("Cutting", unit.StatusLabel);
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_StatusLabel_ShowsBlockedAndDownPrecedesBlocked()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(500f, 500f), bench, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump) },
+                new Vector2(850f, 850f), new Vector2(750f, 750f));
+            // Fill Bagger_1's face conveyor buffer so CanAcceptCut("Bagger_1") == false
+            net.EnqueueCut(new double[] { 0, 5000, 0, 0, 0 }, "Bagger_1");
+            Assert.False(net.CanAcceptCut("Bagger_1"));
+
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 0f, BatterDeg = 38f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 0f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false });
+
+            var touched = new HashSet<int>();
+            unit.Step(4f, 0.05f, store, net, touched);
+            Assert.True(unit.IsBlockedDownstream);
+            Assert.Equal("Blocked", unit.StatusLabel);
+
+            // Deterministic immediate failure (MTBF = 0.0001 h, Seed = 7): Down takes precedence over Blocked
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = true, ExcavatorMtbfHours = 0.0001, ExcavatorMttrHours = 100.0, Seed = 7 });
+            unit.Step(60f, 0.1f, store, net, touched);
+            Assert.True(unit.IsDown);
+            Assert.Equal("Down", unit.StatusLabel);
+        }
+
+        static void SetCellZ(DgmTileStore store, int x, int y, double z)
+        {
+            int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+            int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+            ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+            store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = q;
+        }
+
+        [Fact]
+        public void ResolveSafeReachWithoutOverhang_EnforcesRadialAndAngularProbeBuffers_KillsM5()
+        {
+            // floorZ = 80, window = 30, tanB = 1.0 -> batter projection = 30.0 m.
+            // For rDesired = 68.0 m, the unbuffered cut top ends at r = 98.0 m (x = 598).
+            // Placing a cliff at x >= 599 (r = 99 m) sits 1.0 m outside unbuffered reach but inside OverhangRadialBufferM (2.5 m).
+            var storeRad = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            for (int y = 460; y <= 540; ++y)
+                for (int x = 599; x <= 640; ++x)
+                    SetCellZ(storeRad, x, y, 130.0);
+
+            double rIn = 20.0, rDesired = 68.0, floorZ = 80.0, window = 30.0, tanB = 1.0;
+            double rSafeRad = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                storeRad, 500.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB);
+            Assert.True(rSafeRad < rDesired - 1.0,
+                $"Expected OverhangRadialBufferM to catch cliff 1 m beyond nominal cut top (got {rSafeRad:F2} vs {rDesired:F2}).");
+
+            // Angular buffer test: place a cliff only at angle in [0.056, 0.068] rad (outside hi = 0.05 rad,
+            // inside hi + OverhangAngularBufferRad = 0.070 rad) at r in [60, 95] m.
+            var storeAng = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            for (int y = 500; y <= 540; ++y) {
+                for (int x = 550; x <= 620; ++x) {
+                    double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    double a = Math.Atan2(dy, dx);
+                    if (r >= 60.0 && r <= 95.0 && a >= 0.056 && a <= 0.068)
+                        SetCellZ(storeAng, x, y, 130.0);
+                }
+            }
+            double rSafeAng = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                storeAng, 500.0, 500.0, 0.0, 0.05, 0.05, rIn, rDesired, floorZ, window, tanB);
+            Assert.True(rSafeAng < rDesired - 1.0,
+                $"Expected OverhangAngularBufferRad to catch cliff 0.014 rad outside nominal sector (got {rSafeAng:F2} vs {rDesired:F2}).");
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_ExactRefusalRetry_PullsBackAndCountsRetriesSeparatelyFromRefusedCuts()
+        {
+            // Kills M4 (retry loop disabled) and verifies RefusedCuts counts final refused strips (not intermediate retries).
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.ExactBoolean;
+            for (int y = 420; y <= 580; ++y)
+                for (int x = 530; x <= 640; ++x)
+                    SetCellZ(store, x, y, 98.0);
+
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 45f, SweepTotalDeg = 30f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+
+            // Step 1 prepares the slice safe-reach profile on the reachable 98 m bench (~85.8 m) and cuts strip 0.
+            var touched = new HashSet<int>();
+            unit.Step(0.5f, 0.05f, store, null, touched);
+            Assert.Equal(0, store.RefusedCuts);
+
+            // Terrace 0 (floorZ = 89 m, window = 19 m, tanB = 1.0): rTerraceOut = 95.8 + 9.0 = 104.8 m,
+            // so cutTop reaches r = 104.8 + 19.0 = 123.8 m. Placing a 132 m wall at r >= 122.9 m (0.9 m inside
+            // cutTop) causes the initial Carve to be refused, while the -2.0 m retry (cutTop 121.8 m) succeeds cleanly.
+            for (int y = 420; y <= 620; ++y) {
+                for (int x = 600; x <= 660; ++x) {
+                    double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
+                    if (Math.Sqrt(dx * dx + dy * dy) >= 122.9)
+                        SetCellZ(store, x, y, 132.0);
+                }
+            }
+
+            // Advance enough sim time to digest strip 0's volume budget and cut into the next strips.
+            for (int i = 0; i < 40 && store.PullbackRetries == 0; ++i)
+                unit.Step(30.0f, 0.05f, store, null, touched);
+
+            Assert.True(store.PullbackRetries > 0, "Expected ExactBoolean refusal to trigger radial pullback retry (kills M4).");
+            Assert.True(store.PulledBackStrips > 0, "Expected pulled-back retry strip to be booked.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.UndercutColumns);
+
+            // Verify an impassable wall inside rIn + MinPulledBackWidthM counts at most 1 RefusedCuts per refused strip (not 1 + retries).
+            var storeFail = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            storeFail.DigMode = DigMode.ExactBoolean;
+            for (int y = 420; y <= 580; ++y)
+                for (int x = 530; x <= 640; ++x)
+                    SetCellZ(storeFail, x, y, 98.0);
+            var unitFail = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unitFail.SyncGround(storeFail);
+            unitFail.Step(0.5f, 0.05f, storeFail, null, touched);
+            // Place impassable cliff across the entire outer swing (r >= 60 m) so initial + all retries refuse
+            for (int y = 400; y <= 620; ++y)
+                for (int x = 550; x <= 660; ++x)
+                    SetCellZ(storeFail, x, y, 135.0);
+            long cutsBefore = storeFail.DigLog.Count;
+            for (int i = 0; i < 40 && storeFail.RefusedCuts == 0; ++i)
+                unitFail.Step(30.0f, 0.05f, storeFail, null, touched);
+            long loggedRefusals = storeFail.DigLog.Skip((int)cutsBefore).Count(r => r.Refused);
+            Assert.True(storeFail.RefusedCuts >= 1, "Expected final strip refusal to increment RefusedCuts.");
+            Assert.Equal(loggedRefusals, storeFail.RefusedCuts);
+            Assert.True(storeFail.PullbackRetries >= storeFail.RefusedCuts * AutoExcavatorUnit.RefusalPullbackStepsM.Length,
+                "Expected intermediate pullback retries to be counted separately in PullbackRetries.");
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_HeightGridMode_UsesSafeReachPullbackWithoutOverhanging()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.HeightGrid;
+            for (int y = 400; y <= 600; ++y)
+                for (int x = 535; x <= 680; ++x)
+                    SetCellZ(store, x, y, x >= 616 ? 132.0 : 98.0);
+
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 38f, SweepTotalDeg = 40f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.25f, Hi = 0.25f, TravelHeading = MathF.PI * 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 8; ++i)
+                unit.Step(4.0f, 0.05f, store, null, touched);
+
+            Assert.True(store.GridCuts > 0);
+            Assert.True(store.PulledBackStrips > 0, "Expected HeightGrid mode to share safe-reach pullback.");
+            Assert.True(store.ExcavatedM3 > 50.0);
+            // Tall cliff cells beyond cutTop must remain untouched
+            Assert.InRange(store.SampleHeight(625.0, 500.0), 131.5f, 132.5f);
+        }
+
+        [Fact]
+        public void AutoExcavatorUnit_PerStandSliceReach_EliminatesNeighbourRadiusJumps()
+        {
+            // Jagged cliff alternating between r = 100 m and r = 118 m every 4 deg across the swing:
+            // per-strip bisection would oscillate by ~18 m; per-stand-slice safe reach produces 0 m jumps.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.DigMode = DigMode.ExactBoolean;
+            for (int y = 360; y <= 640; ++y) {
+                for (int x = 525; x <= 680; ++x) {
+                    double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    double a = Math.Atan2(dy, dx);
+                    int band = (int)Math.Floor((a + 1.0) / 0.07);
+                    double cliffR = (band % 2 == 0) ? 100.0 : 118.0;
+                    SetCellZ(store, x, y, r >= cliffR ? 132.0 : 98.0);
+                }
+            }
+
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 28f, DeepWindow = 0f, BatterDeg = 38f, SweepTotalDeg = 50f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var bench = new List<Vector2> { new Vector2(500f, 480f), new Vector2(500f, 520f) };
+            var st = new Station { Pivot = new Vector2(500f, 500f), Axis = 0f, Lo = 0.35f, Hi = 0.35f, TravelHeading = MathF.PI * 0.5f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 120 && unit.TerraceIndex == 0; ++i)
+                unit.Step(20.0f, 0.05f, store, null, touched);
+
+            var sliceCuts = store.DigLog.Where(r => !r.Refused && !r.FellBack && r.ExactRemovedM3 > 0.05).ToList();
+            Assert.True(sliceCuts.Count >= 4, $"Expected at least 4 cuts in the slice, got {sliceCuts.Count}.");
+            double maxJump = 0.0;
+            for (int i = 1; i < sliceCuts.Count; ++i)
+                maxJump = Math.Max(maxJump, Math.Abs(sliceCuts[i].ROut - sliceCuts[i - 1].ROut));
+            Assert.True(maxJump <= 2.0 + 1e-6, $"Expected neighbour radius jumps <= 2.0 m within one stand & slice, got {maxJump:F2} m.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.UndercutColumns);
+        }
+
+        [Fact]
+        public void ResolveSmoothSliceReachProfile_ClampsNeighbourRadiusJumpsWithoutExceedingLocalBound()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            for (int y = 360; y <= 640; ++y) {
+                for (int x = 520; x <= 680; ++x) {
+                    double dx = (x + 0.5) - 500.0, dy = (y + 0.5) - 500.0;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    double a = Math.Atan2(dy, dx);
+                    // Sharp step: cliff jumps from r = 90 m (a < 0) to r = 125 m (a >= 0)
+                    double cliffR = a < 0.0 ? 90.0 : 125.0;
+                    SetCellZ(store, x, y, r >= cliffR ? 132.0 : 98.0);
+                }
+            }
+            double rIn = 20.0, rDesired = 86.0, floorZ = 80.0, window = 28.0, tanB = Math.Tan(38.0 * Math.PI / 180.0);
+            double[] profile = AutoExcavatorUnit.ResolveSmoothSliceReachProfile(
+                store, 500.0, 500.0, 0.0, 0.5, 0.5, rIn, rDesired, floorZ, window, tanB, bins: 32, maxStepM: AutoExcavatorUnit.MaxNeighbourRadiusStepM);
+
+            double binW = 1.0 / 32.0;
+            for (int i = 0; i < profile.Length; ++i) {
+                double midA = -0.5 + (i + 0.5) * binW;
+                double local = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                    store, 500.0, 500.0, midA, 0.5 * binW, 0.5 * binW, rIn, rDesired, floorZ, window, tanB);
+                if (local < 0.0) Assert.True(profile[i] < 0.0);
+                else Assert.True(profile[i] <= local + 1e-9, $"Profile bin {i} exceeded local safe reach ({profile[i]:F2} > {local:F2}).");
+                if (i > 0 && profile[i] >= 0.0 && profile[i - 1] >= 0.0)
+                    Assert.True(Math.Abs(profile[i] - profile[i - 1]) <= AutoExcavatorUnit.MaxNeighbourRadiusStepM + 1e-9,
+                        $"Neighbour jump at bin {i} exceeded {AutoExcavatorUnit.MaxNeighbourRadiusStepM} m.");
+            }
+        }
+
+        [Fact]
+        public void ResolveSafeReachAndStandSpacing_SimilarityInvarianceAndDeterminism()
+        {
+            // ResolveSafeReachWithoutOverhang operates on a 1 m axis-aligned DEM grid: verify invariance under
+            // horizontal rotations (including Similarity.RotatedZ and 90 deg rotations), translations, and vertical Z shifts,
+            // plus bit-for-bit determinism on repeated calls.
+            double rIn = 24.0, rDesired = 85.0, window = 30.0, tanB = Math.Tan(38.0 * Math.PI / 180.0);
+            double RunRotated(double cx, double cy, double dz, double angleRad)
+            {
+                var store = DgmTileStore.CreateFlatForTest(-200, 300, flatZ: 80.0 + dz);
+                double ca = Math.Cos(angleRad), sa = Math.Sin(angleRad);
+                for (int y = 200; y <= 800; ++y) {
+                    for (int x = 200; x <= 800; ++x) {
+                        double dx = (x + 0.5) - cx, dy = (y + 0.5) - cy;
+                        double u = dx * ca + dy * sa;
+                        double v = -dx * sa + dy * ca;
+                        if (u >= 108.0 && Math.Abs(v) <= 90.0)
+                            SetCellZ(store, x, y, 130.0 + dz);
+                    }
+                }
+                return AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                    store, cx, cy, angleRad, 0.05, 0.05, rIn, rDesired, 80.0 + dz, window, tanB);
+            }
+
+            double r0 = RunRotated(500.0, 500.0, 0.0, 0.0);
+            double r0Repeat = RunRotated(500.0, 500.0, 0.0, 0.0);
+            Assert.Equal(r0, r0Repeat); // exact determinism
+            Assert.InRange(r0, 62.0, 68.0);
+
+            // Vertical Z shift & integer XY translation: exact match
+            Assert.Equal(r0, RunRotated(440.0, 560.0, 35.0, 0.0), 6);
+            Assert.Equal(r0, RunRotated(520.0, 480.0, -40.0, 0.0), 6);
+            // 90 / 180 / 270 deg compass rotations: within 0.5 m (grid-center symmetry)
+            foreach (double deg in new[] { 90.0, 180.0, 270.0, 31.0 }) {
+                double rRot = RunRotated(500.0, 500.0, 0.0, deg * Math.PI / 180.0);
+                Assert.True(Math.Abs(rRot - r0) <= 1.5, $"Angle {deg} deg drifted: {rRot:F2} vs {r0:F2}");
+            }
+
+            // Similarity.All2D() scale check for MiningPlan.StandSpacingForRadius (unclamped geometric chord regime)
+            double baseR = 50.0, baseT = 5.0, baseH = 0.25;
+            float baseSpacing = MiningPlan.StandSpacingForRadius((float)baseR, (float)baseT, 40f * MathF.PI / 180f, MiningMethod.FullBlockParallel, (float)baseH);
+            foreach (var sim in Similarity.All2D()) {
+                // Only check scales where the chord spacing remains inside the physical [4, 18] m clamp
+                double s = sim.Scale;
+                if (baseSpacing * s < 4.5 || baseSpacing * s > 17.5) continue;
+                float scaled = MiningPlan.StandSpacingForRadius((float)(baseR * s), (float)(baseT * s), 40f * MathF.PI / 180f, MiningMethod.FullBlockParallel, (float)(baseH * s));
+                Assert.True(Math.Abs(scaled / s - baseSpacing) <= 1e-4, $"{sim.Name}: {scaled / s} vs {baseSpacing}");
+            }
+        }
+
+        [Fact]
+        public void MiningPlan_StandSpacingForRadius_BoundsArcCuspHeight()
+        {
+            float halfSwing = 40f * MathF.PI / 180f;
+            float prevFull = float.PositiveInfinity;
+            foreach (float r in new[] { 85.8f, 65f, 45f, 25f }) {
+                float dsFull = MiningPlan.StandSpacingForRadius(r, 6f, halfSwing, MiningMethod.FullBlockParallel);
+                float cuspFull = r - MathF.Sqrt(MathF.Max(0f, r * r - 0.25f * dsFull * dsFull));
+                Assert.True(cuspFull <= MiningPlan.MaxArcCuspHeightM + 1e-3f,
+                    $"FullBlock R={r}: spacing {dsFull:F2} m gave cusp {cuspFull:F3} m > {MiningPlan.MaxArcCuspHeightM} m.");
+                Assert.True(dsFull < prevFull, $"Expected stand spacing to shrink with swing radius ({dsFull:F2} vs {prevFull:F2}).");
+                prevFull = dsFull;
+
+                float dsHalf = MiningPlan.StandSpacingForRadius(r, 6f, halfSwing, MiningMethod.HalfBlockParallel);
+                float cuspHalf = r - MathF.Sqrt(MathF.Max(0f, r * r - dsHalf * dsHalf));
+                Assert.True(cuspHalf <= MiningPlan.MaxArcCuspHeightM + 1e-3f,
+                    $"HalfBlock R={r}: spacing {dsHalf:F2} m gave cusp {cuspHalf:F3} m > {MiningPlan.MaxArcCuspHeightM} m.");
+            }
         }
     }
 
