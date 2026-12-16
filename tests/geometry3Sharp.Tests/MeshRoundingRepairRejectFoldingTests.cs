@@ -18,35 +18,50 @@ namespace geometry3Sharp.Tests
         static Triangle3d Down() { return Tri(0, 0, 0, 0, 1, 0, 1, 0, 0); }
         static Triangle3d Wall() { return Tri(0, 0, 0, 1, 0, 0, 0, 0, 1); }   // vertical: xy projection is degenerate
 
+        static bool Folds(Triangle3d[] added, Triangle3d[] removed)
+        {
+            return MeshRoundingRepair.AddsDownFacingTriangle(added, removed);
+        }
+
+        [Fact]
+        public void ASliverThatWasDown_DoesNotExcuseALargeOne()
+        {
+            // the removed down-facing triangle is a thin sliver, the added one is 1e6 times larger: refused; a smaller or equal one passes
+            var sliver = Tri(0, 0, 0, 0, 1e-6, 0, 1e-6, 0, 0);
+            Assert.True(Folds(new[] { Down() }, new[] { sliver }));
+            Assert.False(Folds(new[] { sliver }, new[] { Down() }));
+            Assert.False(Folds(new[] { Down() }, new[] { Down() }));
+        }
+
         [Fact]
         public void UpFacingAdded_IsNotAFold()
         {
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Up() }, new[] { Up() }));
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Up() }, new Triangle3d[0]));
+            Assert.False(Folds(new[] { Up() }, new[] { Up() }));
+            Assert.False(Folds(new[] { Up() }, new Triangle3d[0]));
         }
 
         [Fact]
         public void DownFacingAdded_WithNoDownRemoved_IsAFold()
         {
-            Assert.True(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Down() }, new[] { Up() }));
-            Assert.True(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Up(), Down() }, new[] { Up(), Wall() }));
-            Assert.True(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Down() }, new Triangle3d[0]));
+            Assert.True(Folds(new[] { Down() }, new[] { Up() }));
+            Assert.True(Folds(new[] { Up(), Down() }, new[] { Up(), Wall() }));
+            Assert.True(Folds(new[] { Down() }, new Triangle3d[0]));
         }
 
         [Fact]
         public void DownFacingAdded_ReplacingADownFacingOne_IsNotAFold()
         {
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Down() }, new[] { Down() }));
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Down() }, new[] { Up(), Down() }));
+            Assert.False(Folds(new[] { Down() }, new[] { Down() }));
+            Assert.False(Folds(new[] { Down() }, new[] { Up(), Down() }));
         }
 
         [Fact]
         public void VerticalAndDegenerate_AreNeitherDownNorUp()
         {
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Wall() }, new[] { Up() }));
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Tri(0, 0, 0, 1, 1, 0, 2, 2, 5) }, new[] { Up() }));
+            Assert.False(Folds(new[] { Wall() }, new[] { Up() }));
+            Assert.False(Folds(new[] { Tri(0, 0, 0, 1, 1, 0, 2, 2, 5) }, new[] { Up() }));
             // a vertical removed triangle does not excuse a down-facing added one
-            Assert.True(MeshRoundingRepair.AddsDownFacingTriangle(new[] { Down() }, new[] { Wall() }));
+            Assert.True(Folds(new[] { Down() }, new[] { Wall() }));
         }
 
         [Theory]
@@ -59,8 +74,8 @@ namespace geometry3Sharp.Tests
             double e = Math.BitIncrement(1.0) - 1.0;
             var tilted = Tri(0, 0, 0, s, 0, 0, 0, s * e, s);   // xy orientation: s * (s*e) > 0 is up-facing
             var tiltedDown = Tri(0, 0, 0, 0, s * e, s, s, 0, 0);
-            Assert.False(MeshRoundingRepair.AddsDownFacingTriangle(new[] { tilted }, new[] { Up() }));
-            Assert.True(MeshRoundingRepair.AddsDownFacingTriangle(new[] { tiltedDown }, new[] { Up() }));
+            Assert.False(Folds(new[] { tilted }, new[] { Up() }));
+            Assert.True(Folds(new[] { tiltedDown }, new[] { Up() }));
         }
 
         // the zero-area flip fixture of the flap tests, on a repair with the option on and off: no false rejection on horizontal faces
