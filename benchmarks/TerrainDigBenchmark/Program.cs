@@ -3,7 +3,7 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly]      (auto mode, UI defaults: writes a new cut list)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]      (auto mode, UI defaults: writes a new cut list)
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -22,7 +22,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]"); return 2; }
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -54,6 +54,7 @@ static class Program
                 HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288 };   // UI defaults
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
+            Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
             float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
             float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
@@ -64,6 +65,13 @@ static class Program
             for (int i = 0; i < steps; ++i) {
                 for (int s = 0; s < subSteps; ++s)
                     coord.Step(stepDt / subSteps, 0f, store, net, out _);
+                if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
+                    double hr = (i + 1) / (double)perHour;
+                    foreach (var sp in coord.Spreaders)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                    foreach (var e in coord.Excavators)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                }
                 if ((i + 1) % printEvery == 0 || i == steps - 1)
                     Console.WriteLine(FormattableString.Invariant($"  {(i + 1) * stepDt / 3600.0:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
             }

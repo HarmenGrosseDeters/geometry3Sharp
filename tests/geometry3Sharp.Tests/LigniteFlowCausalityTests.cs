@@ -94,6 +94,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(6, used.Count);   // before: only 3 of 6 spreaders ever received material
         }
 
+        /// <summary> Link belts (Verbindungsband) that received material when only the given class is fed to a two-spreader fleet </summary>
+        static HashSet<string> TwoSpreaderLinksUsed(int materialClass)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreaders = Enumerable.Range(0, 2).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            var used = new HashSet<string>();
+            var cut = new double[5];
+            cut[materialClass] = 150.0;
+            double fed = 0;
+            for (int i = 0; i < 600; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(cut); fed += cut[materialClass]; }
+                net.Step(30.0, _ => null);
+                foreach (var s in net.Segments)
+                    if (s.Name.StartsWith("Verbindungsband") && s.Packets.Count + s.Queue.Count > 0) used.Add(s.Name);
+            }
+            // routing only picks a destination: everything fed is still on the belts or delivered, nothing created or dropped
+            Assert.True(fed > 0);
+            Assert.Equal(fed, net.TotalEnqueuedBankM3, 6);
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+            return used;
+        }
+
+        [Theory]
+        [InlineData(1)]   // sand
+        [InlineData(4)]   // gravel
+        public void TwoSpreaders_ShareTheSandAndGravel_WhenOneFallsBehind(int materialClass)
+        {
+            // Nothing takes material off the dump belts here, so the first spreader's chain fills and the bulk material must move to the other one.
+            // Before: sand and gravel always went to the second spreader, so it capped the fleet at its nameplate while the first stood idle.
+            var used = TwoSpreaderLinksUsed(materialClass);
+            Assert.Equal(new[] { "Verbindungsband -> sp0", "Verbindungsband -> sp1" }, used.OrderBy(x => x, StringComparer.Ordinal));
+        }
+
+        [Theory]
+        [InlineData(2, "Verbindungsband -> sp0")]   // clay stays on the deep Vorkippe
+        [InlineData(0, "Verbindungsband -> sp1")]   // topsoil stays on the recultivation spreader
+        public void TwoSpreaders_KeepClayAndTopsoilSelective(int materialClass, string onlyLink)
+        {
+            Assert.Equal(new[] { onlyLink }, TwoSpreaderLinksUsed(materialClass));
+        }
+
         [Fact]
         public void FullBunker_HoldsTheCoalBelt_InsteadOfRejectingCoal()
         {
