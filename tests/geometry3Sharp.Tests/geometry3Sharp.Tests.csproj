@@ -18,6 +18,13 @@
   </ItemGroup>
 
   <!-- property-based Boolean tests (docs/design/BOOLEAN_PROPERTY_TESTS.md): CsCheck (Apache-2.0) on net10.0 only -->
+  <!-- Allocation checks (AllocationProbe, #2953): with the quick JIT the first calls of a method run unoptimized code and tier up on the
+       calling thread's call count, and the runtime then allocates on that thread (a few KB in one measured call). Without it the library
+       and the test code are compiled optimized at the first call and never tier up, so a measured call allocates only what the code does. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <TieredCompilationQuickJit>false</TieredCompilationQuickJit>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <PackageReference Include="CsCheck" Version="4.9.1" PrivateAssets="all" />
   </ItemGroup>
