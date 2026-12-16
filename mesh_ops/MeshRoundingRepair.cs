@@ -3403,7 +3403,7 @@ namespace g3
             // (never below the budget of all defects in one, and never above the most one group can reach, as pair_budget grows it: MaxPairTests times
             // PairTestsMaxGrowth, or MaxPairTests where the growth is off (scale or growth not usable). The most that a repair that cannot finish
             // spends in all stays as before, #2763)
-            double mult = PairTestsDefectScale > 0 && double.IsPositiveInfinity(PairTestsDefectScale) == false && PairTestsMaxGrowth > 1 ? PairTestsMaxGrowth : 1.0;
+            double mult = PairTestsDefectScale > 0 && PairTestsDefectScale < 9.2e18 && PairTestsMaxGrowth > 1 ? PairTestsMaxGrowth : 1.0;
             double reach = (double)MaxPairTests * mult;
             decimal ceiling = reach >= 7e28 || double.IsNaN(reach) ? 7e28m : (decimal)reach;
             sum = Math.Min(sum, ceiling);
