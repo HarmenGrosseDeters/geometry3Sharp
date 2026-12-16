@@ -1375,8 +1375,8 @@ namespace LigniteDesktop
         static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
 
         /// <summary> the repair's result may add at most <see cref="OverhangToleranceM2"/> of overhang in either stage; G3_DIG_NOFOLDGUARD switches the test off for an A/B run </summary>
-        // (G3_DIG_FOLDREJECT=1: the repair refuses single edits that fold the surface, #2904; default off until measured)
-        static readonly bool FoldReject = Environment.GetEnvironmentVariable("G3_DIG_FOLDREJECT") == "1";
+        // (the repair refuses single edits that fold the surface, #2904: G3_DIG_NOFOLDREJECT=1 switches it off for an A/B run)
+        static readonly bool FoldReject = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDREJECT") == null;
         static readonly bool StageFoldGuard = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDGUARD") == null;
 
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
