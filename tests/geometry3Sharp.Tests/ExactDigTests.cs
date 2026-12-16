@@ -246,9 +246,11 @@ namespace geometry3Sharp.Tests
             (477.91924276562406, 488.29055664545785, 0.5684453011064068, 0.050934114433794336)
         };
 
+        // Slow: 3.7 s alone (exact cuts on a four-frame mirror theory) (#1928)
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
+        [Trait("Category", "Slow")]
         public void CutterTouchingTheNeighbourOnly_ImprintIsAddedToTheNeighbourSeam(bool mirrorX, bool mirrorY = false)
         {
             // a stand sweeping strips on one floor, three passes 6 m apart (like the planner's pendulum): the 25th cut's cutter crosses a micrometre bump of
@@ -917,7 +919,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.QueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.QueuedBankM3));
         }
 
+        // Slow: 5.2 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_DisjointChunkSets_AreBitIdenticalToSerial_AndExerciseParallelBatches()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -1027,7 +1031,9 @@ namespace geometry3Sharp.Tests
             // (ChunksResynced), the prepared cut did not, so it must not be used
             => SpeculativeCutCase(st => st.CarveSector(567.5, 500.5, 0.0, Math.PI, Math.PI, 0.0, 1.2, 44.0, 30.0, 100.0, out _), expectUsed: false);
 
+        // Slow: about 5 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: true);
@@ -1050,7 +1056,9 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
         }
 
+        // Slow: 4-5 s alone (repeated exact-dig runs) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_RepeatedRuns_And_Reuse_AreDeterministic()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -1087,7 +1095,9 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeA, netA, storeB, netB);
         }
 
+        // Slow: 6.4 s alone (three exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_ChunkAlignedTranslation_ProducesMatchingExcavationAndSerialBitIdentity()
         {
             // Shift both benches by an exact multiple of ChunkCells (64 m, 96 m) so the discrete chunk grid stays aligned.
