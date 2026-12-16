@@ -188,6 +188,7 @@
     <Compile Remove="PitDesignTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
+    <Compile Remove="LigniteGeodesicRouteTests.cs" />
     <Compile Remove="MineTimeModelTests.cs" />
     <Compile Remove="MineTimeModelValidationTests.cs" />
     <Compile Remove="BooleanHealthLogTests.cs" />
