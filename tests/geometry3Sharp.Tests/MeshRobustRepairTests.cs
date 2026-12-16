@@ -496,6 +496,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
         }
 
+        // a closed box as a triangle soup (each triangle its own vertices) with a duplicate of two of its triangles
+        static DMesh3 BoxSoupWithDuplicates(double scale)
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(scale, scale, scale)) }.Generate().MakeDMesh();
+            var soup = new DMesh3();
+            var tris = box.TriangleIndices().ToList();
+            tris.Add(tris[0]);
+            tris.Add(tris[5]);
+            foreach (int t in tris) {
+                Index3i tri = box.GetTriangle(t);
+                int a = soup.AppendVertex(box.GetVertex(tri.a)), b = soup.AppendVertex(box.GetVertex(tri.b)), c = soup.AppendVertex(box.GetVertex(tri.c));
+                soup.AppendTriangle(a, b, c);
+            }
+            return soup;
+        }
+
+        [Fact]
+        public void RawInputReference_JudgesAgainstTheInputAsGiven_OffByDefault()
+        {
+            Assert.False(new MeshRobustRepair(new DMesh3()).RawInputReference);
+            DMesh3 input = BoxSoupWithDuplicates(1);
+            var off = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = true };
+            Assert.True(off.Apply());
+            var on = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = true, RawInputReference = true };
+            Assert.True(on.Apply());
+            // (on: the reference is the input's own triangles, duplicates included; off: the welded reading has fewer)
+            Assert.Equal(input.TriangleCount, on.VolumeReferenceTriangles);
+            Assert.True(off.VolumeReferenceTriangles < input.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal(Volume(off.Mesh), Volume(on.Mesh), 12);
+            // the 2^k frame gives the same
+            DMesh3 big = BoxSoupWithDuplicates(8);
+            var onBig = new MeshRobustRepair(new DMesh3(big)) { ExactResolve = true, RawInputReference = true };
+            Assert.True(onBig.Apply());
+            Assert.Equal(on.Mesh.TriangleCount, onBig.Mesh.TriangleCount);
+            Assert.Equal(on.ResultPath, onBig.ResultPath);
+        }
+
         [Fact]
         public void CleanButVolumeLost_InputResolvedOrSolidified()
         {
