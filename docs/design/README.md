@@ -229,4 +229,5 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [SHOWCASE_LIGHTWEIGHT_PART.md](SHOWCASE_LIGHTWEIGHT_PART.md) | Mechanical lightweight bracket showcase: parametric `ExactMesh` CSG, `MeshMiteredOffset` + `TpmsLattice` Gyroid infill, `MeshTetrahedralization` + `Msh41`, `QuadRemesher` (`PreserveCreases`) + `PolyMeshIO`, and `Reducer` LOD certified with `MeshHausdorffDistance` and `MeshEnvelope` |
 | [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |
