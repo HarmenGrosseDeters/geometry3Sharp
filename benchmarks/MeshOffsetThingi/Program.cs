@@ -147,12 +147,28 @@ static class Program
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
                 if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified && op.Result.TriangleCount <= 400000) RefineProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+    // #2623 step 2 probe: the same case with RefineUncertified (one refinement of the cells around the uncertified triangles; the tolerance stays that of the requested cell)
+    static void RefineProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true };
+        bool ok = o.Compute();
+        row["rf_ms"] = sw.ElapsedMilliseconds; row["rf_status"] = o.ResultStatus.ToString();
+        row["rf_flagged"] = o.RefineFlaggedCells; row["rf_refined"] = o.RefinedCells;
+        if (ok && o.Result != null) {
+            row["rf_certified"] = o.BandCertified; row["rf_dev_over_d"] = o.BandDeviation / Math.Abs(signedDistance); row["rf_tris"] = o.Result.TriangleCount;
+            row["rf_unc"] = o.UncertifiedTriangles; row["rf_free"] = o.SelfIntersectionFree;
+            row["rf_notclean"] = Head(MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+        }
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
