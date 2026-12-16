@@ -189,7 +189,7 @@ namespace gs
         /// <summary> rounding the new vertices to double can create tiny self-intersections: resolve again, up to this often </summary>
         public int ExactResolveRounds = 4;
         /// <summary> probe (#2359): stop the exact path when the first round's rounding ends at its pair-test budget with more than half of the initial degenerate triangles left </summary>
-        public bool ExactResolveStopOnBudget = true;
+        public bool ExactResolveStopOnBudget = false;
         /// <summary> probe: the stop rule fired </summary>
         public bool ExactResolveStoppedOnBudget;
         /// <summary>
