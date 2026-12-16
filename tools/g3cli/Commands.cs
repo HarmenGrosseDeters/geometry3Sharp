@@ -504,7 +504,7 @@ namespace g3cli
                 "0 stops once one pair test was made (there is no 'no limit' value), at most 2147483647 (RoundingMaxPairTests; MeshRoundingRepair.MaxPairTests)") { Default = 5000000 });
             c.Params.Add(new Param("rounding_defect_scale", ParamType.Number, prefix + "safe_rounding's growth of the effort budget with the initial " +
                 "defects: the budget is rounding_max_pair_tests times min(max(1, defects / this), rounding_max_growth); 0 = no growth, >= 0 " +
-                "(RoundingPairTestsDefectScale; MeshRoundingRepair.PairTestsDefectScale)") { Default = 50000.0 });
+                "(RoundingPairTestsDefectScale; MeshRoundingRepair.PairTestsDefectScale)") { Default = 20000.0 });
             c.Params.Add(new Param("rounding_max_growth", ParamType.Number, prefix + "safe_rounding's ceiling of that growth, as a factor of " +
                 "rounding_max_pair_tests, >= 1 (1 = no growth) (RoundingPairTestsMaxGrowth; MeshRoundingRepair.PairTestsMaxGrowth)") { Default = 4.0 });
             c.Params.Add(new Param("strict_rounding", ParamType.Boolean, repair
