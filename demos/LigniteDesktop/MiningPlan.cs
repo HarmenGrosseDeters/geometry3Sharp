@@ -215,6 +215,8 @@ namespace LigniteDesktop
             ["ShaderContours"] = ("Elevation Contours (20 m) + Strata", "Höhenlinien (20 m) + Schichten"),
             ["ShaderDelta"] = ("Cut / fill vs. original DGM (ΔZ)", "Abtrag / Auftrag gegenüber Original-DGM (ΔZ)"),
             ["ShaderSlope"] = ("Slope angle classes (6 / 16 / 22 / 35°)", "Böschungswinkel-Klassen (6 / 16 / 22 / 35°)"),
+            ["TerrainAoShadowCheck"] = ("Terrain shadows & ambient occlusion", "Geländeschatten & Ambient Occlusion"),
+            ["CutAtlasCheck"] = ("3D cut faces (UV atlas)", "3D-Schnittflächen (UV-Atlas)"),
             ["SubsurfaceCheck"] = ("Seam surfaces below the terrain (x-ray view)", "Flöz-Horizonte unter Gelände (Röntgenansicht)"),
             ["SectionCheck"] = ("Vertical section through the deposit", "Vertikalschnitt durch die Lagerstätte"),
             ["SectionYCheck"] = ("Section runs north-south (otherwise west-east)", "Schnitt Nord–Süd (sonst West–Ost)"),

@@ -134,9 +134,13 @@ namespace LigniteDesktop
             string tilt = de
                 ? $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°"
                 : $"Pitch {Viewport.ExcPitch * 180 / Math.PI:F1}°  Roll {Viewport.ExcRoll * 180 / Math.PI:F1}°";
+            string atlasLine = Viewport.AtlasChunkCount > 0
+                ? (de ? $"\nUV-Atlas: {Viewport.AtlasChunkCount} Chunks, {Viewport.AtlasChartCount} Charts ({Viewport.AtlasTriangleCount:N0} Dreiecke)"
+                      : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris)")
+                : "";
             TelemetryText.Text = de
-                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {_store?.DigSummary() ?? "-"}"
-                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³\nDigging: {_store?.DigSummary() ?? "-"}";
+                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {_store?.DigSummary() ?? "-"}{atlasLine}"
+                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³\nDigging: {_store?.DigSummary() ?? "-"}{atlasLine}";
             if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
             if (KpiSpoil != null) {
@@ -1252,6 +1256,8 @@ namespace LigniteDesktop
             if (ViewModeItem2 != null) ViewModeItem2.Content = UiStrings.Get("ShaderContours");
             if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
             if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
+            if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.Content = UiStrings.Get("TerrainAoShadowCheck");
+            if (CutAtlasCheck != null) CutAtlasCheck.Content = UiStrings.Get("CutAtlasCheck");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
             if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
@@ -1556,6 +1562,13 @@ namespace LigniteDesktop
             Viewport.ShowSubsurface = on;
         }
 
+        void VisualOptions_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.EnableTerrainShadowsAndAo = TerrainAoShadowCheck?.IsChecked != false;
+            Viewport.ShowExactCutAtlas = CutAtlasCheck?.IsChecked != false;
+        }
+
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4);
@@ -1616,6 +1629,13 @@ namespace LigniteDesktop
                         zRef = _store?.ZRef ?? 0,
                         autoModeActive = _auto.IsActive,
                         viewMode = Viewport.ViewMode,
+                        visuals = new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            atlasChunks = Viewport.AtlasChunkCount,
+                            atlasCharts = Viewport.AtlasChartCount,
+                            atlasTriangles = Viewport.AtlasTriangleCount
+                        },
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         dig = _store == null ? null : new {
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
