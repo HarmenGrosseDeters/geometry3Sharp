@@ -286,8 +286,9 @@ namespace geometry3Sharp.Clipper2.Tests
             object emptyClip = Activator.CreateInstance(pathsType);
             var dummyResult = new Clipper2Result { Frame = baseline.Frame };
 
+            // Intersection, not Union: master's spatial tree union pre-pass would dereference the null path before AcquireClipper.
             var execEx = Assert.Throws<TargetInvocationException>(() =>
-                execMethod.Invoke(null, new object[] { ClipType.Union, new Clipper2Options(), badSubject, emptyClip, null, dummyResult }));
+                execMethod.Invoke(null, new object[] { ClipType.Intersection, new Clipper2Options(), badSubject, emptyClip, null, dummyResult }));
             Assert.IsType<NullReferenceException>(execEx.InnerException);
             // Slot must be null (abandoned, not returned via ReleaseClipper)
             Assert.Null(slotField.GetValue(null));
