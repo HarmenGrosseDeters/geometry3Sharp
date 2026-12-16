@@ -48,7 +48,7 @@ Dual contouring (`TerrainDualContouring`, straight from the points) and the erro
 - Volumes agree to 5e-4 or better on the inner area (all paths), the wrap is 0.3 % high by its offset.
 - All three give the same triangle counts after a translation of the input (UTM versus origin), unlike the wrap (#2965). All are under 7 s on 1M points, where the wrap takes 51 s on 671k.
 - The grid paths guarantee 0.2 m against the snapped grid, but the points are not at the cell centres: on a 65 degree bench face half a cell is 2 m of height, so they are 2x less accurate against the points than dual contouring at the same triangle count (1.35 vs 0.69 m on the pit, 0.58 vs 0.45 m on real data). Gap: a TIN with an error bound against scattered points (#2973).
-- Dual contouring leaves holes on the real windows (321 m2 of 248,000 m2 at 500 m) and does not report them (#2974).
+- Dual contouring covers the footprint only where there are points: on the real 500 m window 314 to 321 m2 stay uncovered, one patch on flat ground without ground points (a building or water that the provider leaves out), not a fold (the fold fix of PR 2984 changes 7 of 321 samples; #2974).
 
 ## Limits
 
