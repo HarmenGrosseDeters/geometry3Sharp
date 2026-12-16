@@ -2385,6 +2385,16 @@ namespace gs
             {
                 // (opt-in, open inputs only: the occupied space, whatever the patch orientation)
                 double iouOccupied = double.NaN;
+                if (OpenInputMinOccupiedIoU > 0 && inputSolid.WindingClosed == false) {
+                    // PROBE: the same result against the input with and without its flat sheets removed, two sample sizes, at a threshold that forces the full estimate
+                    double iA, iB, iC, iD;
+                    var rawOcc = MeshRepairMetrics.SolidReference.Occupied(input);
+                    MeshRepairMetrics.VolumeIoUAtLeast(rawOcc, resultSolid, 0.9999, out iA);
+                    MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, 0.9999, out iB);
+                    MeshRepairMetrics.VolumeIoUAtLeast(rawOcc, resultSolid, 0.9999, out iC, 400000);
+                    MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, 0.9999, out iD, 400000);
+                    DebugOi += " [raw=" + iA.ToString("F4") + " noflat=" + iB.ToString("F4") + " raw400k=" + iC.ToString("F4") + " noflat400k=" + iD.ToString("F4") + " flatremoved=" + (input.TriangleCount - WithoutFlatSheets(input).TriangleCount) + "] ";
+                }
                 if (OpenInputMinOccupiedIoU > 0) DebugOi += ("oi_dbg opt=" + OpenInputMinOccupiedIoU + " primary_iou=" + iou + " input_wc=" + inputSolid.WindingClosed + " res_tris=" + res.TriangleCount);
                 if (OpenInputMinOccupiedIoU > 0 && inputSolid.WindingClosed == false
                     && MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, OpenInputMinOccupiedIoU, out iouOccupied, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget))
