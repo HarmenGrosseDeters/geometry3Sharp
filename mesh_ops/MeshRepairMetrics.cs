@@ -1741,12 +1741,15 @@ namespace gs
         // component-box cover is used directly via O(log C) CDF sampling when it is tighter than clip and box overlaps
         // are bounded; if heavily overlapping boxes still sit inside a much larger clip, SampleStrata uses the certified
         // boxes with restWeight = 0; otherwise the standard WholeBox + SampleStrata fallback is used.
+        public static bool ProbeWholeBoxRegion;
         internal static SampleRegion sample_region(DMesh3 input, DMesh3 result, bool allowEmptyRestCertificate = true)
         {
             AxisAlignedBox3d clip = TriangleBounds(input);
             if (result != null && result.TriangleCount > 0)
                 clip.Contain(TriangleBounds(result));
             clip.Expand(0.01 * clip.DiagonalLength);
+            if (ProbeWholeBoxRegion)
+                return new SampleRegion(clip) { WholeBox = true };
 
             double clipVol = clip.Volume;
             if (allowEmptyRestCertificate && VolumeEmptyRestCertificate.TryBuild(input, result, clip, out List<AxisAlignedBox3d> certBoxes, out int totalComponents)) {
