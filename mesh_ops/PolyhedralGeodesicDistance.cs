@@ -1074,7 +1074,7 @@ namespace g3
             }
             double o0, o1;
             if (aIsP) { o0 = u0; o1 = u1; } else { o0 = len - u1; o1 = len - u0; }
-            if (DiagOn && w.E < 1e-6 && Ec >= 1e-6 && DiagLog.Count < 300) DiagLog.Enqueue(string.Format(System.Globalization.CultureInfo.InvariantCulture, "ECROSS wE={0:E2} Ec={1:E2} dHop={2:E2} Rp={3:E2} Rt0={4:E2} Rt1={5:E2} d0={6} d1={7} len={8:E2} 8cEps={9:E2} wXi={10:E2}", w.E, Ec, dHop, Rp, Rt0, Rt1, d0, d1, len, 8 * cEps, w.Xi));
+            if (DiagOn && w.E < 1e-6 && Ec >= 1e-6 && DiagLog.Count < 300) DiagLog.Enqueue(string.Format(System.Globalization.CultureInfo.InvariantCulture, "ECROSS wE={0:E2} Ec={1:E2} dHop={2:E2} Rp={3:E2} Rt0={4:E2} Rt1={5:E2} d0={6} d1={7} len={8:E2} 8cEps={9:E2} wXi={10:E2} Pc={11:E2} Pin={12:E2} p0={13} p1={14} k0={15} k1={16} flat0={17} flat1={18} snap0={19} snap1={20} left={21} csy={22:E2} csx={23:E2} maxDistInf={24}", w.E, Ec, dHop, Rp, Rt0, Rt1, d0, d1, len, 8 * cEps, w.Xi, Pc, Pin, p0, p1, p0 >= 0 ? kind[p0] : -1, p1 >= 0 ? kind[p1] : -1, p0 >= 0 && flat[p0], p1 >= 0 && flat[p1], snap0, snap1, left, csy, csx, double.IsPositiveInfinity(maxDistU)));
             var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             if (DiagOn && w.Xi <= xiCap && w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi > xiCap) {
                 double[] tv = { open, dHop, pinXi, Math.Max(w.Sy, 0), cEps }; int bi = 0; for (int q = 1; q < 5; ++q) if (tv[q] > tv[bi]) bi = q;
