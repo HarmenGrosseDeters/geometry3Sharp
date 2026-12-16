@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(14, m.TriangleCount);
             Assert.True(m.IsClosed());
             foreach (int v in before.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
-            Assert.Equal(vol, Volume(m), 12);
+            Assert.True(Math.Abs(vol - Volume(m)) <= 1e-12 * Math.Abs(vol));   // relative: at scale 2^-20 the volume is about 1e-18
             Assert.Equal(0, m.TriangleIndices().Count(t => { Index3i tv = m.GetTriangle(t); return (m.GetVertex(tv.b) - m.GetVertex(tv.a)).Cross(m.GetVertex(tv.c) - m.GetVertex(tv.a)) == Vector3d.Zero; }));
             // (the result is the same set of triangles at every exact scale)
             DMesh3 unit = CubeWithFlap(1);
@@ -139,6 +139,95 @@ namespace geometry3Sharp.Tests
             Assert.False(P(A, B, new[] { 1.0, 1, 0 }, new[] { 1.0, -1, 0 }));
             Assert.False(P(A, B, new[] { 1.0, 0, 0 }, new[] { 1.5, 0, 0 }));
         }
+
+        [Fact]
+        public void Predicate_RejectsCollinearApexBeyondA()
+        {
+            double[] A = { 0, 0, 0 }, B = { 2, 0, 0 }, C = { -1, 0, 0 }, D = { 1, 1, 0 };
+            Assert.False(P(A, B, C, D));
+            Assert.False(P(A, B, D, C));
+        }
+
+        [Fact]
+        public void Predicate_RejectsApexAtAnEnd_NewTriangleDegenerate()
+        {
+            double[] A = { 0, 0, 0 }, B = { 2, 0, 0 }, D = { 1, 1, 0 };
+            Assert.False(P(A, B, B, D));     // c == b: (c,d,b) has zero area
+            Assert.False(P(A, B, A, D));     // c == a: (d,c,a) has zero area
+        }
+
+        [Fact]
+        public void Predicate_DecidesCollinearityExactly_NotInFloatingPoint()
+        {
+            // 3 * (1/3) rounds to 1, so the float cross product of (b - a) and (c - a) is zero, but c is not on the line a-b (exact predicates say so)
+            double[] A = { 0, 0, 0 }, B = { 3, 1, 0 }, C = { 1, 1.0 / 3.0, 0 }, D = { 1, -1, 0 };
+            Assert.False(P(A, B, C, D));
+            Assert.False(P(A, B, D, C));
+        }
+
+        [Fact]
+        public void Predicate_AcceptsExactCollinearApexOnATiltedLine()
+        {
+            double[] A = { 0, 0, 0 }, B = { 4, 1, 0 }, C = { 2, 0.5, 0 }, D = { 1, 3, 0 };
+            Assert.True(P(A, B, C, D));
+        }
+
+        [Fact]
+        public void RuleLockedEdge_StaysRefused()
+        {
+            DMesh3 m = CubeWithFlap(1);
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroAreaLockedFlips = true };
+            r.RuleLockedEdges = new System.Collections.Generic.HashSet<long> { MeshRoundingRepair.LockedKey(0, 1) };
+            r.Apply();
+            Assert.Equal(0, r.ZeroAreaLockedFlips);
+            Assert.True(r.RemainingDegenerate > 0);
+        }
+
+        [Fact]
+        public void OtherEdgeInLockedEdgesSet_DoesNotBlockTheFlip()
+        {
+            DMesh3 m = CubeWithFlap(1);
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroAreaLockedFlips = true };
+            r.LockedEdges = new System.Collections.Generic.HashSet<long> { MeshRoundingRepair.LockedKey(4, 5) };
+            r.Apply();
+            Assert.Equal(1, r.ZeroAreaLockedFlips);
+            Assert.Equal(0, r.RemainingDegenerate);
+        }
+
+        [Fact]
+        public void Reuse_TheCounterIsResetByEveryApply()
+        {
+            DMesh3 m = CubeWithFlap(1);
+            var r = Repair(m, true);
+            Assert.Equal(1, r.ZeroAreaLockedFlips);
+            r.Apply();   // nothing left to flip
+            Assert.Equal(0, r.ZeroAreaLockedFlips);
+            Assert.Equal(0, r.Flips);
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void InAnyFrame_ClosedNothingMoves_AndExactFramesAgreeBitForBit(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 unit = CubeWithFlap(1);
+            var ru = Repair(unit, true);
+            DMesh3 m = CubeWithFlap(1);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+            DMesh3 before = new DMesh3(m, false);
+            var r = Repair(m, true);
+            Assert.True(m.IsClosed());
+            Assert.Equal(0, r.RemainingIntersections);
+            Assert.True(r.ZeroAreaLockedFlips <= 1);
+            foreach (int v in before.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));   // no vertex moves, in any frame
+            if (sim.IsExact) {
+                // (a rotated or translated frame can break the exact collinearity in the roundings: no flip there, still clean)
+                Assert.Equal(1, r.ZeroAreaLockedFlips);
+                Assert.Equal(Key(unit, 1), Key(m, sim.Scale));
+            }
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
 
         // a locked edge held in the explicit lock set stays refused (the set would keep a stale key)
         [Fact]
