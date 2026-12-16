@@ -98,6 +98,10 @@ namespace geometry3Sharp.Tests
             bool rok = sm.Round();
             o.WriteLine(name + ": rounded ok " + rok + " batches " + sm.RoundBatches + " max shift " + sm.MaxRoundShift.ToString("F2") + " flipped faces " + sm.RoundedFlippedFaces + " area " + sm.RoundedFlippedAreaShare.ToString("P3"));
             Assert.True(rok);
+            var st = SeamlessMapSolve.RoundWithStiffening(im, h);
+            Assert.True(st != null && st.Rounded);
+            o.WriteLine(name + ": stiffened rounds " + st.StiffeningRounds + " flipped faces " + st.RoundedFlippedFaces + " area " + st.RoundedFlippedAreaShare.ToString("P3"));
+            Assert.True(st.RoundedFlippedAreaShare <= sm.RoundedFlippedAreaShare + 1e-12, "stiffening keeps the best run, never worse than the first");
         }
 
         [Fact]

@@ -88,7 +88,7 @@ namespace gs
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
                 Vector3d[] p = { m.GetVertex(tv.a) / h, m.GetVertex(tv.b) / h, m.GetVertex(tv.c) / h };
-                Vector3d n = im.FaceNormal[t]; double area2 = (p[1] - p[0]).Cross(p[2] - p[0]).Length; double w = area2 / 2;
+                Vector3d n = im.FaceNormal[t]; double area2 = (p[1] - p[0]).Cross(p[2] - p[0]).Length; double w = area2 / 2 * (FaceWeights == null ? 1.0 : FaceWeights[t]);
                 if (!(w > 0)) { Failure = "degenerate face"; return false; }
                 var g = new Vector3d[3]; for (int k = 0; k < 3; ++k) g[k] = n.Cross(p[(k + 2) % 3] - p[(k + 1) % 3]) / area2;
                 double ang = im.Theta[t] - Psi[t] * (Math.PI / 2);
@@ -160,6 +160,30 @@ namespace gs
             var x = new double[nVarSaved]; sc.Solve(b, x); return x;
         }
         public double PinWeight = 1e7;
+        /// <summary> per face multiplier of the energy (null: 1); the stiffening of RoundWithStiffening </summary>
+        public double[] FaceWeights;
+        public int StiffeningRounds;
+
+        /// <summary>
+        /// MIQ-style stiffening: if the rounded map has more than maxFlippedArea of flipped area, the faces that flipped and their neighbours get ten times the
+        /// weight (cumulatively) and the whole solve and rounding is run again, at most maxRounds times; returns the run with the least rounded flipped area.
+        /// </summary>
+        public static SeamlessMapSolve RoundWithStiffening(IntegerFieldMatching im, double h, int maxRounds = 3, double maxFlippedArea = 0.001)
+        {
+            DMesh3 m = im.Mesh; var w = new double[m.MaxTriangleID]; for (int i = 0; i < w.Length; ++i) w[i] = 1;
+            SeamlessMapSolve best = null;
+            for (int r = 0; r <= maxRounds; ++r) {
+                var sm = new SeamlessMapSolve(im, h) { FaceWeights = (double[])w.Clone(), StiffeningRounds = r };
+                if (!sm.Compute() || !sm.Round()) { if (best == null) best = sm; break; }
+                if (best == null || !best.Rounded || sm.RoundedFlippedAreaShare < best.RoundedFlippedAreaShare) best = sm;
+                if (sm.RoundedFlippedAreaShare <= maxFlippedArea || r == maxRounds) break;
+                var bad = sm.LastRoundedFlipped; var up = new HashSet<int>();
+                foreach (int t in bad) { up.Add(t); { Index3i nbs = m.GetTriNeighbourTris(t); for (int k = 0; k < 3; ++k) if (nbs[k] != DMesh3.InvalidID) up.Add(nbs[k]); } }
+                foreach (int t in up) w[t] *= 10;
+            }
+            return best;
+        }
+        public List<int> LastRoundedFlipped = new List<int>();
 
         /// <summary>
         /// S5 (simplest form): the cone classes' coordinates and then the seam translations are rounded to integers in at most 16 batches, the unknowns with the
@@ -190,7 +214,7 @@ namespace gs
                 for (int k = 0; k < 3; ++k) { int c = ClassOfCorner[3 * t + k]; u[k] = x[2 * c]; v[k] = x[2 * c + 1]; }
                 double det = (u[1] - u[0]) * (v[2] - v[0]) - (v[1] - v[0]) * (u[2] - u[0]);
                 double area = Mesh.GetTriArea(t) / (h * h); ta += area;
-                if (!(det > 0)) { ++RoundedFlippedFaces; fa += area; }
+                if (!(det > 0)) { ++RoundedFlippedFaces; fa += area; LastRoundedFlipped.Add(t); }
             }
             RoundedFlippedAreaShare = ta > 0 ? fa / ta : 0; Rounded = true;
             return true;

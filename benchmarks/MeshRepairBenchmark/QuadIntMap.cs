@@ -34,6 +34,12 @@ internal static class QuadIntMap
             sw.Restart();
             bool rok = sm.Round();
             r["im_s5_ms"] = sw.ElapsedMilliseconds; r["im_round_ok"] = rok;
+            if (rok && sm.RoundedFlippedAreaShare > 0.001) {
+                sw.Restart();
+                var st = SeamlessMapSolve.RoundWithStiffening(im, h);
+                r["im_stiff_ms"] = sw.ElapsedMilliseconds;
+                if (st != null && st.Rounded) { r["im_stiff_rounds"] = st.StiffeningRounds; r["im_sflip_faces"] = st.RoundedFlippedFaces; r["im_sflip_area"] = st.RoundedFlippedAreaShare; }
+            }
             if (rok) { r["im_rflip_faces"] = sm.RoundedFlippedFaces; r["im_rflip_area"] = sm.RoundedFlippedAreaShare; r["im_round_shift"] = sm.MaxRoundShift; }
         } catch (Exception ex) { r["im_status"] = "exception"; r["im_fail"] = ex.GetType().Name + ": " + ex.Message; }
     }
