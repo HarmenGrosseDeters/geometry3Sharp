@@ -1,0 +1,33 @@
+Z3 Formal Verification Summary (Research Track 3, Z3 4.15.4)
+===============================================================
+
+1. Medial Pruning Flow Obligations (`tools/Z3Pilot/medial_pruning_flow.py`)
+   - Command: `<python-with-z3> tools/Z3Pilot/medial_pruning_flow.py`
+   - Result: passed = true (42/42 obligations matched expected status: 11 UNSAT theorems, 31 SAT non-vacuity/mutant/counterexample witnesses; 20 concrete rational witnesses extracted via `extract_witnesses()`).
+   - Verified theorems (UNSAT) & paired SAT witnesses/mutants:
+     * f1_classical (0 UNSAT, 6 SAT): rational counterexamples showing failure of branch length (`cex_length_keeps_noise_spike_drops_thick_stub`), lambda-MA (`cex_lambda_ma_drops_long_thin_rib`), theta-SMA (`cex_theta_sma_keeps_needle_noise_spike`), Scale Axis Transform (`cex_sat_swallows_thin_fin_near_thick_body`), unnormalized volume (`cex_unnormalized_volume_fails_2k_scaling`), and tessellation vertex-count bias (`cex_tessellation_vertex_count_bias`).
+     * f2_desk_note (0 UNSAT, 3 SAT): refutations of naive `V_voronoi / A` and `d <= delta` calibration (`cex_voronoi_volume_keeps_shallow_bump_on_thick_slab`, `cex_desk_note_2d_threshold_delta_prunes_3delta_square_rib`, `cex_desk_note_3d_tube_pruned_at_delta`).
+     * f3a_tri2 (1 UNSAT, 2 SAT): all 2D triangular bumps with `0 < h <= delta` strictly satisfy `d_excl < delta/2`.
+     * f3b_rib2 (1 UNSAT, 2 SAT): all 2D rectangular ribs `t >= 3*delta, L >= delta` strictly exceed `delta/2`.
+     * f3c_corner2 (2 UNSAT, 3 SAT): 90-deg corner wedges prune below `delta/2` for leg `s <= delta` and survive above `delta/2` for `s >= 5*delta`.
+     * f4a_ridge3 (1 UNSAT, 2 SAT): 3D triangular ridge bumps with `0 < h <= delta` strictly satisfy `d_excl < delta/2`.
+     * f4b_tube3 (1 UNSAT, 2 SAT): 3D tubes `t >= 3*delta, L >= 2*delta` exceed `delta/2`.
+     * f4c_desk3 (1 UNSAT, 2 SAT): proves `d <= delta` unconditionally prunes every `t = 3*delta` 3D tube for all `L > 0`.
+     * f5a_scale (1 UNSAT, 2 SAT): exact `2^k` scaling invariance of `V <= alpha * delta * A`.
+     * f5b_kirchhoff (1 UNSAT, 2 SAT): monotone rootward carried-flow conservation across junctions.
+     * f5c_subdiv (1 UNSAT, 2 SAT): footprint-area subdivision invariance (vs unweighted average mutant).
+     * f5d_cycle (1 UNSAT, 2 SAT): simple degree-1 leaf guard preserves handle loop `beta_1 = 1`.
+     * f6_tie (0 UNSAT, 1 SAT): exact symmetric boundary tie (`4 x 4 x 1` stub at `delta = 1`, `d_excl = 4/8 == delta/2`).
+
+2. Frame-Dependent Tie Search (`tools/Z3Pilot/frame_tie_search.py`)
+   - Command: `<python-with-z3> tools/Z3Pilot/frame_tie_search.py`
+   - Result: passed = true (16/16 obligations matched expected status across 4 families: 4 UNSAT proofs + 12 SAT witnesses/mutants; 12 concrete witnesses extracted).
+   - Families (each 1 UNSAT, 3 SAT):
+     * f1_mostly_inside: unguarded `0.5` area ratio flips under `1e-12` jitter; `0.5 + 1e-6` margin blocks exact `0.5` ties up to `1e-9` jitter.
+     * f2_encloses: planar/hemisphere winding `|w| = 0.5` flips under `1e-12` jitter; `0.75` threshold separates `|w| = 0.5`.
+     * f3_majority_vote: even sample counts (`n = 2k`) admit exact 50/50 ties; odd `n = 2k + 1` forbids `2*votes == n`.
+     * f4_carried_depth: exact `Q/A == delta/2` tie flips under `1e-12` jitter; `(1 + 1e-6)*(delta/2)` hysteresis blocks frame jitter `<= 1e-10`.
+
+3. Unittest Execution (`test_medial_pruning_flow.py` & `test_frame_tie_search.py`)
+   - Command: `PYTHONPATH=tools/Z3Pilot <python-with-z3> -m unittest tools/Z3Pilot/test_medial_pruning_flow.py tools/Z3Pilot/test_frame_tie_search.py -v`
+   - Result: Ran 6 tests in 1.033s — OK.

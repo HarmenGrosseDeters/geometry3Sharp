@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         // tetrahedra with their apexes at one position p in separate octants; the apexes of the first two share an exact
         // point (the solid touches itself there), the others are a point each, or (twoEach) the last two share one, or
         // (singleFirst) the first is a point of its own and the next two share one
-        static (DMesh3, Func<int, int>, int[]) Cones(int count, bool twoEach, bool singleFirst = false, Vector3d? at = null)
+        internal static (DMesh3, Func<int, int>, int[]) Cones(int count, bool twoEach, bool singleFirst = false, Vector3d? at = null)
         {
             var m = new DMesh3();
             Vector3d p = at ?? new Vector3d(0.25, 0.5, 0.75);

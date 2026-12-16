@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         public void Evaluate_WithAHalfRateTimeModel_MovesAboutHalfAndReportsTheOee()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);   // a 20 m face, inside the 24 m reach: planned blocks cut it (a 120 m face is skipped at plan time)
             var plain = PlanEvaluator.Evaluate(store, SmallPlan());
             var timed = SmallPlan(); timed.TimeModel = HalfRate();
             var m = PlanEvaluator.Evaluate(store, timed);

@@ -1695,6 +1695,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LightweightPartShowcaseExample_BuildsParametricBracket()
+        {
+            var solid = LightweightPartShowcaseExample.BuildParametricBracket();
+            Assert.Equal("", solid.CleanReason);
+            Assert.Equal(340, solid.Triangles);
+            Assert.InRange(solid.Volume, 45434.775, 45434.785);
+        }
+
+        [Fact]
         public void SiteModelShowcaseExample_GradesUtmSiteAndTetrahedralizesSubsurface()
         {
             var grading = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
