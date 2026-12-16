@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
 
         static PitLakeOptions Quiet(PitLakeOptions o)
         {
-            o.RainMmPerYear = 0; o.EvapMmPerYear = 0; o.TransmissivityM2PerDay = 0; o.WellInflowM3PerYear = 0; o.SeasonalSwing = 0;
+            o.RainMmPerYear = 0; o.EvapMmPerYear = 0; o.GroundwaterExchangeEnabled = false; o.WellInflowM3PerYear = 0; o.SeasonalSwing = 0;
             return o;
         }
 
@@ -39,6 +39,92 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(rep.MassBalanceResidualM3) < 1e-9 * v);
             // once the final level is held and nothing is lost, the transfer stops: no water, no spill
             Assert.All(rep.Years.Where(y => y.Year > 10), y => { Assert.Equal(0.0, y.TransferInM3, 3); Assert.Equal(0.0, y.SpillM3, 3); });
+        }
+
+
+        static PitLakeBasin Reference() => Bowl(6.0e9, -290, 110, 65);
+
+        [Fact]
+        public void Darcy_Exchange_HydrostaticIsZero_AndSignFollowsTheHeadDifference()
+        {
+            var g = new ShoreDesign().Polyline(110, -290, 65);
+            var sec = new ShoreSection(g, 1e-5, 1e-4);
+            double[] h = sec.SolveSteady(65, 65, out double q0, out bool c0);
+            Assert.True(c0); Assert.True(Math.Abs(q0) < 1e-12, $"{q0}");                          // canary: no head difference, no flow
+            Assert.Equal(65.0, sec.Head(h)(100, 0), 3);
+            sec.SolveSteady(65, 100, out double qIn, out _); Assert.True(qIn > 1e-5, $"{qIn}");     // aquifer above the lake: the lake gains
+            sec.SolveSteady(65, 20, out double qOut, out _); Assert.True(qOut < -1e-5, $"{qOut}"); // aquifer below the lake: the lake loses
+            sec.SolveSteady(65, 100, out double qIn2, out _); Assert.Equal(qIn, qIn2, 12);          // deterministic
+            var s2 = new ShoreSection(g, 2e-5, 1e-4); s2.SolveSteady(65, 100, out double qK, out _);
+            Assert.InRange(qK / qIn, 1.95, 2.05);                                                   // linear in the permeability
+            // seepage face: with the aquifer above the crest the water may not stand above the slope surface
+            var hs = sec.Head(sec.SolveSteady(65, 200, out _, out _));
+            foreach (double x in new[] { 40.0, 80.0 }) { double gz = 110 + (67 - 110) * x / 129.0; Assert.True(hs(x, gz - 1e-3) <= gz + 1e-3, $"x {x}: head {hs(x, gz - 1e-3)} above ground {gz}"); }
+        }
+
+        [Fact]
+        public void Darcy_PoreField_AquiferAboveLake_LowersTheDeepSlopeFactor()
+        {
+            var g = new ShoreDesign().Polyline(110, -290, 65); var m = SlopeStability3D.LayerPropsForClass(PitSlopeSizing.DumpClass);
+            var sec = new ShoreSection(g, 1e-5, 1e-4);
+            double chord = 0.3 * g[g.Count - 2].x;
+            double hydro = ShoreStability.MinFs(g, m, 20.5, 65, 65, out _, chord, sec.Head(sec.SolveSteady(65, 65, out _, out _)));
+            double seep = ShoreStability.MinFs(g, m, 20.5, 65, 65, out _, chord, sec.Head(sec.SolveSteady(65, 110, out _, out _)));
+            Assert.True(seep < 0.97 * hydro, $"{seep} vs {hydro}");
+        }
+
+        [Fact]
+        public void FinalState_RegionalHeadAboveTheLake_LowersTheDeepFactor()
+        {
+            var basin = Reference();
+            var hydro = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 2 });
+            var seep = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 2, RegionalHeadZ = basin.FinalZ + 40.0 });
+            Assert.True(seep.DeepFsFinal < 0.97 * hydro.DeepFsFinal, $"{seep.DeepFsFinal} vs {hydro.DeepFsFinal}");
+        }
+
+        [Fact]
+        public void Drawdown_Transient_DoesNotFallBelowTheInstantBound()
+        {
+            var rep = PitLakeSimulator.Run(Reference(), new PitLakeOptions { Years = 3, DrawdownM = 20 });
+            Assert.True(rep.FsDrawdown24h >= rep.FsDrawdown - 1e-6, $"{rep.FsDrawdown24h} vs {rep.FsDrawdown}");
+            Assert.True(rep.DeepFsDrawdown < rep.DeepCurve.Last().fs);                              // a drawdown lowers the deep-seated factor
+        }
+
+        [Fact]
+        public void Dump_HoldsTheTransferBack_WaterNeverStandsHigherThanTheDumpedShore()
+        {
+            var basin = Reference();
+            var o = new PitLakeOptions { Years = 40, TransferMeanAvailability = 1.0, SeasonalSwing = 0, SpreaderUtilisation = 0.12 };   // plenty of water, slow dump
+            var rep = PitLakeSimulator.Run(basin, o);
+            Assert.True(rep.FillHeldMonths > 0 && rep.HeldTransferM3 > 0);
+            Assert.True(rep.FillYears >= 25, $"{rep.FillYears}");                                    // the shore up to the final level takes about 30 years at this dump rate; without the hold the lake is full in about 10
+            double cum = 0;
+            foreach (var y in rep.Years) {
+                cum += y.Year <= rep.Dump.Count ? rep.Dump[y.Year - 1].VolumeBankM3 : 0.0;
+                Assert.True(y.LevelZ <= basin.LevelReachedByWedge(cum) + 0.5, $"year {y.Year}: level {y.LevelZ} dumped to {basin.LevelReachedByWedge(cum)}");
+            }
+            Assert.True(Math.Abs(rep.MassBalanceResidualM3) < 1e-8 * basin.FinalVolumeM3);
+        }
+
+        [Fact]
+        public void Dump_LimitedByTheOverburdenSupply_TakesLongerAndSaysSo()
+        {
+            var basin = Reference();
+            var free = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 3 });
+            var lim = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 3, DumpSupplyM3PerYear = 2e7 });
+            Assert.False(free.DumpSupplyLimited); Assert.True(lim.DumpSupplyLimited);
+            Assert.True(lim.Dump.Count > free.Dump.Count);
+            Assert.Equal(basin.WedgeVolumeM3, lim.Dump.Sum(d => d.VolumeBankM3), 3);
+            Assert.All(lim.Dump, d => Assert.True(d.VolumeBankM3 <= 2e7 + 1e-6));
+        }
+
+        [Fact]
+        public void Aquifer_StoresTheExchange_MoreStorageMeansMoreLossAndALaterFill()
+        {
+            var basin = Reference();
+            int small = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 200, SpecificYield = 0.03 }).FillYears;
+            int large = PitLakeSimulator.Run(basin, new PitLakeOptions { Years = 200, SpecificYield = 0.5 }).FillYears;
+            Assert.True(large > small, $"{large} vs {small}");
         }
 
         [Fact]
@@ -88,7 +174,7 @@ namespace geometry3Sharp.Tests
             int t1 = PitLakeSimulator.Run(b, Quiet(new PitLakeOptions { TransferMeanAvailability = 0.2 })).FillYears;
             int t2 = PitLakeSimulator.Run(b, Quiet(new PitLakeOptions { TransferMeanAvailability = 0.4 })).FillYears;
             Assert.True(t2 < t1);
-            var seep = Quiet(new PitLakeOptions { TransferMeanAvailability = 0.2, GroundwaterExchange = (lev, t) => -2e7 });
+            var seep = Quiet(new PitLakeOptions { TransferMeanAvailability = 0.2, GroundwaterExchange = (lev, aq) => -2e7 });
             Assert.True(PitLakeSimulator.Run(b, seep).FillYears > t1);
         }
 

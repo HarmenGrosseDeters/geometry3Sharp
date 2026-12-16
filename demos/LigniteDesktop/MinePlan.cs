@@ -325,8 +325,10 @@ namespace LigniteDesktop
         public double LakeEvapMmPerYear { get; set; } = 650.0;
         /// <summary> additional constant inflow (m3 per year) beside the Rhine-type transfer, which is scaled to the lake volume (docs/design/MINE_PIT_LAKE.md) </summary>
         public double RiverFeedM3PerYear { get; set; } = 0.0;
-        /// <summary> legacy name: divided by 80 to give the aquifer transmissivity (m2/day) of the groundwater exchange; 8000 gives 100 m2/day </summary>
+        /// <summary> not used any more (the lake-aquifer exchange comes from the Darcy section of the shore); kept so saved options still load </summary>
         public double ConductanceM2PerDay { get; set; } = 8_000.0;
+        /// <summary> permeability of the shore dump in m/s (ASSUMED: sand and gravel) </summary>
+        public double DumpPermeabilityMps { get; set; } = 1e-5;
     }
 
     public sealed class SequencingPeriod
@@ -495,7 +497,9 @@ namespace LigniteDesktop
             var lakeOpts = new PitLakeOptions {
                 Years = years, RainMmPerYear = opts.LakeRainMmPerYear, EvapMmPerYear = opts.LakeEvapMmPerYear,
                 CatchmentM2 = pitElevs.Count * cellArea, ExtraInflowM3PerYear = Math.Max(0.0, opts.RiverFeedM3PerYear),
-                TransmissivityM2PerDay = Math.Max(0.0, opts.ConductanceM2PerDay) / 80.0
+                DumpPermeabilityMps = Math.Max(1e-9, opts.DumpPermeabilityMps),
+                // the shore is built from the overburden of the schedule: its mean rate (bank m3 per year) limits the dump when it is below the spreader capacity
+                DumpSupplyM3PerYear = totOb > 0.0 ? totOb / Math.Max(1e-9, nPeriods * periodDays / 365.25) : double.NaN
             };
             var lake = PitLakeSimulator.Run(basin, lakeOpts);
             rep.Lake = lake;
