@@ -144,9 +144,14 @@ namespace LigniteDesktop
         volatile bool _egoReallyFunMode;
         volatile float _egoFunSpeedScale = 60f;
 
-        // Off-thread cut-atlas sync state (owned by SimulationWorker; UV atlas runs on Task.Run, never on render thread)
+        // Off-thread cut-atlas sync state (serialized latest-hash-wins pump so older Task.Run builds never overwrite newer cuts)
         readonly Dictionary<(int, int), ulong> _workerAtlasHashes = new Dictionary<(int, int), ulong>();
+        readonly object _atlasPumpLock = new object();
+        readonly Dictionary<(int, int), (int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)> _atlasPendingWork = new Dictionary<(int, int), (int, int, ulong, g3.DMesh3)>();
+        readonly Dictionary<(int, int), ulong> _atlasLatestHash = new Dictionary<(int, int), ulong>();
+        bool _atlasPumpRunning;
         long _workerLastAtlasExactCuts = -1;
+        long _workerLastAtlasGridCuts = -1;
         int _workerLastAtlasChunkCount = -1;
 
         void DispatchChangedCutAtlasChunksOnWorker(DgmTileStore store)
@@ -154,9 +159,11 @@ namespace LigniteDesktop
             var ew = store?.ExactWorld;
             if (ew == null) return;
             long cuts = store.ExactCuts;
+            long gridCuts = store.GridCuts;
             int chunks = ew.ChunkCount;
-            if (cuts == _workerLastAtlasExactCuts && chunks == _workerLastAtlasChunkCount) return;
+            if (cuts == _workerLastAtlasExactCuts && gridCuts == _workerLastAtlasGridCuts && chunks == _workerLastAtlasChunkCount) return;
             _workerLastAtlasExactCuts = cuts;
+            _workerLastAtlasGridCuts = gridCuts;
             _workerLastAtlasChunkCount = chunks;
 
             var snapshot = ew.SnapshotChunks();
@@ -176,21 +183,48 @@ namespace LigniteDesktop
                 foreach (var k in stale) _workerAtlasHashes.Remove(k);
             }
             Viewport?.PublishCutAtlasLiveKeys(liveKeys);
-            if (toBuild.Count == 0) return;
 
-            // Build UV atlases asynchronously on a thread-pool worker; render thread only uploads ready buffers (< 0.1 ms).
+            lock (_atlasPumpLock) {
+                // Drop any queued work for invalidated chunks
+                if (_atlasPendingWork.Count > 0) {
+                    var drop = new List<(int, int)>();
+                    foreach (var k in _atlasPendingWork.Keys) if (!liveKeys.Contains(k)) drop.Add(k);
+                    foreach (var k in drop) { _atlasPendingWork.Remove(k); _atlasLatestHash.Remove(k); }
+                }
+                foreach (var b in toBuild) {
+                    var key = (b.Cx, b.Cy);
+                    _atlasLatestHash[key] = b.Hash;
+                    _atlasPendingWork[key] = b;
+                }
+                if (_atlasPumpRunning || _atlasPendingWork.Count == 0) return;
+                _atlasPumpRunning = true;
+            }
+
+            // Single serialized background pump: never lets an older slow UVAtlasGenerator overwrite a newer cut mesh.
             var vp = Viewport;
             System.Threading.Tasks.Task.Run(() => {
-                foreach (var b in toBuild) {
-                    if (b.Surface != null && b.Surface.TriangleCount > 0) {
-                        var atlas = ExactCutAtlasBuilder.BuildAtlas(b.Surface);
-                        if (atlas.Ok && atlas.Indices.Length > 0)
-                            vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, atlas.Positions, atlas.Normals, atlas.UVs, atlas.Indices, atlas.ChartCount);
-                        else
-                            vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, null, null, null, null, 0);
-                    } else {
-                        vp?.EnqueueBuiltCutAtlasChunk(b.Cx, b.Cy, b.Hash, null, null, null, null, 0);
+                while (true) {
+                    (int Cx, int Cy, ulong Hash, g3.DMesh3 Surface) item;
+                    lock (_atlasPumpLock) {
+                        if (_atlasPendingWork.Count == 0) { _atlasPumpRunning = false; return; }
+                        var e = _atlasPendingWork.GetEnumerator();
+                        e.MoveNext();
+                        var k = e.Current.Key;
+                        item = e.Current.Value;
+                        _atlasPendingWork.Remove(k);
                     }
+                    bool hasSurf = item.Surface != null && item.Surface.TriangleCount > 0;
+                    var atlas = hasSurf ? ExactCutAtlasBuilder.BuildAtlas(item.Surface) : default;
+
+                    bool stillLatest;
+                    lock (_atlasPumpLock) {
+                        stillLatest = _atlasLatestHash.TryGetValue((item.Cx, item.Cy), out ulong cur) && cur == item.Hash;
+                    }
+                    if (!stillLatest) continue;
+                    if (hasSurf && atlas.Ok && atlas.Indices.Length > 0)
+                        vp?.EnqueueBuiltCutAtlasChunk(item.Cx, item.Cy, item.Hash, atlas.Positions, atlas.Normals, atlas.UVs, atlas.Indices, atlas.ChartCount);
+                    else
+                        vp?.EnqueueBuiltCutAtlasChunk(item.Cx, item.Cy, item.Hash, null, null, null, null, 0);
                 }
             });
         }

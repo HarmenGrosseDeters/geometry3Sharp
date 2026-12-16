@@ -911,10 +911,10 @@ namespace LigniteDesktop
             // Feed frame timing to the background simulation worker (non-blocking, microseconds)
             _simWorker?.NotifyRenderFrame(realDt, timeScale);
 
-            // Upload up to 4 precomputed tile slices per frame from the worker (zero live-store reads on render thread)
+            // Upload up to 12 precomputed tile slices per frame from the worker (zero live-store reads on render thread)
             if (_simWorker != null) {
                 int uploaded = 0;
-                while (uploaded < 4 && _simWorker.TryDequeueTileSlice(out var slice)) {
+                while (uploaded < 12 && _simWorker.TryDequeueTileSlice(out var slice)) {
                     Viewport.UploadPreparedTileSlice(slice);
                     _simWorker.RecycleTileSlice(slice);
                     uploaded++;

@@ -687,6 +687,35 @@ namespace g3.Tests
             var cuttingPose = engine.StepFrame(1f / 60f, 60f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot ?? snap);
             Assert.StartsWith("Cutting ", cuttingPose.LocalRefusalReason);
         }
+
+        [Fact]
+        public void EgoKinematicsEngine_OneInFlightGate_PreventsStaleCutBacklog_AndLiftCancelsQueuedCuts()
+        {
+            var store = MakeBenchedTerrain(upperHeightM: 22.0, faceSlopeDeg: 35.0);
+            var snap = store.CaptureHeightSnapshot();
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 28f, BatterDeg = 42f, Spec = spec };
+            var bench = new List<Vector2> { new Vector2(300, 415), new Vector2(700, 415) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 415), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+
+            var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+
+            // Simulate 60 Hz slewing for 60 frames while the sim worker is busy (no feedback yet):
+            // 1-in-flight gate MUST cap enqueued cuts at EXACTLY 1 (never queuing 8-16 stale cuts that fire seconds later at old angles!)
+            for (int f = 0; f < 60; ++f)
+                engine.StepFrame(1f / 60f, 60f, new ManualControlInput { SlewInput = 1f, WheelOn = true }, snap);
+            Assert.Equal(1, engine.EnqueuedCutCount);
+            Assert.Equal(1, engine.PendingCutCount);
+
+            // Lifting the boom UP immediately cancels the pending un-executed cut so it never fires in mid-air
+            engine.StepFrame(1f / 60f, 60f, new ManualControlInput { PitchInput = -1f, WheelOn = true }, snap);
+            Assert.Equal(0, engine.PendingCutCount);
+        }
     }
 }
 #endif

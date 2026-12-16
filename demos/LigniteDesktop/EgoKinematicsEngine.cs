@@ -152,6 +152,7 @@ namespace LigniteDesktop
         long _seenOverhangRefusalSeq;
         bool _wasWheelOn;
         long _nextCutSeq;
+        long _inFlightCutSeq;
         long _nextPlanumSeq;
         long _poseSeq;
         float _trailAccumDist;
@@ -201,6 +202,8 @@ namespace LigniteDesktop
             _lastSlewSign = 0;
             _overhangBlockedSign = 0;
             _seenOverhangRefusalSeq = 0;
+            long curSeq = Interlocked.Read(ref _nextCutSeq);
+            _inFlightCutSeq = curSeq;
             _wasWheelOn = false;
             _trailAccumDist = 0f;
             _recentTrail.Clear();
@@ -208,6 +211,7 @@ namespace LigniteDesktop
             MaxFrameStepMs = 0.0;
             LastFrameStepMs = 0.0;
             Volatile.Write(ref _latestFeedback, new ManualCutFeedback {
+                LastProcessedCutSeq = curSeq,
                 HasDigBudget = true,
                 ManualBankM3 = unit.ManualExcavatedBankM3,
                 ManualTravelM = unit.ManualTravelM
@@ -337,8 +341,8 @@ namespace LigniteDesktop
                         if (!input.WheelOn) {
                             float candWorldAng = Wrap(candYaw + Wrap(BoomSlew - dYaw));
                             float curWorldAng = Wrap(Yaw + BoomSlew);
-                            double curWheelPeak = SampleWheelTerrainPeak(heightSnap, Pos, curWorldAng, Spec);
-                            double candWheelPeak = SampleWheelTerrainPeak(heightSnap, candPos, candWorldAng, Spec);
+                            double curWheelPeak = SampleWheelTerrainPeak(heightSnap, Pos, curWorldAng, BoomPitch, Spec);
+                            double candWheelPeak = SampleWheelTerrainPeak(heightSnap, candPos, candWorldAng, BoomPitch, Spec);
                             float candGroundZ = heightSnap.SampleHeight(candPos.X, candPos.Y);
                             double candFloorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, candGroundZ, BoomPitch);
                             if (candWheelPeak > candFloorZ + 2.0 && candWheelPeak > curWheelPeak + 0.25) {
@@ -392,7 +396,7 @@ namespace LigniteDesktop
 
             double maxTerraceBiteM = Math.Max(12.0, (Spec?.Wheel ?? 21.6) * 0.85);
             double curWheelWorldAngle = Wrap(Yaw + BoomSlew);
-            double curWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, (float)curWheelWorldAngle, Spec);
+            double curWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, (float)curWheelWorldAngle, BoomPitch, Spec);
 
             // 2. Boom hoist pitch with physical terrain collision (clipping) in Realistic Mode:
             //    - Wheel OFF: boom stops on terrain surface (cannot sink through solid rock).
@@ -402,6 +406,11 @@ namespace LigniteDesktop
             if (MathF.Abs(pitchIn) > 1e-4f) {
                 float dPitch = pitchIn * ManualExcavatorController.BoomPitchRateRadPerS * rateScale * simDt;
                 float candPitch = Math.Clamp(BoomPitch + dPitch, ManualExcavatorController.MinBoomPitchRad, ManualExcavatorController.MaxBoomPitchRad);
+                if (dPitch < 0f && _cutQueue.Count > 0) {
+                    // Lifting the boom UP immediately cancels any un-executed queued cuts so stale cuts never fire after raising the wheel
+                    DrainCutQueue();
+                    _inFlightCutSeq = Interlocked.Read(ref _nextCutSeq);
+                }
                 if (!reallyFun && dPitch > 0f) {
                     double curFloorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
                     double candFloorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, candPitch);
@@ -425,6 +434,10 @@ namespace LigniteDesktop
 
             // 3. Superstructure slew & wheel-cut request generation (with lateral terrain clipping in Realistic Mode)
             if (!input.WheelOn) {
+                if (_cutQueue.Count > 0) {
+                    DrainCutQueue();
+                    _inFlightCutSeq = Interlocked.Read(ref _nextCutSeq);
+                }
                 WheelSpin -= MathF.Min(safeRealDt * 1.2f, MathF.Max(safeRealDt * 0.25f, simDt * 0.08f));
                 if (MathF.Abs(slewIn) > 1e-4f) {
                     int slewSign = slewIn > 0f ? 1 : -1;
@@ -433,7 +446,7 @@ namespace LigniteDesktop
                     if (!reallyFun) {
                         double curFloorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
                         float probeAng = Wrap(Yaw + candSlew + slewSign * 0.06f);
-                        double nextWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, probeAng, Spec);
+                        double nextWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, probeAng, BoomPitch, Spec);
                         if (nextWheelPeakZ > curFloorZ + 1.5 && nextWheelPeakZ >= curWheelPeakZ - 0.5) {
                             localRefusal = "boom collision — lift boom ↑ or turn Wheel ON (Space)";
                         } else {
@@ -471,7 +484,7 @@ namespace LigniteDesktop
             bool wheelTouchingRockAhead = false;
             if (!reallyFun && MathF.Abs(slewIn) > 1e-4f) {
                 int sDir = slewIn > 0f ? 1 : -1;
-                double aheadPeak = SampleWheelTerrainPeak(heightSnap, Pos, Wrap(Yaw + BoomSlew + sDir * 0.07f), Spec);
+                double aheadPeak = SampleWheelTerrainPeak(heightSnap, Pos, Wrap(Yaw + BoomSlew + sDir * 0.07f), BoomPitch, Spec);
                 wheelTouchingRockAhead = aheadPeak > activeFloorZ + 0.5;
             }
 
@@ -512,6 +525,10 @@ namespace LigniteDesktop
                 }
             }
 
+            // 1-in-flight gate in Realistic Mode: NEVER queue a pile of stale cuts ahead of the sim worker
+            // (which previously fired seconds later at an old boom angle -> "stark versetzt" rendering).
+            bool realisticCutInFlight = !reallyFun && fb.LastProcessedCutSeq < _inFlightCutSeq;
+
             bool enqueuedCutThisFrame = false;
             if (MathF.Abs(slewIn) > 1e-4f) {
                 int slewSign = slewIn > 0f ? 1 : -1;
@@ -523,14 +540,14 @@ namespace LigniteDesktop
 
                 if (reallyFun) {
                     // REALLY Fun Mode: merge the entire frame's continuous swept arc into ONE seamless cut request
-                    // with generous 0.016 rad overlap (~1.4 m at r=88 m) so zero radial slits/fins ever remain even at 360x!
+                    // with generous 0.016 rad overlap (~1.4 m at r=88 m) and keep queue depth <= 2 so terrain stays locked under the live wheel!
                     float maxSlewAdvance = MathF.Abs(slewIn) * ManualExcavatorController.SlewRateRadPerS * rateScale * simDt;
                     float prevFront = BoomSlew;
                     float nextFrontUnwrapped = prevFront + slewSign * maxSlewAdvance;
                     float nextFront = Wrap(nextFrontUnwrapped);
                     BoomSlew = nextFront;
                     _cutAnchorSlew = nextFront;
-                    if (_cutQueue.Count < MaxPendingCutRequests) {
+                    if (_cutQueue.Count < 2) {
                         const float freePlayOverlapRad = 0.016f;
                         float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - freePlayOverlapRad;
                         float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + freePlayOverlapRad;
@@ -545,7 +562,7 @@ namespace LigniteDesktop
                     // Realistic lateral terrain clipping while Wheel ON:
                     // Refuse swinging into a wall taller than a safe terrace/reach height before burying the boom
                     float probeAng = Wrap(Yaw + BoomSlew + slewSign * 0.07f);
-                    double nextWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, probeAng, Spec);
+                    double nextWheelPeakZ = SampleWheelTerrainPeak(heightSnap, Pos, probeAng, BoomPitch, Spec);
                     double maxSafeWallAboveFloor = Math.Max(maxTerraceBiteM * 1.45, 26.0);
                     double maxReachAbsZ = Z + (Spec?.MaxBench ?? 38.88) + 0.5;
                     bool wallTooTallAhead = (nextWheelPeakZ > activeFloorZ + maxSafeWallAboveFloor || nextWheelPeakZ > maxReachAbsZ)
@@ -554,8 +571,9 @@ namespace LigniteDesktop
                     if (wallTooTallAhead) {
                         localRefusal = "wall too tall at this height — lift boom ↑ to cut top-down";
                     } else {
+                        bool bitingRock = nextWheelPeakZ > activeFloorZ + 0.5;
                         // Gentle tactile cutting resistance (0.65x slew speed) when actively biting solid rock vs free air
-                        float contactScale = nextWheelPeakZ > activeFloorZ + 0.5 ? 0.65f : 1.0f;
+                        float contactScale = bitingRock ? 0.65f : 1.0f;
                         float maxSlewAdvance = MathF.Abs(slewIn) * ManualExcavatorController.SlewRateRadPerS * rateScale * contactScale * simDt;
                         float curOffset = Wrap(BoomSlew - _cutAnchorSlew);
                         float delta = curOffset + slewSign * maxSlewAdvance;
@@ -565,42 +583,42 @@ namespace LigniteDesktop
                             // Swinging through empty air while digesting a previous cut: move smoothly without enqueuing cuts
                             BoomSlew = proposed;
                             _cutAnchorSlew = BoomSlew;
+                        } else if (realisticCutInFlight) {
+                            // Wait cleanly for the single in-flight ExactBoolean cut to finish before advancing/queuing another
+                            // (prevents out-of-sync boom/cut drift while in-flight, ~30-90 ms).
+                            if (!bitingRock) {
+                                BoomSlew = proposed;
+                                _cutAnchorSlew = BoomSlew;
+                            }
                         } else if (MathF.Abs(delta) + 1e-6f < ManualExcavatorController.MinStripAngleRadF || MathF.Sign(delta) != slewSign) {
                             BoomSlew = proposed;
                         } else {
-                            float rem = delta;
-                            int safety = 8;
-                            while (safety-- > 0 && MathF.Sign(rem) == slewSign && MathF.Abs(rem) + 1e-6f >= ManualExcavatorController.MinStripAngleRadF) {
-                                if (_cutQueue.Count >= MaxPendingCutRequests) {
-                                    localRefusal = "digesting cut (capacity limit)";
-                                    break;
-                                }
-                                float prevFront = _cutAnchorSlew;
-                                float nextFrontUnwrapped = prevFront + slewSign * ManualExcavatorController.MinStripAngleRadF;
-                                float nextFront = Wrap(nextFrontUnwrapped);
-                                float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - ManualExcavatorController.StripOverlapRad;
-                                float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + ManualExcavatorController.StripOverlapRad;
-                                float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                                float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, 0.5f * (a1 - a0));
-                                EnqueueCutRequest(prevFront, nextFront, midWorld, halfArc, slewSign, simDt, safeRealDt, input.IgnoreBreakdowns, reallyFunMode: false);
-                                _cutAnchorSlew = nextFront;
-                                _activeStripStartSlew = prevFront;
-                                _activeStripEndSlew = nextFront;
-                                _activeStripSign = slewSign;
-                                // When biting rock, let smooth digest interpolation carry BoomSlew across [prevFront..nextFront]
-                                // instead of snapping ahead and then stalling; in empty air, advance immediately.
-                                if (nextWheelPeakZ <= activeFloorZ + 0.5)
-                                    BoomSlew = nextFront;
-                                rem -= slewSign * ManualExcavatorController.MinStripAngleRadF;
-                                enqueuedCutThisFrame = true;
-                            }
+                            // Enqueue AT MOST 1 strip at a time in Realistic Mode so BoomSlew and ExactBoolean stay tightly synchronized
+                            float prevFront = _cutAnchorSlew;
+                            float nextFrontUnwrapped = prevFront + slewSign * ManualExcavatorController.MinStripAngleRadF;
+                            float nextFront = Wrap(nextFrontUnwrapped);
+                            float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - ManualExcavatorController.StripOverlapRad;
+                            float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + ManualExcavatorController.StripOverlapRad;
+                            float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                            float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, 0.5f * (a1 - a0));
+                            EnqueueCutRequest(prevFront, nextFront, midWorld, halfArc, slewSign, simDt, safeRealDt, input.IgnoreBreakdowns, reallyFunMode: false);
+                            _cutAnchorSlew = nextFront;
+                            _activeStripStartSlew = prevFront;
+                            _activeStripEndSlew = nextFront;
+                            _activeStripSign = slewSign;
+                            // When biting rock, let smooth digest interpolation carry BoomSlew across [prevFront..nextFront];
+                            // in empty air, advance immediately.
+                            if (!bitingRock)
+                                BoomSlew = nextFront;
+                            enqueuedCutThisFrame = true;
                         }
                     }
                 }
             }
 
             // Also cut when engaging the wheel against a face, driving forward/backward into a face, or hoisting/dipping the boom into a face
-            if (!enqueuedCutThisFrame && _cutQueue.Count < MaxPendingCutRequests) {
+            int queueCap = reallyFun ? 2 : 1;
+            if (!enqueuedCutThisFrame && !realisticCutInFlight && _cutQueue.Count < queueCap) {
                 float moveThresh = reallyFun ? 1.5f : 2.0f;
                 float pitchThresh = reallyFun ? 0.03f : 0.045f;
                 bool movedEnoughToCut = Vector2.Distance(Pos, _lastCutPos) >= moveThresh;
@@ -622,6 +640,7 @@ namespace LigniteDesktop
         {
             double floorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
             long seq = Interlocked.Increment(ref _nextCutSeq);
+            if (!reallyFunMode) _inFlightCutSeq = seq;
             _cutQueue.Enqueue(new ManualCutRequest {
                 Seq = seq,
                 UnitId = UnitId,
@@ -816,15 +835,19 @@ namespace LigniteDesktop
             if (ms > MaxFrameStepMs) MaxFrameStepMs = ms;
         }
 
-        static double SampleWheelTerrainPeak(DgmTileStore.TerrainHeightSnapshot snap, Vector2 pos, float worldAngle, ExcavatorSpec spec)
+        static double SampleWheelTerrainPeak(DgmTileStore.TerrainHeightSnapshot snap, Vector2 pos, float worldAngle, float boomPitchRad, ExcavatorSpec spec)
         {
             if (snap == null) return 0.0;
             double reach = spec?.Reach ?? 85.0;
             double wheelR = (spec?.Wheel ?? 21.6) * 0.5;
+            double dx = Math.Max(10.0, reach - 4.0);
+            double dz0 = wheelR + 1.0 - 30.0;
+            // Exact 3D rendered wheel-hub horizontal radius matching Dx11Viewport
+            double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad) + dz0 * Math.Sin(boomPitchRad);
             float cx = MathF.Cos(worldAngle), sy = MathF.Sin(worldAngle);
             float px = -sy, py = cx;
             double peak = double.NegativeInfinity;
-            ReadOnlySpan<double> radii = stackalloc double[] { reach - wheelR * 0.7, reach, reach + wheelR * 0.6 };
+            ReadOnlySpan<double> radii = stackalloc double[] { wheelCenterR - wheelR * 0.65, wheelCenterR, wheelCenterR + wheelR * 0.70 };
             ReadOnlySpan<float> offsets = stackalloc float[] { -4.5f, 0f, 4.5f };
             for (int ir = 0; ir < radii.Length; ++ir) {
                 float r = (float)radii[ir];

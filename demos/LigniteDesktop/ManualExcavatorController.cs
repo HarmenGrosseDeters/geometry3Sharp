@@ -269,9 +269,14 @@ namespace LigniteDesktop
             bool metered = !reallyFun && unit.WheelFeed && unit.InterlocksEnabled && net != null;
             bool wheelFeedBlockedByHopper = false;
             if (!isDown && metered && bridgeConnected && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                // When the operator turns the wheel OFF or raises the boom into empty air, flush any already-excavated
+                // residual rock off the boom belt faster (up to 4x, still bounded by belt buffer capacity and exact I4 mass balance;
+                // _digBudgetBankM3 still replenishes strictly at 1x nameplate so I5 is never bypassed).
+                bool wheelRaisedOrOff = !wheelOn || _stickyWheelHint.StartsWith("wheel in air", StringComparison.Ordinal);
+                double flushMult = wheelRaisedOrOff ? 4.0 : 1.0;
                 double want = double.IsInfinity(capBankPerSec)
                     ? double.PositiveInfinity
-                    : capBankPerSec * Math.Max(0.0, effSeconds);
+                    : capBankPerSec * flushMult * Math.Max(0.0, effSeconds);
                 double released = net.ReleaseWheelFeed(unit.Id, want);
                 if (want > 0.0 && released < want && net.WheelFeedBankM3(unit.Id) > 1e-9) {
                     double held = double.IsInfinity(want) ? (released > 0.0 ? 0.0 : 1.0) : 1.0 - released / want;
@@ -293,12 +298,16 @@ namespace LigniteDesktop
 
             if (isDown) {
                 egoEngine.DrainCutQueue();
+                _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
                 simRefusal = "blocked: machine down";
             } else if (!bridgeConnected) {
                 egoEngine.DrainCutQueue();
+                _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
                 if (pose?.WheelOn == true) simRefusal = "blocked: belt disconnected";
             } else {
-                int maxReqs = reallyFun ? 16 : 8;
+                // Process at most 1 Realistic ExactBoolean cut per worker tick so tile uploads & height snapshot
+                // reach the GPU immediately after every single cut (never batching 8 cuts behind a 1-2 s stall).
+                int maxReqs = reallyFun ? 4 : 1;
                 while (maxReqs-- > 0 && egoEngine.PendingCutCount > 0) {
                     if (!reallyFun) {
                         if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
@@ -355,6 +364,7 @@ namespace LigniteDesktop
                         simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                         _stickyWheelHint = simRefusal;
                         egoEngine.DrainCutQueue();
+                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, egoEngine.EnqueuedCutCount);
                         break;
                     }
                     if (removedStd > 0.05) {
@@ -732,11 +742,13 @@ namespace LigniteDesktop
             var spec = unit.Spec ?? ExcavatorSpec.Bagger288;
             double dx = Math.Max(10.0, spec.Reach - 4.0);
             double wheelR = spec.Wheel * 0.5;
-            double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad);
-            rOut = wheelCenterR + wheelR;
-            // Real bucket-wheel cutting front: only the leading half/cutting arc of the wheel (~CutDepth + 4 m, ~10 m)
-            // engages fresh rock per pass; the rear half is the discharge chute and boom truss.
-            double wheelBiteM = Math.Clamp(unit.ManualCutDepthM + 4.0, 8.0, Math.Max(10.0, wheelR));
+            double dz0 = wheelR + 1.0 - 30.0;
+            // Exact 3D rendered horizontal wheel-hub radius matching Dx11Viewport (Matrix4x4.CreateRotationY(pitch) * Translate(4,0,30))
+            double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad) + dz0 * Math.Sin(boomPitchRad);
+            // Place cut-floor toe under the lower-front buckets (wheelCenterR + 0.30*wheelR) so the sloped batter face
+            // rises directly across the front teeth of the 3D bucket wheel instead of shooting 20+ m past the 3D model!
+            rOut = Math.Max(20.0, wheelCenterR + wheelR * 0.30);
+            double wheelBiteM = Math.Clamp(unit.ManualCutDepthM + 3.0, 7.0, Math.Max(9.0, wheelR * 0.90));
             rIn = Math.Max(14.0, rOut - wheelBiteM);
 
             double maxDeep = unit.ManualMaxDeepM;
