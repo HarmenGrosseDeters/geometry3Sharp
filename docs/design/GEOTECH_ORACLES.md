@@ -469,3 +469,22 @@ Change from ru = 0 to 0.3: FE -26.0 %, Bishop -25.1 % at hMin 1.25 (ratio 1.04; 
 - **Independence.** The pinned fixed-circle value (2.1064) came from a second coding of the same formula by the same author, which cannot catch a formula error. A genuinely separate implementation exists in the repository (3D column methods, `EvaluateColumns3D`, earlier code): on the same circle (c 10, phi 25, gamma 20, u = 0.3 gamma h, centre (5, 18), r 22) it gives Bishop 2.1066 against 2.1064 here (0.01 %), Janbu 1.884 and Hovland 1.735, which are different methods (force equilibrium with correction, 3D columns) and sit 10.6 % and 17.6 % below Bishop; a test asserts the Bishop match to 1.5 % and Janbu to within 15 %. A published benchmark with a pore-pressure ratio (Fredlund and Krahn 1977 with ru = 0.25, circle centre (120, 90) ft, r 80 ft: Bishop 1.766, Spencer 1.761; Li and Lumb ru = 0.2: 1.334) was looked up in a verification manual, but its text gives the soil parameters without the slope geometry (only in figures), so it cannot be reproduced from the text; open.
 - **Pre-registration order.** Section 19 was written before the runs but committed together with the result; git cannot show the order. Future oracles commit the pre-registration section first.
 - **Still missing:** no fast test pins the Bishop minima (1.6197, 1.2136), the NaN paths of BishopCircle are untested, only one slope, phi and ru profile were tried, the FE surface is a staircase (tets removed by centroid) while u uses the exact ground line.
+
+## 20. Pre-registration: Darcy head field as the pore pressure of the slope oracle (2026-12-16, before the runs)
+
+(Section 18, the volumetric-average experiment, lives only in the closed PR 2878 (branch `claude/geotech-bbar`, sections 18 to 18.7 there): stopped, cause not understood, re-openable. Nothing here depends on it.)
+
+Aim: replace the prescribed ratio u = ru γ depth of section 19 by the head field of the steady 3D Darcy solver (`DarcyGroundwater.SolveSteadyDarcy`, P1 tets, seepage face) on the same slab mesh, u = γw max(0, h − z) per node, and check that the FE strength reduction (P2, standard element) and an independent limit-equilibrium method agree for this field.
+
+Set-up (as section 19): H = 10, 2:1 slope, c' 10, φ' 25, γ 20, mesh `SlopeMeshGraded(10, 26.57°, 1, hMin, 5, 4, 8)` (crest at x = 40, toe at x = 60, toe height 10, top 20, length 140), homogeneous K = 1e-5 m/s. Boundaries: head 17 m on the left face (nodes with z ≤ 17), head 10 m (toe level) on the right face, impermeable base and y faces, seepage face on the ground surface for x > 40. γw = 9.81.
+
+Reference (a different method with the same pore field): Bishop simplified on circles (`LimitEquilibrium.BishopCircle`, minimised as in section 19) with u(x, z) read from the Darcy field by bilinear interpolation of a 0.25 m grid built from the tet solution (new `Profile.PoreKPa` function). Same field in both methods, so this tests the stress side and the consistency of the coupling, NOT the flow solution itself.
+
+Pre-registered, before the first run:
+- C1 canary (plumbing): with both heads equal to 17 m (no flow) the solved head is 17 m at every node within 1e-6 m, and the FE factor equals the hydrostatic case computed with the same pore array (trivially true) while Bishop with the interpolated field equals Bishop with ru-like u = γw (17 − z)+ within 1 %.
+- C2 canary (dry): u = 0 reproduces section 19 (FE 1.6396 ± 1 %, Bishop 1.6197 ± 1 % at hMin 1.25).
+- H1: FE / Bishop within 0.92 to 1.08 for the Darcy field at hMin 1.25.
+- H2: the reduction dF/F against the dry case agrees between FE and Bishop with a ratio of 0.7 to 1.4 (as in section 19).
+- H3: F(Darcy) < F(dry) for both methods (the water must lower the factor).
+- A missed hypothesis stays a missed hypothesis; no band is widened afterwards.
+Weak points named in advance: one soil, one K, one mesh family (hMin 1.25 only); the 3D P1 flow solution is not checked against a closed form here (Thiem and Theis are in sections 2 and 5); the unconfined free surface comes from the seepage-face loop, not from a free-surface iteration; the same field feeds both methods.
