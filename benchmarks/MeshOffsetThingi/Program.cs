@@ -179,6 +179,33 @@ static class Program
         row["pj_certified"] = cert; row["pj_dev_over_d"] = dev / dd; row["pj_unc_tris"] = unc; row["pj_max_move_over_d"] = maxMove / dd; row["pj_moved"] = moved;
         row["base_dev_over_d"] = op.BandDeviation / dd; row["base_unc_tris"] = op.UncertifiedTriangles;
         row["pj_closed"] = m.IsClosed();
+        // guarded variant (P3 probe 2): a vertex moves only if every incident triangle keeps its normal (dot > 0.7 with the old one), the move is at most 0.5 d,
+        // and the triangle keeps at least a quarter of its old area; moves are applied one by one on the current mesh
+        DMesh3 g = new DMesh3(op.Result); int accepted = 0, rejected = 0;
+        foreach (int vid in g.VertexIndices()) {
+            Vector3d v = g.GetVertex(vid);
+            double dsq; int tid = tree.FindNearestTriangle(v, out dsq);
+            if (tid == DMesh3.InvalidID) continue;
+            Vector3d q = MeshQueries.TriangleDistance(input, tid, v).TriangleClosest;
+            Vector3d dir = v - q; double len = dir.Length;
+            if (!(len > 1e-12 * dd)) continue;
+            Vector3d nv = q + dd * dir / len;
+            double mv = (nv - v).Length;
+            if (mv <= 0.02 * dd || mv > 0.5 * dd) continue;
+            bool ok = true;
+            var oldN = new List<Vector3d>(); var oldA = new List<double>(); var tris = new List<int>();
+            foreach (int t in g.VtxTrianglesItr(vid)) { tris.Add(t); oldN.Add(g.GetTriNormal(t)); oldA.Add(g.GetTriArea(t)); }
+            g.SetVertex(vid, nv);
+            for (int i = 0; i < tris.Count && ok; ++i) {
+                Vector3d nn = g.GetTriNormal(tris[i]); double na = g.GetTriArea(tris[i]);
+                if (!(nn.Dot(oldN[i]) > 0.7) || !(na >= 0.25 * oldA[i])) ok = false;
+            }
+            if (ok) accepted++; else { g.SetVertex(vid, v); rejected++; }
+        }
+        double gdev; int gunc;
+        bool gcert = MeshOffset.CertifyBand(input, g, signedDistance, tol, out gdev, out gunc);
+        row["pg_certified"] = gcert; row["pg_dev_over_d"] = gdev / dd; row["pg_unc_tris"] = gunc; row["pg_accepted"] = accepted; row["pg_rejected"] = rejected;
+        string gnc = MeshRobustRepair.NotCleanReason(g, true); row["pg_not_clean"] = string.IsNullOrEmpty(gnc) ? "" : Head(gnc);
         string nc = MeshRobustRepair.NotCleanReason(m, true); row["pj_not_clean"] = string.IsNullOrEmpty(nc) ? "" : Head(nc);
     }
 
