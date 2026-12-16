@@ -188,6 +188,10 @@ namespace gs
         public MeshRoundingRepair ExactResolveRounding, SeparatedRounding;
         /// <summary> rounding the new vertices to double can create tiny self-intersections: resolve again, up to this often </summary>
         public int ExactResolveRounds = 4;
+        /// <summary> probe (#2359): stop the exact path when the first round's rounding ends at its pair-test budget with more than half of the initial degenerate triangles left </summary>
+        public bool ExactResolveStopOnBudget = true;
+        /// <summary> probe: the stop rule fired </summary>
+        public bool ExactResolveStoppedOnBudget;
         /// <summary>
         /// the exact resolve is not tried for meshes with more self-intersecting triangle pairs than this (its time
         /// grows with them; a heavily overlapping mesh is solidified instead); 0 = no limit
@@ -1588,6 +1592,7 @@ namespace gs
             TopologyChanged = false;
             GenusBefore = GenusAfter = double.NaN;
             ExactResolveRoundsUsed = 0;
+            ExactResolveStoppedOnBudget = false;
             ExactResolvePrecomputedSelfPairsUsed = 0;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
@@ -3242,6 +3247,12 @@ namespace gs
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
+                if (round == 0 && ExactResolveStopOnBudget && resolve.Rounding != null && resolve.Rounding.PairTestBudgetStopped
+                    && 2 * resolve.Rounding.RemainingDegenerate > resolve.Rounding.InitialDegenerate) {
+                    ExactResolveStoppedOnBudget = true;
+                    ExactResolveReason = "rounding stopped at its budget";
+                    return null;
+                }
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
                 ExactResolveRoundsUsed++;
                 ExactResolvePrecomputedSelfPairsUsed += resolve.ArrangementUsedPrecomputedSelfPairs;

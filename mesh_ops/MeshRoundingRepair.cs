@@ -3432,6 +3432,8 @@ namespace g3
         internal long PairTests { get { return pairTests; } }
         internal long EnumeratedNeighbours { get { return enumeratedNeighbours; } }
         internal bool StoppedByPairTests;
+        /// <summary> probe (#2359): the pair-test budget ended the repair </summary>
+        public bool PairTestBudgetStopped { get { return StoppedByPairTests; } }
         // editDrift = drift; false (and the smallest rejected drift updated) if it is beyond the bound or not a number
         bool within_bound(double drift, double bound)
         {

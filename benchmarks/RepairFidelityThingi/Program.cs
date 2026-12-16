@@ -106,6 +106,12 @@ static class Program
             row["flipped_by_nesting"] = repair.ComponentsFlippedByNesting;
             row["exact_reason"] = Head(repair.ExactResolveReason);
             row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+            row["stop_fired"] = repair.ExactResolveStoppedOnBudget;
+            if (repair.ExactResolveRounding != null) {
+                row["rr_budget_stopped"] = repair.ExactResolveRounding.PairTestBudgetStopped;
+                row["rr_init_degen"] = repair.ExactResolveRounding.InitialDegenerate;
+                row["rr_rem_degen"] = repair.ExactResolveRounding.RemainingDegenerate;
+            }
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
