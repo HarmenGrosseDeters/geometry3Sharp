@@ -1269,10 +1269,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DarcyField_FeAgainstBishop_Section20()
         {
-            // Nightly: two P2 solves of about 3100 tets (about 1.5 minutes each) plus the Darcy solve
+            // Nightly: two P2 solves of about 3100 tets plus the Darcy solve (about 20 s at hMin 1.25)
             double hMin = double.Parse(Environment.GetEnvironmentVariable("G3_E1_H") ?? "1.25", System.Globalization.CultureInfo.InvariantCulture);
             var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, Math.Atan(0.5) * 180 / Math.PI, 1.0, hMin, 5.0, 4, 8);
             var heads = SolveHeads(mesh, 17.0, 10.0, true);
+            Assert.True(heads.Min() >= 10.0 - 1e-6 && heads.Max() <= 17.0 + 1e-6);   // maximum principle: heads stay between the boundary values
             var u = PoreFromHeads(mesh, heads);
             Console.WriteLine($"S20 heads: min {heads.Min():F2} max {heads.Max():F2}, max u {u.Max():F1} kPa, tets {mesh.Tets.Count}");
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
@@ -1283,6 +1284,7 @@ namespace geometry3Sharp.Tests
             double bWet = LimitEquilibrium.MinimiseCircular(Prof(PoreFunction(mesh, u)), out _, LimitEquilibrium.BishopCircle);
             double dr = (feWet / feDry - 1) / (bWet / bDry - 1);
             Console.WriteLine($"S20 hMin {hMin}: FE dry {feDry:F4} wet {feWet:F4} (ok={rw.Ok}, it={rw.Iterations}); Bishop dry {bDry:F4} wet {bWet:F4}; FE/Bishop wet {feWet / bWet:F3}; dF/F ratio {dr:F2}");
+            Assert.True(rw.Ok);
             Assert.True(feWet < feDry && bWet < bDry);   // H3
             Assert.InRange(bDry / 1.6197, 0.99, 1.01);
             if (hMin < 1.2) return;   // the finer mesh (0.625) is a reported refinement step, section 20.2: its values are printed, not asserted
