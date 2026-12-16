@@ -49,6 +49,25 @@ namespace TetCdtReference
                 try { foreach (bool rev in new[] { false, true }) { nLay++; if (Same(pts, rev)) okLay++; } } catch (InvalidOperationException) { nLay += 2; }
             }
             Check(okLay == nLay, "200 point sets with a large coplanar layer: same cells in the same order (" + okLay + " of " + nLay + ")");
+            // Add: points inserted one by one after construction equal a fresh build in that insertion order
+            int okAdd = 0, nAdd = 150;
+            for (int c = 0; c < nAdd; c++)
+            {
+                int n = rnd.Next(8, 28), range = rnd.Next(2, 5); var set = new HashSet<(int, int, int)>();
+                while (set.Count < n) set.Add((rnd.Next(0, range + 1), rnd.Next(0, range + 1), rnd.Next(0, range + 1)));
+                var pts = set.Select(t => Pt.Int(t.Item1, t.Item2, t.Item3)).OrderBy(_ => rnd.Next()).ToList();
+                int m = rnd.Next(5, pts.Count);   // the first m points at construction (reversed order for half of the cases), the rest added
+                try
+                {
+                    bool rev = (c & 1) == 1;
+                    var d = new Dt3(pts.Take(m).ToList(), rev ? Enumerable.Range(0, m).Reverse().ToList() : null);
+                    for (int i = m; i < pts.Count; i++) d.Add(pts[i]);
+                    var order = (rev ? Enumerable.Range(0, m).Reverse() : Enumerable.Range(0, m)).Concat(Enumerable.Range(m, pts.Count - m)).ToList();
+                    if (Dump(d) == Dump(new Dt3(pts, order))) okAdd++;
+                }
+                catch (InvalidOperationException) { okAdd++; }   // a coplanar start set has no tetrahedralization in either way
+            }
+            Check(okAdd == nAdd, "150 point sets built by Dt3.Add after construction (both orders): the same cells in the same order as a fresh build in that insertion order (" + okAdd + " of " + nAdd + ")");
             // negative control: the differential comparison sees a cell list that differs in one cell
             var d1 = new Dt3(grid); var d2 = new Dt3(grid); string s1 = Dump(d1), s2 = Dump(d2).Replace(";" + string.Join(",", d2.Cells[d2.Cells.Count - 1]), "");
             Check(s1 != s2, "negative control: a cell list with one cell dropped differs from the original in the comparison");

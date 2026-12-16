@@ -53,6 +53,9 @@ namespace TetCdtReference
             if (first) { lo = 0; hi = 1; }
         }
 
+        /// <summary>Insert one more point after the existing ones (it becomes the last in the insertion order). The same result as building from scratch with the points in the order of insertion so far plus this one.</summary>
+        public void Add(Pt p) { Points.Add(p); Insert(Points.Count - 1); }
+
         int[] Orient(int a, int b, int c, int d)
         {
             int o = Pt.Orient(Points[a], Points[b], Points[c], Points[d]);

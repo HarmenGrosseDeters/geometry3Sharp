@@ -101,10 +101,13 @@ namespace TetCdtReference
         public static void Fix(State st)
         {
             var pts = st.Pts; var chains = st.Chains;
+            // the two tetrahedralizations are built when a sub-segment first fails the Gabriel test and then kept: a split only appends a point (on a segment, so inside the
+            // bounding box of the input: the far points do not change), and the point is inserted last into both. The second order is therefore the input points reversed, then the
+            // Steiner points in the order of creation (the first version reversed all points, so a Steiner point came first; both are "another insertion order" for the tie-break).
+            Dt3 dt = null, dtRev = null;
             for (;;)
             {
-                // the tetrahedralizations are built only when a sub-segment fails the Gabriel test, and once per pass
-                Dt3 dt = null, dtRev = null; Passes++;
+                Passes++;
                 bool split = false;
                 for (int s = 0; s < chains.Count && !split; s++)
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
@@ -115,17 +118,17 @@ namespace TetCdtReference
                         if (gab) continue;
                         if (!GabrielOnly)
                         {
-                            if (dt == null) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); dt = new Dt3(pts); DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; DtBuilds++; }
+                            Sync(ref dt, ref dtRev, pts, st.InputCount, false);
                             if (dt.IsEdge(u, v))
                             {
                                 // the second insertion order only matters when the first one has the edge (the test is "edge in both orders"), so it is built lazily
-                                if (dtRev == null) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; DtBuilds++; }
+                                Sync(ref dt, ref dtRev, pts, st.InputCount, true);
                                 if (dtRev.IsEdge(u, v)) continue;
                             }
                         }
                         if (Mutation == Mutant.AcceptNonDelaunay)
                         {
-                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                            Sync(ref dt, ref dtRev, pts, st.InputCount, true);
                             if (Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(u, w) && dt.IsEdge(w, v))) continue;   // mutant: a path of two edges will do
                         }
                         { long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); SplitSub(st, s, k); SplitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1; }
@@ -133,6 +136,20 @@ namespace TetCdtReference
                     }
                 if (!split) break;
             }
+        }
+
+        /// <summary>Bring the kept tetrahedralizations up to date with the points (a Steiner point is inserted last); built on first use.</summary>
+        static void Sync(ref Dt3 dt, ref Dt3 dtRev, List<Pt> pts, int inputCount, bool needRev)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (dt == null) { dt = new Dt3(pts.Take(inputCount).ToList()); DtBuilds++; }
+            while (dt.Points.Count - dt.FarCount < pts.Count) dt.Add(pts[dt.Points.Count - dt.FarCount]);
+            if (needRev)
+            {
+                if (dtRev == null) { dtRev = new Dt3(pts.Take(inputCount).ToList(), Enumerable.Range(0, inputCount).Reverse().ToList()); DtBuilds++; }
+                while (dtRev.Points.Count - dtRev.FarCount < pts.Count) dtRev.Add(pts[dtRev.Points.Count - dtRev.FarCount]);
+            }
+            DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 
         /// <summary>Split the sub-segment k of segment s (exact position by the shell rule), counting the split against the cap.</summary>
@@ -286,7 +303,8 @@ namespace TetCdtReference
             // every sub-segment is an edge of the tetrahedralization of the final points, built in two insertion orders (ties resolved differently)
             {
                 var d1 = new Dt3(r.Points);
-                var d2 = new Dt3(r.Points, Enumerable.Range(0, r.Points.Count).Reverse().ToList());
+                // the second order is the one of `Fix`: the input points reversed, then the Steiner points in the order of creation
+                var d2 = new Dt3(r.Points, Enumerable.Range(0, r.InputCount).Reverse().Concat(Enumerable.Range(r.InputCount, r.Points.Count - r.InputCount)).ToList());
                 for (int s = 0; s < segs.Count; s++)
                     for (int k = 0; k + 1 < r.Chains[s].Count; k++)
                     {
