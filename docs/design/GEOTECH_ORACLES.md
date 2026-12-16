@@ -505,3 +505,15 @@ Pre-registered before the runs (option `volumetricWeight`, env G3_S18_THETA in t
 - H4: depth 2 and 3 at hMin 0.625 converge (standard: 1.3273 and 1.2207, +2.1 % and +1.7 %).
 - Kill rule: if no θ in {0.5, 0.9} meets H1 and H2 and H3, the averaging stays an unrecommended experiment and the defect is documented; it is never made a default by this work. A pass is not a recommendation to make it the default (owner decision).
 - Weak point named in advance: a blend can only damp the spurious modes, so some locking relief is lost; H1 and H2 test exactly that trade.
+
+### 18.6.1 Results of the blend runs (one run each, standard element reproduced 1.6320 at hMin 2.5 in the same binary)
+
+| case | standard | θ = 0.5 | θ = 0.9 | θ = 1 (full) |
+|---|---|---|---|---|
+| vertical cut, hMin 1.25 (band 0.728 to 0.766) | 0.7941 | 0.7789 | 0.7484 | 0.7332 |
+| D = 2, hMin 1.25 (Spencer 1.5508) | 1.6625 (+7.2 %) | 1.6549 (+6.7 %) | 1.6320 (+5.2 %) | 1.5939 (+2.8 %) |
+| E3 depth 2, hMin 0.625 (published 1.30) | 1.3273 (+2.1 %) | not run | 0.9313 (−28.4 %) | does not converge |
+
+H1 met only for θ = 0.9 (0.5: 0.7789 above the band). H2 failed for both blends (+6.7 %, +5.2 %). Kill rule: no θ met H1 and H2, so H3 was not run. H4: θ = 0.9 converges at depth 2, hMin 0.625, but gives 0.9313, 28 % below the published value, so convergence there is not a sign of a good element; θ = 0.5 was not run at 0.625. Both D = 2 blend runs ended at 3364 to 3508 iterations of 4000 and are flagged as cap-limited (above 75 %), so the F values carry that caveat too.
+
+Conclusion: the blend removes the spurious modes (6 zero modes) but gives back the locking relief for θ ≤ 0.9 and still behaves badly on the fine deep mesh. The volumetric-average option stays a documented experiment, off by default, not recommended, and not to be made default. Weak point: only two θ values and single runs; a selective-integration or mixed (u-p) element is the untested remedy.
