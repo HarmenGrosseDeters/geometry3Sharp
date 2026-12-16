@@ -898,7 +898,7 @@ namespace LigniteDesktop
             float realDt = sdt / baseScale;
             _requestedTimeScale = timeScale;
             if (Viewport.EgoControlActive) {
-                var manualInput = Viewport.BuildManualControlInput(_egoWheelOn, 1f, _egoIgnoreBreakdowns);
+                var manualInput = Viewport.BuildManualControlInput(_egoWheelOn, 1f, _egoIgnoreBreakdowns, _egoReallyFunMode);
                 PublishManualInputToWorker(manualInput);
                 if (_egoEngine.IsActive) {
                     var hSnap = _store.LatestHeightSnapshot ?? _store.CaptureHeightSnapshot();
@@ -1331,6 +1331,7 @@ namespace LigniteDesktop
             if (EgoTakeOverBtn != null) EgoTakeOverBtn.Content = UiStrings.Get("EgoTakeOverBtn");
             if (EgoReleaseBtn != null) EgoReleaseBtn.Content = UiStrings.Get("EgoReleaseBtn");
             if (EgoIgnoreBreakdownsCheck != null) EgoIgnoreBreakdownsCheck.Content = UiStrings.Get("EgoIgnoreBreakdownsCheck");
+            if (EgoReallyFunCheck != null) EgoReallyFunCheck.Content = UiStrings.Get("EgoReallyFunCheck");
             if (EgoKeyHintText != null) EgoKeyHintText.Text = UiStrings.Get("EgoKeyHint");
             UpdateEgoButtonsUi();
 
@@ -2067,6 +2068,9 @@ namespace LigniteDesktop
             Viewport.CameraMode = initialCamera;
             Viewport.CabLookYaw = 0f;
             Viewport.CabLookPitch = 0f;
+            Viewport.ChaseYawOffset = 0f;
+            Viewport.ChasePitchRad = 0.36f;
+            Viewport.ChaseDistM = 165f;
             Viewport.ClearKeys();
             Viewport.FocusViewport();
             PublishManualInputToWorker(default);
@@ -2155,7 +2159,8 @@ namespace LigniteDesktop
             EgoHudPanel.Visibility = Visibility.Visible;
             if (hud.UnitIndex >= 0) Viewport.ControlledExcavatorIndex = hud.UnitIndex;
             if (EgoHudTitleText != null) {
-                string titleTxt = $"EGO: {hud.UnitLabel} [{Viewport.CameraMode}]";
+                string funBadge = hud.ReallyFunMode ? " [REALLY FUN]" : "";
+                string titleTxt = $"EGO: {hud.UnitLabel} [{Viewport.CameraMode}]{funBadge}";
                 if (EgoHudTitleText.Text != titleTxt) EgoHudTitleText.Text = titleTxt;
             }
             if (EgoHudMetricsText != null) {
@@ -2272,6 +2277,7 @@ namespace LigniteDesktop
         {
             if (!_init) return;
             _egoIgnoreBreakdowns = EgoIgnoreBreakdownsCheck?.IsChecked == true;
+            _egoReallyFunMode = EgoReallyFunCheck?.IsChecked == true;
             if (Viewport.EgoControlActive) Viewport.FocusViewport();
         }
 

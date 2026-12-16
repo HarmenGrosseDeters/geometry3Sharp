@@ -1015,9 +1015,16 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int ControlledExcavatorIndex { get; set; } = -1;
         public float CabLookYaw { get; set; }
         public float CabLookPitch { get; set; }
-        public const float CabLookMaxYawRad = 80f * MathF.PI / 180f;
-        public const float CabLookMinPitchRad = -0.75f;
-        public const float CabLookMaxPitchRad = 0.55f;
+        public const float CabLookMaxYawRad = 135f * MathF.PI / 180f;
+        public const float CabLookMinPitchRad = -0.95f;
+        public const float CabLookMaxPitchRad = 0.75f;
+        public float ChaseYawOffset { get; set; }
+        public float ChasePitchRad { get; set; } = 0.36f;
+        public float ChaseDistM { get; set; } = 165f;
+        public const float ChaseMinPitchRad = 0.04f;
+        public const float ChaseMaxPitchRad = 1.38f;
+        public const float ChaseMinDistM = 45f;
+        public const float ChaseMaxDistM = 650f;
         public event Action OnEgoWheelToggle;
         public event Action OnEgoCameraCycle;
         public event Action OnEgoReleaseRequested;
@@ -1025,6 +1032,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         // Visual-only pose smoothing for the controlled excavator in Ego Mode, or direct 60 Hz pose from EgoKinematicsEngine
         bool _egoVisInit;
         bool _egoDirectPoseDriven;
+        DgmTileStore.TerrainHeightSnapshot _liveEgoHeightSnap;
         double _egoVisX, _egoVisY, _egoVisZ;
         float _egoVisYaw, _egoVisPitch, _egoVisRoll, _egoVisSlew, _egoVisBoomPitch, _egoVisWheelSpin;
 
@@ -1038,6 +1046,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// </summary>
         public void SetLiveEgoPose(EgoPoseHandoff pose, DgmTileStore.TerrainHeightSnapshot heightSnap)
         {
+            _liveEgoHeightSnap = heightSnap;
             if (pose == null) { _egoDirectPoseDriven = false; return; }
             _egoDirectPoseDriven = true;
             _egoVisX = pose.Pos.X;
@@ -1168,7 +1177,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             switch (msg) {
                 case WM_LBUTTONDOWN:
                     SetFocus(_hwnd);
-                    if (_store != null && OnTerrainLeftDown != null && TryPick(x, y, out Vector3 hitDown) && OnTerrainLeftDown(hitDown)) {
+                    if (!EgoControlActive && _store != null && OnTerrainLeftDown != null && TryPick(x, y, out Vector3 hitDown) && OnTerrainLeftDown(hitDown)) {
                         _draggingItem = true;
                         _dragging = false;
                         SetCapture(_hwnd);
@@ -1201,7 +1210,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                         bool wasClick = !_moved && _dragBtn == 0;
                         _dragging = false;
                         ReleaseCapture();
-                        if (wasClick && TryPick(x, y, out Vector3 hit)) OnTerrainClicked?.Invoke(hit);
+                        if (!EgoControlActive && wasClick && TryPick(x, y, out Vector3 hit)) OnTerrainClicked?.Invoke(hit);
                     }
                     handled = true;
                     break;
@@ -1218,6 +1227,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                             if (CameraMode == ViewportCameraMode.Cab) {
                                 CabLookYaw = Math.Clamp(CabLookYaw - dx * 0.005f, -CabLookMaxYawRad, CabLookMaxYawRad);
                                 CabLookPitch = Math.Clamp(CabLookPitch - dy * 0.005f, CabLookMinPitchRad, CabLookMaxPitchRad);
+                            } else if (CameraMode == ViewportCameraMode.Chase) {
+                                ChaseYawOffset = MathF.IEEERemainder(ChaseYawOffset - dx * 0.006f, 2f * MathF.PI);
+                                ChasePitchRad = Math.Clamp(ChasePitchRad + dy * 0.006f, ChaseMinPitchRad, ChaseMaxPitchRad);
                             } else if (_dragBtn == 2 || _dragBtn == 1) {
                                 Vector3 f = LookDir();
                                 Vector3 flat = Vector3.Normalize(new Vector3(f.X, f.Y, 0));
@@ -1238,7 +1250,10 @@ float4 PSMain(PSIn i) : SV_TARGET
                     break;
                 case WM_MOUSEWHEEL:
                     int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
-                    OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
+                    if (CameraMode == ViewportCameraMode.Chase)
+                        ChaseDistM = Math.Clamp(ChaseDistM * MathF.Exp(-delta * 0.001f), ChaseMinDistM, ChaseMaxDistM);
+                    else
+                        OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
                     handled = true;
                     break;
                 case 0x0087: // WM_GETDLGCODE — prevent WPF/Win32 dialog navigation from stealing arrow keys from the viewport
@@ -1313,7 +1328,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// Polls foreground Win32 key state via <see cref="GetAsyncKeyState"/> in addition to the message set so
         /// WPF/HwndHost focus transitions never drop held driving keys.
         /// </summary>
-        public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns)
+        public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns, bool reallyFunMode = false)
         {
             bool poll = IsHostWindowForeground()
                 && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase);
@@ -1347,7 +1362,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 WheelOn = wheelOn,
                 PreciseMode = precise,
                 FunSpeedMultiplier = funSpeedMult,
-                IgnoreBreakdowns = ignoreBreakdowns
+                IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode
             };
         }
 
@@ -1839,9 +1855,18 @@ float4 PSMain(PSIn i) : SV_TARGET
                     return;
                 }
 
-                // Chase camera: behind and above the controlled superstructure, looking past the A-frame toward the bucket wheel
-                camPos = Vector3.Transform(new Vector3(-135f, 24f, 82f), superWorld);
-                camTarget = Vector3.Transform(new Vector3(48f, 0f, 18f), superWorld);
+                // Chase camera: orbits 360 deg around the controlled superstructure via mouse drag (and mouse-wheel zoom)
+                Vector3 pivotLocal = new Vector3(12f, 0f, 22f);
+                float cP = MathF.Cos(ChasePitchRad), sP = MathF.Sin(ChasePitchRad);
+                float cY = MathF.Cos(ChaseYawOffset), sY = MathF.Sin(ChaseYawOffset);
+                Vector3 offsetLocal = new Vector3(-cP * cY, -cP * sY, sP) * ChaseDistM;
+                camPos = Vector3.Transform(pivotLocal + offsetLocal, superWorld);
+                var hSnap = _liveEgoHeightSnap;
+                if (hSnap != null) {
+                    float gz = hSnap.SampleHeight(camPos.X, camPos.Y);
+                    if (camPos.Z < gz + 4f) camPos.Z = gz + 4f;
+                }
+                camTarget = Vector3.Transform(new Vector3(28f, 0f, 18f), superWorld);
                 fovRad = MathF.PI / 3f;
                 nearM = 0.5f;
                 focusCenter = new Vector3((float)ex, (float)ey, (float)ez + 15f);

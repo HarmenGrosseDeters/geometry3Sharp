@@ -826,6 +826,61 @@ namespace LigniteDesktop
             return EnforceProtectedLines(touched);
         }
 
+        /// <summary>
+        /// Opt-in REALLY Fun Mode free-play carve: removes all terrain above <paramref name="floorZ"/> across the swept
+        /// wheel arc with zero overhang refusal, zero height-window ceiling, zero face-slope flattening, and zero belt repair.
+        /// Never used by Auto Mode or realistic Ego Mode.
+        /// </summary>
+        public List<int> CarveFreePlay(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double tanBatter, out double removedM3)
+        {
+            removedM3 = 0;
+            var touched = new HashSet<int>();
+            if (Tiles == null || !double.IsFinite(floorZ) || !double.IsFinite(px) || !double.IsFinite(py)
+                || !double.IsFinite(rOut) || !double.IsFinite(rIn) || !double.IsFinite(axis) || !double.IsFinite(lo) || !double.IsFinite(hi))
+                return new List<int>();
+            double tb = double.IsFinite(tanBatter) && tanBatter > 0.1 ? tanBatter : 1.05;
+            double rMax = rOut + Math.Min(Math.Max(20.0, (ZMax - floorZ) / tb), 65.0);
+            int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
+            int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
+            double span = Math.Max(1.0, ZMax - ZMin);
+
+            for (int y = y0; y <= y1; ++y) {
+                double dy = (y + 0.5) - py;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x) {
+                    double dx = (x + 0.5) - px;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    if (r < rIn || r > rMax) continue;
+                    double ang = Wrap(Math.Atan2(dy, dx) - axis);
+                    if (ang < -lo || ang > hi) continue;
+                    int tx = x / TileSize;
+                    int tileIdx = ty * TilesX + tx;
+                    ushort[] tile = WritableTile(tileIdx);
+                    int cell = row * TileSize + (x - tx * TileSize);
+                    double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
+                    double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tb;
+                    if (cur <= allowed + 0.02) continue;
+                    double nh = Math.Max(allowed, ZMin + 1.0);
+                    if (nh >= cur) continue;
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (stored >= cur) continue;
+                    removedM3 += cur - stored;
+                    AddToClasses(x + 0.5, y + 0.5, cur, stored);
+                    tile[cell] = (ushort)((q << 1) | 1);
+                    touched.Add(tileIdx);
+                }
+            }
+            if (removedM3 > 0.0) {
+                ExcavatedM3 += removedM3;
+                RemovedWithoutBeltM3 += removedM3;
+                ++GridCuts;
+                ExactWorld?.InvalidateRegion(x0, x1, y0, y1);
+            }
+            return new List<int>(touched);
+        }
+
 
         // ------------------------------------------------------------------ digging mode (exact Boolean or height grid)
 

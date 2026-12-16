@@ -29,6 +29,7 @@ namespace LigniteDesktop
         public float SimDt { get; init; }
         public float RealDt { get; init; }
         public bool IgnoreBreakdowns { get; init; }
+        public bool ReallyFunMode { get; init; }
     }
 
     /// <summary>
@@ -68,6 +69,7 @@ namespace LigniteDesktop
         public float TravelStepM { get; init; }
         public bool WheelOn { get; init; }
         public bool IgnoreBreakdowns { get; init; }
+        public bool ReallyFunMode { get; init; }
         public string LocalRefusalReason { get; init; } = "";
         public string LookaheadText { get; init; } = "";
     }
@@ -114,7 +116,7 @@ namespace LigniteDesktop
         readonly ConcurrentQueue<ManualCutRequest> _cutQueue = new ConcurrentQueue<ManualCutRequest>();
         readonly ConcurrentQueue<ManualPlanumGradeRequest> _planumGradeQueue = new ConcurrentQueue<ManualPlanumGradeRequest>();
         readonly List<(Vector2 pos, float z, float dist)> _recentTrail = new List<(Vector2, float, float)>();
-        const int MaxPendingCutRequests = 8;
+        const int MaxPendingCutRequests = 16;
         const int MaxPendingPlanumRequests = 4;
 
         public bool IsActive { get; private set; }
@@ -202,7 +204,7 @@ namespace LigniteDesktop
                 ManualTravelM = unit.ManualTravelM
             });
             IsActive = true;
-            PublishPose(wheelOn: false, ignoreBreakdowns: false, travelStepM: 0f);
+            PublishPose(wheelOn: false, ignoreBreakdowns: false, reallyFunMode: false, travelStepM: 0f);
         }
 
         public void Detach()
@@ -243,17 +245,19 @@ namespace LigniteDesktop
 
             float safeRealDt = float.IsFinite(realDt) && realDt > 0f ? MathF.Min(0.05f, realDt) : 0.016667f;
             float scale = float.IsFinite(funSpeedScale) ? Math.Clamp(funSpeedScale, 1f, ManualExcavatorController.MaxFunSpeedMultiplier) : 1f;
-            float simDt = MathF.Min(1.5f, safeRealDt * scale);
+            float simDt = MathF.Min(12.0f, safeRealDt * scale);
 
             var fb = Volatile.Read(ref _latestFeedback) ?? new ManualCutFeedback();
 
-            // Apply overhang refusal anchor feedback from sim worker (once per refusal event)
-            if (fb.LastCutRefusedOverhang && fb.OverhangRefusalSeq > _seenOverhangRefusalSeq) {
+            bool reallyFun = input.ReallyFunMode;
+            // Apply overhang refusal anchor feedback from sim worker (once per refusal event, skipped in REALLY Fun Mode)
+            if (!reallyFun && fb.LastCutRefusedOverhang && fb.OverhangRefusalSeq > _seenOverhangRefusalSeq) {
                 _seenOverhangRefusalSeq = fb.OverhangRefusalSeq;
                 _overhangBlockedSign = fb.OverhangRefusedSlewSign;
                 _cutAnchorSlew = fb.OverhangStopAnchorSlew;
                 BoomSlew = Wrap(fb.OverhangStopAnchorSlew);
             }
+            if (reallyFun) _overhangBlockedSign = 0;
 
             float throttle = SanitizeAxis(input.DriveThrottle);
             float steer = SanitizeAxis(input.Steer);
@@ -278,67 +282,79 @@ namespace LigniteDesktop
             float travelStepM = 0f;
             bool dozerGradingNow = false;
 
-            if (fb.IsDown && !input.IgnoreBreakdowns) {
+            if (!reallyFun && fb.IsDown && !input.IgnoreBreakdowns) {
                 if (MathF.Abs(throttle) > 1e-3f || MathF.Abs(steer) > 1e-3f || input.WheelOn)
                     localRefusal = "blocked: machine down";
                 ActiveRefusalReason = localRefusal;
-                var downPose = PublishPose(input.WheelOn, input.IgnoreBreakdowns, 0f);
+                var downPose = PublishPose(input.WheelOn, input.IgnoreBreakdowns, reallyFun, 0f);
                 RecordTiming(t0);
                 return downPose;
             }
 
             // 1. Crawler travel & steering using 46 m x 46 m footprint least-squares plane + support-dozer micro-planum assist
+            // Sub-step into <= 1.5 s chunks so high fun-speed (up to 360x -> 6..12 s/frame) stays accurate and never skips a wall.
+            int driveSubs = Math.Clamp((int)MathF.Ceiling(simDt / 1.5f), 1, 8);
+            float driveSubDt = simDt / driveSubs;
             if (MathF.Abs(throttle) >= 0.05f) {
-                float speed = throttle * ManualExcavatorController.DriveSpeedMs * rateScale;
-                float stepLen = MathF.Abs(speed) * simDt;
-                float movingTurnCap = MathF.Max(MathF.Abs(speed) / MathF.Max(10f, ManualExcavatorController.MinTurnRadiusM),
-                    ManualExcavatorController.InPlaceTurnRateRadPerS * 0.5f * rateScale);
-                float turnRate = steer * MathF.Min(movingTurnCap, ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale) * MathF.Sign(throttle);
-                float dYaw = turnRate * simDt;
-                float candYaw = Wrap(Yaw + dYaw);
-                Vector2 heading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
-                Vector2 moveDir = speed >= 0f ? heading : -heading;
-                Vector2 candPos = Pos + moveDir * stepLen;
+                for (int s = 0; s < driveSubs; ++s) {
+                    float speed = throttle * ManualExcavatorController.DriveSpeedMs * rateScale;
+                    float stepLen = MathF.Abs(speed) * driveSubDt;
+                    float movingTurnCap = MathF.Max(MathF.Abs(speed) / MathF.Max(10f, ManualExcavatorController.MinTurnRadiusM),
+                        ManualExcavatorController.InPlaceTurnRateRadPerS * 0.5f * rateScale);
+                    float turnRate = steer * MathF.Min(movingTurnCap, ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale) * MathF.Sign(throttle);
+                    float dYaw = turnRate * driveSubDt;
+                    float candYaw = Wrap(Yaw + dYaw);
+                    Vector2 heading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                    Vector2 moveDir = speed >= 0f ? heading : -heading;
+                    Vector2 candPos = Pos + moveDir * stepLen;
 
-                if (candPos.X < ManualExcavatorController.MapBoundaryMarginM || candPos.Y < ManualExcavatorController.MapBoundaryMarginM
-                    || candPos.X > heightSnap.WidthMetres - ManualExcavatorController.MapBoundaryMarginM
-                    || candPos.Y > heightSnap.HeightMetres - ManualExcavatorController.MapBoundaryMarginM) {
-                    localRefusal = "blocked: pit boundary";
-                } else {
-                    int verdict = EvaluateDriveOnSnapshot(heightSnap, candPos, heading, moveDir, stepLen, width, maxAllowedGrade, maxAllowedCross,
-                        out double candGrade, out double candCross, out double candZMean);
-                    if (verdict == 0) {
-                        localRefusal = "blocked: slope";
+                    if (candPos.X < ManualExcavatorController.MapBoundaryMarginM || candPos.Y < ManualExcavatorController.MapBoundaryMarginM
+                        || candPos.X > heightSnap.WidthMetres - ManualExcavatorController.MapBoundaryMarginM
+                        || candPos.Y > heightSnap.HeightMetres - ManualExcavatorController.MapBoundaryMarginM) {
+                        localRefusal = "blocked: pit boundary";
+                        break;
+                    }
+                    double candGrade, candCross;
+                    if (reallyFun) {
+                        heightSnap.FootprintPlaneSlope(candPos, heading, width, out candGrade, out candCross, out _, out _);
                     } else {
+                        int verdict = EvaluateDriveOnSnapshot(heightSnap, candPos, heading, moveDir, stepLen, width, maxAllowedGrade, maxAllowedCross,
+                            out candGrade, out candCross, out double candZMean);
+                        if (verdict == 0) {
+                            localRefusal = "blocked: slope";
+                            break;
+                        }
                         if (verdict == 2) {
                             // Minor planum micro-slope (3.7..8.5 deg, <= 3.5 m): support dozer grades a smooth <= 2.6 deg strip ahead
                             dozerGradingNow = true;
                             speed *= 0.75f;
-                            stepLen = MathF.Abs(speed) * simDt;
+                            stepLen = MathF.Abs(speed) * driveSubDt;
                             candPos = Pos + moveDir * stepLen;
                             TryEnqueuePlanumGrade(Pos, moveDir, Z, candZMean, width);
                         }
-                        Pos = candPos;
-                        Yaw = candYaw;
-                        BoomSlew = Wrap(BoomSlew - dYaw);
-                        Z = heightSnap.SampleHeight(Pos.X, Pos.Y);
-                        _cutAnchorSlew = BoomSlew;
-                        _overhangBlockedSign = 0;
-                        SpeedMs = speed;
-                        travelStepM = stepLen;
-                        GroundSlopeDeg = candGrade;
-                        CrossSlopeDeg = candCross;
-                        RecordTrail(Pos, Z, stepLen);
                     }
+                    Pos = candPos;
+                    Yaw = candYaw;
+                    BoomSlew = Wrap(BoomSlew - dYaw);
+                    Z = heightSnap.SampleHeight(Pos.X, Pos.Y);
+                    _cutAnchorSlew = BoomSlew;
+                    _overhangBlockedSign = 0;
+                    SpeedMs = speed;
+                    travelStepM += stepLen;
+                    GroundSlopeDeg = candGrade;
+                    CrossSlopeDeg = candCross;
+                    RecordTrail(Pos, Z, stepLen);
                 }
             } else if (MathF.Abs(steer) > 1e-4f) {
-                float dYaw = steer * ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale * simDt;
-                float candYaw = Wrap(Yaw + dYaw);
-                Vector2 candHeading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
-                heightSnap.FootprintPlaneSlope(Pos, candHeading, width, out _, out double newCross, out _, out _);
-                if (newCross > maxAllowedCross && newCross > CrossSlopeDeg + 1e-6 && (!AutoPlanumAssist || newCross > MaxDozerMicroSlopeDeg)) {
-                    localRefusal = "blocked: slope";
-                } else {
+                for (int s = 0; s < driveSubs; ++s) {
+                    float dYaw = steer * ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale * driveSubDt;
+                    float candYaw = Wrap(Yaw + dYaw);
+                    Vector2 candHeading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                    heightSnap.FootprintPlaneSlope(Pos, candHeading, width, out _, out double newCross, out _, out _);
+                    if (!reallyFun && newCross > maxAllowedCross && newCross > CrossSlopeDeg + 1e-6 && (!AutoPlanumAssist || newCross > MaxDozerMicroSlopeDeg)) {
+                        localRefusal = "blocked: slope";
+                        break;
+                    }
                     Yaw = candYaw;
                     BoomSlew = Wrap(BoomSlew - dYaw);
                     _cutAnchorSlew = BoomSlew;
@@ -348,7 +364,9 @@ namespace LigniteDesktop
             }
 
             // Compute 60 m forward terrain lookahead along crawler heading for operator HUD guidance
-            LookaheadText = ComputeLookaheadSummary(heightSnap, Pos, new Vector2(MathF.Cos(Yaw), MathF.Sin(Yaw)), width, maxAllowedGrade, dozerGradingNow);
+            LookaheadText = reallyFun
+                ? "REALLY FUN: no limits (drive & dig anywhere)"
+                : ComputeLookaheadSummary(heightSnap, Pos, new Vector2(MathF.Cos(Yaw), MathF.Sin(Yaw)), width, maxAllowedGrade, dozerGradingNow);
 
             // 2. Boom hoist pitch
             if (MathF.Abs(pitchIn) > 1e-4f) {
@@ -371,8 +389,8 @@ namespace LigniteDesktop
                 _overhangBlockedSign = 0;
                 _wasWheelOn = false;
                 ActiveRefusalReason = !string.IsNullOrEmpty(localRefusal) ? localRefusal
-                    : (fb.BeltFull ? "blocked: belt full" : "");
-                var airPose = PublishPose(wheelOn: false, input.IgnoreBreakdowns, travelStepM);
+                    : (!reallyFun && fb.BeltFull ? "blocked: belt full" : "");
+                var airPose = PublishPose(wheelOn: false, input.IgnoreBreakdowns, reallyFun, travelStepM);
                 RecordTiming(t0);
                 return airPose;
             }
@@ -388,23 +406,25 @@ namespace LigniteDesktop
 
             WheelSpin -= MathF.Min(safeRealDt * 7.5f, MathF.Max(safeRealDt * 1.1f, simDt * 0.35f));
 
-            if (fb.BeltDisconnected) {
-                ActiveRefusalReason = "blocked: belt disconnected";
-                var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, travelStepM);
-                RecordTiming(t0);
-                return pose;
-            }
-            if (fb.BeltFull) {
-                ActiveRefusalReason = "blocked: belt full";
-                var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, travelStepM);
-                RecordTiming(t0);
-                return pose;
-            }
-            if (fb.WheelFeedBusy || !fb.HasDigBudget) {
-                ActiveRefusalReason = "digesting cut (capacity limit)";
-                var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, travelStepM);
-                RecordTiming(t0);
-                return pose;
+            if (!reallyFun) {
+                if (fb.BeltDisconnected) {
+                    ActiveRefusalReason = "blocked: belt disconnected";
+                    var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, false, travelStepM);
+                    RecordTiming(t0);
+                    return pose;
+                }
+                if (fb.BeltFull) {
+                    ActiveRefusalReason = "blocked: belt full";
+                    var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, false, travelStepM);
+                    RecordTiming(t0);
+                    return pose;
+                }
+                if (fb.WheelFeedBusy || !fb.HasDigBudget) {
+                    ActiveRefusalReason = "digesting cut (capacity limit)";
+                    var pose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, false, travelStepM);
+                    RecordTiming(t0);
+                    return pose;
+                }
             }
 
             bool enqueuedCutThisFrame = false;
@@ -416,7 +436,7 @@ namespace LigniteDesktop
                 }
                 _lastSlewSign = slewSign;
 
-                if (_overhangBlockedSign == slewSign) {
+                if (!reallyFun && _overhangBlockedSign == slewSign) {
                     localRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
                 } else {
                     float maxSlewAdvance = MathF.Abs(slewIn) * ManualExcavatorController.SlewRateRadPerS * rateScale * simDt;
@@ -426,42 +446,51 @@ namespace LigniteDesktop
 
                     if (MathF.Abs(delta) + 1e-6f < ManualExcavatorController.MinStripAngleRadF || MathF.Sign(delta) != slewSign) {
                         BoomSlew = proposed;
-                    } else if (_cutQueue.Count < MaxPendingCutRequests) {
-                        float prevFront = _cutAnchorSlew;
-                        float nextFrontUnwrapped = prevFront + slewSign * ManualExcavatorController.MinStripAngleRadF;
-                        float nextFront = Wrap(nextFrontUnwrapped);
-                        float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - ManualExcavatorController.StripOverlapRad;
-                        float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + ManualExcavatorController.StripOverlapRad;
-                        float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                        float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, 0.5f * (a1 - a0));
-                        EnqueueCutRequest(prevFront, nextFront, midWorld, halfArc, slewSign, simDt, safeRealDt, input.IgnoreBreakdowns);
-                        _cutAnchorSlew = nextFront;
-                        BoomSlew = nextFront;
-                        enqueuedCutThisFrame = true;
                     } else {
-                        localRefusal = "digesting cut (capacity limit)";
+                        float rem = delta;
+                        int safety = reallyFun ? 16 : 8;
+                        while (safety-- > 0 && MathF.Sign(rem) == slewSign && MathF.Abs(rem) + 1e-6f >= ManualExcavatorController.MinStripAngleRadF) {
+                            if (_cutQueue.Count >= MaxPendingCutRequests) {
+                                if (!reallyFun) localRefusal = "digesting cut (capacity limit)";
+                                break;
+                            }
+                            float prevFront = _cutAnchorSlew;
+                            float nextFrontUnwrapped = prevFront + slewSign * ManualExcavatorController.MinStripAngleRadF;
+                            float nextFront = Wrap(nextFrontUnwrapped);
+                            float a0 = MathF.Min(prevFront, nextFrontUnwrapped) - ManualExcavatorController.StripOverlapRad;
+                            float a1 = MathF.Max(prevFront, nextFrontUnwrapped) + ManualExcavatorController.StripOverlapRad;
+                            float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                            float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, 0.5f * (a1 - a0));
+                            EnqueueCutRequest(prevFront, nextFront, midWorld, halfArc, slewSign, simDt, safeRealDt, input.IgnoreBreakdowns, reallyFun);
+                            _cutAnchorSlew = nextFront;
+                            BoomSlew = nextFront;
+                            rem -= slewSign * ManualExcavatorController.MinStripAngleRadF;
+                            enqueuedCutThisFrame = true;
+                        }
                     }
                 }
             }
 
             // Also cut when engaging the wheel against a face, driving forward/backward into a face, or hoisting/dipping the boom into a face
             if (!enqueuedCutThisFrame && _cutQueue.Count < MaxPendingCutRequests) {
-                bool movedEnoughToCut = Vector2.Distance(Pos, _lastCutPos) >= 2.0f;
-                bool pitchedEnoughToCut = MathF.Abs(BoomPitch - _lastCutPitch) >= 0.045f;
+                float moveThresh = reallyFun ? 1.5f : 2.0f;
+                float pitchThresh = reallyFun ? 0.03f : 0.045f;
+                bool movedEnoughToCut = Vector2.Distance(Pos, _lastCutPos) >= moveThresh;
+                bool pitchedEnoughToCut = MathF.Abs(BoomPitch - _lastCutPitch) >= pitchThresh;
                 if (justEngagedWheel || movedEnoughToCut || pitchedEnoughToCut) {
-                    float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, ManualExcavatorController.MinStripAngleRadF * 0.6f);
+                    float halfArc = MathF.Max(ManualExcavatorController.MinStripHalfArcRad, ManualExcavatorController.MinStripAngleRadF * (reallyFun ? 1.2f : 0.6f));
                     float midWorld = Wrap(Yaw + BoomSlew);
-                    EnqueueCutRequest(BoomSlew, BoomSlew, midWorld, halfArc, _lastSlewSign != 0 ? _lastSlewSign : 1, simDt, safeRealDt, input.IgnoreBreakdowns);
+                    EnqueueCutRequest(BoomSlew, BoomSlew, midWorld, halfArc, _lastSlewSign != 0 ? _lastSlewSign : 1, simDt, safeRealDt, input.IgnoreBreakdowns, reallyFun);
                 }
             }
 
-            ActiveRefusalReason = !string.IsNullOrEmpty(localRefusal) ? localRefusal : (fb.SimRefusalReason ?? "");
-            var finalPose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, travelStepM);
+            ActiveRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(localRefusal) ? localRefusal : (fb.SimRefusalReason ?? ""));
+            var finalPose = PublishPose(wheelOn: true, input.IgnoreBreakdowns, reallyFun, travelStepM);
             RecordTiming(t0);
             return finalPose;
         }
 
-        void EnqueueCutRequest(float prevFront, float nextFront, float midWorld, float halfArc, int slewSign, float simDt, float realDt, bool ignoreBreakdowns)
+        void EnqueueCutRequest(float prevFront, float nextFront, float midWorld, float halfArc, int slewSign, float simDt, float realDt, bool ignoreBreakdowns, bool reallyFunMode)
         {
             double floorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
             long seq = Interlocked.Increment(ref _nextCutSeq);
@@ -479,7 +508,8 @@ namespace LigniteDesktop
                 SlewSign = slewSign,
                 SimDt = simDt,
                 RealDt = realDt,
-                IgnoreBreakdowns = ignoreBreakdowns
+                IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode
             });
             _lastCutPos = Pos;
             _lastCutPitch = BoomPitch;
@@ -625,7 +655,7 @@ namespace LigniteDesktop
                 _recentTrail.RemoveAt(0);
         }
 
-        EgoPoseHandoff PublishPose(bool wheelOn, bool ignoreBreakdowns, float travelStepM)
+        EgoPoseHandoff PublishPose(bool wheelOn, bool ignoreBreakdowns, bool reallyFunMode, float travelStepM)
         {
             var pose = new EgoPoseHandoff {
                 PoseSeq = Interlocked.Increment(ref _poseSeq),
@@ -643,6 +673,7 @@ namespace LigniteDesktop
                 TravelStepM = travelStepM,
                 WheelOn = wheelOn,
                 IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode,
                 LocalRefusalReason = ActiveRefusalReason,
                 LookaheadText = LookaheadText
             };

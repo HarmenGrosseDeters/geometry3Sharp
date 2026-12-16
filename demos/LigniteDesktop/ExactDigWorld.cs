@@ -160,6 +160,17 @@ namespace LigniteDesktop
             return list;
         }
 
+        /// <summary> Drops cached exact chunks intersecting the cell box [x0..x1, y0..y1] after a free-play grid carve. </summary>
+        internal void InvalidateRegion(int x0, int x1, int y0, int y1)
+        {
+            if (_chunks.Count == 0) return;
+            int cx0 = Math.Max(0, x0 / ChunkCells), cx1 = Math.Max(0, x1 / ChunkCells);
+            int cy0 = Math.Max(0, y0 / ChunkCells), cy1 = Math.Max(0, y1 / ChunkCells);
+            for (int cy = cy0; cy <= cy1; ++cy)
+                for (int cx = cx0; cx <= cx1; ++cx)
+                    _chunks.Remove(Key(cx, cy));
+        }
+
         static long Key(int cx, int cy) => ((long)cy << 32) | (uint)cx;
 
         int MaxSampleX => _store.TilesX * DgmTileStore.TileSize - 1;

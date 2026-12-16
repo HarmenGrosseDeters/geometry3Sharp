@@ -479,6 +479,99 @@ namespace g3.Tests
             Assert.True(engineDrive.EnqueuedCutCount > enqueuedBeforeDrive, $"Driving forward with WheelOn must enqueue cuts even without slewing (posY={engineDrive.Pos.Y:F1}, reason='{engineDrive.ActiveRefusalReason}')");
             Assert.True(driveCutTotal > 10.0, $"Expected drive-into-face cutting to remove > 10 m3, got {driveCutTotal:F1} m3");
         }
+
+        [Fact]
+        public void EgoKinematicsEngine_FunSpeed360x_SubStepsAccurately_AndStillRefusesWall()
+        {
+            Assert.Equal(360f, ManualExcavatorController.MaxFunSpeedMultiplier);
+            var store = MakeBenchedTerrain(upperHeightM: 28.0, faceSlopeDeg: 35.0);
+            var snap = store.CaptureHeightSnapshot();
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Spec = spec, CutDepth = 6f };
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec,
+                new List<Vector2> { new Vector2(500, 360), new Vector2(500, 440) },
+                new List<Station> { new Station { Pivot = new Vector2(500, 360), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } },
+                opts);
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+
+            var engine = new EgoKinematicsEngine();
+            engine.Attach(unit, 0, snap);
+
+            // At 360x (60 FPS -> 6.0 s simDt/frame), 10 frames = 60 s -> ~7.2 m travel (far faster than old 1.5 s/frame cap = 1.8 m)
+            float y0 = engine.Pos.Y;
+            for (int f = 0; f < 10; ++f)
+                engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = 1f, WheelOn = false }, snap);
+            float dist10 = engine.Pos.Y - y0;
+            Assert.True(dist10 > 6.5f && dist10 < 7.8f, $"Expected ~7.2 m travel in 10 frames at 360x, got {dist10:F2} m");
+
+            // Continue driving at 360x toward the 35-deg wall at y=460: sub-stepping must still stop cleanly before climbing the wall
+            bool hitWall = false;
+            for (int f = 0; f < 300; ++f) {
+                var pose = engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = 1f, WheelOn = false }, snap);
+                if (pose.LocalRefusalReason == "blocked: slope") { hitWall = true; break; }
+            }
+            Assert.True(hitWall, "Expected 360x driving to still refuse the 35-deg bench wall cleanly");
+            Assert.True(engine.Pos.Y < 465f, $"Excavator must not skip over the bench wall at 360x, stopped at y={engine.Pos.Y:F1}");
+        }
+
+        [Fact]
+        public void EgoKinematicsEngine_ReallyFunMode_DrivesOver35DegCliff_AndDigsAnywhereWithoutBeltOrLimits()
+        {
+            // Tall 60 m / 35-deg cliff (far above Spec.MaxBench=38.88 m and far steeper than I1=3.18 deg)
+            var store = MakeBenchedTerrain(upperHeightM: 60.0, faceSlopeDeg: 35.0);
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 28f, BatterDeg = 42f, Spec = spec };
+            var bench = new List<Vector2> { new Vector2(500, 420), new Vector2(500, 560) };
+            var dump = new List<Vector2> { new Vector2(200, 120), new Vector2(400, 120) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(500, 420), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
+            };
+            // Deliberately pass NO conveyor network (net = null) and disconnect/fill belt — REALLY Fun Mode must still dig freely!
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+
+            var engine = new EgoKinematicsEngine();
+            var snap = store.CaptureHeightSnapshot();
+            engine.Attach(unit, 0, snap);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            // 1. In REALLY Fun Mode, drive straight UP and OVER the 35-deg / 60 m cliff at 360x with ZERO slope refusal
+            for (int f = 0; f < 300; ++f) {
+                var pose = engine.StepFrame(1f / 60f, 360f, new ManualControlInput { DriveThrottle = 1f, WheelOn = false, ReallyFunMode = true }, snap);
+                Assert.Equal("", pose.LocalRefusalReason);
+                Assert.Contains("REALLY FUN", pose.LookaheadText);
+                if (pose.Pos.Y > 560f) break;
+            }
+            Assert.True(engine.Pos.Y > 560f, $"REALLY Fun Mode must climb right over the 35-deg / 60 m cliff, reached y={engine.Pos.Y:F1}");
+            Assert.True(engine.Z > 55f, $"Expected excavator on top of the 60 m plateau, got z={engine.Z:F1}");
+
+            // 2. Drive back to y=410 facing the 60 m cliff, engage wheel with NO belt (net=null) and slew -> carves > 500 m3 with ZERO refusals
+            var storeDig = MakeBenchedTerrain(upperHeightM: 60.0, faceSlopeDeg: 35.0);
+            var unitDig = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unitDig.ControlMode = ControlMode.Manual;
+            unitDig.SyncGround(storeDig);
+            unitDig.EnsureManualGeometryInitialized();
+            engine.Detach();
+            engine.Attach(unitDig, 0, storeDig.CaptureHeightSnapshot());
+            ctrl.Attach(unitDig);
+
+            double totalDug = 0.0;
+            for (int f = 0; f < 40; ++f) {
+                engine.StepFrame(1f / 60f, 120f, new ManualControlInput { SlewInput = 1f, WheelOn = true, ReallyFunMode = true }, storeDig.LatestHeightSnapshot);
+                var touched = new HashSet<int>();
+                var res = ctrl.ProcessEgoEngineStep(unitDig, engine, 2.0f, 1f / 60f, storeDig, net: null, touched);
+                Assert.Equal(0, res.CutsRefused);
+                Assert.Equal("", res.RefusalReason);
+                totalDug += res.RemovedBankM3;
+                if (touched.Count > 0) storeDig.CaptureHeightSnapshot();
+            }
+            Assert.True(totalDug > 500.0, $"Expected REALLY Fun Mode to carve > 500 m3 through a 60 m cliff with no belt, got {totalDug:F1} m3");
+            Assert.True(unitDig.ManualExcavatedBankM3 > 500.0);
+        }
     }
 }
 #endif

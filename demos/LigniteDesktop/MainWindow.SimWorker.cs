@@ -70,6 +70,7 @@ namespace LigniteDesktop
             public double ManualBankM3;
             public double ManualTravelM;
             public float FunSpeedTimeScale = 1f;
+            public bool ReallyFunMode;
             public string LookaheadText = "";
         }
 
@@ -140,6 +141,7 @@ namespace LigniteDesktop
         readonly EgoKinematicsEngine _egoEngine = new EgoKinematicsEngine();
         volatile bool _egoWheelOn;
         volatile bool _egoIgnoreBreakdowns;
+        volatile bool _egoReallyFunMode;
         volatile float _egoFunSpeedScale = 15f;
 
         // Off-thread cut-atlas sync state (owned by SimulationWorker; UV atlas runs on Task.Run, never on render thread)
@@ -332,15 +334,24 @@ namespace LigniteDesktop
                 if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
                     var manualIn = ReadPendingManualInput();
                     _auto.ManualInput = manualIn;
-                    // Publish after a single bounded sub-step while Ego Mode is active so cab/chase pose updates stay low-latency
-                    float egoSubDt = MathF.Min(1.5f, simDt);
+                    // Allow up to 2 x 6.0 s sub-steps per worker tick so 360x fun-speed runs at true 360x while
+                    // keeping every individual sub-step <= maxSubStepSec (6 s) for conveyor and volume accuracy.
+                    int egoSubs = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, 2);
+                    float egoSubDt = MathF.Min(maxSubStepSec, simDt / egoSubs);
+                    float egoSubRealDt = realDt / egoSubs;
                     var manualUnit = _auto.Excavators.FirstOrDefault(e => e.Id == _auto.ManualExcavatorId);
                     Vector2 p0 = manualUnit?.Pos ?? Vector2.Zero;
                     float y0 = manualUnit?.Yaw ?? 0f, s0 = manualUnit?.BoomSlew ?? 0f, bp0 = manualUnit?.BoomPitch ?? 0f;
                     var stepSw = Stopwatch.StartNew();
-                    _auto.Step(egoSubDt, realDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    float appliedEgo = 0f;
+                    int totTiles = 0;
+                    for (int s = 0; s < egoSubs; ++s) {
+                        _auto.Step(egoSubDt, egoSubRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                        foreach (int t in stepTiles) touchedTiles.Add(t);
+                        totTiles += stepTiles.Count;
+                        appliedEgo += egoSubDt;
+                    }
                     double stepMs = stepSw.Elapsed.TotalMilliseconds;
-                    foreach (int t in stepTiles) touchedTiles.Add(t);
                     var res = _auto.LastManualStep;
                     bool hasInput = MathF.Abs(manualIn.DriveThrottle) > 1e-3f || MathF.Abs(manualIn.Steer) > 1e-3f
                         || MathF.Abs(manualIn.SlewInput) > 1e-3f || MathF.Abs(manualIn.PitchInput) > 1e-3f
@@ -351,12 +362,12 @@ namespace LigniteDesktop
                         float ds = manualUnit != null ? Wrap(manualUnit.BoomSlew - s0) * 180f / MathF.PI : 0f;
                         float dbp = manualUnit != null ? (manualUnit.BoomPitch - bp0) * 180f / MathF.PI : 0f;
                         string ev = FormattableString.Invariant(
-                            $"step={stepMs:F1}ms simDt={egoSubDt:F2}s in=({manualIn.DriveThrottle:F0},{manualIn.Steer:F0},{manualIn.SlewInput:F0},{manualIn.PitchInput:F0},W={(manualIn.WheelOn ? 1 : 0)}) dp={dp:F2}m dy={dy:F2}d ds={ds:F2}d dbp={dbp:F2}d cut={res.CutsAttempted}/{res.CutsRefused} vol={res.RemovedBankM3:F0}m3 slope={res.GroundSlopeDeg:F1}/{res.CrossSlopeDeg:F1}d tiles={stepTiles.Count} reason='{res.RefusalReason}'");
+                            $"step={stepMs:F1}ms simDt={appliedEgo:F2}s in=({manualIn.DriveThrottle:F0},{manualIn.Steer:F0},{manualIn.SlewInput:F0},{manualIn.PitchInput:F0},W={(manualIn.WheelOn ? 1 : 0)}) dp={dp:F2}m dy={dy:F2}d ds={ds:F2}d dbp={dbp:F2}d cut={res.CutsAttempted}/{res.CutsRefused} vol={res.RemovedBankM3:F0}m3 slope={res.GroundSlopeDeg:F1}/{res.CrossSlopeDeg:F1}d tiles={totTiles} reason='{res.RefusalReason}'");
                         RecordWorkerTickTrace(stepMs, ev);
                     } else {
                         RecordWorkerTickTrace(stepMs);
                     }
-                    return egoSubDt;
+                    return appliedEgo;
                 }
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
@@ -473,6 +484,7 @@ namespace LigniteDesktop
                         ManualBankM3 = u.ManualExcavatedBankM3,
                         ManualTravelM = u.ManualTravelM,
                         FunSpeedTimeScale = _egoFunSpeedScale,
+                        ReallyFunMode = _egoReallyFunMode,
                         LookaheadText = liveEgo?.LookaheadText ?? ""
                     };
                 }

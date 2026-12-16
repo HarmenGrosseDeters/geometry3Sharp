@@ -41,6 +41,11 @@ namespace LigniteDesktop
         /// stop manual driving and cutting just as in Auto Mode. Set true only when the user explicitly toggles off breakdowns.
         /// </summary>
         public bool IgnoreBreakdowns;
+        /// <summary>
+        /// Explicit opt-in sandbox mode (default false): removes all slope, wall, overhang, reach-height,
+        /// breakdown, capacity, and conveyor-belt restrictions so the operator can drive and dig anywhere freely.
+        /// </summary>
+        public bool ReallyFunMode;
     }
 
     /// <summary>
@@ -97,7 +102,7 @@ namespace LigniteDesktop
         public const float MaxBoomPitchRad = 0.34f;            // dipped down
         public const float MaxSubStepSec = 6.0f;               // maximum simulated seconds per sub-step
         public const int MaxSubStepsPerCall = 1000;            // hard cap on sub-steps per Step() call
-        public const float MaxFunSpeedMultiplier = 60.0f;      // time-scale cap (still sub-stepped <= MaxSubStepSec)
+        public const float MaxFunSpeedMultiplier = 360.0f;     // time-scale cap (still sub-stepped <= MaxSubStepSec)
         public const float MinStripAngleRadF = 0.025f;         // matches AutoExcavatorUnit.MinStripAngleRadF
         public const float StripOverlapRad = 0.003f;           // matches AutoExcavatorUnit.StripOverlapRad
         public const float MinStripHalfArcRad = 0.006f;        // matches AutoExcavatorUnit.MinStripHalfArcRad
@@ -248,18 +253,20 @@ namespace LigniteDesktop
                 unit.SyncPoseFromEgoHandoff(store, pose);
 
             bool wheelOn = pose?.WheelOn == true;
+            bool reallyFun = pose?.ReallyFunMode == true;
             if (!wheelOn) _stickyWheelHint = "";
 
-            bool ignoreBreakdowns = pose?.IgnoreBreakdowns ?? false;
+            bool ignoreBreakdowns = reallyFun || (pose?.IgnoreBreakdowns ?? false);
             unit.AdvanceManualClock(simDt, store, ignoreBreakdowns, out double effSeconds, out bool isDown);
+            if (reallyFun) isDown = false;
 
             double capBankPerSec = unit.Spec != null && unit.Spec.CapacityLooseM3PerHour > 0
                 ? (unit.Timeline != null ? 1.0 : unit.PerformanceFactor) * unit.Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
                 : double.PositiveInfinity;
             unit.ReplenishManualDigBudget(capBankPerSec, effSeconds, simDt);
 
-            bool bridgeConnected = net == null || !net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bc) || bc;
-            bool metered = unit.WheelFeed && unit.InterlocksEnabled && net != null;
+            bool bridgeConnected = reallyFun || net == null || !net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bc) || bc;
+            bool metered = !reallyFun && unit.WheelFeed && unit.InterlocksEnabled && net != null;
             bool wheelFeedBlockedByHopper = false;
             if (!isDown && metered && bridgeConnected && net.WheelFeedBankM3(unit.Id) > 1e-9) {
                 double want = double.IsInfinity(capBankPerSec)
@@ -291,21 +298,23 @@ namespace LigniteDesktop
                 egoEngine.DrainCutQueue();
                 if (pose?.WheelOn == true) simRefusal = "blocked: belt disconnected";
             } else {
-                int maxReqs = 8;
+                int maxReqs = reallyFun ? 16 : 8;
                 while (maxReqs-- > 0 && egoEngine.PendingCutCount > 0) {
-                    if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
-                        bool hFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
-                        simRefusal = hFull ? "blocked: belt full" : "digesting cut (capacity limit)";
-                        break;
-                    }
-                    if (!unit.HasDigBudget) {
-                        simRefusal = "digesting cut (capacity limit)";
-                        break;
-                    }
-                    if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
-                        unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
-                        simRefusal = "blocked: belt full";
-                        break;
+                    if (!reallyFun) {
+                        if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                            bool hFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
+                            simRefusal = hFull ? "blocked: belt full" : "digesting cut (capacity limit)";
+                            break;
+                        }
+                        if (!unit.HasDigBudget) {
+                            simRefusal = "digesting cut (capacity limit)";
+                            break;
+                        }
+                        if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
+                            unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
+                            simRefusal = "blocked: belt full";
+                            break;
+                        }
                     }
                     if (!egoEngine.TryDequeueCutRequest(out var req)) break;
                     if (req.UnitId != unit.Id) continue;
@@ -313,10 +322,29 @@ namespace LigniteDesktop
                     // Align unit to the exact pose/pitch at which the 60 Hz engine issued this cut request
                     unit.ApplyManualPoseForQueuedCut(store, req.Pos, req.Yaw, req.BoomPitch, req.FloorZ);
                     totalAttempted++;
+                    if (req.ReallyFunMode || reallyFun) {
+                        unit.ComputeManualStripGeometry(store, out double floorZ, out _, out double rIn, out double rOut, out _);
+                        double freeFloorZ = Math.Min(req.FloorZ, floorZ);
+                        double freeRIn = Math.Max(8.0, rIn * 0.55);
+                        double freeROut = Math.Max(rOut, (unit.Spec?.Reach ?? 85.0) + 12.0);
+                        var cutTiles = store.CarveFreePlay(
+                            req.Pos.X, req.Pos.Y, req.MidWorld, req.HalfArc, req.HalfArc,
+                            freeRIn, freeROut, freeFloorZ, tanBatter: 1.05, out double removed);
+                        foreach (int t in cutTiles) touchedTiles?.Add(t);
+                        _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
+                        if (removed > 0.05) {
+                            unit.RecordManualCut(removed, double.PositiveInfinity, hasMaterial: true);
+                            totalRemoved += removed;
+                            cutAny = true;
+                        }
+                        _stickyWheelHint = "";
+                        continue;
+                    }
+
                     bool stripRefused = ExecuteManualStrip(
                         unit, store, net, touchedTiles, coalAssayFn,
                         req.MidWorld, req.HalfArc, capBankPerSec,
-                        out double removed, out bool pulledBack);
+                        out double removedStd, out bool pulledBack);
                     _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
 
                     if (stripRefused) {
@@ -330,8 +358,8 @@ namespace LigniteDesktop
                         egoEngine.DrainCutQueue();
                         break;
                     }
-                    if (removed > 0.05) {
-                        totalRemoved += removed;
+                    if (removedStd > 0.05) {
+                        totalRemoved += removedStd;
                         cutAny = true;
                         _stickyWheelHint = "";
                     } else {
@@ -347,15 +375,15 @@ namespace LigniteDesktop
                     unit.SyncPoseFromEgoHandoff(store, latestPose);
             }
 
-            bool wheelFeedBusy = metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
-            bool beltFull = wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id));
+            bool wheelFeedBusy = !reallyFun && metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
+            bool beltFull = !reallyFun && (wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)));
             if (string.IsNullOrEmpty(simRefusal) && beltFull && (wheelOn || wheelFeedBusy))
                 simRefusal = "blocked: belt full";
-            if (string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
+            if (!reallyFun && string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
                 simRefusal = _stickyWheelHint;
 
-            unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull), blockedDownstream: beltFull || !bridgeConnected);
-            unit.LastManualRefusalReason = !string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? "");
+            unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull) || (reallyFun && wheelOn), blockedDownstream: !reallyFun && (beltFull || !bridgeConnected));
+            unit.LastManualRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? ""));
 
             double beltFillPct = 0.0;
             if (net != null) {
@@ -366,19 +394,19 @@ namespace LigniteDesktop
 
             egoEngine.PublishFeedback(new ManualCutFeedback {
                 LastProcessedCutSeq = _lastProcessedCutSeq,
-                HasDigBudget = unit.HasDigBudget,
+                HasDigBudget = reallyFun || unit.HasDigBudget,
                 WheelFeedBusy = wheelFeedBusy,
                 BeltFull = beltFull,
-                BeltDisconnected = !bridgeConnected,
+                BeltDisconnected = !reallyFun && !bridgeConnected,
                 IsDown = isDown,
-                LastCutRefusedOverhang = refusedOverhang,
+                LastCutRefusedOverhang = !reallyFun && refusedOverhang,
                 OverhangRefusedSlewSign = overhangSign,
                 OverhangStopAnchorSlew = overhangAnchor,
                 OverhangRefusalSeq = _overhangRefusalSeq,
                 BeltFillPct = beltFillPct,
                 ManualBankM3 = unit.ManualExcavatedBankM3,
                 ManualTravelM = unit.ManualTravelM,
-                SimRefusalReason = simRefusal
+                SimRefusalReason = reallyFun ? "" : simRefusal
             });
 
             _lastSpeedMs = pose?.SpeedMs ?? 0f;
