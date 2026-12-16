@@ -1347,17 +1347,22 @@ namespace geometry3Sharp.Tests
             var hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, h0, b.dn, b.dh, _ => new double[mesh.Vertices.Count], b.sn, b.sz, 3600.0, 72, 60, 1e-6, out _, out _, out bool conv);
             Assert.True(conv);
             var steady = SolveHeads(mesh, 12.0, 10.0, true);
-            var times = new[] { (name: "0", h: h0), (name: "6 h", h: hist[5]), (name: "24 h", h: hist[23]), (name: "72 h", h: hist[71]), (name: "steady", h: steady) };
+            string timeList = Environment.GetEnvironmentVariable("G3_S24_TIMES");   // follow-up (docs 24.2): hours to sample, e.g. "0,1,2,3,6,12,24,steady"; default is the registered set
+            int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S24_CAP") ?? "4000");
+            var times = timeList == null
+                ? new[] { (name: "0", h: h0), (name: "6 h", h: hist[5]), (name: "24 h", h: hist[23]), (name: "72 h", h: hist[71]), (name: "steady", h: steady) }
+                : timeList.Split(',').Select(t => t == "steady" ? (name: "steady", h: steady) : t == "0" ? (name: "0", h: h0) : (name: t + " h", h: hist[int.Parse(t) - 1])).ToArray();
             var fe = new double[times.Length]; var bi = new double[times.Length];
             for (int k = 0; k < times.Length; k++)
             {
                 var u = PoreFromHeads(mesh, times[k].h);
-                var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, u, 4000, 1e-3, 0.01, false, 50.0, 4);
+                var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, u, cap, 1e-3, 0.01, false, 50.0, 4);
                 fe[k] = r.StrengthReductionFactor; bi[k] = LimitEquilibrium.MinimiseCircular(Prof(PoreFunction(mesh, u)), out _, LimitEquilibrium.BishopCircle);
                 Console.WriteLine($"S24 t {times[k].name}: FE {fe[k]:F4} (ok={r.Ok}, it={r.Iterations}) Bishop {bi[k]:F4} ratio {fe[k] / bi[k]:F3}");
             }
             double maxHeadDiff = 0; for (int i = 0; i < steady.Length; i++) maxHeadDiff = Math.Max(maxHeadDiff, Math.Abs(hist[71][i] - steady[i]));
             Console.WriteLine($"S24 max |h(72 h) - h(steady)| {maxHeadDiff:F3} m");
+            if (timeList != null) return;   // follow-up samples are printed, the registered assertions below apply to the registered set only
             Assert.InRange(fe[0] / 1.4035, 0.99, 1.01); Assert.InRange(bi[0] / 1.4231, 0.99, 1.01);   // F(0) is the section 20 wet case
             // H1 as registered (strictly rising up to 72 h) is MISSED: the field is already steady at 24 h (docs section 24.1); the assertion below keeps the registered text for the part that holds (0, 6 h, 24 h) and requires 'not falling' afterwards
             for (int k = 1; k < 3; k++) { Assert.True(fe[k] > fe[k - 1], $"FE not rising at {times[k].name}"); Assert.True(bi[k] > bi[k - 1], $"Bishop not rising at {times[k].name}"); }
