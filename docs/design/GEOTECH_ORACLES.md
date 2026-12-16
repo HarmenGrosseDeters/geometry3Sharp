@@ -621,3 +621,20 @@ C1 canary (unchanged boundary: heads move by 1.4e-13 m over 10 steps) passed. H2
 
 - Why the lowered-head case needs about 3600 iterations: hypothesis A (near-critical trial): the last bisection trials sit just below the failure factor, where the initial-stress iteration converges slowly (iterations grow as F approaches F_fail); then raising the cap to 16000 (8000 raised x4, run once at 24 h) gives a converged value with a factor above 1.5406 by less than the bisection tolerance (1 %) and a refusal only by the 90 % rule. Hypothesis B (a defect of the drawdown field, e.g. a near-singular pore pressure jump at the water table or the seepage face): then the converged factor differs from 1.5406 by more than 2 % or the trial does not converge at 16000. Kill rule: B is accepted if the factor at cap 8000 moves by more than 2 % against 1.5406, or no value is obtained.
 - Transient resolution: sample 0, 1, 2, 3, 6, 12 and 24 h and the steady state (FE and Bishop); prediction before the run from the 6 h value (+8.1 %) and the head relaxation: monotone rise, at least 70 % of the total rise within 3 h; the claim 'the field is steady at 24 h' is checked by the maximum head difference at 12 h and 24 h against the steady heads (band 0.05 m).
+
+### 24.3 Results of the follow-up (cap 8000 raised x4, one run per time, hMin 1.25)
+
+| time | FE (P2, all Ok) | iterations | Bishop | FE / Bishop |
+|---|---|---|---|---|
+| 0 | 1.4035 | 2675 | 1.4231 | 0.986 |
+| 1 h | 1.4264 | 867 | 1.4564 | 0.979 |
+| 2 h | 1.4797 | 12525 | 1.4921 | 0.992 |
+| 3 h | 1.4721 | 335 | 1.5201 | 0.968 |
+| 6 h | 1.5178 | 722 | 1.5525 | 0.978 |
+| 12 h | 1.5406 | 3823 | 1.5607 | 0.987 |
+| 24 h | 1.5482 | 18218 | 1.5611 | 0.992 |
+| steady (12 m) | 1.5482 | 18214 | 1.5611 | 0.992 |
+
+Why the lowered-head case needs many iterations: hypothesis A holds and B is not accepted. The converged factor at 24 h and steady is 1.5482, 0.5 % above the cap-refused 1.5406 (kill rule for A: more than 2 %), so the earlier values were lower bounds that were within the bisection tolerance; the refusal came from the 90 % rule. The iteration count is not a property of the field but of how close the last accepted trial sits to the failure factor: it varies from 335 to 18218 between neighbouring times without a trend. This is a description of the symptom, not a proof of the cause: the counts were not checked against the trial factors, and the 18k-iteration cases take about 2 minutes each. No value in the table is cap-refused any more.
+
+Transient: FE and Bishop both rise from 0 to 24 h; the registered strict rise for 0, 6, 24 h holds. The dense curve shows what the two-sample run hid: Bishop rises monotonically and reaches 70.3 % of its total rise (1.4231 to 1.5611) at 3 h (prediction at least 70 %: met, barely); FE reaches 47 % at 3 h and is NOT monotone: 2 h 1.4797 to 3 h 1.4721 is a fall of 0.5 %, which is inside the 1 % bisection tolerance, so the FE curve is monotone only within that tolerance and the "at least 70 % within 3 h" prediction is MISSED for FE. FE / Bishop stays between 0.968 and 0.992 (H2 band 0.92 to 1.08). The head difference to the steady state was printed only for 72 h (0.000 m); the registered check of 12 h and 24 h against the steady heads (0.05 m) was NOT measured. Indirect evidence only: the FE factor at 24 h equals the steady one to 4 iterations, which supports 'steady at 24 h' but is not the registered check. Weak points: the 1 % bisection tolerance is larger than the 0.5 % dip and the 1 to 3 h differences; Ss, K and the 12 m target are invented; one geometry and one mesh level (hMin 1.25, where the fitted ladder still falls 1.4 % per halving).

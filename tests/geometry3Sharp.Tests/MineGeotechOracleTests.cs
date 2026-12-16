@@ -1348,7 +1348,7 @@ namespace geometry3Sharp.Tests
             Assert.True(conv);
             var steady = SolveHeads(mesh, 12.0, 10.0, true);
             string timeList = Environment.GetEnvironmentVariable("G3_S24_TIMES");   // follow-up (docs 24.2): hours to sample, e.g. "0,1,2,3,6,12,24,steady"; default is the registered set
-            int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S24_CAP") ?? "4000");
+            int cap = int.Parse(Environment.GetEnvironmentVariable("G3_S24_CAP") ?? "8000");
             var times = timeList == null
                 ? new[] { (name: "0", h: h0), (name: "6 h", h: hist[5]), (name: "24 h", h: hist[23]), (name: "72 h", h: hist[71]), (name: "steady", h: steady) }
                 : timeList.Split(',').Select(t => t == "steady" ? (name: "steady", h: steady) : t == "0" ? (name: "0", h: h0) : (name: t + " h", h: hist[int.Parse(t) - 1])).ToArray();
