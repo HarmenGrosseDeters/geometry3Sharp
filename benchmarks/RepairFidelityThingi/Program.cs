@@ -129,7 +129,7 @@ static class Program
                 foreach (double thr in new[] { 0.99, 0.95 }) {
                     string pre = thr == 0.99 ? "oi99_" : "oi95_";
                     try {
-                        var r2 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, OpenInputMinOccupiedIoU = thr };
+                        MeshRobustRepair.DebugOi = ""; var r2 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, OpenInputMinOccupiedIoU = thr };
                         var sw2 = Stopwatch.StartNew();
                         bool ok2 = r2.Apply();
                         var sub = new Dictionary<string, object> { ["apply_ms"] = sw2.ElapsedMilliseconds, ["apply"] = ok2, ["path"] = r2.ResultPath.ToString(), ["reason"] = Head(r2.ResultReason), ["exact_reason"] = Head(r2.ExactResolveReason), ["tris_out"] = r2.Mesh?.TriangleCount ?? 0, ["repair_iou"] = r2.RepairVolumeIoU };
@@ -138,7 +138,7 @@ static class Program
                             if (!string.IsNullOrEmpty(nc2)) sub["not_clean"] = Head(nc2);
                             Measure(sub, mesh, r2.Mesh, diag, budget);
                         }
-                        foreach (var kv in sub) row[pre + kv.Key] = kv.Value;
+                        sub["dbg"] = MeshRobustRepair.DebugOi; foreach (var kv in sub) row[pre + kv.Key] = kv.Value;
                     } catch (Exception e2) { row[pre + "error"] = Head(e2.GetType().Name + ": " + e2.Message); }
                 }
             }
