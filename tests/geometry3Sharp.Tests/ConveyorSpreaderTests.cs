@@ -2446,5 +2446,21 @@ namespace geometry3Sharp.Tests
             Assert.InRange(accounted / dur, 0.98, 1.02);
             Assert.True(p1.CuttingH > 0.0 && p1.DrivingH > 0.0);
         }
+
+        /// <summary> I2b at the choice of the dump bench: a side whose bridge (rail to crawler stand, 45 m) would climb more than the belt grade is not used when the other side is level </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void I2b_TheDumpSideWithASteepBridgeIsNotChosen(bool steepOnRight)
+        {
+            // bench along +x at y = 600; right of +x is -y. Ground climbs 20 m within the 45 m bridge on one side only (tan 0.44 > the belt grade limit)
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
+            double steep = AutoMineCoordinator.MaxBridgeInclineTan(store, line, steepOnRight), level = AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight);
+            Assert.True(steep > AutoMineCoordinator.BridgeTanLimit, $"canary: the steep side must measure steep, got {steep:F2}");
+            Assert.True(level < 0.01, $"the level side measures {level:F2}");
+            Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, steepOnRight));    // asked for the steep side: switched
+            Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, !steepOnRight));   // asked for the level side: kept
+        }
     }
 }

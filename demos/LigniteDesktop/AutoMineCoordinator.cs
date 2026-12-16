@@ -1892,6 +1892,30 @@ namespace LigniteDesktop
             return new List<Vector2> { res.a, res.b };
         }
 
+        /// <summary> the incline limit of a machine bridge (invariant I2b): belt grade plus tolerance </summary>
+        internal static readonly double BridgeTanLimit = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+
+        /// <summary> the dump side to use: the preferred one, unless its bridge is too steep somewhere along the bench and the other side's is not </summary>
+        internal static bool BridgeFittingSide(DgmTileStore store, IReadOnlyList<Vector2> line, bool preferredRight)
+            => MaxBridgeInclineTan(store, line, preferredRight) > BridgeTanLimit && MaxBridgeInclineTan(store, line, !preferredRight) <= BridgeTanLimit ? !preferredRight : preferredRight;
+
+        /// <summary> steepest bridge incline (tan) between the rail of a dump bench and the crawler stand <see cref="SpreaderAgent.BridgeLengthM"/> to its dump side, at stands every 20 m along the bench </summary>
+        internal static double MaxBridgeInclineTan(DgmTileStore store, IReadOnlyList<Vector2> line, bool dumpRight)
+        {
+            if (store == null || line == null || line.Count < 2) return 0;
+            Vector2 a = line[0], b = line[line.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 1f) return 0;
+            Vector2 dir = (b - a) / len, right = new Vector2(dir.Y, -dir.X), n = dumpRight ? right : -right;
+            double worst = 0;
+            for (float d = 0f; d <= len + 1e-3f; d += 20f) {
+                Vector2 rail = a + dir * MathF.Min(d, len), stand = rail + n * (float)SpreaderAgent.BridgeLengthM;
+                double dz = Math.Abs(store.SampleHeight(rail.X, rail.Y) - store.SampleHeight(stand.X, stand.Y));
+                worst = Math.Max(worst, dz / SpreaderAgent.BridgeLengthM);
+            }
+            return worst;
+        }
+
         static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
         {
             float zMid = store.SampleHeight(mid.X, mid.Y);
