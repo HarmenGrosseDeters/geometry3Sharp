@@ -2367,7 +2367,7 @@ namespace LigniteDesktop
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
@@ -2509,6 +2509,7 @@ namespace LigniteDesktop
                     }
                     double rn = 0.0;
                     for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) { double r = rhsFull[d] - fInt[d]; rFree[freeMap[d]] = r; rn += r * r; }
+                    if (trace != null && (it <= 5 || it % 50 == 0)) { double smT = 0.0; for (int i3 = 0; i3 < nn; ++i3) smT = Math.Max(smT, disp[3 * i3] * disp[3 * i3] + disp[3 * i3 + 1] * disp[3 * i3 + 1] + disp[3 * i3 + 2] * disp[3 * i3 + 2]); trace($"F {F:F3} it {it} rn/rhs {Math.Sqrt(rn) / Math.Max(rhsNorm, 1e-12):E3} maxDisp {Math.Sqrt(smT):E3} yielded {yielded}"); }
                     if (stallRule && it > 200 && it % 100 == 0) { if (rn > 0.94 * rnMark) return false; }
                     if (stallRule && (it == 100 || (it > 200 && it % 100 == 0))) rnMark = rn;
                     if (it > 1 && Math.Sqrt(rn) <= residualTol * Math.Max(rhsNorm, 1e-12)) {
@@ -2563,6 +2564,7 @@ namespace LigniteDesktop
                                 else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
                             }
                         }
+                        if (yLocal > 0 && trace != null && it == 50) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2}"); }
                         if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
                     });
                     yielded = yieldedNow;
@@ -2584,6 +2586,12 @@ namespace LigniteDesktop
                 return ok;
             }
 
+            if (singleTrialFactor > 0.0) {   // diagnostic (docs section 21): one trial at a given factor, nothing else
+                bool okS = Trial(singleTrialFactor, out int itS, out int yS, out double dS);
+                res.StrengthReductionFactor = singleTrialFactor; res.Iterations = itS; res.YieldedTets = yS; res.MaxDisplacementM = dS; res.Converged = okS; res.Ok = okS; res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                if (!okS) res.Error = $"single trial at F = {singleTrialFactor} did not converge (iterations {itS}, cap-ended {capHit})";
+                return res;
+            }
             double lo = 0.2, hi = 8.0;
             if (!Trial(lo, out int itLo, out int yLo, out double dLo)) { res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res; }
             int lastY = yLo; double lastD = dLo; int lastIt = itLo, lastItCap = lastCap;

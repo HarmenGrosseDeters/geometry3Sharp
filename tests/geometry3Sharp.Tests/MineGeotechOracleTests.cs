@@ -1282,6 +1282,14 @@ namespace geometry3Sharp.Tests
             }
             var heads = SolveHeads(mesh, 17.0, 10.0, true); var pore = PoreFromHeads(mesh, heads);
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            if (double.TryParse(Environment.GetEnvironmentVariable("G3_S20_SINGLE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var single))
+            {
+                double minAsp = double.MaxValue, maxAsp = 0; foreach (var t in mesh.Tets) { var q = new[] { mesh.Vertices[t.a], mesh.Vertices[t.b], mesh.Vertices[t.c], mesh.Vertices[t.d] }; double mn = double.MaxValue, mx = 0; for (int a = 0; a < 4; a++) for (int b = a + 1; b < 4; b++) { double e = q[a].Distance(q[b]); mn = Math.Min(mn, e); mx = Math.Max(mx, e); } minAsp = Math.Min(minAsp, mx / mn); maxAsp = Math.Max(maxAsp, mx / mn); }
+                Console.WriteLine($"S21 mesh hMin {hMin}: tets {mesh.Tets.Count}, edge ratio per tet min {minAsp:F2} max {maxAsp:F2}");
+                var rs = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 1, 0.0 != 0 ? 0 : single, Console.WriteLine);
+                Console.WriteLine($"S21 single trial F {single} failX {failX}: ok {rs.Ok} it {rs.Iterations} yielded {rs.YieldedTets} maxDisp {rs.MaxDisplacementM:E3} {rs.Error}");
+                return;
+            }
             var d = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 4);
             var w = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, pore, 4000, 1e-3, 0.01, false, failX, 4);
             Console.WriteLine($"S203 FE hMin {hMin} failX {failX} tets {mesh.Tets.Count}: dry {d.StrengthReductionFactor:F4} (ok {d.Ok}, it {d.Iterations}) wet {w.StrengthReductionFactor:F4} (ok {w.Ok}, it {w.Iterations}) {d.SolveMs + w.SolveMs:F0} ms");
