@@ -2399,7 +2399,7 @@ namespace gs
                         MeshRepairMetrics.VolumeIoUAtLeast(rawOcc, resultSolid, 0.9999, out iE);
                         MeshRepairMetrics.VolumeIoUAtLeast(rawOcc, resultSolid, 0.9999, out iF, 400000);
                     } finally { MeshRepairMetrics.ProbeWholeBoxRegion = false; }
-                    DebugOi += " [wholebox=" + iE.ToString("F4") + " wholebox400k=" + iF.ToString("F4") + "] ";
+                    DebugOi += " in_tris=" + input.TriangleCount + " "; DebugOi += " [wholebox=" + iE.ToString("F4") + " wholebox400k=" + iF.ToString("F4") + "] ";
                     DebugOi += " [raw=" + iA.ToString("F4") + " noflat=" + iB.ToString("F4") + " raw400k=" + iC.ToString("F4") + " noflat400k=" + iD.ToString("F4") + " flatremoved=" + (input.TriangleCount - WithoutFlatSheets(input).TriangleCount) + "] ";
                 }
                 if (OpenInputMinOccupiedIoU > 0) DebugOi += ("oi_dbg opt=" + OpenInputMinOccupiedIoU + " primary_iou=" + iou + " input_wc=" + inputSolid.WindingClosed + " res_tris=" + res.TriangleCount);
