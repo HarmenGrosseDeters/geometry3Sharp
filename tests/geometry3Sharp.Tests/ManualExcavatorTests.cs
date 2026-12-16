@@ -784,45 +784,46 @@ namespace geometry3Sharp.Tests
             Assert.True(negUnit.StationReachTopZ > negUnit.Z + 20.0, $"Expected StationReachTopZ > Z + 20, got {negUnit.StationReachTopZ:F2} at Z={negUnit.Z:F2}");
             var negRes = negCoord.ManualController.Step(negUnit, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 1.2f, 0.05f, negStore, null, null);
             Assert.True(negRes.RemovedBankM3 > 10.0, $"Expected real cut volume at Z=-10.5 m without fake overhang refusal, got {negRes.RemovedBankM3:F2} m3 (refused={negRes.CutsRefused}, reason='{negRes.RefusalReason}')");
+        }
 
-            // 5. PauseOtherAutoUnitsInEgo pauses non-manual excavators while stepping the manual unit, and resumes them on release
-            var pauseStore = MakeBenchedPitTerrain(DigMode.HeightGrid, upperHeightM: 24.0, faceSlopeDeg: 32.0);
-            var pNet = new ConveyorNetwork();
-            var pCoord = new AutoMineCoordinator {
-                PauseOtherAutoUnitsInEgo = true,
-                Flow = new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 }
-            };
-            var pOpts = new MiningOptions {
-                Method = MiningMethod.FullBlockParallel,
-                Kind = CutKind.High,
-                FaceRight = false,
-                CutDepth = 6f,
-                HighWindow = 28f,
-                BatterDeg = 42f,
-                Spec = spec
-            };
-            var pExcZone = new List<Vector2> { new Vector2(260f, 360f), new Vector2(740f, 360f), new Vector2(740f, 520f), new Vector2(260f, 520f) };
-            var pDumpZone = new List<Vector2> { new Vector2(260f, 120f), new Vector2(700f, 120f), new Vector2(700f, 260f), new Vector2(260f, 260f) };
-            pCoord.BuildAndStart(pauseStore, pNet, excavatorCount: 2, spreaderCount: 1, baseOpts: pOpts, excZone: pExcZone, dumpZone: pDumpZone);
-            Assert.True(pCoord.Excavators.Count >= 2, $"Expected 2 excavators, got {pCoord.Excavators.Count}");
-            var uManual = pCoord.Excavators[0];
-            var uAuto = pCoord.Excavators[1];
-            Assert.True(pCoord.TakeOverExcavator(uManual.Id, pauseStore, pNet));
-            pCoord.ManualInput = new ManualControlInput { SlewInput = 1f, WheelOn = false, FunSpeedMultiplier = 1f };
-            float manualSlew0 = uManual.BoomSlew;
-            float autoSlew0 = uAuto.BoomSlew;
-            Vector2 autoPos0 = uAuto.Pos;
-            for (int k = 0; k < 5; ++k)
-                pCoord.Step(1.5f, 0.05f, pauseStore, pNet, out _);
-            Assert.NotEqual(manualSlew0, uManual.BoomSlew);
-            Assert.Equal(autoPos0, uAuto.Pos);
-            Assert.Equal(autoSlew0, uAuto.BoomSlew);
-            // Releasing manual control must immediately allow the other auto excavator to step again
-            pCoord.ReleaseExcavator(pauseStore, pNet);
-            for (int k = 0; k < 10; ++k)
-                pCoord.Step(2.0f, 0.05f, pauseStore, pNet, out _);
-            Assert.True(uAuto.Pos != autoPos0 || MathF.Abs(uAuto.BoomSlew - autoSlew0) > 1e-4f || uAuto.ExcavatedBankM3 > 0.0,
-                "Expected paused auto excavator to resume once manual control is released");
+        [Fact]
+        public void ManualControl_WheelFeed_MetersCutOntoBeltWithoutOverfillingHopper()
+        {
+            var store = MakeBenchedPitTerrain(DigMode.HeightGrid, upperHeightM: 28.0, faceSlopeDeg: 35.0);
+            var (unit, net) = CreateStationUnit(store, DigMode.HeightGrid);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unit.WheelFeed = true;
+            unit.ControlMode = ControlMode.Manual;
+
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            var faceSeg = net.ResolveFaceSegment(unit.Id);
+            Assert.NotNull(faceSeg);
+
+            // Cut one strip into the tall bench (> 250 m3 hopper volume) with WheelFeed enabled
+            var res = ctrl.Step(unit, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f },
+                1.0f, 0.05f, store, net, null);
+            Assert.True(res.RemovedBankM3 > faceSeg.BufferBankM3,
+                $"Expected manual strip > hopper buffer ({faceSeg.BufferBankM3:F0} m3), got {res.RemovedBankM3:F1} m3");
+            double feedAfterCut = net.WheelFeedBankM3(unit.Id);
+            Assert.True(feedAfterCut > 100.0, $"Expected cut staged in wheel feed, got {feedAfterCut:F1} m3");
+            Assert.True(faceSeg.QueueBankM3 <= faceSeg.BufferBankM3 + 1e-6,
+                $"Hopper must not overfill on manual cut: queue={faceSeg.QueueBankM3:F1} > buffer={faceSeg.BufferBankM3:F1}");
+
+            // Step forward with wheel OFF and belts running: ReleaseWheelFeed must drain the wheel feed to 0
+            // without ever exceeding faceSeg.BufferBankM3, conserving every cubic metre.
+            double peakQueue = faceSeg.QueueBankM3;
+            for (int k = 0; k < 200; ++k) {
+                ctrl.Step(unit, new ManualControlInput { WheelOn = false, FunSpeedMultiplier = 1f }, 2.0f, 0.05f, store, net, null);
+                net.Step(2.0f, _ => null);
+                if (faceSeg.QueueBankM3 > peakQueue) peakQueue = faceSeg.QueueBankM3;
+            }
+
+            Assert.InRange(net.WheelFeedBankM3(unit.Id), 0.0, 1e-6);
+            Assert.True(peakQueue <= faceSeg.BufferBankM3 + 1e-6,
+                $"Peak hopper queue {peakQueue:F1} m3 exceeded buffer {faceSeg.BufferBankM3:F1} m3");
+            Assert.InRange(Math.Abs(net.TotalEnqueuedBankM3 - res.RemovedBankM3), 0.0, 1e-3);
         }
 
         static float WrapAngle(float a)

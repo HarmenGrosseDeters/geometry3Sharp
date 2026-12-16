@@ -310,16 +310,36 @@ namespace LigniteDesktop
                 : double.PositiveInfinity;
             unit.ReplenishManualDigBudget(capBankPerSec, effSeconds, simDt);
 
+            // 3b. R2b wheel feed: meter already-cut material from the wheel onto the face belt at the nameplate dig rate,
+            //     never overfilling the hopper buffer (continues metering even when slewing pauses or wheel is switched off).
+            bool bridgeConnected = net == null || !net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bc) || bc;
+            bool metered = unit.WheelFeed && unit.InterlocksEnabled && net != null;
+            bool wheelFeedBlockedByHopper = false;
+            if (metered && bridgeConnected && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                double want = double.IsInfinity(capBankPerSec)
+                    ? double.PositiveInfinity
+                    : capBankPerSec * Math.Max(0.0, effSeconds);
+                double released = net.ReleaseWheelFeed(unit.Id, want);
+                if (want > 0.0 && released < want && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                    double held = double.IsInfinity(want) ? (released > 0.0 ? 0.0 : 1.0) : 1.0 - released / want;
+                    if (held >= 0.5) {
+                        wheelFeedBlockedByHopper = true;
+                        unit.NoteManualBeltBlocked((float)(held * simDt), held * effSeconds, capBankPerSec);
+                    }
+                }
+            }
+
             // 4. Superstructure slew & bucket-wheel cutting
             if (!input.WheelOn) {
-                unit.SetManualCuttingState(false, blockedDownstream: false);
+                unit.SetManualCuttingState(false, blockedDownstream: wheelFeedBlockedByHopper);
                 unit.SpinManualWheel(realDt, simDt, cutting: false);
                 if (MathF.Abs(slewIn) > 1e-4f) {
                     float dSlew = slewIn * SlewRateRadPerS * rateScale * simDt;
                     unit.ApplyManualBoomSlew(Wrap(unit.BoomSlew + dSlew));
                 }
                 if (unit.LastManualRefusalReason == "digesting cut (capacity limit)"
-                    || unit.LastManualRefusalReason == "blocked: would leave an overhang")
+                    || unit.LastManualRefusalReason == "blocked: would leave an overhang"
+                    || (unit.LastManualRefusalReason == "blocked: belt full" && !wheelFeedBlockedByHopper))
                     unit.LastManualRefusalReason = "";
                 _cutAnchorSlew = unit.BoomSlew;
                 _lastSlewSign = 0;
@@ -337,9 +357,19 @@ namespace LigniteDesktop
             unit.SpinManualWheel(realDt, simDt, cutting: true);
 
             // Belt connection check (only when a conveyor network is present and has a loader bridge entry for this excavator)
-            if (net != null && net.LoaderBridgeConnectedById.TryGetValue(unit.Id, out bool bridgeConnected) && !bridgeConnected) {
+            if (!bridgeConnected) {
                 unit.SetManualCuttingState(false, blockedDownstream: true);
                 unit.LastManualRefusalReason = "blocked: belt disconnected";
+                return;
+            }
+
+            // R2b: wait for the current cut to finish metering off the wheel before starting the next strip
+            if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) {
+                bool hopperFull = wheelFeedBlockedByHopper || !net.CanAcceptCut(unit.Id);
+                unit.SetManualCuttingState(!hopperFull, blockedDownstream: hopperFull);
+                if (hopperFull && !wheelFeedBlockedByHopper)
+                    unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
+                unit.LastManualRefusalReason = hopperFull ? "blocked: belt full" : "digesting cut (capacity limit)";
                 return;
             }
 
@@ -350,6 +380,8 @@ namespace LigniteDesktop
                 unit.LastManualRefusalReason = "blocked: belt full";
                 return;
             }
+            if (unit.LastManualRefusalReason == "blocked: belt full" || unit.LastManualRefusalReason == "blocked: belt disconnected")
+                unit.LastManualRefusalReason = "";
 
             if (MathF.Abs(slewIn) <= 1e-4f) {
                 unit.SetManualCuttingState(false, blockedDownstream: false);
@@ -398,6 +430,7 @@ namespace LigniteDesktop
             float remainingDelta = deltaFromAnchor;
             while (safetyIter-- > 0 && MathF.Sign(remainingDelta) == slewSign && MathF.Abs(remainingDelta) + 1e-6f >= MinStripAngleRadF) {
                 if (!unit.HasDigBudget) break;
+                if (metered && net.WheelFeedBankM3(unit.Id) > 1e-9) break;
                 if (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id)) {
                     unit.SetManualCuttingState(cutAny, blockedDownstream: true);
                     unit.NoteManualBeltBlocked(simDt, effSeconds, capBankPerSec);
@@ -506,8 +539,9 @@ namespace LigniteDesktop
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
                         ? AutoExcavatorUnit.WheelAssay(coalAssayFn, unit.Pos, midWorld, rIn, rCutOut, floorZ, window)
                         : null;
+                    bool metered = unit.WheelFeed && unit.InterlocksEnabled;
                     net.EnqueueCut(delta, unit.Id, unit.AssignedSpreaderId,
-                        assay?.cal, assay?.ash, assay?.sul);
+                        assay?.cal, assay?.ash, assay?.sul, metered);
                 } else {
                     store.NoteRemovedWithoutBelt(removed);
                 }

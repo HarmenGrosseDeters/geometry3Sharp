@@ -287,7 +287,6 @@
                         <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 15x" FontSize="12" />
                         <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="60" Value="15" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
                         <CheckBox x:Name="EgoIgnoreBreakdownsCheck" Content="Ignore breakdowns while driving" IsChecked="False" Click="EgoOptions_Changed" />
-                        <CheckBox x:Name="EgoPauseOtherAutoCheck" Content="Pause other auto excavators while driving (smooth input)" IsChecked="True" Click="EgoOptions_Changed" />
                         <TextBlock x:Name="EgoKeyHintText" Text="W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · C: camera · Esc: release" FontSize="11.5" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>

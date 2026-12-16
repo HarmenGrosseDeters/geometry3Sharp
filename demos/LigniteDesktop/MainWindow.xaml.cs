@@ -2026,7 +2026,6 @@ namespace LigniteDesktop
             bool ok;
             int unitIdx = -1;
             using (AcquireSimExclusive()) {
-                _auto.PauseOtherAutoUnitsInEgo = EgoPauseOtherAutoCheck?.IsChecked != false;
                 if (!_auto.IsActive) {
                     if (!_auto.HasMachines) {
                         int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
@@ -2236,7 +2235,6 @@ namespace LigniteDesktop
         {
             if (!_init) return;
             _egoIgnoreBreakdowns = EgoIgnoreBreakdownsCheck?.IsChecked == true;
-            _auto.PauseOtherAutoUnitsInEgo = EgoPauseOtherAutoCheck?.IsChecked != false;
             if (Viewport.EgoControlActive) Viewport.FocusViewport();
         }
 
