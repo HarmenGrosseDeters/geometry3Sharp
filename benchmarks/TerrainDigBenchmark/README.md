@@ -67,6 +67,12 @@ than the grid mode.
 | exact volume vs booked | 4140747 m3 vs 4140656 m3 (-0.002 %) |
 | wall time of the replay | 1867 s (31 min) |
 
+After the follow-up seam fixes (corner vertices in the seam snap, empty shells removed; `docs/design/LIGNITE_EXACT_DIG.md` section 2 items 7
+and 8), commit fa66151 plus those fixes: 43809 / 36980 / 6829 / **0** fall-backs, 0 seam mismatches, 0 overhang cells and columns, per cut ms 40.1 /
+34.7 / 89.9 / 502, exact 4088733 m3 vs booked 4088846 m3 (0.003 %), wall 2129 s (35 min, tests ran beside it for some minutes). The run is
+identical to the one before up to cut 24611, which fell back to the grid there; the grid cut shaved the ground above the reach, the exact cut keeps it,
+so later cuts of the recorded list (planned on the old state) are refused more often (6829 instead of 4633).
+
 The same list before the two-stage repair and the chunk pre-filter fix (`docs/design/LIGNITE_EXACT_DIG.md` section 3): 77 fall-backs (40 seam
 mismatches, 37 crossings). Each fall-back is visible (`DigCutRecord.FellBack`, the cut runs on the grid); the target stays 0. The replay times the
 cuts only; the recording run with the planner took 74 min.

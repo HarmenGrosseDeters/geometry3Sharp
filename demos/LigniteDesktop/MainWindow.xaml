@@ -297,6 +297,8 @@
                             <ComboBoxItem x:Name="OrderItem0" Content="Terrace cut (bottom to top)" />
                             <ComboBoxItem x:Name="OrderItem1" Content="Drop cut (top to bottom)" />
                         </ComboBox>
+                        <CheckBox x:Name="ExactDigCheck" Content="Exact Boolean digging (off: height grid)" IsChecked="True" Click="DigMode_Changed"
+                                  ToolTip="On: every cut is the exact difference of the terrain solids and the wheel's reach envelope. Off: cuts lower the 1 m height grid. Applies to the next cuts." />
 
                         <TextBlock x:Name="SweepLabelText" Text="Total swing arc: 80°" />
                         <Slider x:Name="SweepSlider" Minimum="20" Maximum="140" Value="80" ValueChanged="Param_Changed" />
