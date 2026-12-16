@@ -1706,7 +1706,7 @@ namespace LigniteDesktop
                     Vector2 segDir = line[1] - line[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
-                    bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
+                    bool dumpRight = BridgeFittingSide(store, line, ChooseLevelDumpSide(store, mid, rightSide, recult));   // I2b at the choice
                     chosenDumps.Add((line, recult, dumpRight));
                 }
             }
@@ -1950,7 +1950,11 @@ namespace LigniteDesktop
                         Vector2 segDir = line[1] - line[0];
                         Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                         bool right = ChooseLevelDumpSide(store, 0.5f * (line[0] + line[1]), rightSide, recult);
-                        return (line, right, DumpRoomM3(store, line, right, recult));
+                        // I2b at the choice: the bridge from the BSW rail to the crawler stand must stay within the belt grade at every stand along the bench; the other side is taken when only it fits
+                        right = BridgeFittingSide(store, line, right);
+                        double room = DumpRoomM3(store, line, right, recult);
+                        if (MaxBridgeInclineTan(store, line, right) > BridgeTanLimit) room = 0;   // no side fits: this bench counts as having no usable room, a fitting one is preferred
+                        return (line, right, room);
                     });
                     List<Vector2> straightLine = choice.line;
                     bool dumpRight = choice.dumpRight;
