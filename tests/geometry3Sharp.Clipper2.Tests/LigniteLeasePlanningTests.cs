@@ -289,65 +289,91 @@ namespace geometry3Sharp.Clipper2.Tests
         {
             string dir = OsmDir; string file = dir == null ? null : Path.Combine(dir, "hambach-surroundings-overpass.json");
             if (file == null || !File.Exists(file) || !File.Exists(Path.Combine(dir, "hambach-pit-outline-derived.json"))) return;   // ODbL data, never committed
-            var pit = RealPit(dir);
+            var pit0 = RealPit(dir);
             var root = JsonNode.Parse(File.ReadAllText(file));
-            var areas = new List<(Polygon2d poly, double d)>(); var lines = new List<(List<Vector2d> pts, double d)>();
-            List<(double lon, double lat)> Geo(JsonNode g) => g.AsArray().Select(p => ((double)p["lon"], (double)p["lat"])).ToList();
+            var areas0 = new List<(List<Vector2d> outer, List<List<Vector2d>> holes, double d)>(); var lines0 = new List<(List<Vector2d> pts, double d)>();
+            List<Vector2d> Utm(JsonNode g) { var v = new List<Vector2d>(); foreach (var p in g.AsArray()) { LonLatToUtm32((double)p["lon"], (double)p["lat"], out double e, out double n); v.Add(new Vector2d(e, n)); } return v; }
+            List<Vector2d> Open(List<Vector2d> v) { if (v.Count > 1 && (v[0] - v[v.Count - 1]).LengthSquared < 1e-12) v.RemoveAt(v.Count - 1); return v; }
+            int holesN = 0;
             foreach (var el in root["elements"].AsArray()) {
                 var tags = el["tags"]; if (tags == null) continue;
                 string hw = (string)tags["highway"], rw = (string)tags["railway"], ww = (string)tags["waterway"], lu = (string)tags["landuse"];
                 if (el["geometry"] != null) {
-                    var pts = Geo(el["geometry"]); if (pts.Count < 2) continue;
-                    var v = new List<Vector2d>(); foreach (var (lon, lat) in pts) { LonLatToUtm32(lon, lat, out double e, out double n); v.Add(new Vector2d(e, n)); }
-                    if (lu == "residential" && v.Count >= 4) { v.RemoveAt(v.Count - 1); var poly = new Polygon2d(v); if (poly.IsClockwise) poly.Reverse(); areas.Add((poly, 500.0)); }
-                    else if (hw == "motorway" || hw == "motorway_link" || hw == "primary" || hw == "primary_link") lines.Add((v, 100.0));
-                    else if (rw == "rail") lines.Add((v, 50.0));
-                    else if (ww == "river" || ww == "canal") lines.Add((v, 30.0));
+                    var v = Utm(el["geometry"]); if (v.Count < 2) continue;
+                    if (lu == "residential" && v.Count >= 4) areas0.Add((Open(v), new List<List<Vector2d>>(), 500.0));
+                    else if (hw == "motorway" || hw == "motorway_link" || hw == "primary" || hw == "primary_link") lines0.Add((v, 100.0));
+                    else if (rw == "rail") lines0.Add((v, 50.0));
+                    else if (ww == "river" || ww == "canal") lines0.Add((v, 30.0));
                 }
-                else if (lu == "residential" && el["members"] != null) {
+                else if (lu == "residential" && el["members"] != null) {      // multipolygon: outer rings and inner rings (holes)
+                    var outers = new List<List<Vector2d>>(); var inners = new List<List<Vector2d>>();
                     foreach (var m in el["members"].AsArray()) {
-                        if ((string)m["role"] != "outer" || m["geometry"] == null) continue;
-                        var v = new List<Vector2d>(); foreach (var (lon, lat) in Geo(m["geometry"])) { LonLatToUtm32(lon, lat, out double e, out double n); v.Add(new Vector2d(e, n)); }
-                        if (v.Count >= 4) { v.RemoveAt(v.Count - 1); var poly = new Polygon2d(v); if (poly.IsClockwise) poly.Reverse(); areas.Add((poly, 500.0)); }
+                        if (m["geometry"] == null) continue; var v = Utm(m["geometry"]); if (v.Count < 4) continue;
+                        if ((string)m["role"] == "outer") outers.Add(Open(v)); else if ((string)m["role"] == "inner") inners.Add(Open(v));
                     }
+                    foreach (var o in outers) { var hs = inners.Where(h => new Polygon2d(o).Contains(h[0])).ToList(); holesN += hs.Count; areas0.Add((o, hs, 500.0)); }
                 }
             }
-            Console.WriteLine($"SETBACK {areas.Count} residential areas, {lines.Count} road/rail/river ways, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
-            var pitList = new List<GeneralPolygon2d> { pit };
-            var lease = Clipper2Polygons.Offset(pitList, 200.0); Assert.True(lease.Ok, lease.Error);
-            var restricted = new List<GeneralPolygon2d>();
-            foreach (var group in areas.GroupBy(a => a.d)) {
-                var offs = Clipper2Polygons.Offset(group.Select(a => new GeneralPolygon2d(a.poly)).ToList(), group.Key); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons);
-            }
-            foreach (var group in lines.GroupBy(l => l.d)) {
-                var offs = Clipper2Polygons.OffsetPolyLines(group.Select(l => { var pl = new PolyLine2d(); foreach (var p in l.pts) pl.AppendVertex(p); return pl; }).ToList(), group.Key); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons);
+            Console.WriteLine($"SETBACK {areas0.Count} residential areas ({holesN} holes), {lines0.Count} road/rail/river ways, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
+            double Q(double x) => Math.Round(x * 1024.0) / 1024.0;
+            // the whole plan for one frame shift: every feature is buffered on its own (no merging before the union: 747 inputs with many tiny overlaps)
+            (double lease, double conflict, double allowed, double union, int pieces, List<GeneralPolygon2d> restrictedU, List<GeneralPolygon2d> leaseP, List<GeneralPolygon2d> allowedP, List<GeneralPolygon2d> conflictP, List<(GeneralPolygon2d gp, double d)> areas) Plan(double shift, double scale = 1.0)
+            {
+                Vector2d S(Vector2d v) => new Vector2d((Q(v.x) + shift) * scale, (Q(v.y) + shift) * scale);
+                var pit = new GeneralPolygon2d(new Polygon2d(pit0.Outer.Vertices.Select(S))); foreach (var h in pit0.Holes) pit.AddHole(new Polygon2d(h.Vertices.Select(S)), false, false);
+                var lease = Clipper2Polygons.Offset(new[] { pit }, 200.0 * scale); Assert.True(lease.Ok, lease.Error);
+                var restricted = new List<GeneralPolygon2d>(); var ar = new List<(GeneralPolygon2d, double)>();
+                foreach (var a in areas0) {
+                    var op = new Polygon2d(a.outer.Select(S)); if (op.IsClockwise) op.Reverse(); var gp = new GeneralPolygon2d(op);
+                    foreach (var h in a.holes) { var hp = new Polygon2d(h.Select(S)); if (!hp.IsClockwise) hp.Reverse(); gp.AddHole(hp, false, false); }
+                    ar.Add((gp, a.d)); var offs = Clipper2Polygons.Offset(new[] { gp }, a.d * scale); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons);
+                }
+                foreach (var l in lines0) { var pl = new PolyLine2d(); foreach (var q in l.pts) pl.AppendVertex(S(q)); var offs = Clipper2Polygons.OffsetPolyLines(new[] { pl }, l.d * scale); Assert.True(offs.Ok, offs.Error); restricted.AddRange(offs.Polygons); }
+                var u = Clipper2Polygons.Union(restricted); Assert.True(u.Ok, u.Error);
+                var conflict = Clipper2Polygons.Intersection(lease.Polygons, u.Polygons); var allowed = Clipper2Polygons.Difference(lease.Polygons, u.Polygons);
+                Assert.True(conflict.Ok && allowed.Ok, conflict.Error + allowed.Error);
+                return (lease.Area, conflict.Area, allowed.Area, u.Area, restricted.Count, u.Polygons, lease.Polygons, allowed.Polygons, conflict.Polygons, ar);
             }
             var sw = Stopwatch.StartNew();
-            var rUnion = Clipper2Polygons.Union(restricted); Assert.True(rUnion.Ok, rUnion.Error);
-            var conflict = Clipper2Polygons.Intersection(lease.Polygons, rUnion.Polygons); var allowed = Clipper2Polygons.Difference(lease.Polygons, rUnion.Polygons);
-            Assert.True(conflict.Ok && allowed.Ok, conflict.Error + allowed.Error);
-            double aL = lease.Area, aC = conflict.Area, aA = allowed.Area;
-            Console.WriteLine($"SETBACK lease {aL / 1e6:F3} km2: conflict {aC / 1e6:F3}, allowed {aA / 1e6:F3}; pit itself conflicts {Clipper2Polygons.Intersection(pitList, rUnion.Polygons).Area / 1e6:F3} km2; union of {restricted.Count} buffers in {sw.Elapsed.TotalSeconds:F1} s");
-            Assert.True(Math.Abs(aL - aC - aA) <= 1e-6 * aL, $"lease {aL} != conflict {aC} + allowed {aA}");
-            // oracle
-            var b = Bounds(lease.Polygons); var rnd = new Random(23); int bad = 0, n2 = 0;
+            var r0 = Plan(0.0);
+            Console.WriteLine($"SETBACK lease {r0.lease / 1e6:F3} km2: conflict {r0.conflict / 1e6:F3}, allowed {r0.allowed / 1e6:F3}; union of {r0.pieces} unmerged buffers = {r0.restrictedU.Count} polygons, {r0.union / 1e6:F3} km2, plan in {sw.Elapsed.TotalSeconds:F1} s");
+            Assert.True(r0.pieces >= 700, "expected the unmerged per-feature buffers");
+            Assert.True(Math.Abs(r0.lease - r0.conflict - r0.allowed) <= 1e-6 * r0.lease, $"lease {r0.lease} != conflict {r0.conflict} + allowed {r0.allowed}");
+            // frame: scaling by 2^k is promised bit for bit (ClipperFrame); a translation only up to the rounding of the grid origin (documented), so it is held to 1e-11 relative and reported
+            foreach (double k in new[] { 8.0, 0.125 }) {
+                var rs = Plan(0.0, k); double a2 = k * k;
+                Assert.True(rs.lease == r0.lease * a2 && rs.conflict == r0.conflict * a2 && rs.allowed == r0.allowed * a2 && rs.union == r0.union * a2, $"scale {k}: ({rs.lease}, {rs.conflict}, {rs.allowed}, {rs.union}) vs unit ({r0.lease}, {r0.conflict}, {r0.allowed}, {r0.union}) x {a2}");
+            }
+            foreach (double sh in new[] { 1048576.0, -2097152.0 }) {
+                var rs = Plan(sh);
+                bool exact = rs.lease == r0.lease && rs.conflict == r0.conflict && rs.allowed == r0.allowed && rs.union == r0.union;
+                double rel = Math.Max(Math.Max(Math.Abs(rs.conflict - r0.conflict) / r0.conflict, Math.Abs(rs.allowed - r0.allowed) / r0.allowed), Math.Abs(rs.union - r0.union) / r0.union);
+                Console.WriteLine($"SETBACK shift {sh}: bit identical {exact}, largest relative difference {rel:E1}");
+                Assert.True(rel <= 1e-11, $"shift {sh}: relative difference {rel}");
+            }
+            var rUnion = r0.restrictedU; var lease0 = r0.leaseP; var allowed0 = r0.allowedP; var conflict0 = r0.conflictP;
+            // oracle: inside an area (outer and not in a hole) or within the set-back of any boundary segment (rings and holes) or line
+            var b = Bounds(lease0); var rnd = new Random(23); int bad = 0, n2 = 0;
             var segs = new List<(Vector2d a, Vector2d b, double d)>();
-            foreach (var l in lines) for (int i = 0; i + 1 < l.pts.Count; ++i) segs.Add((l.pts[i], l.pts[i + 1], l.d));
-            foreach (var a in areas) for (int i = 0; i < a.poly.VertexCount; ++i) segs.Add((a.poly[i], a.poly[(i + 1) % a.poly.VertexCount], a.d));
+            Vector2d Sq(Vector2d v) => new Vector2d(Q(v.x), Q(v.y));
+            foreach (var l in lines0) for (int i = 0; i + 1 < l.pts.Count; ++i) segs.Add((Sq(l.pts[i]), Sq(l.pts[i + 1]), l.d));
+            foreach (var a in r0.areas) foreach (var ring in new[] { a.gp.Outer }.Concat(a.gp.Holes)) for (int i = 0; i < ring.VertexCount; ++i) segs.Add((ring[i], ring[(i + 1) % ring.VertexCount], a.d));
             segs = segs.Where(sg => Math.Max(Math.Min(sg.a.x, sg.b.x) - (b.Max.x + 700), (b.Min.x - 700) - Math.Max(sg.a.x, sg.b.x)) <= 0 && Math.Max(Math.Min(sg.a.y, sg.b.y) - (b.Max.y + 700), (b.Min.y - 700) - Math.Max(sg.a.y, sg.b.y)) <= 0).ToList();
             while (n2 < 20000) {
                 var p = new Vector2d(b.Min.x + rnd.NextDouble() * b.Width, b.Min.y + rnd.NextDouble() * b.Height);
-                bool inA = false; foreach (var a in areas) if (a.poly.Contains(p)) { inA = true; break; }
-                bool expect = inA; bool near = false;
+                bool expect = false;
+                foreach (var a in r0.areas) if (a.gp.Outer.Contains(p) && !a.gp.Holes.Any(h => h.Contains(p))) { expect = true; break; }
+                bool near = false;
                 foreach (var sg in segs) {
                     double d = SegDist(p, sg.a, sg.b);
                     if (Math.Abs(d - sg.d) < sg.d / 1000.0 + 0.2) { near = true; break; }
                     if (d <= sg.d) expect = true;
                 }
                 if (near) continue;
-                ++n2; if (Inside(rUnion.Polygons, p) != expect) ++bad;
+                ++n2; if (Inside(rUnion, p) != expect) ++bad;
             }
             Assert.True(bad == 0, $"{bad} of {n2} points of the restricted zone disagree with the distance oracle");
+            var allowed = new { Polygons = allowed0 }; var conflict = new { Polygons = conflict0 };
             // the allowed region as a constrained Delaunay triangulation
             foreach (var (name, region) in new[] { ("allowed", allowed.Polygons), ("conflict", conflict.Polygons) }) {
                 if (region.Count == 0) continue;
