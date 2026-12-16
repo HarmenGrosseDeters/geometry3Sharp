@@ -105,13 +105,17 @@ jobs:
     steps:
       - name: 'Build fTetWild (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libgmp-dev cmake build-essential
+          sudo apt-get update -q && sudo apt-get install -y -q libgmp-dev build-essential
+          # (the dependencies of fTetWild use FetchContent_Populate, which CMake 3.30 and later refuse by policy: an older CMake builds them as they are)
+          python3 -m pip install --user -q "cmake==3.28.3"
+          export PATH="$HOME/.local/bin:$PATH"
+          cmake --version
           git clone -q https://github.com/wildmeshing/fTetWild "$RUNNER_TEMP/ftetwild"
           git -C "$RUNNER_TEMP/ftetwild" checkout -q 8118f810478e0e65a7bf2d8cecdc5e203a876e97   # pinned (upstream HEAD of 2026-12-16)
           mkdir -p "$GITHUB_WORKSPACE/ftw"
           git -C "$RUNNER_TEMP/ftetwild" rev-parse HEAD | sed 's/^/ftetwild /' > "$GITHUB_WORKSPACE/ftw/ftetwild_sha.txt"
           cd "$RUNNER_TEMP/ftetwild"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_POLICY_DEFAULT_CMP0169=OLD
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build -j "$(nproc)"
           BIN="$(find build -type f -perm -u+x \( -iname 'FloatTetwild_bin' -o -iname 'FloatTetwild*' \) ! -name '*.so' ! -name '*.a' | head -1)"
           [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
