@@ -100,13 +100,13 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> exact volume of a layer solid = sum over grid triangles of area x mean thickness (thickness is linear on a triangle) </summary>
-        static double PrismOracle(GeoLayer l)
+        static double PrismOracle(GeoLayer l, bool clampVertices = false)
         {
             double cell2 = l.Top.Cell * l.Top.Cell, s = 0;
             for (int j = 0; j + 1 < l.Top.Ny; ++j)
                 for (int i = 0; i + 1 < l.Top.Nx; ++i) {
                     int q00 = j * l.Top.Nx + i, q10 = q00 + 1, q01 = q00 + l.Top.Nx, q11 = q01 + 1;
-                    double T(int q) => l.Top.Z[q] - (l.Base != null ? l.Base.Z[q] : l.Top.Z[q] - GeologyModel.FloorBelowM);
+                    double T(int q) { double t = l.Top.Z[q] - (l.Base != null ? l.Base.Z[q] : l.Top.Z[q] - GeologyModel.FloorBelowM); return clampVertices ? Math.Max(0.0, t) : t; }
                     s += 0.5 * cell2 * (T(q00) + T(q10) + T(q11)) / 3.0 + 0.5 * cell2 * (T(q00) + T(q11) + T(q01)) / 3.0;
                 }
             return s;
@@ -195,6 +195,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BaseAboveTop_IsCollapsedToZeroThickness_AndMatchesTheClampedOracle()
+        {
+            int n = 9; var m = BoxModel(100.0, n, n); var l = m.Layers[0];
+            for (int j = 2; j <= 5; ++j) for (int i = 3; i <= 6; ++i) l.Base.Z[j * n + i] = (float)(l.Top.Z[j * n + i] + 15.0);   // an inverted patch: base 15 m above top
+            var solid = m.BuildLayerSolid(0);
+            AssertClosedManifold(solid, "inverted patch");
+            double oracle = PrismOracle(l, clampVertices: true);
+            Assert.True(Math.Abs(Volume(solid) - oracle) <= 1e-9 * oracle, $"{Volume(solid)} vs {oracle}");
+            Assert.True(oracle > PrismOracle(l), "the unclamped oracle would be smaller (negative thickness), the solid never is");
+        }
+
+        [Fact]
         public void AssumedGeology_FoldedAndFaulted_LayerSolidsAreExactAndWindingAgrees()
         {
             var store = DgmTileStore.CreateFlatForTest(tiles: 2);
@@ -251,10 +263,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Trait("Category", "Nightly")]
-        [Fact]
+        [RealDataFact]
         public void Real_Hambach_SeamSolids_Winding_Tets_AndRemainingSeam()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // needs the NRW download, see issue 2960
             var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
             double cell = double.Parse(Environment.GetEnvironmentVariable("G3_GEO_CELL") ?? "50", System.Globalization.CultureInfo.InvariantCulture);
             var model = GeologyModel.BuildAssumed(store, new GeologyModel.AssumedOptions { CellM = cell, FoldAmplitudeM = 8.0, SecondFaultThrowM = 12.0 });
@@ -326,10 +337,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Trait("Category", "Nightly")]
-        [Fact]
+        [RealDataFact]
         public void Real_Hambach_SeamTets_VolumeAndBoundary()
         {
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;
             var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
             var model = GeologyModel.BuildAssumed(store, new GeologyModel.AssumedOptions { CellM = 200.0, FoldAmplitudeM = 8.0, SecondFaultThrowM = 12.0 });
             for (int k = 0; k < model.Layers.Count; ++k) {
@@ -337,7 +347,8 @@ namespace geometry3Sharp.Tests
                 var solid = model.BuildLayerSolid(k);
                 double th = PrismOracle(model.Layers[k]) / (store.WidthMetres * store.HeightMetres);
                 Console.WriteLine($"GEO H3 {model.Layers[k].Name}: {solid.TriangleCount} triangles, mean thickness {th:F1} m, window {store.WidthMetres:F0} m");
-                TetProbe(solid, 20000, 1.0, 40.0, 1600.0, model.Layers[k].Name + " zScale 1");
+                var first = TetProbe(solid, 20000, 1.0, 40.0, 1600.0, model.Layers[k].Name + " zScale 1");
+                Assert.True(first.ok && first.inverted == 0, "tet mesh valid (the drift is the defect of issue 2964 and is reported, not asserted)");
                 foreach (double ra in new[] { 300.0, 1000.0, 3000.0 })
                     foreach (int tt in new[] { 20000, 200000 })
                         TetProbe(solid, tt, 1.0, ra, ra * 40.0, model.Layers[k].Name + $" alpha 1/{ra} target {tt}");
@@ -345,14 +356,15 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> procedural repro for the library issue: a box slab (no terrain, no download) through MeshTetrahedralization, volume drift and boundary deviation reported </summary>
-        [Trait("Category", "Nightly")]
+        /// <summary> procedural repro for issue 2964 (a thin slab, no terrain, no download): the tet mesh must be valid; the drift and the boundary deviation are reported, not asserted (they are the defect) </summary>
         [Fact]
-        public void Procedural_ThinSlabTets_ReportDriftAndBoundaryDeviation()
+        public void Procedural_ThinSlabTets_AreValid_AndReportDriftAndBoundaryDeviation()
         {
-            var m = BoxModel(500.0, 13, 13);                      // 6000 x 6000 x 70 m, flat: the exact answer is trivial
+            var m = BoxModel(250.0, 7, 7);                      // 1500 x 1500 x 70 m, the aspect of a seam
             var solid = m.BuildLayerSolid(0);
-            foreach (double ra in new[] { 40.0, 300.0, 1000.0 }) TetProbe(solid, 20000, 1.0, ra, ra * 40.0, $"box 6000x6000x70 alpha 1/{ra}");
+            var (ok, ms, tets, drift, inverted, devOut, devIn) = TetProbe(solid, 3000, 1.0, 300.0, 300.0 * 40.0, "box 1500x1500x70 alpha 1/300");
+            Assert.True(ok); Assert.True(tets > 100); Assert.Equal(0, inverted);
+            Assert.True(!double.IsNaN(drift) && Math.Abs(drift) < 0.5 && devOut < 70.0 && devIn < 70.0, $"drift {drift}, deviations {devOut}/{devIn}");   // sanity bound only; see 2964 for the measured defect
         }
     }
 }
