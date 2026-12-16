@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
                 $"expected Success within MaxPieces=30000, got {op.Status}: {op.Error}");
             Assert.True(op.BooleanPatches < 4000, $"expected < 4000 patches after 2-chain cancellation, got {op.BooleanPatches}");
             AssertCleanClosedValid(op.Result, "box-cyl Outward");
-            Assert.Equal("DFEC00CAD8D30C5C", MeshSha256(op.Result));
+            Assert.Equal("EC01E31DF51EC3E5", MeshSha256(op.Result));
         }
 
         [Fact]
@@ -100,15 +100,15 @@ namespace geometry3Sharp.Tests
             DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "B56B0F4C8FA4B66A"),
-                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "6838A5424C8B0366"),
-                ("box_in_ml4", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "A46FF66569F6EBD6"),
-                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "B2FB3CE7E4828550"),
-                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "6EFC3E197BC6E998"),
-                ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "92ACAF81AFC0CBA2"),
-                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "736164517666D2FB"),
+                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "C7CD497EAA6AC7A1"),
+                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "965DA1697D3EB2FE"),
+                ("box_in_ml4", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "FDA1013F3660F182"),
+                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "4099E91470C7391E"),
+                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "F42988CE7B14D3DC"),
+                ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "41389D3A7A3F0AD1"),
+                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "4C5E518C02FC5A08"),
                 ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "73AA107F390E2A02"),
-                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "6CB171B8B7AEBC11"),
+                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "1C0C128682F3E891"),
             };
 
             foreach (var c in cases) {
@@ -145,8 +145,8 @@ namespace geometry3Sharp.Tests
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "323FA8CAE0FB77D5"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "DFEC00CAD8D30C5C"),
+                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "01564CC3080833E7"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "EC01E31DF51EC3E5"),
             };
 
             foreach (var c in cases) {
@@ -363,8 +363,8 @@ namespace geometry3Sharp.Tests
         // min-degree removal order, and C1 strictly convex Voronoi corners where unrounded SymDiff <= 8*ulp*area
         // and MiteredOffsetOracle passes).
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "414008A0D3C98683")]
-        [InlineData(1030113, "E88D2879AC500A2C")]
+        [InlineData(1030101, "883CE02C1C7B23ED")]
+        [InlineData(1030113, "A2FA29B3F5461ADE")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndPinnedHashes(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);

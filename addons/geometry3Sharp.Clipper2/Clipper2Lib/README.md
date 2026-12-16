@@ -74,6 +74,11 @@ Software License 1.0 ([LICENSE_1_0.txt](LICENSE_1_0.txt), copied from `CSharp/Nu
   from the 3-point one by the rounding of the miter point (3 grid units, more at the tip of a thin spike of the result:
   about 3 / sin(half the tip angle)); results without such a join (convex rings, the grids of the benchmark) are bit for
   bit the same. Measured on simple rings and open paths (the tests, and a 40 000-case sweep of the review, also Square and Bevel joins, negative deltas, holes, duplicate points): a vertex can differ more where the 3-point result rounds two nearly parallel edges (turns below 3 degrees; the single point is the more accurate one there). Not claimed: raw rings that cross themselves, where the 3-point loops also cancel the winding of non-adjacent overlaps and the regions can differ a lot (the adapter resolves polygons into disjoint regions first; self-crossing polylines agree to 1e-5 of the area). A raw offset is also counted (`RawVertexCount`, internal, for the tests `Clipper2InnerJoinTests`).
+- #2743 (2026-12-13, exact 192-bit arithmetic & planar post-repair; see `docs/perf/REAL_DATA_2D_THINGI10K.md`):
+  `Clipper.Core.cs` adds `Int192` and exact error-bounded `double` fast filters for `RoundAddMulDivToEven`, `TopX`,
+  `GetLineIntersectPt`, `SegsIntersect`, and `ExactTwiceArea` (with `Int64` saturation on extrapolated `DoHorizontal` slopes).
+  `Clipper.Engine.cs` uses exact areas/slopes in `TopX`, `DoSplitOp`, and `TryMicroFix`, and runs internal `ClipperPlanarRepair`
+  (`Clipper.PlanarRepair.cs`: `HasDefect`, `RepairPaths`, `RepairTree`) after `Execute` to resolve residual crossings via single-pass Hobby (1999) integer-grid snap-rounding (L_inf <= 0.5 grid-unit drift) and DCEL extraction.
 - `.editorconfig` here silences CS8632: upstream compiles with `<Nullable>enable</Nullable>`, this package does not,
   and the annotations of the files without a `#nullable` directive only warn; they do not change the compiled code.
 - Behaviour: `tests/geometry3Sharp.Clipper2.Tests/Clipper2VendoredDifferentialTests.cs` runs these sources and the

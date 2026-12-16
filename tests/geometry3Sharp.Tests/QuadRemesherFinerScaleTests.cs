@@ -177,7 +177,9 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
+        // Slow: 3-6.5 s a frame alone (the quad finer-scale ladder runs the refused input at the finer scale once per frame; #1928)
         [Theory, MemberData(nameof(Frames))]
+        [Trait("Category", "Slow")]
         public void FinerRun_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);

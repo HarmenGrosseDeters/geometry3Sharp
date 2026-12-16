@@ -1,0 +1,133 @@
+=== ROUND 3 PART 1 FAILURE DIAGNOSIS ===
+Mesh source directory checked cleanly; zero library changes.
+
+## PART 1A: 3 WORST RawVoronoi iso1x -> iso2x RELATIVE DRIFT CAD MODELS (118916, 1501547, 985343)
+
+### Model id=118916 (cleanTris=4746, diag=77.2593, delta/diag=0.01)
+- Remesh: iso1x tris=5156, verts=2566, hIso1/diag=0.02985, edgeLen/diag min/med/p90/max=(0.00118/0.02745/0.03792/0.10873)
+- Remesh: iso2x tris=11564, verts=5770, hIso2/diag=0.02111, edgeLen/diag min/med/p90/max=(0.00023/0.01945/0.02904/0.20026)
+- iso1x RawPre: sites=2571, N=7892, F=5307, S=1, C=2, Rc=0, B=3, Betti=(1,7,2)
+- iso1x RawBase: N=7615, F=5044, S=1(sm=0/lg=1), C=8, Rc=0, B=9, Betti=(1,7,2)
+- iso2x RawPre: sites=5986, N=18495, F=12493, S=1, C=2, Rc=0, B=3, Betti=(1,7,1)
+- iso2x RawBase: N=17628, F=11687, S=1(sm=0/lg=1), C=53, Rc=0, B=54, Betti=(1,7,1)
+- Matching threshold tau = max(0.02, 4*hIso1/diag) = 0.1194*diag:
+  * MATCHED (1-to-1): 9 branches
+  * VANISHED (iso1x-only): total=0 (LargeS=0, SmallS=0, Curve=0 | geomAbsent=0, repartitionedWithinTau=0)
+  * APPEARED (iso2x-only): total=45 (LargeS=0, SmallS=0, Curve=45 | geomAbsent=0, repartitionedWithinTau=45)
+  * MATCHED (iso1x side) (n=9): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0063/0.0075/0.0096) | hLoc/diag med=0.0282 | r/hLoc p10/med/p90=(0.23/0.25/0.34), r/hIso med=0.25, r<hLoc=9/9, r<2*hLoc=9/9 | lam/hLoc med=0.66, sepMed=148.4deg (sep<45=0/9) | maxHausToOtherComplex/diag med=0.0053
+  * VANISHED (iso1x-only): n=0
+  * APPEARED (iso2x-only) (n=45): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0017/0.0054/0.0095) | hLoc/diag med=0.0195 | r/hLoc p10/med/p90=(0.10/0.28/0.46), r/hIso med=0.26, r<hLoc=45/45, r<2*hLoc=45/45 | lam/hLoc med=0.68, sepMed=149.8deg (sep<45=0/45) | maxHausToOtherComplex/diag med=0.0112
+  - Top 12 APPEARED (iso2x-only) branches (sorted by |NodeCount| desc, then r_med/h_local asc):
+    idx | kind       | N/ F/ E | r/diag(min/med/max)     | hLoc/d  | r/hLoc | r/hIso | lam/d  | lam/h | sepDeg | maxDToOther | status
+     29 | CurveBranch |  4/ 0/ 3 | 0.0012/0.0030/0.0044 | 0.01934 |   0.15 |   0.14 | 0.0070 |  0.36 |  116.2 |      0.0133 | REPART_ON_SHEET
+     14 | CurveBranch |  4/ 0/ 1 | 0.0008/0.0068/0.0070 | 0.01866 |   0.36 |   0.32 | 0.0147 |  0.79 |  166.9 |      0.0146 | REPART_ON_SHEET
+     39 | CurveBranch |  4/ 0/ 1 | 0.0067/0.0150/0.0150 | 0.01996 |   0.75 |   0.71 | 0.0173 |  0.87 |  154.7 |      0.0113 | REPART_ON_SHEET
+     19 | CurveBranch |  3/ 0/ 2 | 0.0025/0.0027/0.0038 | 0.02249 |   0.12 |   0.13 | 0.0164 |  0.73 |  160.7 |      0.0100 | REPART_ON_SHEET
+     46 | CurveBranch |  3/ 0/ 2 | 0.0015/0.0035/0.0109 | 0.01974 |   0.18 |   0.17 | 0.0130 |  0.66 |  156.8 |      0.0120 | REPART_ON_SHEET
+     16 | CurveBranch |  3/ 0/ 2 | 0.0032/0.0097/0.0099 | 0.02097 |   0.46 |   0.46 | 0.0118 |  0.56 |  152.6 |      0.0091 | REPART_ON_SHEET
+      6 | CurveBranch |  3/ 0/ 1 | 0.0040/0.0096/0.0096 | 0.01984 |   0.48 |   0.45 | 0.0173 |  0.87 |  165.0 |      0.0087 | REPART_ON_SHEET
+     21 | CurveBranch |  3/ 0/ 1 | 0.0017/0.0124/0.0127 | 0.02116 |   0.59 |   0.59 | 0.0199 |  0.94 |  149.8 |      0.0109 | REPART_ON_SHEET
+     25 | CurveBranch |  2/ 0/ 1 | 0.0005/0.0011/0.0017 | 0.01928 |   0.06 |   0.05 | 0.0070 |  0.37 |  159.3 |      0.0106 | REPART_ON_SHEET
+     27 | CurveBranch |  2/ 0/ 1 | 0.0015/0.0016/0.0017 | 0.01934 |   0.08 |   0.08 | 0.0069 |  0.36 |  152.8 |      0.0143 | REPART_ON_SHEET
+     31 | CurveBranch |  2/ 0/ 1 | 0.0012/0.0017/0.0022 | 0.02031 |   0.09 |   0.08 | 0.0083 |  0.41 |  152.3 |      0.0096 | REPART_ON_SHEET
+     53 | CurveBranch |  2/ 0/ 1 | 0.0013/0.0015/0.0017 | 0.01663 |   0.09 |   0.07 | 0.0120 |  0.72 |  139.3 |      0.0110 | REPART_ON_SHEET
+
+### Model id=1501547 (cleanTris=9248, diag=84.2658, delta/diag=0.01)
+- Remesh: iso1x tris=7914, verts=3953, hIso1/diag=0.02794, edgeLen/diag min/med/p90/max=(0.00004/0.02083/0.03267/0.12545)
+- Remesh: iso2x tris=14756, verts=7374, hIso2/diag=0.01976, edgeLen/diag min/med/p90/max=(0.00004/0.01781/0.02612/0.18907)
+- iso1x RawPre: sites=3970, N=12657, F=8664, S=1, C=9, Rc=1, B=9, Betti=(1,9,0)
+- iso1x RawBase: N=8679, F=5669, S=1(sm=0/lg=1), C=52, Rc=6, B=47, Betti=(1,9,0)
+- iso2x RawPre: sites=7451, N=23796, F=16287, S=1, C=36, Rc=18, B=19, Betti=(1,64,41)
+- iso2x RawBase: N=18290, F=12113, S=37(sm=2/lg=35), C=166, Rc=11, B=192, Betti=(1,64,41)
+- Matching threshold tau = max(0.02, 4*hIso1/diag) = 0.1118*diag:
+  * MATCHED (1-to-1): 46 branches
+  * VANISHED (iso1x-only): total=1 (LargeS=0, SmallS=0, Curve=1 | geomAbsent=0, repartitionedWithinTau=1)
+  * APPEARED (iso2x-only): total=146 (LargeS=29, SmallS=1, Curve=116 | geomAbsent=0, repartitionedWithinTau=146)
+  * MATCHED (iso1x side) (n=46): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0011/0.0043/0.0067) | hLoc/diag med=0.0260 | r/hLoc p10/med/p90=(0.04/0.17/0.25), r/hIso med=0.16, r<hLoc=45/46, r<2*hLoc=46/46 | lam/hLoc med=0.64, sepMed=151.1deg (sep<45=0/46) | maxHausToOtherComplex/diag med=0.0071
+  * VANISHED (iso1x-only) (n=1): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0055/0.0055/0.0055) | hLoc/diag med=0.0255 | r/hLoc p10/med/p90=(0.21/0.21/0.21), r/hIso med=0.20, r<hLoc=1/1, r<2*hLoc=1/1 | lam/hLoc med=0.63, sepMed=132.6deg (sep<45=0/1) | maxHausToOtherComplex/diag med=0.0057
+  * APPEARED (iso2x-only) (n=146): medNodes=3.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0022/0.0059/0.0613) | hLoc/diag med=0.0175 | r/hLoc p10/med/p90=(0.11/0.49/3.17), r/hIso med=0.30, r<hLoc=97/146, r<2*hLoc=121/146 | lam/hLoc med=0.88, sepMed=142.3deg (sep<45=0/146) | maxHausToOtherComplex/diag med=0.0265
+  - Top 1 VANISHED (iso1x-only) branches (sorted by |NodeCount| desc, then r_med/h_local asc):
+    idx | kind       | N/ F/ E | r/diag(min/med/max)     | hLoc/d  | r/hLoc | r/hIso | lam/d  | lam/h | sepDeg | maxDToOther | status
+     45 | CurveBranch |  2/ 0/ 1 | 0.0047/0.0055/0.0063 | 0.02548 |   0.21 |   0.20 | 0.0162 |  0.63 |  132.6 |      0.0057 | REPART_ON_SHEET
+  - Top 12 APPEARED (iso2x-only) branches (sorted by |NodeCount| desc, then r_med/h_local asc):
+    idx | kind       | N/ F/ E | r/diag(min/med/max)     | hLoc/d  | r/hLoc | r/hIso | lam/d  | lam/h | sepDeg | maxDToOther | status
+    146 | CurveBranch | 33/ 0/ 2 | 0.0000/0.0829/0.0831 | 0.01919 |   4.32 |   4.20 | 0.0832 |  4.34 |  174.1 |      0.0326 | REPART_ON_SHEET
+    141 | CurveBranch | 32/ 0/ 1 | 0.0507/0.0829/0.0831 | 0.01915 |   4.33 |   4.20 | 0.0832 |  4.35 |  174.2 |      0.0126 | REPART_ON_SHEET
+    100 | CurveBranch | 31/ 0/ 2 | 0.0000/0.0828/0.0831 | 0.02090 |   3.96 |   4.19 | 0.0833 |  3.99 |  174.4 |      0.0359 | REPART_ON_SHEET
+    104 | CurveBranch | 25/ 0/ 3 | 0.0018/0.0829/0.0831 | 0.02136 |   3.88 |   4.20 | 0.0832 |  3.90 |  168.2 |      0.0408 | REPART_ON_SHEET
+    143 | CurveBranch | 16/ 0/ 3 | 0.0018/0.0735/0.0758 | 0.02583 |   2.85 |   3.72 | 0.0507 |  1.96 |   95.5 |      0.0522 | REPART_ON_SHEET
+     72 | CurveBranch | 16/ 0/ 1 | 0.0018/0.0828/0.0830 | 0.02035 |   4.07 |   4.19 | 0.0738 |  3.63 |  170.5 |      0.0465 | REPART_ON_SHEET
+    189 | CurveBranch | 15/ 0/ 7 | 0.0018/0.0027/0.0204 | 0.01779 |   0.15 |   0.14 | 0.0114 |  0.64 |  165.4 |      0.0520 | REPART_ON_SHEET
+     54 | CurveBranch | 14/ 0/ 8 | 0.0016/0.0018/0.0194 | 0.01982 |   0.09 |   0.09 | 0.0115 |  0.58 |  165.4 |      0.0500 | REPART_ON_SHEET
+     60 | CurveBranch | 11/ 0/ 5 | 0.0000/0.0018/0.0202 | 0.02077 |   0.09 |   0.09 | 0.0118 |  0.57 |  165.4 |      0.0515 | REPART_ON_SHEET
+    180 | CurveBranch | 11/ 0/ 2 | 0.0000/0.0566/0.0581 | 0.01661 |   3.41 |   2.87 | 0.0406 |  2.45 |  112.9 |      0.0259 | REPART_ON_SHEET
+     19 | LargeSheet | 10/ 7/14 | 0.0000/0.0046/0.0138 | 0.01111 |   0.42 |   0.23 | 0.0079 |  0.71 |   82.2 |      0.0303 | REPART_ON_SHEET
+    132 | CurveBranch | 10/ 0/ 4 | 0.0018/0.0115/0.0701 | 0.01687 |   0.68 |   0.58 | 0.0179 |  1.06 |  166.8 |      0.0429 | REPART_ON_SHEET
+
+### Model id=985343 (cleanTris=12056, diag=258.7964, delta/diag=0.01)
+- Remesh: iso1x tris=5034, verts=2477, hIso1/diag=0.03197, edgeLen/diag min/med/p90/max=(0.00073/0.03039/0.03748/0.06376)
+- Remesh: iso2x tris=10938, verts=5429, hIso2/diag=0.02261, edgeLen/diag min/med/p90/max=(0.00073/0.01976/0.02415/0.05999)
+- iso1x RawPre: sites=2477, N=7419, F=4818, S=2, C=30, Rc=10, B=22, Betti=(1,36,1)
+- iso1x RawBase: N=736, F=23, S=11(sm=9/lg=2), C=486, Rc=0, B=497, Betti=(1,36,1)
+- iso2x RawPre: sites=5429, N=16420, F=10909, S=1, C=5, Rc=3, B=3, Betti=(1,29,0)
+- iso2x RawBase: N=2495, F=74, S=27(sm=18/lg=9), C=1394, Rc=0, B=1421, Betti=(1,29,0)
+- Matching threshold tau = max(0.02, 4*hIso1/diag) = 0.1279*diag:
+  * MATCHED (1-to-1): 497 branches
+  * VANISHED (iso1x-only): total=0 (LargeS=0, SmallS=0, Curve=0 | geomAbsent=0, repartitionedWithinTau=0)
+  * APPEARED (iso2x-only): total=924 (LargeS=0, SmallS=8, Curve=916 | geomAbsent=0, repartitionedWithinTau=924)
+  * MATCHED (iso1x side) (n=497): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0009/0.0016/0.0019) | hLoc/diag med=0.0309 | r/hLoc p10/med/p90=(0.03/0.05/0.07), r/hIso med=0.05, r<hLoc=497/497, r<2*hLoc=497/497 | lam/hLoc med=0.67, sepMed=77.0deg (sep<45=179/497) | maxHausToOtherComplex/diag med=0.0123
+  * VANISHED (iso1x-only): n=0
+  * APPEARED (iso2x-only) (n=924): medNodes=2.0, preOvlpMed=1.0 | r/diag p10/med/p90=(0.0007/0.0013/0.0016) | hLoc/diag med=0.0203 | r/hLoc p10/med/p90=(0.04/0.07/0.08), r/hIso med=0.06, r<hLoc=924/924, r<2*hLoc=924/924 | lam/hLoc med=0.64, sepMed=81.2deg (sep<45=205/924) | maxHausToOtherComplex/diag med=0.0290
+  - Top 12 APPEARED (iso2x-only) branches (sorted by |NodeCount| desc, then r_med/h_local asc):
+    idx | kind       | N/ F/ E | r/diag(min/med/max)     | hLoc/d  | r/hLoc | r/hIso | lam/d  | lam/h | sepDeg | maxDToOther | status
+    1211 | CurveBranch |  8/ 0/ 7 | 0.0001/0.0003/0.0016 | 0.02024 |   0.02 |   0.02 | 0.0113 |  0.56 |  151.6 |      0.0697 | REPART_ON_SHEET
+      0 | SmallSheet |  8/ 1/ 8 | 0.0003/0.0011/0.0015 | 0.02052 |   0.05 |   0.05 | 0.0120 |  0.59 |  137.3 |      0.0395 | REPART_ON_SHEET
+     24 | SmallSheet |  8/ 1/ 8 | 0.0010/0.0013/0.0014 | 0.02150 |   0.06 |   0.06 | 0.0125 |  0.58 |  139.9 |      0.0585 | REPART_ON_SHEET
+    155 | CurveBranch |  7/ 0/ 6 | 0.0001/0.0005/0.0017 | 0.01928 |   0.03 |   0.02 | 0.0118 |  0.61 |  164.5 |      0.0356 | REPART_ON_SHEET
+    354 | CurveBranch |  7/ 0/ 6 | 0.0002/0.0008/0.0016 | 0.01286 |   0.07 |   0.04 | 0.0105 |  0.82 |  158.2 |      0.0289 | REPART_ON_SHEET
+    724 | CurveBranch |  7/ 0/ 6 | 0.0001/0.0015/0.0017 | 0.01936 |   0.08 |   0.07 | 0.0123 |  0.64 |  151.4 |      0.0290 | REPART_ON_SHEET
+    735 | CurveBranch |  6/ 0/ 5 | 0.0007/0.0011/0.0016 | 0.02036 |   0.05 |   0.05 | 0.0134 |  0.66 |  139.1 |      0.0449 | REPART_ON_SHEET
+    863 | CurveBranch |  6/ 0/ 5 | 0.0005/0.0011/0.0013 | 0.02040 |   0.05 |   0.05 | 0.0131 |  0.64 |  163.6 |      0.0488 | REPART_ON_SHEET
+    405 | CurveBranch |  6/ 0/ 5 | 0.0000/0.0009/0.0016 | 0.01471 |   0.06 |   0.04 | 0.0107 |  0.73 |  156.3 |      0.0142 | REPART_ON_SHEET
+    1336 | CurveBranch |  6/ 0/ 5 | 0.0002/0.0015/0.0017 | 0.02098 |   0.07 |   0.06 | 0.0124 |  0.59 |  159.7 |      0.0288 | REPART_ON_SHEET
+    1225 | CurveBranch |  6/ 0/ 5 | 0.0005/0.0013/0.0017 | 0.01747 |   0.07 |   0.06 | 0.0108 |  0.62 |  145.6 |      0.0276 | REPART_ON_SHEET
+    517 | CurveBranch |  6/ 0/ 5 | 0.0003/0.0016/0.0017 | 0.01852 |   0.09 |   0.07 | 0.0125 |  0.67 |  164.8 |      0.0311 | REPART_ON_SHEET
+
+## PART 1B: MODEL 89518 (rb1=4 < sb1=5 AT iso2x)
+
+Model 89518 diag=103.446017, delta(1%)=1.034460, hIso1=4.793678 (0.04634*d), hIso2=3.389642 (0.03277*d), hIso4=2.396839 (0.02317*d)
+- Summary across baselines and Ablations B, C, D, E:
+  * clean                      | tris= 1048 closed=True manif=True hMed/d=0.03842 solidB=(1,5,0) primalTetB=(1,5,0) | preB=(1,5,0) baseB=(1,5,0) | sites=1298 tets=3861 ffFlip=  0 rejDeg2= 805 mptRej=   0 | MWT min/med=(0.1624/4.2566) diagFrac=(0.0016/0.0411)
+  * iso1x                      | tris= 1422 closed=True manif=True hMed/d=0.04245 solidB=(1,5,0) primalTetB=(1,4,0) | preB=(1,5,0) baseB=(1,5,0) | sites= 703 tets=2058 ffFlip=  0 rejDeg2= 400 mptRej=   0 | MWT min/med=(0.0005/4.0621) diagFrac=(0.0000/0.0393)
+  * iso2x (baseline)           | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,1,0) | preB=(1,4,0) baseB=(1,4,0) | sites=1432 tets=4345 ffFlip=  0 rejDeg2= 767 mptRej=   0 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x [AblB SkipFF]        | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,1,0) | preB=(1,4,0) baseB=(1,4,0) | sites=1432 tets=4345 ffFlip=  0 rejDeg2= 767 mptRej=   0 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x [AblC MultiPt+FF]    | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,3,0) | preB=(1,7,0) baseB=(1,7,0) | sites=1432 tets=4311 ffFlip=  0 rejDeg2= 767 mptRej=  34 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x [AblC MultiPt NoFF]  | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,3,0) | preB=(1,7,0) baseB=(1,7,0) | sites=1432 tets=4311 ffFlip=  0 rejDeg2= 767 mptRej=  34 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x [AblD ForceSubdiv2]  | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,3,0) | preB=(1,6,0) baseB=(1,6,0) | sites=5752 tets=17891 ffFlip=  1 rejDeg2=2906 mptRej=   0 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x [AblD ForceSubdiv3]  | tris= 2880 closed=True manif=True hMed/d=0.03011 solidB=(1,5,0) primalTetB=(1,8,0) | preB=(1,5,0) baseB=(1,5,0) | sites=12952 tets=40433 ffFlip=  2 rejDeg2=6198 mptRej=   0 | MWT min/med=(0.1905/4.0593) diagFrac=(0.0018/0.0392)
+  * iso2x_mid4 (exact surf)    | tris=11520 closed=True manif=True hMed/d=0.01505 solidB=(1,5,0) primalTetB=(1,3,0) | preB=(1,6,0) baseB=(1,6,0) | sites=5752 tets=17891 ffFlip=  1 rejDeg2=2906 mptRej=   0 | MWT min/med=(0.0952/4.0602) diagFrac=(0.0009/0.0392)
+  * iso4x (reprojected)        | tris= 5654 closed=True manif=True hMed/d=0.02180 solidB=(1,5,0) primalTetB=(1,5,0) | preB=(1,5,0) baseB=(1,5,0) | sites=2854 tets=8863 ffFlip=  0 rejDeg2=1635 mptRej=   0 | MWT min/med=(0.0449/4.0584) diagFrac=(0.0004/0.0392)
+
+- H_1 Shortest Cycle Basis (`iso1x` 5 loops vs `iso2x` 4 loops):
+  iso1x: 5 independent H_1 loops:
+    L0: edges= 40 nodes= 40 len=57.383 (0.5547*d) ctr=(-7.155,-35.511,2.068) bbox=([-14.49,-41.92,0.79]..[0.40,-27.13,3.60]) rMin/Med/Max=(0.4674/1.6512/2.0333) rMin/d=0.00452 hMin/Med=(3.8325/4.4983) rMin/hMin=0.12 sepMin=117.9
+    L1: edges= 57 nodes= 57 len=79.947 (0.7728*d) ctr=(7.318,29.898,6.531) bbox=([-0.09,16.97,0.88]..[16.52,40.55,11.43]) rMin/Med/Max=(0.8686/5.8496/11.2848) rMin/d=0.00840 hMin/Med=(2.6421/4.3552) rMin/hMin=0.33 sepMin=97.8
+    L2: edges= 55 nodes= 55 len=91.515 (0.8847*d) ctr=(0.686,7.875,27.524) bbox=([-1.28,0.15,9.59]..[2.27,14.34,40.56]) rMin/Med/Max=(1.6739/3.6149/10.0688) rMin/d=0.01618 hMin/Med=(3.3110/4.4665) rMin/hMin=0.51 sepMin=131.9
+    L3: edges= 50 nodes= 50 len=72.244 (0.6984*d) ctr=(7.485,-31.835,1.974) bbox=([-2.85,-42.24,0.82]..[15.68,-21.96,3.15]) rMin/Med/Max=(0.8191/1.6339/2.0057) rMin/d=0.00792 hMin/Med=(3.4179/4.6965) rMin/hMin=0.24 sepMin=125.9
+    L4: edges= 59 nodes= 59 len=83.743 (0.8095*d) ctr=(-5.053,28.936,6.923) bbox=([-15.13,16.92,1.25]..[1.98,41.44,11.43]) rMin/Med/Max=(0.8458/6.3453/11.2848) rMin/d=0.00818 hMin/Med=(3.0892/4.4906) rMin/hMin=0.27 sepMin=100.1
+  iso2x: 4 independent H_1 loops:
+    L0: edges= 67 nodes= 67 len=65.826 (0.6363*d) ctr=(-7.186,-33.345,2.045) bbox=([-15.44,-41.36,1.47]..[-0.77,-24.52,2.75]) rMin/Med/Max=(1.3081/1.8285/2.0266) rMin/d=0.01264 hMin/Med=(2.2285/3.2121) rMin/hMin=0.59 sepMin=120.5
+    L1: edges= 72 nodes= 72 len=67.958 (0.6569*d) ctr=(0.245,8.568,30.283) bbox=([-0.52,0.54,20.13]..[1.05,16.74,40.83]) rMin/Med/Max=(1.8395/3.6449/3.9997) rMin/d=0.01778 hMin/Med=(2.1752/3.2479) rMin/hMin=0.85 sepMin=122.8
+    L2: edges= 73 nodes= 73 len=72.938 (0.7051*d) ctr=(6.674,-30.620,1.963) bbox=([-0.94,-41.04,1.35]..[14.80,-18.94,2.66]) rMin/Med/Max=(1.3506/1.8281/2.0168) rMin/d=0.01306 hMin/Med=(2.3127/3.1921) rMin/hMin=0.58 sepMin=122.3
+    L3: edges= 71 nodes= 71 len=74.467 (0.7199*d) ctr=(-5.893,32.076,5.650) bbox=([-15.55,23.11,1.43]..[3.59,40.16,11.42]) rMin/Med/Max=(1.4115/4.8649/11.3692) rMin/d=0.01364 hMin/Med=(2.2460/3.2709) rMin/hMin=0.63 sepMin=95.9
+  - iso1x <-> iso2x H_1 loop matches:
+    iso1x L0 <-> iso2x L0 (curve Haus/diag = 0.0296, centroidDist/diag = 0.0209)
+    iso1x L3 <-> iso2x L2 (curve Haus/diag = 0.0329, centroidDist/diag = 0.0141)
+    iso1x L4 <-> iso2x L3 (curve Haus/diag = 0.0619, centroidDist/diag = 0.0337)
+    iso1x L2 <-> iso2x L1 (curve Haus/diag = 0.1040, centroidDist/diag = 0.0278)
+
+  >>> LOST LOOP IDENTIFIED: iso1x L1 (centroid=(7.318,29.898,6.531), len/diag=0.7728, rMin=0.8686, rMin/hIso2=0.256, rMin/hMin=0.33)
+    ROI clean     : surfTris= 604, MWT_min=0.1624 (0.00157*d), MWT_med=2.6535, RawPreNodesInRoi=1892 (CC_in=1684), minNodeRadius=0.0000 (0.00*hIso2)
+    ROI iso1x     : surfTris= 596, MWT_min=0.0042 (0.00004*d), MWT_med=7.5528, RawPreNodesInRoi=1013 (CC_in= 989), minNodeRadius=0.0055 (0.00*hIso2)
+    ROI iso2x     : surfTris=1088, MWT_min=0.3002 (0.00290*d), MWT_med=7.8493, RawPreNodesInRoi=1925 (CC_in=1882), minNodeRadius=0.0003 (0.00*hIso2)
+    Nearest clean loop to LOST iso1x L1: clean L4 (Haus/diag=0.1076, len/d=1.3070, rMin=0.2306, rMed=3.8092, rMin/hIso2=0.068)

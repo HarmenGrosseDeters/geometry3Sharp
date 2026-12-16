@@ -191,8 +191,8 @@ namespace g3.Clipper2
 
         static Path64 Oriented(Path64 path, bool positive)
         {
-            double area = Clipper.Area(path);
-            if ((positive && area < 0) || (!positive && area > 0))
+            Int192 twiceArea = InternalClipper.ExactTwiceArea(path);
+            if ((positive && twiceArea.Sign < 0) || (!positive && twiceArea.Sign > 0))
                 path.Reverse();
             return path;
         }
@@ -235,15 +235,15 @@ namespace g3.Clipper2
         /// </summary>
         internal List<GeneralPolygon2d> ToGeneralPolygons(PolyTree64 tree)
         {
-            var entries = new List<(Path64 path, double area, bool treeHole, int parent)>();
+            var entries = new List<(Path64 path, Int192 twiceArea, bool treeHole, int parent)>();
             void Collect(PolyPath64 node, int parent)
             {
                 for (int i = 0; i < node.Count; ++i) {
                     PolyPath64 child = node.Child(i);
-                    double area = Clipper.Area(child.Polygon);
-                    if (area == 0 && AllCollinear(child.Polygon)) { Collect(child, parent); continue; }   // bounds nothing: dropped
+                    Int192 twiceArea = InternalClipper.ExactTwiceArea(child.Polygon);
+                    if (twiceArea.IsZero && AllCollinear(child.Polygon)) { Collect(child, parent); continue; }   // bounds nothing: dropped
                     // hole or not by the depth among the kept paths (PolyPath64.IsHole counts a dropped path too)
-                    entries.Add((child.Polygon, area, parent >= 0 && !entries[parent].treeHole, parent));
+                    entries.Add((child.Polygon, twiceArea, parent >= 0 && !entries[parent].treeHole, parent));
                     Collect(child, entries.Count - 1);
                 }
             }
@@ -255,11 +255,11 @@ namespace g3.Clipper2
             int SmallestHolder(int i)
             {
                 if (positives == null)
-                    positives = Enumerable.Range(0, n).Where(j => entries[j].area > 0).OrderBy(j => entries[j].area).ToList();
+                    positives = Enumerable.Range(0, n).Where(j => entries[j].twiceArea.Sign > 0).OrderBy(j => entries[j].twiceArea).ToList();
                 var e = entries[i];
                 Rect64 box = Clipper.GetBounds(e.path);
                 foreach (int j in positives) {
-                    if (entries[j].area <= -e.area) continue;       // a hole is smaller than what holds it
+                    if (entries[j].twiceArea <= -e.twiceArea) continue;       // a hole is smaller than what holds it
                     Rect64 outer = Clipper.GetBounds(entries[j].path);
                     // the bounds with Contains' tolerance of one grid unit
                     if (box.left < outer.left - 1 || box.right > outer.right + 1 || box.top < outer.top - 1 || box.bottom > outer.bottom + 1) continue;
@@ -272,14 +272,14 @@ namespace g3.Clipper2
                 var e = entries[i];
                 if (e.treeHole) {   // (a top-level path is never a tree hole: the flag follows the kept depth)
                     var parent = entries[e.parent];
-                    bool sameSign = parent.area != 0 && e.area != 0 && (parent.area > 0) == (e.area > 0);
+                    bool sameSign = !parent.twiceArea.IsZero && !e.twiceArea.IsZero && (parent.twiceArea.Sign == e.twiceArea.Sign);
                     if (!sameSign && holeOf[e.parent] < 0) holeOf[i] = e.parent;
-                } else if (e.parent >= 0 && e.area < 0 && entries[e.parent].area < 0 && holeOf[e.parent] >= 0
+                } else if (e.parent >= 0 && e.twiceArea.Sign < 0 && entries[e.parent].twiceArea.Sign < 0 && holeOf[e.parent] >= 0
                            && !Contains(entries[e.parent].path, e.path)) {
                     // beside its hole: a hole of the hole's outer boundary if that holds it
                     int outer = holeOf[e.parent];
                     holeOf[i] = Contains(entries[outer].path, e.path) ? outer : SmallestHolder(i);
-                } else if (e.parent < 0 && e.area < 0) {
+                } else if (e.parent < 0 && e.twiceArea.Sign < 0) {
                     // (also a tree hole whose parent, a path of zero area, was dropped)
                     holeOf[i] = SmallestHolder(i);
                 }
@@ -360,13 +360,13 @@ namespace g3.Clipper2
             return false;
         }
 
-        /// <summary> the winding number of a path around a point (the crossing rule; double cross products, as Clipper2's own) </summary>
+        /// <summary> the winding number of a path around a point (exact 128/192-bit cross product) </summary>
         static int Winding(Path64 path, Point64 p)
         {
             int winding = 0;
             for (int i = 0; i < path.Count; ++i) {
                 Point64 a = path[i], b = path[(i + 1) % path.Count];
-                double cross = (double)(b.X - a.X) * (p.Y - a.Y) - (double)(p.X - a.X) * (b.Y - a.Y);
+                int cross = Int192.CrossDiff(a, b, a, p).Sign;
                 if (a.Y <= p.Y) { if (b.Y > p.Y && cross > 0) ++winding; }
                 else if (b.Y <= p.Y && cross < 0) --winding;
             }

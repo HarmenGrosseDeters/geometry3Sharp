@@ -165,11 +165,11 @@ namespace gs
         /// <summary>
         /// SafeRounding's effort budget, passed to the exact resolve (ExactMeshBoolean.RoundingMaxPairTests) and to the
         /// repair after SeparateTouchingVertices (MeshRoundingRepair.MaxPairTests). Default 5M; both grow it with the initial
-        /// defects (RoundingPairTestsDefectScale, RoundingPairTestsMaxGrowth; by up to 4 times at their defaults)
+        /// defects (RoundingPairTestsDefectScale, RoundingPairTestsMaxGrowth; by up to 4 times at their defaults; and per part of the mesh that holds defects, MeshRoundingRepair.PairTestsMaxParts, #2763)
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
         /// <summary> SafeRounding's growth of the budget with the defects (MeshRoundingRepair.PairTestsDefectScale), passed to the exact resolve and to the repair after SeparateTouchingVertices </summary>
-        public double RoundingPairTestsDefectScale = 50000;
+        public double RoundingPairTestsDefectScale = 20000;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1863,6 +1863,7 @@ namespace gs
                 Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
                     GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
                     NestingCheck = false,       // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    RetryOnSelfIntersections = false,   // (#2665: the repair judges the contour itself and reads its own unclean reasons; unchanged here)
                     SkipFinalGapCheck = true    // (the repair does not read HiddenGapEdges / HiddenWallEdges)
                 };
                 solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
