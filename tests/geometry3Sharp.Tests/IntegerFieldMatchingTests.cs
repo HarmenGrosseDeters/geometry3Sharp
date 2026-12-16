@@ -95,6 +95,9 @@ namespace geometry3Sharp.Tests
             bool ok = sm.Compute();
             o.WriteLine(name + ": ok " + ok + " " + sm.Failure + " cones " + im.Cones + " seam edges " + sm.SeamEdgeCount + " classes " + sm.Classes + " flipped faces " + sm.FlippedFaces + "/" + m.TriangleCount + " flipped area " + sm.FlippedAreaShare.ToString("P3") + " max seam residual " + sm.MaxSeamResidual.ToString("E1"));
             Assert.True(ok);
+            bool rok = sm.Round();
+            o.WriteLine(name + ": rounded ok " + rok + " batches " + sm.RoundBatches + " max shift " + sm.MaxRoundShift.ToString("F2") + " flipped faces " + sm.RoundedFlippedFaces + " area " + sm.RoundedFlippedAreaShare.ToString("P3"));
+            Assert.True(rok);
         }
 
         [Fact]

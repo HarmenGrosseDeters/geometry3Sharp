@@ -31,6 +31,10 @@ internal static class QuadIntMap
             if (!ok) { r["im_status"] = "solve_failed"; r["im_fail"] = sm.Failure ?? ""; return; }
             r["im_status"] = "ok"; r["im_seam_edges"] = sm.SeamEdgeCount; r["im_classes"] = sm.Classes;
             r["im_flip_faces"] = sm.FlippedFaces; r["im_flip_area"] = sm.FlippedAreaShare; r["im_seam_res"] = sm.MaxSeamResidual;
+            sw.Restart();
+            bool rok = sm.Round();
+            r["im_s5_ms"] = sw.ElapsedMilliseconds; r["im_round_ok"] = rok;
+            if (rok) { r["im_rflip_faces"] = sm.RoundedFlippedFaces; r["im_rflip_area"] = sm.RoundedFlippedAreaShare; r["im_round_shift"] = sm.MaxRoundShift; }
         } catch (Exception ex) { r["im_status"] = "exception"; r["im_fail"] = ex.GetType().Name + ": " + ex.Message; }
     }
 }

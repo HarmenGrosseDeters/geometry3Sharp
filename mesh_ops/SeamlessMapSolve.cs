@@ -15,6 +15,14 @@ namespace gs
     /// </summary>
     internal sealed class SeamlessMapSolve
     {
+        sealed class Acc
+        {
+            public readonly List<int> R = new List<int>(), C = new List<int>(); public readonly List<double> V = new List<double>();
+            public void Add(int r, int c, double v) { R.Add(r); C.Add(c); V.Add(v); }
+        }
+        Acc acc; double[] rhs0; int nVarSaved; int[] coneClassVars; int firstTVar;
+        public double RoundedFlippedAreaShare; public int RoundedFlippedFaces; public int RoundBatches; public double MaxRoundShift; public bool Rounded;
+
         public readonly DMesh3 Mesh; readonly IntegerFieldMatching im; readonly double h;
         public double Penalty = 1e6;
         /// <summary> (tests) -1 flips the rotation sense of the seam transitions: a hand mutant that must fold the map </summary>
@@ -72,7 +80,7 @@ namespace gs
             Classes = classId.Count;
             var seamList = seam.OrderBy(x => x).ToList();
             int nVar = 2 * (Classes + seamList.Count);
-            var chol = new SparseCholesky(nVar);
+            var chol = new Acc();
             var rhs = new double[nVar];
             Func<int, int> X = c => 2 * c;                       // class c: u at 2c, v at 2c + 1
             Func<int, int> T = i => 2 * (Classes + i);           // seam edge i: translation
@@ -109,8 +117,12 @@ namespace gs
             }
             // gauge: the first class at the origin
             chol.Add(0, 0, Penalty); chol.Add(1, 1, Penalty);
-            if (!chol.Factorize()) { Failure = "factorization: " + chol.Error; return false; }
-            var x = new double[nVar]; chol.Solve(rhs, x);
+            acc = chol; rhs0 = (double[])rhs.Clone(); nVarSaved = nVar; firstTVar = 2 * Classes;
+            var coneVars = new List<int>(); var coneSeen = new HashSet<int>();
+            foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) foreach (int t in m.VtxTrianglesItr(v)) { int c = ClassOfCorner[cornerOf(t, v)]; if (coneSeen.Add(c)) { coneVars.Add(2 * c); coneVars.Add(2 * c + 1); } }
+            coneClassVars = coneVars.ToArray();
+            var x = SolveWith(null, null);
+            if (x == null) { Failure = "factorization: " + lastError; return false; }
             CornerU = new double[3 * maxT]; CornerV = new double[3 * maxT];
             foreach (int t in m.TriangleIndices()) for (int k = 0; k < 3; ++k) { int c = ClassOfCorner[3 * t + k]; CornerU[3 * t + k] = x[X(c)]; CornerV[3 * t + k] = x[X(c) + 1]; }
             // seam residual
@@ -137,11 +149,58 @@ namespace gs
             return true;
         }
 
+        string lastError;
+        double[] SolveWith(List<int> pinIdx, List<double> pinVal)
+        {
+            var sc = new SparseCholesky(nVarSaved);
+            for (int i = 0; i < acc.R.Count; ++i) sc.Add(acc.R[i], acc.C[i], acc.V[i]);
+            var b = (double[])rhs0.Clone();
+            if (pinIdx != null) for (int i = 0; i < pinIdx.Count; ++i) { sc.Add(pinIdx[i], pinIdx[i], PinWeight); b[pinIdx[i]] += PinWeight * pinVal[i]; }
+            if (!sc.Factorize()) { lastError = sc.Error; return null; }
+            var x = new double[nVarSaved]; sc.Solve(b, x); return x;
+        }
+        public double PinWeight = 1e7;
+
+        /// <summary>
+        /// S5 (simplest form): the cone classes' coordinates and then the seam translations are rounded to integers in at most 16 batches, the unknowns with the
+        /// smallest rounding error first; after each batch the map is solved again with those unknowns pinned (a heavy penalty). Then the flips are counted again.
+        /// </summary>
+        public bool Round(int batches = 16)
+        {
+            if (acc == null) return false;
+            var pinIdx = new List<int>(); var pinVal = new List<double>();
+            var x = SolveWith(null, null); if (x == null) return false;
+            var groups = new List<int[]> { coneClassVars, Enumerable.Range(firstTVar, nVarSaved - firstTVar).ToArray() };
+            RoundBatches = 0; MaxRoundShift = 0;
+            foreach (var g in groups) {
+                var rest = g.Where(i => true).ToList();
+                int nb = Math.Max(1, batches / 2);
+                for (int b = 0; b < nb && rest.Count > 0; ++b) {
+                    rest.Sort((i, j) => Math.Abs(x[i] - Math.Round(x[i])).CompareTo(Math.Abs(x[j] - Math.Round(x[j]))));
+                    int take = b == nb - 1 ? rest.Count : (int)Math.Ceiling(rest.Count / (double)(nb - b));
+                    for (int k = 0; k < take; ++k) { int i = rest[k]; double val = Math.Round(x[i]); MaxRoundShift = Math.Max(MaxRoundShift, Math.Abs(x[i] - val)); pinIdx.Add(i); pinVal.Add(val); }
+                    rest.RemoveRange(0, take);
+                    x = SolveWith(pinIdx, pinVal); if (x == null) return false;
+                    ++RoundBatches;
+                }
+            }
+            double fa = 0, ta = 0; RoundedFlippedFaces = 0;
+            foreach (int t in Mesh.TriangleIndices()) {
+                double[] u = new double[3], v = new double[3];
+                for (int k = 0; k < 3; ++k) { int c = ClassOfCorner[3 * t + k]; u[k] = x[2 * c]; v[k] = x[2 * c + 1]; }
+                double det = (u[1] - u[0]) * (v[2] - v[0]) - (v[1] - v[0]) * (u[2] - u[0]);
+                double area = Mesh.GetTriArea(t) / (h * h); ta += area;
+                if (!(det > 0)) { ++RoundedFlippedFaces; fa += area; }
+            }
+            RoundedFlippedAreaShare = ta > 0 ? fa / ta : 0; Rounded = true;
+            return true;
+        }
+
         // a symmetric entry pair M[i,j] = M[j,i] = v (on the diagonal the two are one entry, twice v in total)
-        static void Madd(SparseCholesky chol, int i, int j, double v) { if (i == j) chol.Add(i, i, 2 * v); else chol.Add(i, j, v); }
+        static void Madd(Acc chol, int i, int j, double v) { if (i == j) chol.Add(i, i, 2 * v); else chol.Add(i, j, v); }
 
         // penalty * |A - R(q) B - C|^2 for two-vectors at variable offsets A, B, C
-        static void AddPenalty(SparseCholesky chol, int A, int B, int C, int q, double w)
+        static void AddPenalty(Acc chol, int A, int B, int C, int q, double w)
         {
             Rot(q, 1, 0, out double r00, out double r10); Rot(q, 0, 1, out double r01, out double r11);   // R = [[r00 r01],[r10 r11]]
             for (int c = 0; c < 2; ++c) { chol.Add(A + c, A + c, w); chol.Add(B + c, B + c, w); chol.Add(C + c, C + c, w); Madd(chol, A + c, C + c, -w); }
