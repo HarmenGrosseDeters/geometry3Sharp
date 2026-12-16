@@ -54,6 +54,9 @@ namespace LigniteDesktop
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
             InitSimulationWorker();
+            // the cut atlas sync runs on the render thread: it reads the worker's published counters and takes the worker barrier only for its short read of the live exact world
+            Viewport.SimBarrier = AcquireSimExclusive;
+            Viewport.AtlasVersionProbe = () => { var sn = _simWorker?.LatestSnapshot; return sn != null && sn.HasTerrain ? (sn.ExactCuts, sn.ExactChunkCount) : (-1L, -1); };
             ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;

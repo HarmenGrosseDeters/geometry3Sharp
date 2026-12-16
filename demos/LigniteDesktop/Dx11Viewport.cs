@@ -2458,34 +2458,54 @@ float4 PSMain(PSIn i) : SV_TARGET
             _swapChain.Present(1, PresentFlags.None);
         }
 
+        /// <summary>
+        /// Takes the simulation worker's barrier (the main window sets it to <c>AcquireSimExclusive</c>) for the short phase of the cut atlas sync that reads
+        /// the live exact world; null when no worker runs (the sync then reads the store directly, as before the worker existed).
+        /// </summary>
+        public Func<IDisposable> SimBarrier { get; set; }
+        /// <summary>
+        /// The exact-cut counter and the chunk count of the worker's latest published snapshot (no live read on the render thread);
+        /// null or (-1, -1) falls back to reading the store.
+        /// </summary>
+        public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
+
         void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
         {
             var ew = _store.ExactWorld;
-            long exactCuts = _store.ExactCuts;
-            int chunkCount = ew.ChunkCount;
+            var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
+            long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
+            int chunkCount = probedChunks >= 0 ? probedChunks : ew.ChunkCount;
             if (_cutAtlasSyncPending || exactCuts != _lastAtlasExactCuts || chunkCount != _lastAtlasChunkCount) {
-                var snapshot = ew.SnapshotChunks();
-                var liveKeys = new HashSet<(int, int)>(snapshot.Count);
-                int builtThisFrame = 0;
-                const int maxBuildPerFrame = 3;
+                // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
+                //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
+                var liveKeys = new HashSet<(int, int)>();
+                var toBuild = new List<(int Cx, int Cy, ulong Hash, DMesh3 Surface)>();
                 bool morePending = false;
-
-                foreach (var c in snapshot) {
-                    var key = (c.Cx, c.Cy);
-                    liveKeys.Add(key);
-                    if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
-                        continue;
-                    if (builtThisFrame >= maxBuildPerFrame) {
-                        morePending = true;
-                        continue;
+                const int maxBuildPerFrame = 3;
+                using (SimBarrier?.Invoke()) {
+                    var snapshot = ew.SnapshotChunks();
+                    foreach (var c in snapshot) {
+                        var key = (c.Cx, c.Cy);
+                        liveKeys.Add(key);
+                        if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
+                            continue;
+                        if (toBuild.Count >= maxBuildPerFrame) {
+                            morePending = true;
+                            continue;
+                        }
+                        toBuild.Add((c.Cx, c.Cy, c.Hash, ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store)));
                     }
-                    ++builtThisFrame;
+                }
 
+                // 2. outside the barrier: the UV atlas and the GPU buffers, from the private surfaces
+                foreach (var b in toBuild) {
+                    var key = (b.Cx, b.Cy);
+                    _cutAtlasCache.TryGetValue(key, out var existing);
                     var entry = existing ?? new CachedCutAtlasChunk();
                     entry.Dispose();
-                    entry.Hash = c.Hash;
+                    entry.Hash = b.Hash;
 
-                    var surface = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store);
+                    var surface = b.Surface;
                     if (surface.TriangleCount > 0) {
                         var atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
                         if (atlas.Ok && atlas.Indices.Length > 0) {

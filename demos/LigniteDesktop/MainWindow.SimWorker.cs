@@ -81,6 +81,9 @@ namespace LigniteDesktop
             public float EffectiveTimeScale;
             public string WorkerError;
             public long WorkerErrorCount;
+            /// <summary> the exact-cut counter and chunk count of the store when the worker built this snapshot (the render thread's atlas sync compares these instead of reading the live store) </summary>
+            public long ExactCuts = -1;
+            public int ExactChunkCount = -1;
         }
 
         sealed class SimOverlaySnapshot
@@ -275,6 +278,8 @@ namespace LigniteDesktop
             return new SimRenderSnapshot {
                 Version = version,
                 HasTerrain = true,
+                ExactCuts = store.ExactCuts,
+                ExactChunkCount = store.ExactWorld?.ChunkCount ?? 0,
                 OriginEasting = store.OriginEasting,
                 OriginNorthing = store.OriginNorthing,
                 IsAutoActive = _auto.IsActive,
