@@ -809,6 +809,9 @@ namespace LigniteDesktop
         /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
         static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
 
+        /// <summary> the repair's result may add at most <see cref="OverhangToleranceM2"/> of overhang in either stage; G3_DIG_NOFOLDGUARD switches the test off for an A/B run </summary>
+        static readonly bool StageFoldGuard = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDGUARD") == null;
+
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
@@ -882,6 +885,9 @@ namespace LigniteDesktop
                 Vector3d at = repair.RemainingDefectAt;
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
             }
+            // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
+            // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
+            bool foldAdded = StageFoldGuard && OverhangArea(res, zBottom) > foldBefore + OverhangToleranceM2;
             repairMs = t0.Elapsed.TotalMilliseconds;
             edits = repair.Collapses + repair.Flips + repair.Moves + repair.Zips;
             crossings = repair.InitialIntersections;
@@ -889,6 +895,7 @@ namespace LigniteDesktop
             tiny = repair.RemainingDegenerate > 0;
             defects &= ~MeshRobustRepair.Defects.DegenerateTriangles;
             return defects != MeshRobustRepair.Defects.None ? MeshRobustRepair.DescribeDefects(defects)
+                : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
         }
