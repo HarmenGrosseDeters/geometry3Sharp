@@ -1733,6 +1733,12 @@ namespace LigniteDesktop
         public ManualExcavatorController ManualController { get; } = new ManualExcavatorController();
         /// <summary> Telemetry returned by the most recent manual step. </summary>
         public ManualStepResult LastManualStep { get; private set; }
+        /// <summary>
+        /// When true and an excavator is under manual ego control, non-manual auto excavators are paused
+        /// so heavy multi-tile route planning / exact cuts on other excavators cannot stall manual input.
+        /// Conveyor belts and spreaders keep running to drain material cut by the manual excavator.
+        /// </summary>
+        public bool PauseOtherAutoUnitsInEgo { get; set; }
 
         /// <summary>
         /// Switches <paramref name="unitId"/> into <see cref="ControlMode.Manual"/> (at most one unit at a time).
@@ -2417,7 +2423,9 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
             foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
 
+            bool pauseOtherAuto = PauseOtherAutoUnitsInEgo && !string.IsNullOrEmpty(ManualExcavatorId);
             bool tryParallel = ParallelExcavatorCuts
+                && !pauseOtherAuto
                 && store.DigMode == DigMode.ExactBoolean
                 && store.Tiles != null
                 && Excavators.Count >= 2
@@ -2432,7 +2440,7 @@ namespace LigniteDesktop
                         coordInput.FunSpeedMultiplier = 1f;
                         LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
                         net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
-                    } else {
+                    } else if (!pauseOtherAuto) {
                         ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                         net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
                     }

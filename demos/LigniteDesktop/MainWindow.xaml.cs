@@ -47,7 +47,7 @@ namespace LigniteDesktop
             Viewport.OnTerrainDrag += HandleTerrainDrag;
             Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
-            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateFpsHudBadge(); UpdateTelemetry(); });
+            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateFpsHudBadge(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.OnEgoWheelToggle += () => Dispatcher.BeginInvoke(ToggleEgoWheel);
             Viewport.OnEgoCameraCycle += () => Dispatcher.BeginInvoke(CycleEgoCamera);
@@ -2026,6 +2026,7 @@ namespace LigniteDesktop
             bool ok;
             int unitIdx = -1;
             using (AcquireSimExclusive()) {
+                _auto.PauseOtherAutoUnitsInEgo = EgoPauseOtherAutoCheck?.IsChecked != false;
                 if (!_auto.IsActive) {
                     if (!_auto.HasMachines) {
                         int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
@@ -2235,6 +2236,8 @@ namespace LigniteDesktop
         {
             if (!_init) return;
             _egoIgnoreBreakdowns = EgoIgnoreBreakdownsCheck?.IsChecked == true;
+            _auto.PauseOtherAutoUnitsInEgo = EgoPauseOtherAutoCheck?.IsChecked != false;
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
         }
 
         // ------------------------------------------------------------------ Optional GLB 3D Machine Model (Step 5)

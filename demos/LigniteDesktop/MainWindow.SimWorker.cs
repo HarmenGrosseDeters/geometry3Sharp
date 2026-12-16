@@ -623,19 +623,23 @@ namespace LigniteDesktop
                       : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris)")
                 : "";
 
-            if (MaterialText != null) MaterialText.Text = snap?.MaterialText ?? "";
-            if (TelemetryText != null)
-                TelemetryText.Text = de
-                    ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
-                    : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}";
-            if (KpiExcavated != null) KpiExcavated.Text = $"{(snap?.ExcavatedM3 ?? 0):N0} m³";
-            if (KpiCoal != null) KpiCoal.Text = $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³";
-            if (KpiSpoil != null) KpiSpoil.Text = $"{(snap?.SpoilLooseM3 ?? 0):N0} m³";
-            if (KpiBelt != null) KpiBelt.Text = $"{(snap?.BeltThroughputM3PerH ?? 0):N0} m³/h";
-            if (HudBunkerText != null && snap?.HudBunkerText != null) HudBunkerText.Text = snap.HudBunkerText;
-            if (ConveyorStatusText != null && snap?.ConveyorStatusText != null) ConveyorStatusText.Text = snap.ConveyorStatusText;
-            if (AutoStatusText != null && snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
-                AutoStatusText.Text = snap.AutoStatusText;
+            static void SetTextIfChanged(System.Windows.Controls.TextBlock tb, string val)
+            {
+                if (tb != null && tb.Text != val) tb.Text = val;
+            }
+
+            SetTextIfChanged(MaterialText, snap?.MaterialText ?? "");
+            SetTextIfChanged(TelemetryText, de
+                ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
+                : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}");
+            SetTextIfChanged(KpiExcavated, $"{(snap?.ExcavatedM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiCoal, $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiSpoil, $"{(snap?.SpoilLooseM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiBelt, $"{(snap?.BeltThroughputM3PerH ?? 0):N0} m³/h");
+            if (snap?.HudBunkerText != null) SetTextIfChanged(HudBunkerText, snap.HudBunkerText);
+            if (snap?.ConveyorStatusText != null) SetTextIfChanged(ConveyorStatusText, snap.ConveyorStatusText);
+            if (snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
+                SetTextIfChanged(AutoStatusText, snap.AutoStatusText);
             ApplyEgoHudToUi(snap?.EgoHud, de);
         }
     }

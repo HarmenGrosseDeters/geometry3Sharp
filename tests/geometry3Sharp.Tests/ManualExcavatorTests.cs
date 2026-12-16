@@ -784,6 +784,45 @@ namespace geometry3Sharp.Tests
             Assert.True(negUnit.StationReachTopZ > negUnit.Z + 20.0, $"Expected StationReachTopZ > Z + 20, got {negUnit.StationReachTopZ:F2} at Z={negUnit.Z:F2}");
             var negRes = negCoord.ManualController.Step(negUnit, new ManualControlInput { SlewInput = 1f, WheelOn = true, FunSpeedMultiplier = 1f }, 1.2f, 0.05f, negStore, null, null);
             Assert.True(negRes.RemovedBankM3 > 10.0, $"Expected real cut volume at Z=-10.5 m without fake overhang refusal, got {negRes.RemovedBankM3:F2} m3 (refused={negRes.CutsRefused}, reason='{negRes.RefusalReason}')");
+
+            // 5. PauseOtherAutoUnitsInEgo pauses non-manual excavators while stepping the manual unit, and resumes them on release
+            var pauseStore = MakeBenchedPitTerrain(DigMode.HeightGrid, upperHeightM: 24.0, faceSlopeDeg: 32.0);
+            var pNet = new ConveyorNetwork();
+            var pCoord = new AutoMineCoordinator {
+                PauseOtherAutoUnitsInEgo = true,
+                Flow = new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 }
+            };
+            var pOpts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = false,
+                CutDepth = 6f,
+                HighWindow = 28f,
+                BatterDeg = 42f,
+                Spec = spec
+            };
+            var pExcZone = new List<Vector2> { new Vector2(260f, 360f), new Vector2(740f, 360f), new Vector2(740f, 520f), new Vector2(260f, 520f) };
+            var pDumpZone = new List<Vector2> { new Vector2(260f, 120f), new Vector2(700f, 120f), new Vector2(700f, 260f), new Vector2(260f, 260f) };
+            pCoord.BuildAndStart(pauseStore, pNet, excavatorCount: 2, spreaderCount: 1, baseOpts: pOpts, excZone: pExcZone, dumpZone: pDumpZone);
+            Assert.True(pCoord.Excavators.Count >= 2, $"Expected 2 excavators, got {pCoord.Excavators.Count}");
+            var uManual = pCoord.Excavators[0];
+            var uAuto = pCoord.Excavators[1];
+            Assert.True(pCoord.TakeOverExcavator(uManual.Id, pauseStore, pNet));
+            pCoord.ManualInput = new ManualControlInput { SlewInput = 1f, WheelOn = false, FunSpeedMultiplier = 1f };
+            float manualSlew0 = uManual.BoomSlew;
+            float autoSlew0 = uAuto.BoomSlew;
+            Vector2 autoPos0 = uAuto.Pos;
+            for (int k = 0; k < 5; ++k)
+                pCoord.Step(1.5f, 0.05f, pauseStore, pNet, out _);
+            Assert.NotEqual(manualSlew0, uManual.BoomSlew);
+            Assert.Equal(autoPos0, uAuto.Pos);
+            Assert.Equal(autoSlew0, uAuto.BoomSlew);
+            // Releasing manual control must immediately allow the other auto excavator to step again
+            pCoord.ReleaseExcavator(pauseStore, pNet);
+            for (int k = 0; k < 10; ++k)
+                pCoord.Step(2.0f, 0.05f, pauseStore, pNet, out _);
+            Assert.True(uAuto.Pos != autoPos0 || MathF.Abs(uAuto.BoomSlew - autoSlew0) > 1e-4f || uAuto.ExcavatedBankM3 > 0.0,
+                "Expected paused auto excavator to resume once manual control is released");
         }
 
         static float WrapAngle(float a)
