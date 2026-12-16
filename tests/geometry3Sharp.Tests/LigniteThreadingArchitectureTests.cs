@@ -104,9 +104,9 @@ namespace g3.Tests
             var snap = storeFifo.CaptureHeightSnapshot();
             var spec = ExcavatorSpec.Bagger288;
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 28f, BatterDeg = 42f, Spec = spec };
-            var bench = new List<Vector2> { new Vector2(300, 400), new Vector2(700, 400) };
+            var bench = new List<Vector2> { new Vector2(300, 415), new Vector2(700, 415) };
             var dump = new List<Vector2> { new Vector2(300, 160), new Vector2(700, 160) };
-            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 400), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 415), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
 
             var net = new ConveyorNetwork();
             net.BuildTopology(storeFifo, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
@@ -632,6 +632,51 @@ namespace g3.Tests
                 if (p.LocalRefusalReason.Contains("boom collision")) { hitBoomCollision = true; break; }
             }
             Assert.True(hitBoomCollision, "Swinging lowered boom with Wheel OFF into a 35 m cliff must stop with boom collision");
+        }
+
+        [Fact]
+        public void EgoMode_SingleSpotCut_MatchesRealBucketWheelFootprint_AndDoesNotCarveBehindBoomOr80mPastWheel()
+        {
+            // Flat 45 m plateau with Bagger 288 dipped to +10.5 deg (floorZ ~31.7 m -> 13.3 m deep, capped at MaxDeep=10 m -> floorZ=35.0 m):
+            // Old buggy cutter used window=43.4 m -> tanB~0.5 -> 80 m outer batter ramp -> ~2,200+ m3 on a single spot cut!
+            // Real 3D wheel footprint (r ~72..94 m, tight 12 m window) must remove realistic ~350..900 m3 and leave ground under boom (r=40 m) & far behind wheel (r=135 m) untouched!
+            var store = DgmTileStore.CreateFlatForTest(zMin: -40.0, zMax: 120.0, flatZ: 45.0, tiles: 1, digMode: DigMode.ExactBoolean);
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = false, CutDepth = 6f, HighWindow = 30f, BatterDeg = 42f, Spec = spec };
+            var bench = new List<Vector2> { new Vector2(300, 400), new Vector2(700, 400) };
+            var dump = new List<Vector2> { new Vector2(300, 150), new Vector2(700, 150) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 400), TravelHeading = 0f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
+
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unit.WheelFeed = true;
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+            unit.ApplyManualBoomSlew(MathF.PI * 0.5f);
+
+            var engine = new EgoKinematicsEngine();
+            var snap = store.CaptureHeightSnapshot();
+            engine.Attach(unit, 0, snap);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            // Dip boom to +10.5 deg with Wheel ON so it triggers a single stationary engage cut at floorZ = Z - 10 m
+            for (int f = 0; f < 30; ++f)
+                engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = 1f, WheelOn = true }, snap);
+            var touched = new HashSet<int>();
+            var res = ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, touched);
+
+            Assert.True(res.RemovedBankM3 > 50.0 && res.RemovedBankM3 < 1000.0,
+                $"Single stationary bucket-wheel spot cut should be realistic wheel volume (50..1000 m3), got {res.RemovedBankM3:F1} m3");
+            // Ground under the steel boom truss (r = 45 m) MUST remain completely untouched!
+            Assert.True(Math.Abs(store.SampleHeight(500, 445) - 45.0f) < 0.1f,
+                $"Ground under boom truss at r=45 m must NOT be carved, got z={store.SampleHeight(500, 445):F2}");
+            // Ground far beyond the bucket wheel (r = 135 m) MUST remain completely untouched!
+            Assert.True(Math.Abs(store.SampleHeight(500, 535) - 45.0f) < 0.1f,
+                $"Ground 40 m past wheel at r=135 m must NOT be carved by an inflated batter ramp, got z={store.SampleHeight(500, 535):F2}");
         }
     }
 }

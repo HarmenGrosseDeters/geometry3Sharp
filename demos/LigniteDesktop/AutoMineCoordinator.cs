@@ -1204,6 +1204,9 @@ namespace LigniteDesktop
             }
         }
 
+        internal double ManualBatterTan => Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+        internal double ManualMaxDeepM => Math.Max(_opts.DeepWindow, 10.0);
+
         internal void ComputeManualStripGeometry(DgmTileStore store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB)
         {
             EnsureManualGeometryInitialized();

@@ -323,10 +323,9 @@ namespace LigniteDesktop
                     unit.ApplyManualPoseForQueuedCut(store, req.Pos, req.Yaw, req.BoomPitch, req.FloorZ);
                     totalAttempted++;
                     if (req.ReallyFunMode || reallyFun) {
-                        unit.ComputeManualStripGeometry(store, out double floorZ, out _, out double rIn, out double rOut, out _);
-                        double freeFloorZ = Math.Min(req.FloorZ, floorZ);
-                        double freeRIn = Math.Max(8.0, rIn * 0.55);
-                        double freeROut = Math.Max(rOut, (unit.Spec?.Reach ?? 85.0) + 12.0);
+                        ComputeEgoWheelCutGeometry(unit, store, req.MidWorld, req.HalfArc, req.BoomPitch,
+                            out double freeFloorZ, out _, out double freeRIn, out double freeROut, out _);
+                        freeFloorZ = Math.Min(req.FloorZ, freeFloorZ);
                         var cutTiles = store.CarveFreePlay(
                             req.Pos.X, req.Pos.Y, req.MidWorld, req.HalfArc, req.HalfArc,
                             freeRIn, freeROut, freeFloorZ, tanBatter: 1.05, out double removed);
@@ -344,7 +343,8 @@ namespace LigniteDesktop
                     bool stripRefused = ExecuteManualStrip(
                         unit, store, net, touchedTiles, coalAssayFn,
                         req.MidWorld, req.HalfArc, capBankPerSec,
-                        out double removedStd, out bool pulledBack);
+                        out double removedStd, out bool pulledBack,
+                        useWheelFootprint: true, boomPitchRad: req.BoomPitch);
                     _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
 
                     if (stripRefused) {
@@ -706,6 +706,56 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Computes the real 3D bucket-wheel cutting footprint for live Ego Mode from the rendered boom pitch:
+        /// cuts strictly at the wheel ring (rCenter +/- wheelRadius, never carving 60 m behind the wheel under the boom truss)
+        /// and sizes the cut window to the actual terrain crest above floorZ (preventing inflated 40+ m windows and 80 m outer batter ramps).
+        /// </summary>
+        static void ComputeEgoWheelCutGeometry(
+            AutoExcavatorUnit unit,
+            DgmTileStore store,
+            float midWorld,
+            float halfArc,
+            float boomPitchRad,
+            out double floorZ,
+            out double window,
+            out double rIn,
+            out double rOut,
+            out double tanB)
+        {
+            unit.EnsureManualGeometryInitialized();
+            var spec = unit.Spec ?? ExcavatorSpec.Bagger288;
+            double dx = Math.Max(10.0, spec.Reach - 4.0);
+            double wheelR = spec.Wheel * 0.5;
+            double wheelCenterR = 4.0 + dx * Math.Cos(boomPitchRad);
+            rIn = Math.Max(14.0, wheelCenterR - wheelR);
+            rOut = wheelCenterR + wheelR;
+
+            double maxDeep = unit.ManualMaxDeepM;
+            floorZ = Math.Max(unit.ActiveTerraceFloorZ, unit.Z - maxDeep);
+
+            // Sample actual terrain crest across the wheel ring + immediate batter margin
+            double zPeak = floorZ + 4.0;
+            double sampleRMax = rOut + 22.0;
+            for (int ia = -1; ia <= 1; ++ia) {
+                double ang = midWorld + ia * halfArc;
+                double c = Math.Cos(ang), s = Math.Sin(ang);
+                for (int ir = 0; ir <= 4; ++ir) {
+                    double r = rIn + (sampleRMax - rIn) * (ir * 0.25);
+                    double h = store.SampleHeight(unit.Pos.X + c * r, unit.Pos.Y + s * r);
+                    if (h > zPeak) zPeak = h;
+                }
+            }
+
+            double maxReachTopZ = unit.Z + spec.MaxBench;
+            double targetTopZ = Math.Min(maxReachTopZ, Math.Max(floorZ + 4.0, zPeak + 2.0));
+            window = Math.Max(4.0, targetTopZ - floorZ);
+
+            tanB = unit.ManualBatterTan;
+            if (store.DigMode == DigMode.ExactBoolean)
+                tanB = Math.Min(tanB, store.FaceLimitTan(unit.Pos.X, unit.Pos.Y, floorZ, window));
+        }
+
+        /// <summary>
         /// Runs one strip through the exact same safe-reach and <see cref="AutoExcavatorUnit.CarveStripWithPullback"/>
         /// path used by <see cref="AutoExcavatorUnit"/> (enforcing I3 overhangs, I10 face slope limit, and I4 mass booking).
         /// Returns true if the strip was refused due to an overhang.
@@ -720,11 +770,17 @@ namespace LigniteDesktop
             float halfArc,
             double capBankPerSec,
             out double removed,
-            out bool pulledBack)
+            out bool pulledBack,
+            bool useWheelFootprint = false,
+            float boomPitchRad = 0f)
         {
             removed = 0.0;
             pulledBack = false;
-            unit.ComputeManualStripGeometry(store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB);
+            double floorZ, window, rIn, rTerraceOut, tanB;
+            if (useWheelFootprint)
+                ComputeEgoWheelCutGeometry(unit, store, midWorld, halfArc, boomPitchRad, out floorZ, out window, out rIn, out rTerraceOut, out tanB);
+            else
+                unit.ComputeManualStripGeometry(store, out floorZ, out window, out rIn, out rTerraceOut, out tanB);
 
             long refusedBefore = store.RefusedCuts;
             double[] before = (double[])store.RemovedByClass.Clone();
