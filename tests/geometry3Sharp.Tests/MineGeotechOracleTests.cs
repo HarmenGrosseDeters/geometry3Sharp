@@ -473,6 +473,11 @@ namespace geometry3Sharp.Tests
                 double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
                 double ground = cx <= xCrest ? lz : cx >= xCrest + run ? toeZ : lz - (cx - xCrest) * H / Math.Max(run, 1e-9);
                 if (cz > ground) continue;
+                if (Environment.GetEnvironmentVariable("G3_S21_NOSPIKE") == "1")   // diagnostic (docs section 22): drop a tet with any vertex above the ground line
+                {
+                    bool above = false; foreach (var q in new[] { a, b, c, d }) { double gq = q.x <= xCrest ? lz : q.x >= xCrest + run ? toeZ : lz - (q.x - xCrest) * H / Math.Max(run, 1e-9); if (q.z > gq + 1e-9) above = true; }
+                    if (above) continue;
+                }
                 mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
             }
             return mesh;
