@@ -38,7 +38,11 @@ internal static class QuadIntMap
                 sw.Restart();
                 var st = SeamlessMapSolve.RoundWithStiffening(im, h);
                 r["im_stiff_ms"] = sw.ElapsedMilliseconds;
-                if (st != null && st.Rounded) { r["im_stiff_rounds"] = st.StiffeningRounds; r["im_sflip_faces"] = st.RoundedFlippedFaces; r["im_sflip_area"] = st.RoundedFlippedAreaShare; }
+                if (st != null && st.Rounded) {
+                    // where the rounded flips sit: near a cone (within 2 h of a cone vertex) or not
+                    var coneV = new List<Vector3d>(); foreach (int v in m.VertexIndices()) if (im.Index[v] != 0) coneV.Add(m.GetVertex(v));
+                    int near = 0; foreach (int t in st.LastRoundedFlipped) { Vector3d c = m.GetTriCentroid(t); foreach (var cv in coneV) if (c.Distance(cv) < 2 * h) { ++near; break; } }
+                    r["im_sflip_near_cone"] = near; r["im_ncones"] = coneV.Count; r["im_stiff_rounds"] = st.StiffeningRounds; r["im_sflip_faces"] = st.RoundedFlippedFaces; r["im_sflip_area"] = st.RoundedFlippedAreaShare; }
             }
             if (rok) { r["im_rflip_faces"] = sm.RoundedFlippedFaces; r["im_rflip_area"] = sm.RoundedFlippedAreaShare; r["im_round_shift"] = sm.MaxRoundShift; }
         } catch (Exception ex) { r["im_status"] = "exception"; r["im_fail"] = ex.GetType().Name + ": " + ex.Message; }
