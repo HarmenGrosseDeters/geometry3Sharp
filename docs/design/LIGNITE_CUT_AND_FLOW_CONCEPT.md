@@ -402,3 +402,24 @@ Measured with the same run as 9.6 master (UI 24 h, exact dig, `--trace`), agains
 
 Spreader availability: modelled at 0.88 (MTBF 60 h, MTTR 8 h, assumed; no public figure for large spreaders was found). The master run measured 0.91
 (4.3 down hours in 48 spreader-hours). A lower breakdown rate would shrink mechanism 1, but the defect is the pass-through, not the rate.
+
+### 9.9 Step R1 result (2026-12-16)
+
+The same UI 24 h run as in 9.6, on master 4b94c6c (lignite code identical to 8751d70) plus R1. The canary `--no-takeover` reproduces the 9.6 master
+run exactly: 7108 cuts, 282,234 m3.
+
+| criterion (9.8) | master | R1 | verdict |
+|---|---:|---:|---|
+| blocked by spreader down plus head-of-line (h) | 5.11 | 0.96 (-81 %) | pass (>= 70 %) |
+| total excavator blocked (h) | 7.90 | 6.30 (-20 %) | **miss** (>= 40 %), under the 25 % kill line |
+| excavated (m3) | 282,234 | 294,009 (+4.2 %) | pass |
+| takeover share of the dumped volume | - | 20.5 % (60,305 bank m3) | above the expected 15 % |
+| mass balance, overhang columns | closes, 0 | closes, 0 | pass |
+
+**Kill check: cause understood.** The blocked time moved to mechanism 2. Link belts at capacity went from 2.62 h to 5.14 h, because the flow
+that used to wait behind a broken spreader now runs, and the excavators dig 4.2 % more. Mechanism 2 is a capacity limit, not a defect. The UI
+default fleet is 3 excavators (3 x 6,800 bank m3/h at the 0.85 performance factor) against 2 spreaders and their links (2 x 8,000 bank m3/h).
+Throttling (R2) smooths that limit but cannot lift it. Only a balanced fleet or larger spreaders and links (public: up to 20,000 m3/h) can.
+
+R1 is kept: it removes the pass-through, with no regression. Weak point: one run. The takeover share is a geotechnical deviation (clay and topsoil
+dumped by the other spreader) that a real operation would limit; it is booked, not bounded.
