@@ -68,6 +68,25 @@ namespace geometry3Sharp.Tests
             Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
         }
 
+        // the fold smoothing depends on the cloud only through the grid: the 2^k frames give the same mesh bit for bit, mapped back
+        [Fact]
+        public void BenchedPointCloud_Pow2Frames_BitIdentical()
+        {
+            var pts = BenchedCloud(4, 200, 3);
+            var t0 = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 128 };
+            Assert.True(t0.Compute());
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                var moved = new List<Vector3d>();
+                foreach (Vector3d p in pts) moved.Add(sim.Apply(p));
+                var t = new TerrainDualContouring(moved) { Tolerance = 0.05 * sim.Scale, GridResolution = 128 };
+                Assert.True(t.Compute(), sim.Name);
+                Assert.Equal(t0.SmoothedLeaves, t.SmoothedLeaves);
+                Assert.Equal(t0.RemovedTriangles, t.RemovedTriangles);
+                Assert.Equal("", Invariance.Difference(t0.Result, Invariance.MappedBack(t.Result, sim)));
+            }
+        }
+
         static DMesh3 Soup(DMesh3 m)
         {
             DMesh3 soup = new DMesh3();
