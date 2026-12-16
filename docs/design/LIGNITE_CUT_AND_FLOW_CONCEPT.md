@@ -139,9 +139,9 @@ Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourl
 
 ## 8. Step B design (chosen option C, first step; prepared 2026-12-16 before code)
 
-**Block.** A stand gets a `CutBlock`: stand position, slew range `[axis - lo, axis + hi]`, inner clearance `rIn`, outer radius `rOut` = stand-off reach for one cut depth, bench floor `zFloor`, reach top `zReach` (stand + high window, at most `ExcavatorSpec.MaxBench`), slice floors from `zReach` down to `zFloor` in steps of at most 0.5 wheel diameter. Strips inside a slice are consecutive slew intervals that share their end angles bit for bit (the same `double`), so their union is the slice and no angle is cut twice or left out. Neighbouring stands along the bench take their slew limits from the same plane, so blocks of one bench tile it.
+**Block.** A stand gets a `CutBlock`: stand position, slew range `[axis - lo, axis + hi]`, inner clearance `rIn`, outer radius `rOut` = stand-off reach for one cut depth, bench floor `zFloor`, reach top `zReach` (stand + high window, at most `ExcavatorSpec.MaxBench`), slice floors from `zReach` down to `zFloor` in steps of at most 0.5 wheel diameter. Strips inside a slice are consecutive slew intervals (`StripEdges`); every strip after the first starts `StripOverlapRad` (0.003 rad, the planner's value) before its edge, inside ground the previous strip removed, so their union is the slice and nothing is left out. Neighbouring stands along the bench take their slew limits from the same plane, so blocks of one bench tile it.
 
-**Column cutter.** No new geometry: `ExactDigWorld.BuildCutter` with `window = max chunk MaxZ in the footprint - floor + 1 m`. Its top lies above all ground in the footprint, its sides are the radial planes and the inner cylinder (vertical), its outer face leans back at the batter (the remaining ground lies below that plane, so its face points up) and turns vertical where the 80 m batter run ends. A difference with this solid has no face from the cutter's top inside ground, so the roof test (`OverhangArea`) has nothing to find. The refusal stays as the backstop and is expected to fire 0 times.
+**Column cutter.** No new geometry: `ExactDigWorld.BuildCutter` with `window = reach top + δ + 1 m - floor` (`CutBlockPlan.ColumnWindow`); the reach check below guarantees that no ground in its footprint is higher than reach top + δ, so the top lies at least 1 m above all of it. Its top lies above all ground in the footprint, its sides are the radial planes and the inner cylinder (vertical), its outer face leans back at the batter (the remaining ground lies below that plane, so its face points up) and turns vertical where the 80 m batter run ends. A difference with this solid has no face from the cutter's top inside ground, so the roof test (`OverhangArea`) has nothing to find. The refusal stays as the backstop and is expected to fire 0 times.
 
 **Reach check (plan time).** `FootprintMaxZ(world, footprint)`: the highest ground in the cutter's plan footprint (the 2-degree polygon of `BuildCutter`), from the chunk meshes: the maximum over chunk vertices inside the polygon, the crossings of top-surface edges with the polygon edges, and the polygon corners. The top surface is piecewise linear, so its maximum over a polygon lies at one of these points; double arithmetic is enough against δ = 0.5 m. A block is accepted for a stand only if `FootprintMaxZ <= zReach + δ` for every slice footprint; otherwise its slices above `zReach` go to the plan as "needs a higher stand" (shown in the UI coverage layer) and the block is not attempted. Ground that rises during the run cannot happen inside a block (only digging changes it there; dumps are outside the pit) and is asserted.
 
@@ -160,3 +160,18 @@ Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourl
 | B7 | 24 h UI-matched Hambach run: 0 overhang refusals, 0 strips skipped mid-run, face-fin detector 0 hits or each hit on a block edge, mined volume per day reported against the baseline | (run check, section 6 V1 to V3) |
 
 Cost of the probes: B1 to B6 are procedural and well under 5 s each; B7 is the real-data run (27 minutes for 240 h, about 3 minutes for 24 h).
+
+### 8.1 Results of the first run (2026-12-16, before the wiring)
+
+Code: `demos/LigniteDesktop/CutBlockPlan.cs` (new file; it does not touch the cut loop of PR 2896), tests `CutBlockPlanTests` (net10.0, about 1 s each). B1, B3 and B4 pass as pre-registered. Three pre-registered rules were wrong and were changed after the first run; each change and its cause:
+
+| Id | Pre-registered | Result | Change |
+|---|---|---|---|
+| B2 | strips share their end angle bit for bit; volume equal to 1e-9 | strip 2 fell back to the grid (6 crossing pairs after the rounding): coplanar radial faces of neighbouring strips. With the planner's 0.003 rad overlap: clean, but 1.1e-5 more volume | overlap kept (`StripOverlapRad`); the volume bound is now the chord loss of a 2 degree segment (relative θ²/12 = 1.0e-4, one-sided: finer chords cut more). Both cutters are chord polygons; the 1e-9 ignored that |
+| B4 | the first slice is rejected | the upper slice's footprint ends before the face; the lower slice's batter reaches under it, so slice 1 is rejected | expectation corrected to slice 1; the block is rejected as pre-registered |
+| B5 | 2^k scale of the whole scene | not applicable: the store's grid is fixed at 1 m | translation by two chunks plus a 500 m datum shift; heights within one packing quantum (the stores pack over their own height range) |
+| B6 | parallel equals serial | dropped: the code has no parallel path (repeatability is checked in B3) | |
+
+Hand mutants, each of which makes at least one of these tests fail (8 of 8 killed): old cutter top, vertices only in the footprint maximum, no polygon corners, only the first slice checked, no strip overlap (fall-back), a gap of 0.01 rad between strips, reach tolerance ignored, footprint without the batter run.
+
+**Weakest point.** B7 (the 24 h Hambach run) is not done: it needs the wiring into the cut loop, which waits for PR 2896. All checks so far are procedural.
