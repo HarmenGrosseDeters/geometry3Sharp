@@ -2385,11 +2385,12 @@ namespace gs
             {
                 // (opt-in, open inputs only: the occupied space, whatever the patch orientation)
                 double iouOccupied = double.NaN;
+                if (OpenInputMinOccupiedIoU > 0) Console.Error.WriteLine("oi_dbg opt=" + OpenInputMinOccupiedIoU + " primary_iou=" + iou + " input_wc=" + inputSolid.WindingClosed + " res_tris=" + res.TriangleCount);
                 if (OpenInputMinOccupiedIoU > 0 && inputSolid.WindingClosed == false
                     && MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, OpenInputMinOccupiedIoU, out iouOccupied, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget))
-                    iou = iouOccupied;
+                { Console.Error.WriteLine("oi_dbg accepted iou=" + iouOccupied); iou = iouOccupied; }
                 else
-                    return VolumeDiffers;
+                { if (OpenInputMinOccupiedIoU > 0) Console.Error.WriteLine("oi_dbg refused occ_iou=" + iouOccupied); return VolumeDiffers; }
             }
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside) > 0)
                 return PartsLost;
