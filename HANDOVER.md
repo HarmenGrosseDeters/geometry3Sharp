@@ -593,3 +593,30 @@ Checked all 68 open issues against the 07:35 map. Not in the map: #2852 (SnapRou
 Decisions (cited by the coordinator, Harmen 22:27 UTC): (1) remesher default goes from 10 to 15 passes ("ja"); (2) gate-file edit OK: a SHARED entry for `demos/LigniteDesktop/SimulationWorker.cs` in `tools/ci_scope.py` ("ok"; the lane adds it when it splits PR 2883); (3) AlphaWrap centres internally by default (option C, earlier "ja"); (4) ARAP energy stop default (#2881 merged); (5) PR 2806 output change approved (merged, #2665 closed); (6) PR 2828 canonical input order merged with the documented needle-cone regression and 4/320 refusals (#2842 stays open); (7) 90151 repair size exception (#2874 merged).
 Merged this window (full-ci green on exact head, tree clean, review on head): #2870 #2828 #2874 #2872 #2873 #2875 #2867 #2806 #2862 #2884 #2877 #2876 #2881 #2771 #2879 #2886 #2871 #2888. Closed: #2764 #2665 #2625 #2602.
 Open and why: #2849 #2859 (delta PASS, conflicts with master, G1 merges master); #2885 (exact review PASS, hold for dead k-check/mutant table and benchmark baseline claims, runner A/B on 350 models not done); #2883 (CHANGES, split requested); #2882 (delta PASS, CI running); #2887 (tool-only, CI); #2774 #2768 #2783 #2786 (authors).
+
+## 2026-12-16 18:30 Berlin: merge-queue thread wrap-up (session for the operational coordinator work)
+
+### Decisions by Harmen (2026-12-16)
+- 07:22 (Berlin 08:22 CET): merge the Lignite demo PRs together through one integration PR, bypassing the per-PR process (demo); `full-ci` on the head is the only gate. Library PRs (#2917, #2922) stay on the normal path. 06:23: finished demo PRs merge directly.
+- Accepted: geodesics #2927 model 70043 misses the default window budget by 1.2 %, document the loss. #2923 (MeshRoundingRepair budget scale 20000) chosen by Harmen. MODFLOW workflow (#2835) and its follow-up #2934 approved (pin, pipefail, mask). Geotech mixed u-p element approved. "Yes close them": #2896, #2883, #2893, #2911, #2912 closed.
+- Auto mode blocked closing #2896 and #2901 until an explicit yes; #2901 (draft, cherry-picked into #2926) is STILL OPEN, close needs Harmen's explicit "close #2901".
+
+### Merged this window
+#2891, #2915, #2913, #2906, #2903, #2914, #2786, #2926 (demo integration: #2924 #2925 #2796 #2908 #2918 #2894 #2910 and cherry-picks of #2893/#2901), #2932 (supersedes #2928), #2931, #2835, #2920, #2923, #2937 (supersedes #2859), #2933, #2934, #2942.
+MODFLOW dispatches: run 49804341585 (ref master, first run, step green although the script failed: pipefail fix is #2934) and run 49846205189 (after #2934, pinned mf6 sha 16bd7ea6...0082, release 30.0; result not read yet, send to the geotech thread).
+
+### Open PRs: state and next step (heads at 18:30 Berlin)
+- #2930 repair RawInputReference (head 739a05a8): exact review posted, CHANGES (pass-through compares against the whole raw input; inside-out component drops out; reuse, dropped-comparison, Similarity.All tests and a guide row missing). Waits for the repair thread, then a delta re-review.
+- #2929 exact dig fold guard (d8a8c2f1): full-ci FAILED on this head. HOLD: merges only together with RejectFoldingEdits after the 120 h on-arm result (the guard alone turns refusals into grid fall-backs, 661 in 120 h).
+- #2940 Lignite dump plan (23ce80e3): DO NOT MERGE (coordinator hold).
+- #2943 Lignite flow stall log/takeover, #2938 (P5 plastic-flow study, draft), #2941 design note: not reviewed by me.
+- Taken over by the thread "Clear the green PR review backlog": #2754, #2768, #2774/#2936, #2783, #2849/#2935, #2885, #2892, #2917, #2939, #2941. Status I left: #2939 (merge of #2754 with master, d73d3f22): exact delta review posted, PASS, full-ci green, tree clean; notes N1 (default-placement test for retirement/Rule 3b: MakeStackedSliverPoly(15,11,7,1e-10,0,0.5), MaxWindows 2000), N2/N3 stale comments. #2935 (80525ba1) and #2936 (5581b759, Hausdorff re-pinned 0.1889 -> 0.1872, cause #2828 canonical offset order, docs updated): full-ci green on those heads, tree clean, retargeted to master; they carry the lane work, so merge them and then close #2849 / #2774 / #2754 as superseded with pointer comments (#2939 supersedes #2754). They have no review of mine except the cause analysis; #2935 changed a Clipper2 test (ExceptionAfterAcquireAbandonsPooledClipper now uses Intersection) and needs a short look.
+- Others: #2917 (c2c2da9b) waits for G7 assertion + B4 test; #2922 stacked on it; #2897/#2905 wait on F3b fixes; #2885 needs 350-model runner A/B + canary, #2892 the 40k-150k remesher run; #2768/#2783 old CHANGES unresolved (source numbers, "3 ms JIT" comment); #2887, #2907 (new workflow: owner OK needed), #2909/#2899/#2898/#2765/#2927 drafts; #2927 geodesics: draft, full-ci label set, owning thread must mark ready.
+
+### Lessons
+- My reviews are issue comments, not formal PR reviews; the coordinator's sweep did not see them. Post as issue comments with the footer, or create formal reviews if the sweep needs them.
+- Coordinator-relayed SHAs are often stale: verify the head via `gh api` before merging; merge with `-f sha=<full sha>` in a separate call after the review is posted.
+- Auto mode blocks closing PRs unless Harmen explicitly named them; a coordinator note alone is not enough. Retargeting a PR base and setting labels are allowed.
+- Merge-master follow-ups: open a branch+PR with base = the lane branch, then retarget to master (never push to a lane branch). Set `full-ci` after retarget (DELETE + POST label retriggers).
+- The first MODFLOW run was green with a failed script (pipe to tee without pipefail): always use `shell: bash` for piped steps.
+- A fresh `git merge-tree --write-tree origin/master <sha> | wc -l` = 1 is the cleanliness check; master moves, recheck right before merging.
