@@ -55,7 +55,6 @@ static partial class Program
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
-                case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
@@ -622,7 +621,7 @@ static partial class Program
     // ---------------------------------------------------------------- tpms
     // The model is the DomainMesh of a lattice: a closed manifold solid with positive volume. Two lattices (gyroid sheet at 30 %, Schwarz D skeletal at 40 %) on the cell size
     // diag / 6 (12 cubes per cell). Oracles: Status Ok (or NotResolved: refused with the message, counted separately; any other status is a defect), the mesh passes
-    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most half a cube plus the sliver guard (2/256 cube; proof in docs/guides/contouring-and-offsets.md), the linear interpolation of the marching cubes edges),
+    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most a quarter cube, the linear interpolation of the marching cubes edges),
     // volume of the lattice over the volume of the domain equals RealizedVolumeFraction, a second Compute on the same instance and a fresh instance give the same bits.
     // The realized fraction against the target is reported (in the domain it depends on the cell count: ratio and domain size in cells are in the row).
     static void Tpms(DMesh3 mesh, double diag, ulong seed)
@@ -642,9 +641,7 @@ static partial class Program
             row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_status"] = t.Status.ToString();
             row[name + "_realized"] = t.RealizedVolumeFraction; row[name + "_target"] = frac; row[name + "_wall"] = t.MeanWallThickness; row[name + "_cubes"] = t.CellsEvaluated;
             if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
-            // a domain that holds no lattice at all (thinner than a cube: no cube of the grid inside) is a documented refusal (#2658), not a defect
-            bool emptyDomain = t.Status == TpmsStatus.ContouringFailed && t.Message == "the lattice is empty in this domain";
-            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge || emptyDomain) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
+            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
             if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
             DMesh3 res = t.Mesh;
             row[name + "_tris"] = res.TriangleCount;
@@ -664,7 +661,7 @@ static partial class Program
                 if (tree.IsInside(p)) continue;
                 tree.FindNearestTriangle(p, out double d2);
                 double dist = Math.Sqrt(d2) / cube;
-                if (dist > 0.5 + 2.0 / 256) { ++outside; worst = Math.Max(worst, dist); }   // the proven bound: half a cube plus the two Snap of the sliver guard (PR 2928, #2658; was a quarter cube, an assumption)
+                if (dist > 0.25) { ++outside; worst = Math.Max(worst, dist); }
             }
             row[name + "_outside_domain_vertices"] = outside; row[name + "_outside_worst_cubes"] = worst;
             if (outside > 0) Defect(name + "_outside_domain", worst);
