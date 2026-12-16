@@ -2406,7 +2406,7 @@ namespace LigniteDesktop
         /// (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the elastic displacement), (b) the stall rule
         /// when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with <paramref name="capRaiseFactor"/> times the cap. The result is refused
         /// (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap, and flagged <c>IterationLimited</c> above 75 %: a cap must not
-        /// lower the factor silently. <paramref name="volumetricAverage"/> (docs section 18, default off) replaces the volumetric strain of each element by its average over the 4 Gauss points in the stiffness, the strain and the internal force (B-bar, Hughes 1980); it is the locking test, not a default. <paramref name="nodalVolumetric"/> (docs section 26, default off) is the mixed u-p form with a continuous linear (vertex) pressure: the volumetric strain at the Gauss points is the interpolation of vertex values w_i = (integral N_i div u) / (integral N_i), the deviatoric part is standard; the mean stress that does work is the same vertex projection of the Gauss-point mean stress. The elastic matrix (dev part standard, volumetric part the lumped vertex energy) is only the iteration matrix, the fixed point is defined by the strain and force operators. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
+        /// lower the factor silently. <paramref name="volumetricAverage"/> (docs section 18, default off) replaces the volumetric strain of each element by its average over the 4 Gauss points in the stiffness, the strain and the internal force (B-bar, Hughes 1980); it is the locking test, not a default. <paramref name="nodalVolumetric"/> (docs section 26, default off) is the mixed u-p form with a continuous linear (vertex) pressure p (Taylor-Hood P2/P1): the mean-stress increment at the Gauss points is the interpolation of the vertex field p with (integral N_i N_j / K) p_j = integral N_i div du (stiffness-weighted L2 projection, consistent mass), the deviatoric part is standard; in the internal force the mean stress is replaced by the same weighted projection of the Gauss-point mean stress. The elastic matrix (dev part standard, volumetric part the lumped vertex energy with the harmonic-mean bulk modulus, times 3.125) is only the iteration matrix, the fixed point is defined by the strain and force operators. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
@@ -2502,11 +2502,11 @@ namespace LigniteDesktop
             double[] mV = null, kbV = null, qV = null, wV = null, wRaw = null, pSol = null, sbar = null, sigEff = null; SparseCholesky mChol = null;
             if (nodalVolumetric) {
                 int nv = mesh.Vertices.Count; mV = new double[nv]; kbV = new double[nv]; qV = new double[nv]; wV = new double[nv]; wRaw = new double[nv]; pSol = new double[nv]; sbar = new double[nt * 4]; sigEff = new double[nt * 24];
-                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; mV[v] += 0.25 * vol[c]; kbV[v] += 0.25 * vol[c] * (lam[c] + 2.0 * mu[c] / 3.0); } }
-                for (int v = 0; v < nv; ++v) if (mV[v] > 0.0) kbV[v] /= mV[v];
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; mV[v] += 0.25 * vol[c]; kbV[v] += 0.25 * vol[c] / (lam[c] + 2.0 * mu[c] / 3.0); } }
+                for (int v = 0; v < nv; ++v) if (mV[v] > 0.0) kbV[v] = mV[v] / kbV[v];   // harmonic mean of the bulk modulus over the patch
                 // consistent P1 mass matrix of the vertex field (the L2 projection onto continuous P1 reproduces linear fields exactly, the lumped one does not)
                 mChol = new SparseCholesky(nv);
-                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a2 = 0; a2 < 4; ++a2) for (int b2 = a2; b2 < 4; ++b2) mChol.Add(conn[10 * c + a2], conn[10 * c + b2], vol[c] / (a2 == b2 ? 10.0 : 20.0)); }
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a2 = 0; a2 < 4; ++a2) for (int b2 = a2; b2 < 4; ++b2) mChol.Add(conn[10 * c + a2], conn[10 * c + b2], vol[c] / ((lam[c] + 2.0 * mu[c] / 3.0) * (a2 == b2 ? 10.0 : 20.0))); }
                 if (!mChol.Factorize()) { res.FactorizationFailed = true; res.Error = "vertex mass matrix factorization failed"; return res; }
             }
             double rhsNorm = 0.0;
@@ -2565,7 +2565,7 @@ namespace LigniteDesktop
                                 if (f2 >= 0) row[f2] = (row.TryGetValue(f2, out double r2) ? r2 : 0.0) + wgk * d.z;
                             }
                         }
-                    var keys = row.Keys.ToArray(); double coef = 3.125 * kbV[v] * mV[v];   // iteration matrix only: the consistent projection M^-1 lies between 1.25 and 5 times the lumped one on tets, 3.125 centres the Richardson spectrum in [0.4, 1.6]
+                    var keys = row.Keys.ToArray(); double coef = 3.125 * kbV[v] * mV[v];   // iteration matrix only: the stiffness-weighted consistent projection lies between 1 and 5 times the lumped one (harmonic-mean bulk modulus), so the Richardson spectrum of the volumetric part is [0.32, 1.6] for any material contrast (docs 26.2)
                     for (int u1 = 0; u1 < keys.Length; ++u1) for (int u2 = u1; u2 < keys.Length; ++u2) chol.Add(keys[u1], keys[u2], coef * row[keys[u1]] * row[keys[u2]]);
                 }
             }
@@ -2588,7 +2588,7 @@ namespace LigniteDesktop
                     var sf = sig;
                     if (nodalVolumetric) {
                         Array.Clear(qV, 0, qV.Length);
-                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0; for (int k = 0; k < 4; ++k) qV[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * sm0; } }
+                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0; for (int k = 0; k < 4; ++k) qV[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * sm0 / (lam[c] + 2.0 * mu[c] / 3.0); } }
                         mChol.Solve(qV, pSol);
                         for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { double sb = 0.0; for (int k = 0; k < 4; ++k) sb += gl[g, k] * pSol[conn[10 * c + k]]; sbar[c * 4 + g] = sb; } }
                         for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, sb = sbar[c * 4 + g]; sigEff[o] = sig[o] - sm0 + sb; sigEff[o + 1] = sig[o + 1] - sm0 + sb; sigEff[o + 2] = sig[o + 2] - sm0 + sb; sigEff[o + 3] = sig[o + 3]; sigEff[o + 4] = sig[o + 4]; sigEff[o + 5] = sig[o + 5]; } }
@@ -2685,8 +2685,8 @@ namespace LigniteDesktop
                             double tr = exx + eyy + ezz;
                             if (nodalVolumetric) {
                                 double trT = 0.0; for (int k = 0; k < 4; ++k) trT += gl[g, k] * wV[conn[10 * c + k]];
-                                double kb = lam[c] + 2.0 * mu[c] / 3.0, tr3 = tr / 3.0;
-                                sig[o] += kb * trT + 2.0 * mu[c] * (exx - tr3); sig[o + 1] += kb * trT + 2.0 * mu[c] * (eyy - tr3); sig[o + 2] += kb * trT + 2.0 * mu[c] * (ezz - tr3);
+                                double tr3 = tr / 3.0;   // trT is the mean-stress increment itself (the stiffness-weighted projection of div du), not a strain
+                                sig[o] += trT + 2.0 * mu[c] * (exx - tr3); sig[o + 1] += trT + 2.0 * mu[c] * (eyy - tr3); sig[o + 2] += trT + 2.0 * mu[c] * (ezz - tr3);
                             } else { sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz; }
                             sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
                             if (tensionCutoff) ClipTensionToZero(sig, o);

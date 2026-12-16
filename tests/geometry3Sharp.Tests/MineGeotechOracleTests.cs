@@ -1519,6 +1519,27 @@ namespace geometry3Sharp.Tests.LockingStudy
             Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
         }
 
+        // Review finding B1 of the Opus review (docs 26.2): a layered confined column with a stiffness contrast; the closed form is the sum over the layers of the integral of the weight stress over M
+        [Theory]
+        [InlineData("std", 10.0)]
+        [InlineData("mix", 10.0)]
+        [InlineData("std", 100.0)]
+        [InlineData("mix", 100.0)]
+        [InlineData("mix", 1000.0)]
+        public void Section26_Canary_LayeredConfinedColumn_MatchesTheClosedForm_ForAnyContrast(string mode, double contrast)
+        {
+            var mesh = MineGeotechOracleTests.BoxForSection26(2, 2, 5, 4.0, 4.0, 10.0);
+            double Ehi = 100_000.0, Elo = Ehi / contrast, nu = 0.45, gamma = 20.0, zInt = 6.0;
+            Func<double, double> M = E => E * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+            var props = new List<GeotechLayerProps>();
+            foreach (var t in mesh.Tets) { double zc = 0.25 * (mesh.Vertices[t.a].z + mesh.Vertices[t.b].z + mesh.Vertices[t.c].z + mesh.Vertices[t.d].z); props.Add(new GeotechLayerProps(gamma, 1e9, 0.0, zc < zInt ? Elo : Ehi, nu)); }
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-6, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, nodalVolumetric: mode == "mix");
+            Assert.True(r.Converged, r.Error);
+            double expected = gamma * (42.0 / M(Elo) + 8.0 / M(Ehi));   // integral of (H - z) over [0, 6] is 42, over [6, 10] is 8
+            Console.WriteLine($"S26 layered {mode} contrast {contrast}: top settlement {r.MaxDisplacementM:E4} expected {expected:E4} ratio {r.MaxDisplacementM / expected:F4} it {r.Iterations}");
+            Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
+        }
+
         [Trait("Category", "Nightly")]
         [Fact]
         public void Section25_DeepBase_LimitEquilibriumReference()
