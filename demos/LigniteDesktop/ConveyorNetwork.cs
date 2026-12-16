@@ -709,8 +709,11 @@ namespace LigniteDesktop
                 // invariant I2 at the point of change: the link belt is laid again from its new end and graded, never left on the old route
                 Vector2 to = link.Points[link.Points.Count - 1];
                 var np = store != null ? OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, bench.Points[bench.Points.Count - 1], to, 15f)) : null;
-                if (np != null && np.Count >= 2) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
+                bool laid = np != null && np.Count >= 2;
+                if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
+                // the link now on its new route (or kept on the old one with a moved end) is graded and checked as the registered line it is
+                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); }
             }
         }
 
@@ -745,8 +748,10 @@ namespace LigniteDesktop
                 // invariant I2 at the point of change: the link belt is laid again to the new bench start and graded, never left on the old route
                 Vector2 from = link.Points[0];
                 var np = store != null ? OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, from, seg.Points[0], 15f)) : null;
-                if (np != null && np.Count >= 2) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
+                bool laid = np != null && np.Count >= 2;
+                if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
+                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); }
             }
         }
 

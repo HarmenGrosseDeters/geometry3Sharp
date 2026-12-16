@@ -263,6 +263,7 @@ namespace LigniteDesktop
         {
             // I6 at arrival: the stand was graded when the move was planned, but other machines (spreaders, dozer work, another excavator's cut) may have changed the ground under the pivot since.
             // The dozers level it again before the machine cuts; the work is booked as stand earthwork.
+            _consecutiveBlocked = 0;   // a stand reached: the blocked stations before it are history
             if (GradeStands) store.SetStandDisc(Id, Pos, (Spec?.Width ?? 46.0) * 0.5);   // from now on belt grading keeps its hands off the ground under the machine (I6)
             double rangeBefore = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
             if (GradeStands && rangeBefore > StandRangeLimitM) {
@@ -625,8 +626,8 @@ namespace LigniteDesktop
                         _stationDir = -_stationDir;
                         if (PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
                             // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
-                            AdvanceSliceIntoFace(store);
-                            _slicesSinceBeltShift++;
+                            // a pass that could not move the line (the face was not cut back) is counted apart: it neither counts towards a belt shift nor hides as work done
+                            if (AdvanceSliceIntoFace(store) > 0f) _slicesSinceBeltShift++; else ++EmptyAdvancePasses;
                             PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0,
                                 (DownSeconds - _downAtPassStart) / 3600.0, (BlockedSeconds - _blockedAtPassStart) / 3600.0,
                                 (PhaseSeconds[(int)ExcavatorPhase.Cutting] - _phaseAtPassStart[(int)ExcavatorPhase.Cutting]) / 3600.0,
@@ -763,6 +764,15 @@ namespace LigniteDesktop
         /// with a constant grade below the machine's limit is graded and the stand planum with it. A route is only used if its measured grade keeps the limit; if neither way
         /// works the station is skipped (and counted), and when no station is reachable the machine is <see cref="ExcavatorPhase.Blocked"/>. Returns false when the state changed.
         /// </summary>
+        /// <summary> times the earthwork of a planning (stand planum, road, ramp) was taken back because no route within the limits came out of it </summary>
+        public int PlanningEarthworkRolledBack { get; private set; }
+
+        /// <summary> the built road or ramp meets the grade limit (as designed and as measured on the built ground) and the cross slope limit at the machine's width </summary>
+        bool RouteWithinLimits(DgmTileStore store, List<Vector2> route, double designedMaxGradeDeg, double limit)
+            => designedMaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg
+               && TerrainPlanner.MaxGradeDeg(store, route) <= limit + TerrainPlanner.GradeToleranceDeg
+               && TerrainPlanner.MaxCrossSlopeDeg(store, route, Spec?.Width ?? 46.0) <= (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg;
+
         bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
         {
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
@@ -770,6 +780,10 @@ namespace LigniteDesktop
             double dist = Vector2.Distance(Pos, st.Pivot);
             List<Vector2> route = null;
             double earthM3 = 0.0;
+            // invariant (no applied-then-flagged earthwork): what this planning builds (stand planum, road, ramp) is recorded and taken back, with its books, when no route within the limits comes out of it
+            bool recording = store != null && !store.Recording;
+            if (recording) store.BeginEdit("advance");
+            var books = store.SnapshotEarthwork();
             if (dist <= 1.0) {
                 route = new List<Vector2> { Pos, st.Pivot };
                 GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
@@ -784,7 +798,7 @@ namespace LigniteDesktop
                     var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
                     if (road != null) {
                         _pendingTouched.AddRange(road.TouchedTiles);
-                        if (road.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = road.Route; ++AccessRoadsBuilt; earthM3 += road.CutM3 + road.FillM3; }
+                        if (RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) { route = road.Route; ++AccessRoadsBuilt; earthM3 += road.CutM3 + road.FillM3; }
                     }
                 }
                 if (route == null && dist > 200.0) {
@@ -792,8 +806,17 @@ namespace LigniteDesktop
                     var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
                     if (ramp != null) {
                         _pendingTouched.AddRange(ramp.TouchedTiles);
-                        if (ramp.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = ramp.Route; ++RampsBuilt; earthM3 += ramp.CutM3 + ramp.FillM3; }
+                        if (RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) { route = ramp.Route; ++RampsBuilt; earthM3 += ramp.CutM3 + ramp.FillM3; }
                     }
+                }
+            }
+            if (recording) {
+                var made = store.EndEdit();
+                if (route == null && made != null) {   // nothing usable came out of it: the ground and the books are as before
+                    foreach (int t in store.Undo(made)) touchedTiles.Add(t);
+                    store.RestoreEarthwork(books);
+                    _pendingTouched.Clear();
+                    ++PlanningEarthworkRolledBack;
                 }
             }
             foreach (int t in _pendingTouched) touchedTiles.Add(t);
@@ -804,6 +827,7 @@ namespace LigniteDesktop
                 _routeZFlagged = new bool[route.Count];
                 _routeI = 0;
                 _routeIsTravel = TerrainPlanner.PathLength(route) > 3f;
+                if (_routeIsTravel) store.ClearStandDisc(Id);   // the machine leaves its stand: belts are no longer pinned to the level it stood at
                 _trail.Clear();   // the ground under old trail points may have been regraded since (dozer work): measure the new route from its own steps
                 if (earthM3 > 0.0) {
                     // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
@@ -867,6 +891,8 @@ namespace LigniteDesktop
         double _advancedSinceBeltShiftM;
         /// <summary> passes after which the line could not advance by the full cut depth because the ground ahead was not cut back (the stand would have stood in the slope) </summary>
         public int FaceAdvanceShortfalls { get; private set; }
+        /// <summary> passes after which the bench line could not advance at all </summary>
+        public int EmptyAdvancePasses { get; private set; }
         public double LastFaceAdvanceM { get; private set; }
 
         /// <summary>

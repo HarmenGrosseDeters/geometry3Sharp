@@ -136,6 +136,10 @@ namespace LigniteDesktop
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
             c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax; c.UndercutCuts = UndercutCuts; c.UndercutColumns = UndercutColumns;
             c.RefusedCuts = RefusedCuts; c.LastRefusalReason = LastRefusalReason; c.UnreachableStrips = UnreachableStrips;
+            // the copy enforces the same belts and keeps the same stands, so a dry run prices the repairs the real edit will make
+            foreach (var line in _protectedLines) c._protectedLines.Add(line);
+            foreach (var kv in _protectedNames) c._protectedNames[kv.Key] = kv.Value;
+            foreach (var kv in _standDiscs) c._standDiscs[kv.Key] = kv.Value;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -407,6 +411,18 @@ namespace LigniteDesktop
         }
         /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
         public int ProtectedLineRepairs { get; private set; }
+        /// <summary> times a belt repair inside an edit ended with the line still above its limit (rounds or grading limits used up) </summary>
+        public int RepairGiveUps { get; private set; }
+
+        /// <summary> the name of the first registered belt line that is above the belt limit now (null when none): what an edit left that its repair could not bring down </summary>
+        public string FirstUnrepairedLine()
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            foreach (var line in _protectedLines)
+                if (line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit)
+                    return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
+            return null;
+        }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
         readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
         public void ProtectLine(IReadOnlyList<Vector2> line, string name = null)
@@ -416,23 +432,25 @@ namespace LigniteDesktop
             foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
             _protectedLines.Add(line);
         }
-        /// <summary> True if a tile under the line (samples every 40 m, 8 m margin) is among <paramref name="tiles"/>: only then can the edit have changed the line's ground. </summary>
-        bool LineInTiles(IReadOnlyList<Vector2> line, HashSet<int> tiles)
+        /// <summary> True if a tile under the line (exact segment test, 8 m margin) is among <paramref name="tiles"/>: only then can the edit have changed the line's ground. </summary>
+        internal bool LineInTiles(IReadOnlyList<Vector2> line, HashSet<int> tiles)
         {
-            if (tiles.Count == 0) return false;
-            int maxX = TilesX * TileSize - 1, maxY = TilesY * TileSize - 1;
-            for (int i = 0; i + 1 < line.Count; ++i) {
-                Vector2 a = line[i], b = line[i + 1];
-                int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 40f));
-                for (int k = 0; k <= n; ++k) {
-                    Vector2 p = Vector2.Lerp(a, b, (float)k / n);
-                    for (int c = 0; c < 4; ++c) {
-                        int gx = Math.Clamp((int)(p.X + ((c & 1) == 0 ? -8 : 8)), 0, maxX), gy = Math.Clamp((int)(p.Y + ((c & 2) == 0 ? -8 : 8)), 0, maxY);
-                        if (tiles.Contains((gy / TileSize) * TilesX + gx / TileSize)) return true;
-                    }
-                }
+            if (tiles.Count == 0 || line == null) return false;
+            const float margin = 8f;
+            foreach (int ti in tiles) {
+                float x0 = (ti % TilesX) * TileSize - margin, y0 = (ti / TilesX) * TileSize - margin, x1 = x0 + TileSize + 2 * margin, y1 = y0 + TileSize + 2 * margin;
+                for (int i = 0; i + 1 < line.Count; ++i)
+                    if (SegmentTouchesRect(line[i], line[i + 1], x0, y0, x1, y1)) return true;
             }
             return false;
+        }
+
+        /// <summary> exact test (Liang-Barsky): does the segment a-b touch the rectangle? </summary>
+        static bool SegmentTouchesRect(Vector2 a, Vector2 b, float x0, float y0, float x1, float y1)
+        {
+            float t0 = 0f, t1 = 1f, dx = b.X - a.X, dy = b.Y - a.Y;
+            bool Clip(float p, float q) { if (p == 0f) return q >= 0f; float r = q / p; if (p < 0f) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; }
+            return Clip(-dx, a.X - x0) && Clip(dx, x1 - a.X) && Clip(-dy, a.Y - y0) && Clip(dy, y1 - a.Y);
         }
 
         /// <summary> Grades a belt line again (up to 3 more passes) until its incline is within the belt limit; used after a belt was moved. </summary>
@@ -468,6 +486,7 @@ namespace LigniteDesktop
                             if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
                         }
                         ++ProtectedLineRepairs;
+                        if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit) ++RepairGiveUps;   // the grading limits (corridor, batter) did not allow a repair: counted, and reported by FirstUnrepairedLine
                         string key = (source ?? "?") + " -> " + (_protectedNames.TryGetValue(line, out var lname) ? lname : "belt");
                         ProtectedRepairsBySource.TryGetValue(key, out int nrep); ProtectedRepairsBySource[key] = nrep + 1;
                         foreach (var other in _protectedLines) if (!ReferenceEquals(other, line) && other.Count >= 2 && LineInTiles(other, changed)) next.Add(other);
@@ -1002,6 +1021,19 @@ namespace LigniteDesktop
         public void CaptureOriginal() { Original = Clone(); }
 
         TerrainEdit _recording;
+        /// <summary> true while an edit is recording (<see cref="BeginEdit"/> .. <see cref="EndEdit"/>) </summary>
+        public bool Recording => _recording != null;
+
+        /// <summary> the books of the earthwork (m3, by source) at one moment; <see cref="RestoreEarthwork"/> puts them back after an edit was undone </summary>
+        public (double cut, double fill, Dictionary<string, (double cut, double fill)> bySource) SnapshotEarthwork()
+            => (EarthworkCutM3, EarthworkFillM3, new Dictionary<string, (double cut, double fill)>(EarthworkBySource));
+
+        public void RestoreEarthwork((double cut, double fill, Dictionary<string, (double cut, double fill)> bySource) snap)
+        {
+            EarthworkCutM3 = snap.cut; EarthworkFillM3 = snap.fill;
+            EarthworkBySource.Clear();
+            foreach (var kv in snap.bySource) EarthworkBySource[kv.Key] = kv.Value;
+        }
 
         /// <summary> start recording the cell writes of the next terrain operations; <see cref="EndEdit"/> returns the undo record </summary>
         public void BeginEdit(string label)

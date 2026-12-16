@@ -2509,7 +2509,7 @@ namespace geometry3Sharp.Tests
         public void I1_TheSpreaderCrawlerNeverDrivesSteeperThanItsLimit_AndTheAuditSeesWhatItDrove(double slopeDeg, bool mayTravel)
         {
             double tan = Math.Tan(slopeDeg * Math.PI / 180.0);
-            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + tan * (x - 600.0) + (Math.Abs(y - 200.0) < 400.0 ? 0.0 : 0.0));
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + tan * (x - 600.0));
             var net = new ConveyorNetwork(); var sp = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(500f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
             sp.ResetToConveyor(store, net.DumpBenchSegment); sp.BufferBankM3 = double.MaxValue;
@@ -2553,6 +2553,59 @@ namespace geometry3Sharp.Tests
             double at27 = Removed(null, 27.0), clamped = Removed((x, y, z, h) => 27.0, 45.0), free = Removed(null, 45.0);
             Assert.Equal(at27, clamped, 3);
             Assert.True(Math.Abs(free - at27) > 0.01 * at27, $"canary: without the limit the steeper face removes a different volume ({free:F0} against {at27:F0})");
+        }
+
+        /// <summary> Review findings of PR 2796 (H1, H2, M6, B3): the exact line-in-tile test, the live check of an unrepaired line, the dry-run copy enforcing the same belts, and the rollback of planning earthwork </summary>
+        [Theory]
+        [InlineData(985f, 1025f, 1025f, 985f, true)]      // crosses only the corner of the tile's 8 m margin, 56 m long: the old 40 m samples missed it
+        [InlineData(1100f, 1100f, 1140f, 1060f, false)]   // canary: the same shape well outside the margin
+        public void H2_ALineThatOnlyCutsTheCornerOfAnEditedTile_IsChecked(float ax, float ay, float bx, float by, bool expected)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            Assert.Equal(expected, store.LineInTiles(new List<Vector2> { new Vector2(ax, ay), new Vector2(bx, by) }, new HashSet<int> { 0 }));
+        }
+
+        [Fact]
+        public void H1_AProtectedLineAboveItsLimit_IsReportedLive_AndGoneAfterTheRepair()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.8 * x);   // a 39 degree slope along the belt
+            var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(500f, 500f), new Vector2(600f, 500f) };
+            store.ProtectLine(belt);
+            Assert.NotNull(store.FirstUnrepairedLine());   // canary: before any edit the line is steep and the check sees it
+            store.DumpHeap(520.0, 500.0, 500.0, 0.7, out _);   // any edit near the line makes the store grade it
+            Assert.Null(store.FirstUnrepairedLine());
+        }
+
+        [Fact]
+        public void M6_TheDryRunCopy_EnforcesTheSameBelts_AndTheOriginalStaysUntouched()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(500f, 500f), new Vector2(600f, 500f) };
+            store.ProtectLine(belt);
+            var copy = store.Clone();
+            copy.CarveSector(500.0, 500.0, 0.0, 1.0, 1.0, 0.0, 30.0, 70.0, 30.0, 1.0, out _);
+            Assert.True(copy.ProtectedLineRepairs > 0 && TerrainPlanner.MaxGradeDeg(copy, belt) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, "the copy must grade the belt like the store does");
+            Assert.Equal(0, store.ProtectedLineRepairs);
+            Assert.Equal(100.0, store.SampleHeight(500.0, 500.0), 1);
+        }
+
+        [Fact]
+        public void B3_PlanningEarthwork_TakenBack_LeavesTheGroundAndTheBooksAsBefore()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.1 * x);
+            double z0 = store.SampleHeight(600.0, 500.0), cut0 = store.EarthworkCutM3, fill0 = store.EarthworkFillM3;
+            Assert.False(store.Recording);
+            var books = store.SnapshotEarthwork();
+            store.BeginEdit("advance");
+            store.EarthworkTag = "road";
+            store.GradeCorridor(new List<Vector2> { new Vector2(500f, 500f), new Vector2(700f, 500f) }, new List<double> { 130.0, 130.0 }, 14.0, 0.5, 0.5, out double c, out double f);
+            Assert.True(c + f > 100.0 && store.EarthworkCutM3 > cut0, "canary: the road moved earth and booked it");
+            var made = store.EndEdit();
+            Assert.NotNull(made);
+            store.Undo(made); store.RestoreEarthwork(books);
+            Assert.Equal(z0, store.SampleHeight(600.0, 500.0), 6);
+            Assert.Equal(cut0, store.EarthworkCutM3); Assert.Equal(fill0, store.EarthworkFillM3);
+            Assert.False(store.EarthworkBySource.ContainsKey("road"));
         }
     }
 }

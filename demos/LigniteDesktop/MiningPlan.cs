@@ -606,7 +606,14 @@ namespace LigniteDesktop
                 double g = TerrainPlanner.MaxGradeDeg(store, seg.Points);
                 if (g > limit) return $"{seg.Name}: incline {g:F1} deg (limit {limit:F1})";
                 if (Vector2.Distance(seg.Points[0], seg.From.Position) > 1f) return $"{seg.Name}: start gap {Vector2.Distance(seg.Points[0], seg.From.Position):F1} m";
+                // a belt into a BSW node ends at the start of that spreader's dump bench (the BSW itself runs along the bench), every other belt ends at its node
+                Vector2 expectEnd = seg.To.Position;
+                foreach (var kv in net.BswBySpreaderId)
+                    if (kv.Value == seg.To && net.DumpBenchBySpreaderId.TryGetValue(kv.Key, out var bench) && bench.Points.Count > 0) expectEnd = bench.Points[0];
+                if (Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd) > 1f) return $"{seg.Name}: end gap {Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd):F1} m";
             }
+            string unrepaired = store.FirstUnrepairedLine();   // a registered line (also a dump bench) that a repair could not bring under the limit
+            if (unrepaired != null) return "belt line above its limit after the repairs: " + unrepaired;
             return null;
         }
 

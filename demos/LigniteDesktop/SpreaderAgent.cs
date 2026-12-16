@@ -44,13 +44,17 @@ namespace LigniteDesktop
         void AuditMove(DgmTileStore store)
         {
             if (_auditBsw == null) { _auditBsw = BswPos; _auditSp = Pos; return; }
+            // each reference point moves on only once its own pose has travelled the baseline, so a crawler that moves little is measured over a longer stretch, never skipped
             double d = Vector2.Distance(BswPos, _auditBsw.Value);
-            if (d < CrawlerGradeBaselineM) return;
-            double gb = Math.Atan(Math.Abs(store.SampleHeight(BswPos.X, BswPos.Y) - store.SampleHeight(_auditBsw.Value.X, _auditBsw.Value.Y)) / d) * 180.0 / Math.PI;
+            if (d >= CrawlerGradeBaselineM) {
+                MaxBswGradeDeg = Math.Max(MaxBswGradeDeg, Math.Atan(Math.Abs(store.SampleHeight(BswPos.X, BswPos.Y) - store.SampleHeight(_auditBsw.Value.X, _auditBsw.Value.Y)) / d) * 180.0 / Math.PI);
+                _auditBsw = BswPos;
+            }
             double ds = Vector2.Distance(Pos, _auditSp.Value);
-            double gs = ds < 0.5 * CrawlerGradeBaselineM ? 0.0 : Math.Atan(Math.Abs(store.SampleHeight(Pos.X, Pos.Y) - store.SampleHeight(_auditSp.Value.X, _auditSp.Value.Y)) / ds) * 180.0 / Math.PI;
-            MaxBswGradeDeg = Math.Max(MaxBswGradeDeg, gb); MaxCrawlerPathGradeDeg = Math.Max(MaxCrawlerPathGradeDeg, gs);
-            _auditBsw = BswPos; _auditSp = Pos;
+            if (ds >= CrawlerGradeBaselineM) {
+                MaxCrawlerPathGradeDeg = Math.Max(MaxCrawlerPathGradeDeg, Math.Atan(Math.Abs(store.SampleHeight(Pos.X, Pos.Y) - store.SampleHeight(_auditSp.Value.X, _auditSp.Value.Y)) / ds) * 180.0 / Math.PI);
+                _auditSp = Pos;
+            }
         }
         /// <summary> Dump capacity in bank m3 per hour: assumed equal to the 10,000 loose m3/h of the excavator class it is paired with (240,000 m3/day, en.wikipedia.org/wiki/Bagger_288); no published spreader figure was found </summary>
         public double CapacityBankM3PerHour { get; set; } = 10000.0 / SwellFactor;
@@ -67,14 +71,16 @@ namespace LigniteDesktop
         public static double LimitReposeToStableFace(double reposeDeg, double faceHeightM)
             => double.IsNaN(faceHeightM) ? Math.Min(reposeDeg, 10.0) : Math.Min(reposeDeg, Math.Min(65.0, Math.Max(PitSlopeSizing.DumpFaceDeg(faceHeightM), 10.0)));   // no height known: the floor, never the steeper repose angle
 
-        /// <summary> height of the dump face at the discharge point: the target level above the lowest ground within 40 m (the toe the outer slope runs down to) </summary>
+        /// <summary> height of the dump face at the discharge point: the target level above the lowest ground within 160 m (the toe the outer slope runs down to) </summary>
         public static double DumpFaceHeightM(DgmTileStore store, double x, double y, double targetZ)
         {
             double low = store.SampleHeight(x, y);
-            for (int k = 0; k < 8; ++k) {
-                double a = k * Math.PI / 4.0;
-                low = Math.Min(low, store.SampleHeight(Math.Clamp(x + 40.0 * Math.Cos(a), 1.0, store.WidthMetres - 1.0), Math.Clamp(y + 40.0 * Math.Sin(a), 1.0, store.HeightMetres - 1.0)));
-            }
+            // the dump spreads up to 250 m (DumpTerrace), so the toe of the outer slope can lie well beyond 40 m: rings at 40, 80 and 160 m
+            foreach (double ring in new[] { 40.0, 80.0, 160.0 })
+                for (int k = 0; k < 8; ++k) {
+                    double a = k * Math.PI / 4.0;
+                    low = Math.Min(low, store.SampleHeight(Math.Clamp(x + ring * Math.Cos(a), 1.0, store.WidthMetres - 1.0), Math.Clamp(y + ring * Math.Sin(a), 1.0, store.HeightMetres - 1.0)));
+                }
             return Math.Max(1.0, targetZ - low);
         }
 
