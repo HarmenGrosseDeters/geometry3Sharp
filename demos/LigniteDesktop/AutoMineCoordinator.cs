@@ -814,8 +814,8 @@ namespace LigniteDesktop
             if (recording) {
                 var made = store.EndEdit();
                 if (route == null && made != null) {   // nothing usable came out of it: the ground and the books are as before
+                    store.RestoreEarthwork(books);   // first: the belt repairs the Undo itself has to do book their own earthwork afterwards
                     foreach (int t in store.Undo(made)) touchedTiles.Add(t);
-                    store.RestoreEarthwork(books);
                     _pendingTouched.Clear();
                     ++PlanningEarthworkRolledBack;
                 }
