@@ -1707,6 +1707,7 @@ namespace LigniteDesktop
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
                     bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
+                    if (LevelSpreaderTrack) line = TrimDumpLineToTrack(store, line, dumpRight);
                     chosenDumps.Add((line, recult, dumpRight));
                 }
             }
@@ -1912,6 +1913,7 @@ namespace LigniteDesktop
                     bool lIn = PointInPolygon(midDump - rightSide * 75f, dumpZone);
                     bool dumpRight = rIn != lIn ? rIn : (store.SampleHeight(midDump.X + rightSide.X * 90f, midDump.Y + rightSide.Y * 90f)
                                                        <= store.SampleHeight(midDump.X - rightSide.X * 90f, midDump.Y - rightSide.Y * 90f));
+                    if (LevelSpreaderTrack) straightLine = TrimDumpLineToTrack(store, straightLine, dumpRight);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
             } else {
@@ -1950,6 +1952,7 @@ namespace LigniteDesktop
                         Vector2 segDir = line[1] - line[0];
                         Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                         bool right = ChooseLevelDumpSide(store, 0.5f * (line[0] + line[1]), rightSide, recult);
+                        if (LevelSpreaderTrack) line = TrimDumpLineToTrack(store, line, right);   // the room is measured over the stretch the spreader can travel
                         return (line, right, DumpRoomM3(store, line, right, recult));
                     });
                     List<Vector2> straightLine = choice.line;
@@ -2345,6 +2348,7 @@ namespace LigniteDesktop
             Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
             Vector2 mid = 0.5f * (straightLine[0] + straightLine[1]);
             bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, mode == DumpMode.Hochschuettung);
+            if (LevelSpreaderTrack) straightLine = TrimDumpLineToTrack(store, straightLine, dumpRight);
 
             if (HasMachines && Spreaders.Count > 0 && net != null) {
                 var (sid, label, agent, _) = Spreaders[0];
@@ -2460,6 +2464,36 @@ namespace LigniteDesktop
                 return new List<Vector2> { s - dir * 40f, s + dir * 40f };
             }
             return new List<Vector2> { res.a, res.b };
+        }
+
+        /// <summary>
+        /// Dump plan layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
+        /// spreader can travel by its own step test (<see cref="SpreaderAgent.TraversableRange"/>), so a spreader can never be laid where it cannot move
+        /// along its belt. Off: the old layout (the belt line level, the crawler line 45 m beside it on whatever ground is there).
+        /// </summary>
+        public bool LevelSpreaderTrack { get; set; } = true;
+
+        /// <summary>
+        /// The longest stretch of the straight dump line <paramref name="line"/> that a spreader can travel along by its own step test, over start points every
+        /// 30 m; the returned line runs over that stretch only (the spreader starts inside it). The line itself if it is shorter than 2 m.
+        /// </summary>
+        public static List<Vector2> TrimDumpLineToTrack(DgmTileStore store, List<Vector2> line, bool dumpRight)
+        {
+            if (store == null || line == null || line.Count < 2) return line;
+            Vector2 a = line[0], b = line[line.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 2f) return line;
+            Vector2 dir = (b - a) / len;
+            double bestD0 = 0, bestD1 = 0;
+            for (double st = Math.Min(20.0, len * 0.1); st <= len - Math.Min(20.0, len * 0.1) + 1e-6; st += 30.0) {
+                var (d0, d1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight, st);
+                if (d1 - d0 > bestD1 - bestD0) { bestD0 = d0; bestD1 = d1; }
+            }
+            // the spreader keeps an end margin of min(20 m, a tenth of the bench) inside its belt: widen the line by that margin so the travelled stretch is the whole range
+            double m = Math.Min(20.0, Math.Max(0.0, bestD1 - bestD0) * 0.125);
+            double s0 = Math.Max(0.0, bestD0 - m), s1 = Math.Min(len, bestD1 + m);
+            if (s1 - s0 < 2.0) return line;
+            return new List<Vector2> { a + dir * (float)s0, a + dir * (float)s1 };
         }
 
         /// <summary> loose m3 of fill room a dump bench must offer to be chosen before a better-scored one without it (about two weeks of one spreader's share) </summary>

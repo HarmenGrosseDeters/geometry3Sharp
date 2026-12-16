@@ -298,3 +298,20 @@ Superseded: the check on the spreader's own crawler path (`IsBeltPointTraversabl
    - block room not updated after a dump.
 
 **Kill rule.** If check 1 fails with the cause understood (for example, the dump benches the auto layout makes are too short for one pass per shift), the dump plan stops at that point and the layout goes to pit design. "Cause not understood" means re-check first. A pass of check 1 is one layout, one region, and the recorder.
+
+### 9.4 Layout rule: first results (2026-12-16, master 8751d70)
+
+Built: `SpreaderAgent.TraversableRange` walks a straight dump line with the spreader's own step test (now shared as `StepTraversable`, so the layout and the moving machine judge a step the same way). `AutoMineCoordinator.TrimDumpLineToTrack` lays each dump bench over the longest stretch a spreader can travel, trying start points every 30 m. The room is then measured over that stretch (`LevelSpreaderTrack`, on by default; recorder `--old-dump-layout` for the A/B). Test `DumpLayout_LaysTheBenchOnlyWhereTheSpreaderCanTravel`; mutants killed: no crawler-grade test, a single start point, switch off by default.
+
+UI-matched 24 h (`record --ui`, exact dig, planned blocks):
+
+| | master (old layout) | layout rule |
+|---|---|---|
+| excavated m3 | 282,087 | 280,213 (-0.7 %) |
+| Absetzer_1 (deep dump) travel along its bench | 40-40 m of 285 m (never moves) | 55-242 m of 263 m |
+| Absetzer_2 (high dump) travel | 25-394 m of 420 m | 28-347 m of 367 m |
+| dump room at start (loose m3) | 1.64 M, 0.90 M | 1.46 M, 0.69 M |
+| spreader stalled s (A1, A2) | 6,953, 9,414 | 13,919, 9,513 |
+| refused cuts | 77 | 76 |
+
+The layout rule does what it claims: the deep-dump spreader now travels along its bench. It does not pass check 1 of 9.3: Absetzer_1 is stalled for 16 % of the run, twice as long as before, on a bench with less room. Cause not yet measured. Candidates: the shorter bench fills sooner, and there is still no planned shift. Next comes the rest of 9.2: blocks with target surfaces and a planned shift. The refusals are a separate finding (the reach check judged a steeper face than the cut gets; separate PR).

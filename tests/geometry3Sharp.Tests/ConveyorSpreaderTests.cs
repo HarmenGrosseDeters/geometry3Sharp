@@ -3465,5 +3465,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut0, store.EarthworkCutM3);
         }
 
-    }
+    
+        // Dump plan layout rule (concept doc 9.2, amendment): a dump bench is laid only over the stretch its spreader can travel. Scene: flat 50 m, a 440 m
+        // belt along y = 500 from x = 300 to 740, dump side -y, so the crawler line runs at y = 455; a 6 m step on the crawler line at x = 355..365 cuts the
+        // track 60 m after the start. The belt line itself stays level (the old layout accepted it).
+        [Fact]
+        public void DumpLayout_LaysTheBenchOnlyWhereTheSpreaderCanTravel()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            void SetZ(int x, int y, double z)
+            {
+                int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+            }
+            for (int y = 435; y <= 475; ++y)
+                for (int x = 355; x <= 365; ++x) SetZ(x, y, 56.0);
+            var a = new Vector2(300f, 500f); var b = new Vector2(740f, 500f);
+            // canary: from the default start (20 m) the spreader is stuck before the step
+            var (d0, d1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: true, startD: 20.0);
+            Assert.True(d1 < 55.0 + 1e-6, $"{d0} {d1}");
+            // the old dump side (+y, crawler line at y = 545 on flat ground) travels the whole bench
+            var (e0, e1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: false, startD: 20.0);
+            Assert.True(e0 <= 20.0 + 1e-6 && e1 >= 420.0 - 1e-6, $"{e0} {e1}");
+            // the layout keeps the long stretch beyond the step, and a spreader on it can travel all of it
+            var line = AutoMineCoordinator.TrimDumpLineToTrack(store, new List<Vector2> { a, b }, dumpRight: true);
+            Assert.True(line[0].X > 345f && line[0].X < 380f, $"{line[0]}");   // the travelled stretch starts beyond the step; the line keeps the spreader's 20 m end margin before it
+            Assert.True(line[1].X > 735f, $"{line[1]}");
+            float len = Vector2.Distance(line[0], line[1]);
+            double margin = Math.Min(20.0, len * 0.1);
+            var (t0, t1) = SpreaderAgent.TraversableRange(store, line[0], line[1], dumpRight: true, startD: Math.Min(40.0, len * 0.2));
+            Assert.True(t0 <= margin + 1e-6 && t1 >= len - margin - 1e-6, $"{t0} {t1} of {len}");
+            // and the auto layout uses it (switch on by default)
+            Assert.True(new AutoMineCoordinator().LevelSpreaderTrack);
+        }
+}
 }
