@@ -140,6 +140,49 @@ static class Program
                         var neg = pv.FindAll(v => v < 0); var pos = pv.FindAll(v => v > 0);
                         sub3["pv_n"] = pv.Count; sub3["pv_neg_n"] = neg.Count; sub3["pv_neg_sum"] = neg.Count > 0 ? neg.Sum() : 0.0; sub3["pv_neg_maxabs"] = neg.Count > 0 ? neg.Min() : 0.0; sub3["pv_pos_max"] = pos.Count > 0 ? pos.Max() : 0.0; sub3["pv_pos_sum"] = pos.Count > 0 ? pos.Sum() : 0.0;
                     }
+                    if (ok3 && r3.Mesh != null && r3.Mesh.TriangleCount > 0) {
+                        // all parts (no cap): the negative ones with size, volume and whether their triangles coincide with the input's surface and keep its orientation (inherited) 
+                        var cc3 = new MeshConnectedComponents(r3.Mesh); cc3.FindConnectedT();
+                        var inTree3 = new DMeshAABBTree3(mesh, true); inTree3.Build();
+                        var negs = new List<Dictionary<string, object>>(); int nParts = 0; double posSum = 0, negSum = 0;
+                        foreach (var comp in cc3.Components) {
+                            nParts++;
+                            double vol = MeshMeasurements.VolumeArea(r3.Mesh, comp.Indices, r3.Mesh.GetVertex).x;
+                            if (vol >= 0) { posSum += vol; continue; }
+                            negSum += vol;
+                            int near = 0, same = 0, n = 0;
+                            foreach (int t in comp.Indices) {
+                                if (n++ >= 200) break;
+                                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; r3.Mesh.GetTriVertices(t, ref a, ref b, ref c);
+                                Vector3d ctr = (a + b + c) / 3, nrm = Vector3d.Cross(b - a, c - a);
+                                int nt = inTree3.FindNearestTriangle(ctr, out double dsq);
+                                if (dsq < 1e-8 * diag * diag) {
+                                    near++;
+                                    Vector3d ia = Vector3d.Zero, ib = Vector3d.Zero, ic = Vector3d.Zero; mesh.GetTriVertices(nt, ref ia, ref ib, ref ic);
+                                    if (nrm.Dot(Vector3d.Cross(ib - ia, ic - ia)) > 0) same++;
+                                }
+                            }
+                            negs.Add(new Dictionary<string, object> { ["vol"] = vol, ["tris"] = comp.Indices.Length, ["near_share"] = n > 0 ? near / (double)Math.Min(n, comp.Indices.Length) : 0.0, ["same_orient_share"] = near > 0 ? same / (double)near : 0.0 });
+                        }
+                        {   // canary: the input's own negative parts against the input itself must give near 1 and same-orientation 1
+                            var ci3 = new MeshConnectedComponents(mesh); ci3.FindConnectedT(); int cn = 0, cNear = 0, cSame = 0, cTot = 0;
+                            foreach (var comp in ci3.Components) {
+                                if (MeshMeasurements.VolumeArea(mesh, comp.Indices, mesh.GetVertex).x >= 0) continue;
+                                if (cn++ >= 5) break;
+                                int k = 0;
+                                foreach (int t in comp.Indices) {
+                                    if (k++ >= 50) break;
+                                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; mesh.GetTriVertices(t, ref a, ref b, ref c);
+                                    int nt = inTree3.FindNearestTriangle((a + b + c) / 3, out double dsq); cTot++;
+                                    if (dsq < 1e-8 * diag * diag) { cNear++; Vector3d ia = Vector3d.Zero, ib = Vector3d.Zero, ic = Vector3d.Zero; mesh.GetTriVertices(nt, ref ia, ref ib, ref ic); if (Vector3d.Cross(b - a, c - a).Dot(Vector3d.Cross(ib - ia, ic - ia)) > 0) cSame++; }
+                                }
+                            }
+                            sub3["canary_input_neg"] = new[] { cTot, cNear, cSame };
+                        }
+                        negs.Sort((x, y) => ((double)x["vol"]).CompareTo((double)y["vol"]));
+                        sub3["all_parts"] = nParts; sub3["all_neg_parts"] = negs.Count; sub3["all_neg_sum"] = negSum; sub3["all_pos_sum"] = posSum;
+                        sub3["neg_top"] = negs.Count > 10 ? negs.GetRange(0, 10) : negs;
+                    }
                     if (r3.ProbeRawMesh != null) {
                         // what the weld removed: the area share of the raw triangles whose centroid is farther than 1e-4 diag from the welded mesh (real surface), duplicates, zero area
                         var raw = r3.ProbeRawMesh; var wel = r3.ProbeWeldedMesh ?? raw;
