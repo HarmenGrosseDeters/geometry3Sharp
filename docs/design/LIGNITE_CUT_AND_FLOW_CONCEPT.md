@@ -462,3 +462,22 @@ Throttle v4 stays.
 - **Kill / re-check:** blocked hours fall by less than 30 %: read the census before anything else.
 - **Weak point named now:** the strip geometry stays as it is (cut first, deliver over time), so the terrain shows a strip removed before its
   material has left the wheel; with 745-968 m3 strips that is up to about 8 minutes of dig ahead of the material.
+
+### 9.11a Step R2b result (2026-12-16, UI 24 h `--trace`, code 481eadc)
+
+| run | cuts | volume m3 | excavator blocked h | peak face queue m3 (buffer 250) |
+|---|---:|---:|---:|---|
+| R1 (`--no-throttle --no-wheel-feed`, canary) | 7,181 | 294,009 | 6.02 | 1,014 / 340 / 1,664 |
+| R2b (throttle v4 + wheel feed) | 6,997 | 293,358 (+1,153 still on the wheels) | 2.78 | 1 / 146 / 177 |
+
+- Canary: exact (R1's cuts and volume).
+- Blocked hours -54 % (census: 6.30 h to 2.78 h, -56 %): the pre-registered pass (-70 %) is **missed**; the kill line (-30 %) is not hit.
+- Volume 99.8 % of R1: pass. The hopper never holds more than its volume any more (was up to 6.7x): pass. Overhang columns 0.
+- The remaining 2.78 h is one event: Bagger_3 held from 2.87 h to 5.65 h while Absetzer_2 was down (2.75-5.32 h). Its distributor outlet and
+  the connecting belt to Absetzer_1 were at capacity: two excavators' material (plus takeover) on one 8,000 m3/h link while a spreader is
+  down. That is the link-capacity mechanism of 9.6 (33 % of master's blocking), which fleet B+C (9.12) addresses; throttling cannot add capacity.
+- Throttled time: Bagger_2 1.45 h, Bagger_3 1.81 h (equivalent full-stop hours).
+- Hand mutants (tests in `ConveyorSpreaderTests`): metering off, no strip gate, no buffer clip, wheel feed not in transit, rebuild discards
+  the wheel, held delivery not booked, release ignores the throttle: killed. Survivor: the sweep-end gate (the strip gate already stops new
+  strips; without the sweep-end gate the last strip's material is delivered after the terrace step instead of before, no mass is lost).
+- Weak points: one run, one seed; the strip is removed from the terrain up to about 8 minutes before its material has left the wheel.
