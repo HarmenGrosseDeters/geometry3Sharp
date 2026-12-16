@@ -54,6 +54,55 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // G3_2979_PROFILE=L: the stage census at one size (default / SafeRounding off / SimplifyFlatRegions off / both off), and for the unrounded result the degenerate triangles by their longest edge and the dihedral angle across it
+        [Fact]
+        public void Profile()
+        {
+            string s = Environment.GetEnvironmentVariable("G3_2979_PROFILE");
+            if (string.IsNullOrEmpty(s)) return;
+            double L = double.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+            var mesh = TerrainBlock(L);
+            double diag = mesh.CachedBounds.DiagonalLength;
+            foreach (var (safe, simp) in new[] { (true, true), (false, true), (true, false), (false, false) }) {
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, SafeRounding = safe, SimplifyFlatRegions = simp };
+                (DMesh3 r, DMesh3 inp, double dw)? lv = null;
+                MiteredOffsetHooks.SetVerifyHook(op, (rr, ii, dd) => { lv = (rr, ii, dd); });
+                var sw = Stopwatch.StartNew();
+                bool ok = op.Compute();
+                long ms = sw.ElapsedMilliseconds;
+                var r = op.Result;
+                if (lv != null) {
+                    var tree = new DMeshAABBTree3(lv.Value.inp, true);
+                    int shown = 0;
+                    foreach (int vid in lv.Value.r.VertexIndices()) {
+                        var v = lv.Value.r.GetVertex(vid);
+                        int nt = tree.FindNearestTriangleByClosestPoint(v, out double dist);
+                        if (dist < 0.9 * lv.Value.dw && shown++ < 6) o.WriteLine($"  vertex {vid} at {dist / lv.Value.dw:F4} d, pos {v.x:F3} {v.y:F3} {v.z:F3}, nearest input triangle {nt}, result tris at vertex {lv.Value.r.GetVtxTriangleCount(vid)}");
+                    }
+                    o.WriteLine($"  result tris {lv.Value.r.TriangleCount}, input diag {lv.Value.inp.CachedBounds.DiagonalLength:F1}, d {lv.Value.dw}");
+                }
+                int deg = 0, nearFlat = 0, tiny = 0; double minAng = 180;
+                if (r != null) {
+                    foreach (int t in r.TriangleIndices()) {
+                        r.GetTriVertices(t, ref a_, ref b_, ref c_);
+                        double area = 0.5 * Vector3d.Cross(b_ - a_, c_ - a_).Length;
+                        if (area >= 1e-12 * diag * diag) continue;
+                        ++deg;
+                        var te = r.GetTriNeighbourTris(t);
+                        double ang = 0;
+                        var n0 = r.GetTriNormal(t);
+                        for (int k = 0; k < 3; ++k) if (te[k] >= 0) { var n1 = r.GetTriNormal(te[k]); ang = Math.Max(ang, Math.Acos(Math.Max(-1, Math.Min(1, n0.Dot(n1)))) * 180 / Math.PI); }
+                        if (ang < 1.0) ++nearFlat;
+                        if (area < 1e-20 * diag * diag) ++tiny;
+                        minAng = Math.Min(minAng, ang);
+                    }
+                }
+                o.WriteLine($"err={(op.Error ?? "").Substring(0, Math.Min(200, (op.Error ?? "").Length))}"); o.WriteLine($"L={L} safe={safe} simplify={simp}: ok={ok} {op.Status} ms={ms} tris={(r == null ? -1 : r.TriangleCount)} degenerate={deg} (area<1e-20 d^2: {tiny}, dihedral to a neighbour <1 deg: {nearFlat})");
+            }
+        }
+
+        Vector3d a_, b_, c_;
+
         [Fact]
         public void Run()
         {
@@ -61,6 +110,8 @@ namespace geometry3Sharp.Tests
             if (string.IsNullOrEmpty(s)) return;
             double L = double.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
             var mesh = TerrainBlock(L);
+            string sh = Environment.GetEnvironmentVariable("G3_2979_SHIFT");
+            if (!string.IsNullOrEmpty(sh)) { double sx = double.Parse(sh.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), sy = double.Parse(sh.Split(',')[1], System.Globalization.CultureInfo.InvariantCulture); foreach (int v in mesh.VertexIndices()) { var p = mesh.GetVertex(v); mesh.SetVertex(v, new Vector3d(p.x + sx, p.y + sy, p.z)); } }
             o.WriteLine($"L={L} tris={mesh.TriangleCount} closed={mesh.IsClosed()} vol={MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x:F1}");
             string bf = Environment.GetEnvironmentVariable("G3_2979_BF"), vr = Environment.GetEnvironmentVariable("G3_2979_VAR");
             if (!string.IsNullOrEmpty(bf)) MiteredOffsetHooks.SetProbeBoundFactor(double.Parse(bf, System.Globalization.CultureInfo.InvariantCulture));
