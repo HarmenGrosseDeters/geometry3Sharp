@@ -2619,5 +2619,81 @@ namespace geometry3Sharp.Tests
             store.StableFaceDegFunc = (x, y, z, h) => 0.0;
             Assert.Equal(Math.Tan(10.0 * Math.PI / 180.0), store.FaceLimitTan(500, 500, 90, 30), 9);   // no angle holds: the flattest searched
         }
+
+        static AutoExcavatorUnit MakePlanningUnit()
+        {
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            return new AutoExcavatorUnit("e", "e", null, null, line, stations, opts);
+        }
+
+        static (DgmTileStore store, AutoExcavatorUnit coord) PlanningWorld()
+            => (MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.1 * x), MakePlanningUnit());
+
+        static List<Vector2> RoadAttempt(DgmTileStore store, bool succeed)
+        {
+            store.EarthworkTag = "road";
+            store.GradeCorridor(new List<Vector2> { new Vector2(500f, 500f), new Vector2(700f, 500f) }, new List<double> { 130.0, 130.0 }, 14.0, 0.5, 0.5, out _, out _);
+            return succeed ? new List<Vector2> { new Vector2(500f, 500f), new Vector2(700f, 500f) } : null;
+        }
+
+        [Fact]
+        public void B3_APlanningAttemptWithoutRoute_IsTakenBack_WithTheGroundAndTheBooks()
+        {
+            var (store, coord) = PlanningWorld();
+            double z0 = store.SampleHeight(600.0, 500.0), cut0 = store.EarthworkCutM3, fill0 = store.EarthworkFillM3;
+            var touched = new HashSet<int>();
+            var ok = coord.TryPlanningAttempt(store, touched, () => (RoadAttempt(store, true), 100.0), out double e1);
+            Assert.NotNull(ok);   // canary: a successful attempt keeps what it built and books it
+            Assert.True(store.EarthworkCutM3 + store.EarthworkFillM3 > cut0 + fill0 + 100.0);
+            Assert.Equal(0, coord.PlanningEarthworkRolledBack);
+            double z1 = store.SampleHeight(600.0, 500.0), cut1 = store.EarthworkCutM3, fill1 = store.EarthworkFillM3;
+            Assert.NotEqual(z0, z1);
+            // a second attempt on other ground that fails: the first one's work stays, the second leaves nothing
+            double zOther = store.SampleHeight(600.0, 900.0);
+            var none = coord.TryPlanningAttempt(store, touched, () => {
+                store.EarthworkTag = "ramp";
+                store.GradeCorridor(new List<Vector2> { new Vector2(500f, 900f), new Vector2(700f, 900f) }, new List<double> { 140.0, 140.0 }, 14.0, 0.5, 0.5, out _, out _);
+                return (null, 0.0);
+            }, out double e2);
+            Assert.Null(none);
+            Assert.Equal(1, coord.PlanningEarthworkRolledBack);
+            Assert.Equal(zOther, store.SampleHeight(600.0, 900.0), 6);
+            Assert.Equal(z1, store.SampleHeight(600.0, 500.0), 6);
+            Assert.Equal(cut1, store.EarthworkCutM3); Assert.Equal(fill1, store.EarthworkFillM3);
+            Assert.False(store.EarthworkBySource.ContainsKey("ramp"));
+            Assert.False(store.Recording);
+        }
+
+        [Fact]
+        public void B3_AFailedRoad_DoesNotStayInTheGround_WhenTheRampWorks()
+        {
+            var (store, coord) = PlanningWorld();
+            double z0 = store.SampleHeight(600.0, 500.0);
+            var touched = new HashSet<int>();
+            var road = coord.TryPlanningAttempt(store, touched, () => (RoadAttempt(store, false), 0.0), out _);
+            Assert.Null(road);
+            Assert.Equal(z0, store.SampleHeight(600.0, 500.0), 6);
+            Assert.False(store.EarthworkBySource.ContainsKey("road"));
+            var ramp = coord.TryPlanningAttempt(store, touched, () => {
+                store.EarthworkTag = "ramp";
+                store.GradeCorridor(new List<Vector2> { new Vector2(500f, 900f), new Vector2(700f, 900f) }, new List<double> { 140.0, 140.0 }, 14.0, 0.5, 0.5, out _, out _);
+                return (new List<Vector2> { new Vector2(500f, 900f), new Vector2(700f, 900f) }, 50.0);
+            }, out double earth);
+            Assert.NotNull(ramp); Assert.Equal(50.0, earth);
+            Assert.Equal(z0, store.SampleHeight(600.0, 500.0), 6);   // the road's ground is as before, only the ramp's earthwork is in the books
+            Assert.False(store.EarthworkBySource.ContainsKey("road"));
+            Assert.True(store.EarthworkBySource.ContainsKey("ramp"));
+        }
+
+        [Fact]
+        public void B3_AnAttemptThatThrows_ClosesItsEdit()
+        {
+            var (store, coord) = PlanningWorld();
+            Assert.Throws<InvalidOperationException>(() => coord.TryPlanningAttempt(store, new HashSet<int>(), () => throw new InvalidOperationException("planner"), out _));
+            Assert.False(store.Recording);
+        }
     }
 }

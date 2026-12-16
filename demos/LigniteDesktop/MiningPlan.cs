@@ -612,6 +612,11 @@ namespace LigniteDesktop
                     if (kv.Value == seg.To && net.DumpBenchBySpreaderId.TryGetValue(kv.Key, out var bench) && bench.Points.Count > 0) expectEnd = bench.Points[0];
                 if (Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd) > 1f) return $"{seg.Name}: end gap {Vector2.Distance(seg.Points[seg.Points.Count - 1], expectEnd):F1} m";
             }
+            foreach (var kv in net.DumpBenchBySpreaderId)   // the dump benches are no registered lines (no belt ground): checked here at the belt limit all the same
+                if (kv.Value.Points != null && kv.Value.Points.Count >= 2) {
+                    double gb = TerrainPlanner.MaxGradeDeg(store, kv.Value.Points);
+                    if (gb > limit) return $"{kv.Value.Name}: dump bench incline {gb:F1} deg (limit {limit:F1})";
+                }
             string unrepaired = store.FirstUnrepairedLine();   // a registered line (also a dump bench) that a repair could not bring under the limit
             if (unrepaired != null) return "belt line above its limit after the repairs: " + unrepaired;
             return null;

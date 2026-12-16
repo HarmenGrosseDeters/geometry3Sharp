@@ -713,7 +713,7 @@ namespace LigniteDesktop
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
                 // the link now on its new route (or kept on the old one with a moved end) is graded and checked as the registered line it is
-                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); }
+                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(bench.Points); }   // the link's grading may have touched the ground at the bench end: the bench is checked again
             }
         }
 
@@ -751,7 +751,7 @@ namespace LigniteDesktop
                 bool laid = np != null && np.Count >= 2;
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
-                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); }
+                if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(seg.Points); }   // the link's grading may have touched the ground at the bench start: the bench is checked again
             }
         }
 

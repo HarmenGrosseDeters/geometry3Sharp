@@ -774,6 +774,31 @@ namespace LigniteDesktop
                && TerrainPlanner.MaxGradeDeg(store, route) <= limit + TerrainPlanner.GradeToleranceDeg
                && TerrainPlanner.MaxCrossSlopeDeg(store, route, Spec?.Width ?? 46.0) <= (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg;
 
+        /// <summary>
+        /// Runs one planning attempt that may grade ground (stand planum, road, ramp) as its own edit. When it yields no route the ground and the earthwork books are restored (books first, so the belt repairs the undo has to do
+        /// stay booked) and <see cref="PlanningEarthworkRolledBack"/> counts it; the edit is closed even when the attempt throws. Inside an edit of the caller no isolation is possible and the attempt runs as it is.
+        /// </summary>
+        internal List<Vector2> TryPlanningAttempt(DgmTileStore store, HashSet<int> touchedTiles, Func<(List<Vector2> route, double earthM3)> attempt, out double earthM3)
+        {
+            earthM3 = 0.0;
+            bool recording = store != null && !store.Recording;
+            if (!recording) { var r0 = attempt(); earthM3 = r0.route != null ? r0.earthM3 : 0.0; return r0.route; }
+            var books = store.SnapshotEarthwork();
+            int pendingBefore = _pendingTouched.Count;
+            store.BeginEdit("advance");
+            (List<Vector2> route, double earthM3) r;
+            TerrainEdit made;
+            try { r = attempt(); } finally { made = store.EndEdit(); }
+            if (r.route == null && made != null) {
+                store.RestoreEarthwork(books);
+                foreach (int t in store.Undo(made)) touchedTiles.Add(t);
+                if (_pendingTouched.Count > pendingBefore) _pendingTouched.RemoveRange(pendingBefore, _pendingTouched.Count - pendingBefore);
+                ++PlanningEarthworkRolledBack;
+            }
+            earthM3 = r.route != null ? r.earthM3 : 0.0;
+            return r.route;
+        }
+
         bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
         {
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
@@ -781,43 +806,43 @@ namespace LigniteDesktop
             double dist = Vector2.Distance(Pos, st.Pivot);
             List<Vector2> route = null;
             double earthM3 = 0.0;
-            // invariant (no applied-then-flagged earthwork): what this planning builds (stand planum, road, ramp) is recorded and taken back, with its books, when no route within the limits comes out of it
-            bool recording = store != null && !store.Recording;
-            if (recording) store.BeginEdit("advance");
-            var books = store.SnapshotEarthwork();
+            // invariant (no applied-then-flagged earthwork): each attempt (stand planum + route, access road, ramp) is recorded on its own and taken back, with its books, when it yields no route within the limits;
+            // a failed road therefore never stays in the ground beside a ramp that works
+            double roadHalfW = Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0);
             if (dist <= 1.0) {
-                route = new List<Vector2> { Pos, st.Pivot };
-                GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
-            } else {
-                route = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
-                if (route != null) {
+                route = TryPlanningAttempt(store, touchedTiles, () => {
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
-                    if (TerrainPlanner.MaxGradeDeg(store, route) > limit + TerrainPlanner.GradeToleranceDeg) route = null;
-                    else if (TerrainPlanner.MaxCrossSlopeDeg(store, route, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) route = null;
-                }
+                    return (new List<Vector2> { Pos, st.Pivot }, 0.0);
+                }, out earthM3);
+            } else {
+                route = TryPlanningAttempt(store, touchedTiles, () => {
+                    var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                    if (r == null) return (null, 0.0);
+                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    if (TerrainPlanner.MaxGradeDeg(store, r) > limit + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    if (TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    return (r, 0.0);
+                }, out earthM3);
                 if (route == null) {
-                    var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
-                    if (road != null) {
+                    route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: roadHalfW, fromZ: Z);
+                        if (road == null) return (null, 0.0);
                         _pendingTouched.AddRange(road.TouchedTiles);
-                        if (RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) { route = road.Route; ++AccessRoadsBuilt; earthM3 += road.CutM3 + road.FillM3; }
-                    }
+                        if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
+                        ++AccessRoadsBuilt;
+                        return (road.Route, road.CutM3 + road.FillM3);
+                    }, out earthM3);
                 }
                 if (route == null && dist > 200.0) {
                     // a level change: a graded haul ramp that follows the existing slopes and bends where it must (switchbacks)
-                    var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
-                    if (ramp != null) {
+                    route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, roadHalfW, fromZ: Z);
+                        if (ramp == null) return (null, 0.0);
                         _pendingTouched.AddRange(ramp.TouchedTiles);
-                        if (RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) { route = ramp.Route; ++RampsBuilt; earthM3 += ramp.CutM3 + ramp.FillM3; }
-                    }
-                }
-            }
-            if (recording) {
-                var made = store.EndEdit();
-                if (route == null && made != null) {   // nothing usable came out of it: the ground and the books are as before
-                    store.RestoreEarthwork(books);   // first: the belt repairs the Undo itself has to do book their own earthwork afterwards
-                    foreach (int t in store.Undo(made)) touchedTiles.Add(t);
-                    _pendingTouched.Clear();
-                    ++PlanningEarthworkRolledBack;
+                        if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
+                        ++RampsBuilt;
+                        return (ramp.Route, ramp.CutM3 + ramp.FillM3);
+                    }, out earthM3);
                 }
             }
             foreach (int t in _pendingTouched) touchedTiles.Add(t);
