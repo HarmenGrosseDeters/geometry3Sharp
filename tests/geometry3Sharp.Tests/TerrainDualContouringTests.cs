@@ -31,6 +31,43 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        // a jittered point cloud (3 m spacing, the cloud of a LiDAR ground scan) over rolling hills with benches: 15 m steps whose faces are 4 m wide (75 degrees)
+        static List<Vector3d> BenchedCloud(int seed, double w, double spacing)
+        {
+            var rnd = new Random(seed);
+            var pts = new List<Vector3d>();
+            for (double x = -w / 2; x <= w / 2; x += spacing)
+                for (double y = -w / 2; y <= w / 2; y += spacing) {
+                    double px = x + (rnd.NextDouble() - 0.5) * spacing * 0.9, py = y + (rnd.NextDouble() - 0.5) * spacing * 0.9;
+                    double z = 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23);
+                    double r = Math.Sqrt((px - 60) * (px - 60) + (py + 40) * (py + 40)), b = Math.Floor(r / 40), f = r / 40 - b;
+                    z -= 15 * b + (f > 0.9 ? 15 * (f - 0.9) / 0.1 : 0);
+                    pts.Add(new Vector3d(px, py, z));
+                }
+            return pts;
+        }
+
+        // #2974: the last step dropped the smaller triangle of each overlapping pair and left its area uncovered (hole in the footprint, not reported)
+        [Fact]
+        public void BenchedPointCloud_LeavesNoHolesInTheFootprint()
+        {
+            double w = 500, sp = 3;
+            var pts = BenchedCloud(4, w, sp);
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 256 };
+            Assert.True(t.Compute());
+            var tree = new DMeshAABBTree3(t.Result, true);
+            int miss = 0, total = 0;
+            for (double x = -w / 2 + 1.5 * sp; x <= w / 2 - 1.5 * sp; x += 2)
+                for (double y = -w / 2 + 1.5 * sp; y <= w / 2 - 1.5 * sp; y += 2) {
+                    ++total;
+                    if (tree.FindNearestHitTriangle(new Ray3d(new Vector3d(x, y, 1e4), new Vector3d(0, 0, -1))) == DMesh3.InvalidID) ++miss;
+                }
+            Assert.Equal(0, miss);
+            Assert.Equal(0, t.RemovedTriangles);
+            Assert.True(t.SmoothedLeaves > 0);                     // the folds were found and the cells smoothed, not dropped
+            Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
+        }
+
         static DMesh3 Soup(DMesh3 m)
         {
             DMesh3 soup = new DMesh3();
