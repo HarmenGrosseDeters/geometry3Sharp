@@ -806,15 +806,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SimulationWorker_DiscardPendingTileSlices_And_StaleSnapshotEpoch_AreRespected()
+        public void SimulationWorker_DiscardPendingTileSlices_FifoOrder_And_ExclusivePublishGuards_AreEnforced()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            int[] touchSeq = { 0 };
             using var worker = new SimulationWorker<string, string>(
                 isActive: () => true,
                 getStore: () => store,
                 stepSimulation: (simDt, realDt, touched) => {
-                    Array.Fill(store.Tiles[0], (ushort)12345);
-                    touched.Add(0);
+                    for (int t = 0; t < store.Tiles.Length && t < 3; ++t) {
+                        Array.Fill(store.Tiles[t], (ushort)(12345 + t));
+                        touched.Add(t);
+                    }
+                    touchSeq[0]++;
                     return simDt;
                 },
                 buildSnapshot: (ver, stepMs, effScale) => $"worker-{ver}",
@@ -822,16 +826,27 @@ namespace geometry3Sharp.Tests
                 startThread: false);
 
             worker.StepOnceForTest(0.20f, 40f, forceOverlay: true);
-            Assert.Equal(1, worker.PendingTileCount);
+            int expectedTiles = Math.Min(store.Tiles.Length, 3);
+            Assert.Equal(expectedTiles, worker.PendingTileCount);
             Assert.Equal("worker-1", worker.LatestSnapshot);
             Assert.Equal("overlay-1", worker.LatestOverlay);
 
-            // Direct GPU upload invalidates queued pre-mutation worker tile slices.
+            // Dequeue order must be FIFO (0, 1, 2, ...) without starving higher tile indices when updated repeatedly.
+            var dequeuedOrder = new List<int>();
+            while (worker.TryDequeueTileSlice(out var sl)) {
+                dequeuedOrder.Add(sl.TileIndex);
+                worker.RecycleTileSlice(sl);
+            }
+            Assert.Equal(Enumerable.Range(0, expectedTiles).ToList(), dequeuedOrder);
+
+            // Re-populate and discard pending slices.
+            worker.StepOnceForTest(0.016f, 40f, forceOverlay: false);
+            Assert.Equal(expectedTiles, worker.PendingTileCount);
             worker.DiscardPendingTileSlices();
             Assert.Equal(0, worker.PendingTileCount);
             Assert.False(worker.TryDequeueTileSlice(out _));
 
-            // PublishImmediateSnapshot updates snapshot and bumps mutation epoch without dropping overlay when null.
+            // PublishImmediateSnapshot updates snapshot without dropping the independent overlay slot when null.
             using (worker.AcquireExclusive())
                 worker.PublishImmediateSnapshot("ui-immediate");
             Assert.Equal("ui-immediate", worker.LatestSnapshot);
@@ -841,10 +856,39 @@ namespace geometry3Sharp.Tests
             worker.StepOnceForTest(0.016f, 40f, forceOverlay: false);
             Assert.Equal("overlay-1", worker.LatestOverlay);
             Assert.StartsWith("worker-", worker.LatestSnapshot);
+
+            // On a running worker thread, PublishImmediateSnapshot and ClearPendingUploads MUST require AcquireExclusive
+            // (kills mutant removing EnsureExclusiveHeld).
+            using var liveWorker = new SimulationWorker<string, string>(
+                isActive: () => false,
+                getStore: () => store,
+                stepSimulation: (simDt, realDt, touched) => simDt,
+                buildSnapshot: (ver, stepMs, effScale) => $"live-{ver}",
+                buildOverlay: ovVer => $"live-ov-{ovVer}",
+                startThread: true);
+
+            Assert.Throws<InvalidOperationException>(() => liveWorker.PublishImmediateSnapshot("unsafe"));
+            Assert.Throws<InvalidOperationException>(() => liveWorker.ClearPendingUploads());
+
+            using (liveWorker.AcquireExclusive()) {
+                liveWorker.PublishImmediateSnapshot("safe-snap", "safe-ov");
+                Assert.Equal("safe-snap", liveWorker.LatestSnapshot);
+                Assert.Equal("safe-ov", liveWorker.LatestOverlay);
+                liveWorker.ClearPendingUploads();
+                Assert.Null(liveWorker.LatestSnapshot);
+                Assert.Null(liveWorker.LatestOverlay);
+            }
+
+            // RequestOverlayRefresh must asynchronously produce a new overlay without AcquireExclusive.
+            liveWorker.RequestOverlayRefresh();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (liveWorker.LatestOverlay == null && sw.ElapsedMilliseconds < 2000)
+                System.Threading.Thread.Sleep(5);
+            Assert.NotNull(liveWorker.LatestOverlay);
         }
 
         [Fact]
-        public void SimulationWorker_WorkerException_RecordedAndInvokesCallback()
+        public void SimulationWorker_WorkerException_RecordedPreparesTouchedTilesAndClearErrorResetsCount()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             bool callbackInvoked = false;
@@ -852,7 +896,11 @@ namespace geometry3Sharp.Tests
             using var worker = new SimulationWorker<string, string>(
                 isActive: () => true,
                 getStore: () => store,
-                stepSimulation: (simDt, realDt, touched) => throw new InvalidOperationException("boom"),
+                stepSimulation: (simDt, realDt, touched) => {
+                    Array.Fill(store.Tiles[0], (ushort)22222);
+                    touched.Add(0);
+                    throw new InvalidOperationException("boom");
+                },
                 buildSnapshot: (ver, stepMs, effScale) => $"snap-{ver}",
                 onWorkerError: _ => callbackInvoked = true,
                 startThread: false);
@@ -862,19 +910,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, worker.ErrorCount);
             Assert.Equal("boom", worker.LastError);
             Assert.Equal("snap-1", worker.LatestSnapshot);
+            // Tile modified before the exception must still be prepared for GPU upload (finally block).
+            Assert.True(worker.TryDequeueTileSlice(out var slice));
+            Assert.Equal(0, slice.TileIndex);
+            Assert.Equal((ushort)22222, slice.Heights[0]);
+            worker.RecycleTileSlice(slice);
 
             worker.ClearError();
             Assert.Null(worker.LastError);
+            Assert.Equal(0, worker.ErrorCount);
         }
 
         [Fact]
-        public void SimulationWorker_DeterministicStepSequence_ProducesIdenticalSnapshots()
+        public void SimulationWorker_DeterministicStepSequence_ThroughLiveRunLoop_ProducesIdenticalSnapshots()
         {
-            static List<string> RunFixedSteps()
+            static (List<string> snapshots, double appliedSim) RunSynchronizedLiveLoop()
             {
                 var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
                 double totalSim = 0.0;
+                var tickDone = new System.Threading.AutoResetEvent(false);
                 var outputs = new List<string>();
+
                 using var worker = new SimulationWorker<string, string>(
                     isActive: () => true,
                     getStore: () => store,
@@ -883,18 +939,31 @@ namespace geometry3Sharp.Tests
                         totalSim += applied;
                         return applied;
                     },
-                    buildSnapshot: (ver, stepMs, effScale) => $"v{ver}:t={totalSim:F3}:eff={effScale:F1}",
-                    startThread: false);
+                    buildSnapshot: (ver, stepMs, effScale) => {
+                        string snap = $"v{ver}:t={totalSim:F3}:eff={effScale:F1}";
+                        tickDone.Set();
+                        return snap;
+                    },
+                    startThread: true);
 
                 float[] dts = { 0.016f, 0.020f, 0.050f, 0.100f };
                 foreach (float dt in dts) {
-                    worker.StepOnceForTest(dt, 400f);
+                    worker.NotifyRenderFrame(dt, 400f);
+                    Assert.True(tickDone.WaitOne(5000), "Worker thread did not finish tick in time.");
+                    // Wait until CompletedTicks advances so LatestSnapshot is published.
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    while (worker.CompletedTicks < outputs.Count + 1 && sw.ElapsedMilliseconds < 2000)
+                        System.Threading.Thread.SpinWait(50);
                     outputs.Add(worker.LatestSnapshot);
                 }
-                return outputs;
+                return (outputs, worker.TotalAppliedSimSeconds);
             }
 
-            Assert.Equal(RunFixedSteps(), RunFixedSteps());
+            var run1 = RunSynchronizedLiveLoop();
+            var run2 = RunSynchronizedLiveLoop();
+            Assert.Equal(run1.snapshots, run2.snapshots);
+            Assert.Equal(run1.appliedSim, run2.appliedSim, 9);
+            Assert.True(run1.appliedSim > 0.0);
         }
     }
 

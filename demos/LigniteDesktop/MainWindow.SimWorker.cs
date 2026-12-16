@@ -9,6 +9,50 @@ namespace LigniteDesktop
 {
     public partial class MainWindow
     {
+        sealed class HeroExcavatorPose
+        {
+            public readonly float X;
+            public readonly float Y;
+            public readonly float Yaw;
+            public HeroExcavatorPose(float x, float y, float yaw) { X = x; Y = y; Yaw = yaw; }
+        }
+
+        readonly struct WellOverlayInfo
+        {
+            public readonly double X, Y, ScreenTopM, ScreenBottomM;
+            public WellOverlayInfo(double x, double y, double top, double bot) { X = x; Y = y; ScreenTopM = top; ScreenBottomM = bot; }
+        }
+
+        /// <summary>
+        /// Immutable snapshot of UI-owned overlay inputs published by the UI thread via a volatile reference
+        /// so <see cref="BuildSimOverlayOnWorker"/> and <see cref="BuildConveyorStatusTextCore"/> never read
+        /// mutable UI lists/fields concurrently without synchronization.
+        /// </summary>
+        sealed class OverlayUiState
+        {
+            public static readonly OverlayUiState Empty = new OverlayUiState {
+                Marks = Array.Empty<Vector2>(),
+                DumpMarks = Array.Empty<Vector2>(),
+                ExcZone = Array.Empty<Vector2>(),
+                DumpZone = Array.Empty<Vector2>(),
+                PlanPassStations = Array.Empty<Station[]>(),
+                Wells = Array.Empty<WellOverlayInfo>(),
+                SelectedWellIndex = -1
+            };
+
+            public Vector2[] Marks;
+            public Vector2[] DumpMarks;
+            public Vector2[] ExcZone;
+            public Vector2[] DumpZone;
+            public Vector2[] DriveRoute;
+            public Vector2[] RampSegment;
+            public Station[][] PlanPassStations;
+            public CertifiedSlopeReport CertSlope;
+            public WellOverlayInfo[] Wells;
+            public int SelectedWellIndex;
+            public float[][] WaterContour;
+        }
+
         sealed class SimRenderSnapshot
         {
             public long Version;
@@ -32,6 +76,7 @@ namespace LigniteDesktop
             public double SpoilLooseM3;
             public double BeltThroughputM3PerH;
             public double LastStepMs;
+            public double WorkerSimSeconds;
             public float RequestedTimeScale;
             public float EffectiveTimeScale;
             public string WorkerError;
@@ -62,9 +107,42 @@ namespace LigniteDesktop
         long _appliedOverlayVersion = -1;
         double _uiTelemetryTimer;
         volatile bool _conveyorEnabled = true;
-        volatile float _heroExcX, _heroExcY, _heroExcYaw;
+        HeroExcavatorPose _heroPose = new HeroExcavatorPose(0f, 0f, 0f);
+        OverlayUiState _overlayUiState = OverlayUiState.Empty;
         volatile float _requestedTimeScale = 40f;
         MiningOptions _cachedManualOptions = new MiningOptions();
+
+        /// <summary>
+        /// Captures an immutable snapshot of all UI-owned overlay collections/fields on the UI thread and publishes
+        /// it via a volatile write so the simulation worker never races against UI clicks, drags, or plan loads.
+        /// </summary>
+        void PublishOverlayUiState()
+        {
+            var wells = _water?.Wells;
+            var wellSnap = wells != null && wells.Count > 0
+                ? wells.Select(w => new WellOverlayInfo(w.X, w.Y, w.ScreenTopM, w.ScreenBottomM)).ToArray()
+                : Array.Empty<WellOverlayInfo>();
+            var contour = _waterContour;
+            var contourSnap = contour != null && contour.Count > 0 ? contour.ToArray() : null;
+            var planSnap = _plan != null && _plan.Count > 0
+                ? _plan.Select(p => p.Stations.ToArray()).ToArray()
+                : Array.Empty<Station[]>();
+
+            var snap = new OverlayUiState {
+                Marks = _marks.ToArray(),
+                DumpMarks = _dumpMarks.ToArray(),
+                ExcZone = _excZone.ToArray(),
+                DumpZone = _dumpZone.ToArray(),
+                DriveRoute = _driveRoute?.ToArray(),
+                RampSegment = _rampSegment?.ToArray(),
+                PlanPassStations = planSnap,
+                CertSlope = _lastCertSlope,
+                Wells = wellSnap,
+                SelectedWellIndex = _selectedWellIndex,
+                WaterContour = contourSnap
+            };
+            Volatile.Write(ref _overlayUiState, snap);
+        }
 
         IDisposable AcquireSimExclusive() => _simWorker != null ? _simWorker.AcquireExclusive() : NoOpScope.Instance;
 
@@ -105,16 +183,18 @@ namespace LigniteDesktop
 
         float StepSimulationOnWorker(float simDt, float realDt, HashSet<int> touchedTiles)
         {
+            const float maxSubStepSec = 6f;
+            const int maxSubStepsPerTick = 32;
             var store = _store;
             if (store == null || simDt <= 0f) return 0f;
 
             if (_auto.IsActive) {
+                // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
+                // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
+                int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
+                float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
+                float subRealDt = realDt / targetSubSteps;
                 if (store.DigMode == DigMode.ExactBoolean) {
-                    // Match the pre-worker <= 6 s sub-step cap for volume accuracy and run bounded sub-steps
-                    // within a 250 ms budget so poses/tiles publish smoothly while reporting any effective throttling.
-                    int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
-                    float subDt = MathF.Min(6f, simDt / targetSubSteps);
-                    float subRealDt = realDt / targetSubSteps;
                     int maxSubSteps = Math.Min(targetSubSteps, 4);
                     float applied = 0f;
                     var budgetSw = Stopwatch.StartNew();
@@ -126,29 +206,31 @@ namespace LigniteDesktop
                     }
                     return applied;
                 } else {
-                    int subSteps = Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
-                    float subDt = simDt / subSteps;
-                    float subRealDt = realDt / subSteps;
-                    for (int s = 0; s < subSteps; ++s) {
+                    float applied = 0f;
+                    for (int s = 0; s < targetSubSteps; ++s) {
                         _auto.Step(subDt, subRealDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
                         foreach (int t in stepTiles) touchedTiles.Add(t);
+                        applied += subDt;
                     }
-                    return simDt;
+                    return applied;
                 }
             }
 
             if (_auto.FreezesBelts || !_conveyorEnabled || _conveyor.Segments.Count == 0) return 0f;
 
-            int mSub = Math.Clamp((int)MathF.Ceiling(simDt / 6f), 1, 32);
-            float mSubDt = simDt / mSub;
-            _conveyor.UpdateExcavatorTail(store, new Vector2(_heroExcX, _heroExcY), _heroExcYaw);
+            int mSub = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
+            float mSubDt = MathF.Min(maxSubStepSec, simDt / mSub);
+            var hero = Volatile.Read(ref _heroPose);
+            _conveyor.UpdateExcavatorTail(store, new Vector2(hero.X, hero.Y), hero.Yaw);
+            float mApplied = 0f;
             for (int s = 0; s < mSub; ++s) {
                 _conveyor.Step(mSubDt, _spreader);
                 _spreader.Step(mSubDt, store, _conveyor.DumpBenchSegment, out var stepTiles);
                 foreach (int t in stepTiles) touchedTiles.Add(t);
+                mApplied += mSubDt;
             }
             _conveyor.UpdateBswAndSpreader(store, _spreader.BswPos, _spreader.Pos);
-            return simDt;
+            return mApplied;
         }
 
         SimRenderSnapshot BuildSimSnapshotOnWorker(long version, double lastStepMs, float effectiveTimeScale)
@@ -207,6 +289,7 @@ namespace LigniteDesktop
                 SpoilLooseM3 = store.SpoilLooseM3,
                 BeltThroughputM3PerH = _conveyor.CurrentThroughputM3PerHour,
                 LastStepMs = lastStepMs,
+                WorkerSimSeconds = _simWorker?.TotalAppliedSimSeconds ?? 0.0,
                 RequestedTimeScale = _requestedTimeScale,
                 EffectiveTimeScale = effectiveTimeScale,
                 WorkerError = err,
@@ -243,8 +326,10 @@ namespace LigniteDesktop
                 DumpMode.Hochschuettung => de ? "Hochschüttung" : "High dump",
                 _ => de ? "Schwenkbetrieb" : "Fan slew"
             };
-            string custom = _dumpMarks.Count >= 2
-                ? (de ? $"{_dumpMarks.Count} Kipp-Punkte" : $"{_dumpMarks.Count} dump pts")
+            var ui = Volatile.Read(ref _overlayUiState) ?? OverlayUiState.Empty;
+            int dumpCount = ui.DumpMarks?.Length ?? 0;
+            string custom = dumpCount >= 2
+                ? (de ? $"{dumpCount} Kipp-Punkte" : $"{dumpCount} dump pts")
                 : (de ? "Standard-Innenkippe" : "Default inside dump");
             return de
                 ? $"Absetzer: {modeName} ({custom}) · Weiche: {_conveyor.LastFlopGateState} · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t"
@@ -257,6 +342,7 @@ namespace LigniteDesktop
         /// </summary>
         void PublishImmediateSnapshot(bool includeOverlay = false)
         {
+            PublishOverlayUiState();
             using (AcquireSimExclusive()) {
                 long nextVer = (_simWorker?.SnapshotVersion ?? 0) + 1;
                 var snap = BuildSimSnapshotOnWorker(nextVer, _simWorker?.LastStepMs ?? 0.0, _simWorker?.LastEffectiveTimeScale ?? _requestedTimeScale);
@@ -355,7 +441,9 @@ namespace LigniteDesktop
             string cur = _lastCursor.HasValue && hasTerrain
                 ? $"E {snap.OriginEasting + _lastCursor.Value.X:F0}  N {snap.OriginNorthing + _lastCursor.Value.Y:F0}  Z {_lastCursor.Value.Z:F1} m"
                 : "-";
-            double t = Viewport.SimSeconds;
+            double t = (snap != null && snap.IsAutoActive && snap.WorkerSimSeconds > 0.0)
+                ? snap.WorkerSimSeconds
+                : Viewport.SimSeconds;
             string sim = $"{(int)(t / 3600):D2}:{(int)(t % 3600 / 60):D2}:{(int)(t % 60):D2}";
             string pos = hasTerrain
                 ? $"x {Viewport.ExcX:F0}  y {Viewport.ExcY:F0}  z {Viewport.ExcZ:F1}  {(de ? "Kurs" : "Hdg")} {Viewport.ExcYaw * 180 / Math.PI:F0}°"

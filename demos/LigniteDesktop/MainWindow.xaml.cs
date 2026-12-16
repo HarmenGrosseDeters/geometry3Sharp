@@ -87,8 +87,6 @@ namespace LigniteDesktop
             return null;
         }
 
-        string BuildMaterialText() => BuildMaterialTextCore(_store, ConveyorEnabledCheck?.IsChecked == true);
-
         string BuildMaterialTextCore(DgmTileStore store, bool conveyorEnabled)
         {
             if (store == null) return "";
@@ -418,6 +416,11 @@ namespace LigniteDesktop
             if (_store == null) return;
             _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
             ReadOptions();
+            PublishOverlayUiState();
+            if (_simWorker != null && IsBackgroundSimActive()) {
+                _simWorker.RequestOverlayRefresh();
+                return;
+            }
             PublishImmediateSnapshot(includeOverlay: true);
         }
 
@@ -459,27 +462,30 @@ namespace LigniteDesktop
                 }
             }
 
+            var ui = Volatile.Read(ref _overlayUiState) ?? OverlayUiState.Empty;
+            var marks = ui.Marks ?? Array.Empty<Vector2>();
             var yellow = new Vector3(1f, 0.88f, 0.1f);
-            for (int i = 0; i + 1 < _marks.Count; ++i)
-                AddLineStore(new List<Vector2> { _marks[i], _marks[i + 1] }, 3.5f, yellow, 3f);
-            for (int i = 0; i < _marks.Count; ++i)
-                boxes.Add(new OverlayBox(P3Store(_marks[i], 25f), new Vector3(7, 7, 50), i == 0 ? new Vector3(0.1f, 0.8f, 0.3f) : new Vector3(0.9f, 0.15f, 0.12f)));
-            var driveRoute = _driveRoute;
+            for (int i = 0; i + 1 < marks.Length; ++i)
+                AddLineStore(new List<Vector2> { marks[i], marks[i + 1] }, 3.5f, yellow, 3f);
+            for (int i = 0; i < marks.Length; ++i)
+                boxes.Add(new OverlayBox(P3Store(marks[i], 25f), new Vector3(7, 7, 50), i == 0 ? new Vector3(0.1f, 0.8f, 0.3f) : new Vector3(0.9f, 0.15f, 0.12f)));
+            var driveRoute = ui.DriveRoute;
             if (driveRoute != null) AddLineStore(driveRoute, 3.5f, new Vector3(0.1f, 0.6f, 1f), 3f);
-            var rampSegment = _rampSegment;
-            if (rampSegment != null && rampSegment.Count >= 2)
+            var rampSegment = ui.RampSegment;
+            if (rampSegment != null && rampSegment.Length >= 2)
                 AddLineStore(rampSegment, 5.0f, new Vector3(0.98f, 0.48f, 0.08f), 4.5f);
             var blue = new Vector3(0.35f, 0.55f, 0.95f);
-            foreach (var pass in _plan) {
-                var piv = pass.Stations.Select(s => s.Pivot).ToList();
+            var planPasses = ui.PlanPassStations ?? Array.Empty<Station[]>();
+            foreach (var passStations in planPasses) {
+                var piv = passStations.Select(s => s.Pivot).ToList();
                 if (piv.Count > 1) AddLineStore(piv, 2.5f, blue, 2.5f);
                 int every = Math.Max(1, piv.Count / 60);
                 for (int i = 0; i < piv.Count; i += every)
                     boxes.Add(new OverlayBox(P3Store(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
             }
-            AppendZoneOutlineStore(rods, boxes, _excZone, new Vector3(0.15f, 0.85f, 0.95f), store);
-            AppendZoneOutlineStore(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f), store);
-            var certSlope = _lastCertSlope;
+            AppendZoneOutlineStore(rods, boxes, ui.ExcZone, new Vector3(0.15f, 0.85f, 0.95f), store);
+            AppendZoneOutlineStore(rods, boxes, ui.DumpZone, new Vector3(0.35f, 0.90f, 0.45f), store);
+            var certSlope = ui.CertSlope;
             if (certSlope != null) {
                 var lime = new Vector3(0.25f, 0.96f, 0.35f);
                 var safetyRed = new Vector3(0.95f, 0.20f, 0.16f);
@@ -495,7 +501,7 @@ namespace LigniteDesktop
                 AppendConveyorAndSpreaderOverlayData(store, rods, boxes,
                     out hasConveyorGeometry, out conveyorFlights, out bandverteilerPos, out hasConveyorFlow);
             }
-            AppendWaterOverlayStore(rods, boxes, store);
+            AppendWaterOverlayStore(rods, boxes, store, ui);
 
             // Distinct palette for vertical terraces / slices (Monte Carlo & multi-slice plans)
             Vector3[] slicePalette = {
@@ -604,22 +610,22 @@ namespace LigniteDesktop
                                 35f, (float)SpreaderAgent.BoomLengthM + 20f, dumpFloor, dumpFloor + 18f, dumpCol, 0.60f);
                     }
                 }
-            } else if (_plan.Count > 0 && manualOpts != null) {
+            } else if (planPasses.Length > 0 && manualOpts != null) {
                 var o = manualOpts;
                 float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
                 float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
                 float window = MathF.Max(2f, high + deep);
                 float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
                 float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
-                for (int passIdx = 0; passIdx < _plan.Count; ++passIdx) {
-                    var pass = _plan[passIdx];
+                for (int passIdx = 0; passIdx < planPasses.Length; ++passIdx) {
+                    var passStations = planPasses[passIdx];
                     var passCol = slicePalette[passIdx % slicePalette.Length];
-                    int step = Math.Max(1, pass.Stations.Count / 10);
-                    for (int i = 0; i < pass.Stations.Count; i += step) {
-                        var st = pass.Stations[i];
+                    int step = Math.Max(1, passStations.Length / 10);
+                    for (int i = 0; i < passStations.Length; i += step) {
+                        var st = passStations[i];
                         float standZ = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
                         sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, passCol));
-                        if (i == 0 || i + step >= pass.Stations.Count)
+                        if (i == 0 || i + step >= passStations.Length)
                             AppendSectorOutline(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, standZ + high, passCol, 0.65f);
                     }
                 }
@@ -654,12 +660,13 @@ namespace LigniteDesktop
         }
 
         /// <summary> the wells of the plan's water section (blue posts, selected well cyan, screen depth marker) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
-        void AppendWaterOverlayStore(List<OverlayRod> rods, List<OverlayBox> boxes, DgmTileStore store)
+        void AppendWaterOverlayStore(List<OverlayRod> rods, List<OverlayBox> boxes, DgmTileStore store, OverlayUiState ui)
         {
-            if (store == null || _water == null) return;
-            for (int i = 0; i < _water.Wells.Count; ++i) {
-                var w = _water.Wells[i];
-                bool selected = i == _selectedWellIndex;
+            if (store == null || ui == null) return;
+            var wells = ui.Wells ?? Array.Empty<WellOverlayInfo>();
+            for (int i = 0; i < wells.Length; ++i) {
+                var w = wells[i];
+                bool selected = i == ui.SelectedWellIndex;
                 var col = selected ? new Vector3(0.2f, 0.95f, 1.0f) : new Vector3(0.1f, 0.45f, 0.95f);
                 Vector2 wp = new Vector2((float)w.X, (float)w.Y);
                 float surfZ = store.SampleHeight(wp.X, wp.Y);
@@ -670,9 +677,9 @@ namespace LigniteDesktop
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, surfZ + 2f), new Vector3(wp.X, wp.Y, screenTopZ), 1.6f, col));
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, screenTopZ), new Vector3(wp.X, wp.Y, screenBotZ), 3.0f, new Vector3(0.15f, 0.85f, 0.55f)));
             }
-            if (_waterContour == null) return;
+            if (ui.WaterContour == null) return;
             var cyan = new Vector3(0.1f, 0.9f, 0.95f);
-            foreach (var seg in _waterContour)
+            foreach (var seg in ui.WaterContour)
                 AddLineStoreHelper(rods, new List<Vector2> { new Vector2(seg[0], seg[1]), new Vector2(seg[2], seg[3]) }, 4f, cyan, 4f, store);
         }
 
@@ -880,9 +887,7 @@ namespace LigniteDesktop
             float timeScale = MathF.Max(1f, Viewport.TimeScale);
             float realDt = sdt / timeScale;
             _requestedTimeScale = timeScale;
-            _heroExcX = (float)Viewport.ExcX;
-            _heroExcY = (float)Viewport.ExcY;
-            _heroExcYaw = Viewport.ExcYaw;
+            Volatile.Write(ref _heroPose, new HeroExcavatorPose((float)Viewport.ExcX, (float)Viewport.ExcY, Viewport.ExcYaw));
 
             // Feed frame timing to the background simulation worker (non-blocking, microseconds)
             _simWorker?.NotifyRenderFrame(realDt, timeScale);
