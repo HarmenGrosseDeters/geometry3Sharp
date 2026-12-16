@@ -205,13 +205,14 @@ namespace LigniteDesktop
 
         long _lastProcessedCutSeq;
         long _overhangRefusalSeq;
+        string _stickyWheelHint = "";
 
         /// <summary>
         /// Simulation-thread half of the decoupled 60 Hz Ego architecture:
         /// syncs the latest lock-free <see cref="EgoPoseHandoff"/> from <paramref name="egoEngine"/>,
-        /// advances the machine clock &amp; nameplate budget, meters already-cut material through
-        /// <see cref="ConveyorNetwork.ReleaseWheelFeed"/>, drains queued <see cref="ManualCutRequest"/>s
-        /// in strict FIFO sequence order, and publishes updated <see cref="ManualCutFeedback"/> back.
+        /// executes queued support-dozer planum micro-grading requests, advances the machine clock &amp; nameplate budget,
+        /// meters already-cut material through <see cref="ConveyorNetwork.ReleaseWheelFeed"/>, drains queued
+        /// <see cref="ManualCutRequest"/>s in strict FIFO sequence order, and publishes updated <see cref="ManualCutFeedback"/> back.
         /// </summary>
         public ManualStepResult ProcessEgoEngineStep(
             AutoExcavatorUnit unit,
@@ -226,9 +227,28 @@ namespace LigniteDesktop
             if (unit == null || egoEngine == null || store == null || simDt <= 0f)
                 return new ManualStepResult(0f, 0f, _lastGroundSlopeDeg, _lastCrossSlopeDeg, 0.0, 0, 0, unit?.LastManualRefusalReason ?? "");
 
+            // Drain any queued support-dozer planum micro-grading strips first so ground stays strictly <= I1 limit
+            int maxPlanum = 4;
+            while (maxPlanum-- > 0 && egoEngine.TryDequeuePlanumGradeRequest(out var greq)) {
+                if (greq.UnitId != unit.Id) continue;
+                string prevTag = store.EarthworkTag;
+                store.EarthworkTag = "ego-planum";
+                try {
+                    var pts = new List<Vector2> { greq.FromPos, greq.ToPos };
+                    var zs = new List<double> { greq.FromZ, greq.ToZ };
+                    var gt = store.GradeCorridor(pts, zs, greq.HalfWidthM, tanCut: 0.7, tanFill: 0.6, out _, out _, maxBatterM: 25.0);
+                    foreach (int t in gt) touchedTiles?.Add(t);
+                } finally {
+                    store.EarthworkTag = prevTag;
+                }
+            }
+
             var pose = egoEngine.LatestPose;
             if (pose != null && pose.UnitId == unit.Id)
                 unit.SyncPoseFromEgoHandoff(store, pose);
+
+            bool wheelOn = pose?.WheelOn == true;
+            if (!wheelOn) _stickyWheelHint = "";
 
             bool ignoreBreakdowns = pose?.IgnoreBreakdowns ?? false;
             unit.AdvanceManualClock(simDt, store, ignoreBreakdowns, out double effSeconds, out bool isDown);
@@ -296,7 +316,7 @@ namespace LigniteDesktop
                     bool stripRefused = ExecuteManualStrip(
                         unit, store, net, touchedTiles, coalAssayFn,
                         req.MidWorld, req.HalfArc, capBankPerSec,
-                        out double removed);
+                        out double removed, out bool pulledBack);
                     _lastProcessedCutSeq = Math.Max(_lastProcessedCutSeq, req.Seq);
 
                     if (stripRefused) {
@@ -305,13 +325,19 @@ namespace LigniteDesktop
                         overhangSign = req.SlewSign;
                         overhangAnchor = req.PrevFrontSlew;
                         _overhangRefusalSeq = req.Seq;
-                        simRefusal = "blocked: would leave an overhang";
+                        simRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
+                        _stickyWheelHint = simRefusal;
                         egoEngine.DrainCutQueue();
                         break;
                     }
                     if (removed > 0.05) {
                         totalRemoved += removed;
                         cutAny = true;
+                        _stickyWheelHint = "";
+                    } else {
+                        _stickyWheelHint = pulledBack
+                            ? "face above reach — raise boom ↑ or approach upper bench"
+                            : "wheel in air — drive closer (W) or dip boom ↓";
                     }
                 }
 
@@ -323,8 +349,10 @@ namespace LigniteDesktop
 
             bool wheelFeedBusy = metered && net.WheelFeedBankM3(unit.Id) > 1e-9;
             bool beltFull = wheelFeedBlockedByHopper || (unit.InterlocksEnabled && net != null && !net.CanAcceptCut(unit.Id));
-            if (string.IsNullOrEmpty(simRefusal) && beltFull && (pose?.WheelOn == true || wheelFeedBusy))
+            if (string.IsNullOrEmpty(simRefusal) && beltFull && (wheelOn || wheelFeedBusy))
                 simRefusal = "blocked: belt full";
+            if (string.IsNullOrEmpty(simRefusal) && wheelOn && !string.IsNullOrEmpty(_stickyWheelHint))
+                simRefusal = _stickyWheelHint;
 
             unit.SetManualCuttingState(cutAny || (wheelFeedBusy && !beltFull), blockedDownstream: beltFull || !bridgeConnected);
             unit.LastManualRefusalReason = !string.IsNullOrEmpty(simRefusal) ? simRefusal : (pose?.LocalRefusalReason ?? "");
@@ -614,7 +642,7 @@ namespace LigniteDesktop
                 bool stripRefused = ExecuteManualStrip(
                     unit, store, net, touchedTiles, coalAssayFn,
                     midWorld, halfArc, capBankPerSec,
-                    out double removed);
+                    out double removed, out _);
 
                 if (stripRefused) {
                     totalRefused++;
@@ -663,9 +691,11 @@ namespace LigniteDesktop
             float midWorld,
             float halfArc,
             double capBankPerSec,
-            out double removed)
+            out double removed,
+            out bool pulledBack)
         {
             removed = 0.0;
+            pulledBack = false;
             unit.ComputeManualStripGeometry(store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB);
 
             long refusedBefore = store.RefusedCuts;
@@ -674,12 +704,33 @@ namespace LigniteDesktop
             double rCutOut = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
                 store, unit.Pos.X, unit.Pos.Y, midWorld, halfArc, halfArc,
                 rIn, rTerraceOut, floorZ, window, tanB);
+
+            // If Auto Mode's terrace HighWindow (e.g. 30 m) caused overhang pullback on a taller real bench (e.g. 35..38 m),
+            // retry using the machine's full physical bench reach (Spec.MaxBench, e.g. 38.88 m for Bagger 288) while still
+            // enforcing I10 FaceLimitTan for the full cut height. Standard benches within HighWindow stay bit-identical to Auto Mode.
+            if (rCutOut < rTerraceOut - 1e-3 && unit.Spec != null) {
+                double fullWindow = unit.Z + unit.Spec.MaxBench - floorZ;
+                if (fullWindow > window + 0.5) {
+                    double fullTanB = store.DigMode == DigMode.ExactBoolean
+                        ? Math.Min(tanB, store.FaceLimitTan(unit.Pos.X, unit.Pos.Y, floorZ, fullWindow))
+                        : tanB;
+                    double rCutFull = AutoExcavatorUnit.ResolveSafeReachWithoutOverhang(
+                        store, unit.Pos.X, unit.Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rTerraceOut, floorZ, fullWindow, fullTanB);
+                    if (rCutFull > rCutOut + 0.5) {
+                        window = fullWindow;
+                        tanB = fullTanB;
+                        rCutOut = rCutFull;
+                    }
+                }
+            }
+
             if (rCutOut < 0.0) {
                 store.NoteUnreachableStrip();
                 return true;
             }
 
-            bool pulledBack = rCutOut < rTerraceOut - 1e-3;
+            pulledBack = rCutOut < rTerraceOut - 1e-3;
             var cutTiles = AutoExcavatorUnit.CarveStripWithPullback(
                 store, unit.Pos.X, unit.Pos.Y, midWorld, halfArc, rIn,
                 ref rCutOut, ref pulledBack, floorZ, window, tanB, out removed);

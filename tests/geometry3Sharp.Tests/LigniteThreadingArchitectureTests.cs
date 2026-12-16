@@ -302,6 +302,183 @@ namespace g3.Tests
             Assert.NotEqual(BitConverter.DoubleToInt64Bits(a0), BitConverter.DoubleToInt64Bits(b0));
             Assert.NotEqual(BitConverter.DoubleToInt64Bits(a1), BitConverter.DoubleToInt64Bits(b1));
         }
+
+        [Fact]
+        public void EgoKinematicsEngine_PlanumMicroBump_AutoDozerGradesSmoothly_WhileWallStillRefused()
+        {
+            // Terrain: flat planum with a realistic 5.5-deg / 1.8 m micro-ridge at y=270..310 (would stall naive 2-point > 3.68 deg check),
+            // followed by a genuine 30-deg / 24 m bench wall at y=460 that MUST remain impassable.
+            var store = DgmTileStore.CreateFlatForTest(zMin: -40.0, zMax: 80.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            double span = store.ZMax - store.ZMin;
+            double tanWall = Math.Tan(30.0 * Math.PI / 180.0);
+            var tile = store.Tiles[0];
+            for (int row = 0; row < DgmTileStore.TileSize; ++row) {
+                int gy = DgmTileStore.TileSize - 1 - row;
+                double z = 0.0;
+                if (gy >= 270 && gy <= 290)
+                    z = (gy - 270.0) * Math.Tan(5.5 * Math.PI / 180.0); // rises ~1.92 m at 5.5 deg
+                else if (gy > 290 && gy <= 310)
+                    z = (310.0 - gy) * Math.Tan(5.5 * Math.PI / 180.0); // falls smoothly back to 0 m
+                else if (gy > 460)
+                    z = Math.Min(24.0, (gy - 460.0) * tanWall);
+                ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / span * 32767.0), 0, 32767) << 1);
+                int off = row * DgmTileStore.TileSize;
+                for (int lx = 0; lx < DgmTileStore.TileSize; ++lx) tile[off + lx] = q;
+            }
+
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions { Spec = spec, CutDepth = 6f };
+            var bench = new List<Vector2> { new Vector2(500, 220), new Vector2(500, 440) };
+            var dump = new List<Vector2> { new Vector2(200, 120), new Vector2(400, 120) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(500, 220), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } };
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
+
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+
+            var engine = new EgoKinematicsEngine();
+            var snap = store.CaptureHeightSnapshot();
+            engine.Attach(unit, 0, snap);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            bool sawMicroBumpOrDozerLookahead = false;
+            bool blockedBeforeY360 = false;
+            bool sawWallLookahead = false;
+            bool hitWallRefusal = false;
+
+            for (int f = 0; f < 4500; ++f) {
+                var curSnap = store.LatestHeightSnapshot ?? snap;
+                var pose = engine.StepFrame(1f / 60f, 30f, new ManualControlInput { DriveThrottle = 1f, WheelOn = false }, curSnap);
+                if (pose.Pos.Y < 360f && (pose.LookaheadText.Contains("micro-bump") || pose.LookaheadText.Contains("dozer")))
+                    sawMicroBumpOrDozerLookahead = true;
+                if (pose.Pos.Y < 360f && pose.LocalRefusalReason == "blocked: slope")
+                    blockedBeforeY360 = true;
+                if (pose.Pos.Y >= 360f && pose.LookaheadText.Contains("wall"))
+                    sawWallLookahead = true;
+
+                var touched = new HashSet<int>();
+                ctrl.ProcessEgoEngineStep(unit, engine, 0.5f, 1f / 60f, store, net, touched);
+                if (touched.Count > 0) store.CaptureHeightSnapshot();
+
+                if (pose.Pos.Y >= 360f && pose.LocalRefusalReason == "blocked: slope") {
+                    hitWallRefusal = true;
+                    break;
+                }
+            }
+
+            Assert.True(sawMicroBumpOrDozerLookahead, "Expected 60 m lookahead to report micro-bump / dozer assist");
+            Assert.False(blockedBeforeY360, "Excavator must NOT stop on a 5.5-deg / 1.9 m planum micro-bump");
+            Assert.True(engine.Pos.Y >= 360f, $"Excavator should have smoothly crossed the micro-bump past y=360, stopped at y={engine.Pos.Y:F1}");
+            Assert.True(store.EarthworkCutM3 + store.EarthworkFillM3 > 10.0, $"Expected support-dozer planum grading to book earthwork, got cut={store.EarthworkCutM3:F1} fill={store.EarthworkFillM3:F1}");
+            Assert.True(sawWallLookahead, "Expected 60 m lookahead to warn of the 30-deg bench wall ahead");
+            Assert.True(hitWallRefusal, "Genuine 30-deg / 24 m bench wall MUST still be refused with 'blocked: slope'");
+            Assert.True(engine.Pos.Y < 470f, $"Excavator must not climb the bench wall, got y={engine.Pos.Y:F1}");
+        }
+
+        [Fact]
+        public void EgoKinematicsEngine_WheelEngage_DriveCut_AndMaxBenchReach_CutsCleanlyWithClearHints()
+        {
+            // Hambach-scale 35 m bench with HighWindow=30 m (old artificial cap) vs Bagger 288 Spec.MaxBench=38.88 m
+            var store = MakeBenchedTerrain(upperHeightM: 35.0, faceSlopeDeg: 38.0);
+            var spec = ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = false,
+                CutDepth = 6f,
+                HighWindow = 30f, // deliberately below 35 m bench height to prove Spec.MaxBench (38.88 m) is used
+                BatterDeg = 42f,
+                Spec = spec
+            };
+            var bench = new List<Vector2> { new Vector2(300, 395), new Vector2(700, 395) };
+            var dump = new List<Vector2> { new Vector2(300, 140), new Vector2(700, 140) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(500, 395), TravelHeading = 0f, Axis = -MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
+            };
+
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, dump, benchLine: bench, faceOnRight: false);
+            var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stations, opts);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unit.WheelFeed = true;
+            unit.ControlMode = ControlMode.Manual;
+            unit.SyncGround(store);
+            unit.EnsureManualGeometryInitialized();
+
+            var engine = new EgoKinematicsEngine();
+            var snap = store.CaptureHeightSnapshot();
+            engine.Attach(unit, 0, snap);
+            var ctrl = new ManualExcavatorController();
+            ctrl.Attach(unit);
+
+            // Part 1: Facing flat empty air (-Y) and toggling Space ON (zero slew) immediately probes and shows sticky 'wheel in air' hint
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true }, snap);
+            Assert.True(engine.EnqueuedCutCount >= 1, "Toggling wheel ON should immediately enqueue an engage cut");
+            var airRes = ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(0.0, airRes.RemovedBankM3);
+            Assert.Contains("wheel in air", unit.LastManualRefusalReason);
+
+            // Subsequent idle tick while wheel stays ON must preserve the sticky hint instead of wiping it to ""
+            ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, new HashSet<int>());
+            Assert.Contains("wheel in air", unit.LastManualRefusalReason);
+
+            // Part 2: Re-attach facing the 35 m bench (+Y) at y=395 (70 m boom reaches y=465, right into the face!)
+            engine.Detach();
+            unit.ApplyManualBoomSlew(MathF.PI * 0.5f); // +Y (since Yaw = 0)
+            engine.Attach(unit, 0, store.CaptureHeightSnapshot());
+
+            // Engage wheel ON with ZERO slew -> immediate engage cut must excavate bank volume (> 10 m^3) using full Spec.MaxBench=38.88 m
+            engine.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true }, store.LatestHeightSnapshot);
+            var engageTouched = new HashSet<int>();
+            var engageRes = ctrl.ProcessEgoEngineStep(unit, engine, 1.5f, 0.05f, store, net, engageTouched);
+            Assert.True(engageRes.RemovedBankM3 > 10.0,
+                $"Expected engage cut on 35 m bench to excavate > 10 m3 (using Spec.MaxBench=38.88 m), got {engageRes.RemovedBankM3:F1} m3, reason='{unit.LastManualRefusalReason}'");
+            Assert.True(engageTouched.Count > 0, "Expected terrain tiles touched on engage cut");
+
+            // Part 3: Drive forward into the bench with wheel ON and ZERO slew -> drive-motion cuts enqueue and excavate more rock
+            // Use a fresh unit & conveyor network at y=380 (just clear of the face so driving forward engages fresh bank)
+            // without waiting ~1000 sim-seconds for Part 2's 2,000+ m3 engage cut to finish digesting at 2.22 m3/s nameplate rate.
+            var storeDrive = MakeBenchedTerrain(upperHeightM: 35.0, faceSlopeDeg: 38.0);
+            var stationsDrive = new List<Station> {
+                new Station { Pivot = new Vector2(500, 382), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f }
+            };
+            var netDrive = new ConveyorNetwork();
+            netDrive.BuildTopology(storeDrive, stationsDrive[0].Pivot, dump, benchLine: bench, faceOnRight: false);
+            var unitDrive = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec, bench, stationsDrive, opts);
+            unitDrive.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            unitDrive.WheelFeed = false; // test drive-triggered cuts directly without waiting for belt spreader drain
+            unitDrive.ControlMode = ControlMode.Manual;
+            unitDrive.SyncGround(storeDrive);
+            unitDrive.EnsureManualGeometryInitialized();
+
+            var engineDrive = new EgoKinematicsEngine();
+            engineDrive.Attach(unitDrive, 0, storeDrive.CaptureHeightSnapshot());
+            var ctrlDrive = new ManualExcavatorController();
+            ctrlDrive.Attach(unitDrive);
+
+            // Prime wheel ON (at y=382, rOut=88 reaches y=470 -> small edge bite, then drive forward into the face)
+            engineDrive.StepFrame(1f / 60f, 15f, new ManualControlInput { WheelOn = true }, storeDrive.LatestHeightSnapshot);
+            ctrlDrive.ProcessEgoEngineStep(unitDrive, engineDrive, 1.5f, 0.05f, storeDrive, netDrive, new HashSet<int>());
+            // Replenish budget after prime cut
+            for (int r = 0; r < 200 && !unitDrive.HasDigBudget; ++r)
+                ctrlDrive.ProcessEgoEngineStep(unitDrive, engineDrive, 6.0f, 0.05f, storeDrive, netDrive, new HashSet<int>());
+            long enqueuedBeforeDrive = engineDrive.EnqueuedCutCount;
+            double driveCutTotal = 0.0;
+            for (int f = 0; f < 400; ++f) {
+                engineDrive.StepFrame(1f / 60f, 20f, new ManualControlInput { DriveThrottle = 1f, WheelOn = true }, storeDrive.LatestHeightSnapshot);
+                var dtouched = new HashSet<int>();
+                var dr = ctrlDrive.ProcessEgoEngineStep(unitDrive, engineDrive, 1.5f, 0.05f, storeDrive, netDrive, dtouched);
+                driveCutTotal += dr.RemovedBankM3;
+                if (dtouched.Count > 0) storeDrive.CaptureHeightSnapshot();
+                if (engineDrive.EnqueuedCutCount > enqueuedBeforeDrive && driveCutTotal > 10.0) break;
+            }
+            Assert.True(engineDrive.EnqueuedCutCount > enqueuedBeforeDrive, $"Driving forward with WheelOn must enqueue cuts even without slewing (posY={engineDrive.Pos.Y:F1}, reason='{engineDrive.ActiveRefusalReason}')");
+            Assert.True(driveCutTotal > 10.0, $"Expected drive-into-face cutting to remove > 10 m3, got {driveCutTotal:F1} m3");
+        }
     }
 }
 #endif

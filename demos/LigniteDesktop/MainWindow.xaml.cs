@@ -2161,9 +2161,10 @@ namespace LigniteDesktop
             if (EgoHudMetricsText != null) {
                 string wheelTxt = hud.WheelOn ? (de ? "AN" : "ON") : (de ? "AUS" : "OFF");
                 string keysTxt = Viewport?.ActiveEgoKeysText ?? "none";
+                string aheadTxt = string.IsNullOrEmpty(hud.LookaheadText) ? "" : $" · {hud.LookaheadText}";
                 string mTxt = de
-                    ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x"
-                    : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x";
+                    ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x{aheadTxt}"
+                    : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x{aheadTxt}";
                 if (EgoHudMetricsText.Text != mTxt) EgoHudMetricsText.Text = mTxt;
             }
             if (EgoHudRefusalText != null) {

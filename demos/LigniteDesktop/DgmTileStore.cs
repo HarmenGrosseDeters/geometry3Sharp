@@ -175,6 +175,49 @@ namespace LigniteDesktop
                 double zR = SampleHeight(pos.X + unitNormal.X * half, pos.Y + unitNormal.Y * half);
                 return Math.Atan(Math.Abs(zR - zL) / widthM) * 180.0 / Math.PI;
             }
+
+            /// <summary>
+            /// Fits an exact least-squares plane z(u, v) = zMean + a*u + b*v across a symmetric 5x5 grid covering
+            /// the real crawler undercarriage footprint (<paramref name="footprintM"/> x <paramref name="footprintM"/>),
+            /// filtering out 1 m LiDAR micro-noise while measuring true physical pitch, roll, and vertical step.
+            /// </summary>
+            public void FootprintPlaneSlope(
+                Vector2 pos,
+                Vector2 unitHeading,
+                double footprintM,
+                out double longDeg,
+                out double crossDeg,
+                out double zMean,
+                out double maxDeviationM)
+            {
+                float half = (float)Math.Max(6.0, footprintM * 0.5);
+                Vector2 unitRight = new Vector2(unitHeading.Y, -unitHeading.X);
+                double sumZ = 0.0, sumUZ = 0.0, sumVZ = 0.0, sumU2 = 0.0, sumV2 = 0.0;
+                double zMinLocal = double.MaxValue, zMaxLocal = double.MinValue;
+                const int N = 5;
+                for (int iy = -2; iy <= 2; ++iy) {
+                    float v = iy * (half * 0.5f);
+                    for (int ix = -2; ix <= 2; ++ix) {
+                        float u = ix * (half * 0.5f);
+                        float sx = pos.X + unitHeading.X * u + unitRight.X * v;
+                        float sy = pos.Y + unitHeading.Y * u + unitRight.Y * v;
+                        double z = SampleHeight(sx, sy);
+                        sumZ += z;
+                        sumUZ += u * z;
+                        sumVZ += v * z;
+                        sumU2 += (double)u * u;
+                        sumV2 += (double)v * v;
+                        if (z < zMinLocal) zMinLocal = z;
+                        if (z > zMaxLocal) zMaxLocal = z;
+                    }
+                }
+                zMean = sumZ / (N * N);
+                double a = sumU2 > 1e-6 ? sumUZ / sumU2 : 0.0;
+                double b = sumV2 > 1e-6 ? sumVZ / sumV2 : 0.0;
+                longDeg = Math.Atan(Math.Abs(a)) * 180.0 / Math.PI;
+                crossDeg = Math.Atan(Math.Abs(b)) * 180.0 / Math.PI;
+                maxDeviationM = zMaxLocal - zMinLocal;
+            }
         }
 
         // copy-on-write tiles: after Clone() or CaptureHeightSnapshot() readers share the tile arrays; a store copies a tile (2 MB) the first time it writes to it

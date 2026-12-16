@@ -70,6 +70,7 @@ namespace LigniteDesktop
             public double ManualBankM3;
             public double ManualTravelM;
             public float FunSpeedTimeScale = 1f;
+            public string LookaheadText = "";
         }
 
         sealed class SimRenderSnapshot
@@ -471,7 +472,8 @@ namespace LigniteDesktop
                         RefusalReason = !string.IsNullOrEmpty(liveEgo?.LocalRefusalReason) ? liveEgo.LocalRefusalReason : (u.LastManualRefusalReason ?? ""),
                         ManualBankM3 = u.ManualExcavatedBankM3,
                         ManualTravelM = u.ManualTravelM,
-                        FunSpeedTimeScale = _egoFunSpeedScale
+                        FunSpeedTimeScale = _egoFunSpeedScale,
+                        LookaheadText = liveEgo?.LookaheadText ?? ""
                     };
                 }
             }
