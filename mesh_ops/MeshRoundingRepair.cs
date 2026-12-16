@@ -296,8 +296,7 @@ namespace g3
         /// <summary>
         /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
         /// pair of triangles joins the components of both, a false contact does not), and each group gets the budget its own defects would give alone (MaxPairTests grown by
-        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones that add most), at most MaxPairTests times PairTestsMaxGrowth (the old ceiling, 20M), at least the budget of all defects as one group. Independent parts repair
-        /// independently, and two prisms that each need 36 to 49 % of the budget ran out of it together. One group (any mesh in one piece, or one part
+        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones that add most), at most MaxPairTests times PairTestsMaxGrowth (the old ceiling, 20M), at least the budget of all defects as one group. The budget is one pool, larger with the parts: two disjoint prisms that each needed 36 to 49 % of the budget alone (their efforts add up, and more: 0.85 to 1.86 times the sum) ran out of it together. Parts that touch only at a vertex are separate parts. One group (any mesh in one piece, or one part
         /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
         /// </summary>
         public int PairTestsMaxParts = 8;
@@ -3342,7 +3341,7 @@ namespace g3
                 if (a >= 0 && b >= 0)
                     join(a, b);
             }
-            // (a false contact does not join parts: the sheets it touches are separate work, each with its own defects; it is a defect of the part of its first vertex that has a triangle. Joining them lost 2 of 87 prism pairs, #2763)
+            // (a false contact does not join parts: the sheets it touches are separate work, each with its own defects; it is a defect of every part it touches. Joining them lost 2 of 87 prism pairs, #2763)
             List<List<int>> contactComps = null;
             if (InitialFalseContacts > 0 && atPosition != null) {
                 contactComps = new List<List<int>>();
@@ -3401,9 +3400,12 @@ namespace g3
             decimal sum = 0;
             for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
                 sum += (decimal)add[roots[i]];
-            // (never below the budget of all defects in one, and never above the ceiling a single group can reach, MaxPairTests times PairTestsMaxGrowth: the
-            // time that a repair that cannot finish may spend stays as before, #2763)
-            decimal ceiling = (decimal)MaxPairTests * (decimal)Math.Max(1.0, PairTestsMaxGrowth);
+            // (never below the budget of all defects in one, and never above the most one group can reach, as pair_budget grows it: MaxPairTests times
+            // PairTestsMaxGrowth, or MaxPairTests where the growth is off (scale or growth not usable). The most that a repair that cannot finish
+            // spends in all stays as before, #2763)
+            double mult = PairTestsDefectScale > 0 && PairTestsMaxGrowth > 1 ? PairTestsMaxGrowth : 1.0;
+            double reach = (double)MaxPairTests * mult;
+            decimal ceiling = reach >= 7e28 || double.IsNaN(reach) ? 7e28m : (decimal)reach;
             sum = Math.Min(sum, ceiling);
             return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
         }
