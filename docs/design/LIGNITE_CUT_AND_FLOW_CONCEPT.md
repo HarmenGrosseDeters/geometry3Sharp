@@ -224,3 +224,14 @@ Bench raise steps on the three seeds: 2, 0, 1. Overhang columns in the world: 0 
 - Fix: `ExactDigWorld.NewOverhangArea` counts only result triangles that are not in the input chunk (same three vertex positions, same orientation; untouched triangles keep their vertices bit for bit because the result is the nearest double of each exact point). Test `OverhangRefusal_CountsOnlyTheRoofTheCutAdds_NotDownwardFacesAlreadyInTheChunk` (a 1e-2 m2 cave in the chunk stands in for a fold); mutants killed: old whole-chunk measure, no rotation to a canonical start vertex, every downward triangle counted. The roof tests (`ReachBelowTerrain_IsRefused...`, `CutUnderAHillside_IsRefused...`) still pass. The same fix cuts the reactive refusals from 186 to 6, and the 6 h recorded replay (`cuts-hambach-6h.csv`) from 31 to 18 refusals (0 fall-backs, 0 overhang columns).
 - (3) passes: `H1_SeedOnATallFace_MovesUpToTheBenchWhoseFaceFits` (seed on a 60 m face, one 10 m step onto the 100 m bench, footprint 8.7 m below the reach top; a bump 0.3 m above the reach top keeps the seed). Mutants killed: no move, move downhill, check without the tolerance.
 - Weak points: one seed and one block, non-UI recorder (the `--ui` recorder is on the 2883 test branch only); the planned path skips 675 terraces in 24 h and still digs 4.4 % less (faces that need H2); a pre-existing fold that the cutter splits counts as new roof area (not seen on Hambach); the folds themselves stay in the world (sub-millimetre, below the overhang-column check).
+
+**Keeping the narrowed check honest.** The backstop now leaves out downward faces the chunk already held, so those folds are logged instead: `DigCutRecord.OldFoldAreaM2` per cut (the area left out) and `ExactDigWorld.WorldFolds()` per run (triangles, chunks, plan area, largest triangle; printed by the recorder). The world state check I3 (`WorldOverhangColumns`, PR 2796) counts columns that cross the solid twice and does not use the cut-time measure, so it is unchanged by this fix; it does not see sub-millimetre folds either (they cross no cell's sample line).
+
+**UI-matched runs (24 h, recorder `--ui`: 10 km region, frame step 1/60 s x 40, exact dig, High cut, terraces bottom-to-top; flags ported from PR 2901).**
+
+| run | cuts | refused | pulled back | terraces skipped | volume m3 | folds in the world |
+|---|---:|---:|---:|---:|---:|---|
+| planned + H1 | 293 | 0 | 0 | 1185 | 102,091 (96.1 %) | 4247 triangles, 8.9e-10 m2 |
+| reactive | 2670 | 0 | 2514 | 0 | 106,286 | 15,701 triangles, 1.1e-3 m2 (largest 2.7e-4 m2) |
+
+Both runs stop digging after 17 h with the same pattern. This base has no dump-room fix (PR 2890 open), so this is most likely the known belt-full stall (spreaders full, interlock); not checked with machine states here. The reactive path's pullback strips leave about a million times more fold area than the planned column cuts.

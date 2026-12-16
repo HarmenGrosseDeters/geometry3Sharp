@@ -46,6 +46,11 @@ namespace LigniteDesktop
         public double OverhangAreaM2;
         /// <summary> downward-facing area the rounding repair folded into the committed result (slivers within the repair's drift, millimetres wide; not a roof) </summary>
         public double RepairFoldAreaM2;
+        /// <summary>
+        /// downward-facing area that the cut's chunks already held and the Boolean copied unchanged (folds earlier repairs committed): not counted in
+        /// <see cref="OverhangAreaM2"/>, logged so the defects stay visible (<see cref="ExactDigWorld.WorldFolds"/> gives the world total)
+        /// </summary>
+        public double OldFoldAreaM2;
         /// <summary> shared seam planes between two cut chunks whose vertex sets differ after the cut (must be 0: a mismatch is a crack) </summary>
         public int SeamMismatches;
         /// <summary> chunks whose result has triangles below 1e-12 of the squared chunk diagonal (exact slivers; not a defect, counted) </summary>
@@ -350,6 +355,31 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// The downward-facing triangles of every chunk built so far (flat bottoms excluded): the folds rounding repairs committed, which
+        /// <see cref="NewOverhangArea"/> leaves out of the cut-time check. Counted per run so the defects stay visible; the no-overhang state check
+        /// (<see cref="WorldOverhangColumns"/>) is independent of both. Returns the triangle count, the chunks holding any, their plan area and the largest
+        /// single triangle's plan area (m2).
+        /// </summary>
+        public (int triangles, int chunks, double totalM2, double maxTriangleM2) WorldFolds()
+        {
+            int n = 0, nc = 0; double total = 0, max = 0;
+            foreach (var c in _chunks.Values) {
+                if (c.Mesh == null) continue;
+                var m = c.Mesh; bool any = false;
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i tri = m.GetTriangle(t);
+                    Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), d = m.GetVertex(tri.c);
+                    if (a.z == _store.ZMin && b.z == _store.ZMin && d.z == _store.ZMin) continue;
+                    double cr = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
+                    if (cr >= 0) continue;
+                    ++n; any = true; total -= 0.5 * cr; max = Math.Max(max, -0.5 * cr);
+                }
+                if (any) ++nc;
+            }
+            return (n, nc, total, max);
+        }
+
+        /// <summary>
         /// The world-wide no-overhang invariant as a state check, independent of the cut-time check: the 1 m2 columns of every chunk built so far whose
         /// vertical line (at a generic point of the cell, like the booking) crosses the solid more than once, i.e. has empty space under ground. Must be 0.
         /// </summary>
@@ -559,6 +589,7 @@ namespace LigniteDesktop
             var checkMs = new double[work.Count];
             var repairCounts = new long[work.Count, 2];
             var overhangArea = new double[work.Count];
+            var oldFoldArea = new double[work.Count];
             var foldArea = new double[work.Count];
             var seamSnaps = new int[work.Count];
             var emptyShells = new int[work.Count];
@@ -584,6 +615,7 @@ namespace LigniteDesktop
                     // only the downward area this cut adds counts (NewOverhangArea): sub-millimetre folds that earlier repairs left in the chunk would otherwise
                     // refuse every later cut through it (seen on Hambach: refused area equal to the chunks' pre-existing downward area, no ground above the top)
                     overhangArea[i] = NewOverhangArea(op.Result, chunks[i].Mesh, _store.ZMin);
+                    oldFoldArea[i] = OverhangArea(op.Result, _store.ZMin) - overhangArea[i];
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
             // 2. identical seams. A seam vertex is in principle an exact point both chunks share (their seam faces, their top edge on the seam, the cutter), so
@@ -641,7 +673,7 @@ namespace LigniteDesktop
             // the no-overhang invariant, before anything else is decided: a cut whose result leaves ground hanging over the cut is refused whole (no chunk is
             // changed, and no grid fall-back: the grid cut would remove a different, also unreachable, volume)
             double roof = 0;
-            for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; }
+            for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; rec.OldFoldAreaM2 += oldFoldArea[i]; }
             rec.OverhangAreaM2 = roof;
             if (roof > OverhangToleranceM2) {
                 rec.Refused = true;

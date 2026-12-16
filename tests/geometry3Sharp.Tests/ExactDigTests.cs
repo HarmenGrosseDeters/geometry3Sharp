@@ -704,6 +704,12 @@ namespace geometry3Sharp.Tests
             Assert.True(r.OverhangAreaM2 <= ExactDigWorld.OverhangToleranceM2, $"{r.OverhangAreaM2}");
             Assert.InRange(removed / (Math.PI * 64 * 5.0), 0.98, 1.0);
             Assert.InRange(ExactDigWorld.OverhangArea(w.ChunkMesh(31, 31), store.ZMin), 0.01 - 1e-6, 0.01 + 1e-6);   // the cave is kept, unchanged
+            // ... and it stays visible: logged on the cut as old fold area, and in the world count (the cave's ceiling: 2 triangles, one chunk)
+            Assert.InRange(r.OldFoldAreaM2, 0.01 - 1e-6, 0.01 + 1e-6);
+            var folds = w.WorldFolds();
+            Assert.Equal(1, folds.chunks);
+            Assert.InRange(folds.totalM2, 0.01 - 1e-6, 0.01 + 1e-6);
+            Assert.InRange(folds.maxTriangleM2, 0.005 - 1e-6, 0.005 + 1e-6);
             // the roof measure itself: a result identical to its input adds nothing, a copy with its triangles renumbered and rotated adds nothing either
             Assert.Equal(0.0, ExactDigWorld.NewOverhangArea(m, m, store.ZMin));
             var shuffled = new DMesh3();
