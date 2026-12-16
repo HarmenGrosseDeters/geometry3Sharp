@@ -74,6 +74,25 @@ namespace LigniteDesktop
         public BridgePose(Vector3 start, Vector3 end) { Start = start; End = end; }
     }
 
+    /// <summary>
+    /// Parametric geometric dimensions for the procedural open-pit spreader (Absetzer) and its bandwagon (BSW).
+    /// Pure visual specification — does not alter <see cref="SpreaderPose"/> or <see cref="SpreaderAgent"/> simulation state.
+    /// </summary>
+    public sealed class SpreaderModelSpec
+    {
+        public static readonly SpreaderModelSpec Default = new SpreaderModelSpec();
+
+        public float BoomLengthM { get; init; } = (float)SpreaderAgent.BoomLengthM;
+        public float CounterweightBoomLengthM { get; init; } = 36f;
+        public float TowerHeightM { get; init; } = 52f;
+        public float TrackGaugeM { get; init; } = 23f;
+        public float BoomPivotX { get; init; } = 4f;
+        public float BoomPivotZ { get; init; } = 17f;
+        public int BoomTrussBays { get; init; } = 14;
+        public float DischargePulleyRadiusM { get; init; } = 1.65f;
+        public float BswRampLengthM { get; init; } = 24f;
+    }
+
     public enum ViewportCameraMode
     {
         Orbit = 0,
@@ -949,6 +968,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         List<HopperPose> _hopperPoses = new List<HopperPose>();
         List<BridgePose> _bridgePoses = new List<BridgePose>();
         ExcavatorSpec _builtSpec = ExcavatorSpec.Bagger288;
+        SpreaderModelSpec _spreaderSpec = SpreaderModelSpec.Default;
 
         int _width = 800, _height = 600;
         DgmTileStore _store;
@@ -2179,79 +2199,129 @@ float4 PSMain(PSIn i) : SV_TARGET
             var belt = new Vector3(0.10f, 0.11f, 0.13f);
             var concrete = new Vector3(0.45f, 0.46f, 0.48f);
 
-            // 1. Spreader Undercarriage (6 wide crawlers, equalizer deck, slewing ring)
+            var s = _spreaderSpec ?? SpreaderModelSpec.Default;
+            float spLen = MathF.Max(20f, s.BoomLengthM);
+            float cwLen = MathF.Max(16f, s.CounterweightBoomLengthM);
+            float towerH = MathF.Max(30f, s.TowerHeightM);
+            float halfGauge = MathF.Max(8f, s.TrackGaugeM * 0.5f);
+
+            // 1. Spreader Undercarriage (3 crawler bogie groups = 6 wide tracks, 3-point equalizer frame, slewing gear ring, cable reel)
             var suv = new List<VertexPNColor>(); var sui = new List<uint>();
-            foreach (float x in new[] { -11f, 0f, 11f }) {
-                foreach (float ty in new[] { -10f, 10f }) {
-                    AddBox(suv, sui, new Vector3(x, ty, 2.0f), new Vector3(13f, 3.4f, 3.2f), dark);
-                    AddCylinderPrism(suv, sui, new Vector3(x + 6.5f, ty, 2.0f), Vector3.UnitY, 1.7f, 3.3f, 12, dark);
-                    AddCylinderPrism(suv, sui, new Vector3(x - 6.5f, ty, 2.0f), Vector3.UnitY, 1.7f, 3.3f, 12, dark);
-                    AddBox(suv, sui, new Vector3(x, ty, 3.7f), new Vector3(14f, 3.2f, 0.45f), steel);
+            foreach (float x in new[] { -12f, 0f, 12f }) {
+                foreach (float ty in new[] { -halfGauge, halfGauge }) {
+                    AddBox(suv, sui, new Vector3(x, ty, 2.0f), new Vector3(13.5f, 3.6f, 3.2f), dark);
+                    AddBox(suv, sui, new Vector3(x, ty, 2.0f), new Vector3(10.5f, 3.8f, 1.2f), steel);
+                    AddCylinderPrism(suv, sui, new Vector3(x + 6.8f, ty, 2.0f), Vector3.UnitY, 1.75f, 3.5f, 12, dark);
+                    AddCylinderPrism(suv, sui, new Vector3(x - 6.8f, ty, 2.0f), Vector3.UnitY, 1.75f, 3.5f, 12, dark);
+                    AddBox(suv, sui, new Vector3(x, ty, 3.8f), new Vector3(14.8f, 3.4f, 0.45f), steel);
+                    AddBox(suv, sui, new Vector3(x, ty, 0.35f), new Vector3(14.8f, 3.4f, 0.45f), steel);
                 }
-                AddBeam(suv, sui, new Vector3(x, -11.5f, 4.6f), new Vector3(x, 11.5f, 4.6f), 4.4f, 1.8f, steel);
+                AddBeam(suv, sui, new Vector3(x, -(halfGauge + 1.5f), 4.7f), new Vector3(x, halfGauge + 1.5f, 4.7f), 4.4f, 1.8f, steel);
             }
-            AddBeam(suv, sui, new Vector3(-11, 0, 5.8f), new Vector3(11, 0, 5.8f), 10f, 2.0f, steel);
-            AddCylinderPrism(suv, sui, new Vector3(0, 0, 8.0f), Vector3.UnitZ, 9.5f, 2.4f, 20, dark);
-            AddCylinderPrism(suv, sui, new Vector3(0, 0, 9.2f), Vector3.UnitZ, 8.6f, 0.8f, 20, orange);
+            AddBeam(suv, sui, new Vector3(-12f, 0f, 6.0f), new Vector3(12f, 0f, 6.0f), 10.5f, 2.2f, steel);
+            AddRod(suv, sui, new Vector3(-12f, -halfGauge * 0.85f, 5.4f), new Vector3(12f, 0f, 6.0f), 2.4f, yellow);
+            AddRod(suv, sui, new Vector3(-12f, halfGauge * 0.85f, 5.4f), new Vector3(12f, 0f, 6.0f), 2.4f, yellow);
+            AddCylinderPrism(suv, sui, new Vector3(0, 0, 8.2f), Vector3.UnitZ, 9.8f, 2.5f, 20, dark);
+            AddCylinderPrism(suv, sui, new Vector3(0, 0, 9.5f), Vector3.UnitZ, 8.8f, 0.9f, 20, orange);
+            AddCylinderPrism(suv, sui, new Vector3(-17f, halfGauge * 0.55f, 4.6f), Vector3.UnitY, 2.2f, 3.2f, 14, orange); // HV trailing cable reel
             _spUnderIdx = sui.Count;
             _spUnderVB = _device.CreateBuffer(suv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _spUnderIB = _device.CreateBuffer(sui.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
-            // 2. Spreader Superstructure (house, glazed cab, lattice A-frame pylon, counterweight boom)
+            // 2. Spreader Superstructure (machinery deck + handrails, louvered house, glazed cab, lattice A-frame tower, counterweight truss + ballast slabs)
             var ssv = new List<VertexPNColor>(); var ssi = new List<uint>();
-            AddBox(ssv, ssi, new Vector3(-2, 0, 10.5f), new Vector3(32, 22, 2.0f), steel);
-            AddBox(ssv, ssi, new Vector3(-1, 0, 15.0f), new Vector3(24, 16, 7.5f), yellow);
-            AddBox(ssv, ssi, new Vector3(-1, 8.1f, 15.2f), new Vector3(16, 0.5f, 4.0f), dark);
-            AddBox(ssv, ssi, new Vector3(10, 5.5f, 20.5f), new Vector3(7.5f, 6.0f, 5.0f), yellow);
-            AddBox(ssv, ssi, new Vector3(13.8f, 5.5f, 21.0f), new Vector3(0.4f, 4.8f, 3.0f), glass);
-            AddCylinderPrism(ssv, ssi, new Vector3(0, 0, 12.0f), Vector3.UnitZ, 3.6f, 4.2f, 14, dark);
-            var spBaseL = new Vector3(-3, 7.5f, 19f);
-            var spBaseR = new Vector3(-3, -7.5f, 19f);
-            var spTopL = new Vector3(-1, 4.2f, 48f);
-            var spTopR = new Vector3(-1, -4.2f, 48f);
-            AddTrussBeam(ssv, ssi, spBaseL, spTopL, 1.8f, 1.8f, 5, 0.85f, 0.45f, lightSteel, steel);
-            AddTrussBeam(ssv, ssi, spBaseR, spTopR, 1.8f, 1.8f, 5, 0.85f, 0.45f, lightSteel, steel);
-            AddTrussBeam(ssv, ssi, spTopL + new Vector3(0, 1.2f, 0), spTopR + new Vector3(0, -1.2f, 0), 1.4f, 1.4f, 2, 0.8f, 0.45f, orange, lightSteel);
-            var scwL = new Vector3(-30, 4.5f, 21f);
-            var scwR = new Vector3(-30, -4.5f, 21f);
-            AddTrussBeam(ssv, ssi, new Vector3(-8, 4.5f, 17f), scwL, 1.3f, 1.5f, 4, 0.75f, 0.4f, yellow, steel);
-            AddTrussBeam(ssv, ssi, new Vector3(-8, -4.5f, 17f), scwR, 1.3f, 1.5f, 4, 0.75f, 0.4f, yellow, steel);
-            AddBox(ssv, ssi, new Vector3(-29, 0, 20.5f), new Vector3(14, 12, 8.5f), dark);
-            AddBox(ssv, ssi, new Vector3(-28, 0, 25.5f), new Vector3(10, 11, 2.0f), concrete);
-            AddRod(ssv, ssi, spTopL, scwL + new Vector3(0, 0, 2f), 0.6f, steel);
-            AddRod(ssv, ssi, spTopR, scwR + new Vector3(0, 0, 2f), 0.6f, steel);
-            AddCylinderPrism(ssv, ssi, new Vector3(4, 0, 17f), Vector3.UnitY, 1.5f, 7.5f, 12, orange);
+            AddBox(ssv, ssi, new Vector3(-2, 0, 10.8f), new Vector3(34, 23, 2.1f), steel);
+            AddRod(ssv, ssi, new Vector3(-18.5f, 11.2f, 13.0f), new Vector3(14.5f, 11.2f, 13.0f), 0.30f, yellow);
+            AddRod(ssv, ssi, new Vector3(-18.5f, -11.2f, 13.0f), new Vector3(14.5f, -11.2f, 13.0f), 0.30f, yellow);
+            AddBox(ssv, ssi, new Vector3(-1, 0, 15.2f), new Vector3(25, 16.5f, 7.8f), yellow);
+            AddBox(ssv, ssi, new Vector3(-1, 8.4f, 15.5f), new Vector3(17, 0.5f, 4.2f), dark);
+            AddBox(ssv, ssi, new Vector3(-1, -8.4f, 15.5f), new Vector3(17, 0.5f, 4.2f), dark);
+            AddBox(ssv, ssi, new Vector3(1.5f, 0, 20.6f), new Vector3(15, 12, 3.4f), lightSteel);
+            // Glazed forward operator cab
+            AddBox(ssv, ssi, new Vector3(10.5f, 5.8f, 20.8f), new Vector3(7.8f, 6.2f, 5.2f), yellow);
+            AddBox(ssv, ssi, new Vector3(14.5f, 5.8f, 21.3f), new Vector3(0.4f, 5.0f, 3.2f), glass);
+            AddBox(ssv, ssi, new Vector3(10.5f, 9.0f, 21.3f), new Vector3(5.6f, 0.4f, 3.2f), glass);
+            // Central receiving transfer chute drum
+            AddCylinderPrism(ssv, ssi, new Vector3(0, 0, 12.6f), Vector3.UnitZ, 3.8f, 4.8f, 16, dark);
+            // 4-chord lattice A-frame pylon with mid cross-truss and top sheave drums
+            var spBaseL = new Vector3(-3, 7.8f, 19f);
+            var spBaseR = new Vector3(-3, -7.8f, 19f);
+            var spTopL = new Vector3(-1, 4.2f, towerH);
+            var spTopR = new Vector3(-1, -4.2f, towerH);
+            AddTrussBeam(ssv, ssi, spBaseL, spTopL, 1.9f, 1.9f, 6, 0.85f, 0.45f, lightSteel, steel);
+            AddTrussBeam(ssv, ssi, spBaseR, spTopR, 1.9f, 1.9f, 6, 0.85f, 0.45f, lightSteel, steel);
+            AddTrussBeam(ssv, ssi, Vector3.Lerp(spBaseL, spTopL, 0.50f), Vector3.Lerp(spBaseR, spTopR, 0.50f), 1.3f, 1.3f, 3, 0.7f, 0.4f, lightSteel, steel);
+            AddTrussBeam(ssv, ssi, spTopL + new Vector3(0, 1.3f, 0), spTopR + new Vector3(0, -1.3f, 0), 1.5f, 1.5f, 3, 0.8f, 0.45f, orange, lightSteel);
+            AddCylinderPrism(ssv, ssi, spTopL + new Vector3(0.8f, 0, 1.0f), Vector3.UnitY, 1.8f, 1.4f, 14, orange);
+            AddCylinderPrism(ssv, ssi, spTopR + new Vector3(0.8f, 0, 1.0f), Vector3.UnitY, 1.8f, 1.4f, 14, orange);
+            // Counterweight lattice boom + stacked concrete ballast slabs + multi-strand guys
+            var scwL = new Vector3(-cwLen, 4.8f, 22f);
+            var scwR = new Vector3(-cwLen, -4.8f, 22f);
+            AddTrussBeam(ssv, ssi, new Vector3(-8, 4.8f, 17.5f), scwL, 1.35f, 1.6f, 5, 0.78f, 0.42f, yellow, steel);
+            AddTrussBeam(ssv, ssi, new Vector3(-8, -4.8f, 17.5f), scwR, 1.35f, 1.6f, 5, 0.78f, 0.42f, yellow, steel);
+            AddTrussBeam(ssv, ssi, scwL, scwR, 1.2f, 1.2f, 2, 0.7f, 0.38f, dark, steel);
+            AddBox(ssv, ssi, new Vector3(-(cwLen - 1f), 0, 21.0f), new Vector3(16, 12.5f, 9.0f), dark);
+            for (int k = 0; k < 4; ++k)
+                AddBox(ssv, ssi, new Vector3(-(cwLen - 6f) - k * 3.4f, 0, 26.6f), new Vector3(2.8f, 11.4f, 2.0f), concrete);
+            AddBox(ssv, ssi, new Vector3(-(cwLen + 7.2f), 0, 21.0f), new Vector3(0.5f, 12.0f, 2.4f), orange);
+            AddRod(ssv, ssi, spTopL, scwL + new Vector3(0, 0, 2.4f), 0.65f, steel);
+            AddRod(ssv, ssi, spTopR, scwR + new Vector3(0, 0, 2.4f), 0.65f, steel);
+            AddRod(ssv, ssi, spTopL, new Vector3(-cwLen * 0.68f, 4.8f, 20.5f), 0.48f, lightSteel);
+            AddRod(ssv, ssi, spTopR, new Vector3(-cwLen * 0.68f, -4.8f, 20.5f), 0.48f, lightSteel);
+            // Boom pivot trunnion housing
+            AddCylinderPrism(ssv, ssi, new Vector3(s.BoomPivotX, 0, s.BoomPivotZ), Vector3.UnitY, 1.6f, 8.2f, 14, orange);
             _spSuperIdx = ssi.Count;
             _spSuperVB = _device.CreateBuffer(ssv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _spSuperIB = _device.CreateBuffer(ssi.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
-            // 3. Spreader 100 m Lattice Discharge Boom (pivoted at (4, 0, 17))
+            // 3. Spreader Parametric Lattice Discharge Boom (pivoted at (BoomPivotX, 0, BoomPivotZ))
             var sbv = new List<VertexPNColor>(); var sbi = new List<uint>();
-            float spLen = (float)SpreaderAgent.BoomLengthM;
-            AddTrussBeam(sbv, sbi, Vector3.Zero, new Vector3(spLen, 0, 0), 2.5f, 2.4f, 11, 0.8f, 0.42f, yellow, lightSteel);
-            AddBeam(sbv, sbi, new Vector3(0, 0, -0.3f), new Vector3(spLen - 1.5f, 0, -0.3f), 2.4f, 0.55f, belt);
-            AddRod(sbv, sbi, new Vector3(2, 3.2f, 0), new Vector3(spLen - 2, 3.2f, 0), 0.30f, orange);
-            AddRod(sbv, sbi, new Vector3(2, -3.2f, 0), new Vector3(spLen - 2, -3.2f, 0), 0.30f, orange);
-            // Discharge head pulley & dust chute at boom tip (live guy cables drawn in RenderScene)
-            AddCylinderPrism(sbv, sbi, new Vector3(spLen, 0, -0.2f), Vector3.UnitY, 1.5f, 3.2f, 12, orange);
-            AddBox(sbv, sbi, new Vector3(spLen + 1.0f, 0, -3.0f), new Vector3(3.6f, 3.2f, 5.2f), orange);
+            int innerBays = Math.Max(4, s.BoomTrussBays / 2);
+            int outerBays = Math.Max(4, s.BoomTrussBays - innerBays);
+            float midX = spLen * 0.55f;
+            AddTrussBeam(sbv, sbi, Vector3.Zero, new Vector3(midX, 0, 0), 2.7f, 2.6f, innerBays, 0.82f, 0.44f, yellow, lightSteel);
+            AddTrussBeam(sbv, sbi, new Vector3(midX, 0, 0), new Vector3(spLen, 0, 0), 2.1f, 2.0f, outerBays, 0.68f, 0.36f, yellow, lightSteel);
+            // Troughed discharge belt + periodic idler frames + side walkways & handrails
+            AddBeam(sbv, sbi, new Vector3(0, 0, -0.35f), new Vector3(spLen - 1.2f, 0, -0.35f), 2.5f, 0.55f, belt);
+            for (float ix = 6f; ix < spLen - 4f; ix += 8f)
+                AddBeam(sbv, sbi, new Vector3(ix, -1.6f, -0.8f), new Vector3(ix, 1.6f, -0.8f), 0.45f, 0.45f, dark);
+            AddRod(sbv, sbi, new Vector3(2, 3.3f, 0.2f), new Vector3(spLen - 2, 2.6f, 0.2f), 0.28f, orange);
+            AddRod(sbv, sbi, new Vector3(2, -3.3f, 0.2f), new Vector3(spLen - 2, -2.6f, 0.2f), 0.28f, orange);
+            // Mid-boom suspension spreader bar (for live guy cables from tower sheaves)
+            AddRod(sbv, sbi, new Vector3(midX, 2.5f, 2.5f), new Vector3(midX, 2.5f, 6.2f), 0.65f, orange);
+            AddRod(sbv, sbi, new Vector3(midX, -2.5f, 2.5f), new Vector3(midX, -2.5f, 6.2f), 0.65f, orange);
+            AddRod(sbv, sbi, new Vector3(midX, 2.5f, 6.2f), new Vector3(midX, -2.5f, 6.2f), 0.65f, orange);
+            // Discharge head pulley, drive housing & curved dust discharge hood/skirt
+            AddCylinderPrism(sbv, sbi, new Vector3(spLen, 0, -0.2f), Vector3.UnitY, s.DischargePulleyRadiusM, 3.4f, 14, orange);
+            AddBox(sbv, sbi, new Vector3(spLen - 2.0f, -2.4f, -0.2f), new Vector3(3.2f, 1.8f, 2.2f), dark);
+            AddBox(sbv, sbi, new Vector3(spLen + 1.1f, 0, -2.8f), new Vector3(3.8f, 3.4f, 5.4f), orange);
+            AddBox(sbv, sbi, new Vector3(spLen + 1.1f, 0, -6.2f), new Vector3(3.2f, 2.8f, 2.0f), dark);
             _spBoomIdx = sbi.Count;
             _spBoomVB = _device.CreateBuffer(sbv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _spBoomIB = _device.CreateBuffer(sbi.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
-            // 4. Bandschleifenwagen (BSW): 4-crawler portal + inclined belt-loop ramp lifting Kippstrossenband to feeder chute
+            // 4. Bandschleifenwagen (BSW / bandwagon with signature S-belt-loop ramp lifting Kippstrossenband to feeder chute)
             var bswv = new List<VertexPNColor>(); var bswi = new List<uint>();
-            foreach (float cx in new[] { -6f, 6f })
-                foreach (float cy in new[] { -4.2f, 4.2f }) {
-                    AddBox(bswv, bswi, new Vector3(cx, cy, 1.4f), new Vector3(6.5f, 2.2f, 2.2f), dark);
-                    AddCylinderPrism(bswv, bswi, new Vector3(cx + 3.2f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
-                    AddCylinderPrism(bswv, bswi, new Vector3(cx - 3.2f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
+            float bswHalf = s.BswRampLengthM * 0.5f;
+            foreach (float cx in new[] { -6.5f, 6.5f })
+                foreach (float cy in new[] { -4.4f, 4.4f }) {
+                    AddBox(bswv, bswi, new Vector3(cx, cy, 1.45f), new Vector3(7.0f, 2.3f, 2.3f), dark);
+                    AddCylinderPrism(bswv, bswi, new Vector3(cx + 3.5f, cy, 1.45f), Vector3.UnitY, 1.15f, 2.2f, 10, dark);
+                    AddCylinderPrism(bswv, bswi, new Vector3(cx - 3.5f, cy, 1.45f), Vector3.UnitY, 1.15f, 2.2f, 10, dark);
+                    AddBox(bswv, bswi, new Vector3(cx, cy, 2.7f), new Vector3(7.6f, 2.1f, 0.35f), steel);
                 }
-            AddBox(bswv, bswi, new Vector3(0, 0, 3.8f), new Vector3(16, 10.5f, 1.8f), steel);
-            AddTrussBeam(bswv, bswi, new Vector3(-9, 0, 3.5f), new Vector3(13, 0, 11.5f), 2.1f, 1.8f, 4, 0.6f, 0.35f, sky, lightSteel);
-            AddBeam(bswv, bswi, new Vector3(-9, 0, 3.6f), new Vector3(13, 0, 11.6f), 2.4f, 0.45f, belt);
-            AddBox(bswv, bswi, new Vector3(12, 0, 8.8f), new Vector3(4.5f, 4.5f, 5.0f), yellow);
-            AddBox(bswv, bswi, new Vector3(3, 5.8f, 6.2f), new Vector3(4.2f, 3.2f, 3.2f), glass);
+            AddBox(bswv, bswi, new Vector3(0, 0, 3.8f), new Vector3(17.5f, 11.0f, 1.8f), steel);
+            // Elevating lattice truss + upper carry belt + lower return-loop belt + twin deflection pulleys
+            Vector3 rampStart = new Vector3(-bswHalf, 0, 3.4f);
+            Vector3 rampTop = new Vector3(bswHalf, 0, 11.8f);
+            AddTrussBeam(bswv, bswi, rampStart, rampTop, 2.1f, 1.85f, 5, 0.6f, 0.35f, sky, lightSteel);
+            AddBeam(bswv, bswi, rampStart + new Vector3(0, 0, 0.2f), rampTop + new Vector3(0, 0, 0.2f), 2.5f, 0.45f, belt);
+            AddBeam(bswv, bswi, rampTop + new Vector3(-1.5f, 0, -2.8f), new Vector3(-bswHalf + 3f, 0, 3.4f), 2.3f, 0.35f, belt); // return loop
+            AddCylinderPrism(bswv, bswi, rampTop + new Vector3(0.4f, 0, -0.3f), Vector3.UnitY, 1.1f, 2.8f, 12, orange);          // upper head pulley
+            AddCylinderPrism(bswv, bswi, rampTop + new Vector3(-1.8f, 0, -3.0f), Vector3.UnitY, 0.95f, 2.8f, 12, orange);         // lower loop bend pulley
+            AddBox(bswv, bswi, new Vector3(bswHalf - 0.5f, 0, 8.5f), new Vector3(4.8f, 4.8f, 5.4f), yellow);
+            AddBox(bswv, bswi, new Vector3(3.0f, 6.2f, 6.4f), new Vector3(4.4f, 3.4f, 3.4f), yellow);
+            AddBox(bswv, bswi, new Vector3(5.3f, 6.2f, 6.6f), new Vector3(0.35f, 2.6f, 2.1f), glass);
             _bswIdx = bswi.Count;
             _bswVB = _device.CreateBuffer(bswv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _bswIB = _device.CreateBuffer(bswi.ToArray().AsSpan(), BindFlags.IndexBuffer);
@@ -2542,15 +2612,15 @@ float4 PSMain(PSIn i) : SV_TARGET
                         DrawOpaqueItem(shadowPass, _spUnderVB, _spUnderIB, _spUnderIdx, spBase);
                         Matrix4x4 spSuper = Matrix4x4.CreateRotationZ(sp.BoomSlew) * spBase;
                         DrawOpaqueItem(shadowPass, _spSuperVB, _spSuperIB, _spSuperIdx, spSuper);
-                        Matrix4x4 spBoom = Matrix4x4.CreateRotationY(sp.BoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 17f) * spSuper;
+                        Matrix4x4 spBoom = Matrix4x4.CreateRotationY(sp.BoomPitch) * Matrix4x4.CreateTranslation(_spreaderSpec.BoomPivotX, 0f, _spreaderSpec.BoomPivotZ) * spSuper;
                         DrawOpaqueItem(shadowPass, _spBoomVB, _spBoomIB, _spBoomIdx, spBoom);
-                        float spLen = (float)SpreaderAgent.BoomLengthM;
-                        Vector3 mastTopL = Vector3.Transform(new Vector3(-1, 4.2f, 48f), spSuper);
-                        Vector3 mastTopR = Vector3.Transform(new Vector3(-1, -4.2f, 48f), spSuper);
-                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.55f, 2.5f, 2.4f), spBoom));
-                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.55f, -2.5f, 2.4f), spBoom));
-                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.94f, 2.5f, 2.4f), spBoom));
-                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.94f, -2.5f, 2.4f), spBoom));
+                        float spLen = _spreaderSpec.BoomLengthM;
+                        Vector3 mastTopL = Vector3.Transform(new Vector3(-1, 4.2f, _spreaderSpec.TowerHeightM), spSuper);
+                        Vector3 mastTopR = Vector3.Transform(new Vector3(-1, -4.2f, _spreaderSpec.TowerHeightM), spSuper);
+                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.55f, 2.5f, 6.2f), spBoom));
+                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.55f, -2.5f, 6.2f), spBoom));
+                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.94f, 2.1f, 2.0f), spBoom));
+                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.94f, -2.1f, 2.0f), spBoom));
                     }
                 }
                 if (_hopperVB != null) {
