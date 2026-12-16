@@ -147,7 +147,7 @@ static class Program
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
                 if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
-                if (p == "" && !op.BandCertified && op.Result.TriangleCount <= 400000) RefineProbe(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified) RefineProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
@@ -163,7 +163,7 @@ static class Program
         var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true };
         bool ok = o.Compute();
         row["rf_ms"] = sw.ElapsedMilliseconds; row["rf_status"] = o.ResultStatus.ToString();
-        row["rf_flagged"] = o.RefineFlaggedCells; row["rf_refined"] = o.RefinedCells;
+        row["rf_flagged"] = o.RefineFlaggedCells; row["rf_refined"] = o.RefinedCells; row["rf_rounds"] = o.RefineRounds; row["rf_reject"] = o.RefineRejectReason;
         if (ok && o.Result != null) {
             row["rf_certified"] = o.BandCertified; row["rf_dev_over_d"] = o.BandDeviation / Math.Abs(signedDistance); row["rf_tris"] = o.Result.TriangleCount;
             row["rf_unc"] = o.UncertifiedTriangles; row["rf_free"] = o.SelfIntersectionFree;
