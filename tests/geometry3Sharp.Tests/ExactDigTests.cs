@@ -2,6 +2,7 @@ using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Numerics;
 using g3;
 using gs;
 using LigniteDesktop;
@@ -708,6 +709,235 @@ namespace geometry3Sharp.Tests
             Assert.True(removed > 1000);
             Assert.Equal(DigMode.HeightGrid, store.DigLog[^1].UsedMode);
             Assert.False(store.DigLog[^1].FellBack);
+        }
+
+        static DgmTileStore BuildTwoBenchExactPit(double dx = 0.0, double dy = 0.0, bool overlapping = false)
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 70.0, tiles: 2, digMode: DigMode.ExactBoolean);
+            // West bench wall at x ~ 355+dx, y ~ 450..650+dy (height +22 m)
+            store.DumpTerrace(355.0 + dx, 500.0 + dy, 92.0, 1_400_000.0, 1.2, out _);
+            store.DumpTerrace(355.0 + dx, 600.0 + dy, 92.0, 1_400_000.0, 1.2, out _);
+            if (!overlapping) {
+                // Far-disjoint East bench wall at x ~ 1455+dx, y ~ 450..650+dy (separated by > 1 km)
+                store.DumpTerrace(1455.0 + dx, 500.0 + dy, 92.0, 1_400_000.0, 1.2, out _);
+                store.DumpTerrace(1455.0 + dx, 600.0 + dy, 92.0, 1_400_000.0, 1.2, out _);
+            }
+            return store;
+        }
+
+        static AutoMineCoordinator StartTwoExcavatorExactRig(
+            DgmTileStore store, ConveyorNetwork net, bool parallelCuts, double dx = 0.0, double dy = 0.0, bool overlapping = false)
+        {
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 28f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 70f,
+                BatterDeg = 42f,
+                Terraces = 0,
+                TopDown = true,
+                BothDirections = true,
+                Spec = spec
+            };
+
+            var line0 = new List<Vector2> { new Vector2((float)(285.0 + dx), (float)(470.0 + dy)), new Vector2((float)(285.0 + dx), (float)(620.0 + dy)) };
+            var line1 = overlapping
+                ? new List<Vector2> { new Vector2((float)(285.0 + dx), (float)(500.0 + dy)), new Vector2((float)(285.0 + dx), (float)(650.0 + dy)) }
+                : new List<Vector2> { new Vector2((float)(1385.0 + dx), (float)(470.0 + dy)), new Vector2((float)(1385.0 + dx), (float)(620.0 + dy)) };
+
+            var stations0 = MiningPlan.Build(line0, opts).SelectMany(p => p.Stations).ToList();
+            var stations1 = MiningPlan.Build(line1, opts).SelectMany(p => p.Stations).ToList();
+
+            var excInputs = new List<(string id, Vector2 pos, IReadOnlyList<Vector2> benchLine, bool faceRight)> {
+                ("Bagger_1", stations0[0].Pivot, line0, true),
+                ("Bagger_2", stations1[0].Pivot, line1, true)
+            };
+            var dumpLine = new List<Vector2> { new Vector2((float)(820.0 + dx), (float)(1350.0 + dy)), new Vector2((float)(1020.0 + dx), (float)(1350.0 + dy)) };
+            var spInputs = new List<(string id, IReadOnlyList<Vector2> dumpLine)> { ("Absetzer_1", dumpLine) };
+            net.BuildMultiTopology(store, excInputs, spInputs,
+                new Vector2((float)(900.0 + dx), (float)(200.0 + dy)),
+                new Vector2((float)(900.0 + dx), (float)(320.0 + dy)));
+
+            var coord = new AutoMineCoordinator {
+                ParallelExcavatorCuts = parallelCuts,
+                Flow = new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 }
+            };
+            var optResult = new OptimizationResult { Summary = "Synthetic two-bench test rig" };
+            optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line0, Stations = stations0, Options = opts });
+            optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line1, Stations = stations1, Options = opts });
+            coord.StartOptimized(store, net, optResult, spreaderCount: 1, dumpZone: null);
+            return coord;
+        }
+
+        static void AssertBitIdenticalExactRun(DgmTileStore serialStore, ConveyorNetwork serialNet, DgmTileStore parallelStore, ConveyorNetwork parallelNet)
+        {
+            Assert.Equal(MinePlan.TerrainRefOf(serialStore).Id, MinePlan.TerrainRefOf(parallelStore).Id);
+            Assert.Equal(serialStore.DigLog.Count, parallelStore.DigLog.Count);
+            Assert.True(serialStore.DigLog.Count >= 4, $"Expected multiple exact cuts, got {serialStore.DigLog.Count}.");
+            Assert.Equal(serialStore.ExactCuts, parallelStore.ExactCuts);
+            Assert.Equal(serialStore.RefusedCuts, parallelStore.RefusedCuts);
+            Assert.Equal(serialStore.FallbackCuts, parallelStore.FallbackCuts);
+            Assert.Equal(serialStore.UnreachableStrips, parallelStore.UnreachableStrips);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serialStore.ExcavatedM3), BitConverter.DoubleToInt64Bits(parallelStore.ExcavatedM3));
+            for (int c = 0; c < serialStore.RemovedByClass.Length; ++c)
+                Assert.Equal(BitConverter.DoubleToInt64Bits(serialStore.RemovedByClass[c]), BitConverter.DoubleToInt64Bits(parallelStore.RemovedByClass[c]));
+
+            for (int i = 0; i < serialStore.DigLog.Count; ++i) {
+                var a = serialStore.DigLog[i];
+                var b = parallelStore.DigLog[i];
+                Assert.Equal(a.Seq, b.Seq);
+                Assert.Equal(a.RequestedMode, b.RequestedMode);
+                Assert.Equal(a.UsedMode, b.UsedMode);
+                Assert.Equal(a.FellBack, b.FellBack);
+                Assert.Equal(a.Refused, b.Refused);
+                Assert.Equal(a.Reason, b.Reason);
+                Assert.Equal(a.ChunksCut, b.ChunksCut);
+                Assert.Equal(a.ChunksChanged, b.ChunksChanged);
+                Assert.Equal(a.TrisBefore, b.TrisBefore);
+                Assert.Equal(a.TrisAfter, b.TrisAfter);
+                Assert.Equal(a.OverhangCells, b.OverhangCells);
+                Assert.Equal(a.SeamMismatches, b.SeamMismatches);
+                Assert.Equal(a.ChunksResynced, b.ChunksResynced);
+                Assert.Equal(a.SeamSplits, b.SeamSplits);
+                Assert.Equal(a.SeamSnaps, b.SeamSnaps);
+                Assert.Equal(a.EmptyShells, b.EmptyShells);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.ExactRemovedM3), BitConverter.DoubleToInt64Bits(b.ExactRemovedM3));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.BookedM3), BitConverter.DoubleToInt64Bits(b.BookedM3));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.AnalyticSweepM3), BitConverter.DoubleToInt64Bits(b.AnalyticSweepM3));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.GridRemovedM3), BitConverter.DoubleToInt64Bits(b.GridRemovedM3));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.OverhangAreaM2), BitConverter.DoubleToInt64Bits(b.OverhangAreaM2));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.Px), BitConverter.DoubleToInt64Bits(b.Px));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.Py), BitConverter.DoubleToInt64Bits(b.Py));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.Axis), BitConverter.DoubleToInt64Bits(b.Axis));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.ROut), BitConverter.DoubleToInt64Bits(b.ROut));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.FloorZ), BitConverter.DoubleToInt64Bits(b.FloorZ));
+            }
+
+            Assert.Equal(serialStore.ExactWorld.ChunkCount, parallelStore.ExactWorld.ChunkCount);
+            Assert.Equal(serialStore.ExactWorld.TotalTriangles, parallelStore.ExactWorld.TotalTriangles);
+            Assert.Equal(0, parallelStore.ExactWorld.WorldOverhangColumns());
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.TotalEnqueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.TotalEnqueuedBankM3));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.QueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.QueuedBankM3));
+        }
+
+        [Fact]
+        public void ParallelExcavatorCuts_DisjointChunkSets_AreBitIdenticalToSerial_AndExerciseParallelBatches()
+        {
+            var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
+            var storeSerial = baseTerrain.Clone();
+            var storeParallel = baseTerrain.Clone();
+            var netSerial = new ConveyorNetwork();
+            var netParallel = new ConveyorNetwork();
+
+            var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: false);
+            var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: false);
+
+            for (int step = 0; step < 30; ++step) {
+                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
+                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
+            }
+
+            Assert.Equal(0, coordSerial.ParallelCutBatches);
+            Assert.True(coordParallel.ParallelCutBatches > 0, "Expected disjoint excavators to run parallel cut batches.");
+            Assert.True(coordParallel.ParallelPreparedExcavatorSteps >= 2 * coordParallel.ParallelCutBatches);
+            Assert.Equal(0, coordParallel.SerialOverlapFallbacks);
+            AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
+        }
+
+        [Fact]
+        public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()
+        {
+            var baseTerrain = BuildTwoBenchExactPit(overlapping: true);
+            var storeSerial = baseTerrain.Clone();
+            var storeParallel = baseTerrain.Clone();
+            var netSerial = new ConveyorNetwork();
+            var netParallel = new ConveyorNetwork();
+
+            var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: true);
+            var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: true);
+
+            for (int step = 0; step < 20; ++step) {
+                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
+                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
+            }
+
+            Assert.True(coordParallel.SerialOverlapFallbacks > 0,
+                "Overlapping excavator chunk envelopes must trigger serial overlap fallback.");
+            Assert.Equal(0, coordParallel.ParallelCutBatches);
+            AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
+        }
+
+        [Fact]
+        public void ParallelExcavatorCuts_RepeatedRuns_And_Reuse_AreDeterministic()
+        {
+            var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
+            var storeA = baseTerrain.Clone();
+            var storeB = baseTerrain.Clone();
+            var netA = new ConveyorNetwork();
+            var netB = new ConveyorNetwork();
+
+            var coord = StartTwoExcavatorExactRig(storeA, netA, parallelCuts: true, overlapping: false);
+            for (int step = 0; step < 15; ++step)
+                coord.Step(6f, 0f, storeA, netA, out _);
+            long batchesA = coord.ParallelCutBatches;
+            Assert.True(batchesA > 0);
+
+            // Reuse the same AutoMineCoordinator instance after Clear() on an identical terrain clone.
+            coord.Clear();
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true,
+                CutDepth = 6f, HighWindow = 28f, DeepWindow = 0f, SweepTotalDeg = 70f, BatterDeg = 42f,
+                Terraces = 0, TopDown = true, BothDirections = true, Spec = spec
+            };
+            var line0 = new List<Vector2> { new Vector2(285f, 470f), new Vector2(285f, 620f) };
+            var line1 = new List<Vector2> { new Vector2(1385f, 470f), new Vector2(1385f, 620f) };
+            var optResult = new OptimizationResult { Summary = "Reuse check" };
+            optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line0, Stations = MiningPlan.Build(line0, opts).SelectMany(p => p.Stations).ToList(), Options = opts });
+            optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line1, Stations = MiningPlan.Build(line1, opts).SelectMany(p => p.Stations).ToList(), Options = opts });
+            coord.StartOptimized(storeB, netB, optResult, spreaderCount: 1, dumpZone: null);
+            Assert.Equal(0, coord.ParallelCutBatches);
+            for (int step = 0; step < 15; ++step)
+                coord.Step(6f, 0f, storeB, netB, out _);
+
+            Assert.Equal(batchesA, coord.ParallelCutBatches);
+            AssertBitIdenticalExactRun(storeA, netA, storeB, netB);
+        }
+
+        [Fact]
+        public void ParallelExcavatorCuts_ChunkAlignedTranslation_ProducesMatchingExcavationAndSerialBitIdentity()
+        {
+            // Shift both benches by an exact multiple of ChunkCells (64 m, 96 m) so the discrete chunk grid stays aligned.
+            double shiftX = 4 * ExactDigWorld.ChunkCells;
+            double shiftY = 6 * ExactDigWorld.ChunkCells;
+
+            var storeOrig = BuildTwoBenchExactPit(dx: 0.0, dy: 0.0, overlapping: false);
+            var storeShiftedSerial = BuildTwoBenchExactPit(dx: shiftX, dy: shiftY, overlapping: false);
+            var storeShiftedParallel = storeShiftedSerial.Clone();
+
+            var netOrig = new ConveyorNetwork();
+            var netShiftedSerial = new ConveyorNetwork();
+            var netShiftedParallel = new ConveyorNetwork();
+
+            var coordOrig = StartTwoExcavatorExactRig(storeOrig, netOrig, parallelCuts: true, dx: 0.0, dy: 0.0, overlapping: false);
+            var coordShiftedSerial = StartTwoExcavatorExactRig(storeShiftedSerial, netShiftedSerial, parallelCuts: false, dx: shiftX, dy: shiftY, overlapping: false);
+            var coordShiftedParallel = StartTwoExcavatorExactRig(storeShiftedParallel, netShiftedParallel, parallelCuts: true, dx: shiftX, dy: shiftY, overlapping: false);
+
+            for (int step = 0; step < 15; ++step) {
+                coordOrig.Step(6f, 0f, storeOrig, netOrig, out _);
+                coordShiftedSerial.Step(6f, 0f, storeShiftedSerial, netShiftedSerial, out _);
+                coordShiftedParallel.Step(6f, 0f, storeShiftedParallel, netShiftedParallel, out _);
+            }
+
+            Assert.True(coordShiftedParallel.ParallelCutBatches > 0);
+            AssertBitIdenticalExactRun(storeShiftedSerial, netShiftedSerial, storeShiftedParallel, netShiftedParallel);
+            Assert.Equal(coordOrig.ParallelCutBatches, coordShiftedParallel.ParallelCutBatches);
+            Assert.Equal(storeOrig.DigLog.Count, storeShiftedParallel.DigLog.Count);
+            Assert.InRange(Math.Abs(storeOrig.ExcavatedM3 - storeShiftedParallel.ExcavatedM3), 0.0, 1e-3 * Math.Max(1.0, storeOrig.ExcavatedM3));
         }
     }
 }

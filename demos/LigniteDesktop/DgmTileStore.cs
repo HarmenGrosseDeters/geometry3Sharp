@@ -109,10 +109,19 @@ namespace LigniteDesktop
 
         // copy-on-write tiles: after Clone() both stores share the tile arrays; a store copies a tile (2 MB) the first time it writes to it
         bool[] _shared;
+        long[] _tileExternalWriteGen;
 
-        ushort[] WritableTile(int idx)
+        internal long TileExternalWriteGen(int idx)
+            => _tileExternalWriteGen != null && idx >= 0 && idx < _tileExternalWriteGen.Length ? _tileExternalWriteGen[idx] : 0;
+
+        ushort[] WritableTile(int idx, bool fromExactWorld = false)
         {
             if (_shared != null && _shared[idx]) { Tiles[idx] = (ushort[])Tiles[idx].Clone(); _shared[idx] = false; }
+            if (!fromExactWorld && Tiles != null) {
+                if (_tileExternalWriteGen == null || _tileExternalWriteGen.Length != Tiles.Length)
+                    _tileExternalWriteGen = new long[Tiles.Length];
+                _tileExternalWriteGen[idx]++;
+            }
             return Tiles[idx];
         }
 
@@ -130,6 +139,7 @@ namespace LigniteDesktop
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
+                _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
                 _zRef = ZRef, DigMode = DigMode, Geology = Geology
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
@@ -522,7 +532,7 @@ namespace LigniteDesktop
             int q = Math.Clamp((int)Math.Round((Math.Max(z, ZMin + 1.0) - ZMin) / span * 32767.0), 0, 32767);
             double stored = ZMin + q * (span / 32767.0);
             if (stored >= cur) return false;
-            ushort[] tile = WritableTile(tileIdx);
+            ushort[] tile = WritableTile(tileIdx, fromExactWorld: !book);
             drop = cur - stored;
             if (book) AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
             tile[cell] = (ushort)((q << 1) | 1);
@@ -562,6 +572,37 @@ namespace LigniteDesktop
             rec.GridRemovedM3 = removedM3;
             Log(rec);
             return touched;
+        }
+
+        /// <summary>
+        /// Commits a <see cref="ExactDigWorld.PreparedExactCut"/> computed in parallel on a disjoint chunk set,
+        /// preserving serial sequence numbering, tile writes, class bookings, and log callbacks.
+        /// </summary>
+        internal void CommitPreparedCarve(ExactDigWorld.PreparedExactCut prep, HashSet<int> touchedTiles, out double removedM3)
+        {
+            removedM3 = 0.0;
+            prep.Record.Seq = ++_digSeq;
+            if (prep.Succeeded) {
+                ExactWorld.CommitPreparedCut(prep, touchedTiles, out removedM3);
+                Log(prep.Record);
+                return;
+            }
+            if (prep.Refused) {
+                ExactWorld.CommitPreparedCut(prep, touchedTiles, out _);
+                prep.Record.UsedMode = DigMode.ExactBoolean;
+                Log(prep.Record);
+                return;
+            }
+            // Fallback to height grid (same semantics as Carve when ExactWorld.TryCut returns false and !Refused)
+            prep.Record.FellBack = prep.Record.Reason != "empty cutter" && prep.Record.Reason != "outside terrain";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var r = prep.Record;
+            var touched = CarveSector(r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter, out removedM3, double.PositiveInfinity);
+            foreach (int t in touched) touchedTiles.Add(t);
+            r.Ms += sw.Elapsed.TotalMilliseconds;
+            r.UsedMode = DigMode.HeightGrid;
+            r.GridRemovedM3 = removedM3;
+            Log(r);
         }
 
         void Log(DigCutRecord rec)
