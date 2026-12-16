@@ -111,7 +111,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/ftw"
           git -C "$RUNNER_TEMP/ftetwild" rev-parse HEAD | sed 's/^/ftetwild /' > "$GITHUB_WORKSPACE/ftw/ftetwild_sha.txt"
           cd "$RUNNER_TEMP/ftetwild"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_POLICY_DEFAULT_CMP0169=OLD
           cmake --build build -j "$(nproc)"
           BIN="$(find build -type f -perm -u+x \( -iname 'FloatTetwild_bin' -o -iname 'FloatTetwild*' \) ! -name '*.so' ! -name '*.a' | head -1)"
           [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
