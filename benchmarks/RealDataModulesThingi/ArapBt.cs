@@ -22,7 +22,7 @@ static partial class Program
         int sliver = 0; foreach (int t in mesh.TriangleIndices()) { var tr = mesh.GetTriangle(t); var A = mesh.GetVertex(tr.a); var B = mesh.GetVertex(tr.b); var C = mesh.GetVertex(tr.c);
             double l = Math.Max((A - B).Length, Math.Max((B - C).Length, (C - A).Length)); if (l <= 0 || 2 * mesh.GetTriArea(t) / l < 0.1 * meanEdge) ++sliver; }
         row["mean_edge"] = meanEdge; row["sliver_share"] = sliver / (double)mesh.TriangleCount;
-        row["si_canary"] = BtCanary(); row["lb_probe"] = "round17_bt";
+        row["si_canary"] = BtCanary(); row["lb_probe"] = "round18_trials";
         var sw0 = Stopwatch.StartNew(); bool inputClean = !MeshRepairMetrics.HasSelfIntersections(mesh); row["ms_input_check"] = sw0.ElapsedMilliseconds;
         row["input_clean"] = inputClean;
         if (!inputClean) { skipped = true; return; }
@@ -53,27 +53,23 @@ static partial class Program
         }
         foreach (var (name, h) in motions) {
             string t = name + "_";
-            double step = 0; foreach (var kv in h) step = Math.Max(step, (kv.Value - mesh.GetVertex(kv.Key)).Length);
-            row[t + "step_edges"] = step / meanEdge;
             if (total.Elapsed.TotalSeconds > 700) { row[t + "skip"] = "time"; continue; }
-            ArapMeshDeformer.ResultInfo Run(int qn, out double ms) {
-                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.QuasiNewtonHistory = qn;
-                var sw = Stopwatch.StartNew(); var r = d.Compute(h); ms = sw.Elapsed.TotalMilliseconds; return r;
-            }
-            var ra = Run(0, out double a0); var rq = Run(5, out double q0);
-            row[t + "a_frac"] = ra.HandleFraction; row[t + "q_frac"] = rq.HandleFraction;
-            row[t + "a_si"] = ra.SelfIntersections.ToString(); row[t + "q_si"] = rq.SelfIntersections.ToString();
-            row[t + "a_status"] = ra.Status.ToString(); row[t + "q_status"] = rq.Status.ToString();
-            row[t + "a_ms"] = new[] { a0 }; row[t + "q_ms"] = new[] { q0 };
-            // exact check of both returned meshes (the contract: clean)
-            row[t + "a_clean"] = ra.Mesh != null && !MeshRepairMetrics.HasSelfIntersections(ra.Mesh);
-            row[t + "q_clean"] = rq.Mesh != null && !MeshRepairMetrics.HasSelfIntersections(rq.Mesh);
-            if (ra.HandleFraction < 1 || rq.HandleFraction < 1) {   // a backtrack happened: two more repeats, alternating order
-                var am = new List<double> { a0 }; var qm = new List<double> { q0 };
-                for (int rep = 0; rep < 2 && total.Elapsed.TotalSeconds < 700; ++rep) {
-                    if (rep % 2 == 0) { Run(5, out double q); qm.Add(q); Run(0, out double a); am.Add(a); } else { Run(0, out double a); am.Add(a); Run(5, out double q); qm.Add(q); }
+            // the bisection of BacktrackToClean replayed through the public API (no backtrack option): per trial fraction, iterations, ms, energy, exact verdict
+            foreach (int qn in new[] { 0, 5 }) {
+                string arm = qn == 0 ? "a" : "q"; var tr = new List<double[]>();
+                double lo = 0, hi = 1; bool fullClean = false;
+                for (int step = -1; step < 6; ++step) {
+                    double f = step < 0 ? 1.0 : 0.5 * (lo + hi);
+                    var sc = new Dictionary<int, Vector3d>(h.Count);
+                    foreach (var kv in h) { Vector3d r0 = mesh.GetVertex(kv.Key); sc[kv.Key] = r0 + f * (kv.Value - r0); }
+                    var d = new ArapMeshDeformer(mesh); d.Options.QuasiNewtonHistory = qn;
+                    var sw = Stopwatch.StartNew(); var r = d.Compute(sc); double ms = sw.Elapsed.TotalMilliseconds;
+                    bool clean = r.Mesh != null && !MeshRepairMetrics.HasSelfIntersections(r.Mesh);
+                    tr.Add(new[] { f, r.Iterations, ms, r.Energy, clean ? 1 : 0, r.Status == ArapMeshDeformer.Status.Success ? 1 : 0, qn > 0 ? r.QuasiNewtonLocalSteps : r.Iterations });
+                    if (step < 0) { fullClean = clean; if (clean || r.Mesh == null) break; }
+                    else if (clean) lo = f; else hi = f;
                 }
-                row[t + "a_ms"] = am.ToArray(); row[t + "q_ms"] = qm.ToArray();
+                row[t + arm + "_trials"] = tr; row[t + arm + "_fullclean"] = fullClean; row[t + arm + "_lo"] = lo;
             }
         }
     }
