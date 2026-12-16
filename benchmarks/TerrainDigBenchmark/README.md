@@ -55,6 +55,21 @@ exact mode refuses), so later cuts of the list start from different ground; the 
 Before the no-overhang rule (older cut list, the reach band cut under ground above it) 221 of 250 cuts left a roof and the exact mode removed 22 % less
 than the grid mode.
 
+### Record run, safe-reach pullback (single run, 4-core container, net10.0 Release, exact dig on)
+
+`record --hours 6 --ui --hourly` (10 km block, 3 excavators, 2 spreaders, UI defaults, default seed), one run each, before = master, after = the safe-reach pullback:
+
+| | before | after |
+|---|---:|---:|
+| cuts / exact / refused / fall-backs | 122 / 104 / 18 / 0 | 1356 / 1346 / 10 / 0 |
+| strips pulled back / retries / skipped | 0 / 0 / 17118 | 1322 / 41 / 0 |
+| overhang columns in the world | 0 | 0 |
+| exact volume vs booked | 36078 m3 vs 36066 m3 | 38492 m3 vs 38586 m3 |
+| per cut ms: mean, p95 | 57.6, 158.3 | 18.0, 38.8 |
+| wall time | 17.3 s | 39.7 s |
+
+The pulled-back strips are narrower, so there are 11 times as many cuts for 7 % more volume.
+
 ## Long run (480 simulated hours)
 
 `record --hours 480` (43809 cuts, the list is not committed: 7.7 MB) replayed with `replay <list>`, 16 m chunks, 4 cores, commit 03f2da7:
