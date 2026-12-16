@@ -147,12 +147,39 @@ static class Program
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
                 if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified && op.Result.TriangleCount <= 1500000) ProjectionProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+    // #2623 / P3 probe: move every vertex to the offset surface along the ray from its nearest input point (q + |d| (v - q) / |v - q|), then certify again
+    static void ProjectionProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        double dd = Math.Abs(signedDistance), tol = op.BandTolerance > 0 ? op.BandTolerance : 0.5 * op.UsedCellSize;
+        DMesh3 m = new DMesh3(op.Result);
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        double maxMove = 0; int moved = 0;
+        foreach (int vid in m.VertexIndices()) {
+            Vector3d v = m.GetVertex(vid);
+            double dsq; int tid = tree.FindNearestTriangle(v, out dsq);
+            if (tid == DMesh3.InvalidID) continue;
+            Vector3d q = MeshQueries.TriangleDistance(input, tid, v).TriangleClosest;
+            Vector3d dir = v - q; double len = dir.Length;
+            if (!(len > 1e-12 * dd)) continue;
+            Vector3d nv = q + dd * dir / len;
+            double mv = (nv - v).Length; if (mv > maxMove) maxMove = mv; if (mv > 0) moved++;
+            m.SetVertex(vid, nv);
+        }
+        double dev; int unc;
+        bool cert = MeshOffset.CertifyBand(input, m, signedDistance, tol, out dev, out unc);
+        row["pj_certified"] = cert; row["pj_dev_over_d"] = dev / dd; row["pj_unc_tris"] = unc; row["pj_max_move_over_d"] = maxMove / dd; row["pj_moved"] = moved;
+        row["base_dev_over_d"] = op.BandDeviation / dd; row["base_unc_tris"] = op.UncertifiedTriangles;
+        row["pj_closed"] = m.IsClosed();
+        string nc = MeshRobustRepair.NotCleanReason(m, true); row["pj_not_clean"] = string.IsNullOrEmpty(nc) ? "" : Head(nc);
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
