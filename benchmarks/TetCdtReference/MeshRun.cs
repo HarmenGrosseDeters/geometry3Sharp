@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Threading;
 
 namespace TetCdtReference
 {
@@ -25,39 +26,57 @@ namespace TetCdtReference
             var sw = Stopwatch.StartNew(); int PointBits = 0; int dropped = 0; string stlNote = "";
             string Row(string status, int v, int t, int s, int st, int pr, int rc, int fl, string ver, string why, long a, long b, int bits)
             { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits, dropped, stlNote, Recovery.Passes, Ms(Recovery.DtTicks), Ms(Recovery.GabrielTicks), Ms(Recovery.SplitTicks), PointBits, Recovery.LastSplits, Variant.Current); }
+            int emitted = 0;
+            void Emit(string row) { if (Interlocked.Exchange(ref emitted, 1) == 0) Console.WriteLine(row); }
+            // watchdog: a stage without deadline checks (or one long call) would otherwise end as a bare shell TIMEOUT; report the stage and the facet counter instead
+            var dog = new Thread(() =>
+            {
+                long wait = Recovery.Deadline + 15 * Stopwatch.Frequency - Stopwatch.GetTimestamp();
+                if (wait > 0) Thread.Sleep((int)Math.Min(int.MaxValue, wait * 1000 / Stopwatch.Frequency));
+                if (Interlocked.Exchange(ref emitted, 1) == 0)
+                {
+                    Console.WriteLine(Row("TIMEOUT_STUCK", 0, 0, 0, Recovery.LastSplits, 0, 0, 0, "", "no deadline check reached; stage " + Recovery.Stage + " " + Recovery.StageCounter, 0, 0, 0));
+                    Console.Out.Flush(); Environment.Exit(0);
+                }
+            }) { IsBackground = true };
+            dog.Start();
             List<double[]> raw; List<(int, int, int)> tris;
             try { Weld(Read(file, out stlNote), out raw, out tris); }
-            catch (Exception e) { Console.WriteLine(Row("READ_ERROR", 0, 0, 0, 0, 0, 0, 0, "", e.GetType().Name, 0, 0, 0)); return 0; }
+            catch (Exception e) { Emit(Row("READ_ERROR", 0, 0, 0, 0, 0, 0, 0, "", e.GetType().Name, 0, 0, 0)); return 0; }
             int before = tris.Count;
             tris = tris.Where(t => t.Item1 != t.Item2 && t.Item2 != t.Item3 && t.Item1 != t.Item3).ToList();
             dropped = before - tris.Count;   // triangles with a repeated vertex after welding, reported in the row
             var segSet = new HashSet<(int, int)>();
             foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) segSet.Add(u < v ? (u, v) : (v, u));
             var segs = segSet.OrderBy(x => x).ToList();
-            if (raw.Count > maxVerts) { Console.WriteLine(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
+            if (raw.Count > maxVerts) { Emit(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
             var pts = Scale(raw, out int bits);
+            Recovery.Stage = "plc-check";
             try { Facets.CheckPlc(pts, segs, tris); }
-            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "deadline in the PLC check", 0, 0, bits)); return 0; }
-            catch (InvalidPlc e) { Console.WriteLine(Row("NOT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", e.Message, 0, 0, bits)); return 0; }
+            catch (DeadlineExceeded) { Emit(Row("TIMEOUT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "deadline in the PLC check", 0, 0, bits)); return 0; }
+            catch (InvalidPlc e) { Emit(Row("NOT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", e.Message, 0, 0, bits)); return 0; }
             RecoveryResult seg;
+            Recovery.Stage = "segment-recovery";
             try { seg = Recovery.Run(pts, segs); }
-            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_SEG", raw.Count, tris.Count, segs.Count, Recovery.LastSplits, 0, 0, 0, "", "deadline in segment recovery", sw.ElapsedMilliseconds, 0, bits)); return 0; }
-            catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "segment recovery hit the split cap " + Recovery.Cap, sw.ElapsedMilliseconds, 0, bits)); return 0; }
+            catch (DeadlineExceeded) { Emit(Row("TIMEOUT_SEG", raw.Count, tris.Count, segs.Count, Recovery.LastSplits, 0, 0, 0, "", "deadline in segment recovery", sw.ElapsedMilliseconds, 0, bits)); return 0; }
+            catch (NotTerminated) { Emit(Row("CAPPED", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "segment recovery hit the split cap " + Recovery.Cap, sw.ElapsedMilliseconds, 0, bits)); return 0; }
             long segMs = sw.ElapsedMilliseconds;
             if (Environment.GetEnvironmentVariable("G3_PROFILE") != null) { double ms(long t) { return t * 1000.0 / Stopwatch.Frequency; } Console.Error.WriteLine("profile: begin " + ms(Recovery.BeginTicks).ToString("F0") + " ms, dt builds " + Recovery.DtBuilds + " in " + ms(Recovery.DtTicks).ToString("F0") + " ms, gabriel " + ms(Recovery.GabrielTicks).ToString("F0") + " ms, splits " + ms(Recovery.SplitTicks).ToString("F0") + " ms, passes " + Recovery.Passes + ", points " + seg.Points.Count + ", max point bits " + seg.Points.Max(p => (int)(new[] { p.X, p.Y, p.Z, p.W }.Max(q => System.Numerics.BigInteger.Abs(q).GetBitLength())))); }
 
             Cavity.Result cr;
             PointBits = seg.Points.Max(p => (int)new[] { p.X, p.Y, p.Z, p.W }.Max(q => System.Numerics.BigInteger.Abs(q).GetBitLength()));
+            Recovery.Stage = "cavity";
             try { cr = Cavity.Run(seg.Points, tris, segs); }
-            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_CAVITY", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "deadline in the cavity stage", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
-            catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "cavity stage did not terminate", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
+            catch (DeadlineExceeded) { Emit(Row("TIMEOUT_CAVITY", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "deadline in the cavity stage", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
+            catch (NotTerminated) { Emit(Row("CAPPED", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "cavity stage did not terminate", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
             long cavMs = sw.ElapsedMilliseconds - segMs;
             List<string> bad;
+            Recovery.Stage = "verify";
             try { bad = Cavity.Verify(seg.Points, tris, seg.Chains, cr); }
-            catch (DeadlineExceeded) { Console.WriteLine(Row("TIMEOUT_VERIFY", raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, "", "deadline in the verification", segMs, cavMs, bits)); return 0; }
+            catch (DeadlineExceeded) { Emit(Row("TIMEOUT_VERIFY", raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, "", "deadline in the verification", segMs, cavMs, bits)); return 0; }
             string status = cr.Failed.Count > 0 ? "FAIL_FACETS" : bad.Count > 0 ? "VERIFY_FAIL" : "OK";
             string why = cr.Failed.Count > 0 ? string.Join(" | ", cr.FailReasons.GroupBy(x => x).Select(g => g.Key + " x" + g.Count())) : string.Join(" | ", bad.Take(3));
-            Console.WriteLine(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));
+            Emit(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));
             return 0;
         }
 

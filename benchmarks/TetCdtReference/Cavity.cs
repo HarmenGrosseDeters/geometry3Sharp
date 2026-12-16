@@ -38,6 +38,7 @@ namespace TetCdtReference
             for (int t = 0; t < tris.Count; t++)
             {
                 if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("cavity stage");
+                Recovery.StageCounter = t;
                 var f = Facets.MakeFacet(pts, tris[t]);
                 LastWhy = ""; if (!RecoverFacet(res, f, pts)) { res.Failed.Add(t); res.FailReasons.Add(LastWhy); }
             }

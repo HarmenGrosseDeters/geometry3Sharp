@@ -81,7 +81,7 @@ def main():
     print("core-hours used by these rows (timeouts counted at the cap, download time not included; an exit code 137 is counted as TIMEOUT but can also be an out-of-memory kill): %.2f%s" % (tot, proj))
     for r in rows.values():
         if r[1].startswith("TIMEOUT") and len(r) > 22 and r[17].isdigit():   # a timeout that reported its stage (columns: passes, dt_ms, gabriel_ms, split_ms, point_bits, splits)
-            print("- %s %s verts %s tris %s: after %s splits, %s passes, ms in Delaunay %s / Gabriel %s / split %s, largest point %s bits" % (r[0], r[1], r[2], r[3], r[22], r[17], r[18], r[19], r[20], r[21]))
+            print("- %s %s verts %s tris %s: after %s splits, %s passes, ms in Delaunay %s / Gabriel %s / split %s, largest point %s bits%s" % (r[0], r[1], r[2], r[3], r[22], r[17], r[18], r[19], r[20], r[21], (" (" + r[10] + ")") if r[1] == "TIMEOUT_STUCK" else ""))
     for r in rows.values():
         if r[1] in ("FAIL_FACETS", "VERIFY_FAIL", "CAPPED") or is_infra(r[1]):
             print("- %s %s %s" % (r[0], r[1], r[10] if len(r) > 10 else ""))

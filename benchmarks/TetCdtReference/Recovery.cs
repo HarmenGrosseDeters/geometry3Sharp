@@ -68,6 +68,7 @@ namespace TetCdtReference
         /// <summary>Variant v1 of the Steiner-count study: a sub-segment is accepted when it is an edge of the forward tetrahedralization (no second insertion order).</summary>
         public static bool SingleOrder;
         public static bool StaleGabrielCache;   // mutant: a cached "Gabriel" is not re-tested against new points
+        public static volatile string Stage = "read"; public static volatile int StageCounter;   // for the watchdog row of a run that never reaches a deadline check
         public static long Deadline = long.MaxValue;   // Stopwatch timestamp after which Fix and the cavity stage throw DeadlineExceeded
         public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds, LastSplits;   // profile counters of Fix
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
@@ -87,10 +88,10 @@ namespace TetCdtReference
 
         public static State Begin(IList<Pt> input, IList<(int u, int v)> segments)
         {
-            var pts = input.ToList();
+            var pts = input.ToList(); Stage = "segment-begin";
             // the input must be a PLC as far as segments go: crossing, touching and overlapping segments have no recovery (exact test, integer points)
             if (pts.All(p => p.W.IsOne))
-                for (int i = 0; i < segments.Count; i++)
+                for (int i = 0; i < segments.Count; i++, StageCounter = i)
                     for (int j = i + 1; j < segments.Count; j++)
                         if (SegmentsConflict(pts, segments[i], segments[j])) throw new InvalidPlc("segments " + i + " and " + j + " cross, touch or overlap");
             var chains = new List<List<int>>();
@@ -105,6 +106,7 @@ namespace TetCdtReference
             }
             if (Mutation == Mutant.SplitPresent)
                 for (int s = 0; s < chains.Count; s++) Split(pts, chains, segments, s, 0, 1, 2);
+            Stage = "segment-fix"; StageCounter = 0;
             return new State { Pts = pts, Chains = chains, Segs = segments, Apex = apex, InputCount = input.Count };
         }
 
