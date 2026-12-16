@@ -117,6 +117,89 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.ZeroLengthEdgesMerged);
         }
 
+        // F1: the twins share a back-to-back edge x-y that is no apex of a-b: the merge would split the link of b into two cycles (a bowtie)
+        static DMesh3 SplitLink()
+        {
+            var m = new DMesh3();
+            // a = 0, b = 1; apexes p = 2, q = 3; x = 4, y = 5; s1 = 6, t1 = 7, t2 = 8, s2 = 9
+            Vector3d[] pt = { new Vector3d(0, 0, 0), new Vector3d(0, 0, 0), new Vector3d(-3, 1, 0), new Vector3d(3, 1, 0), new Vector3d(-1, 2, 0.5), new Vector3d(1, 2, 0.25),
+                new Vector3d(-2, 3, 0), new Vector3d(2, 3, 0.125), new Vector3d(2, -2, 0), new Vector3d(-2, -2, 0.375) };
+            foreach (var q in pt) m.AppendVertex(q);
+            int[][] t = { new[]{0,2,6}, new[]{0,6,4}, new[]{0,4,5}, new[]{0,5,7}, new[]{0,7,3},
+                new[]{1,3,8}, new[]{1,8,5}, new[]{1,5,4}, new[]{1,4,9}, new[]{1,9,2}, new[]{0,3,1}, new[]{1,2,0} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            return m;
+        }
+
+        [Fact]
+        public void MergeThatSplitsTheLinkOfB_IsRefused_NoBowtie()
+        {
+            DMesh3 m = SplitLink();
+            var ids = m.TriangleIndices().ToArray();
+            var r = Repair(m, true);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(ids, m.TriangleIndices().ToArray());
+            Assert.Equal(0, m.VertexIndices().Count(v => m.IsBowtieVertex(v)));
+        }
+
+        // F2: a closed pillow component whose whole star pairs off, next to a tetrahedron: the merge would delete the component, which is no merge
+        [Fact]
+        public void MergeThatWouldDeleteAClosedComponent_IsRefused()
+        {
+            var m = new DMesh3();
+            Vector3d[] pt = { new Vector3d(0, 0, 0), new Vector3d(0, 0, 0), new Vector3d(-2, 1, 0), new Vector3d(2, 1, 0), new Vector3d(-1, 2, 0.5), new Vector3d(1, 2, 0.25),
+                new Vector3d(10, 0, 0), new Vector3d(11, 0, 0), new Vector3d(10, 1, 0), new Vector3d(10, 0, 1) };
+            foreach (var q in pt) m.AppendVertex(q);
+            // a = 0, b = 1, p = 2, q = 3, x = 4, y = 5: the pillow; 6..9 a tetrahedron
+            int[][] t = { new[]{0,2,4}, new[]{0,4,5}, new[]{0,5,3}, new[]{1,3,5}, new[]{1,5,4}, new[]{1,4,2}, new[]{0,3,1}, new[]{1,2,0},
+                new[]{6,8,7}, new[]{6,7,9}, new[]{7,8,9}, new[]{6,9,8} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            Assert.True(m.IsClosed());
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                var r = Repair(m, true);
+                Assert.Equal(0, r.ZeroLengthEdgesMerged);
+                Assert.Equal(12, m.TriangleCount);   // (the pillow's own overlaps stay: its folds are not this option's business)
+            } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+        }
+
+        // F3: with a LockedEdges entry at the vanishing vertex the merge refuses, and the plain contraction (which moves the lock to b) still happens: never worse than off
+        [Fact]
+        public void WhereTheMergeRefuses_ThePlainContractionStillRuns()
+        {
+            DMesh3 off = SplitCorner(), on = SplitCorner();
+            foreach (var m in new[] { off, on }) { }
+            var ro = new MeshRoundingRepair(off) { RemoveTinyComponents = false, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(0, 3) } }; ro.Apply();
+            var rn = new MeshRoundingRepair(on) { RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(0, 3) } }; rn.Apply();
+            Assert.Equal(0, rn.ZeroLengthEdgesMerged);
+            Assert.Equal(off.TriangleCount, on.TriangleCount);
+            Assert.Equal(off.VertexCount, on.VertexCount);
+            Assert.True(rn.Collapses >= ro.Collapses);
+        }
+
+        static DMesh3 SplitCorner()
+        {
+            var m = new DMesh3();
+            Vector3d[] p = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1), new Vector3d(0, 0, 0) };
+            foreach (var q in p) m.AppendVertex(q);
+            int[][] t = { new[]{0,3,2}, new[]{3,0,4}, new[]{8,2,1}, new[]{8,1,5}, new[]{8,5,4}, new[]{0,2,8}, new[]{4,0,8},
+                new[]{1,2,6}, new[]{1,6,5}, new[]{2,3,7}, new[]{2,7,6}, new[]{3,4,7}, new[]{4,5,6}, new[]{4,6,7} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            return m;
+        }
+
+        [Fact]
+        public void OnWithCheckOnThisThread_TheMaintainedPairListsAgree()
+        {
+            DMesh3 m = Pocket(1);
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                var r = Repair(m, true);
+                Assert.Equal(1, r.ZeroLengthEdgesMerged);
+                Assert.Equal(0, r.RemainingIntersections);
+            } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+        }
+
         [Fact]
         public void EdgeAtTheVanishingVertexInLockedEdges_StaysRefused()
         {
