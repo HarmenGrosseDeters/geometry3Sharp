@@ -110,6 +110,10 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Multi-Part Scenes, Clusters & Diagnostics
 
 - **Small inputs (`SmallInputWrapTriangles = 64`):** Inputs below 64 triangles derive wrap `Alpha` from `max(diag / WrapRelativeAlpha, medianEdge / SmallInputWrapEdgeDivisor)` to avoid huge wraps on simple shapes. Set `0` to always use `diag / WrapRelativeAlpha`.
+- **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy after the sheet capping, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
+  - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
+  - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.
+  - A result that keeps an inside-out shell of the input is not refused by it.
 - **Lost components (`MinVolumeIoU > 0`):** Returns `false` (result kept in `Mesh`) if a separable part is dropped (`LostFarPart`, `LostFarOpenPart`, `LostSeparatePart`).
 - **Scale disparity (`ScaleDisparity`):** Returns `false` when tiny far-apart parts cause the global degenerate-area threshold (`1e-12 * diag^2`) to engulf real triangles.
 - **Coarse wrap guard (`WrapTooCoarse`):** For 2–64 components whose combined AABB diagonal is `> 13×` the largest component's diagonal (with `MinVolumeIoU > 0`), a wrap is accepted only if `UsedAlpha + UsedOffset <= 0.05 * largestComponentDiag`; otherwise `WrapReason = WrapTooCoarse` and solidify is judged instead (including small-input wraps). Raise `WrapRelativeAlpha`, leave `ExactResolve` on, or rely on cluster repair below.

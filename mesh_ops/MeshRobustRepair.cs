@@ -128,7 +128,7 @@ namespace gs
         /// <summary> minimum volume IoU of the repaired mesh with the input's winding number solid (0 = no volume checks, also not CheckLostComponents nor the lost part checks) </summary>
         public double MinVolumeIoU = 0.99;
         /// <summary>
-        /// Opt-in (false, the default; #2919): the volume checks judge the result against the input as given (its oriented copy), not against
+        /// Opt-in (false, the default; #2919): the volume checks of the whole input judge the result against the input itself (its oriented copy, after the sheet capping), not against
         /// the library's reading of it (welded within a hundredth of the shortest edge, then with the nonzero union of nested shells). The
         /// reading drops duplicate and collapsing triangles and merges redundant shells, which the check then counts as lost space when the
         /// exact result keeps the input's surface. Only with MinVolumeIoU &gt; 0.
@@ -855,6 +855,7 @@ namespace gs
         void reset_apply_state()
         {
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
+            rawReferenceMesh = rawReferenceFor = null;
             lostPartInput = null;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
@@ -1019,8 +1020,7 @@ namespace gs
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
             givenWelded = WeldedOriented(Mesh);
-            rawReferenceSolid = null;
-            rawReferenceMesh = RawInputReference && MinVolumeIoU > 0 ? new DMesh3(Mesh) : null;
+
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
@@ -1689,6 +1689,11 @@ namespace gs
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
                 ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input) ?? input;
+            // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
+            // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
+            rawReferenceSolid = null;
+            rawReferenceMesh = RawInputReference && MinVolumeIoU > 0 ? input : null;
+            rawReferenceFor = reference;
             bool disparity = global_scale_share(input) > 0;
             // far parts for the repair stage and the first resolve: few closed components (a cracked or unwelded surface, a soup, has many
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
@@ -2379,7 +2384,7 @@ namespace gs
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
             input_solid(input);
-            if (rawReferenceMesh != null) {
+            if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
                     DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
                     rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
@@ -2399,8 +2404,8 @@ namespace gs
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
-        // RawInputReference: the input as given at the start of the Apply(), and its solid (once per Apply())
-        DMesh3 rawReferenceMesh;
+        // RawInputReference: the input copy of the apply_core() attempt (after CapCurvedSheets) and its solid, and the reference it replaces in the checks
+        DMesh3 rawReferenceMesh, rawReferenceFor;
         MeshRepairMetrics.SolidReference rawReferenceSolid;
         /// <summary> triangles of the reference mesh of the last volume check (for tests) </summary>
         internal int VolumeReferenceTriangles;
