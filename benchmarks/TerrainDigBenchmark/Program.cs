@@ -141,6 +141,21 @@ static class Program
                 foreach (var (name, sign) in new[] { ("lowered (cut) cells", 1.0), ("raised (dump) cells", -1.0) }) {
                     var part = FaceAngles.Measure(store, new[] { 5.0, 10.0 }, (x, y) => sign * (original.SampleHeight(x, y) - store.SampleHeight(x, y)) > 1.0);
                     Console.WriteLine("FACES demo " + name + ": h=5 m " + FaceAngles.Describe(part[0]) + " | h=10 m " + FaceAngles.Describe(part[1]));
+                    var steep = new List<(double x, double y, double a, double sEnd)>();
+                    FaceAngles.Measure(store, new[] { 5.0, 10.0 }, (x, y) => sign * (original.SampleHeight(x, y) - store.SampleHeight(x, y)) > 1.0, 4.0, steep);
+                    foreach (var q in steep.Where((_, i) => i % 40 == 0).Take(3)) {
+                        double px = q.x, py = q.y; var sb2 = new StringBuilder();
+                        for (int i = 0; i < 60; ++i) {
+                            double gx = (store.SampleHeight(px + 1, py) - store.SampleHeight(px - 1, py)) / 2, gy = (store.SampleHeight(px, py + 1) - store.SampleHeight(px, py - 1)) / 2, g = Math.Sqrt(gx * gx + gy * gy); if (g < 1e-3) break;
+                            sb2.Append(FormattableString.Invariant($" [{px:F0},{py:F0} z{store.SampleHeight(px, py):F1} o{original.SampleHeight(px, py):F1}]")); px -= gx / g; py -= gy / g;
+                        }
+                        Console.WriteLine("  PROFILE " + q.x.ToString("F0") + "," + q.y.ToString("F0") + ":" + sb2);
+                    }
+                    foreach (var q in steep.Take(25)) {
+                        double near = double.MaxValue; string who = "";
+                        foreach (var (sid, _, sp, _) in coord.Spreaders) { double d = Math.Sqrt((sp.Pos.X - q.x) * (sp.Pos.X - q.x) + (sp.Pos.Y - q.y) * (sp.Pos.Y - q.y)); if (d < near) { near = d; who = sid; } }
+                        Console.WriteLine(FormattableString.Invariant($"  STEEP[{name}] at {q.x:F0},{q.y:F0} angle {q.a:F1} z {store.SampleHeight(q.x, q.y):F1} dz {original.SampleHeight(q.x, q.y) - store.SampleHeight(q.x, q.y):F1} slope2m {SlopeDeg(store, q.x, q.y):F1} nearest spreader {who} {near:F0} m"));
+                    }
                 }
             }
             parallelBatches = coord.ParallelCutBatches;
@@ -184,6 +199,8 @@ static class Program
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
     }
+
+    static double SlopeDeg(DgmTileStore st, double x, double y) { double gx = (st.SampleHeight(x + 1, y) - st.SampleHeight(x - 1, y)) / 2, gy = (st.SampleHeight(x, y + 1) - st.SampleHeight(x, y - 1)) / 2; return Math.Atan(Math.Sqrt(gx * gx + gy * gy)) * 180 / Math.PI; }
 
     static string Sha256Hex(byte[] data)
     {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using LigniteDesktop;
@@ -14,7 +14,7 @@ static class FaceAngles
     public static string Describe(List<double> l) { l.Sort(); return l.Count == 0 ? "n=0" : FormattableString.Invariant($"n={l.Count} p10 {Q(l, .1):F1} p25 {Q(l, .25):F1} p50 {Q(l, .5):F1} p75 {Q(l, .75):F1} p90 {Q(l, .9):F1}"); }
 
     /// <summary> per-path steepest stretch angles for each height in <paramref name="heights"/>; <paramref name="include"/> selects the start cells </summary>
-    public static List<double>[] Measure(DgmTileStore store, double[] heights, Func<double, double, bool> include, double stride = 4.0)
+    public static List<double>[] Measure(DgmTileStore store, double[] heights, Func<double, double, bool> include, double stride = 4.0, List<(double x, double y, double a, double sEnd)> log = null)
     {
         var res = heights.Select(_ => new List<double>()).ToArray();
         double w = store.WidthMetres, hh = store.HeightMetres;
@@ -42,7 +42,7 @@ static class FaceAngles
                         if (j >= zs.Count) break;
                         double a = Math.Atan(h / Math.Max(1.0, ss[j] - ss[i])) * 180 / Math.PI; if (a > best) best = a;
                     }
-                    if (best >= 0) res[k].Add(best);
+                    if (best >= 0) { res[k].Add(best); if (log != null && k == heights.Length - 1 && best > 60) log.Add((x0, y0, best, ss[ss.Count - 1])); }
                 }
             }
         return res;
