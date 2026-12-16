@@ -1045,12 +1045,12 @@ namespace g3
             double pinXi = (PinMayCover(p0) || PinMayCover(p1)) ? 4 * Pc : 0;
             // the angle the hop adds (GEODESICS.md A.7 rule 2 (c), #2902): per end that keeps its term, the origin's error delta seen from the end's
             // pivot at distance R turns the ray by asin(delta / R) <= delta / (R - delta); no bound once R <= 2 delta (E = 1: TurnShift caps).
-            // An end snapped to the split vertex c is the ray S -> c, its own pivot is c itself: R = |S c|, delta = Pc + dHop (the position error of S
+            // An end snapped to the split vertex c is the ray S -> c, its own pivot is c itself: R = |S c|, delta = Pc (+ dHop where c is the child edge's B) (the position error of S
             // and of c, A.10 (6); w.E does not hold the error of this new ray). Before, the term was dHop / Max(Rp, 8 cEps) at the clip end's pivot
             // on the parent edge: where S lies on the edge's line (a flat sliver) R was 1e-15, the term 0.5 and every later opening huge
-            double angle = 0;
-            if (!d0) angle = Math.Max(angle, snap0 ? AngleTerm(Pc + dHop, left ? Hyp(Qx - sx, Qy - sy) : Hyp(Px - sx, Py - sy)) : AngleTerm(dHop, Rt0));
-            if (!d1) angle = Math.Max(angle, snap1 ? AngleTerm(Pc + dHop, left ? Hyp(Qx - sx, Qy - sy) : Hyp(Px - sx, Py - sy)) : AngleTerm(dHop, Rt1));
+            double angle = 0, dSnap = Pc + ((left == !aIsP) ? 0 : dHop);      // (c is the child edge's A, placed exactly, or its B: off by up to dHop, A.10 (6))
+            if (!d0) angle = Math.Max(angle, snap0 ? AngleTerm(dSnap, left ? Hyp(Qx - sx, Qy - sy) : Hyp(Px - sx, Py - sy)) : AngleTerm(dHop, Rt0));
+            if (!d1) angle = Math.Max(angle, snap1 ? AngleTerm(dSnap, left ? Hyp(Qx - sx, Qy - sy) : Hyp(Px - sx, Py - sy)) : AngleTerm(dHop, Rt1));
             double Ec = w.E + 16 * Eps + angle;
             double lo, hi, open;
             if (!ok0 && ok1) { double rrx = t0 - sx, rry = -sy; double N = dx * rry - dy * rrx; us0 = (N * ds1 > 0) ? double.MaxValue : -double.MaxValue; }
