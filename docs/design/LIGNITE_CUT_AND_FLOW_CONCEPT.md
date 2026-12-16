@@ -235,3 +235,17 @@ Bench raise steps on the three seeds: 2, 0, 1. Overhang columns in the world: 0 
 | reactive | 2670 | 0 | 2514 | 0 | 106,286 | 15,701 triangles, 1.1e-3 m2 (largest 2.7e-4 m2) |
 
 Both runs stop digging after 17 h with the same pattern. This base has no dump-room fix (PR 2890 open), so this is most likely the known belt-full stall (spreaders full, interlock); not checked with machine states here. The reactive path's pullback strips leave about a million times more fold area than the planned column cuts.
+
+### 8.4 Re-planning to a higher bench, H2 (pre-registered 2026-12-16 07:30 Berlin, before code)
+
+Owner decision 2026-12-16 07:20 Berlin (card): faces taller than the reach are worked from a higher bench. H1 handles the start. H2 handles a bench that becomes unreachable during the run: in the 6 km 24 h run the planned path skips 675 terraces, and in the UI-matched run 1185.
+
+**H2.** An excavator re-plans when it finishes one whole pass along its bench (all stations, both directions) without cutting, and at least one terrace of that pass was skipped as unreachable. The new stand comes from `RaiseToReachableBench`, seeded at the current stand. The move to it is a crawler trip that must keep the travel contract of PR 2796 (invariant I1: crawler grade and cross slope within the limits, path on the ground). If no such path exists (the higher bench has no ramp), the excavator stays and the case is counted (`UnreachableBenchStops`). It never teleports.
+
+**Dependencies.** H2 changes `AutoMineCoordinator`, which PR 2913 (pullback) and PR 2796 (terrain-true travel, I1) both rewrite. H2 is built only on a base with both merged. Ramps belong to pit design. Without a ramp, H2 can only reach benches whose slope is within the crawler limit.
+
+**Hypothesis.** H2 brings the planned path to at least 100 % of the reactive path's volume over 24 h on the 6 km block, with 0 refusals, 0 I1 violations and 0 overhang columns.
+
+**Checks, fixed now.** (1) 24 h master recorder, 6 km, planned + H1 + H2 against reactive. (2) The same with `--ui` once the belt-full stall fix (PR 2890) is on the base; until then, UI runs stop at 17 h for both paths (section 8.3) and cannot judge H2. (3) A procedural test with a bench that runs out of reach after one pass and a higher bench linked by a slope within the crawler limit: the machine drives there and cuts. A second scene with a cliff and no ramp: the machine stays and the stop is counted. Mutants: no trigger, a trigger after any skipped terrace (re-planning thrash), a move without the I1 check.
+
+**Kill rule.** If (1) stays below 95 % because the needed benches have no ramp (`UnreachableBenchStops` > 0 on most machines), H2 stops and ramps go to the pit design step. "Cause not understood" means re-check first.
