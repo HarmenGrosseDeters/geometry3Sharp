@@ -249,3 +249,44 @@ Owner decision 2026-12-16 07:20 Berlin (card): faces taller than the reach are w
 **Checks, fixed now.** (1) 24 h master recorder, 6 km, planned + H1 + H2 against reactive. (2) The same with `--ui` once the belt-full stall fix (PR 2890) is on the base; until then, UI runs stop at 17 h for both paths (section 8.3) and cannot judge H2. (3) A procedural test with a bench that runs out of reach after one pass and a higher bench linked by a slope within the crawler limit: the machine drives there and cuts. A second scene with a cliff and no ramp: the machine stays and the stop is counted. Mutants: no trigger, a trigger after any skipped terrace (re-planning thrash), a move without the I1 check.
 
 **Kill rule.** If (1) stays below 95 % because the needed benches have no ramp (`UnreachableBenchStops` > 0 on most machines), H2 stops and ramps go to the pit design step. "Cause not understood" means re-check first.
+
+## 9. Dump plan (second step of option C; pre-registered 2026-12-16 08:10 Berlin, before code)
+
+Started on its own branch after the owner's lane moved off the spreader PR (coordinator, 2026-12-16 07:24 Berlin). The base is PR 2890 (dump room, belt-full stall fix), which is not merged yet.
+
+### 9.1 Step 0: why the spreaders do not travel (confirmed)
+
+Reproduced on the UI-matched 24 h run (PR 2890 merged locally, planned blocks): Absetzer_2 stays between 36 and 54 m of its 420 m bench for 24 h; Absetzer_1 between 262 and 265 m of 285 m. A probe that counts why a travel step reverses (not committed) gives:
+
+| spreader | advances | reversed: own crawler path too steep | reversed: belt line too steep or off planum | reversed: bench end |
+|---|---:|---:|---:|---:|
+| Absetzer_1 | 902 | 413 | 0 | 414 |
+| Absetzer_2 | 713 | 223 | 0 | 0 |
+
+Cause: the check on the spreader's own crawler path (`IsBeltPointTraversable`, the stand line `BridgeLengthM` beside the belt, 11.5 deg over at least 8 m) fails on spoil the spreader has just dumped, because the discharge point and the crawler line overlap on the dump side. The spreader reverses at its own mound, dumps again near the same place and builds the mound higher: a closed loop. Absetzer_1 also sits at the bench end, so it ping-pongs between the end and its mound.
+
+### 9.2 Design
+
+- **Dump blocks.** Each spreader's dump bench is split into blocks of 20 m along the belt. A block is the reach band on the dump side (between the boom's inner and outer discharge radius) minus a **crawler keep-clear band** (the spreader's own stand line plus half its track width plus a 5 m margin). The target surface is the planum plus the lift (high dump) or minus the depth (deep dump), limited by the repose angle from the band edge. The room of a block is the volume between the current ground and the target surface, measured on the grid like `DumpRoomM3`.
+- **By construction.** Spoil is placed only inside a block, never above its target surface. The keep-clear band is never filled, so a spreader cannot block its own path (closes 9.1), and no mound can rise above the design (closes the 16.7 m mounds of section 1).
+- **Fill order and travel.** The spreader fills the block in front of it until its room is below one batch, then travels to the next block with room, in its pass direction, and reverses at the bench end. Travel uses the crawler band, which stays at the planum.
+- **Planned shift.** When the room left within reach from the current track, divided by the measured inflow, falls below the shift time plus a margin, a track shift (Bandruecken, one reach width) is scheduled. During the shift the Bandverteiler sends the flow to the other spreader. If the dump design has no further track, the state "dump design full" is reported with its cause, instead of a frozen machine.
+- Admission of excavator blocks against reserved room is left to the rate-network step.
+
+### 9.3 Checks, fixed now
+
+1. **UI-matched 24 h and 240 h** (`record --ui`, PR 2890 base, planned blocks). Pass if all of these hold:
+   - each spreader's travel covers at least 80 % of its bench length in every full pass;
+   - max over dump areas of (ground minus target) is at most 0.35 m (the existing room tolerance);
+   - the crawler keep-clear band stays within 0.35 m of the planum;
+   - stalled spreader time is at most 1 % of the run, unless "dump design full" is reported with its cause;
+   - excavated volume is at least the 2890 baseline (224,137 m3 at 24 h, section 8.3);
+   - mass balance closes.
+2. **Procedural test.** On a straight 400 m dump bench, 60,000 m3 bank is fed at nameplate rate. The spreader must pass the whole bench, no cell may rise above its target, and the crawler band must stay at the planum. A second scene with a short bench must schedule a shift before the room runs out, and route the flow to the other spreader during it.
+3. **Mutants:**
+   - keep-clear band width 0 (the loop of 9.1 must come back);
+   - target surface ignored;
+   - shift never scheduled;
+   - block room not updated after a dump.
+
+**Kill rule.** If check 1 fails with the cause understood (for example, the dump benches the auto layout makes are too short for one pass per shift), the dump plan stops at that point and the layout goes to pit design. "Cause not understood" means re-check first. A pass of check 1 is one layout, one region, and the recorder.
