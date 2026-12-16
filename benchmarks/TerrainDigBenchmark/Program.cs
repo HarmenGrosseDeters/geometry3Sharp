@@ -81,7 +81,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0 };   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0 };   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
@@ -148,6 +148,7 @@ static class Program
                 Console.WriteLine(stalls.Census());
                 string thr = FormattableString.Invariant($"throttle {(coord.ThrottleExcavatorsToBelt ? "on" : "off")}: ") + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} throttled {e.ThrottledSeconds / 3600:F2} h, blocked {e.BlockedSeconds / 3600:F2} h")));
                 Console.WriteLine(thr);
+                Console.WriteLine(FormattableString.Invariant($"slewing blocks {(coord.SpreaderSlewingBlocks ? "on" : "off")}: stands kept ") + string.Join(", ", coord.Spreaders.Select(x => FormattableString.Invariant($"{x.id} {x.agent.StandsKept}"))));
                 string feed = FormattableString.Invariant($"wheel feed {(coord.ExcavatorWheelFeed ? "on" : "off")}: still on the wheels {net.WheelFeedBankM3():F0} bank m3; peak face queue ") + string.Join(", ", coord.Excavators.Select(e => { var f = net.ResolveFaceSegment(e.Id); return FormattableString.Invariant($"{e.Id} {f?.PeakQueueBankM3 ?? 0:F0}/{f?.BufferBankM3 ?? 0:F0}"); }));
                 Console.WriteLine(feed);
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");

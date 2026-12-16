@@ -101,6 +101,14 @@ namespace LigniteDesktop
         public double CrawlerSpeedMs { get; set; } = 0.14;
         /// <summary> Forward/reverse step length along the BSW rail between overlapping radial dump fans. </summary>
         public double AdvanceStepM { get; set; } = 7.5;
+        /// <summary>
+        /// R4 slewing blocks (concept doc 9.13): at a slew reversal the spreader advances only if the half arc just swept had no room anywhere, so it fills
+        /// a block from one stand and travels on volume, not on time. False: advance after every half slew (before R4).
+        /// </summary>
+        public bool AdvanceOnlyWhenArcFull { get; set; } = true;
+        bool _arcHadRoom;
+        /// <summary> slew reversals at which the spreader stayed on its stand because the arc still had room (R4) </summary>
+        public int StandsKept { get; private set; }
 
         public SpreaderState State { get; private set; } = SpreaderState.Idle;
         public int TravelDirection { get; private set; } = 1;
@@ -574,18 +582,17 @@ namespace LigniteDesktop
                         Math.Clamp(curTip.X, 10.0, store.WidthMetres - 10.0),
                         Math.Clamp(curTip.Y, 10.0, store.HeightMetres - 10.0));
                     bool hasRoomHere = curTipZ < targetZ - 0.35;
+                    if (hasRoomHere) _arcHadRoom = true;
 
                     float baseRate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.65f;
                     float rate = hasRoomHere ? baseRate : baseRate * 2.2f;
                     BoomSlew += SlewDirection * rate * (float)simDt;
-                    if (BoomSlew >= SlewHalfArcRad) {
-                        BoomSlew = SlewHalfArcRad;
-                        SlewDirection = -1;
-                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
-                    } else if (BoomSlew <= -SlewHalfArcRad) {
-                        BoomSlew = -SlewHalfArcRad;
-                        SlewDirection = 1;
-                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
+                    if (BoomSlew >= SlewHalfArcRad || BoomSlew <= -SlewHalfArcRad) {
+                        BoomSlew = BoomSlew > 0 ? SlewHalfArcRad : -SlewHalfArcRad;
+                        SlewDirection = BoomSlew > 0 ? -1 : 1;
+                        if (AdvanceOnlyWhenArcFull && _arcHadRoom) StandsKept++;   // R4: the block around this stand still has room: slew back over it
+                        else ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
+                        _arcHadRoom = false;
                     }
                 }
             }

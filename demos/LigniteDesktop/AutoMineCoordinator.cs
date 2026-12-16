@@ -1529,6 +1529,8 @@ namespace LigniteDesktop
         public bool CitedSpreaderClass { get; set; } = true;
         /// <summary> R2b: excavators deliver each cut at their dig rate (<see cref="AutoExcavatorUnit.WheelFeed"/>) </summary>
         public bool ExcavatorWheelFeed { get; set; } = true;
+        /// <summary> R4: spreaders advance only when the arc they swept had no room (<see cref="SpreaderAgent.AdvanceOnlyWhenArcFull"/>) </summary>
+        public bool SpreaderSlewingBlocks { get; set; } = true;
 
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
@@ -1811,6 +1813,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2070,6 +2073,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
