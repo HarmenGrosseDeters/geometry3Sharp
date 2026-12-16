@@ -15,11 +15,18 @@ namespace geometry3Sharp.Tests
         public const int WarmUpCalls = 50;
         public const int MeasuredCalls = 3;
 
-        public static (long Min, long Max) Measure(Func<int> call)
+        public static (long Min, long Max) Measure(Func<int> call, int warmUp = WarmUpCalls, int measured = MeasuredCalls)
         {
-            for (int k = 0; k < WarmUpCalls; ++k) call();
+            Action action = () => call();
+            return Measure(action, warmUp, measured);
+        }
+
+        /// <summary> the same for a unit of work (eg a pass over all cases): <paramref name="warmUp"/> runs, then <paramref name="measured"/> runs each on its own </summary>
+        public static (long Min, long Max) Measure(Action call, int warmUp = WarmUpCalls, int measured = MeasuredCalls)
+        {
+            for (int k = 0; k < warmUp; ++k) call();
             long min = long.MaxValue, max = 0;
-            for (int k = 0; k < MeasuredCalls; ++k) {
+            for (int k = 0; k < measured; ++k) {
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 call();
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
