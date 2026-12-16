@@ -128,6 +128,14 @@ namespace gs
         /// <summary> minimum volume IoU of the repaired mesh with the input's winding number solid (0 = no volume checks, also not CheckLostComponents nor the lost part checks) </summary>
         public double MinVolumeIoU = 0.99;
         /// <summary>
+        /// Opt-in (0 = off, the default; #2427): for an input that is not winding-closed (an open surface), the volume check also
+        /// accepts a result whose sign-agnostic occupied space (|winding number| at least 1/2) has an IoU of at least this value with
+        /// the input's own sign-agnostic occupied space, when the check against the oriented solid (MinVolumeIoU) refuses it. The
+        /// oriented solid of an open input depends on how its patches are oriented; the exact result of such an input then differs from
+        /// it by its orientation choice, not by lost space. Between 0 and MinVolumeIoU makes sense (eg 0.95); only with MinVolumeIoU &gt; 0.
+        /// </summary>
+        public double OpenInputMinOccupiedIoU = 0;
+        /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
         /// Only with MinVolumeIoU &gt; 0 (0 turns off both). Off by default: on the 430 Thingi10K meshes of
@@ -2374,13 +2382,32 @@ namespace gs
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
             if (MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
-                return VolumeDiffers;
+            {
+                // (opt-in, open inputs only: the occupied space, whatever the patch orientation)
+                double iouOccupied = double.NaN;
+                if (OpenInputMinOccupiedIoU > 0 && inputSolid.WindingClosed == false
+                    && MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, OpenInputMinOccupiedIoU, out iouOccupied, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget))
+                    iou = iouOccupied;
+                else
+                    return VolumeDiffers;
+            }
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside) > 0)
                 return PartsLost;
             return "";
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
+        MeshRepairMetrics.SolidReference inputOccupied;
+        DMesh3 inputOccupiedOf;
+        // the sign-agnostic solid of the input (OpenInputMinOccupiedIoU), once per input
+        MeshRepairMetrics.SolidReference input_occupied_solid(DMesh3 input)
+        {
+            if (inputOccupied == null || inputOccupiedOf != input) {
+                inputOccupied = MeshRepairMetrics.SolidReference.Occupied(WithoutFlatSheets(input));
+                inputOccupiedOf = input;
+            }
+            return inputOccupied;
+        }
         // the input's solid of the volume checks, once per Apply(): its flat open components left out (WithoutFlatSheets, #2010)
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {

@@ -497,6 +497,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OccupiedSolid_IsSignAgnostic_AndTheOptionKeepsAnOrientationConflictRefused()
+        {
+            // the occupied space (|winding number| above 1/2) holds the centre of an inside-out sphere, the oriented solid does not
+            DMesh3 inside = Sphere(1, Vector3d.Zero);
+            inside.ReverseOrientation(true);
+            Assert.True(MeshRepairMetrics.SolidReference.Occupied(inside).Inside(Vector3d.Zero));
+            Assert.False(MeshRepairMetrics.SolidReference.Unoriented(inside).Inside(Vector3d.Zero));
+            Assert.False(MeshRepairMetrics.SolidReference.Occupied(inside).Inside(new Vector3d(3, 0, 0)));
+            // an open input whose halves disagree in orientation (a sphere cut at the equator, the upper half reversed) has no occupied
+            // space to agree with (the windings cancel): the option does not accept a closed sphere for it (the default does not either)
+            DMesh3 input = Sphere(1, Vector3d.Zero);
+            foreach (int t in input.TriangleIndices().ToArray())
+                if (input.GetTriCentroid(t).z > 0)
+                    input.ReverseTriOrientation(t);
+            foreach (int t in input.TriangleIndices().ToArray()) {
+                var tri = input.GetTriangle(t);
+                double z0 = input.GetVertex(tri.a).z, z1 = input.GetVertex(tri.b).z, z2 = input.GetVertex(tri.c).z;
+                if (Math.Min(z0, Math.Min(z1, z2)) < 0 && Math.Max(z0, Math.Max(z1, z2)) > 0)
+                    input.RemoveTriangle(t);
+            }
+            foreach (double opt in new[] { 0, 0.95 }) {
+                DMesh3 closed = Sphere(1, Vector3d.Zero);
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(closed), OpenInputMinOccupiedIoU = opt };
+                Assert.True(r.Apply());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            }
+        }
+
+        [Fact]
         public void CleanButVolumeLost_InputResolvedOrSolidified()
         {
             // input: two overlapping boxes (a region enclosed twice); a repair stage that returns only one of
