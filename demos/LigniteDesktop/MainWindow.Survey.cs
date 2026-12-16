@@ -54,7 +54,7 @@ namespace LigniteDesktop
                 Say("Survey reconciliation running ...");
                 var (rep, dO, dU, n) = await RunSurveyAsync();
                 if (rep == null) { Say("Survey reconciliation: no cuts yet (run the plan first)."); return; }
-                Say(string.Format(CultureInfo.InvariantCulture, "Survey: over-excavation {0:F0} m3, under-excavation {1:F0} m3 (this period {2:+0;-0} / {3:+0;-0}), {4} planned strips, {5} chunks, {6} failed, {7:F1} s",
+                Say(string.Format(CultureInfo.InvariantCulture, "Survey: over-excavation {0:F0} m3, under-excavation {1:F0} m3 (this period {2:+0;-0} / {3:+0;-0}), {4} planned strips, {5} chunks, {6} failed (counted at the biased grid value), {7:F1} s",
                     rep.OverM3, rep.UnderM3, dO, dU, n, rep.ChunksComputed, rep.ChunksFailed, rep.TotalMs / 1000.0));
             } catch (Exception ex) { Say("Survey reconciliation failed: " + ex.Message); }
             finally { _surveyRunning = false; }
