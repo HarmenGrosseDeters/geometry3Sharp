@@ -262,8 +262,14 @@ namespace LigniteDesktop
                 out bool showHero, out var autoExcs, out var spreaders, out var hoppers, out var bridges);
 
             string autoStatus = _auto.IsActive
-                ? string.Join(" · ", _auto.Excavators.Select(e =>
-                    $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)"))
+                ? string.Join(" · ", _auto.Excavators.Select(e => {
+                    string stateTag = e.IsDown ? (de ? " [Störung]" : " [Down]")
+                        : e.IsBlockedDownstream ? (de ? " [Band voll]" : " [Belt full]")
+                        : e.Phase == ExcavatorPhase.Bandruecken ? (de ? " [Bandrücken]" : " [Shift]")
+                        : e.Phase == ExcavatorPhase.Advancing ? (de ? " [Fahrt]" : " [Move]")
+                        : "";
+                    return $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift){stateTag}";
+                }))
                 : null;
 
             return new SimRenderSnapshot {
