@@ -1,3 +1,4 @@
+using System.Linq;
 // Repair fidelity on real data: MeshRobustRepair on one self-intersecting Thingi10K model, then how far the result is from the input.
 // One process = one case (mesh); one JSON row on stdout (ids, sizes, verdicts, ratios; never a coordinate or a mesh). The driver is
 // thingi_fidelity.py (README.md).
@@ -133,6 +134,11 @@ static class Program
                         string nc3 = MeshRobustRepair.NotCleanReason(r3.Mesh, true);
                         if (!string.IsNullOrEmpty(nc3)) sub3["not_clean"] = Head(nc3);
                         Measure(sub3, mesh, r3.Mesh, diag, budget);
+                    }
+                    if (ok3 && r3.Mesh != null && r3.Mesh.TriangleCount > 0) {
+                        var pv = PartVolumes(r3.Mesh);
+                        var neg = pv.FindAll(v => v < 0); var pos = pv.FindAll(v => v > 0);
+                        sub3["pv_n"] = pv.Count; sub3["pv_neg_n"] = neg.Count; sub3["pv_neg_sum"] = neg.Count > 0 ? neg.Sum() : 0.0; sub3["pv_neg_maxabs"] = neg.Count > 0 ? neg.Min() : 0.0; sub3["pv_pos_max"] = pos.Count > 0 ? pos.Max() : 0.0; sub3["pv_pos_sum"] = pos.Count > 0 ? pos.Sum() : 0.0;
                     }
                     if (r3.ProbeRawMesh != null) {
                         // what the weld removed: the area share of the raw triangles whose centroid is farther than 1e-4 diag from the welded mesh (real surface), duplicates, zero area
