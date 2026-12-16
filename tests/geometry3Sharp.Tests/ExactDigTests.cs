@@ -145,6 +145,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5, ExactDigWorld.OverhangArea(SheetPair(dz, shiftX), 0.0), 12);
         }
 
+        [Theory]
+        [InlineData(1e-6, 0.0, 0.0)]
+        [InlineData(0.5, 0.0, 0.5)]
+        public void NewOverhangArea_NetsCracksToo(double dz, double shiftX, double expected)
+        {
+            // the cut-time check (what refuses a cut) judges the new down faces of the result, not OverhangArea: the same crack rule applies there
+            var result = SheetPair(dz, shiftX);
+            var input = new DMesh3();
+            Assert.Equal(expected, ExactDigWorld.NewOverhangArea(result, input, 0.0), 12);
+        }
+
         [Fact]
         public void DownSheetWithoutAnyUpFace_StaysAnOverhang_AndBelowTheToleranceIsNotLookedAt()
         {

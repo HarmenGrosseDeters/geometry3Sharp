@@ -350,10 +350,16 @@ namespace LigniteDesktop
                     (downTris ??= new List<int>()).Add(t);
                 }
             }
-            // (a cut floor that lies on ground cut at the same height before leaves coplanar cracks: down-facing sheets, a micro-metre above or below an up-facing face
-            // of the same result, 3.7e-4 m2 in 13 triangles on the Hambach block, none of them a roof; #2904. Only a result above the tolerance is looked at again)
-            if (down <= OverhangToleranceM2)
-                return down;
+            return WithoutCracks(m, zBottom, downTris, down);
+        }
+
+        // (a cut floor that lies on ground cut at the same height before leaves coplanar cracks: down-facing sheets, a micro-metre above or below an up-facing face
+        // of the same result, 3.7e-4 m2 in 13 triangles on the Hambach block, none of them a roof; #2904. Only a total above the tolerance is looked at again;
+        // downTris are the triangles of m that make up the total)
+        static double WithoutCracks(DMesh3 m, double zBottom, List<int> downTris, double total)
+        {
+            if (total <= OverhangToleranceM2)
+                return total;
             double net = 0;
             foreach (int t in downTris) {
                 Index3i tri = m.GetTriangle(t);
@@ -401,14 +407,18 @@ namespace LigniteDesktop
                 if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0) old.Add(Canonical(a, b, c));
             }
             double down = 0;
+            List<int> downTris = null;
             foreach (int t in result.TriangleIndices()) {
                 Index3i tri = result.GetTriangle(t);
                 Vector3d a = result.GetVertex(tri.a), b = result.GetVertex(tri.b), c = result.GetVertex(tri.c);
                 if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
                 double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (cr < 0 && !old.Contains(Canonical(a, b, c))) down -= 0.5 * cr;
+                if (cr < 0 && !old.Contains(Canonical(a, b, c))) {
+                    down -= 0.5 * cr;
+                    (downTris ??= new List<int>()).Add(t);
+                }
             }
-            return down;
+            return WithoutCracks(result, zBottom, downTris, down);
         }
 
         // the rotation of (a, b, c) that starts at the lexicographically smallest vertex (keeps the orientation)
