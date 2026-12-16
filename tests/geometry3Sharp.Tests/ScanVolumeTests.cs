@@ -103,6 +103,69 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(naive - r.Volume) > 1e-9 * r.Volume, $"naive {naive} centred {r.Volume}");
         }
 
+        /// <summary> benched pit (15 m benches: 20 m berm, 65 degree face, sharp crests and toes), the canary of the height-field paths </summary>
+        static Func<double, double, double> BenchedPit(ScanVolume.Window w)
+        {
+            double cx = w.X0 + w.Size / 2, cy = w.Y0 + w.Size / 2;
+            return (x, y) => {
+                double s = 0.45 * w.Size - Math.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                if (s <= 0) return 100;
+                double f = s % 27, depth = Math.Floor(s / 27) * 15 + (f > 20 ? (f - 20) / 7.0 * 15 : 0);
+                return 100 - Math.Min(150, depth);
+            };
+        }
+
+        [Fact]
+        public void HeightFieldPaths_OnABenchedPit_AreCleanKeepTheVolumeAndDualContouringTracksTheEdgesBest()
+        {
+            var w = new ScanVolume.Window(E0, N0, 256, 4);
+            var scan = ScanVolume.SimulateScan(BenchedPit(w), w, 0.06, 7);
+            ScanVolume.CellHeights(scan, w, out double[,] cz);
+            double datum = 20, refVol = 0;
+            for (int i = 0; i < w.N; i++) for (int j = 0; j < w.N; j++) refVol += (cz[i, j] - datum) * w.Cell * w.Cell;
+            HeightGrid g = ScanVolume.CellGrid(cz, w);
+            var meshes = new Dictionary<string, DMesh3> {
+                ["greedy"] = ScanVolume.GreedyTin(g, 0.2), ["gridtin"] = ScanVolume.GridTin(g, 0.2), ["dc"] = ScanVolume.DualContour(scan, w, 0.15) };
+            var p99 = new Dictionary<string, double>();
+            foreach (var kv in meshes) {
+                Assert.NotNull(kv.Value);
+                double vol = ScanVolume.HeightFieldVolume(kv.Value, datum, out double foot, out int flipped);
+                Assert.Equal(0, flipped);
+                Assert.True(Math.Abs(vol / foot - refVol / (w.Size * w.Size)) / (refVol / (w.Size * w.Size)) < 0.01, $"{kv.Key}: mean height over {foot} m2 off by more than 1 %");
+                if (kv.Key != "dc") Assert.True(ScanVolume.NodeError(kv.Value, g, w) <= 0.2 + 1e-6, $"{kv.Key}: node error {ScanVolume.NodeError(kv.Value, g, w)} above the bound");
+                p99[kv.Key] = ScanVolume.RawP99(kv.Value, scan, w);
+            }
+            // the grid paths snap every point to its cell centre (the slope of a 65 degree face times half a cell), dual contouring fits the points themselves
+            Assert.True(p99["dc"] < 0.75 * p99["greedy"] && p99["dc"] < 0.75 * p99["gridtin"], $"raw p99 dc {p99["dc"]}, greedy {p99["greedy"]}, gridtin {p99["gridtin"]}");
+            // far fewer triangles than the wrapped solid of the same points
+            var wrapped = ScanVolume.WrapVolume(scan, w, datum);
+            Assert.True(wrapped.Ok);
+            Assert.True(meshes["greedy"].TriangleCount * 3 < wrapped.Mesh.TriangleCount, $"greedy {meshes["greedy"].TriangleCount} vs wrap {wrapped.Mesh.TriangleCount}");
+        }
+
+        [Fact]
+        public void CellGrid_PutsTheNodesAtTheCellCentres()
+        {
+            var w = new ScanVolume.Window(E0, N0, 8, 2);
+            ScanVolume.CellHeights(new List<Vector3d> { new Vector3d(E0 + 1, N0 + 5, 7) }, w, out double[,] z);
+            HeightGrid g = ScanVolume.CellGrid(z, w);
+            Assert.Equal(E0 + 1, g.X(0)); Assert.Equal(N0 + 7, g.Y(3));
+            Assert.Equal(4, g.NX); Assert.Equal(7, g[0, 2]);
+        }
+
+        [Fact]
+        public void HeightFieldPaths_GiveTheSameMeshInTheUtmFrameAndAfterATranslation()
+        {
+            var w = new ScanVolume.Window(E0, N0, 128, 4);
+            var scan = ScanVolume.SimulateScan(BenchedPit(w), w, 0.06, 3);
+            var wl = new ScanVolume.Window(-64, -64, 128, 4);
+            var local = scan.Select(p => new Vector3d(p.x - E0 - 64, p.y - N0 - 64, p.z - 20)).ToList();
+            ScanVolume.CellHeights(scan, w, out double[,] c1); ScanVolume.CellHeights(local, wl, out double[,] c2);
+            Assert.Equal(ScanVolume.GreedyTin(ScanVolume.CellGrid(c1, w), 0.2).TriangleCount, ScanVolume.GreedyTin(ScanVolume.CellGrid(c2, wl), 0.2).TriangleCount);
+            Assert.Equal(ScanVolume.GridTin(ScanVolume.CellGrid(c1, w), 0.2).TriangleCount, ScanVolume.GridTin(ScanVolume.CellGrid(c2, wl), 0.2).TriangleCount);
+            Assert.Equal(ScanVolume.DualContour(scan, w, 0.15).TriangleCount, ScanVolume.DualContour(local, wl, 0.15).TriangleCount);
+        }
+
         /// <summary> Real NRW laser-scanning ground points (tools/lidar_ground_points.py output); set G3_LIDAR_XYZ=file and G3_LIDAR_WINDOW=x0,y0,size,cell. Not part of the normal run. </summary>
         [Trait("Category", "Nightly")]
         [Fact]

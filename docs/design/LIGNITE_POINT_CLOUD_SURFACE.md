@@ -31,6 +31,25 @@ Every run: status Success, closed, manifold, no self-intersections.
 - H4 (20 s) fails for a 1 km pit block at 2 m spacing (51.5 s, 2.2 GB): #2965.
 - An unsampled hole larger than `Alpha` lets the wrap carve the block interior: status Success, clean, volume -99 %. This is the wrap's contract (it encloses the input points), so the demo fills empty cells and a caller must check the volume against an independent reference.
 
+## Height-field paths on the same scans (#2969)
+
+Dual contouring (`TerrainDualContouring`, straight from the points) and the error-bounded TINs (`TerrainGreedyTIN` with vertex removal, `TerrainGridTin`) need no solid: they rebuild the top surface only. The grid paths get the cell-mean grid with a node at every cell centre and an error bound of 0.2 m. `rawP99` is the 99th percentile of the vertical distance of the raw points from the mesh. Commit 6ca9e1d, 4 cores.
+
+| input | path | triangles | seconds | rawP99 (m) | volume vs grid (inner area) |
+|---|---|---|---|---|---|
+| real 500 m, 2 m | wrap (solid) | 96,220 | 3.0 | | +0.33 % |
+| real 500 m, 2 m | greedy + removal | 38,517 | 1.4 | 0.63 | +1e-5 |
+| real 500 m, 2 m | grid TIN | 69,638 | 1.2 | 0.58 | -1e-6 |
+| real 500 m, 2 m | dual contouring, tol 0.15 | 36,403 | 0.3 | 0.45 | -5e-4 (321 m2 not covered) |
+| benched pit 500 m, 2 m (known surface) | greedy + removal | 18,380 | 0.7 | 1.42 | +6e-6 |
+| benched pit 500 m, 2 m | dual contouring, tol 0.15 | 30,521 | 0.3 | 0.69 | -7e-6 |
+| benched pit 1000 m, 1 m, 1M points | greedy / grid TIN / dual contouring | 205,872 / 341,778 / 148,072 | 7.0 / 4.5 / 1.9 | 0.72 / 0.67 / 0.27 | within 3e-5 |
+
+- Volumes agree to 5e-4 or better on the inner area (all paths), the wrap is 0.3 % high by its offset.
+- All three give the same triangle counts after a translation of the input (UTM versus origin), unlike the wrap (#2965). All are under 7 s on 1M points, where the wrap takes 51 s on 671k.
+- The grid paths guarantee 0.2 m against the snapped grid, but the points are not at the cell centres: on a 65 degree bench face half a cell is 2 m of height, so they are 2x less accurate against the points than dual contouring at the same triangle count (1.35 vs 0.69 m on the pit, 0.58 vs 0.45 m on real data). Gap: a TIN with an error bound against scattered points (#2973).
+- Dual contouring leaves holes on the real windows (321 m2 of 248,000 m2 at 500 m) and does not report them (#2974).
+
 ## Limits
 
 One tile and one pit-like terrain; ground-class filtering is the provider's; datum and walls are the demo's construction. The simulated scan (`ScanVolume.SimulateScan`) is for tests, with uniform noise.

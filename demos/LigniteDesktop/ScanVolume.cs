@@ -158,5 +158,101 @@ namespace LigniteDesktop
             for (int k = 0; k < m; k++) pts.Add(new Vector3d(BitConverter.ToDouble(b, k * 24), BitConverter.ToDouble(b, k * 24 + 8), BitConverter.ToDouble(b, k * 24 + 16)));
             return pts;
         }
+        // ---- height-field paths on the same scan (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md, #2969): no solid, the top surface only ----
+
+        /// <summary> Height grid of the cell-mean heights: node (i, j) at the cell centre, so the grid paths snap every point to its cell centre. </summary>
+        public static HeightGrid CellGrid(double[,] cellZ, Window w)
+        {
+            int n = w.N;
+            var z = new double[n * n];
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) z[i + n * j] = cellZ[i, j];
+            return new HeightGrid(z, n, n, w.X0 + 0.5 * w.Cell, w.Y0 + 0.5 * w.Cell, w.Cell);
+        }
+
+        /// <summary> Greedy insertion TIN (Garland and Heckbert) with vertex removal: every grid node within <paramref name="maxError"/> of the TIN. Null if it fails. </summary>
+        public static DMesh3 GreedyTin(HeightGrid g, double maxError)
+        {
+            var t = new TerrainGreedyTIN(g.Z, g.NX, g.NY, g.X0, g.Y0, g.CellSize) { MaxError = maxError, RemoveVertices = true };
+            return t.Compute() ? t.Result : null;
+        }
+
+        /// <summary> Error-driven constrained Delaunay TIN (<see cref="TerrainGridTin"/>): surface error at most <paramref name="epsilon"/>. Null unless the status is Ok. </summary>
+        public static DMesh3 GridTin(HeightGrid g, double epsilon)
+        {
+            var t = new TerrainGridTin { Grid = g, Epsilon = epsilon };
+            return t.Compute() && t.Status == TerrainGridTinStatus.Ok ? t.Result : null;
+        }
+
+        /// <summary> 2.5D dual contouring straight from the points (no grid snapping): sharp crests and toes, quadtree merge by <paramref name="tolerance"/> (RMS distance). Null if it fails. </summary>
+        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance)
+        {
+            var d = new TerrainDualContouring(scan) { CellSize = w.Cell, Tolerance = tolerance };
+            return d.Compute() ? d.Result : null;
+        }
+
+        /// <summary> Volume of a height-field mesh above the datum (sum of the prisms under its triangles) and its footprint; flipped = triangles that are not counter-clockwise seen from above. </summary>
+        public static double HeightFieldVolume(DMesh3 mesh, double datumZ, out double footprint, out int flipped)
+        {
+            double vol = 0; footprint = 0; flipped = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                double ar = 0.5 * ((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+                if (ar <= 0) flipped++;
+                ar = Math.Abs(ar);
+                footprint += ar; vol += ar * ((a.z + b.z + c.z) / 3 - datumZ);
+            }
+            return vol;
+        }
+
+        /// <summary> Height of a height-field mesh at (x, y) (null outside its footprint), by a bin lookup of its triangles. </summary>
+        public static Func<double, double, double?> HeightLookup(DMesh3 mesh, Window w)
+        {
+            double bs = 2 * w.Cell;
+            var bins = new Dictionary<(int, int), List<int>>();
+            foreach (int t in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                int i0 = (int)Math.Floor((Math.Min(a.x, Math.Min(b.x, c.x)) - w.X0) / bs), i1 = (int)Math.Floor((Math.Max(a.x, Math.Max(b.x, c.x)) - w.X0) / bs);
+                int j0 = (int)Math.Floor((Math.Min(a.y, Math.Min(b.y, c.y)) - w.Y0) / bs), j1 = (int)Math.Floor((Math.Max(a.y, Math.Max(b.y, c.y)) - w.Y0) / bs);
+                for (int i = i0; i <= i1; i++) for (int j = j0; j <= j1; j++) {
+                    if (!bins.TryGetValue((i, j), out List<int> l)) bins[(i, j)] = l = new List<int>();
+                    l.Add(t);
+                }
+            }
+            return (x, y) => {
+                if (!bins.TryGetValue(((int)Math.Floor((x - w.X0) / bs), (int)Math.Floor((y - w.Y0) / bs)), out List<int> l)) return null;
+                foreach (int t in l) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                    double d = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+                    if (d == 0) continue;
+                    double u = ((x - a.x) * (c.y - a.y) - (c.x - a.x) * (y - a.y)) / d, v = ((b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)) / d;
+                    if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
+                    return a.z + u * (b.z - a.z) + v * (c.z - a.z);
+                }
+                return null;
+            };
+        }
+
+        /// <summary> Vertical distance of a height-field mesh from the scan points (the 99th percentile): the honest accuracy, as the points are the data. Points outside the footprint are skipped. </summary>
+        public static double RawP99(DMesh3 mesh, IReadOnlyList<Vector3d> scan, Window w)
+        {
+            var look = HeightLookup(mesh, w);
+            var err = new List<double>(scan.Count);
+            foreach (Vector3d p in scan) { double? z = look(p.x, p.y); if (z.HasValue) err.Add(Math.Abs(z.Value - p.z)); }
+            if (err.Count == 0) return double.NaN;
+            err.Sort();
+            return err[Math.Min(err.Count - 1, (int)(err.Count * 0.99))];
+        }
+
+        /// <summary> Largest vertical distance of the mesh from the nodes of the grid it was built from (what the grid paths guarantee); nodes outside the footprint are skipped. </summary>
+        public static double NodeError(DMesh3 mesh, HeightGrid g, Window w)
+        {
+            var look = HeightLookup(mesh, w);
+            double max = 0;
+            for (int i = 0; i < g.NX; i++) for (int j = 0; j < g.NY; j++) { double? z = look(g.X(i), g.Y(j)); if (z.HasValue) max = Math.Max(max, Math.Abs(z.Value - g[i, j])); }
+            return max;
+        }
     }
 }
