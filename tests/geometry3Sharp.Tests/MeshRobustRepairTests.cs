@@ -596,6 +596,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RawInputReference_OpenOutwardSpherePlusReversedClosedSphere_ReferenceIsOrientedPerComponent()
+        {
+            // an outward sphere with one triangle missing (open) beside a closed reversed sphere: the raw reference must be oriented
+            // like the default one, else the reversed shell has winding -1, drops out of the reference and the repair is refused
+            // (IoU 0.5, Solidify); kills the mutant "raw solid built unoriented"
+            DMesh3 a = Sphere(1, Vector3d.Zero);
+            a.RemoveTriangle(a.TriangleIndices().First());
+            DMesh3 b = Sphere(1, new Vector3d(5, 0, 0));
+            b.ReverseOrientation(true);
+            DMesh3 input = new DMesh3(a, true);
+            MeshEditor.Append(input, b);
+            var off = new MeshRobustRepair(new DMesh3(input));
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, on.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+        }
+
+        [Fact]
         public void RawInputReference_ReuseOfTheInstance_EqualsAFreshInstance()
         {
             DMesh3 a = BoxSoupWithDuplicates(1);

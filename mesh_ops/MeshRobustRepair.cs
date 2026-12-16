@@ -128,7 +128,7 @@ namespace gs
         /// <summary> minimum volume IoU of the repaired mesh with the input's winding number solid (0 = no volume checks, also not CheckLostComponents nor the lost part checks) </summary>
         public double MinVolumeIoU = 0.99;
         /// <summary>
-        /// Opt-in (false, the default; #2919): the volume checks of the whole input judge the result against the input itself (its oriented copy, after the sheet capping), not against
+        /// Opt-in (false, the default; #2919): the volume checks of the whole input judge the result against the input itself (its oriented copy; which stage's mesh is the reference after a sheet capping is not pinned by a test), not against
         /// the library's reading of it (welded within a hundredth of the shortest edge, then with the nonzero union of nested shells). The
         /// reading drops duplicate and collapsing triangles and merges redundant shells, which the check then counts as lost space when the
         /// exact result keeps the input's surface. Only with MinVolumeIoU &gt; 0.
