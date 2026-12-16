@@ -247,6 +247,24 @@ namespace geometry3Sharp.Clipper2.Tests
         }
 
         [Fact]
+        public void SetBack_OfAnAreaWithAHoleLargerThanTwiceTheSetBack_KeepsTheHoleCentreFree()
+        {
+            // 3000 m square settlement at the real UTM position with a 2000 m square hole (the free ring is 500 m wide), set-back 500 m: the hole shrinks to 1000 m
+            double e = 324000.0, n = 5642000.0;
+            var outer = new Polygon2d(new[] { new Vector2d(e, n), new Vector2d(e + 3000, n), new Vector2d(e + 3000, n + 3000), new Vector2d(e, n + 3000) });
+            var gp = new GeneralPolygon2d(outer);
+            var hole = new Polygon2d(new[] { new Vector2d(e + 500, n + 500), new Vector2d(e + 500, n + 2500), new Vector2d(e + 2500, n + 2500), new Vector2d(e + 2500, n + 500) });
+            gp.AddHole(hole, false, false);
+            var r = Clipper2Polygons.Offset(new[] { gp }, 500.0); Assert.True(r.Ok, r.Error);
+            double want = 3000.0 * 3000.0 + 4 * 3000.0 * 500.0 + Math.PI * 500.0 * 500.0 - 1000.0 * 1000.0;
+            Assert.True(Math.Abs(r.Area - want) <= 2e-4 * want, $"area {r.Area} vs {want}");
+            Assert.False(Inside(r.Polygons, new Vector2d(e + 1500, n + 1500)), "the hole centre is free");
+            Assert.False(Inside(r.Polygons, new Vector2d(e + 1500, n + 1100)), "the free square of the hole is n+1000..n+2000 and e+1000..e+2000");
+            Assert.True(Inside(r.Polygons, new Vector2d(e + 1500, n + 900)), "100 m inside the hole edge it is still inside the set-back");
+            Assert.True(Inside(r.Polygons, new Vector2d(e + 900, n + 1500)));
+        }
+
+        [Fact]
         public void Synthetic_FrameShift_ByPowersOfTwo_IsBitIdentical()
         {
             // translating all inputs by an exact power-of-two multiple must give the same areas bit for bit (the library works in a frame at the data)
