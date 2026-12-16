@@ -171,7 +171,7 @@ jobs:
         with:
           name: ftetwild-bin
           path: ftw
-      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 % from the input's own)'
+      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 % from the volume of the input)'
         if: ${{ inputs.ftetwild == 'true' }}
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q libgmp10
