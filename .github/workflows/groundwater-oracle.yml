@@ -1,0 +1,67 @@
+# Black-box comparison of the lignite demo's 3D Darcy solver with MODFLOW 6 (USGS, public domain). Manual only, GitHub runners only, NON-CERTIFIED.
+# Approved by the owner 2026-12-15. See docs/design/GEOTECH_ORACLES.md section 3. MODFLOW is run as a binary; no MODFLOW source is read or ported.
+name: groundwater-oracle-modflow
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "branch or commit to check out (the workflow does not default to the dispatch branch)"
+        required: true
+        default: master
+      release:
+        description: "MODFLOW-ORG/executables release tag; empty = latest (the tag actually used is logged, pin it in MF6_RELEASE below after the first run)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: groundwater-oracle
+  cancel-in-progress: false
+env:
+  MF6_RELEASE: ""      # pinned tag, filled in after the first run has logged it
+  MF6_SHA256: ""       # sha256 of bin/mf6 from that run; when set, a mismatch fails the job
+jobs:
+  modflow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Log the checked-out commit
+        run: |
+          echo "ref input: ${{ inputs.ref }}"
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install flopy numpy
+      - name: "Get MODFLOW 6 (hosts api.github.com and github.com release assets)"
+        run: |
+          mkdir -p "$RUNNER_TEMP/mf/bin"
+          REL="${MF6_RELEASE:-${{ inputs.release }}}"
+          if [ -n "$REL" ]; then
+            python -c "import flopy.utils as u; u.get_modflow('$RUNNER_TEMP/mf/bin', release_id='$REL')"
+          else
+            python -c "import flopy.utils as u; u.get_modflow('$RUNNER_TEMP/mf/bin')"
+          fi
+          SUM=$(sha256sum "$RUNNER_TEMP/mf/bin/mf6" | cut -d' ' -f1)
+          {
+            echo "### MODFLOW 6"
+            echo "release requested: \`${REL:-latest}\`"
+            echo "mf6 sha256: \`$SUM\`"
+            echo "mf6 version: \`$("$RUNNER_TEMP/mf/bin/mf6" --version)\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$MF6_SHA256" ] && [ "$SUM" != "$MF6_SHA256" ]; then echo "mf6 checksum differs from the pinned value"; exit 1; fi
+      - name: Export our heads
+        env:
+          G3_GW_EXPORT_DIR: ${{ runner.temp }}/export
+        run: |
+          mkdir -p "$G3_GW_EXPORT_DIR"
+          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "FullyQualifiedName~GroundwaterOracleExport"
+          test -s "$G3_GW_EXPORT_DIR/c1.json"
+      - name: "Compare (includes a 1D canary with a known linear head)"
+        run: python tools/groundwater_oracle/modflow_compare.py "$RUNNER_TEMP/export/c1.json" "$RUNNER_TEMP/mf/bin/mf6" "$RUNNER_TEMP/mfws" | tee -a "$GITHUB_STEP_SUMMARY"

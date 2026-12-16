@@ -34,9 +34,11 @@ namespace LigniteDesktop
             if (BuildQualityModelBtn != null) BuildQualityModelBtn.IsEnabled = false;
             try {
                 if (QualitySummaryText != null) QualitySummaryText.Text = "Building constrained tet block model & exact boolean pit cut...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var model = await Task.Run(() => SeamBlockModelBuilder.BuildForTerrain(store, seed, boreholes));
-                _qualityModel = model;
+                using (AcquireSimExclusive())
+                    _qualityModel = model;
                 if (model != null && model.Ok) {
                     if (field.HasValue && QualityFieldCombo != null)
                         QualityFieldCombo.SelectedIndex = (int)field.Value;

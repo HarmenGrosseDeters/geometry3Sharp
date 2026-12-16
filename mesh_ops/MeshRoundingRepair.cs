@@ -178,7 +178,7 @@ namespace g3
         public bool FixedHard = false;
         /// <summary>
         /// edges that no edit removes or changes (undirected vertex pairs, key LockedKey): a flip, a zip and a strip zip leave their
-        /// triangles alone, a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
+        /// triangles alone (a flip of a zero-area triangle's longest edge is possible with AllowZeroAreaLockedFlips, not for an edge held here), a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
         /// AllowLockedContraction, and a contraction of another edge moves the lock of an edge at the vanishing vertex to the kept
         /// one. Changed by Apply. null: none.
         /// </summary>
@@ -187,6 +187,14 @@ namespace g3
         public Func<int, int, bool> LockedEdgeF = null;
         /// <summary> a locked edge may be contracted if the edit is within the bound (counted in LockedContractions) </summary>
         public bool AllowLockedContraction = false;
+        /// <summary>
+        /// the flip of a locked edge is allowed where it is the longest edge of a triangle of exactly zero area (three collinear doubles, eg the
+        /// rounding of an exact sliver on a seam plane, #2904) and both new triangles have a positive area: the covered set is unchanged and no
+        /// vertex moves; the edge a-b disappears and the chain a-c-b takes its place, so a LockedEdgeF rule for (a, b) no longer applies to it. Collinearity is decided with exact predicates. An edge held in LockedEdges or RuleLockedEdges stays refused (the sets would keep a stale key). Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroAreaLockedFlips = false;
+        /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
+        public int ZeroAreaLockedFlips;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -1061,6 +1069,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
+            ZeroAreaLockedFlips = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -5557,6 +5566,28 @@ namespace g3
             return true;
         }
 
+        // (AllowZeroAreaLockedFlips) the flip of edge a-b of the triangles (a, b, c) and (b, a, d): one of them has exactly zero area with a-b its longest edge,
+        // and the two new triangles (c, d, b) and (d, c, a) both have a positive area: the covered set is the same
+        bool zero_area_long_edge_flip(int a, int b, int c, int d)
+        {
+            return ZeroAreaLongEdgeFlip(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), Mesh.GetVertex(d));
+        }
+
+        internal static bool ZeroAreaLongEdgeFlip(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d pd)
+        {
+            // (exact: IsDegenerate decides collinearity with exact predicates, as is_bad does)
+            Triangle3d t0 = new Triangle3d(pa, pb, pc), t1 = new Triangle3d(pb, pa, pd);
+            bool z0 = ExactTriangleIntersection.IsDegenerate(ref t0), z1 = ExactTriangleIntersection.IsDegenerate(ref t1);
+            if (z0 == z1)
+                return false;   // (both zero: no flip makes positive areas; none zero: not a sliver flip)
+            // the apex of the zero-area triangle lies on a-b: collinear (exact) and inside the box of a-b, then on the segment, so a-b is the longest edge
+            Vector3d x = z0 ? pc : pd;
+            if (x.x < Math.Min(pa.x, pb.x) || x.x > Math.Max(pa.x, pb.x) || x.y < Math.Min(pa.y, pb.y) || x.y > Math.Max(pa.y, pb.y) || x.z < Math.Min(pa.z, pb.z) || x.z > Math.Max(pa.z, pb.z))
+                return false;
+            Triangle3d n0 = new Triangle3d(pc, pd, pb), n1 = new Triangle3d(pd, pc, pa);
+            return ExactTriangleIntersection.IsDegenerate(ref n0) == false && ExactTriangleIntersection.IsDegenerate(ref n1) == false;
+        }
+
         bool try_flip(int eid)
         {
             if (stopped || Mesh.IsEdge(eid) == false || Mesh.IsBoundaryEdge(eid))
@@ -5569,8 +5600,12 @@ namespace g3
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
             if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
                 return false;
-            if (has_locks && locked(a, b))
-                return false;
+            bool degenerateFlip = false;
+            if (has_locks && locked(a, b)) {
+                if (AllowZeroAreaLockedFlips == false || (LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))) || zero_area_long_edge_flip(a, b, c, d) == false)
+                    return false;
+                degenerateFlip = true;
+            }
             begin_edit();
             removed.Add(et.a); removed.Add(et.b);
             added.Add(new Index3i(c, d, b)); addedFrom.Add(-1);
@@ -5600,6 +5635,7 @@ namespace g3
             addedIds.Add(et.a); addedIds.Add(et.b);
             commit_drift();
             Flips++;
+            if (degenerateFlip) ZeroAreaLockedFlips++;
             return true;
         }
 

@@ -1535,3 +1535,32 @@ constants and the decision line of `ExactMeshArrangement.select_proxy_planes`. A
 ```sh
 python3 -m unittest discover -s tools/Z3Pilot -p test_stage5_path_choice.py -v
 ```
+
+## Carried-volume medial axis pruning (`medial_pruning_flow.py`, [#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782))
+
+Pre-implementation `QF_NRA` / `QF_LRA` obligations supporting [MEDIAL_AXIS_PRUNING_2026-12.md](../../docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) (11 `UNSAT` + 31 `SAT` = 42 obligations across six families; every `UNSAT` theorem has a `SAT` non-vacuity check and controlled `__control_*` mutant). Pinned to `z3-solver==4.15.4.0` (`pip install --require-hashes -r tools/Z3Pilot/requirements.txt`) and executed automatically by `.github/workflows/z3-pilot.yml` via the fast `test_*.py` glob (~`0.51 s` solver, `1.03 s` unittest); `--witnesses` emits 20 exact rational assignments for procedural C# fixture generation and skips/reports any `z3.unknown` result on `stderr` rather than treating it as `sat` (e.g., if run on other solver versions).
+
+* **Classical counterexamples (`6 SAT`).** Concrete witnesses show branch length keeps `h <= delta` needle spikes while dropping `6 x 5/8` thick stubs; `lambda`-MA erases long thin `3.5*delta` ribs while keeping noise bump roots on thick slabs; `theta`-SMA keeps sharp needle spikes while dropping `90 deg` fillets; SAT at scale `s = 47/32 <= 1.5` swallows `4 x 3` 3D fins on a `R = 13` body; unnormalized volume flips under `2x` scaling; unweighted vertex counts invert branch order under `2x` mesh refinement.
+* **Desk-note refutations (`1 UNSAT + 5 SAT`).** Proves raw FT-inverse Voronoi volume conflates a `h <= delta` bump with `Theta(T)` slab thickness, while naive threshold `d <= delta` prunes `3*delta` 2D square ribs and universally prunes **all** `3*delta` 3D circular/square tubes of any length (`UNSAT`, paired with non-vacuity + `t >= 5*delta` control).
+* **2D/3D exclusive carried-depth cuts (`6 UNSAT + 11 SAT`), flow invariants (`4 UNSAT + 8 SAT`), & symmetric tie (`1 SAT`).** Proves calibrated threshold `d_excl = Q(e)/A_acc(e) <= delta/2` separates all `h <= delta` 2D/3D bumps (`UNSAT`) from `t >= 3*delta, L >= delta` 2D ribs and `t >= 3*delta, L >= 2*delta` 3D tubes, proves `2^k` scaling invariance, Kirchhoff conservation, footprint-subdivision invariance, and simple-leaf $\beta_1 = 1$ cycle preservation on the 4-vertex handle+leaf model, and exhibits an exact symmetric threshold tie on a `4 x 1` 3D tube (`d_excl = 4/8 == 1/2`).
+* **Not proved / open scope:** No binary64 rounding model and no C# source contracts yet (pre-registration phase; source contracts belong in the implementation PR after Step 3 spike evaluation).
+
+```sh
+python3 -m unittest discover -s tools/Z3Pilot -p test_medial_pruning_flow.py -v
+python3 tools/Z3Pilot/medial_pruning_flow.py --witnesses
+```
+
+## Frame-dependent ties in exact decisions (`frame_tie_search.py`, [#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782))
+
+Exact `QF_LRA` / `QF_NRA` / `QF_LIA` side search for frame-dependent ties across surface-share margins, winding-number voting thresholds, discrete sample counts, and carried-depth cuts (4 `UNSAT` + 12 `SAT` = 16 obligations across four families, every `UNSAT` paired with a non-vacuity `SAT`, a concrete unguarded tie-flip `SAT`, and a controlled `__control_*` mutant). Pinned to `z3-solver==4.15.4.0` (`pip install --require-hashes -r tools/Z3Pilot/requirements.txt`) and auto-discovered by `.github/workflows/z3-pilot.yml` (`0.312 s` solver, `0.366 s` unittest); `--witnesses` emits exact rational and integer assignments and skips/reports any `z3.unknown` result on `stderr` rather than treating it as `sat`.
+
+* **`mostly_inside` exact half vs. `1e-6` margin (`1 UNSAT + 3 SAT`).** Proves an unguarded `inside_share > 0.5` decision flips across frames at exact geometric half under `1e-12` rounding jitter (`SAT`), whereas the `0.5 + 1e-6` guard blocks all exact-half ties under jitter `<= 1e-9` (`UNSAT`) while shifting the flippable boundary to `0.5 + 1e-6` (`__control_*` `SAT`).
+* **`OpenBodies.Encloses` winding threshold (`1 UNSAT + 3 SAT`).** Shows exact `|w| == 1/2` (flat/hemispherical open cap boundary) flips across the `0.5` fallback cutoff under `1e-12` jitter (`SAT`), whereas default `minWinding = 0.75` separates `|w - 1/2| <= 1e-9` cleanly (`UNSAT`).
+* **Majority vote parity (`1 UNSAT + 3 SAT`).** Over `Int`, proves odd sample counts (`n = 2k + 1`, `nSamples = 9`) forbid exact `2 * votes == n` ties (`UNSAT`), whereas even counts (`n = 2k`) and low-poly meshes (`n in {4, 6, 8}` triangles in `interior_samples`) admit exact 50/50 flips (`SAT`).
+* **Carried-depth threshold tie (`1 UNSAT + 3 SAT`).** On exact `2 * Q == delta * A` symmetric stubs, `1e-12` frame rounding flips prune vs. keep (`SAT`), whereas `(1 + 1e-6)` hysteresis blocks all frame jitter `<= 1e-10` (`UNSAT`).
+* **Not proved / open scope:** Local algebraic decision bounds only (no binary64 rounding model and no C# source contract hashes on `MeshPostRepairCleanup.cs`).
+
+```sh
+python3 -m unittest discover -s tools/Z3Pilot -p test_frame_tie_search.py -v
+python3 tools/Z3Pilot/frame_tie_search.py --witnesses
+```

@@ -162,19 +162,60 @@ namespace g3
         static int Orient(BigInteger px, BigInteger py, BigInteger qx, BigInteger qy, BigInteger cx, BigInteger cy)
             => ((qx - px) * (cy - py) - (qy - py) * (cx - px)).Sign;
 
-        // flat 2D k-d tree (BVH) over sorted hot pixels, rebuilt each round at the hot pixels' own density
+        // flat 2D k-d tree (BVH) over sorted hot pixels
         struct HotNode
         {
             public long MinX, MaxX, MinY, MaxY;
             public int Start, Count, Left, Right;
         }
 
-        (long x, long y)[] hotPts;
-        HotNode[] hotNodes;
-        int hotNodeCount;
-        // Shared scratch buffers for QueryHot and Restore; neither method may be called re-entrantly.
+        readonly struct PixelTree
+        {
+            public readonly (long x, long y)[] Pts;
+            public readonly HotNode[] Nodes;
+            public readonly int NodeCount;
+            public PixelTree((long x, long y)[] pts, HotNode[] nodes, int nodeCount)
+            {
+                Pts = pts; Nodes = nodes; NodeCount = nodeCount;
+            }
+        }
+
+        // Disjoint per-round hot-pixel trees whose union equals hot (compacted whenever adding another tree would exceed MaxRoundTrees).
+        // Round 1 builds roundTrees[0] = H_1; round r >= 2 appends ΔH_r = H_r \ H_{r-1} so untouched segments
+        // and unchanged chains query only the small delta tree.
+        internal const int DefaultMaxRoundTrees = 16;
+        internal int MaxRoundTrees = DefaultMaxRoundTrees;
+        readonly List<PixelTree> roundTrees = new List<PixelTree>();
+        PixelTree latestFullTree;
+        PixelTree latestDeltaTree;
+        List<(long, long)> pendingDeltaHot;
+        bool incrementalRound;
+        bool[] chainChanged;
+        bool[] prevRoundCritical;
+        // Shared buffers for QueryHotTreeAppend, RouteAll, and Restore; none may be called re-entrantly.
         readonly List<(long, long)> queryHits = new List<(long, long)>();
+        readonly List<(long, long)> deltaHits = new List<(long, long)>();
         readonly int[] queryStack = new int[128];
+
+        // Per-instance test switch and diagnostic work counters (never affect algorithm output unless DisableIncrementalForTests is set).
+        internal bool DisableIncrementalForTests;
+        internal long WorkReroutedSegmentsR2Plus;
+        internal long WorkReroutedLongR2Plus;
+        internal long WorkReroutedBigIntR2Plus;
+        internal long WorkCriticalOneStepSkipped;
+        internal long WorkCriticalDeltaTreeQueries;
+        internal long WorkCriticalDeltaTreeHits;
+        internal long WorkCriticalFullTreeQueries;
+        internal int WorkRoundTreeCompactions;
+
+        internal static SnapRounding2 ApplyWithOptions(ConstrainedMesh2Input input, double tolerance, bool disableIncrementalForTests, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int decimalPlaces = -1, int maxRoundTrees = DefaultMaxRoundTrees)
+        {
+            if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
+            if (maxRoundTrees < 1) throw new ArgumentOutOfRangeException(nameof(maxRoundTrees), "maxRoundTrees must be at least 1");
+            var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces) { DisableIncrementalForTests = disableIncrementalForTests, MaxRoundTrees = maxRoundTrees };
+            s.Compute();
+            return s;
+        }
 
         /// <summary> segment pq against the pixel: its open interior (interior), or Hobby's half-open square (contact) </summary>
         bool Meets(BigInteger px, BigInteger py, BigInteger qx, BigInteger qy, (long, long) k, bool interior)
@@ -435,8 +476,10 @@ namespace g3
         {
             for (int i = 0; i < input.Points.Count; ++i) hot.Add((KX[i], KY[i]));
             AddCrossings();
+            pendingDeltaHot = null;
             while (true) {
                 if (++Rounds > RoundLimit) throw new InvalidOperationException("snap rounding did not settle within " + I(RoundLimit) + " rounds");
+                incrementalRound = !DisableIncrementalForTests && pendingDeltaHot != null;
                 RouteAll();
                 var critical = Critical();
                 if (critical.Count == 0) break;
@@ -639,18 +682,35 @@ namespace g3
         static bool PixelGreater((long x, long y) a, (long x, long y) b, int axis)
             => axis == 0 ? (a.x > b.x || (a.x == b.x && a.y > b.y)) : (a.y > b.y || (a.y == b.y && a.x > b.x));
 
-        /// <summary> snap rounding: builds a flat balanced 2D k-d tree over the hot pixels at their own density </summary>
+        static PixelTree BuildPixelTree((long x, long y)[] pts, (long x, long y)[] tmp = null)
+        {
+            int count = pts.Length;
+            if (count == 0) return new PixelTree(pts, new HotNode[0], 0);
+            var nodes = new HotNode[Math.Max(1, 2 * count)];
+            int nodeCount = 0;
+            if (tmp == null && count > 16) tmp = new (long, long)[count];
+            BuildPixelNode(pts, tmp, nodes, ref nodeCount, 0, count);
+            return new PixelTree(pts, nodes, nodeCount);
+        }
+
+        /// <summary> snap rounding: builds a flat balanced 2D k-d tree over the full hot pixel set </summary>
         void IndexHot()
         {
             int count = hot.Count;
-            hotPts = new (long, long)[count];
+            var pts = new (long x, long y)[count];
             int idx = 0;
-            foreach (var p in hot.OrderBy(p => p.Item1).ThenBy(p => p.Item2)) hotPts[idx++] = p;
-            if (count == 0) { hotNodes = new HotNode[0]; hotNodeCount = 0; return; }
-            hotNodes = new HotNode[Math.Max(1, 2 * count)];
-            hotNodeCount = 0;
-            var tmp = new (long, long)[count];
-            BuildPixelNode(hotPts, tmp, hotNodes, ref hotNodeCount, 0, count);
+            foreach (var p in hot.OrderBy(p => p.Item1).ThenBy(p => p.Item2)) pts[idx++] = p;
+            latestFullTree = BuildPixelTree(pts);
+        }
+
+        static PixelTree IndexDeltaHot(List<(long, long)> deltaHot)
+        {
+            int count = deltaHot.Count;
+            var pts = new (long x, long y)[count];
+            for (int i = 0; i < count; ++i) pts[i] = deltaHot[i];
+            (long x, long y)[] tmp = count > 1 ? new (long x, long y)[count] : null;
+            if (count > 1) MergeSortPixels(pts, tmp, 0, count, 0);
+            return BuildPixelTree(pts, tmp);
         }
 
         static int BuildPixelNode((long x, long y)[] pts, (long x, long y)[] tmp, HotNode[] nodes, ref int nodeCount, int lo, int hi)
@@ -677,13 +737,17 @@ namespace g3
         }
 
         /// <summary>
-        /// Returns all hot pixels in [lx, hx] x [ly, hy] that pass a conservative separating-axis corridor test around
-        /// segment (ax, ay)-(bx, by) in pixel coordinates (1.5-pixel half-width + 1e-9 relative margin).
+        /// Appends to <see cref="queryHits"/> all pixels in <paramref name="tree"/> inside [lx, hx] x [ly, hy] that pass
+        /// a conservative separating-axis corridor test around segment (ax, ay)-(bx, by) in pixel coordinates
+        /// (1.5-pixel half-width + 1e-9 relative margin).
         /// </summary>
-        IEnumerable<(long, long)> QueryHot(double ax, double ay, double bx, double by, long lx, long hx, long ly, long hy)
+        void QueryHotTreeAppend(in PixelTree tree, double ax, double ay, double bx, double by, long lx, long hx, long ly, long hy)
         {
-            queryHits.Clear();
-            if (hotNodeCount == 0) return queryHits;
+            if (tree.NodeCount == 0) return;
+            var nodes = tree.Nodes;
+            var root = nodes[0];
+            if (root.MaxX < lx || root.MinX > hx || root.MaxY < ly || root.MinY > hy) return;
+            var pts = tree.Pts;
             double dx = bx - ax, dy = by - ay;
             double adx = Math.Abs(dx), ady = Math.Abs(dy);
             bool useFilter = !double.IsNaN(dx) && !double.IsNaN(dy) && !double.IsInfinity(dx) && !double.IsInfinity(dy)
@@ -691,7 +755,7 @@ namespace g3
             int top = 0;
             queryStack[top++] = 0;
             while (top > 0) {
-                var node = hotNodes[queryStack[--top]];
+                var node = nodes[queryStack[--top]];
                 if (node.MaxX < lx || node.MinX > hx || node.MaxY < ly || node.MinY > hy) continue;
                 if (useFilter) {
                     double cx = 0.5 * ((double)node.MinX + (double)node.MaxX);
@@ -709,7 +773,7 @@ namespace g3
                 if (node.Count > 0) {
                     int end = node.Start + node.Count;
                     for (int i = node.Start; i < end; ++i) {
-                        var p = hotPts[i];
+                        var p = pts[i];
                         if (p.x < lx || p.x > hx || p.y < ly || p.y > hy) continue;
                         if (useFilter) {
                             double rx = p.x - ax, ry = p.y - ay;
@@ -725,13 +789,59 @@ namespace g3
                     queryStack[top++] = node.Left;
                 }
             }
+        }
+
+        IEnumerable<(long, long)> QueryHotTree(in PixelTree tree, double ax, double ay, double bx, double by, long lx, long hx, long ly, long hy)
+        {
+            queryHits.Clear();
+            QueryHotTreeAppend(in tree, ax, ay, bx, by, lx, hx, ly, hy);
+            return queryHits;
+        }
+
+        IEnumerable<(long, long)> QueryHotAllTrees(double ax, double ay, double bx, double by, long lx, long hx, long ly, long hy)
+        {
+            queryHits.Clear();
+            int treeCount = roundTrees.Count;
+            for (int ti = 0; ti < treeCount; ++ti) {
+                var tree = roundTrees[ti];
+                QueryHotTreeAppend(in tree, ax, ay, bx, by, lx, hx, ly, hy);
+            }
             return queryHits;
         }
 
         void RouteAll()
         {
-            IndexHot();
-            chains = new List<List<(long, long)>>(routed.Count);
+            bool incremental = incrementalRound;
+            PixelTree queryTree;
+            if (!incremental) {
+                roundTrees.Clear();
+                IndexHot();
+                roundTrees.Add(latestFullTree);
+                latestDeltaTree = default(PixelTree);
+                queryTree = latestFullTree;
+                chains = new List<List<(long, long)>>(routed.Count);
+                chainChanged = new bool[routed.Count];
+                prevRoundCritical = new bool[routed.Count];
+            } else {
+                latestDeltaTree = IndexDeltaHot(pendingDeltaHot);
+                if (roundTrees.Count >= MaxRoundTrees) {
+                    // Compact older round trees into one balanced tree while keeping latestDeltaTree separate for unchanged chains.
+                    roundTrees.Clear();
+                    IndexHot();
+                    roundTrees.Add(latestFullTree);
+                    ++WorkRoundTreeCompactions;
+                } else {
+                    roundTrees.Add(latestDeltaTree);
+                }
+                queryTree = latestDeltaTree;
+            }
+
+            long qMinX = 0, qMaxX = -1, qMinY = 0, qMaxY = -1;
+            if (queryTree.NodeCount > 0) {
+                var r0 = queryTree.Nodes[0];
+                qMinX = r0.MinX; qMaxX = r0.MaxX; qMinY = r0.MinY; qMaxY = r0.MaxY;
+            }
+
             bool wFits = W <= (BigInteger)(1L << 40);
             long wL = wFits ? (long)W : 0;
             ExactInterval wI = ExactInterval.Of(w);
@@ -740,10 +850,21 @@ namespace g3
             var order = new List<int>();
             double[] enLoBuf = new double[64];
             double[] enHiBuf = new double[64];
-            foreach (var (a, b) in routed) {
+            for (int segIdx = 0; segIdx < routed.Count; ++segIdx) {
                 cancel.ThrowIfCancellationRequested();
+                var (a, b) = routed[segIdx];
                 long lx = Math.Min(KX[a], KX[b]) - 1, hx = Math.Max(KX[a], KX[b]) + 1, ly = Math.Min(KY[a], KY[b]) - 1, hy = Math.Max(KY[a], KY[b]) + 1;
+                if (incremental && (queryTree.NodeCount == 0 || hx < qMinX || lx > qMaxX || hy < qMinY || ly > qMaxY)) {
+                    chainChanged[segIdx] = false;
+                    continue;
+                }
                 var pa = input.Points[a]; var pb = input.Points[b];
+                var hitsEnum = QueryHotTree(in queryTree, pa.x / w, pa.y / w, pb.x / w, pb.y / w, lx, hx, ly, hy);
+                if (incremental && queryHits.Count == 0) {
+                    chainChanged[segIdx] = false;
+                    continue;
+                }
+
                 BigInteger pxB = X[a], pyB = Y[a], qxB = X[b], qyB = Y[b];
                 // fast exact 64-bit long contact + span test when all segment & pixel coordinates and cross products stay strictly below 2^60
                 bool useLong = false;
@@ -765,10 +886,32 @@ namespace g3
                 }
                 if (useLong) {
                     long absDxL = dxL < 0 ? -dxL : dxL, absDyL = dyL < 0 ? -dyL : dyL;
-                    metLong.Clear();
-                    foreach (var p in QueryHot(pa.x / w, pa.y / w, pb.x / w, pb.y / w, lx, hx, ly, hy)) {
-                        if (MeetsContactLong(pxL, pyL, qxL, qyL, dxL, dyL, lxL, hxL, lyL, hyL, wL, p))
-                            metLong.Add(SpanLong(pxL, pyL, dxL, dyL, absDxL, absDyL, wL, p));
+                    if (incremental) {
+                        deltaHits.Clear();
+                        foreach (var p in hitsEnum) {
+                            if (MeetsContactLong(pxL, pyL, qxL, qyL, dxL, dyL, lxL, hxL, lyL, hyL, wL, p))
+                                deltaHits.Add(p);
+                        }
+                        if (deltaHits.Count == 0) {
+                            chainChanged[segIdx] = false;
+                            continue;
+                        }
+                        chainChanged[segIdx] = true;
+                        ++WorkReroutedSegmentsR2Plus;
+                        ++WorkReroutedLongR2Plus;
+                        var prevChain = chains[segIdx];
+                        metLong.Clear();
+                        for (int pi = 0; pi < prevChain.Count; ++pi)
+                            metLong.Add(SpanLong(pxL, pyL, dxL, dyL, absDxL, absDyL, wL, prevChain[pi]));
+                        for (int di = 0; di < deltaHits.Count; ++di)
+                            metLong.Add(SpanLong(pxL, pyL, dxL, dyL, absDxL, absDyL, wL, deltaHits[di]));
+                    } else {
+                        if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
+                        metLong.Clear();
+                        foreach (var p in hitsEnum) {
+                            if (MeetsContactLong(pxL, pyL, qxL, qyL, dxL, dyL, lxL, hxL, lyL, hyL, wL, p))
+                                metLong.Add(SpanLong(pxL, pyL, dxL, dyL, absDxL, absDyL, wL, p));
+                        }
                     }
                     if (metLong.Count > 1) metLong.Sort(CompareMetLong);
                     var chain = new List<(long, long)>(metLong.Count);
@@ -776,20 +919,43 @@ namespace g3
                         var mp = (metLong[mi].X, metLong[mi].Y);
                         if (chain.Count == 0 || !chain[chain.Count - 1].Equals(mp)) chain.Add(mp);
                     }
-                    chains.Add(chain);
+                    if (incremental) chains[segIdx] = chain;
+                    else { chains.Add(chain); chainChanged[segIdx] = true; }
                     continue;
                 }
-                metPixels.Clear();
-                foreach (var p in QueryHot(pa.x / w, pa.y / w, pb.x / w, pb.y / w, lx, hx, ly, hy)) {
-                    int mf = MeetsFilter(pa, pb, p.Item1, p.Item2, w);
-                    bool hit = mf != 0 ? mf > 0 : Meets(pxB, pyB, qxB, qyB, p, false);
-                    if (hit) metPixels.Add(p);
+                if (incremental) {
+                    deltaHits.Clear();
+                    foreach (var p in hitsEnum) {
+                        int mf = MeetsFilter(pa, pb, p.Item1, p.Item2, w);
+                        bool hit = mf != 0 ? mf > 0 : Meets(pxB, pyB, qxB, qyB, p, false);
+                        if (hit) deltaHits.Add(p);
+                    }
+                    if (deltaHits.Count == 0) {
+                        chainChanged[segIdx] = false;
+                        continue;
+                    }
+                    chainChanged[segIdx] = true;
+                    ++WorkReroutedSegmentsR2Plus;
+                    ++WorkReroutedBigIntR2Plus;
+                    metPixels.Clear();
+                    var prevChain = chains[segIdx];
+                    for (int pi = 0; pi < prevChain.Count; ++pi) metPixels.Add(prevChain[pi]);
+                    for (int di = 0; di < deltaHits.Count; ++di) metPixels.Add(deltaHits[di]);
+                } else {
+                    if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
+                    metPixels.Clear();
+                    foreach (var p in hitsEnum) {
+                        int mf = MeetsFilter(pa, pb, p.Item1, p.Item2, w);
+                        bool hit = mf != 0 ? mf > 0 : Meets(pxB, pyB, qxB, qyB, p, false);
+                        if (hit) metPixels.Add(p);
+                    }
                 }
                 int hitCount = metPixels.Count;
                 if (hitCount <= 1) {
                     var chain = new List<(long, long)>(hitCount);
                     if (hitCount == 1) chain.Add(metPixels[0]);
-                    chains.Add(chain);
+                    if (incremental) chains[segIdx] = chain;
+                    else { chains.Add(chain); chainChanged[segIdx] = true; }
                     continue;
                 }
                 if (hitCount > enLoBuf.Length) {
@@ -832,7 +998,8 @@ namespace g3
                     var mp = metPixels[order[i]];
                     if (chainB.Count == 0 || !chainB[chainB.Count - 1].Equals(mp)) chainB.Add(mp);
                 }
-                chains.Add(chainB);
+                if (incremental) chains[segIdx] = chainB;
+                else { chains.Add(chainB); chainChanged[segIdx] = true; }
             }
         }
 
@@ -859,40 +1026,87 @@ namespace g3
         static ((long, long), (long, long)) OrderedPixel((long, long) p, (long, long) q)
             => p.Item1 < q.Item1 || (p.Item1 == q.Item1 && p.Item2 <= q.Item2) ? (p, q) : (q, p);
 
+        static void SortPixelsXY(List<(long, long)> hits)
+        {
+            for (int i = 1; i < hits.Count; ++i) {
+                var cur = hits[i];
+                int j = i - 1;
+                while (j >= 0 && (hits[j].Item1 > cur.Item1 || (hits[j].Item1 == cur.Item1 && hits[j].Item2 > cur.Item2))) {
+                    hits[j + 1] = hits[j];
+                    --j;
+                }
+                hits[j + 1] = cur;
+            }
+        }
+
         /// <summary> critical pixels: a hot pixel whose interior an output edge crosses, the edge's ends outside it </summary>
         List<((long, long) cp, int chain, int edge)> Critical()
         {
+            bool incremental = incrementalRound;
             var list = new List<((long, long), int, int)>();
-            // cache critical pixels per unique undirected chain edge (lookup-only: never enumerated)
-            var edgeCache = new Dictionary<((long, long), (long, long)), List<(long, long)>>();
+            // Lookup-only caches per unique undirected chain edge (never enumerated).
+            // For unchanged chains in incremental rounds (r >= 2), every edge already crossed zero pixels of H_{r-1}:
+            // Restore only chooses pixels contact-met by the critical chain's segment (via Meets(..., interior: true),
+            // which implies half-open contact Meets(..., false) / MeetsContactLong), forcing chainChanged[c] == true.
+            // As a local defense-in-depth invariant, prevRoundCritical[c] also forces queryFull for every chain that had
+            // a critical entry in round r - 1 regardless of chainChanged[c].
+            var edgeCacheFull = new Dictionary<((long, long), (long, long)), List<(long, long)>>();
+            var edgeCacheDelta = incremental ? new Dictionary<((long, long), (long, long)), List<(long, long)>>() : null;
+            bool hasDelta = incremental && latestDeltaTree.NodeCount > 0;
+            long dMinX = 0, dMaxX = -1, dMinY = 0, dMaxY = -1;
+            if (hasDelta) {
+                var dr = latestDeltaTree.Nodes[0];
+                dMinX = dr.MinX; dMaxX = dr.MaxX; dMinY = dr.MinY; dMaxY = dr.MaxY;
+            }
             for (int c = 0; c < chains.Count; ++c) {
                 var ch = chains[c];
                 if ((c & 255) == 0) cancel.ThrowIfCancellationRequested();
+                bool queryFull = !incremental || chainChanged[c] || prevRoundCritical[c];
                 for (int e = 0; e + 1 < ch.Count; ++e) {
                     var p = ch[e]; var q = ch[e + 1];
+                    // A 1-step pixel-adjacent edge (|dx| <= 1, |dy| <= 1) cannot cross the open interior of any third
+                    // pixel: horizontal/vertical steps contain no third pixel in their box, and a diagonal 1-step edge
+                    // touches the two off-diagonal neighbors only at their shared corner (p + q) / 2.
+                    long pdx = p.Item1 - q.Item1, pdy = p.Item2 - q.Item2;
+                    if (!DisableIncrementalForTests && (ulong)(pdx + 1) <= 2UL && (ulong)(pdy + 1) <= 2UL) {
+                        ++WorkCriticalOneStepSkipped;
+                        continue;
+                    }
+                    long lx = p.Item1 < q.Item1 ? p.Item1 : q.Item1, hx = p.Item1 > q.Item1 ? p.Item1 : q.Item1;
+                    long ly = p.Item2 < q.Item2 ? p.Item2 : q.Item2, hy = p.Item2 > q.Item2 ? p.Item2 : q.Item2;
+                    if (!queryFull) {
+                        if (!hasDelta || hx < dMinX || lx > dMaxX || hy < dMinY || ly > dMaxY) continue;
+                        var keyD = OrderedPixel(p, q);
+                        if (!edgeCacheDelta.TryGetValue(keyD, out var hitsD)) {
+                            ++WorkCriticalDeltaTreeQueries;
+                            hitsD = null;
+                            foreach (var h in QueryHotTree(in latestDeltaTree, p.Item1, p.Item2, q.Item1, q.Item2, lx, hx, ly, hy)) {
+                                if (!h.Equals(p) && !h.Equals(q) && MeetsPixelCentreInterior(p, q, h)) {
+                                    if (hitsD == null) hitsD = new List<(long, long)>();
+                                    hitsD.Add(h);
+                                }
+                            }
+                            if (hitsD != null && hitsD.Count > 1) SortPixelsXY(hitsD);
+                            edgeCacheDelta.Add(keyD, hitsD);
+                        }
+                        if (hitsD != null) {
+                            WorkCriticalDeltaTreeHits += hitsD.Count;
+                            for (int i = 0; i < hitsD.Count; ++i) list.Add((hitsD[i], c, e));
+                        }
+                        continue;
+                    }
                     var key = OrderedPixel(p, q);
-                    if (!edgeCache.TryGetValue(key, out var hits)) {
+                    if (!edgeCacheFull.TryGetValue(key, out var hits)) {
+                        ++WorkCriticalFullTreeQueries;
                         hits = null;
-                        long lx = Math.Min(p.Item1, q.Item1), hx = Math.Max(p.Item1, q.Item1), ly = Math.Min(p.Item2, q.Item2), hy = Math.Max(p.Item2, q.Item2);
-                        foreach (var h in QueryHot(p.Item1, p.Item2, q.Item1, q.Item2, lx, hx, ly, hy)) {
+                        foreach (var h in QueryHotAllTrees(p.Item1, p.Item2, q.Item1, q.Item2, lx, hx, ly, hy)) {
                             if (!h.Equals(p) && !h.Equals(q) && MeetsPixelCentreInterior(p, q, h)) {
                                 if (hits == null) hits = new List<(long, long)>();
                                 hits.Add(h);
                             }
                         }
-                        if (hits != null && hits.Count > 1) {
-                            // deterministic total order by (x, y)
-                            for (int i = 1; i < hits.Count; ++i) {
-                                var cur = hits[i];
-                                int j = i - 1;
-                                while (j >= 0 && (hits[j].Item1 > cur.Item1 || (hits[j].Item1 == cur.Item1 && hits[j].Item2 > cur.Item2))) {
-                                    hits[j + 1] = hits[j];
-                                    --j;
-                                }
-                                hits[j + 1] = cur;
-                            }
-                        }
-                        edgeCache.Add(key, hits);
+                        if (hits != null && hits.Count > 1) SortPixelsXY(hits);
+                        edgeCacheFull.Add(key, hits);
                     }
                     if (hits != null) {
                         for (int i = 0; i < hits.Count; ++i) list.Add((hits[i], c, e));
@@ -985,9 +1199,15 @@ namespace g3
             }
 
             bool Free((long, long) p) => !notFree.Contains(p);
+            // Incremental round invariant: every chosen pixel (from useful or wider) satisfies !hot.Contains(p) and
+            // Meets(X[sa], Y[sa], X[sb], Y[sb], p, interior: true), which implies Hobby half-open contact
+            // (Meets(..., false) / MeetsContactLong), so RouteAll in the next round must hit p on segment c and set
+            // chainChanged[c] = true. Recording prevRoundCritical[c] enforces queryFull locally in Critical() as well.
+            for (int i = 0; i < prevRoundCritical.Length; ++i) prevRoundCritical[i] = false;
             var added = new List<(long, long)>(critical.Count);
             for (int ci = 0; ci < critical.Count; ++ci) {
                 var (cp, c, e) = critical[ci];
+                prevRoundCritical[c] = true;
                 var (sa, sb) = routed[c];
                 var a = chains[c][e]; var b = chains[c][e + 1];
                 var useful = usefulAll[ci];
@@ -1009,7 +1229,11 @@ namespace g3
                 }
                 added.Add(chosen);
             }
-            foreach (var p in (IEnumerable<(long, long)>)added) hot.Add(p);
+            var deltaHot = new List<(long, long)>(added.Count);
+            foreach (var p in (IEnumerable<(long, long)>)added) {
+                if (hot.Add(p)) deltaHot.Add(p);
+            }
+            pendingDeltaHot = deltaHot;
         }
 
         /// <summary> does pixel p's centre project onto segment s strictly between the centres of a and b (in the order of s) </summary>

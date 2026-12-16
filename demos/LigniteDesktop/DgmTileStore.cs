@@ -109,10 +109,19 @@ namespace LigniteDesktop
 
         // copy-on-write tiles: after Clone() both stores share the tile arrays; a store copies a tile (2 MB) the first time it writes to it
         bool[] _shared;
+        long[] _tileExternalWriteGen;
 
-        ushort[] WritableTile(int idx)
+        internal long TileExternalWriteGen(int idx)
+            => _tileExternalWriteGen != null && idx >= 0 && idx < _tileExternalWriteGen.Length ? _tileExternalWriteGen[idx] : 0;
+
+        ushort[] WritableTile(int idx, bool fromExactWorld = false)
         {
             if (_shared != null && _shared[idx]) { Tiles[idx] = (ushort[])Tiles[idx].Clone(); _shared[idx] = false; }
+            if (!fromExactWorld && Tiles != null) {
+                if (_tileExternalWriteGen == null || _tileExternalWriteGen.Length != Tiles.Length)
+                    _tileExternalWriteGen = new long[Tiles.Length];
+                _tileExternalWriteGen[idx]++;
+            }
             return Tiles[idx];
         }
 
@@ -128,14 +137,20 @@ namespace LigniteDesktop
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
-                ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
+                ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
+                _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
                 _zRef = ZRef, DigMode = DigMode, Geology = Geology
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
             c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax; c.UndercutCuts = UndercutCuts; c.UndercutColumns = UndercutColumns;
             c.RefusedCuts = RefusedCuts; c.LastRefusalReason = LastRefusalReason; c.UnreachableStrips = UnreachableStrips;
+            // the copy enforces the same belts and keeps the same stands, so a dry run prices the repairs the real edit will make
+            foreach (var line in _protectedLines) c._protectedLines.Add(line);
+            foreach (var kv in _protectedNames) c._protectedNames[kv.Key] = kv.Value;
+            foreach (var kv in _standDiscs) c._standDiscs[kv.Key] = kv.Value;
+            c.PulledBackStrips = PulledBackStrips; c.PullbackRetries = PullbackRetries;
             if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -231,9 +246,14 @@ namespace LigniteDesktop
         /// <summary> loose volume (m3) that dump calls asked for; <see cref="SpoilLooseM3"/> is what the terrain received, the difference is a reported deviation of the mass balance </summary>
         public double SpoilRequestedLooseM3 { get; private set; }
 
+        /// <summary> A dump call placed less than it asked for and the caller keeps the rest: takes the unplaced loose volume off the request counter, so that requested minus received stays a true deviation. </summary>
+        public void UnbookDumpRequest(double looseM3) { if (looseM3 > 0) SpoilRequestedLooseM3 = Math.Max(SpoilLooseM3, SpoilRequestedLooseM3 - looseM3); }
+
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
         public double ZRef => _zRef ??= ComputeZRef(0.90);
+        /// <summary> true once <see cref="ZRef"/> was computed (it is taken from the heights at its first use, so its time of first use is part of the run) </summary>
+        internal bool ZRefComputed => _zRef.HasValue;
 
         double ComputeZRef(double percentile)
         {
@@ -336,6 +356,7 @@ namespace LigniteDesktop
         public double[] EstimateSectorClasses(double px, double py, double axis, double lo, double hi, double rIn, double rOut,
             double floorZ, double maxWindow, double tanBatter, double horizonJitterM = 0.0, int stride = 4)
         {
+            tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10, as in CarveSector: the estimate matches the cut
             var cls = new double[5];
             if (Tiles == null) return cls;
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
@@ -370,6 +391,127 @@ namespace LigniteDesktop
             return cls;
         }
 
+        // ---- invariant I2 at the point of change: belt lines are protected; a terrain edit that would leave one above the belt limit is followed by its repair inside the same call ----
+        // Level stands under standing machines (invariant I6): a belt that crosses a stand runs level through it (GradeBeltLine pins its profile to the stand level inside the disc).
+        // Its corridor and batters then leave the level ground as it is, because the belt is at the same height as the ground there.
+        readonly Dictionary<string, (Vector2 c, double r, double z)> _standDiscs = new Dictionary<string, (Vector2 c, double r, double z)>();
+        /// <summary> the machine <paramref name="owner"/> stands level on this disc until it registers another; belt grading leaves the disc alone </summary>
+        public const double StandPinMarginM = 17.0;
+        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
+        public void ClearStandDisc(string owner) { if (owner != null) _standDiscs.Remove(owner); }
+        bool InStandDisc(double x, double y) => StandLevelAt(x, y, out _);
+        /// <summary> true where a machine stands on a level stand; <paramref name="z"/> is the level of that stand (a belt crossing it runs at this height) </summary>
+        public bool StandLevelAt(double x, double y, out double z)
+        {
+            foreach (var d in _standDiscs.Values) { double dx = x - d.c.X, dy = y - d.c.Y; if (dx * dx + dy * dy <= d.r * d.r) { z = d.z; return true; } }
+            z = 0.0; return false;
+        }
+
+        readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
+        bool _enforcing;
+        /// <summary> Steepest cut face (degrees from horizontal) a bucket-wheel cut may leave. ASSUMED limit for the demo (to be replaced by the geotech parameters), not a certified value. </summary>
+        public static double MaxCutSlopeDeg { get; set; } = 65.0;
+        /// <summary>
+        /// Steepest stable face (degrees) for a cut of <c>heightM</c> whose toe is at <c>toeZ</c>, at (x, y). Null = the constant <see cref="MaxCutSlopeDeg"/> only. The demo wires the bench-face stability
+        /// of the pit design (material strengths of the demo's own layers, pore pressure ratio, target Fs) in here, so a cut can never leave a face the model itself calls unstable.
+        /// </summary>
+        public Func<double, double, double, double, double> StableFaceDegFunc { get; set; }
+        /// <summary> the tangent of the steepest face the exact cut will leave at this place (the planner must plan with it, or the cut meets other ground than planned) </summary>
+        public double FaceLimitTan(double x, double y, double toeZ, double heightM)
+        {
+            double deg = MaxCutSlopeDeg;
+            if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d >= 0.0) deg = Math.Min(deg, Math.Max(d, 10.0)); }   // 0 = no angle holds: the flattest angle the check searches (10 degrees)
+            return Math.Tan(deg * Math.PI / 180.0);
+        }
+        /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
+        public int ProtectedLineRepairs { get; private set; }
+        /// <summary> times a belt repair inside an edit ended with the line still above its limit (rounds or grading limits used up) </summary>
+        public int RepairGiveUps { get; private set; }
+
+        /// <summary> the name of the first registered belt line that is above the belt limit now (null when none): what an edit left that its repair could not bring down </summary>
+        public string FirstUnrepairedLine()
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            foreach (var line in _protectedLines)
+                if (line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit)
+                    return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
+            return null;
+        }
+        /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
+        readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
+        public void ProtectLine(IReadOnlyList<Vector2> line, string name = null)
+        {
+            if (line == null) return;
+            if (name != null) _protectedNames[line] = name;
+            foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
+            _protectedLines.Add(line);
+        }
+        /// <summary> True if a tile under the line (exact segment test, 8 m margin) is among <paramref name="tiles"/>: only then can the edit have changed the line's ground. </summary>
+        internal bool LineInTiles(IReadOnlyList<Vector2> line, HashSet<int> tiles)
+        {
+            if (tiles.Count == 0 || line == null) return false;
+            const float margin = 8f;
+            foreach (int ti in tiles) {
+                float x0 = (ti % TilesX) * TileSize - margin, y0 = (ti / TilesX) * TileSize - margin, x1 = x0 + TileSize + 2 * margin, y1 = y0 + TileSize + 2 * margin;
+                for (int i = 0; i + 1 < line.Count; ++i)
+                    if (SegmentTouchesRect(line[i], line[i + 1], x0, y0, x1, y1)) return true;
+            }
+            return false;
+        }
+
+        /// <summary> exact test (Liang-Barsky): does the segment a-b touch the rectangle? </summary>
+        static bool SegmentTouchesRect(Vector2 a, Vector2 b, float x0, float y0, float x1, float y1)
+        {
+            float t0 = 0f, t1 = 1f, dx = b.X - a.X, dy = b.Y - a.Y;
+            bool Clip(float p, float q) { if (p == 0f) return q >= 0f; float r = q / p; if (p < 0f) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; }
+            return Clip(-dx, a.X - x0) && Clip(dx, x1 - a.X) && Clip(-dy, a.Y - y0) && Clip(dy, y1 - a.Y);
+        }
+
+        /// <summary> Grades a belt line again (up to 3 more passes) until its incline is within the belt limit; used after a belt was moved. </summary>
+        public void RepairProtectedLine(IReadOnlyList<Vector2> line)
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+            string tag = EarthworkTag;
+            for (int pass = 0; pass < 3 && line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit; ++pass) TerrainPlanner.GradeBeltLine(this, line);
+            EarthworkTag = tag;
+        }
+        /// <summary> belt repairs inside terrain edits, by the edit that triggered them (CarveSector, DumpHeap, GradeCorridor ...) </summary>
+        public readonly Dictionary<string, int> ProtectedRepairsBySource = new Dictionary<string, int>();
+        List<int> EnforceProtectedLines(HashSet<int> touched, [System.Runtime.CompilerServices.CallerMemberName] string source = null)
+        {
+            var res = new List<int>(touched);
+            if (_enforcing || _protectedLines.Count == 0) return res;
+            _enforcing = true;
+            try {
+                string tag = EarthworkTag;
+                double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+                // to a fixed point: repairing one belt changes the ground under others, so a line whose tiles an earlier repair touched is checked again (a line is only re-checked after another line's repair, so an unfixable line costs one round, not six)
+                var dirty = new HashSet<IReadOnlyList<Vector2>>();
+                foreach (var line in _protectedLines) if (line.Count >= 2 && LineInTiles(line, touched)) dirty.Add(line);
+                for (int round = 0; round < 6 && dirty.Count > 0; ++round) {
+                    var next = new HashSet<IReadOnlyList<Vector2>>();
+                    foreach (var line in _protectedLines) {
+                        if (!dirty.Contains(line) || TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) continue;
+                        // one grading pass can leave a steep stretch (corridor and batter limits): repeat until the line is within the limit, so no observable state is above it
+                        var changed = new HashSet<int>();
+                        for (int pass = 0; pass < 4; ++pass) {
+                            var t = TerrainPlanner.GradeBeltLine(this, line);
+                            res.AddRange(t); foreach (int ti in t) changed.Add(ti);
+                            if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
+                        }
+                        ++ProtectedLineRepairs;
+                        if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit) ++RepairGiveUps;   // the grading limits (corridor, batter) did not allow a repair: counted, and reported by FirstUnrepairedLine
+                        string key = (source ?? "?") + " -> " + (_protectedNames.TryGetValue(line, out var lname) ? lname : "belt");
+                        ProtectedRepairsBySource.TryGetValue(key, out int nrep); ProtectedRepairsBySource[key] = nrep + 1;
+                        foreach (var other in _protectedLines) if (!ReferenceEquals(other, line) && other.Count >= 2 && LineInTiles(other, changed)) next.Add(other);
+                    }
+                    dirty = next;
+                }
+                EarthworkTag = tag;
+            } finally { _enforcing = false; }
+            return res.Count == touched.Count ? res : new List<int>(new HashSet<int>(res));
+        }
+
         /// <summary>
         /// Bucket-wheel sickle cut into the 1 m height field. The wheel front edge reaches <paramref name="rOut"/> from the slewing axis, the wheel body starts at
         /// <paramref name="rIn"/>. Inside the sector [axis - lo, axis + hi] everything within rOut is cut down to <paramref name="floorZ"/> (at most
@@ -380,7 +522,8 @@ namespace LigniteDesktop
         {
             removedM3 = 0;
             var touched = new HashSet<int>();
-            if (Tiles == null || maxVolumeM3 <= 0.0) return new List<int>();
+            tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10: no cut face steeper than the stable limit
+            if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut) || !double.IsFinite(rIn) || !double.IsFinite(axis) || !double.IsFinite(lo) || !double.IsFinite(hi) || double.IsNaN(tanBatter)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
@@ -443,7 +586,7 @@ namespace LigniteDesktop
                 }
             }
             ExcavatedM3 += removedM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
 
@@ -477,10 +620,29 @@ namespace LigniteDesktop
         /// <summary> cuts refused because their result would be physically impossible (ground left overhanging the cut; owner rule 2026-12-15: impossible states
         /// are never applied). Nothing was changed for them and the grid did not take over. </summary>
         public long RefusedCuts { get; private set; }
-        /// <summary> strips a planner skipped because ground above the wheel's reach stands inside them (<see cref="ExactDigWorld.CertainlyOverhangs"/>): the cut
-        /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
+        /// <summary> strips a planner skipped because ground above the wheel's reach overhangs the cut even at the minimum pulled-back width (<c>rIn</c> + 2 m;
+        /// <see cref="ExactDigWorld.CertainlyOverhangs"/>); a strip that a radial pullback can still cut is counted in <see cref="PulledBackStrips"/> instead.
+        /// The face above the reach needs a machine on a higher bench </summary>
         public long UnreachableStrips { get; private set; }
         public void NoteUnreachableStrip() => ++UnreachableStrips;
+        /// <summary> strips whose outer radius was pulled back radially in front of ground above the wheel's reach so the reachable bench face still cuts cleanly without overhanging </summary>
+        public long PulledBackStrips { get; private set; }
+        public void NotePulledBackStrip() => ++PulledBackStrips;
+        /// <summary> intermediate ExactBoolean overhang refusals that triggered a radial pullback retry (counted separately from final per-strip <see cref="RefusedCuts"/>) </summary>
+        public long PullbackRetries { get; private set; }
+        public void NotePullbackRetry() => ++PullbackRetries;
+        DigCutRecord _pendingRefusal;
+        /// <summary> true if the most recent <see cref="Carve"/> call with <c>deferRefusalCount: true</c> was refused </summary>
+        internal bool HasPendingRefusal => _pendingRefusal != null;
+        /// <summary> commits a deferred strip refusal once all radial pullback retries were exhausted (counts exactly 1 in <see cref="RefusedCuts"/>).
+        /// A refusal that a later pullback retry resolved is never committed: the next <see cref="Carve"/> drops it, so it appears neither in <see cref="DigLog"/> nor in <see cref="RefusedCuts"/>
+        /// (only <see cref="PullbackRetries"/> counts it) </summary>
+        internal void CommitPendingRefusal()
+        {
+            var rec = _pendingRefusal;
+            _pendingRefusal = null;
+            if (rec != null) Log(rec);
+        }
         public string LastRefusalReason { get; private set; } = "";
 
         /// <summary> one line for the UI and the logs </summary>
@@ -490,6 +652,8 @@ namespace LigniteDesktop
             if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
             if (GridCuts > 0) s += $", {GridCuts} grid cuts";
             if (RefusedCuts > 0) s += $", {RefusedCuts} cuts REFUSED (last: {LastRefusalReason})";
+            if (PulledBackStrips > 0) s += $", {PulledBackStrips} strips pulled back (face above reach)";
+            if (PullbackRetries > 0) s += $", {PullbackRetries} pullback retries";
             if (UnreachableStrips > 0) s += $", {UnreachableStrips} strips skipped (ground above the reach)";
             if (UndercutCuts > 0) s += $", {UndercutCuts} cuts left an UNDERCUT ({UndercutColumns} columns; the no-overhang check missed them)";
             if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";
@@ -522,7 +686,7 @@ namespace LigniteDesktop
             int q = Math.Clamp((int)Math.Round((Math.Max(z, ZMin + 1.0) - ZMin) / span * 32767.0), 0, 32767);
             double stored = ZMin + q * (span / 32767.0);
             if (stored >= cur) return false;
-            ushort[] tile = WritableTile(tileIdx);
+            ushort[] tile = WritableTile(tileIdx, fromExactWorld: !book);
             drop = cur - stored;
             if (book) AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
             tile[cell] = (ushort)((q << 1) | 1);
@@ -535,8 +699,9 @@ namespace LigniteDesktop
         /// height-grid cut <see cref="CarveSector"/>. Same arguments and result as CarveSector. If the Boolean is refused or not clean, nothing of it is kept and the cut is
         /// made on the grid (logged as a fall-back). Every call is logged in <see cref="DigLog"/>. <paramref name="maxVolumeM3"/> limits only the grid cut; the Boolean cut takes the whole envelope.
         /// </summary>
-        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
+        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity, bool deferRefusalCount = false)
         {
+            _pendingRefusal = null;
             var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid,
                 Px = px, Py = py, Axis = axis, Lo = lo, Hi = hi, RIn = rIn, ROut = rOut, FloorZ = floorZ, Window = maxWindow, TanBatter = tanBatter };
             List<int> touched;
@@ -544,15 +709,22 @@ namespace LigniteDesktop
             bool exactTried = false;
             if (DigMode == DigMode.ExactBoolean && Tiles != null && double.IsInfinity(maxVolumeM3)) {
                 exactTried = true;
+                tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10 on the exact path too: no cut face steeper than the stable limit
+                rec.TanBatter = tanBatter;
                 ExactWorld ??= new ExactDigWorld(this);
                 var set = new HashSet<int>();
                 rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
-                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double booked)) {
+                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, ref rec, set, out double booked)) {
                     removedM3 = booked;
                     Log(rec);
-                    return new List<int>(set);
+                    return EnforceProtectedLines(set);   // invariant I2 on the exact path too: a belt beside the cut is graded before the call returns
                 }
-                if (rec.Refused) { rec.UsedMode = DigMode.ExactBoolean; Log(rec); return new List<int>(); }   // impossible result: nothing applied, no grid fall-back
+                if (rec.Refused) {
+                    rec.UsedMode = DigMode.ExactBoolean;
+                    if (deferRefusalCount) _pendingRefusal = rec;
+                    else Log(rec);
+                    return new List<int>();
+                }   // impossible result: nothing applied, no grid fall-back
                 rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -591,9 +763,9 @@ namespace LigniteDesktop
         {
             heightM = 0;
             placedLooseM3 = 0;
-            if (volume > 0) SpoilRequestedLooseM3 += volume;
+            if (volume > 0 && double.IsFinite(volume)) SpoilRequestedLooseM3 += volume;   // an infinite volume must not reach the request book (I7)
             var touched = new HashSet<int>();
-            if (Tiles == null || volume < 1.0) return new List<int>();
+            if (Tiles == null || !(volume >= 1.0) || !double.IsFinite(volume) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
             heightM = Math.Pow(3.0 * volume * tanRepose * tanRepose / Math.PI, 1.0 / 3.0);
             double r = Math.Min(250.0, heightM / tanRepose);
             double span = Math.Max(1.0, ZMax - ZMin);
@@ -621,7 +793,7 @@ namespace LigniteDesktop
                 }
             }
             SpoilLooseM3 += placedLooseM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary> Takes back part of a dump request that the terrain could not place and the caller keeps in its buffer, so the request books count only what is finally dumped </summary>
@@ -638,6 +810,30 @@ namespace LigniteDesktop
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose)
             => DumpTerrace(cx, cy, targetZ, volume, tanRepose, out _);
 
+        /// <summary> half width (m) around a protected belt line where no spoil is dumped: the 6 m corridor of the belt grading plus a margin </summary>
+        public const double BeltKeepOutM = 8.0;
+        List<(float ax, float ay, float bx, float by)> ProtectedSegmentsNear(double x0, double y0, double x1, double y1)
+        {
+            List<(float, float, float, float)> res = null;
+            foreach (var l in _protectedLines) for (int i = 0; i + 1 < l.Count; ++i) {
+                Vector2 a = l[i], b = l[i + 1];
+                if (Math.Max(a.X, b.X) < x0 || Math.Min(a.X, b.X) > x1 || Math.Max(a.Y, b.Y) < y0 || Math.Min(a.Y, b.Y) > y1) continue;
+                (res ??= new List<(float, float, float, float)>()).Add((a.X, a.Y, b.X, b.Y));
+            }
+            return res;
+        }
+        static bool InKeepOut(List<(float ax, float ay, float bx, float by)> segs, double px, double py)
+        {
+            double r2 = BeltKeepOutM * BeltKeepOutM;
+            foreach (var sg in segs) {
+                double dx = sg.bx - sg.ax, dy = sg.by - sg.ay, l2 = dx * dx + dy * dy;
+                double t = l2 > 1e-9 ? Math.Clamp(((px - sg.ax) * dx + (py - sg.ay) * dy) / l2, 0.0, 1.0) : 0.0;
+                double qx = px - (sg.ax + t * dx), qy = py - (sg.ay + t * dy);
+                if (qx * qx + qy * qy <= r2) return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Deposits up to <paramref name="volume"/> m3 of loose spoil as an engineered flat-topped dump terrace
         /// capped at <paramref name="targetZ"/> with a <paramref name="tanRepose"/> outer batter slope.
@@ -649,9 +845,9 @@ namespace LigniteDesktop
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
         {
             placedLooseM3 = 0;
-            if (volume > 0) SpoilRequestedLooseM3 += volume;
+            if (volume > 0 && double.IsFinite(volume)) SpoilRequestedLooseM3 += volume;   // an infinite volume must not reach the request book (I7)
             var touched = new HashSet<int>();
-            if (Tiles == null || volume < 0.5) return new List<int>();
+            if (Tiles == null || !(volume >= 0.5) || !double.IsFinite(volume) || !double.IsFinite(targetZ) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
 
             double tanR = Math.Max(0.15, tanRepose);
             double capZ = Math.Min(ZMax, targetZ);
@@ -692,6 +888,8 @@ namespace LigniteDesktop
             var actDist = new List<double>(nx * ny / 2);
             double zMinLocal = capZ;
             double zMinBoundary = capZ;
+            // keep-out: spoil is never dumped onto a belt corridor (invariant I2 at the point of change); what does not fit elsewhere goes back to the caller as unplaced volume
+            var keepOut = ProtectedSegmentsNear(x0 - BeltKeepOutM, y0 - BeltKeepOutM, x1 + BeltKeepOutM, y1 + BeltKeepOutM);
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - cy;
                 int ty = y / TileSize;
@@ -706,6 +904,7 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
                     if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
                     if (cur >= capZ) continue;
+                    if (keepOut != null && InKeepOut(keepOut, x + 0.5, y + 0.5)) continue;
                     if (cur < zMinLocal) zMinLocal = cur;
                     actX.Add(x);
                     actY.Add(y);
@@ -769,7 +968,89 @@ namespace LigniteDesktop
             }
             placedLooseM3 = placed;
             SpoilLooseM3 += placed;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
+        }
+
+        /// <summary> bank m3 cut by access roads and stand planums (<see cref="GradeCorridor"/>); internal earthworks, not part of <see cref="ExcavatedM3"/> and not on the belts </summary>
+        public double EarthworkCutM3 { get; private set; }
+        /// <summary> Label the callers set while they grade ("belt", "stand", "road", "ramp", "dumpshift"); the books are split by it in <see cref="EarthworkBySource"/>. </summary>
+        public string EarthworkTag { get; set; }
+        /// <summary> Cut and fill m3 by <see cref="EarthworkTag"/>: where the earthworks come from. </summary>
+        public Dictionary<string, (double cut, double fill)> EarthworkBySource { get; } = new Dictionary<string, (double cut, double fill)>();
+        /// <summary> m3 filled by access roads and stand planums; the fill is taken from the nearby cuts, so cut and fill are booked as a net volume change of the terrain </summary>
+        public double EarthworkFillM3 { get; private set; }
+
+        /// <summary>
+        /// Grades a corridor: every cell within <paramref name="halfWidthM"/> of the polyline <paramref name="centre"/> is set to the profile height
+        /// <paramref name="zAtVertex"/> (linear between the vertices), and outside it a batter climbs (cut, ground above the level) or descends (fill, ground below it)
+        /// with the slopes <paramref name="tanCut"/> / <paramref name="tanFill"/> until it meets the ground. A single vertex grades a disc (a stand planum).
+        /// The volumes are booked in <see cref="EarthworkCutM3"/> / <see cref="EarthworkFillM3"/>. Returns the touched tile indices.
+        /// </summary>
+        public List<int> GradeCorridor(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex, double halfWidthM, double tanCut, double tanFill,
+            out double cutM3, out double fillM3, double maxBatterM = 90.0)
+        {
+            cutM3 = 0.0; fillM3 = 0.0;
+            var touched = new HashSet<int>();
+            if (Tiles == null || centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
+            if (!double.IsFinite(halfWidthM) || !double.IsFinite(tanCut) || !double.IsFinite(tanFill)) return new List<int>();   // invariant I7
+            for (int ci = 0; ci < centre.Count; ++ci) if (!double.IsFinite(zAtVertex[ci]) || !float.IsFinite(centre[ci].X) || !float.IsFinite(centre[ci].Y)) return new List<int>();
+            double reach = halfWidthM + maxBatterM;
+            double span = Math.Max(1.0, ZMax - ZMin);
+            double tc = Math.Max(0.05, tanCut), tf = Math.Max(0.05, tanFill);
+
+            // nearest point of the polyline per cell: one pass over the bounding box of each segment (a long belt must not scan the box of the whole line)
+            var best = new Dictionary<long, (double d2, double z)>();
+            int nSeg = Math.Max(1, centre.Count - 1);
+            int wMax = (int)WidthMetres - 1, hMax = (int)HeightMetres - 1;
+            for (int i = 0; i < nSeg; ++i) {
+                Vector2 pa = centre[i], pb = centre.Count == 1 ? centre[0] : centre[i + 1];
+                double za = zAtVertex[i], zb = centre.Count == 1 ? za : zAtVertex[i + 1];
+                double ax = pa.X, ay = pa.Y, bx = pb.X - ax, by = pb.Y - ay;
+                double l2 = bx * bx + by * by;
+                int x0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.X, pb.X) - reach)), x1 = Math.Min(wMax, (int)Math.Ceiling(Math.Max(pa.X, pb.X) + reach));
+                int y0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.Y, pb.Y) - reach)), y1 = Math.Min(hMax, (int)Math.Ceiling(Math.Max(pa.Y, pb.Y) + reach));
+                for (int y = y0; y <= y1; ++y) {
+                    double py = y + 0.5;
+                    for (int x = x0; x <= x1; ++x) {
+                        double px = x + 0.5;
+                        double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
+                        double qx = px - (ax + t * bx), qy = py - (ay + t * by);
+                        double d2 = qx * qx + qy * qy;
+                        if (d2 > reach * reach) continue;
+                        long key = (long)y * 1_000_003L + x;
+                        double zc = za + t * (zb - za);
+                        if (!best.TryGetValue(key, out var cur0) || d2 < cur0.d2) best[key] = (d2, zc);
+                    }
+                }
+            }
+            foreach (var kv in best) {
+                int y = (int)(kv.Key / 1_000_003L), x = (int)(kv.Key % 1_000_003L);
+                double d = Math.Sqrt(kv.Value.d2), zc = kv.Value.z;
+                int ty = y / TileSize, tx = x / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                int tileIdx = ty * TilesX + tx;
+                if (Tiles[tileIdx] == null) continue;
+                int cell = row * TileSize + (x - tx * TileSize);
+                double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                double target;
+                if (d <= halfWidthM) target = zc;
+                else if (cur > zc) target = Math.Min(cur, zc + (d - halfWidthM) * tc);
+                else target = Math.Max(cur, zc - (d - halfWidthM) * tf);
+                int q = Math.Clamp((int)Math.Round((target - ZMin) / span * 32767.0), 0, 32767);
+                double stored = ZMin + q * (span / 32767.0);
+                if (Math.Abs(stored - cur) <= 1e-9) continue;
+                ushort[] tile = WritableTile(tileIdx);
+                _recording?.Add(tileIdx, cell, tile[cell]);
+                if (stored < cur) cutM3 += cur - stored; else fillM3 += stored - cur;
+                tile[cell] = (ushort)((q << 1) | 1);
+                touched.Add(tileIdx);
+            }
+            EarthworkCutM3 += cutM3;
+            EarthworkFillM3 += fillM3;
+            var tag = EarthworkTag ?? "other";
+            EarthworkBySource.TryGetValue(tag, out var acc);
+            EarthworkBySource[tag] = (acc.cut + cutM3, acc.fill + fillM3);
+            return EnforceProtectedLines(touched);   // stands, roads and ramps can also change the ground under a belt (invariant I2)
         }
 
         // ---- terrain edits with undo and the original surface (for the cut/fill difference map) ----
@@ -781,6 +1062,19 @@ namespace LigniteDesktop
         public void CaptureOriginal() { Original = Clone(); }
 
         TerrainEdit _recording;
+        /// <summary> true while an edit is recording (<see cref="BeginEdit"/> .. <see cref="EndEdit"/>) </summary>
+        public bool Recording => _recording != null;
+
+        /// <summary> the books of the earthwork (m3, by source) at one moment; <see cref="RestoreEarthwork"/> puts them back after an edit was undone </summary>
+        public (double cut, double fill, Dictionary<string, (double cut, double fill)> bySource) SnapshotEarthwork()
+            => (EarthworkCutM3, EarthworkFillM3, new Dictionary<string, (double cut, double fill)>(EarthworkBySource));
+
+        public void RestoreEarthwork((double cut, double fill, Dictionary<string, (double cut, double fill)> bySource) snap)
+        {
+            EarthworkCutM3 = snap.cut; EarthworkFillM3 = snap.fill;
+            EarthworkBySource.Clear();
+            foreach (var kv in snap.bySource) EarthworkBySource[kv.Key] = kv.Value;
+        }
 
         /// <summary> start recording the cell writes of the next terrain operations; <see cref="EndEdit"/> returns the undo record </summary>
         public void BeginEdit(string label)
@@ -823,7 +1117,7 @@ namespace LigniteDesktop
             SpoilLooseM3 -= e.SpoilDelta;
             for (int i = 0; i < RemovedByClass.Length; ++i) RemovedByClass[i] -= e.RemovedDelta[i];
             e.Undone = true;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);   // invariant I2: restoring old ground beside a belt that has been moved since must not leave it above its limit
         }
 
         /// <summary>
@@ -893,7 +1187,7 @@ namespace LigniteDesktop
             }
             ExcavatedM3 += removedM3;
             SpoilLooseM3 += filledM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary>
@@ -994,7 +1288,7 @@ namespace LigniteDesktop
             ExcavatedM3 += removedM3;
             RemovedWithoutBeltM3 += removedM3;
             SpoilLooseM3 += filledM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         public static int? FindLargestCachedKm()
@@ -1007,14 +1301,15 @@ namespace LigniteDesktop
             return null;
         }
 
-        public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null)
+        public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null, int centreEastingKm = 324, int centreNorthingKm = 5642)
         {
-            int e0 = 324 - tilesKm / 2, n0 = 5642 - tilesKm / 2;
+            // the centre defaults to the Hambach pit; another pit (a second terrain block for checks) is a different centre, with its own cache file
+            int e0 = centreEastingKm - tilesKm / 2, n0 = centreNorthingKm - tilesKm / 2;
             string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_dgm1");
             Directory.CreateDirectory(cacheDir);
 
             // 1. packed cache of the whole block: no GeoTIFF decoding, no network, a few seconds from disk
-            string packedPath = Path.Combine(cacheDir, $"hambach_{tilesKm}km_packed_v2.g3dgm");
+            string packedPath = Path.Combine(cacheDir, (centreEastingKm == 324 && centreNorthingKm == 5642 ? $"hambach_{tilesKm}km_packed_v2.g3dgm" : $"block_{centreEastingKm}_{centreNorthingKm}_{tilesKm}km_packed_v2.g3dgm"));
             if (File.Exists(packedPath)) {
                 try {
                     progress?.Invoke($"Reading cached {tilesKm}x{tilesKm} km block from disk ...");
