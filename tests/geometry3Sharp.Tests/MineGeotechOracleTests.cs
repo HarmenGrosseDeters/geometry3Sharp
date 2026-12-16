@@ -1297,7 +1297,8 @@ namespace geometry3Sharp.Tests
                 return;
             }
             var heads = SolveHeads(mesh, 17.0, 10.0, true); var pore = PoreFromHeads(mesh, heads);
-            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            double nuP = double.Parse(Environment.GetEnvironmentVariable("G3_S21_NU") ?? "0.3", System.Globalization.CultureInfo.InvariantCulture);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, nuP), mesh.Tets.Count).ToList();
             SlopeStability3D.ExperimentNoApexClamp = Environment.GetEnvironmentVariable("G3_S21_NOAPEX") == "1";
             if (double.TryParse(Environment.GetEnvironmentVariable("G3_S20_SINGLE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var single))
             {
