@@ -615,7 +615,7 @@ A procedural case, not real data: no ABC or Thingi pair reaches a hub fallback (
 
 - Input: a capped cylinder (radius 0.5, height 1, `Slices` = n, fan caps) rotated by 37 degrees about (1, 2, 3), minus a box cutting its rim (centre (0.7, 0, 0.1), half sizes (0.3, 0.2, 0.2), same rotation); `SolidBooleanPipeline` with `InputGrid` = 2^-14, Difference.
 - Cause: the snap makes thousands of small exactly coplanar groups at the hub, the path choice falls back with `path_choice_fallback_hub` = 1, and every proxy used to query the whole star of its hub (quadratic).
-- Before the fix (#2767): compute 1.7 s at n = 8000, 5 s at 16000, 65 s at 32000 (4 cores). After, on master 99a6d458e: 1.9 s, 1.4 s and 3.4 s (128k triangles at n = 32000); n = 64000 ends in `OpenInput` after the snap (a separate effect of the grid, not a time problem).
+- Timing: the #2767 description reports 65 s at n = 32000 before the fix and about 1 s after (single runs, 4 cores, as reported there). No program in this repository reproduces the figures, so they are not repeated per n here.
 - Check: the result hash equals the one with the old path (`ArrangementLinearCoplanarPairs` on, hook `NoHubFallbackToLegacyOnThisThread`); the tests are `ExactMeshBooleanHubFallbackTests`.
 
 ## Open Boolean Benchmark runner
