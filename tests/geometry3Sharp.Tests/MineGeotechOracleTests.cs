@@ -1600,7 +1600,7 @@ namespace geometry3Sharp.Tests.LockingStudy
                 foreach (string mode in elem == "both" ? new[] { "std", "avg" } : elem.Split('+'))
                 {
                     var r = cut ? Run(90.0, 3.0, h, 2.5, mode) : Run(10.0, 1.0, h, 5.0, mode);
-                    Console.WriteLine($"S25 {p[0]} hMin {h} {mode}: F={r.f:F4} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
+                    Console.WriteLine($"S25 {p[0]} hMin {h} {mode}: F={r.f:F4} Fexact={r.f:R} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
                 }
             }
         }
