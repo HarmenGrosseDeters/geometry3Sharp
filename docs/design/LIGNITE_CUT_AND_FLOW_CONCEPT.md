@@ -155,7 +155,7 @@ Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourl
 | B2 | Strips of one slice: the sum of the removed volumes equals one cut of the whole slice to 1e-9 relative; no cell left above the slice floor in the footprint | gap of 1e-3 rad between strips; overlapping strips |
 | B3 | `FootprintMaxZ` against brute force (1 cm sampling plus all chunk vertices) on 50 random procedural terrains and footprints, including footprints across chunk seams | vertices only (no edge crossings); polygon without corners |
 | B4 | Tall face 10 m above `zReach`: block rejected at plan time, 0 m3 dug, the coverage layer lists the slice | check only the first slice |
-| B5 | Invariance: translation by whole chunks and a 500 m datum shift, 2^k scale of the terrain heights, gives the same accepted blocks and volumes bit for bit | footprint maximum in world coordinates without a local origin |
+| B5 | Invariance: translation by whole chunks and a 500 m datum shift, a uniform 2^k scale of the whole scene (positions, heights, radii, δ) gives the same accepted blocks and volumes bit for bit | footprint maximum in world coordinates without a local origin |
 | B6 | Determinism: the block plan of a stand is the same in parallel and serial and on repeated runs | |
 | B7 | 24 h UI-matched Hambach run: 0 overhang refusals, 0 strips skipped mid-run, face-fin detector 0 hits or each hit on a block edge, mined volume per day reported against the baseline | (run check, section 6 V1 to V3) |
 
