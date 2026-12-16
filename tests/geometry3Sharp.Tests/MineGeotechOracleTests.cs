@@ -1252,6 +1252,22 @@ namespace geometry3Sharp.Tests
         static LimitEquilibrium.Profile Prof(Func<double, double, double> pore) => new LimitEquilibrium.Profile { H = H, Beta = Math.Atan(0.5), Gamma = 20, Cu = 10, Floor = -10, PhiDeg = 25, PoreKPa = pore };
 
         [Fact]
+        public void ClipTensionToZero_KeepsCompression_AndRemovesTension()
+        {
+            // principal stresses (-3, +2 in plane, -1 along z), rotated about z by 30 degrees: the +2 must become 0, the compressive ones stay
+            double c = Math.Cos(Math.PI / 6), s2 = Math.Sin(Math.PI / 6);
+            double xx = -3 * c * c + 2 * s2 * s2, yy = -3 * s2 * s2 + 2 * c * c, xy = (-3 - 2) * c * s2;
+            var sig = new[] { xx, yy, -1.0, xy, 0.0, 0.0 };
+            SlopeStability3D.ClipTensionToZero(sig, 0);
+            Assert.Equal(-4.0, sig[0] + sig[1] + sig[2], 9);          // trace: -3 + 0 - 1
+            Assert.Equal(0.0, sig[0] * sig[1] - sig[3] * sig[3], 9);   // in-plane principal stresses (-3, 0): determinant 0
+            Assert.Equal(-1.0, sig[2], 9);
+            var compOnly = new[] { -30.0, -10.0, -20.0, 0.5, 0.2, 0.1 }; var copy = (double[])compOnly.Clone();
+            SlopeStability3D.ClipTensionToZero(compOnly, 0);
+            Assert.Equal(copy, compOnly);                               // a compressive state is untouched
+        }
+
+        [Fact]
         public void Canary_C1_NoFlow_HeadIsConstant_AndBishopWithTheGridEqualsTheAnalyticHydrostaticField()
         {
             var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, Math.Atan(0.5) * 180 / Math.PI, 1.0, 2.5, 5.0, 4, 8);
@@ -1282,16 +1298,18 @@ namespace geometry3Sharp.Tests
             }
             var heads = SolveHeads(mesh, 17.0, 10.0, true); var pore = PoreFromHeads(mesh, heads);
             var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            SlopeStability3D.ExperimentNoApexClamp = Environment.GetEnvironmentVariable("G3_S21_NOAPEX") == "1";
             if (double.TryParse(Environment.GetEnvironmentVariable("G3_S20_SINGLE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var single))
             {
                 double minAsp = double.MaxValue, maxAsp = 0; foreach (var t in mesh.Tets) { var q = new[] { mesh.Vertices[t.a], mesh.Vertices[t.b], mesh.Vertices[t.c], mesh.Vertices[t.d] }; double mn = double.MaxValue, mx = 0; for (int a = 0; a < 4; a++) for (int b = a + 1; b < 4; b++) { double e = q[a].Distance(q[b]); mn = Math.Min(mn, e); mx = Math.Max(mx, e); } minAsp = Math.Min(minAsp, mx / mn); maxAsp = Math.Max(maxAsp, mx / mn); }
                 Console.WriteLine($"S21 mesh hMin {hMin}: tets {mesh.Tets.Count}, edge ratio per tet min {minAsp:F2} max {maxAsp:F2}");
-                var rs = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 1, 0.0 != 0 ? 0 : single, Console.WriteLine);
+                var rs = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 1, single, Console.WriteLine, Environment.GetEnvironmentVariable("G3_S21_TC") == "1");
                 Console.WriteLine($"S21 single trial F {single} failX {failX}: ok {rs.Ok} it {rs.Iterations} yielded {rs.YieldedTets} maxDisp {rs.MaxDisplacementM:E3} {rs.Error}");
                 return;
             }
-            var d = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 4);
-            var w = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, pore, 4000, 1e-3, 0.01, false, failX, 4);
+            bool tc = Environment.GetEnvironmentVariable("G3_S21_TC") == "1";
+            var d = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 4, 0.0, null, tc);
+            var w = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, pore, 4000, 1e-3, 0.01, false, failX, 4, 0.0, null, tc);
             Console.WriteLine($"S203 FE hMin {hMin} failX {failX} tets {mesh.Tets.Count}: dry {d.StrengthReductionFactor:F4} (ok {d.Ok}, it {d.Iterations}) wet {w.StrengthReductionFactor:F4} (ok {w.Ok}, it {w.Iterations}) {d.SolveMs + w.SolveMs:F0} ms");
         }
 

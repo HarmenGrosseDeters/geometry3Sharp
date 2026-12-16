@@ -2349,6 +2349,34 @@ namespace LigniteDesktop
 
         static readonly (int a, int b)[] P2Edges = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
 
+        /// <summary> Rankine tension cut-off (docs section 21, opt-in): the tensile principal stresses of the stress at <paramref name="o"/> (xx yy zz xy yz zx, tension positive) are set to zero, the compressive ones are kept. </summary>
+        /// <summary> diagnostic only (docs section 21): do not clamp the mean stress at the Drucker-Prager apex (the deviatoric stress is still returned to zero) </summary>
+        internal static bool ExperimentNoApexClamp;
+        internal static void ClipTensionToZero(double[] sig, int o)
+        {
+            double pm = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, s0 = sig[o] - pm, s1 = sig[o + 1] - pm, s2 = sig[o + 2] - pm;
+            double j2 = 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + sig[o + 3] * sig[o + 3] + sig[o + 4] * sig[o + 4] + sig[o + 5] * sig[o + 5];
+            if (pm + 1.1547005383792515 * Math.Sqrt(Math.Max(0.0, j2)) <= 0.0) return;   // no tensile principal stress possible
+            var A = new double[3, 3] { { sig[o], sig[o + 3], sig[o + 5] }, { sig[o + 3], sig[o + 1], sig[o + 4] }, { sig[o + 5], sig[o + 4], sig[o + 2] } };
+            var V = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            for (int sweep = 0; sweep < 20; sweep++)
+            {
+                double off = A[0, 1] * A[0, 1] + A[0, 2] * A[0, 2] + A[1, 2] * A[1, 2];
+                if (off < 1e-24 * (1.0 + A[0, 0] * A[0, 0] + A[1, 1] * A[1, 1] + A[2, 2] * A[2, 2])) break;
+                for (int pp = 0; pp < 2; pp++) for (int q = pp + 1; q < 3; q++)
+                {
+                    if (Math.Abs(A[pp, q]) < 1e-300) continue;
+                    double th = (A[q, q] - A[pp, pp]) / (2.0 * A[pp, q]), t = Math.Sign(th == 0.0 ? 1.0 : th) / (Math.Abs(th) + Math.Sqrt(th * th + 1.0)), c = 1.0 / Math.Sqrt(t * t + 1.0), sn = t * c;
+                    for (int r = 0; r < 3; r++) { double a1 = A[r, pp], a2 = A[r, q]; A[r, pp] = c * a1 - sn * a2; A[r, q] = sn * a1 + c * a2; }
+                    for (int r = 0; r < 3; r++) { double a1 = A[pp, r], a2 = A[q, r]; A[pp, r] = c * a1 - sn * a2; A[q, r] = sn * a1 + c * a2; }
+                    for (int r = 0; r < 3; r++) { double v1 = V[r, pp], v2 = V[r, q]; V[r, pp] = c * v1 - sn * v2; V[r, q] = sn * v1 + c * v2; }
+                }
+            }
+            double[] lam = { Math.Min(A[0, 0], 0.0), Math.Min(A[1, 1], 0.0), Math.Min(A[2, 2], 0.0) };
+            double Comp(int i, int j) { double sum = 0.0; for (int k = 0; k < 3; k++) sum += lam[k] * V[i, k] * V[j, k]; return sum; }
+            sig[o] = Comp(0, 0); sig[o + 1] = Comp(1, 1); sig[o + 2] = Comp(2, 2); sig[o + 3] = Comp(0, 1); sig[o + 4] = Comp(1, 2); sig[o + 5] = Comp(0, 2);
+        }
+
         /// <summary> the cap rules of the P2 solver: refused if a trial ended at the cap or the last converged trial used more than 90 % of its cap; limited (flagged) above 75 % </summary>
         public static (bool refused, bool limited) ClassifyCapUse(int lastConvergedIterations, int capOfThatTrial, bool anyCapFailure)
         {
@@ -2367,7 +2395,7 @@ namespace LigniteDesktop
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
@@ -2480,6 +2508,7 @@ namespace LigniteDesktop
             var sig = new double[nt * 24]; var disp = new double[ndof];
             var rFree = new double[freeCount]; var dFree = new double[freeCount]; var fInt = new double[ndof]; var elemF = new double[nt * 30];
             int capNow = maxIterations; bool capHit = false;
+            int apexCount = 0;
             bool TrialOnce(double F, out int iters, out int yielded, out double maxDisp)
             {
                 Array.Clear(sig, 0, sig.Length); Array.Clear(disp, 0, disp.Length);
@@ -2554,17 +2583,19 @@ namespace LigniteDesktop
                             double tr = exx + eyy + ezz;
                             sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz;
                             sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
+                            if (tensionCutoff) ClipTensionToZero(sig, o);
                             double p = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0;
                             double s0 = sig[o] - p, s1 = sig[o + 1] - p, s2 = sig[o + 2] - p, s3 = sig[o + 3], s4 = sig[o + 4], s5 = sig[o + 5];
                             double q = Math.Sqrt(Math.Max(0.0, 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + s3 * s3 + s4 * s4 + s5 * s5));
                             double target = kk[c] - 3.0 * alpha[c] * p;
                             if (q > target) {
                                 ++yLocal;
-                                if (target < 0.0 && alpha[c] > 0.0) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
+                                if (target < 0.0 && alpha[c] > 0.0 && trace != null) System.Threading.Interlocked.Increment(ref apexCount);
+                                if (target < 0.0 && alpha[c] > 0.0 && !ExperimentNoApexClamp) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
                                 else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
                             }
                         }
-                        if (yLocal > 0 && trace != null && it == 50) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2}"); }
+                        if (yLocal > 0 && trace != null && it == 50) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2} apexReturnsSoFar {apexCount}"); }
                         if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
                     });
                     yielded = yieldedNow;
