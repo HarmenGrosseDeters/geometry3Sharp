@@ -501,3 +501,11 @@ FE dry 1.5178 (hMin 1.25: 1.6396), FE wet 1.2359, Bishop dry 1.6197, Bishop wet 
 
 
 Known limits after review (head a54fd4c7): cells of the 0.25 m pore grid not covered by a tet return u = 0 silently (only points below ground are sampled by Bishop; the test now asserts the FE solve is Ok and that the heads stay between the boundary values); the clipped P1 u is interpolated linearly, which overestimates u slightly next to the phreatic surface.
+
+### 20.3 Pre-registration: why does the FE / Bishop agreement vanish under refinement? (coordinator request, before the runs)
+
+Observed FE dry factor against hMin: 2.5: 1.5711, 1.25: 1.6396, 0.625: 1.5178 (non-monotone), Bishop dry 1.6197 (circle search grid step H/4). Hypotheses:
+- A (FE converges): with a third level (hMin 0.4) FE dry and wet continue to a stable value; then the bands are re-registered on that converged value with the cause named.
+- B (decision artefact): the non-monotone dry value comes from the failure decision (criterion B, factor 50) or the cap, not from the mesh; check by rerunning hMin 0.625 dry with criterion B off (failX 0) and cap 4000, and with failX 200.
+- C (Bishop is mesh-insensitive by construction, only its circle search can differ): rerun Bishop dry and wet with a finer circle search (step H/8) and 600 slices; kill rule for C: the Bishop values move by less than 1 %, otherwise the search is the weak point.
+Kill/decision rules before the runs: A is accepted if FE dry changes by less than 2 % from hMin 0.625 to 0.4 and FE wet by less than 3 %; if FE keeps falling by more than 2 % the cause is "FE not converged at these sizes, cause not understood". The standard linear-tet locking suspect does not apply to the P2 element used here; stated as untested, not assumed.

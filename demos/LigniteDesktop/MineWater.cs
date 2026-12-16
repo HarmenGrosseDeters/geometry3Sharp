@@ -3063,19 +3063,19 @@ namespace LigniteDesktop
         }
 
         /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
-        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best, Func<Profile, double, double, double, int, double> factor = null)
+        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best, Func<Profile, double, double, double, int, double> factor = null, int gridDivisor = 4, int slices = 120)
         {
             factor ??= CircleMomentFactor;
             best = null; double bestF = double.PositiveInfinity, bestMono = double.PositiveInfinity;
-            double step = p.H / 4;
+            double step = p.H / gridDivisor; int scale = gridDivisor / 4;
             var cells = new List<(double F, double cx, double cz, double r)>();
-            for (int i = 0; i <= 100; i++)
-                for (int j = 0; j <= 80; j++)
-                    for (int k = 0; k <= 80; k++)
+            for (int i = 0; i <= 100 * scale; i++)
+                for (int j = 0; j <= 80 * scale; j++)
+                    for (int k = 0; k <= 80 * scale; k++)
                     {
                         double cx = -2 * p.H + i * step, cz = 0.1 * p.H + j * step, r = 0.5 * p.H + k * step;
                         if (cz - r < p.Floor) continue;
-                        double F = factor(p, cx, cz, r, 120);
+                        double F = factor(p, cx, cz, r, slices);
                         if (!double.IsNaN(F)) cells.Add((F, cx, cz, r));
                     }
             cells.Sort((u, v) => u.F.CompareTo(v.F));
@@ -3090,7 +3090,7 @@ namespace LigniteDesktop
             double Eval(double[] v)
             {
                 if (v[2] <= 0) return 1e9;
-                double F = factor(p, v[0], v[1], v[2], 600);
+                double F = factor(p, v[0], v[1], v[2], Math.Max(600, 5 * slices));
                 return double.IsNaN(F) ? 1e9 : F;
             }
             foreach (var s in starts)

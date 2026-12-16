@@ -1265,6 +1265,28 @@ namespace geometry3Sharp.Tests
             Assert.InRange(fg / fa, 0.99, 1.01);
         }
 
+        [Fact]
+        public void Probe_Section20_3()
+        {
+            if (Environment.GetEnvironmentVariable("G3_S20_PROBE") == null) return;
+            string mode = Environment.GetEnvironmentVariable("G3_S20_PROBE");
+            double hMin = double.Parse(Environment.GetEnvironmentVariable("G3_E1_H") ?? "0.625", System.Globalization.CultureInfo.InvariantCulture);
+            double failX = double.Parse(Environment.GetEnvironmentVariable("G3_S20_FAILX") ?? "50", System.Globalization.CultureInfo.InvariantCulture);
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, Math.Atan(0.5) * 180 / Math.PI, 1.0, hMin, 5.0, 4, 8);
+            if (mode == "bishop")
+            {
+                var u = PoreFromHeads(mesh, SolveHeads(mesh, 17.0, 10.0, true)); var fn = PoreFunction(mesh, u);
+                foreach (var (div, sl) in new[] { (4, 120), (8, 120), (8, 300) })
+                    Console.WriteLine($"S203 bishop grid H/{div} slices {sl}: dry {LimitEquilibrium.MinimiseCircular(Prof(null), out _, LimitEquilibrium.BishopCircle, div, sl):F4} wet {LimitEquilibrium.MinimiseCircular(Prof(fn), out _, LimitEquilibrium.BishopCircle, div, sl):F4}");
+                return;
+            }
+            var heads = SolveHeads(mesh, 17.0, 10.0, true); var pore = PoreFromHeads(mesh, heads);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var d = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, failX, 4);
+            var w = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, pore, 4000, 1e-3, 0.01, false, failX, 4);
+            Console.WriteLine($"S203 FE hMin {hMin} failX {failX} tets {mesh.Tets.Count}: dry {d.StrengthReductionFactor:F4} (ok {d.Ok}, it {d.Iterations}) wet {w.StrengthReductionFactor:F4} (ok {w.Ok}, it {w.Iterations}) {d.SolveMs + w.SolveMs:F0} ms");
+        }
+
         [Trait("Category", "Nightly")]
         [Fact]
         public void DarcyField_FeAgainstBishop_Section20()
