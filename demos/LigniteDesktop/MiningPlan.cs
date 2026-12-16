@@ -539,6 +539,7 @@ namespace LigniteDesktop
             var list = new List<InvariantViolation>();
             void Add(string id, string msg) { if (msg != null) list.Add(new InvariantViolation(id, msg)); }
             Add("I1", CrawlerGrade(coord) ?? CrawlerGradeOnTheGround(coord, store));
+            Add("I1", SpreaderCrawlerGrade(coord));
             Add("I2", BeltGeometry(net, store));
             Add("I2b", BridgeIncline(net, store));
             Add("I9", RoadAndRampEarthwork(coord, store));
@@ -583,6 +584,16 @@ namespace LigniteDesktop
                         if (g > lim) return $"{u.Id}: {g:F2} deg over {ds:F1} m on the ground it has just driven (limit {lim:F2})";
                     }
             }
+            return null;
+        }
+
+        /// <summary> I1 for the spreaders: the BSW rail and the crawler path were never driven steeper than <see cref="SpreaderAgent.CrawlerGradeLimitDeg"/> (measured on the ground between poses over 4 m or more). </summary>
+        public static string SpreaderCrawlerGrade(AutoMineCoordinator coord)
+        {
+            double lim = SpreaderAgent.CrawlerGradeLimitDeg;
+            foreach (var (sid, _, agent, _) in coord.Spreaders)
+                if (agent.MaxBswGradeDeg > lim || agent.MaxCrawlerPathGradeDeg > lim)
+                    return $"{sid}: BSW grade {agent.MaxBswGradeDeg:F2} deg, crawler path grade {agent.MaxCrawlerPathGradeDeg:F2} deg (limit {lim:F2})";
             return null;
         }
 

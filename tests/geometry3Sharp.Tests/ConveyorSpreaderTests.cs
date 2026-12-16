@@ -2501,5 +2501,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.excavated, b.excavated);
             Assert.Equal(a.placed, b.placed);
         }
+
+        /// <summary> I1 for the spreader crawlers: the move check and the audit use one limit (design slope + tolerance); on ground steeper than that the spreader does not travel, on gentler ground it does and the audit measures the grade it drove </summary>
+        [Theory]
+        [InlineData(5.0, true)]
+        [InlineData(10.0, false)]
+        public void I1_TheSpreaderCrawlerNeverDrivesSteeperThanItsLimit_AndTheAuditSeesWhatItDrove(double slopeDeg, bool mayTravel)
+        {
+            double tan = Math.Tan(slopeDeg * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + tan * (x - 600.0) + (Math.Abs(y - 200.0) < 400.0 ? 0.0 : 0.0));
+            var net = new ConveyorNetwork(); var sp = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(500f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
+            sp.ResetToConveyor(store, net.DumpBenchSegment); sp.BufferBankM3 = double.MaxValue;
+            net.EnqueueCut(new double[] { 300000.0, 300000.0, 0.0, 0.0, 0.0 });
+            double mn = 1e9, mx = 0;
+            for (int i = 0; i < 6000; ++i) { net.Step(1.0, sp); sp.Step(1.0, store, net.DumpBenchSegment, out _); mn = Math.Min(mn, sp.BswDistanceM); mx = Math.Max(mx, sp.BswDistanceM); }
+            double lim = SpreaderAgent.CrawlerGradeLimitDeg;
+            Assert.True(sp.MaxBswGradeDeg <= lim, $"audit: BSW drove {sp.MaxBswGradeDeg:F2} deg (limit {lim:F2})");
+            Assert.True(sp.MaxCrawlerPathGradeDeg <= lim, $"audit: crawler drove {sp.MaxCrawlerPathGradeDeg:F2} deg (limit {lim:F2})");
+            if (mayTravel) { Assert.True(mx - mn > 8.0, $"canary: on a {slopeDeg} deg slope under the limit it must travel, range {mn:F0}..{mx:F0}"); Assert.InRange(sp.MaxBswGradeDeg, slopeDeg - 1.0, slopeDeg + 1.0); }
+            else Assert.True(mx - mn < 8.0, $"on a {slopeDeg} deg slope over the limit it must not travel, range {mn:F0}..{mx:F0}");
+        }
     }
 }

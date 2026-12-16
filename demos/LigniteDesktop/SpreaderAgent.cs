@@ -33,6 +33,23 @@ namespace LigniteDesktop
         public const double CrestSetbackM = 28.0;
         /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
         public const double MaxCrawlerSlopeDeg = 7.0;
+        /// <summary> the one limit of a spreader crawler's grade (BSW rail and crawler path): the design slope plus the planner's grade tolerance; the move check and the audit (I1) both use it </summary>
+        public static double CrawlerGradeLimitDeg => MaxCrawlerSlopeDeg + TerrainPlanner.GradeToleranceDeg;
+        /// <summary> steepest grade measured on the ground between the poses of the BSW and of the crawler over travelled stretches of at least 4 m (independent audit of the moves) </summary>
+        public double MaxBswGradeDeg { get; private set; }
+        public double MaxCrawlerPathGradeDeg { get; private set; }
+        Vector2? _auditBsw, _auditSp;
+        void AuditMove(DgmTileStore store)
+        {
+            if (_auditBsw == null) { _auditBsw = BswPos; _auditSp = Pos; return; }
+            double d = Vector2.Distance(BswPos, _auditBsw.Value);
+            if (d < 4.0) return;
+            double gb = Math.Atan(Math.Abs(store.SampleHeight(BswPos.X, BswPos.Y) - store.SampleHeight(_auditBsw.Value.X, _auditBsw.Value.Y)) / d) * 180.0 / Math.PI;
+            double ds = Vector2.Distance(Pos, _auditSp.Value);
+            double gs = ds < 1.0 ? 0.0 : Math.Atan(Math.Abs(store.SampleHeight(Pos.X, Pos.Y) - store.SampleHeight(_auditSp.Value.X, _auditSp.Value.Y)) / ds) * 180.0 / Math.PI;
+            MaxBswGradeDeg = Math.Max(MaxBswGradeDeg, gb); MaxCrawlerPathGradeDeg = Math.Max(MaxCrawlerPathGradeDeg, gs);
+            _auditBsw = BswPos; _auditSp = Pos;
+        }
         /// <summary> Dump capacity in bank m3 per hour: assumed equal to the 10,000 loose m3/h of the excavator class it is paired with (240,000 m3/day, en.wikipedia.org/wiki/Bagger_288); no published spreader figure was found </summary>
         public double CapacityBankM3PerHour { get; set; } = 10000.0 / SwellFactor;
         double _dumpBudgetM3;
@@ -100,7 +117,7 @@ namespace LigniteDesktop
         public double NoRoomStreakSeconds { get; private set; }
         /// <summary> Loose m3 dumped since the dump bench was last moved; the planned move is due at <see cref="PlannedShiftFraction"/> of the strip capacity (<see cref="FaceAdvanceModel.DumpStripCapacityLooseM3"/>). </summary>
         public double LooseSinceShiftM3 { get; private set; }
-        public void NoteDumpBenchMoved() { LooseSinceShiftM3 = 0.0; }
+        public void NoteDumpBenchMoved() { LooseSinceShiftM3 = 0.0; _auditBsw = null; _auditSp = null; }
         public const double PlannedShiftFraction = 0.9;
         public bool PlannedShiftDue(double stripCapacityLooseM3) => stripCapacityLooseM3 > 0 && LooseSinceShiftM3 >= PlannedShiftFraction * stripCapacityLooseM3;
         public const double StuckShiftAfterSeconds = 900.0;
@@ -437,10 +454,10 @@ namespace LigniteDesktop
             double bx = Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0);
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
-            double maxBswTan = Math.Tan((MaxCrawlerSlopeDeg + 1.5) * Math.PI / 180.0);
+            double maxBswTan = Math.Tan(CrawlerGradeLimitDeg * Math.PI / 180.0);
 
             bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.15;
-            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan && movingAwayFromPlanum)
+            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan)
                 return false;
             if (Math.Abs(candBswZ - BenchPlanumZ) > 6.0 && movingAwayFromPlanum)
                 return false;
@@ -452,8 +469,8 @@ namespace LigniteDesktop
             double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
             double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
             double candSpZ = store.SampleHeight(sx, sy);
-            double maxSpTan = Math.Tan(11.5 * Math.PI / 180.0);
-            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
+            double maxSpTan = Math.Tan(CrawlerGradeLimitDeg * Math.PI / 180.0);
+            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan)
                 return false;
             // invariant I2b at the point of change: the bridge between the BSW and the spreader never gets steeper than the belt limit (a move that would make it steeper is refused)
             if (!BridgeMoveAllowed(candSpZ, candBswZ, Z, BswZ)) return false;
@@ -540,6 +557,7 @@ namespace LigniteDesktop
                         BswDistanceM = candDist;
                     }
                     SyncPoseFromBsw(store, dumpBench);
+                    AuditMove(store);
                 } else {
                     Vector2 curTip = DischargeTip;
                     double curTipZ = store.SampleHeight(
