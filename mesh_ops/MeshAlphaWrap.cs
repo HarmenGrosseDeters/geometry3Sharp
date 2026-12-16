@@ -533,7 +533,7 @@ namespace gs
         /// done only where the subtraction is exact for every coordinate and the input and the moved input are inside the supported range; otherwise, and for an input whose
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
-        /// flips or flattens a tet (only for a tet mesh of an input far from the origin whose tets are near the ulp of the coordinates: set CenterInput false
+        /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
         /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
@@ -571,9 +571,9 @@ namespace gs
             // (the smallest power of two that is at least the diagonal, from the exponent bits: Math.Log is not exact at powers of two)
             double lattice = PowerOfTwoAtLeast(diagonal);
             if (!(lattice >= diagonal)) return Vector3d.Zero;
-            Vector3d centre = 0.5 * (lo + hi);
-            // (round half up, not to even: a translate by a lattice multiple must round the same way)
-            Vector3d shift = new Vector3d(Math.Floor(centre.x / lattice + 0.5) * lattice, Math.Floor(centre.y / lattice + 0.5) * lattice, Math.Floor(centre.z / lattice + 0.5) * lattice);
+            // (the lattice multiple nearest to the centre (lo + hi) / 2, ties up: lo + hi is taken as the exact sum s + e (TwoSum), so a translate by a lattice multiple, which can round
+            // fl(lo + hi) differently at a half lattice, still rounds the same way)
+            Vector3d shift = new Vector3d(LatticeShift(lo.x, hi.x, lattice), LatticeShift(lo.y, hi.y, lattice), LatticeShift(lo.z, hi.z, lattice));
             if (shift.x == 0 && shift.y == 0 && shift.z == 0) return Vector3d.Zero;
             if (!shift.IsFinite) return Vector3d.Zero;
             // (exact subtraction for every coordinate: TwoSum of v and -shift has no error; and no centered coordinate is subnormal)
@@ -595,6 +595,15 @@ namespace gs
                     if (!exact(q)) return Vector3d.Zero;
             if (mbiggest > 0 && (mbiggest < RangeMin || mbiggest > RangeMax)) return Vector3d.Zero;
             return shift;
+        }
+
+        // the multiple of the lattice nearest to (lo + hi) / 2 (exact tie: up); lattice is a power of two
+        internal static double LatticeShift(double lo, double hi, double lattice)
+        {
+            double sum = lo + hi, bb = sum - lo, err = (lo - (sum - bb)) + (hi - bb);
+            double x = sum / (2 * lattice), n = Math.Floor(x), f = x - n;
+            bool up = f > 0.5 || (f == 0.5 && err >= 0);
+            return (up ? n + 1 : n) * lattice;
         }
 
         // the smallest power of two that is at least x, exactly from the exponent bits; 0 if x is not a finite normal double or the result is out of [2^-900, 2^1000]
@@ -3435,8 +3444,8 @@ namespace gs
         /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with SnapToInput the boundary is the wrap
         /// before the snap, not the snapped Result). Delaunay, positive
         /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result, or if the input was moved
-        /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; only for
-        /// tets near the ulp of the coordinates): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
+        /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; seen for near-flat sliver
+        /// tets of symmetric inputs of mm to cm size at UTM coordinates): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
         /// the rounded ones: the boundary equals Result, and the tets are positive, but the Delaunay property holds in the centred frame only.
         /// </summary>
         public TetMesh3 ExtractTetMesh()
@@ -3468,10 +3477,14 @@ namespace gs
         // true if the exact orientation of the tet differs between the frame of the wrap (dt) and the moved back vertices
         bool orientation_changed(Index4i cell, Index4i tet, List<Vector3d> moved)
         {
-            Vector3d a = dt.GetVertex(cell.a), b = dt.GetVertex(cell.b), c = dt.GetVertex(cell.c), d = dt.GetVertex(cell.d);
+            return OrientationChanged(dt.GetVertex(cell.a), dt.GetVertex(cell.b), dt.GetVertex(cell.c), dt.GetVertex(cell.d), moved[tet.a], moved[tet.b], moved[tet.c], moved[tet.d]);
+        }
+
+        // true if the exact orientation of the tet (a, b, c, d) differs from that of (a2, b2, c2, d2), the same vertices in another frame
+        internal static bool OrientationChanged(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d a2, Vector3d b2, Vector3d c2, Vector3d d2)
+        {
             int before = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
-            a = moved[tet.a]; b = moved[tet.b]; c = moved[tet.c]; d = moved[tet.d];
-            int after = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+            int after = AdaptivePredicates.Orient3d(a2.x, a2.y, a2.z, b2.x, b2.y, b2.z, c2.x, c2.y, c2.z, d2.x, d2.y, d2.z);
             return before != after;
         }
 

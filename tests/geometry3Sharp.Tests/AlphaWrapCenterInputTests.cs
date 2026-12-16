@@ -289,13 +289,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a tiny model far from the origin: the move back of ExtractTetMesh rounds; a tet it would invert makes it return null, never an inverted tet
+        // a tiny symmetric model far from the origin: the move back of ExtractTetMesh flattens a sliver tet, so the default refuses (null) while CenterInput = false works
         [Fact]
-        public void ExtractTetMesh_TinyModelFarFromTheOrigin_HasNoInvertedTet()
+        public void ExtractTetMesh_TinySymmetricModelFarFromTheOrigin_IsRefusedNotInverted()
         {
             DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 1.0e-5, EdgeVertices = 8 }.Generate().MakeDMesh();
             var t = new Vector3d(5.0e6, 5.0e6, 5.0e6);
             foreach (int v in input.VertexIndices()) input.SetVertex(v, input.GetVertex(v) + t);
+            var off = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, CenterInput = false };
+            Assert.True(off.Compute());
+            Assert.NotNull(off.ExtractTetMesh());
+            var on = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1 };
+            Assert.True(on.Compute());
+            Assert.Null(on.ExtractTetMesh());   // the refusal (seen for symmetric inputs of mm to cm size at UTM coordinates)
+            Assert.NotNull(on.Result);
+        }
+
+        // jittered models far from the origin: whenever the default returns a tet mesh, every tet has the orientation of the uncentred one
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void ExtractTetMesh_JitteredModelFarFromTheOrigin_ReturnsOnlyPositiveTets(int seed)
+        {
+            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 2.0e-3, EdgeVertices = 8 }.Generate().MakeDMesh();
+            var rnd = new Random(seed);
+            var t = new Vector3d(350000.0, 5.5e6, 120.0);
+            foreach (int v in input.VertexIndices()) {
+                Vector3d q = input.GetVertex(v);
+                input.SetVertex(v, new Vector3d(q.x * (1 + 0.02 * rnd.NextDouble()), q.y * (1 + 0.02 * rnd.NextDouble()), q.z * (1 + 0.02 * rnd.NextDouble())) + t);
+            }
             var off = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, CenterInput = false };
             Assert.True(off.Compute());
             TetMesh3 reference = off.ExtractTetMesh();
@@ -304,11 +327,58 @@ namespace geometry3Sharp.Tests
             var on = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1 };
             Assert.True(on.Compute());
             TetMesh3 tm = on.ExtractTetMesh();
-            // (null is the refusal; a mesh has only tets of the orientation of the reference)
-            if (tm != null)
-                for (int i = 0; i < tm.Tets.Count; ++i) Assert.Equal(sign, Orientation(tm, i));
-            else
-                Assert.True(on.Result != null);
+            Assert.NotNull(tm);   // (the orientation loop below runs: the jittered sphere has no flat sliver)
+            for (int i = 0; i < tm.Tets.Count; ++i) Assert.Equal(sign, Orientation(tm, i));
+        }
+
+        // the orientation check itself, on a tet that the move back flips and one that it flattens
+        [Fact]
+        public void OrientationChanged_DetectsAFlipAndAFlattening_NotASameSignMove()
+        {
+            Vector3d a = new Vector3d(0, 0, 0), b = new Vector3d(1, 0, 0), c = new Vector3d(0, 1, 0), d = new Vector3d(0, 0, 1);
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, new Vector3d(0, 0, 2)));
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, new Vector3d(0, 0, -1)));          // flipped
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, new Vector3d(0.25, 0.25, 0)));      // flat
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, new Vector3d(0, 0, -1), a, b, c, new Vector3d(0, 0, 0)));   // the other sign to flat
+        }
+
+        // the lattice is the smallest power of two at least x, also for mantissa bits far below the top
+        [Fact]
+        public void PowerOfTwoAtLeast_RoundsUpFromTheLowMantissaBits()
+        {
+            foreach (double p in new[] { 1.0, 4.0, 0.125, 1024.0 }) {
+                Assert.Equal(p, MeshAlphaWrap.PowerOfTwoAtLeast(p));
+                Assert.Equal(2 * p, MeshAlphaWrap.PowerOfTwoAtLeast(1.5 * p));
+                Assert.Equal(2 * p, MeshAlphaWrap.PowerOfTwoAtLeast(p * (1 + Math.Pow(2, -52))));
+                Assert.Equal(2 * p, MeshAlphaWrap.PowerOfTwoAtLeast(p * (1 + Math.Pow(2, -40))));
+            }
+        }
+
+        // the centre rounds to the same lattice multiple after a translate by a lattice multiple, also within one ulp of a half lattice (fl(lo + hi) rounds differently there)
+        [Theory]
+        [InlineData(0.25, 0.75 - 1.1102230246251565e-16 * 2, 1.0)]
+        [InlineData(0.25, 0.75, 1.0)]
+        [InlineData(-0.75, -0.25, 1.0)]
+        [InlineData(0.125, 0.875 - 1.1102230246251565e-16, 1.0)]
+        public void LatticeShift_IsTranslationConsistent_AtAHalfLattice(double lo, double hi, double lattice)
+        {
+            double s0 = MeshAlphaWrap.LatticeShift(lo, hi, lattice);
+            for (int k = -3; k <= 3; ++k) {
+                double tlo = lo + k * lattice, thi = hi + k * lattice;
+                if (tlo - k * lattice != lo || thi - k * lattice != hi) continue;   // (the translate must be exact)
+                Assert.Equal(s0 + k * lattice, MeshAlphaWrap.LatticeShift(tlo, thi, lattice));
+            }
+        }
+
+        // the repro of the review: x from 0.25 to 0.75 - 2^-51, y extent 0.6: the shift on x is 0 at k = 0 and 2 at k = 2
+        [Fact]
+        public void LatticeShift_ReviewRepro_XFromQuarterToThreeQuartersMinusUlp()
+        {
+            double hi = 0.75 - Math.Pow(2, -51);
+            Assert.Equal(0.0, MeshAlphaWrap.LatticeShift(0.25, hi, 1.0));
+            Assert.Equal(2.0, MeshAlphaWrap.LatticeShift(0.25 + 2, hi + 2, 1.0));
+            Assert.Equal(1.0, MeshAlphaWrap.LatticeShift(0.25, 0.75, 1.0));          // the exact tie goes up
+            Assert.Equal(0.0, MeshAlphaWrap.LatticeShift(-0.75, -0.25, 1.0));       // -0.5 is a tie too: up is 0
         }
 
         static int Orientation(TetMesh3 tm, int i)
