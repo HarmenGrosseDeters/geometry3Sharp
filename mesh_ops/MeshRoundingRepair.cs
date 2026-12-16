@@ -178,7 +178,7 @@ namespace g3
         public bool FixedHard = false;
         /// <summary>
         /// edges that no edit removes or changes (undirected vertex pairs, key LockedKey): a flip, a zip and a strip zip leave their
-        /// triangles alone, a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
+        /// triangles alone (a flip of a zero-area triangle's longest edge is possible with AllowZeroAreaLockedFlips, not for an edge held here), a vertex removal does not remove a vertex at one. A contraction of a locked edge is made only with
         /// AllowLockedContraction, and a contraction of another edge moves the lock of an edge at the vanishing vertex to the kept
         /// one. Changed by Apply. null: none.
         /// </summary>
@@ -187,6 +187,25 @@ namespace g3
         public Func<int, int, bool> LockedEdgeF = null;
         /// <summary> a locked edge may be contracted if the edit is within the bound (counted in LockedContractions) </summary>
         public bool AllowLockedContraction = false;
+        /// <summary>
+        /// the flip of a locked edge is allowed where it is the longest edge of a triangle of exactly zero area (three collinear doubles, eg the
+        /// rounding of an exact sliver on a seam plane, #2904) and both new triangles have a positive area: the covered set is unchanged and no
+        /// vertex moves; the edge a-b disappears and the chain a-c-b takes its place, so a LockedEdgeF rule for (a, b) no longer applies to it (decided with exact predicates). An edge held in LockedEdges or RuleLockedEdges stays refused (the sets would keep a stale key). Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroAreaLockedFlips = false;
+        /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
+        public int ZeroAreaLockedFlips;
+        /// <summary>
+        /// a zero-length edge (both ends at exactly the same position; fixed ends and a locked edge are allowed, an edge held in LockedEdges or
+        /// RuleLockedEdges is not, nor is a vertex with an edge there) is removed by merging its end a into b: the triangles at a move to b, those
+        /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
+        /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
+        /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
+        /// volume are unchanged. Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroVolumePocketRemoval = false;
+        /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
+        public int ZeroLengthEdgesMerged;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -1047,6 +1066,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
+            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -5341,11 +5361,138 @@ namespace g3
             return Mesh.IsBoundaryEdge(eid) || Mesh.IsBoundaryVertex(a) == false;
         }
 
+        // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
+        bool try_merge_zero_length(int a, int b)
+        {
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int x in Mesh.VtxVerticesItr(a))
+                    if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
+                        return false;
+            }
+            begin_edit();
+            var ta = new List<int>(Mesh.VtxTrianglesItr(a));
+            var taSet = new HashSet<int>(ta);
+            foreach (int t in ta) removed.Add(t);
+            var candidates = new List<Index3i>();
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
+                if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
+                candidates.Add(n);
+            }
+            // coincident opposite pairs: an added triangle against another added one or a triangle at b (not removed)
+            var existing = new List<int>();
+            foreach (int t in Mesh.VtxTrianglesItr(b))
+                if (taSet.Contains(t) == false) existing.Add(t);
+            // (a coincident pair: a candidate and a triangle at b on the same three vertices. They share the edge opposite b, so their orientations are
+            // opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
+            var dead = new bool[candidates.Count];
+            var existingDead = new HashSet<int>();
+            for (int i = 0; i < candidates.Count; ++i) {
+                foreach (int t in existing) {
+                    if (existingDead.Contains(t)) continue;
+                    if (same_set(candidates[i], Mesh.GetTriangle(t))) {
+                        dead[i] = true; existingDead.Add(t); break;
+                    }
+                }
+            }
+            foreach (int t in existingDead) removed.Add(t);
+            for (int i = 0; i < candidates.Count; ++i)
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+            // every edge of the added triangles and of the removed ones that survives the edit: after the edit one triangle per direction,
+            // and an edge that had two triangles keeps two
+            var gone = new HashSet<int>(removed);
+            var directed = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            foreach (Index3i t in added)
+                for (int k = 0; k < 3; ++k) {
+                    long key = ((long)t[k] << 32) | (uint)t[(k + 1) % 3];
+                    directed.TryGetValue(key, out int c); directed[key] = c + 1;
+                }
+            var checkedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+            var edgeVerts = new List<Index2i>();
+            foreach (int t in removed) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) edgeVerts.Add(new Index2i(tv[k], tv[(k + 1) % 3]));
+            }
+            foreach (Index3i t in added)
+                for (int k = 0; k < 3; ++k) edgeVerts.Add(new Index2i(t[k], t[(k + 1) % 3]));
+            foreach (Index2i e in edgeVerts) {
+                if (e.a == a || e.b == a) continue;
+                long ukey = LockedKey(e.a, e.b);
+                if (checkedEdges.Add(ukey) == false) continue;
+                int fwd = 0, bwd = 0;
+                int eid = Mesh.FindEdge(e.a, e.b);
+                if (eid >= 0) {
+                    Index2i et = Mesh.GetEdgeT(eid);
+                    foreach (int t in new[] { et.a, et.b }) {
+                        if (t == DMesh3.InvalidID || gone.Contains(t)) continue;
+                        Index3i tv = Mesh.GetTriangle(t);
+                        for (int k = 0; k < 3; ++k) {
+                            if (tv[k] == e.a && tv[(k + 1) % 3] == e.b) fwd++;
+                            else if (tv[k] == e.b && tv[(k + 1) % 3] == e.a) bwd++;
+                        }
+                    }
+                }
+                directed.TryGetValue(((long)e.a << 32) | (uint)e.b, out int af); directed.TryGetValue(((long)e.b << 32) | (uint)e.a, out int ab);
+                fwd += af; bwd += ab;
+                // (one triangle per direction at most: a direction used twice would make the mesh non-manifold)
+                if (fwd > 1 || bwd > 1) return false;
+            }
+            if (added.Count == 0 && removed.Count == 0) return false;
+            if (improves(0, 0, true) == false)
+                return false;
+            Vector3d pa = Mesh.GetVertex(a);
+            var old = new List<Index3i>();
+            var references = save_references(removed);
+            foreach (int t in removed) { old.Add(Mesh.GetTriangle(t)); remove_triangle(t); }
+            var tids = new List<int>();
+            foreach (Index3i t in added) {
+                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0) {
+                    foreach (int u in tids) remove_triangle(u);
+                    for (int j = 0; j < old.Count; ++j) {
+                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
+                        mark_dirty(back);
+                        if (back >= 0) restore_reference(back, references[j]);
+                    }
+                    return false;
+                }
+                tids.Add(tid);
+                mark_dirty(tid);
+            }
+            if (Mesh.GetVtxEdgeCount(a) == 0) {
+                if (atPosition != null) position_remove(a, pa);
+                Mesh.RemoveVertex(a);
+            }
+            // (a vertex that lost all its triangles with the pair is not kept)
+            foreach (Index3i t in old)
+                for (int k = 0; k < 3; ++k)
+                    if (t[k] != a && Mesh.IsVertex(t[k]) && Mesh.GetVtxEdgeCount(t[k]) == 0) {
+                        if (atPosition != null) position_remove(t[k], Mesh.GetVertex(t[k]));
+                        Mesh.RemoveVertex(t[k]);
+                    }
+            touched.Add(b);
+            addedIds.AddRange(tids);
+            commit_drift();
+            ZeroLengthEdgesMerged++;
+            return true;
+        }
+
+        static bool same_set(Index3i x, Index3i y)
+        {
+            return (x.a == y.a || x.a == y.b || x.a == y.c) && (x.b == y.a || x.b == y.b || x.b == y.c) && (x.c == y.a || x.c == y.b || x.c == y.c);
+        }
+
+        internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
+
         // contract edge (a, b): b is kept, at position p
         [MethodImpl(JitHints.Optimize)]
         bool try_collapse(int a, int b, Vector3d p)
         {
             int eid = Mesh.FindEdge(a, b);
+            if (AllowZeroVolumePocketRemoval && eid >= 0 && stopped == false && IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p)
+                && Mesh.IsBoundaryVertex(a) == false && Mesh.IsBoundaryVertex(b) == false && Mesh.IsBowtieVertex(a) == false && Mesh.IsBowtieVertex(b) == false)
+                return try_merge_zero_length(a, b);
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))
@@ -5442,6 +5589,28 @@ namespace g3
             return true;
         }
 
+        // (AllowZeroAreaLockedFlips) the flip of edge a-b of the triangles (a, b, c) and (b, a, d): one of them has exactly zero area with a-b its longest edge,
+        // and the two new triangles (c, d, b) and (d, c, a) both have a positive area: the covered set is the same
+        bool zero_area_long_edge_flip(int a, int b, int c, int d)
+        {
+            return ZeroAreaLongEdgeFlip(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), Mesh.GetVertex(d));
+        }
+
+        internal static bool ZeroAreaLongEdgeFlip(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d pd)
+        {
+            // (exact: IsDegenerate decides collinearity with exact predicates, as is_bad does)
+            Triangle3d t0 = new Triangle3d(pa, pb, pc), t1 = new Triangle3d(pb, pa, pd);
+            bool z0 = ExactTriangleIntersection.IsDegenerate(ref t0), z1 = ExactTriangleIntersection.IsDegenerate(ref t1);
+            if (z0 == z1)
+                return false;   // (both zero: no flip makes positive areas; none zero: not a sliver flip)
+            // the apex of the zero-area triangle lies on a-b: collinear (exact) and inside the box of a-b, then on the segment, so a-b is the longest edge
+            Vector3d x = z0 ? pc : pd;
+            if (x.x < Math.Min(pa.x, pb.x) || x.x > Math.Max(pa.x, pb.x) || x.y < Math.Min(pa.y, pb.y) || x.y > Math.Max(pa.y, pb.y) || x.z < Math.Min(pa.z, pb.z) || x.z > Math.Max(pa.z, pb.z))
+                return false;
+            Triangle3d n0 = new Triangle3d(pc, pd, pb), n1 = new Triangle3d(pd, pc, pa);
+            return ExactTriangleIntersection.IsDegenerate(ref n0) == false && ExactTriangleIntersection.IsDegenerate(ref n1) == false;
+        }
+
         bool try_flip(int eid)
         {
             if (stopped || Mesh.IsEdge(eid) == false || Mesh.IsBoundaryEdge(eid))
@@ -5454,8 +5623,12 @@ namespace g3
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
             if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
                 return false;
-            if (has_locks && locked(a, b))
-                return false;
+            bool degenerateFlip = false;
+            if (has_locks && locked(a, b)) {
+                if (AllowZeroAreaLockedFlips == false || (LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))) || zero_area_long_edge_flip(a, b, c, d) == false)
+                    return false;
+                degenerateFlip = true;
+            }
             begin_edit();
             removed.Add(et.a); removed.Add(et.b);
             added.Add(new Index3i(c, d, b)); addedFrom.Add(-1);
@@ -5485,6 +5658,7 @@ namespace g3
             addedIds.Add(et.a); addedIds.Add(et.b);
             commit_drift();
             Flips++;
+            if (degenerateFlip) ZeroAreaLockedFlips++;
             return true;
         }
 
