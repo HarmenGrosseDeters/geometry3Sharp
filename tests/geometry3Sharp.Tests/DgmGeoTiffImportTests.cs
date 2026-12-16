@@ -97,26 +97,52 @@ namespace geometry3Sharp.Tests
             Assert.InRange(res.Store.SampleHeight(20.5, N - 1 - 10 + 0.5), low - 0.05, low + 0.05);
         }
 
+        // The rows carry names, not tiles: MemberData is evaluated at discovery (`dotnet test --list-tests` too), and seven 1000 x 1000 tiles
+        // as byte[] arguments made the listing of the whole test project slow, memory hungry and cut short, so a PR's new tests went
+        // missing from the `new-tests-on-base` listing (#2927)
         public static IEnumerable<object[]> Refusals()
         {
-            yield return new object[] { "wrong size", Tile(324, 5642, new double[12 * 9], nx: 12, ny: 9), "samples" };
-            yield return new object[] { "2 m cells", Tile(324, 5642, cell: 2.0), "cell size" };
-            yield return new object[] { "off the 1 km grid", GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), rowsPerStrip: 100,
-                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324250.0, 5643000.0, 0.0 }), "1 km grid" };
-            yield return new object[] { "BigTIFF", GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), rowsPerStrip: 100, magic: 43,
-                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324000.0, 5643000.0, 0.0 }), "not supported" };
-            yield return new object[] { "integer samples", GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), bitsPerSample: 16, sampleFormat: 1, rowsPerStrip: 100,
-                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324000.0, 5643000.0, 0.0 }), "not supported" };
-            yield return new object[] { "no tiff", new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, "not a valid GeoTIFF" };
-            yield return new object[] { "too short", new byte[] { 0x49, 0x49 }, "truncated" };
-            yield return new object[] { "all no data", Tile(324, 5642, Raster(4, 2, (r, c) => double.NaN)), "no valid elevation" };
+            yield return new object[] { "wrong size", "samples" };
+            yield return new object[] { "2 m cells", "cell size" };
+            yield return new object[] { "off the 1 km grid", "1 km grid" };
+            yield return new object[] { "BigTIFF", "not supported" };
+            yield return new object[] { "integer samples", "not supported" };
+            yield return new object[] { "no tiff", "not a valid GeoTIFF" };
+            yield return new object[] { "too short", "truncated" };
+            yield return new object[] { "all no data", "no valid elevation" };
+        }
+
+        static byte[] RefusalBytes(string what)
+        {
+            switch (what) {
+                case "wrong size": return Tile(324, 5642, new double[12 * 9], nx: 12, ny: 9);
+                case "2 m cells": return Tile(324, 5642, cell: 2.0);
+                case "off the 1 km grid": return GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), rowsPerStrip: 100,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324250.0, 5643000.0, 0.0 });
+                case "BigTIFF": return GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), rowsPerStrip: 100, magic: 43,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324000.0, 5643000.0, 0.0 });
+                case "integer samples": return GeoTiffReaderTests.BuildGeoTiff(true, N, N, Raster(4, 2), bitsPerSample: 16, sampleFormat: 1, rowsPerStrip: 100,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 324000.0, 5643000.0, 0.0 });
+                case "no tiff": return new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+                case "too short": return new byte[] { 0x49, 0x49 };
+                case "all no data": return Tile(324, 5642, Raster(4, 2, (r, c) => double.NaN));
+                default: throw new ArgumentException(what);
+            }
+        }
+
+        [Fact]
+        public void RefusalRows_AreDiscoveredAsPlainStrings()
+        {
+            int n = 0;
+            foreach (var row in Refusals()) { ++n; Assert.All(row, a => Assert.IsType<string>(a)); Assert.Equal(2, row.Length); }
+            Assert.Equal(8, n);
         }
 
         [Theory]
         [MemberData(nameof(Refusals))]
-        public void Refusals_AreOneMessageThatNamesTheFileAndWhatIsAccepted(string what, byte[] bytes, string expected)
+        public void Refusals_AreOneMessageThatNamesTheFileAndWhatIsAccepted(string what, string expected)
         {
-            var res = Load(("my_tile.tif", bytes));
+            var res = Load(("my_tile.tif", RefusalBytes(what)));
             Assert.False(res.Ok, what);
             Assert.Null(res.Store);
             if (what != "all no data") Assert.Contains("my_tile.tif", res.Refusal);
