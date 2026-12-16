@@ -5454,7 +5454,11 @@ namespace g3
         // and the two new triangles (c, d, b) and (d, c, a) both have a positive area: the covered set is the same
         bool zero_area_long_edge_flip(int a, int b, int c, int d)
         {
-            Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b), pc = Mesh.GetVertex(c), pd = Mesh.GetVertex(d);
+            return ZeroAreaLongEdgeFlip(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), Mesh.GetVertex(d));
+        }
+
+        internal static bool ZeroAreaLongEdgeFlip(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d pd)
+        {
             bool z0 = (pb - pa).Cross(pc - pa) == Vector3d.Zero, z1 = (pa - pb).Cross(pd - pb) == Vector3d.Zero;
             if (z0 == z1)
                 return false;   // (both zero: no flip makes positive areas; none zero: not a sliver flip)

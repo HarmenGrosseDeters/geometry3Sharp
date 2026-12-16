@@ -100,6 +100,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.ZeroAreaLockedFlips);
         }
 
+        // the predicate directly (edge a-b of (a,b,c) and (b,a,d)); each guard has a case that only it rejects
+        static bool P(double[] a, double[] b, double[] c, double[] d) =>
+            MeshRoundingRepair.ZeroAreaLongEdgeFlip(new Vector3d(a[0], a[1], a[2]), new Vector3d(b[0], b[1], b[2]), new Vector3d(c[0], c[1], c[2]), new Vector3d(d[0], d[1], d[2]));
+
+        [Fact]
+        public void Predicate_AcceptsZeroAreaWithLongestEdge_BothOrientations()
+        {
+            double[] A = { 0, 0, 0 }, B = { 2, 0, 0 }, C = { 1, 0, 0 }, D = { 1, 1, 0 };
+            Assert.True(P(A, B, C, D));          // (a,b,c) collinear, a-b longest
+            Assert.True(P(A, B, D, C));          // (b,a,d) collinear
+        }
+
+        [Fact]
+        public void Predicate_RejectsWhenEdgeIsNotTheLongest()
+        {
+            // (a,b,c) collinear with c beyond b: a-c is longest, so a-b is not; the other two guards pass (one zero area, new triangles positive)
+            double[] A = { 0, 0, 0 }, B = { 1, 0, 0 }, C = { 2, 0, 0 }, D = { 1, 1, 0 };
+            Assert.False(P(A, B, C, D));
+            Assert.False(P(A, B, D, C));
+        }
+
+        [Fact]
+        public void Predicate_RejectsWhenANewTriangleHasZeroArea()
+        {
+            // (a,b,c) collinear, a-b longest, but d lies on the line c-b extended: the new triangle (c,d,b) is degenerate
+            double[] A = { 0, 0, 0 }, B = { 2, 0, 0 }, C = { 1, 0, 0 }, D = { 3, 0, 0 };
+            Assert.False(P(A, B, C, D));          // (b,a,d) is collinear too: z0 == z1, rejected by that guard
+            // d off the line but the second new triangle (d,c,a) degenerate cannot occur with c on a-b unless d is on the line, so use a flat d with c = a
+            double[] C2 = { 0, 0, 0 }, D2 = { 1, 1, 0 };
+            Assert.False(P(A, B, C2, D2));        // c == a: new triangle (d,c,a) has zero area
+        }
+
+        [Fact]
+        public void Predicate_RejectsNoZeroArea_AndBothZero()
+        {
+            double[] A = { 0, 0, 0 }, B = { 2, 0, 0 };
+            Assert.False(P(A, B, new[] { 1.0, 1, 0 }, new[] { 1.0, -1, 0 }));
+            Assert.False(P(A, B, new[] { 1.0, 0, 0 }, new[] { 1.5, 0, 0 }));
+        }
+
         // a locked edge held in the explicit lock set stays refused (the set would keep a stale key)
         [Fact]
         public void EdgeInLockedEdgesSet_StaysRefused()
