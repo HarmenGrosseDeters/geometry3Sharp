@@ -1763,6 +1763,7 @@ namespace geometry3Sharp.Tests.LockingStudy
                 }
         }
 
+        // Nightly: a manual probe, gated by G3_S25_DEEP=1 (returns at once without it); with it the limit-equilibrium searches take 80-215 s, which is the check itself, so it stays off the PR tiers
         [Trait("Category", "Nightly")]
         [Fact]
         public void Section25_DeepBase_LimitEquilibriumReference()
@@ -1778,6 +1779,7 @@ namespace geometry3Sharp.Tests.LockingStudy
             }
         }
 
+        // Nightly: a manual probe, gated by G3_S25=1 (returns at once without it); with it each FE bisection takes 80-215 s, which is the check itself (docs 25), so it stays off the PR tiers
         [Trait("Category", "Nightly")]
         [Fact]
         public void Section25_LockingProbe()
