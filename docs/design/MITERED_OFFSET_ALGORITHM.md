@@ -87,7 +87,7 @@ distance of every vertex (only the window); that the surface is the exact offset
 
 **Contract**
 
-- In: `Mesh` (never modified), `Mode`, `Distance`, `MiterLimit` (1 to 1e4, default 4), `SafeRounding` (default true), `MaxPieces`, `SimplifyFlatRegions`, `OutwardOctreeDrop`, `RepairRetryOrders` (default 0).
+- In: `Mesh` (never modified), `Mode`, `Distance`, `MiterLimit` (1 to 1e4, default 4), `SafeRounding` (default true), `MaxPieces` (default 0: no limit), `SimplifyFlatRegions` (default true), `OutwardOctreeDrop` (default false), `RepairRetryOrders` (default 0).
 - Out: work vertices and triangles in the frame, `dWork`, the scale exponent and the origin; or a failure status with `Result = null`.
 - `Compute()` is `compute_runs` around `compute_once`: run 1 is the default; run 2 (`smallOffsetFallback`) only if run 1 was refused with `RoundingNotClean` and `d` is below `SmallOffsetLimit` (1e-4 of the diagonal); run 3 (`acceptThinRun`, #2642, #2654) only if the refusal was by removed slivers alone. An `Inward` `Empty` from run 3 is turned back into the refusal. `Cancelled` ends the ladder at once.
 - Public settings not listed above: `CanonicalInputOrderEnabled` (default true) and `Cancellation`.
@@ -117,11 +117,11 @@ compute_once():
 **Failure modes**
 
 - A distance below the part's limit with `SafeRounding`: the repair cannot keep the slivers under the degenerate area (#2145); documented limits are 1e-9 of the diagonal for axis-aligned boxes, 3e-6 to 2e-5 for acute parts and general rotations ([doc] `docs/guides/contouring-and-offsets.md`).
-- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 297 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror ([run] 49732335734, #2764). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763).
+- The result depends on the frame (rotation, mirror) even after the canonical order: 59 of 270 comparable cases on 80 Thingi10K models change class over 5 rotations and a mirror, against 49 for the file order ([run] runs 49732335734 and 49989407225, #2764 comment 7804811908; the runs differ by PR 2923, which confounds the budget part). The causes are P4 (rounding repair is chaotic in its edit order) and the budget of the repair (#2763).
 
 **Decisions and dropped ideas**
 
-- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, canonical did not reduce them). Corpus A/B [run] (run 49410707886): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s to 22.6 s `BudgetExceeded` under #2828.
+- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, 21 vs 29 without a budget stop; canonical did not reduce them). Corpus A/B [run] (run 49410707886): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s to 22.6 s `BudgetExceeded` under #2828.
 - Dropped: a shift by the box midpoint without the exactness test (it rounded the input into folds at UTM coordinates, #2214).
 
 ---
@@ -166,7 +166,7 @@ Order in the code: the convex fast path runs before the wedge and corner plannin
 **Decisions and dropped ideas**
 
 - The convex `Inward` fast path (`try_convex_inset`, #1806, #2022): the inset of an exactly convex solid is the polytope cut from a box by the shifted patch planes, emitted as fans, welded within `1e-3 d` (`ConvexInsetWeldFactor`), and checked as every other result. It avoids the `O(n^3)` arrangement at needle tips. It accepts reflex edges up to a tolerance `min(1e-2 d, max(1e-6 d, 64 ulp))`, so the result is the same solid within the repair bound, not bit-identical to the general path. Any failed check falls back to the general path (`ConvexInsetFellBack`).
-- Dropped: a point-only global shared vertex pool for all primitives (design R2-B', #2524); the owner chose the per-plane canonical vertex set and triangulation, built in steps: the plane table and the clip book (P2). Dropped: exact rational construction of every offset vertex (tier L exact code, not worth the bounds proofs).
+- Dropped: a point-only global shared vertex pool for all primitives (design R2-B', #2524); the recommendation of the decision note, taken by the owner on 2026-12-11 [doc], is the per-plane canonical vertex set and triangulation, built in steps: the plane table and the clip book (P2). Dropped: exact rational construction of every offset vertex (tier L exact code, not worth the bounds proofs).
 
 ---
 
@@ -187,7 +187,7 @@ Order in the code: the convex fast path runs before the wedge and corner plannin
 
 ```
 for each valid face f:           append_prism(f)          # bottom = input face, top = offset plane point per vertex, canonical edge diagonals
-                                                        # (shared-wall bisector-cap cells replace prisms and wedges where they qualify)
+                                                        # (for closed DoubleSided solids, shared-wall bisector-cap cells replace prisms and wedges where they qualify)
 plan wedges:  for each manifold convex edge (pa -> pb): polygon of miter or bevel (MiterLimit), cap polygons, clip planes of endpoint faces
               (exact 180 degree fold: razor fold, special case)
 emit wedges:  WedgeClipBook closes the clip planes over shared caps; emit_edge_wedge (CreateExtrudedPrism, then Clip only when clip planes exist,
@@ -203,7 +203,7 @@ octree drop: build_certified_octree runs before emission (the Inward `ProvedInwa
 
 **Names:** `append_prism`, `emit_edge_wedge`, `WedgeClipBook`, `emit_vertex_corner_clipped`, `build_bisector_caps`, `build_certified_octree`, `wedge_section_not_inverted` (#2607, reverts an inverted apex), `OffsetPrimitiveKind` (`CornerOuter` the clipped corner polyhedron, `CornerOverlapSlab` the deliberate overlap slab of the corner).
 
-Owner contracts that bound this phase (decisions of 2026-12-09, not restated here): the saddle contract A (#2497) and the C1 contract, strictly convex Tier-1 vertices only, with an empirical film bound (#2510).
+Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 8.8.9]: Saddle Contract A (#2497, the smallest valid miter fill that contains all prisms and wedges) and the first C1 step for strictly convex Tier-1 vertices only (#2510).
 
 **Failure modes (links to issues)**
 
@@ -233,17 +233,21 @@ Owner contracts that bound this phase (decisions of 2026-12-09, not restated her
 
 - `CancelExactOppositeTriangles` removed pairs of triangles with bit-identical vertices and opposite orientation; the arrangement sees one closed 2-cycle (PWN: every cell has an integer winding number).
 - `Outward`: the union is `w(M) + w(C) >= 1`. This holds only if `w(M)` is 0 or 1 everywhere, which a pre-check of `workMesh` alone establishes: inside-out cell -> refuse `InsideOut`; winding above 1 -> `resolve_self_overlapping_work_mesh` (exact self-union, cells with winding at least 1 become the solid) and offset again; clean -> cancel across `workMesh` and `combined` into one unwelded 2-cycle plus an empty second operand (so the cell graph stays active).
-- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only. `DoubleSided`: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
+- `Inward`: `Difference(workMesh, cancelled combined)` with cancellation inside `combined` only; its `InsideOut` and winding checks are made on that boolean's classification, after it (as for every two-mesh `Outward`). `DoubleSided`: a single-mesh `Union` of `combined` with cancellation of shared walls and opposite prism bottoms.
 
 **Algorithm**
 
 ```
 Outward:  if nonPositivePolyhedron: Union(workMesh, combined)                       # fallback, OutwardPreCheckFellBack, no cancel first
           else pre = ExactMeshBoolean(workMesh, empty, Union){SkipMeshOutput};      # winding of the input alone
-               InsideOut -> refuse; WindingOutsideZeroOne -> resolve_self_overlapping_work_mesh;
-               clean -> cancelled = CancelExactOppositeTriangles(workMesh + combined); Union(cancelled, empty)
-Inward:   (same pre-check for InsideOut and winding) cancelled = Cancel(combined); Difference(workMesh, cancelled)
+               preOk and InsideOut cell -> refuse InsideOut (direct exit);
+               preOk and winding outside {0,1} -> resolve_self_overlapping_work_mesh (direct exit);
+               preOk -> cancelled = CancelExactOppositeTriangles(workMesh + combined); Union(cancelled, empty)
+               pre failed (e.g. BudgetExceeded) -> Union(workMesh, combined), uncancelled
+Inward:   cancelled = Cancel(combined); Difference(workMesh, cancelled)
 DoubleSided: cancelled = Cancel(combined); Union(cancelled, empty)
+after the boolean (Inward and every two-mesh Outward): InsideOut cell of the input -> refuse InsideOut;
+          winding outside {0,1} -> resolve_self_overlapping_work_mesh    # these two checks use the boolean's own classification
 options passed on: SafeRounding, StrictRounding = SafeRounding, AcceptThinRemovedThickness, RoundingMaxDisplacement,
                    RoundingDegenerateArea, RoundingRetryOrders = RepairRetryOrders, MaxPieces, CellGraphMinMeshes, CellGraphMinPatches
 ```
@@ -253,7 +257,7 @@ options passed on: SafeRounding, StrictRounding = SafeRounding, AcceptThinRemove
 **Failure modes**
 
 - `BudgetExceeded` (the predicted piece count of the exact arrangement above `MaxPieces`, checked before triangulation; not a count of P2 polyhedra): the cost grows with the pieces, about linearly for most inputs, cubically where `d` exceeds the local thickness of a finely tessellated sharp feature.
-- Time: a terrain-sized input of 7920 triangles takes 25 to 32 s unretried and 56 s with `RepairRetryOrders = 3` ([run] #2979 comment 7816624651); `Inward` cliff cases are dominated by global collisions of distant pieces, not local overlap (#2363 cliff note).
+- Time: a terrain-sized input of 7920 triangles takes 32 s unretried (a refusal) and 56 s with `RepairRetryOrders = 3` ([run] #2979 comment 7816624651); `Inward` cliff cases are dominated by global collisions of distant pieces, not local overlap (#2363 cliff note).
 - A refusal of the first boolean with `RoundingNotClean` at `d < 1e-4` of the diagonal triggers one more run with the small-offset degenerate area (P4).
 
 **Decisions and dropped ideas**
@@ -273,7 +277,7 @@ options passed on: SafeRounding, StrictRounding = SafeRounding, AcceptThinRemove
 **Invariants after the phase**
 
 - With `SafeRounding`: the rounding repair (`MeshRoundingRepair`, inside `ExactMeshBoolean`) ends with no intersecting pair, no false contact and no degenerate triangle, or the call refuses (`StrictRounding`).
-- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / diag)` of the diagonal of the combined meshes, at least 1 in the frame (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
+- Every vertex moved at most `RoundingMaxDisplacement = min(1e-5, 0.05 d / max(1, diag))`, diag the diagonal of the bounds of `combined` and (unless `DoubleSided`) `workMesh` (tied to `dWork` so a repair at small `d` never moves the surface by multiples of `d`).
 - Removed slivers: components thinner than `1e-5 d` that the repair removes are accepted as a documented bound (`AcceptedRemovedVolume`, #2642, #2654), only in run 3 of `compute_runs` (P0), after the default and small-offset runs were refused.
 
 **Algorithm**
@@ -283,14 +287,14 @@ exact vertices -> nearest doubles (one rounding)
 MeshRoundingRepair.Apply: local verified edits (contraction, flip, zip, move, vertex removal), pair-test budget per part (PairTestsMaxParts 8, PairTestsDefectScale 20,000 per defect; #2763, #2923)
 if clean: done
 if RepairRetryOrders > 0 and 1..5 degenerate triangles left (no intersection, contact, effort limit, scale flag):
-    for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the rounded mesh from before the first repair with another edit order (OrderVariant bit 1: largest first, bit 2: other collapse direction); first clean result wins
+    for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (OrderVariant bit 1: largest first, bit 2: other collapse direction); first clean result wins
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area(d)
 ```
 
 **Failure modes**
 
 - The repair is chaotic in its edit order; the leftover is 1 to 5 degenerate triangles at distance `d` at convex or flat input edges ([run] 22 of 22 refusals analysed, #2363 comment 7725700669). A bound factor above 1 on the drift bound rescued 4 to 5 of 14 refusals but created 1 to 4 new ones at 1.01 to 1.1 and none at 1.5 (not monotone, [run] #2641 comment 7783461052): the repair is not a function of the bound alone.
-- The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7792619622; not a mesh hash); library control runs 49976069007 vs 50017544890: non-budget flips 24 to 11, non-budget refusals 88 to 62; one rescued case took 2.34 times the time (waived). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
+- The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7795004681; not a mesh hash); library control, retry on (run 49976069007) against off (50017544890), #2641 comment 7807338616: non-budget flips 24 to 11, non-budget refusals 88 to 62, 26 control refusals became successes, none the other way; one rescued case took 2.34 times the time (waived). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
 - Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.9 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
 
 **Decisions and dropped ideas**
@@ -310,10 +314,14 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 **Algorithm**
 
 ```
-verify_result_distances(result, input): every vertex within [0.90 d, MiterLimit sqrt(3) 1.05 d]; rim vertices of a DoubleSided flat sheet exempt (rim threshold 1.10 d + 64 ulp, segment BVH)
-                                        bail-out above FinalCheckPairCap pairs; failure -> Failed, or ThinBladeRefusal if thin_rim_corner_lost
-try_simplify_coplanar_faces: CoplanarSimplifier; candidate must be closed, clean, volume-consistent and inside the window, else the unsimplified result stays
-both run even with SafeRounding = false (the simplifier in a reduced form); an empty result: Inward -> Empty, Outward/DoubleSided -> Failed
+verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
+    dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far)
+    dist < 0.90 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
+    a failure after thin_rim_corner_lost is reported as ThinBladeRefusal
+try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
+    a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
+both run inside compute_in_work_frame right after the boolean, also with SafeRounding = false (the simplifier then skips the cleanliness checks)
+compute_once, before P6: an empty result is Empty for Inward, Failed for Outward and DoubleSided
 ```
 
 **Names:** `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`, `thin_rim_corner_lost`.
@@ -321,12 +329,12 @@ both run even with SafeRounding = false (the simplifier in a reduced form); an e
 **Invariants after the phase**
 
 - Distance window (`verify_result_distances`): every vertex lies between `0.90 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided` rim vertices of flat sheets exempt, via a segment BVH of the boundary edges). A `0.90` to `1.0 d` notch passes silently; a `0.99 d` bound is an owner decision ([run] #2740 comment 7783594891: 3285 successes had minimum `0.998 d`).
-- Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2416), else roll back to the unsimplified result.
+- Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2345, #2416), else roll back to the unsimplified result.
 
 **Failure modes**
 
 - A result vertex far below `0.9 d`: a membrane or notch left by P2 (`0 d` at an input crease, #2579; `0.5 d` knife edges, #2062; `0.03 d` on the terrain block, #2979). With a lost thin-blade rim corner the message is replaced by `ThinBladeRefusal`.
-- Triangle count instability across sub-ulp shifts ([run] 4.7 times, #2345) before #2416.
+- Before #2416 (merged 2026-12-08), sub-ulp origin shifts flipped whether a few localized triangles crossed a fold in the simplifier's candidate, and the triangle count changed up to 4.7 times on one case (#2345, [doc] strategy note).
 
 **Decisions and dropped ideas**
 
