@@ -90,6 +90,17 @@ namespace gs
         public int SplitLeaves;
         /// <summary> triangles dropped because they overlapped others in XY (finest cells, boundary of point clouds) </summary>
         public int RemovedTriangles;
+        /// <summary>
+        /// Interior data gaps (#2974): finest cells with no sample (no input point or surface within reach, see the guide) that are not connected to the
+        /// outside of the grid through other such cells, so the footprint has a hole there. The result has no triangles over them unless the point
+        /// fit bridged them (the rule is in docs/guides/terrain-and-pointclouds.md). GapCells counts the cells, GapArea is their area (XY units squared), Gaps the
+        /// bounding boxes (world XY) of their 4-connected components, largest first.
+        /// </summary>
+        public int GapCells;
+        public double GapArea;
+        public List<AxisAlignedBox2d> Gaps = new List<AxisAlignedBox2d>();
+        /// <summary> finest cells whose vertex moved to the mean of their samples because the triangles around it overlapped a neighbour's in XY (#2974) </summary>
+        public int SmoothedLeaves;
 
 
         public TerrainDualContouring(DMesh3 mesh)
@@ -122,6 +133,9 @@ namespace gs
             BoundaryFallbacks = 0;
             SplitLeaves = 0;
             RemovedTriangles = 0;
+            SmoothedLeaves = 0;
+            smoothLeaves.Clear();
+            GapCells = 0; GapArea = 0; Gaps = new List<AxisAlignedBox2d>();
             // (in finally: build_mesh sets Result before the last cancel checks and before an empty result is
             // known, and an exception from SampleF or CancelF is a failure too)
             bool success = false;
@@ -219,6 +233,28 @@ namespace gs
                 balance();
                 build_mesh();
             }
+            // left: overlaps between finest cells (steep faces: the QEF vertices of neighbouring cells can lie so that the
+            // quad of a corner folds over its neighbour). Dropping a triangle leaves its area uncovered (#2974), so the
+            // vertices of those cells first move to the mean of their samples (the cell's centre at the height of the fitted
+            // plane, which cannot fold with its neighbours' ones); only what still overlaps is dropped below
+            SmoothedLeaves = 0;
+            smoothLeaves.Clear();
+            for (int round = 0; round < 4 && RemoveOverlaps && CancelF() == false; ++round) {
+                var fold = new HashSet<int>();
+                foreach (Index2i pair in TerrainVolumeDifference.XYOverlapPairs(Result))
+                    foreach (int tid in new[] { pair.a, pair.b }) {
+                        Index3i tv = Result.GetTriangle(tid);
+                        for (int k = 0; k < 3; ++k) {
+                            int li = vertexLeaf[tv[k]];
+                            if (leaves[li].Level == 0 && segs[cid(leaves[li].I, leaves[li].J)] == null) fold.Add(li);
+                        }
+                    }
+                int before = smoothLeaves.Count;
+                smoothLeaves.UnionWith(fold);
+                if (smoothLeaves.Count == before) break;
+                build_mesh();
+            }
+            SmoothedLeaves = smoothLeaves.Count;
             // left: finest cells, at the outer boundary of a point cloud (vertices of neighbouring boundary
             // cells on the same edge of the bounds): the smaller triangle of each pair is dropped
             RemovedTriangles = 0;
@@ -591,6 +627,44 @@ namespace gs
                 for (int i = 0; i < tnx; ++i)
                     collect_leaves(levels, i, j, false);
             LeafCells = leaves.Count;
+            find_gaps();
+        }
+
+        // cells without data that the outside of the grid cannot reach through cells without data: flood fill from the grid border, the rest are gaps
+        void find_gaps()
+        {
+            int n = NX * NY;
+            var outside = new bool[n];
+            var stack = new Stack<int>();
+            Action<int, int> seed = (i, j) => { int c = cid(i, j); if (owner[c] < 0 && !outside[c]) { outside[c] = true; stack.Push(c); } };
+            for (int i = 0; i < NX; ++i) { seed(i, 0); seed(i, NY - 1); }
+            for (int j = 0; j < NY; ++j) { seed(0, j); seed(NX - 1, j); }
+            while (stack.Count > 0) {
+                int c = stack.Pop(), i = c % NX, j = c / NX;
+                if (i > 0) seed(i - 1, j);
+                if (i + 1 < NX) seed(i + 1, j);
+                if (j > 0) seed(i, j - 1);
+                if (j + 1 < NY) seed(i, j + 1);
+            }
+            var seen = new bool[n];
+            for (int c0 = 0; c0 < n; ++c0) {
+                if (owner[c0] >= 0 || outside[c0] || seen[c0]) continue;
+                int i0 = c0 % NX, j0 = c0 / NX, lo_i = i0, hi_i = i0, lo_j = j0, hi_j = j0, count = 0;
+                seen[c0] = true; stack.Push(c0);
+                while (stack.Count > 0) {
+                    int c = stack.Pop(), i = c % NX, j = c / NX;
+                    count++;
+                    lo_i = Math.Min(lo_i, i); hi_i = Math.Max(hi_i, i); lo_j = Math.Min(lo_j, j); hi_j = Math.Max(hi_j, j);
+                    if (i > 0 && owner[c - 1] < 0 && !seen[c - 1]) { seen[c - 1] = true; stack.Push(c - 1); }
+                    if (i + 1 < NX && owner[c + 1] < 0 && !seen[c + 1]) { seen[c + 1] = true; stack.Push(c + 1); }
+                    if (j > 0 && owner[c - NX] < 0 && !seen[c - NX]) { seen[c - NX] = true; stack.Push(c - NX); }
+                    if (j + 1 < NY && owner[c + NX] < 0 && !seen[c + NX]) { seen[c + NX] = true; stack.Push(c + NX); }
+                }
+                GapCells += count;
+                Gaps.Add(new AxisAlignedBox2d(origin.x + lo_i * cell, origin.y + lo_j * cell, origin.x + (hi_i + 1) * cell, origin.y + (hi_j + 1) * cell));
+            }
+            GapArea = GapCells * cell * cell;
+            Gaps.Sort((a, b) => (b.Width * b.Height).CompareTo(a.Width * a.Height));
         }
         static int level_dim(int n, int l) { return (n + (1 << l) - 1) >> l; }
 
@@ -822,6 +896,28 @@ namespace gs
 
 
         int[] vertexLeaf;       // leaf of each vertex of Result
+        readonly HashSet<int> smoothLeaves = new HashSet<int>();
+
+        // the mean of the cell's samples (inside the cell: they are the samples of that cell; it cannot fold with its neighbours' vertices)
+        Vector3d smooth_vertex(Leaf leaf)
+        {
+            Qef q = qef[cid(leaf.I, leaf.J)];
+            return q.mass / Math.Max(1, q.n);
+        }
+
+        // test hook: every smoothed vertex of the last Compute lies in the XY square of its cell
+        internal bool SmoothedVerticesInsideCells()
+        {
+            if (Result == null || vertexLeaf == null) return false;
+            foreach (int vid in Result.VertexIndices()) {
+                int li = vertexLeaf[vid];
+                if (leaves[li].Level != 0 || smoothLeaves.Contains(li) == false) continue;
+                Vector3d p = Result.GetVertex(vid) - origin;
+                double x = p.x / cell - leaves[li].I, y = p.y / cell - leaves[li].J;
+                if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
+            }
+            return true;
+        }
 
         void build_mesh()
         {
@@ -830,7 +926,7 @@ namespace gs
             Vector3d[] pos = new Vector3d[leaves.Count];
             gParallel.ForEach(Interval1i.Range(leaves.Count), (li) => {
                 if (leaves[li].Alive)
-                    pos[li] = leaf_vertex(leaves[li]);
+                    pos[li] = (leaves[li].Level == 0 && smoothLeaves.Contains(li)) ? smooth_vertex(leaves[li]) : leaf_vertex(leaves[li]);
             });
             for (int li = 0; li < leaves.Count; ++li)
                 leafVertex[li] = leaves[li].Alive ? mesh.AppendVertex(pos[li]) : -1;

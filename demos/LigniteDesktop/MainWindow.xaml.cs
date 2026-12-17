@@ -230,6 +230,7 @@ namespace LigniteDesktop
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                SurveyOnStoreInstalled();
                 _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
@@ -1122,6 +1123,7 @@ namespace LigniteDesktop
 
         void AutoStop_Click(object sender, RoutedEventArgs e)
         {
+            _scanCancel = true;
             using (AcquireSimExclusive()) {
                 _auto.Stop();
                 if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
@@ -1642,6 +1644,12 @@ namespace LigniteDesktop
             if (name == "compare_plans") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
             }
+            if (name == "scan_surface") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteScanMcpToolAsync(args));
+            }
+            if (name == "reconcile_survey") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
+            }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
@@ -1865,6 +1873,7 @@ namespace LigniteDesktop
                 }
 
                 case "stop_simulation": {
+                    _scanCancel = true;
                     _auto.Stop();
                     Stop_Click(this, new RoutedEventArgs());
                     RefreshOverlay();

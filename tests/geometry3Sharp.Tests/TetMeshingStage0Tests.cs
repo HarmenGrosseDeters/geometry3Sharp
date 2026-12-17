@@ -44,7 +44,8 @@ namespace geometry3Sharp.Tests
         }
 
         static MeshAlphaWrap Wrap(DMesh3 m, bool tri = false) =>
-            tri ? new MeshAlphaWrap(m) { Alpha = 0.2, Offset = 0.02 } : new MeshAlphaWrap(m) { RelativeAlpha = 12, RelativeOffset = 200 };
+            // (CenterInput false: the tet mesh is of the wrap's own frame; moved back to world coordinates by rounding it can invert a tet that is near the ulp of the coordinates, see CenterInput)
+            tri ? new MeshAlphaWrap(m) { Alpha = 0.2, Offset = 0.02, CenterInput = false } : new MeshAlphaWrap(m) { RelativeAlpha = 12, RelativeOffset = 200, CenterInput = false };
 
         static TetMesh3 Tets(string name, out MeshAlphaWrap w)
         {
