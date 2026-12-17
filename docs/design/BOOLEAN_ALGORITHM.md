@@ -585,9 +585,12 @@ defects  = bad triangles + exact intersecting pairs (touching at coinciding posi
 repeat <= 4 passes while an edit is accepted:
     for each bad triangle (smallest area first):  try cap flip, contractions, flips, zips, strip zip, move of the apex
     for each intersecting pair:                   try contractions, moves of corners, flips
-    edit accepted iff   drift(edit) <= maxLength  and  no vertex lands on another vertex  and  no more bad triangles
-                        and no triangle turns over (slivers excepted)  and  intersecting pairs not more than before  and  (defects strictly fewer)
-                        # exact predicates on the doubles; the final stage may accept a contraction that keeps the counts (AcceptNeutralContractionsInStage)
+    edit accepted iff   (RejectFoldingEdits off, or the edit adds no down-facing area)  and  drift(edit) <= maxLength  and  the evaluation and pair-test
+                        budgets are not used up  and  no moved vertex lands on another vertex  and  each added triangle keeps the normal side of the
+                        triangle it replaces (a sliver that is thin against OrientedArea or the move may turn over)  and  bad triangles not more
+                        than before  and  intersecting pairs not more than before (counted up to oldI)  and  newI + newB < oldI + oldB
+                        # exact predicates on the doubles; equal counts only for an edit that removes a contact, or (final stage,
+                        # AcceptNeutralContractionsInStage) a contraction that keeps the counts
 separate false contacts (move one vertex off); coarse components: remove valence-3 vertices
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
 remove tiny or thin closed components (rules below); joint move of two corners as the last resort
@@ -627,6 +630,8 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 
 **Decisions and dropped ideas**
 
+- Parked by the owner: patch-wise snap rounding (2026-12-11, #2427; 0 of 3 models became clean with 4x and 16x the pair-test budget) and a rounding fast-fail gate (2026-12-10, #2427; the best signal catches 17 of 30 and saves 1.5 to 1.9 % of repair time). Dropped: `System.Numerics.Tensors` (the sum order depends on the vector width and breaks bit identity; the boolean SIMD spike gained about 2 %).
+- Accepted by the owner: the SafeRounding volume change of about 1e-9 as documented (#2571, 2026-12-12); acceptance of thin removed slivers up to a bound (`AcceptThinRemovedThickness`, #2654); `PairTestsDefectScale` 50k to 20k (#2923); `RoundingRetryOrders` (#3007); opt-in zero-volume pocket removal (#2917); `RejectFoldingEdits` (#2929, merged after the on-arm run). `MaxPieces` no longer counts culled pieces (#2538, status change approved).
 - Repair on by default (owner D', Nov 2026): the rounded exact result is often unusable for slicers, FEM and remeshers, so tiny features may be contracted, also exact ones; untouched triangles stay exact, every edit stays within the bound. `StrictRounding` is off so callers choose between a defect and a refusal.
 - Thin components (owner 2026-11-22, #1216): removal only by the rules above, after real thin sheets were removed.
 - Correct rounding of rational to double (#1410, merged as #1445 and #1484): double rounding had given up to 1 ulp error.
