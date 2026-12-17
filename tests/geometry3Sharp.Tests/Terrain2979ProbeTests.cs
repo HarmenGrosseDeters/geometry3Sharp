@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Diagnostics;
 using System.Collections.Generic;
 using g3;
@@ -197,6 +198,104 @@ namespace geometry3Sharp.Tests
                 bool ok2 = rep2.Compute();
                 o.WriteLine($"replay{i + 1} SafeRounding=false: ok={ok2} tris={(rep2.Result == null ? -1 : rep2.Result.TriangleCount)} coincident opposite pairs: {(ok2 ? Membranes(rep2.Result).Count : -1)}");
                 if (ok && mem.Count > 0) System.IO.File.WriteAllLines(System.IO.Path.Combine(dir, "membrane_triangles_call" + (i + 1) + ".txt"), mem);
+            }
+        }
+
+        // G3_2979_PROV=1 (with G3_2979=L): which operand triangles (by construction kind) carry the two sides of each coincident opposite pair of the result.
+        // Note the provenance hook switches the canonical input order off, so this run is not the default run: its own pairs are judged.
+        [Fact]
+        public void FinProvenance()
+        {
+            if (Environment.GetEnvironmentVariable("G3_2979_PROV") != "1") return;
+            double L = double.Parse(Environment.GetEnvironmentVariable("G3_2979") ?? "900", System.Globalization.CultureInfo.InvariantCulture);
+            var mesh = TerrainBlock(L);
+            MeshMiteredOffset.ArrangementProvenanceSnapshot snap = null;
+            var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, ArrangementProvenanceHook = sn => snap = sn };
+            bool ok = op.Compute();
+            o.WriteLine($"offset ok={ok} {op.Status} {op.Error}");
+            if (snap == null) { o.WriteLine("no snapshot"); return; }
+            var A = snap.Boolean.MeshA; var R = snap.Boolean.Result;
+            o.WriteLine($"A tris={A.TriangleCount} kinds={(snap.Mesh0Kinds == null ? -1 : snap.Mesh0Kinds.Length)} result={(R == null ? -1 : R.TriangleCount)} single={snap.UsedSingleMeshOutward}");
+            if (R == null) return;
+            var tree = new DMeshAABBTree3(A, true); tree.Build();
+            var names = MiteredOffsetProvenance.KindNames;
+            var rm = new Dictionary<string, List<int>>();
+            foreach (int t in R.TriangleIndices()) {
+                var tr = R.GetTriangle(t);
+                string[] ps = { R.GetVertex(tr.a).ToString("R"), R.GetVertex(tr.b).ToString("R"), R.GetVertex(tr.c).ToString("R") };
+                string[] so = (string[])ps.Clone(); Array.Sort(so, StringComparer.Ordinal);
+                string key = string.Join("|", so);
+                if (!rm.TryGetValue(key, out var l)) rm[key] = l = new List<int>(); l.Add(t);
+            }
+            var tally = new Dictionary<string, int>(); int pairs = 0, shown = 0;
+            foreach (var kv in rm) {
+                if (kv.Value.Count != 2) continue;
+                var t1 = R.GetTriangle(kv.Value[0]); var t2 = R.GetTriangle(kv.Value[1]);
+                Vector3d n1 = (R.GetVertex(t1.b) - R.GetVertex(t1.a)).Cross(R.GetVertex(t1.c) - R.GetVertex(t1.a)), n2 = (R.GetVertex(t2.b) - R.GetVertex(t2.a)).Cross(R.GetVertex(t2.c) - R.GetVertex(t2.a));
+                if (n1.Dot(n2) >= 0) continue;
+                ++pairs;
+                var desc = new List<string>();
+                foreach (int rt in kv.Value) {
+                    var tr = R.GetTriangle(rt);
+                    var c = (R.GetVertex(tr.a) + R.GetVertex(tr.b) + R.GetVertex(tr.c)) / 3.0;
+                    int at = tree.FindNearestTriangle(c, out double dsq);
+                    byte kind = snap.Mesh0Kinds != null && at >= 0 && at < snap.Mesh0Kinds.Length ? snap.Mesh0Kinds[at] : (byte)255;
+                    var atr = A.GetTriangle(at); var an = (A.GetVertex(atr.b) - A.GetVertex(atr.a)).Cross(A.GetVertex(atr.c) - A.GetVertex(atr.a)); an.Normalize();
+                    var rn = (R.GetVertex(tr.b) - R.GetVertex(tr.a)).Cross(R.GetVertex(tr.c) - R.GetVertex(tr.a)); rn.Normalize();
+                    desc.Add($"{(kind < names.Length ? names[kind] : "?")}{(an.Dot(rn) > 0 ? "+" : "-")}");
+                }
+                desc.Sort(StringComparer.Ordinal);
+                string key = string.Join(" vs ", desc);
+                tally[key] = tally.TryGetValue(key, out int cnt) ? cnt + 1 : 1;
+                if (shown++ < 3) o.WriteLine($"pair {shown}: {key} at {R.GetVertex(R.GetTriangle(kv.Value[0]).a)}");
+            }
+            // result triangles that lie on an operand triangle (centroid within 1e-9 of it), by the kind of that operand triangle and by orientation (+ same, - opposite)
+            var onA = new Dictionary<string, int>(); var smallOnA = new Dictionary<string, int>();
+            double tot = 0;
+            foreach (int rt in R.TriangleIndices()) {
+                var tr = R.GetTriangle(rt);
+                Vector3d a = R.GetVertex(tr.a), b = R.GetVertex(tr.b), c = R.GetVertex(tr.c);
+                var rn = (b - a).Cross(c - a); double area = 0.5 * rn.Length; if (area == 0) continue; rn.Normalize();
+                int at = tree.FindNearestTriangle((a + b + c) / 3.0, out double dsq);
+                if (dsq > 1e-18) continue;
+                byte kind = snap.Mesh0Kinds[at];
+                var atr = A.GetTriangle(at); var an = (A.GetVertex(atr.b) - A.GetVertex(atr.a)).Cross(A.GetVertex(atr.c) - A.GetVertex(atr.a)); an.Normalize();
+                string key = names[kind] + (an.Dot(rn) > 0 ? "+" : "-");
+                onA[key] = onA.TryGetValue(key, out int c0) ? c0 + 1 : 1;
+                if (area < 1e-9) smallOnA[key] = smallOnA.TryGetValue(key, out int c1) ? c1 + 1 : 1;
+            }
+            o.WriteLine("result triangles on an operand triangle (kind+orientation): " + string.Join(", ", onA.Select(kv => kv.Key + "=" + kv.Value)));
+            o.WriteLine("   of those with area < 1e-9: " + string.Join(", ", smallOnA.Select(kv => kv.Key + "=" + kv.Value)));
+            o.WriteLine($"opposite coincident pairs in the result: {pairs}");
+            foreach (var kv in tally) o.WriteLine($"   {kv.Key}: {kv.Value}");
+        }
+
+        // G3_2979_SNAP=dir (the files of DumpExactCall): snap the operand's vertices that lie within 1e-12 of a wall plane (the most populated x or y value) onto that plane's exact value,
+        // then run the same union: does the sub-ulp disagreement of the faces on the shared plane cause the fins and the refusal?
+        [Fact]
+        public void SnapWallPlane()
+        {
+            string dir = Environment.GetEnvironmentVariable("G3_2979_SNAP");
+            if (string.IsNullOrEmpty(dir)) return;
+            foreach (bool snap in new[] { false, true }) {
+                var A = ReadOff(System.IO.Path.Combine(dir, "call1_A.off"));
+                int snapped = 0;
+                if (snap) {
+                    foreach (int axis in new[] { 0, 1 }) {
+                        var groups = new Dictionary<long, List<int>>();
+                        foreach (int v in A.VertexIndices()) { double x = A.GetVertex(v)[axis]; long key = (long)Math.Round(x * 1e9); if (!groups.TryGetValue(key, out var l)) groups[key] = l = new List<int>(); l.Add(v); }
+                        // planes: groups with at least 100 vertices (the 72-triangle wall and the like); the plane value is the group's median coordinate
+                        foreach (var g in groups.Values) {
+                            if (g.Count < 100) continue;
+                            var xs = g.Select(v => A.GetVertex(v)[axis]).OrderBy(x => x).ToArray(); double plane = xs[xs.Length / 2];
+                            foreach (int v in g) { var q = A.GetVertex(v); if (Math.Abs(q[axis] - plane) < 1e-12 && q[axis] != plane) { q[axis] = plane; A.SetVertex(v, q); ++snapped; } }
+                        }
+                    }
+                }
+                var op = new ExactMeshBoolean(A, new DMesh3(), ExactMeshBoolean.Operations.Union) { SafeRounding = true, StrictRounding = true, AcceptThinRemovedThickness = 0, RoundingMaxDisplacement = 1e-5, RoundingDegenerateArea = 1e-12, AllowOpenMeshes = false, CountInsideOutCells = false, MaxPieces = 40_000_000, CellGraphMinMeshes = 2, CellGraphMinPatches = 64 };
+                bool ok = op.Compute();
+                var op2 = new ExactMeshBoolean(ReadOff(System.IO.Path.Combine(dir, "call1_A.off")), new DMesh3(), ExactMeshBoolean.Operations.Union) { SafeRounding = false, AllowOpenMeshes = false, MaxPieces = 40_000_000, CellGraphMinMeshes = 2, CellGraphMinPatches = 64 };
+                o.WriteLine($"snap={snap} snappedVertices={snapped}: ok={ok} {op.Status} tris={(op.Result == null ? -1 : op.Result.TriangleCount)} fins={(ok ? Membranes(op.Result).Count : -1)} initialDegenerate={(op.Rounding == null ? -1 : op.Rounding.InitialDegenerate)} initialIntersections={(op.Rounding == null ? -1 : op.Rounding.InitialIntersections)}");
             }
         }
 
