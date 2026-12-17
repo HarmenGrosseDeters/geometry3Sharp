@@ -379,6 +379,12 @@ namespace g3
         /// </summary>
         public double UlpFactor = 256;
         /// <summary>
+        /// the order in which the repair tries its edits (#2641): 0 = the default; bit 1 = the degenerate triangles from the largest to the
+        /// smallest; bit 2 = the other end of an edge is kept first when it is contracted. Every value gives a correct repair (the same
+        /// exact checks decide), but a different path: a refusal of one order can be clean in another. 0 is bit for bit the order before.
+        /// </summary>
+        public int OrderVariant;
+        /// <summary>
         /// an absolute tolerance the caller sets (eg 1e-6 for metres in GIS), see UlpFactor; 0 = none. Like the other
         /// terms it also bounds the edges contracted and the thickness of the closed components removed as thin. Unlike
         /// the ulp term it does not switch on what applies where the coordinates are coarse (vertex removals, fixed
@@ -1442,7 +1448,8 @@ namespace g3
                 HashSet<int> retry = (pass > 0) ? changed : null;
                 changed = new HashSet<int>();
                 // smallest first: their contraction often fixes the larger neighbours too
-                bad.Sort((x, y) => area(x).CompareTo(area(y)));
+                if ((OrderVariant & 1) != 0) bad.Sort((x, y) => area(y).CompareTo(area(x)));
+                else bad.Sort((x, y) => area(x).CompareTo(area(y)));
                 foreach (int t in bad) {
                     if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
                         continue;
@@ -6578,7 +6585,7 @@ namespace g3
                 } else if (fb && fa == false) {
                     if (try_collapse(a, b, pb)) return true;
                 } else {
-                    if (try_collapse(a, b, pb) || try_collapse(b, a, pa)) return true;
+                    if ((OrderVariant & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;
                     if (fa == false && try_collapse(a, b, 0.5 * (pa + pb))) return true;
                 }
             }

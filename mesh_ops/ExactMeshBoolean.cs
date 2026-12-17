@@ -567,6 +567,13 @@ namespace g3
         public long RoundingMaxPairTests = 5000000;
         /// <summary> SafeRounding's growth of the budget with the defects (MeshRoundingRepair.PairTestsDefectScale) </summary>
         public double RoundingPairTestsDefectScale = 20000;
+        /// <summary>
+        /// SafeRounding retry (#2641): where the repair ends with a few degenerate triangles (1 to 5), no intersecting pair, no contact and no stop on its
+        /// effort limit, it is run again from the same exact result with another edit order (MeshRoundingRepair.OrderVariant 1, 2, 3), at most this many
+        /// times (0 to 3), and the first clean result is taken. Off (0) by default: without it the repair is as before, bit for bit. A retry costs
+        /// up to one more repair per step, on the refusals only. A different order is still deterministic and 2^k scale invariant
+        /// </summary>
+        public int RoundingRetryOrders = 0;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1055,6 +1062,19 @@ namespace g3
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 
+        // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
+        static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
+        {
+            return new MeshRoundingRepair(mesh) {
+                SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
+                PointIdF = like.PointIdF, ExactVertexF = like.ExactVertexF,
+                UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
+                MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
+                PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
+                KeepWhenEmptied = like.KeepWhenEmptied, OrderVariant = variant
+            };
+        }
+
         /// <summary>
         /// Compute the boolean into Result. Returns false (and sets Error and Status) if there is no input, an
         /// input is null, has non-finite coordinates, or is open while AllowOpenMeshes is false, if SkipMeshOutput is
@@ -1434,6 +1454,8 @@ namespace g3
                 }
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
+                // (the exact result before the repair, for the retry: only kept with the option on)
+                DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.None) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
@@ -1448,6 +1470,23 @@ namespace g3
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
                 Rounding.Apply();
+                for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
+                        && Rounding.IsClean == false && Rounding.RemainingIntersections == 0 && Rounding.RemainingFalseContacts == 0
+                        && Rounding.RemainingDegenerate >= 1 && Rounding.RemainingDegenerate <= 5 && Rounding.EvaluationLimitReached == false
+                        && Rounding.ScaleDisparity == 0 && Rounding.ScaleNotFinite == false && Rounding.OutsideRange == false
+                        && Cancellation.IsCancellationRequested == false; ++variant) {
+                    DMesh3 keepFailed = Result;
+                    MeshRoundingRepair failed = Rounding;
+                    Result = new DMesh3(beforeRepair, false, MeshComponents.None);
+                    Rounding = retry_repair(Result, failed, variant);
+                    Rounding.Apply();
+                    Counts["rounding_retries"] = variant;
+                    if (Rounding.IsClean == false) {
+                        // (not better: the first run's result and diagnosis stay)
+                        Result = keepFailed;
+                        Rounding = failed;
+                    }
+                }
                 clock.Lap("rounding");
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
