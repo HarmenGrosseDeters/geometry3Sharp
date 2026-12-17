@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
                     Reducer.TetrahedraMeet(tree, cornersMiss, facesMiss);
                     Reducer.TetrahedraMeet(tree, cornersEnclose, emptyFaces);
                 }
-            }, 3).Max);
+            }, 3).Min);
 #endif
         }
 

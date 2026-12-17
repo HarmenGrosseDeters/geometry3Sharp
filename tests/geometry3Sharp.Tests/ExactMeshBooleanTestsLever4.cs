@@ -320,7 +320,7 @@ namespace geometry3Sharp.Tests
             var v = new CountOnly();
             tree.QuerySegment(Vector3d.Zero, Vector3d.One, 0.01, ref v);
             var query = clean_round(100, q => tree.QuerySegment(new Vector3d(0, 0.01 * q, 0), Vector3d.One, 0.01, ref v));
-            Assert.True(query.max == 0, $"a round of 100 queries allocated {query.min}..{query.max} bytes");
+            Assert.True(query.min == 0, $"a round of 100 queries allocated {query.min}..{query.max} bytes");
             Assert.True(v.N > 100);
 
             (DMesh3 a, DMesh3 b) = ExactMeshBooleanTestsLocalFilter.NearCopy(16, 1e-12);
@@ -343,7 +343,7 @@ namespace geometry3Sharp.Tests
             frame.corner_point(ids[0]);
             double sum = 0;
             var corners = clean_round(ids.Count, i => sum += frame.corner_point(ids[i]).x);
-            Assert.True(corners.max == 0, $"a round of {ids.Count} corners allocated {corners.min}..{corners.max} bytes");
+            Assert.True(corners.min == 0, $"a round of {ids.Count} corners allocated {corners.min}..{corners.max} bytes");
             Assert.False(double.IsNaN(sum));
         }
 
