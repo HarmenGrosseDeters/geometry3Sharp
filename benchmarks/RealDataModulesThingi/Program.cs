@@ -504,7 +504,17 @@ static partial class Program
                     continue;
                 }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
-                row[k + "_area_ratio"] = fillArea / removedArea;
+                // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
+                // took away with it (SmoothedHoleFill remeshes the ring around the hole unless ConstrainToHoleInterior is set; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
+                // The raw ratio stays in the row as _area_ratio_raw)
+                double replacedOld = 0;
+                {
+                    var now = new HashSet<(int, int, int)>(); foreach (int t in m.TriangleIndices()) now.Add(Key(m.GetTriangle(t)));
+                    foreach (int t in punched.TriangleIndices()) if (!now.Contains(Key(punched.GetTriangle(t)))) replacedOld += punched.GetTriArea(t);
+                }
+                row[k + "_area_ratio_raw"] = fillArea / removedArea;
+                row[k + "_replaced_old_area_over_removed"] = replacedOld / removedArea;
+                row[k + "_area_ratio"] = fillArea / (removedArea + replacedOld);
                 // patch -> original, original removed part -> filled mesh
                 double a = 0, b = 0;
                 var filled = new DMeshAABBTree3(m, true);
@@ -519,7 +529,7 @@ static partial class Program
                 row[k + "_patch_to_orig"] = a / holeDiam; row[k + "_orig_to_patch"] = b / holeDiam;
                 // a patch must stay near the surface it replaces: over the hole diameter (the documented use is holes of small and medium size)
                 if (Math.Max(a, b) / holeDiam > 0.5) Defect(filler + "_far_from_original", Math.Max(a, b) / holeDiam);
-                if (fillArea / removedArea > 4) Defect(filler + "_area_blowup", fillArea / removedArea);
+                if (fillArea / (removedArea + replacedOld) > 4) Defect(filler + "_area_blowup", fillArea / (removedArea + replacedOld));
             }
         }
         BulkHoleFill(mesh, seed);
