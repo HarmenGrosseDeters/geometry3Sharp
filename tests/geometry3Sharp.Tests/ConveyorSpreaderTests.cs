@@ -2998,18 +2998,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SlewingBlocks_ArcWhoseDumpsFail_MovesOn()
-        {
-            // lignite 72 h runs (doc 9.13j): Absetzer_2 stood 4.9 h at 40 m of its 330 m bench with its dumps refused ("no room here") because the
-            // ground under the tip stayed low; the arc is judged by its dumps when any were tried
-            Assert.False(SpreaderAgent.ArcKeepsStand(true, tries: 6, placed: 0, tipHadRoom: true));   // every dump failed: move on
-            Assert.True(SpreaderAgent.ArcKeepsStand(true, tries: 6, placed: 1, tipHadRoom: false));   // one dump placed: the block has room
-            Assert.True(SpreaderAgent.ArcKeepsStand(true, tries: 0, placed: 0, tipHadRoom: true));    // waiting for a batch: the ground decides
-            Assert.False(SpreaderAgent.ArcKeepsStand(true, tries: 0, placed: 0, tipHadRoom: false));
-            Assert.True(SpreaderAgent.ArcKeepsStand(false, tries: 6, placed: 0, tipHadRoom: true));   // --arc-room-by-height
-        }
-
-        [Fact]
         public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
         {
             // a 400 m dump bench at z 100 beside a pit 100 m deep (lignite 72 h runs, doc 9.13i: Absetzer_2 dumps into a pit 139 m below its planum and

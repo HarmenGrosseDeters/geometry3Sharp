@@ -1547,8 +1547,6 @@ namespace LigniteDesktop
         public bool ExcavatorWheelFeed { get; set; } = true;
         /// <summary> R4: spreaders advance only when the arc they swept had no room (<see cref="SpreaderAgent.AdvanceOnlyWhenArcFull"/>) </summary>
         public bool SpreaderSlewingBlocks { get; set; } = true;
-        /// <summary> R4 judges a half arc by its dumps (SpreaderAgent.ArcRoomFromDumps, concept doc 9.13j). False: by the ground under the tip (before 9.13j). </summary>
-        public bool SpreaderArcRoomFromDumps { get; set; } = true;
         /// <summary> A stand that H1 raised to the top of a face taller than the reach, with almost no ground above its working level (mean face height in front of
         /// its stations below <see cref="FlatTopFaceFraction"/> of the high window), digs high and deep (<see cref="DeepCutM"/> below its level); default on (doc 9.13h, owner choice B). </summary>
         public bool DeepCutFromFlatTop { get; set; } = true;
@@ -1856,7 +1854,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; agent.ArcRoomFromDumps = SpreaderArcRoomFromDumps;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2117,7 +2115,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; agent.ArcRoomFromDumps = SpreaderArcRoomFromDumps;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
