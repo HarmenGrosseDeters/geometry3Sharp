@@ -699,3 +699,14 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2, on top of 9.13g:
 - **Kill / re-check:** Bagger_2 below 1.5 times its 9.13d volume on either seed.
 - **Weak points named now:** the deep figure and the flat-top fraction are assumed; the deep slice lowers the top of the face and moves
   the face edge back, which the lower bench's excavator (here none) would see; travel per m3 is reported.
+
+### 9.13g result: kill clause hit, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
+
+Up to 68 h the runs equal the 9.13d runs (canary `--no-track-grading` identical to 9.13d seed 1). At 68.0 h on seed 1 Bagger_3's 41 m move to
+station 16 now takes the track rule, but the graded track books 74,622 m3 (the designed road booked 74,260 m3) and the wait stays 37.3 h:
+kill. Cause: the track is graded 48 m wide (`roadHalfW`) with batters to the ground, and beside the line stands Bagger_3's own face
+(mean 10.6 m above the working level); the batters cut into it. The volume is the face, not the step. This is the second miss on this case
+(9.13f, 9.13g), so the next step is an analysis of the ground around the move (face position, slice floors, why the pivot ground is 2.3 m
+below the working level) instead of a third rule. The code is removed from the branch and kept as a diff
+(`spikes/lignite-dig/concept-c-runs-2026-12-16/track-grading-9.13g-plus-deep-top.diff.txt`). The runs were stopped at 71 h (final totals
+not taken; the miss was already seen).
