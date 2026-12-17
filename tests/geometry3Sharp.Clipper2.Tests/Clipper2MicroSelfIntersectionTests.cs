@@ -25,16 +25,23 @@ namespace geometry3Sharp.Clipper2.Tests
         [Fact]
         public void RingFlippedByTheMicroFix_IsSplitInstead()
         {
+            Assert.False(V.ClipperPlanarRepair.DisableForTesting);
             var (error, slack, r) = Clipper2DegenerateUnionTests.Check(ClipType.Intersection, FillRule.NonZero, FlipA, FlipB, new Random(1));
             Assert.True(error <= slack, "area off by " + error + " grid units, more than the rounding " + slack);
             Assert.True(Math.Abs(r.Area - 0.5904761904761904) < 1e-6, r.Area.ToString());   // -0.0762 before the fix
-            // the raw engine: the flat result is one positive ring
+            // the raw engine: the flat result is one positive ring (run with repair disabled to guard TryMicroFix directly)
             V.Path64 P(Polygon2d p) => new V.Path64(p.Vertices.Select(v => new V.Point64((long)v.x << 20, (long)v.y << 20)));
             var clipper = new V.Clipper64();
             clipper.AddSubject(P(FlipA));
             clipper.AddClip(P(FlipB));
             var flat = new V.Paths64();
-            Assert.True(clipper.Execute(V.ClipType.Intersection, V.FillRule.NonZero, flat));
+            bool prevDisable = V.ClipperPlanarRepair.DisableForTesting;
+            V.ClipperPlanarRepair.DisableForTesting = true;
+            try {
+                Assert.True(clipper.Execute(V.ClipType.Intersection, V.FillRule.NonZero, flat));
+            } finally {
+                V.ClipperPlanarRepair.DisableForTesting = prevDisable;
+            }
             Assert.All(flat, p => Assert.True(V.Clipper.Area(p) > 0));
             Assert.True(Math.Abs(flat.Sum(p => V.Clipper.Area(p)) / Math.Pow(2, 40) - 0.5904761904761904) < 1e-4);
         }
@@ -82,6 +89,7 @@ namespace geometry3Sharp.Clipper2.Tests
         /// <summary>
         /// The raw engine on the inputs times 2^shift against the exact area of the region: (error, rounding slack, area), in grid
         /// units squared; the slack is the result's perimeter plus one, the error a rounded intersection point can cause.
+        /// Runs with DisableForTesting = true so engine guard tests are not masked by planar post-repair.
         /// </summary>
         static (double error, double slack, double area) RawEngine(ClipType op, FillRule rule, double[] a, double[] b, int shift = 20)
         {
@@ -92,7 +100,13 @@ namespace geometry3Sharp.Clipper2.Tests
             clipper.AddSubject(Path(ga));
             clipper.AddClip(Path(gb));
             var result = new V.Paths64();
-            Assert.True(clipper.Execute((V.ClipType)(int)op, (V.FillRule)(int)rule, result));
+            bool prevDisable = V.ClipperPlanarRepair.DisableForTesting;
+            V.ClipperPlanarRepair.DisableForTesting = true;
+            try {
+                Assert.True(clipper.Execute((V.ClipType)(int)op, (V.FillRule)(int)rule, result));
+            } finally {
+                V.ClipperPlanarRepair.DisableForTesting = prevDisable;
+            }
             double area = 0, perimeter = 0;
             foreach (V.Path64 p in result) {
                 area += V.Clipper.Area(p);
@@ -167,6 +181,18 @@ namespace geometry3Sharp.Clipper2.Tests
             var (error, slack, area) = RawEngine(ClipType.Xor, FillRule.NonZero, Times3(a), Times3(b), 0);
             Assert.True(error <= slack, "off by " + error + ", more than the rounding " + slack);
             Assert.Equal(55, area);
+
+            // Also verify repair stays ON by default and preserves exact area 55
+            Assert.False(V.ClipperPlanarRepair.DisableForTesting);
+            var ga = Times3(a);
+            var gb = Times3(b);
+            var clipper = new V.Clipper64();
+            clipper.AddSubject(new V.Path64(Enumerable.Range(0, ga.Length / 2).Select(i => new V.Point64((long)ga[2 * i], (long)ga[2 * i + 1]))));
+            clipper.AddClip(new V.Path64(Enumerable.Range(0, gb.Length / 2).Select(i => new V.Point64((long)gb[2 * i], (long)gb[2 * i + 1]))));
+            var defaultRes = new V.Paths64();
+            Assert.True(clipper.Execute(V.ClipType.Xor, V.FillRule.NonZero, defaultRes));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(defaultRes));
+            Assert.Equal(55.0, defaultRes.Sum(p => V.Clipper.Area(p)));
         }
 
         [Theory]

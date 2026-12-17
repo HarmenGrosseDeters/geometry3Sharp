@@ -615,6 +615,81 @@ namespace geometry3Sharp.Tests
             AssertSame(plain, o);
         }
 
+        // the opt-in cap of the retry (#2625): a retry grid over MaxStoredNodes is refused by default and runs with MaxStoredNodesForRetry, with the result of the run with room everywhere
+        [Fact]
+        public void MaxStoredNodesForRetry_LetsTheRetryRun_AndDefaultChangesNothing()
+        {
+            var room = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0 };
+            room.Compute();
+            Assert.True(room.RetriedAtSuggestedCell); Assert.True(room.UsedSparseGrid);
+            long n = room.SparseStoredNodes;
+            Assert.True(n > 100);
+            var tight = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1 };
+            tight.Compute();
+            Assert.NotEqual(MeshOffset.Status.Success, tight.ResultStatus);            // the default of the retry is MaxStoredNodes
+            var opt = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = n };
+            opt.Compute();
+            Assert.Equal(MeshOffset.Status.Success, opt.ResultStatus);
+            AssertSame(room, opt);
+            var same = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = n - 1 };
+            same.Compute();
+            Assert.Equal(tight.ResultStatus, same.ResultStatus);
+        }
+
+        // the gate of the retry (a first sparse grid of E nodes, a retry needs about 4E): it uses the retry cap, not MaxStoredNodes
+        [Fact]
+        public void MaxStoredNodesForRetry_IsTheGateOfTheRetryToo()
+        {
+            Func<Action<MeshOffset>, MeshOffset> run = cfg => {
+                var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0 };
+                cfg(o);
+                try { MeshOffset.ForceSparseForTests = true; o.Compute(); } finally { MeshOffset.ForceSparseForTests = false; }
+                return o;
+            };
+            MeshOffset first = run(o => o.RetryAtSuggestedCell = false);
+            long e = first.SparseStoredNodes;
+            Assert.True(e > 0);
+            MeshOffset room = run(o => { });
+            Assert.True(room.RetriedAtSuggestedCell);
+            long cap = Math.Max(4 * e, room.SparseStoredNodes);
+            MeshOffset plain = run(o => o.MaxStoredNodes = 2 * e);                       // E fits, 4E does not: the retry is not run
+            Assert.False(plain.RetriedAtSuggestedCell);
+            Assert.Equal(MeshOffset.Status.NotResolved, plain.ResultStatus);
+            MeshOffset opt = run(o => { o.MaxStoredNodes = 2 * e; o.MaxStoredNodesForRetry = cap; });
+            Assert.True(opt.RetriedAtSuggestedCell);
+            Assert.Equal(MeshOffset.Status.Success, opt.ResultStatus);
+            AssertSame(room, opt);
+        }
+
+        // the option does not widen the halvings (MaxStoredNodes = 1 refuses a later sparse grid whatever the retry cap is)
+        [Fact]
+        public void MaxStoredNodesForRetry_DoesNotWidenTheHalvings()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, RetryAtSuggestedCell = false, MaxStoredNodes = 1, MaxStoredNodesForRetry = 100000000 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.False(o.UsedSparseGrid);
+            Assert.Equal(0, o.SparseStoredNodes);
+        }
+
+        // a second Compute() on one instance with the option set gives the same result, and a negative value acts as 0
+        [Fact]
+        public void MaxStoredNodesForRetry_Reuse_AndNegativeActsAsZero()
+        {
+            var room = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0 };
+            room.Compute();
+            long n = room.SparseStoredNodes;
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = n };
+            Assert.True(o.Compute());
+            DMesh3 a = new DMesh3(o.Result);
+            Assert.True(o.Compute());
+            AssertSame(room, o);
+            Assert.Equal(a.TriangleCount, o.Result.TriangleCount);
+            var neg = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxStoredNodes = n - 1, MaxStoredNodesForRetry = -5 };
+            neg.Compute();
+            Assert.NotEqual(MeshOffset.Status.Success, neg.ResultStatus);
+        }
+
         // a halving whose dense grid is over MaxRefinementNodes (the old verdict: NotResolved, limited) runs on the sparse grid and gives the result of the dense halving with room
         [Fact]
         public void HalvingOverTheDenseBudget_RunsOnTheSparseGrid()

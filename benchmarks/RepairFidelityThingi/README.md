@@ -34,3 +34,5 @@ python3 benchmarks/RepairFidelityThingi/test_thingi_fidelity.py   # planning and
 ```
 
 On GitHub the workflow `repair-fidelity-thingi.yml` (manual only, read-only token, GitHub-hosted, 40 shards by default) runs the shards and writes the summary to the step summary and the log.
+
+`--ftetwild BIN` (workflow input `ftetwild`, owner OK 2026-12-16, #2900) runs fTetWild (MPL-2.0, a black box built from a pinned commit on the runner, its code never read or ported) on every model and measures the boundary surface of its tetrahedral mesh the same way. What the number measures: that surface against the input. fTetWild is an envelope-based tetrahedral mesher (default epsilon about 1e-3 of the diagonal), not a repair tool like MeshFix, so a Hausdorff of that order is by design and the comparison is of a different kind; its time is the process time with file I/O. Only fTetWild itself is pinned (its CMake dependencies are fetched at their upstream versions); the canary (an icosphere, closed surface, volume within 2 % of the input's own) must pass or the run is invalid.

@@ -147,6 +147,7 @@ Implemented from the papers and definitions (no code ported):
 | Ground filter (inverted point cloud, falling cloth) | W. Zhang, J. Qi, P. Wan, H. Wang, D. Xie, X. Wang, G. Yan, *An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation*, Remote Sensing 2016. The authors' reference implementation (CSF) is Apache-2.0 |
 | Greedy insertion TIN with a maximum vertical error | M. Garland, P. S. Heckbert, *Fast Polygonal Approximation of Terrains and Height Fields*, CMU-CS-95-181, 1995 |
 | 2.5D dual contouring of the top surface, quadtree merging | after Ju et al. 2002 (see above); the height field sampling, the 2D boundary QEF and the overlap removal are this library's own |
+| Smoothing of overlapping finest cells before the overlap removal (`TerrainDualContouring.RemoveOverlaps`, `SmoothedLeaves`, `#2984`, `#2974`): the vertex of each overlapping cell moves to the mean of its samples, up to 4 rounds | own method (the PR names no source); recorded by the sources audit of 2026-12-17 |
 | Geodesic safety lines (`AlongSurface`) | the heat method, K. Crane, C. Weischedel, M. Wardetzky, *Geodesics in Heat*, ACM TOG 2013 (via `MeshGeodesicDistance`) |
 | Offset surface, horizontal safety lines, break lines, cut and fill volumes | own methods (no external source) |
 
@@ -259,6 +260,7 @@ An optional package on top of Clipper2, whose C# 2.0.0 sources it carries (vendo
 | Exact area oracle of the Clipper2 tests (`ExactRegionArea`: winding numbers of the rings, vertical slabs at every vertex and crossing x, trapezoids in BigInteger rationals) | the slab (trapezoidal) decomposition of a planar arrangement: F. P. Preparata, M. I. Shamos, *Computational Geometry: An Introduction*, Springer 1985, chapter 2 (point location by the slab method); winding-number fill rules as in the row on the domain below |
 | The integer grid (`ClipperFrame`: origin at the bounds center, power-of-two scale fitted to the extent plus the offset margin) | own construction, after the integer grid of `ExactMeshArrangement` |
 | Filled Minkowski sum from the boundary sweep: A ⊕ B = (∂A ⊕ ∂B) ∪ (a + B) ∪ (A + b) for connected A, B | standard (eg M. de Berg et al., *Computational Geometry*, 3rd ed. 2008, ch. 13); own reasoning for the union with one copy each |
+| Exact 192-bit predicates, error-bounded `double` fast filters, single-pass Hobby integer-grid snap-rounding DCEL repair (`ClipperPlanarRepair`), and Morton spatial tree union (`TryExecuteSpatialTreeUnion`) (#2743) | own implementation from first principles and papers only: single-pass snap rounding after J. D. Hobby, *Computational Geometry* 13(4), 1999 and L. Guibas, D. Marimont, IJCGA 8, 1998; Morton Z-order decomposition |
 
 ## Batch ray and point queries (`spatial/MeshBatchQueries.cs`, #448)
 

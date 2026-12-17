@@ -8,7 +8,7 @@
 # Thread scaling (#858): -Scaling runs the strata named scaling-* (the 73 models of the pre-study, docs/design/EXACT_BOOLEAN_30_PRESTUDY.md,
 # SafeRounding on) at -ThreadCounts (default 1,2,4,6,12) for -ScalingRounds (default 3) rounds per runtime and records the per-phase times;
 # a long, overnight run. -Quick: 1 and 12 threads, 1 round. Threads are limited by the process affinity mask (cores 0..n-1) on both runtimes.
-# Runtimes: net10.0, net48, and net10.0-pgo0 (net10.0 with DOTNET_TieredPGO=0; any other net10.0-<suffix> is net10.0 with the
+# Runtimes: net10.0, net48, net10.0-ns20 (the net10.0 host with the netstandard2.0 library, booleans only) and net10.0-pgo0 (net10.0 with DOTNET_TieredPGO=0; any other net10.0-<suffix> is net10.0 with the
 # environment variables of -Net10Env, a hashtable). Threads: "all" cores, or "one" (the process runs on core 0).
 # Data is fetched at run time by the commands of the README (-BData, -WrapMeshes); nothing of it is part of the repository.
 [CmdletBinding()]
@@ -49,6 +49,11 @@ if (-not $NoBuild) {
         & dotnet build (Join-Path $bench "$name\$name.csproj") -c Release -p:BenchNet48=true -v q -nologo
         if ($LASTEXITCODE -ne 0) { throw "build of $name failed" }
     }
+    if ($Runtimes -contains 'net10.0-ns20') {
+        # (the net10.0 host with the netstandard2.0 library: separate output folder, after the other builds)
+        & dotnet build (Join-Path $bench 'BooleanComparison\BooleanComparison.csproj') -c Release -p:BenchNs20=true -o (Join-Path $bench 'BooleanComparison\bin\Release\net10.0-ns20') -v q -nologo
+        if ($LASTEXITCODE -ne 0) { throw 'build of BooleanComparison for net10.0-ns20 failed' }
+    }
 }
 function Get-ToolCommand([string]$kind, [string]$runtime) {
     $name = $tools[$kind]
@@ -60,7 +65,10 @@ function Get-ToolCommand([string]$kind, [string]$runtime) {
         if (-not $exe) { throw "net48 executable not found: $dir\$name.exe (build with -p:BenchNet48=true, or run without -NoBuild)" }
         return @{ File = $exe.FullName; Prefix = @() }
     }
-    return @{ File = 'dotnet'; Prefix = @((Join-Path $bench "$name\bin\Release\net10.0\$name.dll")) }
+    # net10.0-ns20: the net10.0 host with the netstandard2.0 build of the library (BooleanComparison only; built with -p:BenchNs20=true -o bin\Release\net10.0-ns20)
+    if ($runtime -eq 'net10.0-ns20' -and $kind -ne 'booleans') { throw 'the runtime net10.0-ns20 exists for the boolean strata only' }
+    $sub = if ($runtime -eq 'net10.0-ns20') { 'net10.0-ns20' } else { 'net10.0' }
+    return @{ File = 'dotnet'; Prefix = @((Join-Path $bench "$name\bin\Release\$sub\$name.dll")) }
 }
 
 # --- one process, stdout as lines; extraEnv = environment variables of this run; threads = all, or n: the process runs on cores 0..n-1 -------------------

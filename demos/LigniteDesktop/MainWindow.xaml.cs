@@ -50,12 +50,17 @@ namespace LigniteDesktop
             Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.TimeScale = (float)TimeSlider.Value;
+            _requestedTimeScale = MathF.Max(1f, Viewport.TimeScale);
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
+            InitSimulationWorker();
+            // the cut atlas sync runs on the render thread: it reads the worker's published counters and takes the worker barrier only for its short read of the live exact world
+            Viewport.SimBarrier = AcquireSimExclusive;
+            Viewport.AtlasVersionProbe = () => { var sn = _simWorker?.LatestSnapshot; return sn != null && sn.HasTerrain ? (sn.ExactCuts, sn.ExactChunkCount) : (-1L, -1); };
             ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
-            Closed += (_, __) => _mcp?.Dispose();
+            Closed += (_, __) => { _simWorker?.Dispose(); _mcp?.Dispose(); };
             RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
             bool mcpOk = _mcp.TryStart();
@@ -85,11 +90,11 @@ namespace LigniteDesktop
             return null;
         }
 
-        string BuildMaterialText()
+        string BuildMaterialTextCore(DgmTileStore store, bool conveyorEnabled)
         {
-            if (_store == null) return "";
+            if (store == null) return "";
             var sb = new System.Text.StringBuilder();
-            double[] r = _store.RemovedByClass;
+            double[] r = store.RemovedByClass;
             double total = r.Sum();
             bool de = UiStrings.Current == UiLanguage.De;
             sb.AppendLine(de ? "Material              m³ (Bank)         t" : "Material              m³ (bank)         t");
@@ -101,9 +106,9 @@ namespace LigniteDesktop
                 ? $"Abraum : Kohle = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1"
                 : $"OB : Coal = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1");
             sb.AppendLine(de
-                ? $"Kippe im Gelände (lose): {_store.SpoilLooseM3:N0} m³"
-                : $"Spoil placed in terrain (loose): {_store.SpoilLooseM3:N0} m³");
-            if (ConveyorEnabledCheck?.IsChecked == true) {
+                ? $"Kippe im Gelände (lose): {store.SpoilLooseM3:N0} m³"
+                : $"Spoil placed in terrain (loose): {store.SpoilLooseM3:N0} m³");
+            if (conveyorEnabled) {
                 sb.AppendLine(de
                     ? $"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)"
                     : $"In transit: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)");
@@ -121,51 +126,32 @@ namespace LigniteDesktop
 
         void UpdateTelemetry()
         {
-            bool de = UiStrings.Current == UiLanguage.De;
-            string cur = _lastCursor.HasValue && _store != null
-                ? $"E {_store.OriginEasting + _lastCursor.Value.X:F0}  N {_store.OriginNorthing + _lastCursor.Value.Y:F0}  Z {_lastCursor.Value.Z:F1} m"
-                : "-";
-            double t = Viewport.SimSeconds;
-            string sim = $"{(int)(t / 3600):D2}:{(int)(t % 3600 / 60):D2}:{(int)(t % 60):D2}";
-            string pos = _store != null
-                ? $"x {Viewport.ExcX:F0}  y {Viewport.ExcY:F0}  z {Viewport.ExcZ:F1}  {(de ? "Kurs" : "Hdg")} {Viewport.ExcYaw * 180 / Math.PI:F0}°"
-                : "-";
-            MaterialText.Text = BuildMaterialText();
-            string tilt = de
-                ? $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°"
-                : $"Pitch {Viewport.ExcPitch * 180 / Math.PI:F1}°  Roll {Viewport.ExcRoll * 180 / Math.PI:F1}°";
-            TelemetryText.Text = de
-                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {_store?.DigSummary() ?? "-"}"
-                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³\nDigging: {_store?.DigSummary() ?? "-"}";
-            if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
-            if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
-            if (KpiSpoil != null) {
-                // what the terrain really received (placed), not what the spreaders were asked to dump
-                KpiSpoil.Text = $"{(_store?.SpoilLooseM3 ?? 0):N0} m³";
-            }
-            if (KpiBelt != null) KpiBelt.Text = $"{_conveyor.CurrentThroughputM3PerHour:N0} m³/h";
-            if (HudBunkerText != null)
-                HudBunkerText.Text = de
-                    ? $"Weiche: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg)"
-                    : $"Gate: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg)";
+            // Render telemetry strictly from the worker's published snapshot (never enumerates live conveyor
+            // packet/queue collections on the UI thread while the simulation worker mutates them).
+            ApplySnapshotTelemetryToUi(_simWorker?.LatestSnapshot);
         }
 
-        MiningOptions ReadOptions() => new MiningOptions {
-            Method = (MiningMethod)Math.Max(0, MethodCombo.SelectedIndex),
-            Kind = (CutKind)Math.Max(0, KindCombo.SelectedIndex),
-            FaceRight = SideCombo.SelectedIndex == 0,
-            Slices = (int)SlicesSlider.Value,
-            Pendel = PendelCheck.IsChecked == true,
-            SweepTotalDeg = (float)SweepSlider.Value,
-            CutDepth = (float)DepthSlider.Value,
-            HighWindow = (float)Math.Min(HighSlider.Value, _spec.MaxBench),
-            DeepWindow = (float)DeepSlider.Value,
-            BatterDeg = (float)BatterSlider.Value,
-            Terraces = (int)TerraceSlider.Value,
-            TopDown = OrderCombo.SelectedIndex == 1,
-            BothDirections = BothCheck.IsChecked == true,
-            Spec = _spec
-        };
+        MiningOptions ReadOptions()
+        {
+            var opts = new MiningOptions {
+                Method = (MiningMethod)Math.Max(0, MethodCombo.SelectedIndex),
+                Kind = (CutKind)Math.Max(0, KindCombo.SelectedIndex),
+                FaceRight = SideCombo.SelectedIndex == 0,
+                Slices = (int)SlicesSlider.Value,
+                Pendel = PendelCheck.IsChecked == true,
+                SweepTotalDeg = (float)SweepSlider.Value,
+                CutDepth = (float)DepthSlider.Value,
+                HighWindow = (float)Math.Min(HighSlider.Value, _spec.MaxBench),
+                DeepWindow = (float)DeepSlider.Value,
+                BatterDeg = (float)BatterSlider.Value,
+                Terraces = (int)TerraceSlider.Value,
+                TopDown = OrderCombo.SelectedIndex == 1,
+                BothDirections = BothCheck.IsChecked == true,
+                Spec = _spec
+            };
+            System.Threading.Volatile.Write(ref _cachedManualOptions, opts);
+            return opts;
+        }
 
         float Lapse() => TimelapseCheck.IsChecked == true ? (float)TimelapseSlider.Value : 0f;
 
@@ -225,27 +211,44 @@ namespace LigniteDesktop
         /// <summary> the dig mode of every loaded terrain (MCP set_dig_mode); the exact Boolean is the default </summary>
         DigMode _digMode = DigMode.ExactBoolean;
 
+        void DigMode_Changed(object sender, RoutedEventArgs e)
+        {
+            using (AcquireSimExclusive()) {
+                _digMode = ExactDigCheck.IsChecked == true ? DigMode.ExactBoolean : DigMode.HeightGrid;
+                if (_store != null) _store.DigMode = _digMode;   // applies to the next cuts; the ground already cut stays as it is
+                PublishImmediateSnapshot();
+            }
+        }
+
         void InstallStore(DgmTileStore store, string extraNote = "")
         {
-            _store = store;
-            _store.DigMode = _digMode;
-            _store.CaptureOriginal();   // the surface of the cut/fill difference view
-            _terrainEdits.Clear();
-            Viewport.SetTileStore(_store);
-            Viewport.SetExcavatorSpec(_spec);
-            _auto.Clear();
-            _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
-            _lastDarcyResult = null; _lastWaterMetrics = null;
-            _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
-            Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-            Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
-            _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
-            _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
-            RebuildDumpConveyor();
-            RefreshOverlay();
-            SyncWaterUi();
-            Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + extraNote + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
-            UpdateTelemetry();
+            using (AcquireSimExclusive()) {
+                _simWorker?.ClearPendingUploads();
+                _simWorker?.ClearError();
+                _appliedSimVersion = -1;
+                _appliedOverlayVersion = -1;
+                _store = store;
+                _store.DigMode = _digMode;
+                _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                SurveyOnStoreInstalled();
+                _terrainEdits.Clear();
+                Viewport.SetTileStore(_store);
+                Viewport.SetExcavatorSpec(_spec);
+                _auto.Clear();
+                _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+                _lastDarcyResult = null; _lastWaterMetrics = null;
+                _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
+                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
+                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
+                _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
+                _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
+                _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
+                ReadOptions();
+                RebuildDumpConveyor();
+                SyncWaterUi();
+                Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + extraNote + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
         }
 
         // ------------------------------------------------------------------ clicks
@@ -293,61 +296,65 @@ namespace LigniteDesktop
 
         string PlaceMachineAt(bool isSpreader, Vector2 point, DumpMode? mode = null)
         {
-            if (_store == null) return "Load terrain first.";
-            var clamped = new Vector2(
-                Math.Clamp(point.X, 80f, (float)_store.WidthMetres - 80f),
-                Math.Clamp(point.Y, 80f, (float)_store.HeightMetres - 80f));
-            bool de = UiStrings.Current == UiLanguage.De;
-            string msg;
-            if (!isSpreader) {
-                var (benchLine, faceRight) = _auto.RelocateExcavator(_store, _conveyor, clamped, ReadOptions());
-                if (!_auto.HasMachines) {
-                    Vector2 dir = benchLine.Count >= 2 ? benchLine[benchLine.Count - 1] - benchLine[0] : Vector2.UnitX;
-                    float yaw = dir.LengthSquared() > 1f ? MathF.Atan2(dir.Y, dir.X) : 0f;
-                    Viewport.PlaceExcavator(clamped.X, clamped.Y, yaw);
-                    _marks.Clear();
-                    _marks.AddRange(benchLine);
-                    if (SideCombo != null) SideCombo.SelectedIndex = faceRight ? 0 : 1;
-                    RebuildDumpConveyor();
+            using (AcquireSimExclusive()) {
+                if (_store == null) return "Load terrain first.";
+                var clamped = new Vector2(
+                    Math.Clamp(point.X, 80f, (float)_store.WidthMetres - 80f),
+                    Math.Clamp(point.Y, 80f, (float)_store.HeightMetres - 80f));
+                bool de = UiStrings.Current == UiLanguage.De;
+                string msg;
+                if (!isSpreader) {
+                    var (benchLine, faceRight) = _auto.RelocateExcavator(_store, _conveyor, clamped, ReadOptions());
+                    if (!_auto.HasMachines) {
+                        Vector2 dir = benchLine.Count >= 2 ? benchLine[benchLine.Count - 1] - benchLine[0] : Vector2.UnitX;
+                        float yaw = dir.LengthSquared() > 1f ? MathF.Atan2(dir.Y, dir.X) : 0f;
+                        Viewport.PlaceExcavator(clamped.X, clamped.Y, yaw);
+                        _marks.Clear();
+                        _marks.AddRange(benchLine);
+                        if (SideCombo != null) SideCombo.SelectedIndex = faceRight ? 0 : 1;
+                        RebuildDumpConveyor();
+                    }
+                    msg = de
+                        ? $"Bagger & Strossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                        : $"Excavator & bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+                } else {
+                    var (dumpLine, dumpRight) = _auto.RelocateSpreader(_store, _conveyor, clamped, mode);
+                    if (!_auto.HasMachines) {
+                        _dumpMarks.Clear();
+                        _dumpMarks.AddRange(dumpLine);
+                        if (DumpSideCheck != null) DumpSideCheck.IsChecked = dumpRight;
+                        if (mode.HasValue && DumpModeCombo != null) DumpModeCombo.SelectedIndex = (int)mode.Value;
+                        RebuildDumpConveyor();
+                    }
+                    msg = de
+                        ? $"Absetzer & Kippstrossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                        : $"Spreader & dump bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
                 }
-                msg = de
-                    ? $"Bagger & Strossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
-                    : $"Excavator & bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
-            } else {
-                var (dumpLine, dumpRight) = _auto.RelocateSpreader(_store, _conveyor, clamped, mode);
-                if (!_auto.HasMachines) {
-                    _dumpMarks.Clear();
-                    _dumpMarks.AddRange(dumpLine);
-                    if (DumpSideCheck != null) DumpSideCheck.IsChecked = dumpRight;
-                    if (mode.HasValue && DumpModeCombo != null) DumpModeCombo.SelectedIndex = (int)mode.Value;
-                    RebuildDumpConveyor();
-                }
-                msg = de
-                    ? $"Absetzer & Kippstrossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
-                    : $"Spreader & dump bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+                PublishImmediateSnapshot(includeOverlay: true);
+                Say(msg);
+                return msg;
             }
-            UpdateMachinePoses();
-            UpdateConveyorStatus();
-            UpdateAutoStatus();
-            RefreshOverlay();
-            UpdateTelemetry();
-            Say(msg);
-            return msg;
         }
 
         async Task DriveToAsync(Vector2 target)
         {
-            if (_auto.HasMachines && !_auto.IsActive) {
-                _auto.Clear();
-                RebuildDumpConveyor();
+            List<Vector2> route;
+            bool usedRamp;
+            List<Vector2> rampSeg;
+            string msg;
+            using (AcquireSimExclusive()) {
+                if (_auto.HasMachines && !_auto.IsActive) {
+                    _auto.Clear();
+                    RebuildDumpConveyor();
+                }
+                var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
+                route = TerrainPlanner.PlanWithRamp(_store, cur, target, (float)SlopeSlider.Value,
+                    out usedRamp, out rampSeg, out msg);
+                if (route == null) { Say(msg); PublishImmediateSnapshot(includeOverlay: true); return; }
+                _driveRoute = route;
+                _rampSegment = usedRamp ? rampSeg : null;
+                PublishImmediateSnapshot(includeOverlay: true);
             }
-            var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
-            var route = TerrainPlanner.PlanWithRamp(_store, cur, target, (float)SlopeSlider.Value,
-                out bool usedRamp, out var rampSeg, out string msg);
-            if (route == null) { Say(msg); return; }
-            _driveRoute = route;
-            _rampSegment = usedRamp ? rampSeg : null;
-            RefreshOverlay();
             Say((UiStrings.Current == UiLanguage.De ? "Fahre: " : "Driving: ") + msg);
             _running = true; _cancel = false;
             try { await Viewport.DriveAlongAsync(route, null, false, Lapse()); }
@@ -411,41 +418,94 @@ namespace LigniteDesktop
         void RefreshOverlay()
         {
             if (_store == null) return;
-            var rods = new List<OverlayRod>();
-            var boxes = new List<OverlayBox>();
+            _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
+            ReadOptions();
+            PublishOverlayUiState();
+            if (_simWorker != null && IsBackgroundSimActive()) {
+                _simWorker.RequestOverlayRefresh();
+                return;
+            }
+            PublishImmediateSnapshot(includeOverlay: true);
+        }
+
+        void BuildOverlayGeometryData(
+            DgmTileStore store,
+            bool conveyorEnabled,
+            MiningOptions manualOpts,
+            out List<OverlayRod> rods,
+            out List<OverlayBox> boxes,
+            out List<OverlaySector> sectors,
+            out List<OverlayBox> volBoxes,
+            out bool hasConveyorGeometry,
+            out List<(List<Vector2> pts, bool isShiftable, bool isCoal)> conveyorFlights,
+            out Vector3? bandverteilerPos,
+            out bool hasConveyorFlow)
+        {
+            rods = new List<OverlayRod>();
+            boxes = new List<OverlayBox>();
+            sectors = new List<OverlaySector>();
+            volBoxes = new List<OverlayBox>();
+            hasConveyorGeometry = false;
+            conveyorFlights = null;
+            bandverteilerPos = null;
+            hasConveyorFlow = false;
+            if (store == null) return;
+
+            var rodsRef = rods;
+            Vector3 P3Store(Vector2 p, float lift) => new Vector3(p.X, p.Y, store.SampleHeight(p.X, p.Y) + lift);
+            void AddLineStore(IList<Vector2> pts, float w, Vector3 col, float lift)
+            {
+                for (int i = 0; i + 1 < pts.Count; ++i) {
+                    float len = Vector2.Distance(pts[i], pts[i + 1]);
+                    int n = Math.Max(1, (int)Math.Ceiling(len / 25f));
+                    for (int k = 0; k < n; ++k) {
+                        var a = Vector2.Lerp(pts[i], pts[i + 1], (float)k / n);
+                        var b = Vector2.Lerp(pts[i], pts[i + 1], (float)(k + 1) / n);
+                        rodsRef.Add(new OverlayRod(P3Store(a, lift), P3Store(b, lift), w, col));
+                    }
+                }
+            }
+
+            var ui = Volatile.Read(ref _overlayUiState) ?? OverlayUiState.Empty;
+            var marks = ui.Marks ?? Array.Empty<Vector2>();
             var yellow = new Vector3(1f, 0.88f, 0.1f);
-            for (int i = 0; i + 1 < _marks.Count; ++i)
-                AddLine(rods, new List<Vector2> { _marks[i], _marks[i + 1] }, 3.5f, yellow, 3f);
-            for (int i = 0; i < _marks.Count; ++i)
-                boxes.Add(new OverlayBox(P3(_marks[i], 25f), new Vector3(7, 7, 50), i == 0 ? new Vector3(0.1f, 0.8f, 0.3f) : new Vector3(0.9f, 0.15f, 0.12f)));
-            if (_driveRoute != null) AddLine(rods, _driveRoute, 3.5f, new Vector3(0.1f, 0.6f, 1f), 3f);
-            if (_rampSegment != null && _rampSegment.Count >= 2)
-                AddLine(rods, _rampSegment, 5.0f, new Vector3(0.98f, 0.48f, 0.08f), 4.5f);
+            for (int i = 0; i + 1 < marks.Length; ++i)
+                AddLineStore(new List<Vector2> { marks[i], marks[i + 1] }, 3.5f, yellow, 3f);
+            for (int i = 0; i < marks.Length; ++i)
+                boxes.Add(new OverlayBox(P3Store(marks[i], 25f), new Vector3(7, 7, 50), i == 0 ? new Vector3(0.1f, 0.8f, 0.3f) : new Vector3(0.9f, 0.15f, 0.12f)));
+            var driveRoute = ui.DriveRoute;
+            if (driveRoute != null) AddLineStore(driveRoute, 3.5f, new Vector3(0.1f, 0.6f, 1f), 3f);
+            var rampSegment = ui.RampSegment;
+            if (rampSegment != null && rampSegment.Length >= 2)
+                AddLineStore(rampSegment, 5.0f, new Vector3(0.98f, 0.48f, 0.08f), 4.5f);
             var blue = new Vector3(0.35f, 0.55f, 0.95f);
-            foreach (var pass in _plan) {
-                var piv = pass.Stations.Select(s => s.Pivot).ToList();
-                if (piv.Count > 1) AddLine(rods, piv, 2.5f, blue, 2.5f);
+            var planPasses = ui.PlanPassStations ?? Array.Empty<Station[]>();
+            foreach (var passStations in planPasses) {
+                var piv = passStations.Select(s => s.Pivot).ToList();
+                if (piv.Count > 1) AddLineStore(piv, 2.5f, blue, 2.5f);
                 int every = Math.Max(1, piv.Count / 60);
                 for (int i = 0; i < piv.Count; i += every)
-                    boxes.Add(new OverlayBox(P3(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
+                    boxes.Add(new OverlayBox(P3Store(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
             }
-            AppendZoneOutline(rods, boxes, _excZone, new Vector3(0.15f, 0.85f, 0.95f));
-            AppendZoneOutline(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f));
-            if (_lastCertSlope != null) {
+            AppendZoneOutlineStore(rods, boxes, ui.ExcZone, new Vector3(0.15f, 0.85f, 0.95f), store);
+            AppendZoneOutlineStore(rods, boxes, ui.DumpZone, new Vector3(0.35f, 0.90f, 0.45f), store);
+            var certSlope = ui.CertSlope;
+            if (certSlope != null) {
                 var lime = new Vector3(0.25f, 0.96f, 0.35f);
                 var safetyRed = new Vector3(0.95f, 0.20f, 0.16f);
                 var contourGold = new Vector3(0.96f, 0.82f, 0.16f);
-                foreach (var pl in _lastCertSlope.CatchLinePolylines)
-                    if (pl.Count >= 2) AddLine(rods, pl, 3.2f, lime, 3.2f);
-                foreach (var pl in _lastCertSlope.SafetyLinePolylines)
-                    if (pl.Count >= 2) AddLine(rods, pl, 2.8f, safetyRed, 3.5f);
-                foreach (var pl in _lastCertSlope.BenchContourPolylines)
-                    if (pl.Count >= 2) AddLine(rods, pl, 2.0f, contourGold, 2.5f);
+                foreach (var pl in certSlope.CatchLinePolylines)
+                    if (pl.Count >= 2) AddLineStore(pl, 3.2f, lime, 3.2f);
+                foreach (var pl in certSlope.SafetyLinePolylines)
+                    if (pl.Count >= 2) AddLineStore(pl, 2.8f, safetyRed, 3.5f);
+                foreach (var pl in certSlope.BenchContourPolylines)
+                    if (pl.Count >= 2) AddLineStore(pl, 2.0f, contourGold, 2.5f);
             }
-            if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive || _auto.HasMachines)
-                AppendConveyorAndSpreaderOverlay(rods, boxes);
-            AppendWaterOverlay(rods, boxes);
-            UpdateMachinePoses();
+            if (conveyorEnabled || _auto.IsActive || _auto.HasMachines) {
+                AppendConveyorAndSpreaderOverlayData(store, rods, boxes,
+                    out hasConveyorGeometry, out conveyorFlights, out bandverteilerPos, out hasConveyorFlow);
+            }
+            AppendWaterOverlayStore(rods, boxes, store, ui);
 
             // Distinct palette for vertical terraces / slices (Monte Carlo & multi-slice plans)
             Vector3[] slicePalette = {
@@ -470,22 +530,20 @@ namespace LigniteDesktop
                     var outBot = new Vector3(piv.X + ca * rOut, piv.Y + sa * rOut, floorZ);
                     var inBot = new Vector3(piv.X + ca * rIn, piv.Y + sa * rIn, floorZ);
                     if (s > 0) {
-                        rods.Add(new OverlayRod(prevOutTop, outTop, radius, col));
-                        rods.Add(new OverlayRod(prevOutBot, outBot, radius * 0.85f, col));
-                        rods.Add(new OverlayRod(prevInBot, inBot, radius * 0.75f, col));
+                        rodsRef.Add(new OverlayRod(prevOutTop, outTop, radius, col));
+                        rodsRef.Add(new OverlayRod(prevOutBot, outBot, radius * 0.85f, col));
+                        rodsRef.Add(new OverlayRod(prevInBot, inBot, radius * 0.75f, col));
                     }
                     if (s == 0 || s == arcSegs) {
                         var inTop = new Vector3(piv.X + ca * rIn, piv.Y + sa * rIn, topZ);
-                        rods.Add(new OverlayRod(inBot, outBot, radius * 0.85f, col));
-                        rods.Add(new OverlayRod(inTop, outTop, radius * 0.85f, col));
-                        rods.Add(new OverlayRod(outBot, outTop, radius * 0.85f, col));
+                        rodsRef.Add(new OverlayRod(inBot, outBot, radius * 0.85f, col));
+                        rodsRef.Add(new OverlayRod(inTop, outTop, radius * 0.85f, col));
+                        rodsRef.Add(new OverlayRod(outBot, outTop, radius * 0.85f, col));
                     }
                     prevOutTop = outTop; prevOutBot = outBot; prevInBot = inBot;
                 }
             }
 
-            var sectors = new List<OverlaySector>();
-            var volBoxes = new List<OverlayBox>();
             if (_auto.IsActive || _auto.HasMachines) {
                 for (int exIdx = 0; exIdx < _auto.Excavators.Count; ++exIdx) {
                     var ex = _auto.Excavators[exIdx];
@@ -498,20 +556,18 @@ namespace LigniteDesktop
                     float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
                     Vector3 benchCol = ex.IsCoalTargeted ? coalBenchCol : slicePalette[exIdx % slicePalette.Length];
 
-                    // Planned bench stations (distinct color per excavator/coal bench + crisp outer perimeter outline)
                     int step = Math.Max(1, ex.Stations.Count / 6);
                     for (int i = 0; i < ex.Stations.Count; i += step) {
                         if (i == ex.StationIndex) continue;
                         var st = ex.Stations[i];
-                        float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                        float standZ = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
                         sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, benchCol));
                         if (i == 0 || i + step >= ex.Stations.Count)
                             AppendSectorOutline(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, standZ + high, benchCol, 0.55f);
                     }
 
-                    // Active station: render every remaining top-down terrace slice in distinct colors + crisp 3D borders
                     var curSt = ex.Stations[Math.Clamp(ex.StationIndex, 0, ex.Stations.Count - 1)];
-                    float curZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
+                    float curZ = store.SampleHeight(ex.Pos.X, ex.Pos.Y);
                     var floors = ex.StationTerraceFloors;
                     if (floors != null && floors.Count > 0) {
                         float baseFloor = curZ - deep;
@@ -533,7 +589,6 @@ namespace LigniteDesktop
                     }
                 }
 
-                // Planned dumping zones along each Absetzer Kippstrosse (distinct color + crisp outline)
                 foreach (var (_, _, agent, bench) in _auto.Spreaders) {
                     if (bench == null || bench.Points.Count < 2) continue;
                     var dumpCol = agent.Mode == DumpMode.Hochschuettung
@@ -550,7 +605,7 @@ namespace LigniteDesktop
                         float normal = hdg + sideSign * MathF.PI * 0.5f;
                         Vector2 spPos = p + new Vector2(MathF.Cos(normal), MathF.Sin(normal)) * (float)SpreaderAgent.BridgeLengthM;
                         float lift = agent.Mode == DumpMode.Hochschuettung ? 8f : -4f;
-                        float dumpFloor = _store.SampleHeight(p.X, p.Y) + lift - 10f;
+                        float dumpFloor = store.SampleHeight(p.X, p.Y) + lift - 10f;
                         sectors.Add(new OverlaySector(spPos, normal, agent.SlewHalfArcRad, agent.SlewHalfArcRad,
                             35f, (float)SpreaderAgent.BoomLengthM + 20f,
                             dumpFloor, 18f, 0.45f, dumpCol));
@@ -559,40 +614,66 @@ namespace LigniteDesktop
                                 35f, (float)SpreaderAgent.BoomLengthM + 20f, dumpFloor, dumpFloor + 18f, dumpCol, 0.60f);
                     }
                 }
-            } else if (_plan.Count > 0) {
-                var o = ReadOptions();
+            } else if (planPasses.Length > 0 && manualOpts != null) {
+                var o = manualOpts;
                 float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
                 float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
                 float window = MathF.Max(2f, high + deep);
                 float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
                 float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
-                for (int passIdx = 0; passIdx < _plan.Count; ++passIdx) {
-                    var pass = _plan[passIdx];
+                for (int passIdx = 0; passIdx < planPasses.Length; ++passIdx) {
+                    var passStations = planPasses[passIdx];
                     var passCol = slicePalette[passIdx % slicePalette.Length];
-                    int step = Math.Max(1, pass.Stations.Count / 10);
-                    for (int i = 0; i < pass.Stations.Count; i += step) {
-                        var st = pass.Stations[i];
-                        float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                    int step = Math.Max(1, passStations.Length / 10);
+                    for (int i = 0; i < passStations.Length; i += step) {
+                        var st = passStations[i];
+                        float standZ = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
                         sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, passCol));
-                        if (i == 0 || i + step >= pass.Stations.Count)
+                        if (i == 0 || i + step >= passStations.Length)
                             AppendSectorOutline(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, standZ + high, passCol, 0.65f);
                     }
                 }
             }
-            Viewport.SetOverlay(rods, boxes);
-            Viewport.SetTransparentVolumes(sectors, volBoxes);
+        }
+
+        void AppendZoneOutlineStore(List<OverlayRod> rods, List<OverlayBox> boxes, IReadOnlyList<Vector2> poly, Vector3 col, DgmTileStore store)
+        {
+            if (poly == null || poly.Count == 0 || store == null) return;
+            for (int i = 0; i < poly.Count; ++i) {
+                boxes.Add(new OverlayBox(new Vector3(poly[i].X, poly[i].Y, store.SampleHeight(poly[i].X, poly[i].Y) + 14f), new Vector3(8, 8, 28), col));
+                if (poly.Count >= 2 && (i + 1 < poly.Count || poly.Count >= 3)) {
+                    var next = poly[(i + 1) % poly.Count];
+                    AddLineStoreHelper(rods, new[] { poly[i], next }, 3.2f, col, 4f, store);
+                }
+            }
+        }
+
+        static void AddLineStoreHelper(List<OverlayRod> rods, IList<Vector2> pts, float w, Vector3 col, float lift, DgmTileStore store)
+        {
+            for (int i = 0; i + 1 < pts.Count; ++i) {
+                float len = Vector2.Distance(pts[i], pts[i + 1]);
+                int n = Math.Max(1, (int)Math.Ceiling(len / 25f));
+                for (int k = 0; k < n; ++k) {
+                    var a = Vector2.Lerp(pts[i], pts[i + 1], (float)k / n);
+                    var b = Vector2.Lerp(pts[i], pts[i + 1], (float)(k + 1) / n);
+                    rods.Add(new OverlayRod(
+                        new Vector3(a.X, a.Y, store.SampleHeight(a.X, a.Y) + lift),
+                        new Vector3(b.X, b.Y, store.SampleHeight(b.X, b.Y) + lift), w, col));
+                }
+            }
         }
 
         /// <summary> the wells of the plan's water section (blue posts, selected well cyan, screen depth marker) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
-        void AppendWaterOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
+        void AppendWaterOverlayStore(List<OverlayRod> rods, List<OverlayBox> boxes, DgmTileStore store, OverlayUiState ui)
         {
-            if (_store == null || _water == null) return;
-            for (int i = 0; i < _water.Wells.Count; ++i) {
-                var w = _water.Wells[i];
-                bool selected = i == _selectedWellIndex;
+            if (store == null || ui == null) return;
+            var wells = ui.Wells ?? Array.Empty<WellOverlayInfo>();
+            for (int i = 0; i < wells.Length; ++i) {
+                var w = wells[i];
+                bool selected = i == ui.SelectedWellIndex;
                 var col = selected ? new Vector3(0.2f, 0.95f, 1.0f) : new Vector3(0.1f, 0.45f, 0.95f);
                 Vector2 wp = new Vector2((float)w.X, (float)w.Y);
-                float surfZ = _store.SampleHeight(wp.X, wp.Y);
+                float surfZ = store.SampleHeight(wp.X, wp.Y);
                 float headHeight = selected ? 52f : 40f;
                 boxes.Add(new OverlayBox(new Vector3(wp.X, wp.Y, surfZ + headHeight * 0.5f), new Vector3(selected ? 12f : 8f, selected ? 12f : 8f, headHeight), col));
                 float screenTopZ = surfZ - (float)w.ScreenTopM;
@@ -600,10 +681,10 @@ namespace LigniteDesktop
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, surfZ + 2f), new Vector3(wp.X, wp.Y, screenTopZ), 1.6f, col));
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, screenTopZ), new Vector3(wp.X, wp.Y, screenBotZ), 3.0f, new Vector3(0.15f, 0.85f, 0.55f)));
             }
-            if (_waterContour == null) return;
+            if (ui.WaterContour == null) return;
             var cyan = new Vector3(0.1f, 0.9f, 0.95f);
-            foreach (var seg in _waterContour)
-                AddLine(rods, new List<Vector2> { new Vector2(seg[0], seg[1]), new Vector2(seg[2], seg[3]) }, 4f, cyan, 4f);
+            foreach (var seg in ui.WaterContour)
+                AddLineStoreHelper(rods, new List<Vector2> { new Vector2(seg[0], seg[1]), new Vector2(seg[2], seg[3]) }, 4f, cyan, 4f, store);
         }
 
         void AddLine(List<OverlayRod> rods, IList<Vector2> pts, float w, Vector3 col, float lift)
@@ -637,13 +718,15 @@ namespace LigniteDesktop
         async Task RunPlanAsync(MiningOptions o)
         {
             if (_running) return;
-            if (_auto.HasMachines && !_auto.IsActive) {
-                _auto.Clear();
-                RebuildDumpConveyor();
+            using (AcquireSimExclusive()) {
+                if (_auto.HasMachines && !_auto.IsActive) {
+                    _auto.Clear();
+                    RebuildDumpConveyor();
+                }
+                if (ConveyorEnabledCheck?.IsChecked == true && _marks.Count >= 2)
+                    RebuildDumpConveyor();
             }
             _running = true; _cancel = false;
-            if (ConveyorEnabledCheck?.IsChecked == true && _marks.Count >= 2)
-                RebuildDumpConveyor();
             double removed = 0; int done = 0, total = _plan.Sum(p => p.Stations.Count);
             try {
                 foreach (var pass in _plan) {
@@ -652,7 +735,11 @@ namespace LigniteDesktop
                     var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
                     List<Vector2> route;
                     if (Vector2.Distance(cur, first.Pivot) > 3f) {
-                        route = TerrainPlanner.PlanWithRamp(_store, cur, first.Pivot, (float)SlopeSlider.Value, out bool usedRamp, out var rampSeg, out string msg);
+                        bool usedRamp;
+                        List<Vector2> rampSeg;
+                        string msg;
+                        using (AcquireSimExclusive())
+                            route = TerrainPlanner.PlanWithRamp(_store, cur, first.Pivot, (float)SlopeSlider.Value, out usedRamp, out rampSeg, out msg);
                         if (route == null) { Say(msg); break; }
                         _rampSegment = usedRamp ? rampSeg : null;
                     } else { route = new List<Vector2> { cur, first.Pivot }; _rampSegment = null; }
@@ -672,14 +759,12 @@ namespace LigniteDesktop
                         double r = await CutAtStationAsync(st, o);
                         if (r < 0) break;
                         removed += r; ++done;
-                        UpdateTelemetry();
                     }
                 }
             } finally {
                 _running = false; _driveRoute = null;
-                RefreshOverlay();
+                PublishImmediateSnapshot(includeOverlay: true);
                 Say(_cancel ? $"Gestoppt nach {done} Standorten, {removed:N0} m³." : $"Fertig: {done} Standorte, {removed:N0} m³ abgetragen.");
-                UpdateTelemetry();
             }
         }
 
@@ -688,35 +773,39 @@ namespace LigniteDesktop
             float axisRel = Wrap(st.Axis - Viewport.ExcYaw);
             var segs = BuildSwings(axisRel, st, o);
             if (!await Viewport.PlaySwingsAsync(segs)) return -1;
-            double standZ = _store.SampleHeight(Viewport.ExcX, Viewport.ExcY);
-            double high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
-            double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
-            double floor = standZ - deep, window = Math.Max(2.0, high + deep);
-            double[] before = (double[])_store.RemovedByClass.Clone();
-            var touched = _store.Carve(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
-                floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
-            var all = new HashSet<int>(touched);
-            if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
-                double[] delta = new double[before.Length];
-                for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
-                // sample the coal quality where the wheel cut (volume centroid of the swept ring sector), not at the machine's stand
-                (double cal, double ash, double sul)? assay = null;
-                if (delta.Length > 3 && delta[3] > 0.01) {
-                    var (wx, wy, wz) = AutoExcavatorUnit.WheelPoint(new System.Numerics.Vector2((float)Viewport.ExcX, (float)Viewport.ExcY),
-                        st.Axis + 0.5 * (st.Hi - st.Lo), MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), floor, window);
-                    assay = ResolveCoalAssayAt(wx, wy, wz);
+            using (AcquireSimExclusive()) {
+                double standZ = _store.SampleHeight(Viewport.ExcX, Viewport.ExcY);
+                double high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
+                double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
+                double floor = standZ - deep, window = Math.Max(2.0, high + deep);
+                double[] before = (double[])_store.RemovedByClass.Clone();
+                var touched = _store.Carve(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
+                    floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
+                var all = new HashSet<int>(touched);
+                if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
+                    double[] delta = new double[before.Length];
+                    for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
+                    // sample the coal quality where the wheel cut (volume centroid of the swept ring sector), not at the machine's stand
+                    (double cal, double ash, double sul)? assay = null;
+                    if (delta.Length > 3 && delta[3] > 0.01) {
+                        var (wx, wy, wz) = AutoExcavatorUnit.WheelPoint(new System.Numerics.Vector2((float)Viewport.ExcX, (float)Viewport.ExcY),
+                            st.Axis + 0.5 * (st.Hi - st.Lo), MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), floor, window);
+                        assay = ResolveCoalAssayAt(wx, wy, wz);
+                    }
+                    _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
+                } else {
+                    _store.NoteRemovedWithoutBelt(removed);
                 }
-                _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
-            } else {
-                _store.NoteRemovedWithoutBelt(removed);
+                if (!(ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) && DumpCheck.IsChecked == true && removed > 50) {
+                    // loose material (swell 1.25) piled behind the machine, opposite to the face
+                    double bx = Viewport.ExcX - Math.Cos(st.Axis) * 95.0, by = Viewport.ExcY - Math.Sin(st.Axis) * 95.0;
+                    foreach (int t in _store.DumpHeap(bx, by, removed * 1.25, Math.Tan(35.0 * Math.PI / 180.0), out _)) all.Add(t);
+                }
+                _simWorker?.DiscardPendingTileSlices();
+                Viewport.UpdateTileSlices(all.ToList());
+                PublishImmediateSnapshot();
+                return removed;
             }
-            if (!(ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) && DumpCheck.IsChecked == true && removed > 50) {
-                // loose material (swell 1.25) piled behind the machine, opposite to the face
-                double bx = Viewport.ExcX - Math.Cos(st.Axis) * 95.0, by = Viewport.ExcY - Math.Sin(st.Axis) * 95.0;
-                foreach (int t in _store.DumpHeap(bx, by, removed * 1.25, Math.Tan(35.0 * Math.PI / 180.0), out _)) all.Add(t);
-            }
-            Viewport.UpdateTileSlices(all.ToList());
-            return removed;
         }
 
         List<SwingSeg> BuildSwings(float axisRel, Station st, MiningOptions o)
@@ -798,78 +887,67 @@ namespace LigniteDesktop
             if (_store == null) return;
             if (SubsurfaceCheck.IsChecked == true && !ReferenceEquals(_subsurfaceFor, _store)) Subsurface_Changed(null, null); // new terrain loaded while the x-ray view is on
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
-            if (_auto.IsActive) {
-                float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
-                // Sub-step high time-lapse frames (up to x3000) into <= 6 s chunks so crawler travel,
-                // boom slewing, belt transit, and DumpTerrace stay smooth and strictly volume-accurate.
-                int subSteps = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
-                float subDt = sdt / subSteps;
-                float subRealDt = realDt / subSteps;
-                var allAutoTiles = new HashSet<int>();
-                for (int s = 0; s < subSteps; ++s) {
-                    _auto.Step(subDt, subRealDt, _store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
-                    foreach (int t in stepTiles) allAutoTiles.Add(t);
-                }
-                UpdateMachinePoses();
-                if (allAutoTiles.Count > 0) {
-                    Viewport.UpdateTileSlices(allAutoTiles.ToList());
-                    UpdateTelemetry();
-                }
-                _overlayTimer += realDt;
-                if (_overlayTimer >= 0.12) {
-                    _overlayTimer = 0;
-                    RefreshOverlay();
-                    UpdateAutoStatus();
-                    UpdateTelemetry();
-                }
-                return;
-            }
-            if (_auto.FreezesBelts) return;   // after a stop the belts and spreaders stand still; the manual spreader must not take over the auto belts
-            if (ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
-            float manualRealDt = sdt / MathF.Max(1f, Viewport.TimeScale);
-            int mSub = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
-            float mSubDt = sdt / mSub;
-            var allDumpedTiles = new HashSet<int>();
-            _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
-            for (int s = 0; s < mSub; ++s) {
-                _conveyor.Step(mSubDt, _spreader);
-                _spreader.Step(mSubDt, _store, _conveyor.DumpBenchSegment, out var stepTiles);
-                foreach (int t in stepTiles) allDumpedTiles.Add(t);
-            }
-            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
-            UpdateMachinePoses();
 
-            if (allDumpedTiles.Count > 0) {
-                Viewport.UpdateTileSlices(allDumpedTiles.ToList());
-                UpdateTelemetry();
-            }
+            float timeScale = MathF.Max(1f, Viewport.TimeScale);
+            float realDt = sdt / timeScale;
+            _requestedTimeScale = timeScale;
+            Volatile.Write(ref _heroPose, new HeroExcavatorPose((float)Viewport.ExcX, (float)Viewport.ExcY, Viewport.ExcYaw));
 
-            _overlayTimer += manualRealDt;
-            bool activeFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
-            if ((activeFlow && _overlayTimer >= 0.12) || _overlayTimer >= 0.5) {
-                _overlayTimer = 0;
-                RefreshOverlay();
-                if (activeFlow) UpdateTelemetry();
+            // Feed frame timing to the background simulation worker (non-blocking, microseconds)
+            _simWorker?.NotifyRenderFrame(realDt, timeScale);
+
+            // Upload up to 4 precomputed tile slices per frame from the worker (zero live-store reads on render thread)
+            if (_simWorker != null) {
+                int uploaded = 0;
+                while (uploaded < 4 && _simWorker.TryDequeueTileSlice(out var slice)) {
+                    Viewport.UploadPreparedTileSlice(slice);
+                    _simWorker.RecycleTileSlice(slice);
+                    uploaded++;
+                }
+
+                // Apply latest machine poses snapshot (never blocks)
+                var snap = _simWorker.LatestSnapshot;
+                if (snap != null && snap.Version > _appliedSimVersion) {
+                    _appliedSimVersion = snap.Version;
+                    if (snap.HasTerrain && snap.Excavators != null)
+                        Viewport.SetMachinePoses(snap.ShowHeroExcavator, snap.Excavators, snap.Spreaders, snap.Hoppers, snap.Bridges);
+                }
+
+                // Apply latest overlay snapshot from its independent atomic slot (never dropped by newer pose snapshots)
+                var ov = _simWorker.LatestOverlay;
+                if (ov != null && ov.OverlayVersion > _appliedOverlayVersion) {
+                    _appliedOverlayVersion = ov.OverlayVersion;
+                    ApplyOverlaySnapshotToViewport(ov);
+                }
+
+                // Refresh UI telemetry strictly from the worker's published snapshot (~5 Hz)
+                _uiTelemetryTimer += realDt;
+                if (_uiTelemetryTimer >= 0.20) {
+                    _uiTelemetryTimer = 0.0;
+                    ApplySnapshotTelemetryToUi(snap);
+                }
             }
         }
 
         void RebuildDumpConveyor()
         {
-            if (_store == null) return;
-            var exc = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
-            bool faceOnRight = SideCombo == null || SideCombo.SelectedIndex == 0;
-            _conveyor.BuildTopology(_store, exc, _dumpMarks, benchLine: _marks.Count >= 2 ? _marks : null, faceOnRight: faceOnRight);
-            _conveyor.UpdateExcavatorTail(_store, exc, Viewport.ExcYaw);
-            ApplySpreaderParams();
-            _spreader.ResetToConveyor(_store, _conveyor.DumpBenchSegment);
-            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
-            UpdateConveyorStatus();
-            UpdateMachinePoses();
+            using (AcquireSimExclusive()) {
+                if (_store == null) return;
+                var exc = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
+                bool faceOnRight = SideCombo == null || SideCombo.SelectedIndex == 0;
+                _conveyor.BuildTopology(_store, exc, _dumpMarks, benchLine: _marks.Count >= 2 ? _marks : null, faceOnRight: faceOnRight);
+                _conveyor.UpdateExcavatorTail(_store, exc, Viewport.ExcYaw);
+                ApplySpreaderParams();
+                _spreader.ResetToConveyor(_store, _conveyor.DumpBenchSegment);
+                _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+                PublishImmediateSnapshot();
+            }
         }
 
         void ApplySpreaderParams()
         {
             if (DumpModeCombo == null) return;
+            _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
             _spreader.Mode = (DumpMode)Math.Clamp(DumpModeCombo.SelectedIndex, 0, 2);
             _spreader.TargetLiftM = DumpLiftSlider.Value;
             _spreader.SlewHalfArcRad = (float)DumpArcSlider.Value * MathF.PI / 180f;
@@ -878,68 +956,69 @@ namespace LigniteDesktop
 
         void UpdateConveyorStatus()
         {
-            if (ConveyorStatusText == null) return;
-            bool de = UiStrings.Current == UiLanguage.De;
-            string modeName = _spreader.Mode switch {
-                DumpMode.Tiefschuettung => de ? "Tiefschüttung" : "Low dump",
-                DumpMode.Hochschuettung => de ? "Hochschüttung" : "High dump",
-                _ => de ? "Schwenkbetrieb" : "Fan slew"
-            };
-            string custom = _dumpMarks.Count >= 2
-                ? (de ? $"{_dumpMarks.Count} Kipp-Punkte" : $"{_dumpMarks.Count} dump pts")
-                : (de ? "Standard-Innenkippe" : "Default inside dump");
-            ConveyorStatusText.Text = de
-                ? $"Absetzer: {modeName} ({custom}) · Weiche: {_conveyor.LastFlopGateState} · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t"
-                : $"Spreader: {modeName} ({custom}) · Gate: {_conveyor.LastFlopGateState} · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t";
+            var snap = _simWorker?.LatestSnapshot;
+            if (ConveyorStatusText != null && snap?.ConveyorStatusText != null)
+                ConveyorStatusText.Text = snap.ConveyorStatusText;
         }
 
-        void AppendConveyorAndSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
+        void AppendConveyorAndSpreaderOverlayData(
+            DgmTileStore store,
+            List<OverlayRod> rods,
+            List<OverlayBox> boxes,
+            out bool hasConveyorGeometry,
+            out List<(List<Vector2> pts, bool isShiftable, bool isCoal)> flights,
+            out Vector3? bvPos,
+            out bool hasFlow)
         {
-            if (_conveyor.Segments.Count == 0) {
-                Viewport.SetConveyorGeometry(null, null, false);
+            if (store == null || _conveyor.Segments.Count == 0) {
+                hasConveyorGeometry = false;
+                flights = null;
+                bvPos = null;
+                hasFlow = false;
                 return;
             }
-            var flights = new List<(List<Vector2> pts, bool isShiftable, bool isCoal)>();
+            Vector3 P3Store(Vector2 p, float lift) => new Vector3(p.X, p.Y, store.SampleHeight(p.X, p.Y) + lift);
+            flights = new List<(List<Vector2> pts, bool isShiftable, bool isCoal)>();
 
             foreach (var seg in _conveyor.Segments) {
                 // Connecting bridges are rendered in 3D via Dx11Viewport._bridgeVB instead of conveyor flights
                 if (seg.From == seg.To && (seg.Name.StartsWith("Beladegeraet") || seg.Name.StartsWith("BSW ->")))
                     continue;
-                flights.Add((seg.Points, seg.IsShiftable, seg.IsCoalBranch));
+                flights.Add((seg.Points.ToList(), seg.IsShiftable, seg.IsCoalBranch));
                 foreach (var pkt in seg.Packets) {
                     Vector2 p = seg.SamplePointAt(pkt.DistanceM);
                     var pCol = pkt.MaterialClass == 3 ? new Vector3(0.08f, 0.08f, 0.10f) : new Vector3(0.85f, 0.62f, 0.22f);
-                    boxes.Add(new OverlayBox(P3(p, 4.5f), new Vector3(5.5f, 5.5f, 3.5f), pCol));
+                    boxes.Add(new OverlayBox(P3Store(p, 4.5f), new Vector3(5.5f, 5.5f, 3.5f), pCol));
                 }
             }
-            Vector3? bvPos = _conveyor.Bandverteiler != null
-                ? new Vector3(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y, _store.SampleHeight(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y))
+            bvPos = _conveyor.Bandverteiler != null
+                ? new Vector3(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y, store.SampleHeight(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y))
                 : null;
-            bool hasFlow = (_auto.IsActive || _running) && (_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01);
-            Viewport.SetConveyorGeometry(flights, bvPos, hasFlow);
+            hasFlow = (_auto.IsActive || _running) && (_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01);
+            hasConveyorGeometry = true;
 
             // Drive & tension/tail stations on fixed Strossenbaender & Kippstrossenbaender + transfer towers (Uebergabestationen)
             foreach (var bench in _conveyor.FaceBenchByExcavatorId.Values) {
                 if (bench.Points.Count < 2) continue;
-                boxes.Add(new OverlayBox(P3(bench.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3Store(bench.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
                 Vector2 drv = bench.Points[bench.Points.Count - 1];
-                boxes.Add(new OverlayBox(P3(drv, 6.5f), new Vector3(14f, 12f, 13f), new Vector3(0.95f, 0.62f, 0.10f)));
+                boxes.Add(new OverlayBox(P3Store(drv, 6.5f), new Vector3(14f, 12f, 13f), new Vector3(0.95f, 0.62f, 0.10f)));
             }
             foreach (var dump in _conveyor.DumpBenchBySpreaderId.Values) {
                 if (dump.Points.Count < 2) continue;
-                boxes.Add(new OverlayBox(P3(dump.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
-                boxes.Add(new OverlayBox(P3(dump.Points[dump.Points.Count - 1], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3Store(dump.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3Store(dump.Points[dump.Points.Count - 1], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
             }
             foreach (var ts in _conveyor.TransferStations) {
-                boxes.Add(new OverlayBox(P3(ts, 5f), new Vector3(11f, 11f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
-                boxes.Add(new OverlayBox(P3(ts, 11f), new Vector3(7f, 7f, 4f), new Vector3(0.92f, 0.56f, 0.14f)));
+                boxes.Add(new OverlayBox(P3Store(ts, 5f), new Vector3(11f, 11f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3Store(ts, 11f), new Vector3(7f, 7f, 4f), new Vector3(0.92f, 0.56f, 0.14f)));
             }
 
             // Coal bunker / power plant feed
             if (_conveyor.CoalBunker != null) {
                 var cb = _conveyor.CoalBunker.Position;
-                boxes.Add(new OverlayBox(P3(cb, 12f), new Vector3(36f, 22f, 24f), new Vector3(0.14f, 0.14f, 0.17f)));
-                boxes.Add(new OverlayBox(P3(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
+                boxes.Add(new OverlayBox(P3Store(cb, 12f), new Vector3(36f, 22f, 24f), new Vector3(0.14f, 0.14f, 0.17f)));
+                boxes.Add(new OverlayBox(P3Store(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
             }
 
             // Keep yellow planned bench lines and parked auto machines visible even when paused/stopped
@@ -947,71 +1026,21 @@ namespace LigniteDesktop
             if (hasAutoFleet) {
                 foreach (var ex in _auto.Excavators)
                     if (ex.BenchLine.Count >= 2)
-                        AddLine(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f);
+                        AddLineStoreHelper(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f, store);
             }
         }
 
         void UpdateMachinePoses()
         {
             if (_store == null) return;
-            bool hasAutoFleet = _auto.IsActive || _auto.HasMachines;
-            bool showConveyor = ConveyorEnabledCheck?.IsChecked == true || hasAutoFleet;
-            bool showHero = !hasAutoFleet;
-
-            var autoExcs = new List<ExcavatorPose>(_auto.Excavators.Count);
-            if (hasAutoFleet) {
-                foreach (var ex in _auto.Excavators)
-                    autoExcs.Add(new ExcavatorPose(ex.Pos, ex.Z, ex.Yaw, ex.BoomSlew, ex.BoomPitch, ex.WheelSpin, ex.IsCuttingNow));
-            }
-
-            var spreaders = new List<SpreaderPose>();
-            var bridges = new List<BridgePose>();
-            if (showConveyor) {
-                if (hasAutoFleet) {
-                    foreach (var (_, _, agent, _) in _auto.Spreaders) {
-                        spreaders.Add(new SpreaderPose(agent.Pos, agent.Z, agent.Yaw, agent.BoomSlew, agent.BoomPitch, agent.BswPos, agent.BswZ, agent.BswHeading));
-                        bridges.Add(new BridgePose(
-                            new Vector3(agent.BswPos.X, agent.BswPos.Y, (float)agent.BswZ + 9.5f),
-                            new Vector3(agent.Pos.X, agent.Pos.Y, (float)agent.Z + 11.5f)));
-                    }
-                } else if (_conveyor.Segments.Count > 0) {
-                    spreaders.Add(new SpreaderPose(_spreader.Pos, _spreader.Z, _spreader.Yaw, _spreader.BoomSlew, _spreader.BoomPitch, _spreader.BswPos, _spreader.BswZ, _spreader.BswHeading));
-                    bridges.Add(new BridgePose(
-                        new Vector3(_spreader.BswPos.X, _spreader.BswPos.Y, (float)_spreader.BswZ + 9.5f),
-                        new Vector3(_spreader.Pos.X, _spreader.Pos.Y, (float)_spreader.Z + 11.5f)));
-                }
-            }
-
-            var hoppers = new List<HopperPose>();
-            if (showConveyor) {
-                foreach (var kvp in _conveyor.HopperByExcavatorId) {
-                    float hdg = 0f;
-                    if (_conveyor.FaceBenchByExcavatorId.TryGetValue(kvp.Key, out var bench)) {
-                        double d = _conveyor.HopperDistanceByExcavatorId.TryGetValue(kvp.Key, out double hd) ? hd : 0.0;
-                        hdg = bench.TangentAt(d);
-                    }
-                    hoppers.Add(new HopperPose(kvp.Value.Position, kvp.Value.ElevationM, hdg));
-                }
-                foreach (var kvp in _conveyor.LoaderBridgeByExcavatorId) {
-                    if (!_conveyor.LoaderBridgeConnectedById.TryGetValue(kvp.Key, out bool conn) || !conn) continue;
-                    var seg = kvp.Value;
-                    if (seg.Points.Count < 2) continue;
-                    Vector2 p0 = seg.Points[0], p1 = seg.Points[1];
-                    bridges.Add(new BridgePose(
-                        new Vector3(p0.X, p0.Y, _store.SampleHeight(p0.X, p0.Y) + 12.0f),
-                        new Vector3(p1.X, p1.Y, _store.SampleHeight(p1.X, p1.Y) + 8.5f)));
-                }
-            }
-
-            Viewport.SetMachinePoses(showHero, autoExcs, spreaders, hoppers, bridges);
+            PublishImmediateSnapshot();
         }
 
         void UpdateAutoStatus()
         {
-            if (AutoStatusText == null || !_auto.IsActive) return;
-            var parts = _auto.Excavators.Select(e =>
-                $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)");
-            AutoStatusText.Text = string.Join(" · ", parts);
+            var snap = _simWorker?.LatestSnapshot;
+            if (AutoStatusText != null && snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
+                AutoStatusText.Text = snap.AutoStatusText;
         }
 
         void AutoStart_Click(object sender, RoutedEventArgs e)
@@ -1020,10 +1049,12 @@ namespace LigniteDesktop
             if (_running) Stop_Click(sender, e);
             int nExc = (int)AutoExcCountSlider.Value;
             int nSp = (int)AutoSpreaderCountSlider.Value;
-            string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
-            RefreshOverlay();
-            UpdateAutoStatus();
-            UpdateTelemetry();
+            string msg;
+            using (AcquireSimExclusive()) {
+                _simWorker?.ClearError();
+                msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
             Say(msg);
         }
 
@@ -1037,10 +1068,12 @@ namespace LigniteDesktop
             if (_running) Stop_Click(sender, e);
             int nExc = (int)AutoExcCountSlider.Value;
             int nSp = (int)AutoSpreaderCountSlider.Value;
-            string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), _excZone, _dumpZone);
-            RefreshOverlay();
-            UpdateAutoStatus();
-            UpdateTelemetry();
+            string msg;
+            using (AcquireSimExclusive()) {
+                _simWorker?.ClearError();
+                msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), _excZone, _dumpZone);
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
             Say(msg);
         }
 
@@ -1052,11 +1085,13 @@ namespace LigniteDesktop
             int nSp = (int)AutoSpreaderCountSlider.Value;
             var ez = _excZone.Count >= 3 ? _excZone : null;
             var dz = _dumpZone.Count >= 3 ? _dumpZone : null;
-            var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts: 80, excZone: ez);
-            string msg = _auto.StartOptimized(_store, _conveyor, opt, nSp, dz);
-            RefreshOverlay();
-            UpdateAutoStatus();
-            UpdateTelemetry();
+            string msg;
+            using (AcquireSimExclusive()) {
+                _simWorker?.ClearError();
+                var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts: 80, excZone: ez);
+                msg = _auto.StartOptimized(_store, _conveyor, opt, nSp, dz);
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
             Say(msg);
         }
 
@@ -1088,41 +1123,48 @@ namespace LigniteDesktop
 
         void AutoStop_Click(object sender, RoutedEventArgs e)
         {
-            _auto.Stop();
-            if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
-            RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                _auto.Stop();
+                if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
         }
 
         void ConveyorParam_Changed(object sender, RoutedEventArgs e)
         {
             if (!_init) return;
-            ApplySpreaderParams();
-            if (_store != null) {
-                _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
-                _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
-                UpdateConveyorStatus();
-                RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                ApplySpreaderParams();
+                if (_store != null) {
+                    _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
+                    _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+                    PublishImmediateSnapshot(includeOverlay: true);
+                }
             }
         }
 
         void ShiftConveyor_Click(object sender, RoutedEventArgs e)
         {
             if (_store == null || _running) return;
-            float offset = DumpSideCheck.IsChecked == true ? -30f : 30f;
-            _conveyor.ShiftDumpConveyor(_store, offset);
-            _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
-            _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
-            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
-            RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                float offset = DumpSideCheck.IsChecked == true ? -30f : 30f;
+                _conveyor.ShiftDumpConveyor(_store, offset);
+                _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
+                _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
+                _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
             Say("Kippstrossenband um 30 m gerückt (Bandrücken).");
         }
 
         void ClearDump_Click(object sender, RoutedEventArgs e)
         {
             if (_running) return;
-            _dumpMarks.Clear();
-            RebuildDumpConveyor();
-            RefreshOverlay();
+            using (AcquireSimExclusive()) {
+                _dumpMarks.Clear();
+                RebuildDumpConveyor();
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
         }
 
         void Param_Changed(object sender, RoutedEventArgs e)
@@ -1246,6 +1288,8 @@ namespace LigniteDesktop
             if (ViewModeItem2 != null) ViewModeItem2.Content = UiStrings.Get("ShaderContours");
             if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
             if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
+            if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.Content = UiStrings.Get("TerrainAoShadowCheck");
+            if (CutAtlasCheck != null) CutAtlasCheck.Content = UiStrings.Get("CutAtlasCheck");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
             if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
@@ -1428,8 +1472,7 @@ namespace LigniteDesktop
             if (LegendPitLakeText != null) LegendPitLakeText.Text = UiStrings.Get("LegendPitLake");
 
             UpdateSliderLabels();
-            UpdateConveyorStatus();
-            UpdateTelemetry();
+            PublishImmediateSnapshot();
         }
 
         void UpdateMethodInfo()
@@ -1441,7 +1484,7 @@ namespace LigniteDesktop
         void Clear_Click(object sender, RoutedEventArgs e) { if (_running) return; _marks.Clear(); RebuildPlan(); }
 
         void Radius_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.MinTurnRadius = (float)RadiusSlider.Value; UpdateSliderLabels(); } }
-        void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.TimeScale = (float)TimeSlider.Value; UpdateSliderLabels(); } }
+        void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.TimeScale = (float)TimeSlider.Value; _requestedTimeScale = MathF.Max(1f, Viewport.TimeScale); UpdateSliderLabels(); } }
         void VolumeAlpha_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init && VolumeAlphaSlider != null) { Viewport.VolumeOverlayAlpha = (float)(VolumeAlphaSlider.Value / 100.0); UpdateSliderLabels(); } }
 
         void CamOverview_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("overview");
@@ -1459,81 +1502,85 @@ namespace LigniteDesktop
 
         bool FocusCameraBookmark(string key)
         {
-            if (_store == null) return false;
-            string k = (key ?? "").Trim().ToLowerInvariant();
-            switch (k) {
-                case "overview":
-                case "pit":
-                case "top":
-                case "excavator":
-                    Viewport.SetPreset(k);
-                    return true;
-                case "bagger1":
-                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 1) {
-                        var b = _auto.Excavators[0];
-                        Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
-                        Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
-                    } else Viewport.SetPreset("excavator");
-                    return true;
-                case "bagger2":
-                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 2) {
-                        var b = _auto.Excavators[1];
-                        Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
-                        Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
-                    } else FocusCameraBookmark("bagger1");
-                    return true;
-                case "absetzer1":
-                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Spreaders.Count >= 1) {
-                        var sp = _auto.Spreaders[0].agent;
-                        Viewport.Target = new Vector3(sp.Pos.X, sp.Pos.Y, (float)sp.Z + 16f);
-                        Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
-                    } else {
-                        Viewport.Target = new Vector3(_spreader.Pos.X, _spreader.Pos.Y, (float)_spreader.Z + 16f);
-                        Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
-                    }
-                    return true;
-                case "bandverteiler":
-                case "distributor":
-                    if (_conveyor.Bandverteiler != null) {
-                        var bv = _conveyor.Bandverteiler;
-                        Viewport.Target = new Vector3(bv.Position.X, bv.Position.Y, (float)bv.ElevationM + 15f);
-                        Viewport.OrbitDist = 450f; Viewport.Pitch = -0.50f;
-                    }
-                    return true;
-                case "deepest_pit": {
-                    double minZ = double.MaxValue;
-                    double bx = _store.WidthMetres * 0.5, by = _store.HeightMetres * 0.5;
-                    int samples = 40;
-                    for (int j = 2; j < samples - 2; ++j) {
-                        double y = _store.HeightMetres * j / samples;
-                        for (int i = 2; i < samples - 2; ++i) {
-                            double x = _store.WidthMetres * i / samples;
-                            double z = _store.SampleHeight(x, y);
-                            if (z < minZ) { minZ = z; bx = x; by = y; }
+            using (AcquireSimExclusive()) {
+                if (_store == null) return false;
+                string k = (key ?? "").Trim().ToLowerInvariant();
+                switch (k) {
+                    case "overview":
+                    case "pit":
+                    case "top":
+                    case "excavator":
+                        Viewport.SetPreset(k);
+                        return true;
+                    case "bagger1":
+                        if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 1) {
+                            var b = _auto.Excavators[0];
+                            Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
+                            Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
+                        } else Viewport.SetPreset("excavator");
+                        return true;
+                    case "bagger2":
+                        if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 2) {
+                            var b = _auto.Excavators[1];
+                            Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
+                            Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
+                        } else FocusCameraBookmark("bagger1");
+                        return true;
+                    case "absetzer1":
+                        if ((_auto.IsActive || _auto.HasMachines) && _auto.Spreaders.Count >= 1) {
+                            var sp = _auto.Spreaders[0].agent;
+                            Viewport.Target = new Vector3(sp.Pos.X, sp.Pos.Y, (float)sp.Z + 16f);
+                            Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
+                        } else {
+                            Viewport.Target = new Vector3(_spreader.Pos.X, _spreader.Pos.Y, (float)_spreader.Z + 16f);
+                            Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
                         }
+                        return true;
+                    case "bandverteiler":
+                    case "distributor":
+                        if (_conveyor.Bandverteiler != null) {
+                            var bv = _conveyor.Bandverteiler;
+                            Viewport.Target = new Vector3(bv.Position.X, bv.Position.Y, (float)bv.ElevationM + 15f);
+                            Viewport.OrbitDist = 450f; Viewport.Pitch = -0.50f;
+                        }
+                        return true;
+                    case "deepest_pit": {
+                        double minZ = double.MaxValue;
+                        double bx = _store.WidthMetres * 0.5, by = _store.HeightMetres * 0.5;
+                        int samples = 40;
+                        for (int j = 2; j < samples - 2; ++j) {
+                            double y = _store.HeightMetres * j / samples;
+                            for (int i = 2; i < samples - 2; ++i) {
+                                double x = _store.WidthMetres * i / samples;
+                                double z = _store.SampleHeight(x, y);
+                                if (z < minZ) { minZ = z; bx = x; by = y; }
+                            }
+                        }
+                        Viewport.Target = new Vector3((float)bx, (float)by, (float)minZ + 10f);
+                        Viewport.OrbitDist = 750f; Viewport.Pitch = -0.52f;
+                        return true;
                     }
-                    Viewport.Target = new Vector3((float)bx, (float)by, (float)minZ + 10f);
-                    Viewport.OrbitDist = 750f; Viewport.Pitch = -0.52f;
-                    return true;
+                    default:
+                        return false;
                 }
-                default:
-                    return false;
             }
         }
         void Section_SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) Section_Changed(null, null); }
 
         void Section_Changed(object sender, RoutedEventArgs e)
         {
-            bool on = SectionCheck.IsChecked == true;
-            Viewport.ShowSection = on && _store != null;
-            if (!on || _store == null) return;
-            float f = (float)(SectionSlider.Value / 100.0);
-            float w = (float)_store.WidthMetres, h = (float)_store.HeightMetres;
-            bool alongY = SectionAlongYCheck.IsChecked == true;
-            Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
-            Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0), 480.0, _lastDarcyResult));
-            _sectionFor = _store;
+            using (AcquireSimExclusive()) {
+                bool on = SectionCheck.IsChecked == true;
+                Viewport.ShowSection = on && _store != null;
+                if (!on || _store == null) return;
+                float f = (float)(SectionSlider.Value / 100.0);
+                float w = (float)_store.WidthMetres, h = (float)_store.HeightMetres;
+                bool alongY = SectionAlongYCheck.IsChecked == true;
+                Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
+                Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
+                Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0), 480.0, _lastDarcyResult));
+                _sectionFor = _store;
+            }
         }
 
         DgmTileStore _sectionFor;
@@ -1542,12 +1589,21 @@ namespace LigniteDesktop
 
         void Subsurface_Changed(object sender, RoutedEventArgs e)
         {
-            bool on = SubsurfaceCheck.IsChecked == true;
-            if (on && _store != null && !ReferenceEquals(_subsurfaceFor, _store)) {
-                Viewport.SetSubsurface(GeologySurfaces.Build(_store));
-                _subsurfaceFor = _store;
+            using (AcquireSimExclusive()) {
+                bool on = SubsurfaceCheck.IsChecked == true;
+                if (on && _store != null && !ReferenceEquals(_subsurfaceFor, _store)) {
+                    Viewport.SetSubsurface(GeologySurfaces.Build(_store));
+                    _subsurfaceFor = _store;
+                }
+                Viewport.ShowSubsurface = on;
             }
-            Viewport.ShowSubsurface = on;
+        }
+
+        void VisualOptions_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.EnableTerrainShadowsAndAo = TerrainAoShadowCheck?.IsChecked != false;
+            Viewport.ShowExactCutAtlas = CutAtlasCheck?.IsChecked != false;
         }
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
@@ -1564,7 +1620,7 @@ namespace LigniteDesktop
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
             }
             if (name == "compare_terrain_epoch") {
-                var snapshot = await Dispatcher.InvokeAsync(() => _store?.Clone());
+                var snapshot = await Dispatcher.InvokeAsync(CloneLiveStore);
                 if (snapshot == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                 double thr = args["thresholdM"]?.GetValue<double>() ?? 8.0, cell = args["cellM"]?.GetValue<double>() ?? 30.0, yrs = args["intervalYears"]?.GetValue<double>() ?? 10.4;
                 return new McpToolResult { Text = await EpochComparison.RunJsonAsync(snapshot, thr, cell, yrs) };
@@ -1587,6 +1643,9 @@ namespace LigniteDesktop
             if (name == "compare_plans") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
             }
+            if (name == "reconcile_survey") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
+            }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
@@ -1600,6 +1659,24 @@ namespace LigniteDesktop
 
         McpToolResult ExecuteMcpToolOnUiThread(string name, JsonObject args)
         {
+            if (name == "capture_viewport_png") {
+                byte[] png = Viewport.CapturePng();
+                if (png == null) return new McpToolResult { Text = "Viewport not ready.", IsError = true };
+                return new McpToolResult { Text = $"Captured {png.Length} bytes PNG", PngBytes = png };
+            }
+            if (name == "set_view_mode") {
+                int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
+                Viewport.ViewMode = mode;
+                if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
+                return new McpToolResult { Text = $"ViewMode set to {mode}" };
+            }
+            using (AcquireSimExclusive()) {
+                return ExecuteMcpToolExclusive(name, args);
+            }
+        }
+
+        McpToolResult ExecuteMcpToolExclusive(string name, JsonObject args)
+        {
             switch (name) {
                 case "get_simulation_state": {
                     var state = new {
@@ -1610,12 +1687,22 @@ namespace LigniteDesktop
                         zRef = _store?.ZRef ?? 0,
                         autoModeActive = _auto.IsActive,
                         viewMode = Viewport.ViewMode,
+                        workerError = _simWorker?.LastError,
+                        workerErrorCount = _simWorker?.ErrorCount ?? 0,
+                        effectiveTimeScale = _simWorker?.LastEffectiveTimeScale ?? _requestedTimeScale,
+                        visuals = new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            atlasChunks = Viewport.AtlasChunkCount,
+                            atlasCharts = Viewport.AtlasChartCount,
+                            atlasTriangles = Viewport.AtlasTriangleCount
+                        },
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         dig = _store == null ? null : new {
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
                             fallbackCuts = _store.FallbackCuts, lastFallbackReason = _store.LastFallbackReason,
                             exactMeanMs = _store.ExactCuts > 0 ? _store.ExactCutMsTotal / _store.ExactCuts : 0, exactMaxMs = _store.ExactCutMsMax,
-                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips
+                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips, pulledBackStrips = _store.PulledBackStrips, pullbackRetries = _store.PullbackRetries
                         },
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
                         spoilLooseM3 = _store?.SpoilLooseM3 ?? 0,
@@ -1635,7 +1722,7 @@ namespace LigniteDesktop
                             }
                         },
                         removedByClass = _store?.RemovedByClass,
-                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3, e.CompletedPasses, e.BeltShiftCount }),
+                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, status = e.StatusLabel, isDown = e.IsDown, isBlocked = e.IsBlockedDownstream, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3, e.CompletedPasses, e.BeltShiftCount }),
                         autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, z = s.agent.Z, s.agent.DumpedLooseM3, dumpShiftCount = _auto.GetSpreaderShiftCount(s.id) }),
                         water = _water == null ? null : new {
                             wells = _water.Wells.Count,
@@ -1728,6 +1815,8 @@ namespace LigniteDesktop
                         : ms == "grid" || ms == "heightgrid" ? DigMode.HeightGrid
                         : throw new ArgumentException("mode must be 'exact' or 'grid'");
                     if (_store != null) _store.DigMode = _digMode;
+                    if (ExactDigCheck != null) ExactDigCheck.IsChecked = _digMode == DigMode.ExactBoolean;
+                    PublishImmediateSnapshot();
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { mode = _digMode.ToString(), summary = _store?.DigSummary() }) };
                 }
 
@@ -1772,10 +1861,9 @@ namespace LigniteDesktop
                     }
                     var ez = ParsePoly(args["excZone"]);
                     var dz = ParsePoly(args["dumpZone"]);
+                    _simWorker?.ClearError();
                     string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), ez, dz);
-                    RefreshOverlay();
-                    UpdateAutoStatus();
-                    UpdateTelemetry();
+                    PublishImmediateSnapshot(includeOverlay: true);
                     Say(msg);
                     return new McpToolResult { Text = msg };
                 }
@@ -1829,10 +1917,9 @@ namespace LigniteDesktop
                     bool apply = args["apply"]?.GetValue<bool>() ?? true;
                     var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts, _excZone.Count >= 3 ? _excZone : null);
                     if (apply) {
+                        _simWorker?.ClearError();
                         _auto.StartOptimized(_store, _conveyor, opt, nSp, _dumpZone.Count >= 3 ? _dumpZone : null);
-                        RefreshOverlay();
-                        UpdateAutoStatus();
-                        UpdateTelemetry();
+                        PublishImmediateSnapshot(includeOverlay: true);
                         Say(opt.Summary);
                     }
                     return new McpToolResult {

@@ -17,6 +17,96 @@ def read(path):
     with open(path, "rb") as f:
         return f.read()
 
+class FetchRetryTests(unittest.TestCase):
+    """Downloads survive a Hugging Face 429 (local server, no network): Retry-After is honoured, the file list is retried too,
+    a 404 is not retried, the token is read from HF_TOKEN only if set."""
+
+    def serve(self, plan):
+        import http.server, threading
+        seen = {"n": 0, "auth": []}
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["auth"].append(self.headers.get("Authorization"))
+                code = plan[min(seen["n"], len(plan) - 1)]
+                seen["n"] += 1
+                body = b"[{\"path\": \"raw_meshes/5.stl\"}]" if code == 200 else b"x"
+                self.send_response(code)
+                if code == 429:
+                    self.send_header("Retry-After", "7")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, *a): pass
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+        return "http://127.0.0.1:%d/f" % srv.server_address[1], seen
+
+    def patched(self, **kw):
+        old = {k: getattr(tp, k) for k in kw}
+        for k, v in kw.items(): setattr(tp, k, v)
+        self.addCleanup(lambda: [setattr(tp, k, v) for k, v in old.items()])
+
+    def test_pause_honours_retry_after_and_caps(self):
+        self.assertEqual(tp.retry_pause(0, "7"), 7.0)
+        self.assertEqual(tp.retry_pause(0, "0"), 1.0)
+        self.assertEqual(tp.retry_pause(0, "99999"), tp.MAX_PAUSE)
+        self.assertEqual(tp.retry_pause(3, "Wed, 21 Oct 2026 07:28:00 GMT", rand=lambda: 0.5), 8.0)   # a date: backoff
+
+    def test_pause_grows_with_jitter_and_is_capped(self):
+        lo = [tp.retry_pause(a, rand=lambda: 0.0) for a in range(8)]
+        hi = [tp.retry_pause(a, rand=lambda: 1.0) for a in range(8)]
+        self.assertEqual(lo[:4], [1.0, 1.0, 2.0, 4.0])
+        self.assertEqual(hi[:4], [1.5, 3.0, 6.0, 12.0])
+        self.assertTrue(all(a <= b for a, b in zip(lo, lo[1:])))
+        self.assertEqual(hi[7], tp.MAX_PAUSE)
+
+    def test_fetch_retries_429_with_retry_after(self):
+        url, seen = self.serve([429, 429, 200])
+        pauses = []
+        self.patched(ATTEMPTS=5)
+        orig = tp.with_retries
+        self.patched(with_retries=lambda a, sleep=None, rand=None: orig(a, sleep=pauses.append))
+        with tempfile.TemporaryDirectory() as d:
+            tp.fetch_file(url, os.path.join(d, "m.stl"))
+            self.assertEqual(read(os.path.join(d, "m.stl")), b"[{\"path\": \"raw_meshes/5.stl\"}]")
+            self.assertFalse(os.path.exists(os.path.join(d, "m.stl.part")))
+        self.assertEqual((seen["n"], pauses), (3, [7.0, 7.0]))
+
+    def test_gives_up_after_the_attempts(self):
+        url, seen = self.serve([429])
+        self.patched(ATTEMPTS=3)
+        orig = tp.with_retries
+        self.patched(with_retries=lambda a, sleep=None, rand=None: orig(a, sleep=lambda s: None))
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(tp.urllib.error.HTTPError):
+            tp.fetch_file(url, os.path.join(d, "m.stl"))
+        self.assertEqual(seen["n"], 3)
+
+    def test_a_404_is_not_retried(self):
+        url, seen = self.serve([404, 200])
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(tp.urllib.error.HTTPError):
+            tp.with_retries(lambda: tp.urllib.request.urlopen(tp.request(url)).read(), sleep=lambda s: None)
+        self.assertEqual(seen["n"], 1)
+
+    def test_file_list_is_retried_too(self):
+        url, seen = self.serve([429, 200])
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            real = tp.with_retries
+            self.patched(with_retries=lambda a, sleep=None, rand=None: real(a, sleep=calls.append))
+            self.patched(BASE=url.replace("/f", "") + "/datasets/x")
+            # the tree URL is BASE with /api/datasets/: serve any path
+            self.assertEqual(tp.file_list(d), {"5": "raw_meshes/5.stl"})
+        self.assertEqual((seen["n"], calls), (2, [7.0]))
+
+    def test_token_only_when_set(self):
+        old = os.environ.pop("HF_TOKEN", None)
+        self.addCleanup(lambda: os.environ.pop("HF_TOKEN", None) if old is None else os.environ.__setitem__("HF_TOKEN", old))
+        self.assertNotIn("Authorization", tp.request("http://x/").headers)
+        os.environ["HF_TOKEN"] = "t0k"
+        self.assertEqual(tp.request("http://x/").get_header("Authorization"), "Bearer t0k")
+
 class GeneratorTests(unittest.TestCase):
     def test_splitmix64_reference_values(self):
         r = tp.SplitMix64(0)

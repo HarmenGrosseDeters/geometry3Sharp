@@ -47,6 +47,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [Stage5CoplanarBenchmark](Stage5CoplanarBenchmark/README.md) | Stage 5 (4B-1) order-balanced A/B of `ArrangementLinearCoplanarPairs` (#1630): Case S, Case R (rings 61–961), and crossing spheres (`n = 30, 60, 120`) |
 | [SelfIntersectionUntangle](SelfIntersectionUntangle/README.md) | Spike: a connectivity-preserving untangling prototype against `MeshRobustRepair`, the exact resolve, the solidify and the alpha wrap on procedural self-intersecting solids |
 | [SnapRoundingExperiment](SnapRoundingExperiment/README.md) | Snap-rounding prototypes and quality measurements for `SAFE_ROUNDING.md` |
+| [SnapRoundingAddCrossingsBenchmark](SnapRoundingAddCrossingsBenchmark/README.md) | Procedural before/after wall-time, allocation, and box-test benchmark for `SnapRounding2` constructor `SnapGrid.Pixel`/`DecomposeLong`, shared-endpoint guard, and 2D segment BVH in `AddCrossings` (#2880) |
 | [SolidBooleanAudit](SolidBooleanAudit/README.md) | Adversarial procedural corpus and an independent oracle (ray crossings, volumes) for an end-to-end audit of `SolidBooleanPipeline` |
 | [SolidBooleanBatchUnion](SolidBooleanBatchUnion/README.md) | `SolidBooleanPipeline.BatchUnion` (`Off` vs. `Auto` vs. `ForceBatched`) across 24 procedural dense and adversarial sparse cases (`Sphere ^ PCA-OBB` degree predictor) |
 | [SolidBooleanBenchmark](SolidBooleanBenchmark/README.md) | `SolidBooleanPipeline` (exact boolean + guarded reduction + contact pairing) on procedural soups |
@@ -67,6 +68,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
+| [MedialAxisPruningSpike](MedialAxisPruningSpike/README.md) | Research track 3 spike ([#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782), [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428)): stopped, cause understood: extraction dominates runtime (~98 %); branch reduction holds on noisy input (0.47 vs LP5x) but not on clean input; coverage collapse on 985343/1505021/1601406; re-openable lead: carried-flow pruning on noisy input, conditional on a faster medial extractor |
 | [SharpFeatureProbe](SharpFeatureProbe/README.md) | Measure-first probe for sharp-feature recovery in `MeshAlphaWrap` |
 | [SolidifyBenchmark](SolidifyBenchmark/README.md) | Time and result hashes for `MeshWindingNumberSolidify` |
 | [ReducerBenchmark](ReducerBenchmark/README.md) | Cost of certified deviation bounds (`Reducer.MaxDeviation`, `TriangleDeviationBounds`) and fold-over checks |
@@ -83,6 +85,8 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | Benchmark | Focus |
 |---|---|
 | [Meshing2Benchmark](Meshing2Benchmark/README.md) | Acceptance gates, golden rows, and ALKIS/Herne corpora for `DelaunayMesh2` / `ConstrainedDelaunayMesh2` / `QualityMesh2` |
+| [SnapRoundingIncrementalBenchmark](SnapRoundingIncrementalBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `SnapRounding2` incremental SRR rounds (`r >= 2`) and 1-step adjacency skip (#2852) |
+| [RealData2DBenchmark](RealData2DBenchmark/README.md) | Stratified Thingi10K 2D real-data harness (slices, silhouettes, offsets) and exact `BigInteger` oracles for `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`, and `Clipper2` |
 | [OracleIndexPilot](OracleIndexPilot/README.md) | Certified STRtree spatial index performance for the independent 2D meshing oracle |
 | [HigherMathStudy](HigherMathStudy/README.md) | Research probes of docs/research/HIGHER_MATH_STUDY_2026-11.md: valuation identity on exact Boolean results, the BigInteger profile workload, triangle-soup orientation (Z2 synchronization vs the library) |
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |
@@ -156,6 +160,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [TerrainDigBenchmark](TerrainDigBenchmark/README.md) | Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts replayed on the NRW DGM1 Hambach block, per-cut phase table (library phases, pairs, view update) |
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |
+| [Clipper64ReuseBenchmark](Clipper64ReuseBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `[ThreadStatic] Clipper64` reuse in `Clipper2Polygons` (#2845) |
 | [SparseCholeskyBenchmark](SparseCholeskyBenchmark/README.md) | `SparseCholesky` AMD ordering, symbolic/numeric factorization, and solve timings |
 | [SparseSquareBenchmark](SparseSquareBenchmark/README.md) | `SymmetricSparseMatrix.Square` / `Multiply` timings and the product bits of repeated runs |
 | [MultiscaleCholeskyProbe](MultiscaleCholeskyProbe/README.md) | Research spike: multiscale incomplete Cholesky, FSAI and approximate elimination as PCG preconditioners against the direct `SparseCholesky` |

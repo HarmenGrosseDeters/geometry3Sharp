@@ -194,18 +194,21 @@ namespace LigniteDesktop
             double rate = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, 350.0), 0.0, 20000.0);
             double start = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, -365.0), -36500.0, 36500.0);
 
-            int num = w.Wells.Count + 1;
-            w.Wells.Add(new WaterWell {
-                Name = $"W{num}",
-                X = Math.Clamp(p.X, -1e7, 1e7),
-                Y = Math.Clamp(p.Y, -1e7, 1e7),
-                DepthM = depth,
-                ScreenTopM = top,
-                ScreenBottomM = bot,
-                QM3PerH = rate,
-                StartDay = start
-            });
-            _selectedWellIndex = w.Wells.Count - 1;
+            int num;
+            using (AcquireSimExclusive()) {
+                num = w.Wells.Count + 1;
+                w.Wells.Add(new WaterWell {
+                    Name = $"W{num}",
+                    X = Math.Clamp(p.X, -1e7, 1e7),
+                    Y = Math.Clamp(p.Y, -1e7, 1e7),
+                    DepthM = depth,
+                    ScreenTopM = top,
+                    ScreenBottomM = bot,
+                    QM3PerH = rate,
+                    StartDay = start
+                });
+                _selectedWellIndex = w.Wells.Count - 1;
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -227,15 +230,17 @@ namespace LigniteDesktop
                 Say("Select a well first (or switch to Well mode and click the terrain to place one).");
                 return;
             }
-            var well = _water.Wells[_selectedWellIndex];
-            double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, well.DepthM), 5.0, 1000.0);
-            double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, well.ScreenTopM), 0.0, depth - 1.0);
-            double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, well.ScreenBottomM), top + 1.0, depth);
-            well.DepthM = depth;
-            well.ScreenTopM = top;
-            well.ScreenBottomM = bot;
-            well.QM3PerH = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH), 0.0, 20000.0);
-            well.StartDay = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay), -36500.0, 36500.0);
+            using (AcquireSimExclusive()) {
+                var well = _water.Wells[_selectedWellIndex];
+                double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, well.DepthM), 5.0, 1000.0);
+                double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, well.ScreenTopM), 0.0, depth - 1.0);
+                double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, well.ScreenBottomM), top + 1.0, depth);
+                well.DepthM = depth;
+                well.ScreenTopM = top;
+                well.ScreenBottomM = bot;
+                well.QM3PerH = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH), 0.0, 20000.0);
+                well.StartDay = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay), -36500.0, 36500.0);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -247,12 +252,14 @@ namespace LigniteDesktop
             if (_running || _loading) return;
             if (_water == null || _selectedWellIndex < 0 || _selectedWellIndex >= _water.Wells.Count) return;
             int removed = _selectedWellIndex;
-            _water.Wells.RemoveAt(removed);
-            foreach (var p in _water.Pumps) {
-                if (p.WellIndex == removed) p.WellIndex = -1;
-                else if (p.WellIndex > removed) p.WellIndex--;
+            using (AcquireSimExclusive()) {
+                _water.Wells.RemoveAt(removed);
+                foreach (var p in _water.Pumps) {
+                    if (p.WellIndex == removed) p.WellIndex = -1;
+                    else if (p.WellIndex > removed) p.WellIndex--;
+                }
+                _selectedWellIndex = Math.Min(removed, _water.Wells.Count - 1);
             }
-            _selectedWellIndex = Math.Min(removed, _water.Wells.Count - 1);
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -278,14 +285,17 @@ namespace LigniteDesktop
             bool on = PumpEnabledCheck.IsChecked == true;
             int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
             int wellIdx = Math.Clamp(rawWellIdx, -1, w.Wells.Count - 1);
-            int num = w.Pumps.Count + 1;
-            w.Pumps.Add(new WaterPump {
-                Name = $"P{num}",
-                CapacityM3PerH = cap,
-                Enabled = on,
-                WellIndex = wellIdx
-            });
-            _selectedPumpIndex = w.Pumps.Count - 1;
+            int num;
+            using (AcquireSimExclusive()) {
+                num = w.Pumps.Count + 1;
+                w.Pumps.Add(new WaterPump {
+                    Name = $"P{num}",
+                    CapacityM3PerH = cap,
+                    Enabled = on,
+                    WellIndex = wellIdx
+                });
+                _selectedPumpIndex = w.Pumps.Count - 1;
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Added pump P{num} ({cap:F0} m³/h, {(on ? "ON" : "OFF")}).");
@@ -298,11 +308,13 @@ namespace LigniteDesktop
                 Say("Select or add a pump first.");
                 return;
             }
-            var pump = _water.Pumps[_selectedPumpIndex];
-            pump.CapacityM3PerH = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH), 0.0, 20000.0);
-            pump.Enabled = PumpEnabledCheck.IsChecked == true;
-            int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
-            pump.WellIndex = Math.Clamp(rawWellIdx, -1, _water.Wells.Count - 1);
+            using (AcquireSimExclusive()) {
+                var pump = _water.Pumps[_selectedPumpIndex];
+                pump.CapacityM3PerH = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH), 0.0, 20000.0);
+                pump.Enabled = PumpEnabledCheck.IsChecked == true;
+                int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+                pump.WellIndex = Math.Clamp(rawWellIdx, -1, _water.Wells.Count - 1);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Updated pump {_selectedPumpIndex + 1}.");
@@ -313,8 +325,10 @@ namespace LigniteDesktop
             if (_running || _loading) return;
             if (_water == null || _selectedPumpIndex < 0 || _selectedPumpIndex >= _water.Pumps.Count) return;
             int removed = _selectedPumpIndex;
-            _water.Pumps.RemoveAt(removed);
-            _selectedPumpIndex = Math.Min(removed, _water.Pumps.Count - 1);
+            using (AcquireSimExclusive()) {
+                _water.Pumps.RemoveAt(removed);
+                _selectedPumpIndex = Math.Min(removed, _water.Pumps.Count - 1);
+            }
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Deleted pump {removed + 1}.");
@@ -384,7 +398,8 @@ namespace LigniteDesktop
             try {
                 if (SlopeMetricsText != null) SlopeMetricsText.Text = "Evaluating 3D columns (Bishop/Janbu/Hovland GEO-3) & FEM SSR...";
                 var w = EnsureWater();
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var darcy = _lastDarcyResult;
                 var report = await Task.Run(() => SlopeStability3D.EvaluateCriticalSlopeForTerrain(store, w, darcy, situation));
                 _lastSlopeReport = report;
@@ -416,7 +431,8 @@ namespace LigniteDesktop
             try {
                 if (SlopeMetricsText != null) SlopeMetricsText.Text = $"Evaluating 3D slope & FEM SSR at ({point.X:F0}, {point.Y:F0}) m...";
                 var w = EnsureWater();
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var darcy = _lastDarcyResult;
                 var report = await Task.Run(() => SlopeStability3D.EvaluateSlopeAtPoint(store, w, darcy, point.X, point.Y, situation));
                 _lastSlopeReport = report;
@@ -647,11 +663,14 @@ namespace LigniteDesktop
                     KCoalMps = Math.Clamp(ParseDoubleInvariant(DarcyKCoalBox?.Text, 5e-6), 1e-11, 1e-2)
                 };
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Solving 3D steady Darcy flow on tet mesh...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var result = await Task.Run(() => DarcyGroundwater.SolveDarcyForTerrain(store, w, opts));
-                _lastDarcyResult = result;
-                _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
-                _waterContour = contour;
+                using (AcquireSimExclusive()) {
+                    _lastDarcyResult = result;
+                    _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
+                    _waterContour = contour;
+                }
 
                 Viewport.SetWaterTable(result.WaterTableSurface);
                 Viewport.SetDrawdownMap(result.DrawdownMapSurface);
@@ -697,7 +716,8 @@ namespace LigniteDesktop
                     UsePumpCurve = TransientPumpCurveCheck?.IsChecked == true
                 };
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Solving transient 3D Darcy flow (backward Euler + SparseCholesky)...";
-                var store = _store;
+                var store = CloneLiveStore();
+                if (store == null) return null;
                 var result = await Task.Run(() => DarcyGroundwater.SolveTransientForTerrain(store, w, opts));
                 _lastTransientResult = result;
                 // Keep _lastDarcyResult synced with the final transient state for downstream couplings & Water Panel pit level
