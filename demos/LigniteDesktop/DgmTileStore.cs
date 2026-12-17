@@ -100,9 +100,15 @@ namespace LigniteDesktop
         /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
         public double GeologyHorizonShiftM { get; set; }
 
+        /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
+        public double GeologyAnchorX { get; set; } = double.NaN;
+        /// <summary> see <see cref="GeologyAnchorX"/> </summary>
+        public double GeologyAnchorY { get; set; } = double.NaN;
+
         double LocalHorizonZRefUnshifted(double x, double y)
         {
-            double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
+            double cx = double.IsNaN(GeologyAnchorX) ? WidthMetres * 0.5 : GeologyAnchorX;
+            double cy = double.IsNaN(GeologyAnchorY) ? HeightMetres * 0.5 : GeologyAnchorY;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
@@ -140,7 +146,7 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
@@ -436,6 +442,23 @@ namespace LigniteDesktop
                 if (line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit)
                     return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
             return null;
+        }
+        /// <summary> I2 at registration: belts are graded one after the other before they are registered, so once all lines are registered every one is repaired to a fixed point (the repair the edits run) </summary>
+        public void RepairAllProtectedLines()
+        {
+            if (Tiles == null || _protectedLines.Count == 0) return;
+            var all = new HashSet<int>();
+            for (int i = 0; i < Tiles.Length; ++i) if (Tiles[i] != null) all.Add(i);
+            EnforceProtectedLines(all, "RegisterProtectedBelts");
+        }
+        /// <summary> True if another protected belt line starts or ends within 1.5 m of <paramref name="p"/>: a joint, where both belts must share one height (I2) </summary>
+        public bool IsProtectedJoint(IReadOnlyList<Vector2> line, Vector2 p)
+        {
+            foreach (var l in _protectedLines) {
+                if (ReferenceEquals(l, line) || l.Count < 2) continue;
+                if (Vector2.DistanceSquared(l[0], p) < 2.25f || Vector2.DistanceSquared(l[l.Count - 1], p) < 2.25f) return true;
+            }
+            return false;
         }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
         readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();

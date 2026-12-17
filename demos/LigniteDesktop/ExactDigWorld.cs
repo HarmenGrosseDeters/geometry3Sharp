@@ -1376,6 +1376,11 @@ namespace LigniteDesktop
         /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
         static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
 
+        /// <summary> the repair's result may add at most <see cref="OverhangToleranceM2"/> of overhang in either stage; G3_DIG_NOFOLDGUARD switches the test off for an A/B run </summary>
+        // (the repair refuses single edits that fold the surface, #2904: G3_DIG_NOFOLDREJECT=1 switches it off for an A/B run)
+        static readonly bool FoldReject = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDREJECT") == null;
+        static readonly bool StageFoldGuard = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDGUARD") == null;
+
         /// <summary>
         /// The rounding repair of a chunk result with its seam vertices fixed (two stages: seam edges locked, kept only if no seam face changed; else every edge at a seam vertex locked), then the clean check. Returns "" if clean, else why:
         /// clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (the repair's exact check; touching at
@@ -1412,7 +1417,7 @@ namespace LigniteDesktop
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
                 LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
-                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
+                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -1430,7 +1435,7 @@ namespace LigniteDesktop
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
                     LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
+                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
                 };
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
@@ -1445,7 +1450,8 @@ namespace LigniteDesktop
                         repair = new MeshRoundingRepair(res) {
                             SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                             FixedVertexF = OnSeam,
-                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                            RejectFoldingEdits = FoldReject
                         };
                         repair.Apply();
                     }
@@ -1455,6 +1461,9 @@ namespace LigniteDesktop
                 Vector3d at = repair.RemainingDefectAt;
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
             }
+            // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
+            // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
+            bool foldAdded = StageFoldGuard && OverhangArea(res, zBottom) > foldBefore + OverhangToleranceM2;
             repairMs = t0.Elapsed.TotalMilliseconds;
             edits = repair.Collapses + repair.Flips + repair.Moves + repair.Zips;
             crossings = repair.InitialIntersections;
@@ -1462,6 +1471,7 @@ namespace LigniteDesktop
             tiny = repair.RemainingDegenerate > 0;
             defects &= ~MeshRobustRepair.Defects.DegenerateTriangles;
             return defects != MeshRobustRepair.Defects.None ? MeshRobustRepair.DescribeDefects(defects)
+                : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
         }

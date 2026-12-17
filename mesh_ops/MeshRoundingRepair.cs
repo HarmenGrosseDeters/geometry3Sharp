@@ -206,6 +206,15 @@ namespace g3
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
+        /// <summary>
+        /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
+        /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is in doubles and only refuses (it never commits an edit): the added down-facing area has to exceed the removed one by more than the rounding error of both sums, so a retriangulation that keeps the area is not refused. The decision is per edit; the rest of the repair continues, so a fold-free
+        /// result costs no cut. Default false: output as before, bit for bit.
+        /// </summary>
+        public bool RejectFoldingEdits = false;
+        /// <summary> edits refused under RejectFoldingEdits </summary>
+        public int FoldEditsRejected;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -1086,7 +1095,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
-            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0;
+            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -4877,6 +4886,11 @@ namespace g3
             recordPairs.Clear();
             lastEvalCached = false;
             rejectedBy = RejectNoGain;
+            if (RejectFoldingEdits && edit_adds_down_facing()) {
+                // (a refused edit returns before diag_note: the diagnostics do not count it; FoldEditsRejected does)
+                FoldEditsRejected++;
+                return false;
+            }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
@@ -4888,6 +4902,58 @@ namespace g3
                 recordAt = meshEdits;
             }
             return accepted;
+        }
+
+        // (RejectFoldingEdits: the added triangles at their proposed corners, the removed ones at their stored corners)
+        bool edit_adds_down_facing()
+        {
+            var add = new Triangle3d[added.Count];
+            for (int i = 0; i < add.Length; ++i)
+                add[i] = triangle(added[i]);
+            var rem = new Triangle3d[removed.Count];
+            for (int i = 0; i < rem.Length; ++i) {
+                Index3i r = Mesh.GetTriangle(removed[i]);
+                rem[i] = new Triangle3d(Mesh.GetVertex(r.a), Mesh.GetVertex(r.b), Mesh.GetVertex(r.c));
+            }
+            return AddsDownFacingTriangle(add, rem);
+        }
+
+        // (strictly down-facing: the exact orientation of the xy projection is clockwise, ie the normal has a negative z; vertical and degenerate triangles are not)
+        static bool IsDownFacing(ref Triangle3d t)
+        {
+            return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
+        }
+
+        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles); mag is the sum of the absolute products it was made from
+        // (the scale of the rounding error of the area, which cancels in a thin triangle)
+        static double DownArea(Triangle3d[] ts, out bool any, out double mag)
+        {
+            any = false;
+            mag = 0;
+            double sum = 0;
+            for (int i = 0; i < ts.Length; ++i) {
+                if (IsDownFacing(ref ts[i]) == false)
+                    continue;
+                any = true;
+                double p = (ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y), q = (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x);
+                sum -= 0.5 * (p - q);
+                mag += 0.5 * (Math.Abs(p) + Math.Abs(q));
+            }
+            return sum;
+        }
+
+        // an edit adds down-facing area (RejectFoldingEdits): the added triangles have a down-facing one and more down-facing xy area than the removed ones, which
+        // keeps a sliver that was already down-facing from excusing a large new overhang. The areas are doubles: the added area has to exceed the removed one by
+        // more than the rounding error of both (16 units in the last place of the sum of the products they are made of), so a retriangulation that keeps the
+        // down-facing area (a flip of a flat bottom, at any coordinates) is not refused for the rounding of its two sums
+        // (16 units is a rigorous bound of the rounding of the sums for up to about 12 down-facing triangles per side; a larger star may err either way, a false refusal or a growth just above the tolerance passing)
+        internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
+        {
+            double a = DownArea(added, out bool anyAdded, out double magA);
+            if (anyAdded == false)
+                return false;
+            double r = DownArea(removed, out bool anyRemoved, out double magR);
+            return anyRemoved == false || a > r + 16 * 1.1102230246251565e-16 * (magA + magR);
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips

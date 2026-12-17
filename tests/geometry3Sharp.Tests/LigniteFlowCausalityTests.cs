@@ -132,6 +132,72 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Distributor_SwitchesClayToTheOtherSpreader_WhenItsSpreaderCannotTakeIt(bool takeover)
+        {
+            // sp0 (the clay spreader) is full and takes nothing; sp1 takes everything. Holding the clay at the distributor would stop the whole
+            // distributor belt (head-of-line); with takeover the flow goes on to sp1 and the deviation is booked.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork { TakeoverWhenFull = takeover };
+            var spreaders = Enumerable.Range(0, 2).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            var full = new SpreaderAgent();
+            full.ReceiveOverburden(2, full.BufferBankM3 + 1.0);
+            Assert.False(full.CanReceive);
+            double fed = 0;
+            bool sp1GotClay = false;
+            for (int i = 0; i < 600; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(new double[] { 0.0, 0.0, 150.0, 0.0, 0.0 }); fed += 150.0; }
+                net.Step(30.0, id => id == "sp0" ? full : null);
+                sp1GotClay |= net.Segments.Any(s => s.Name == "Verbindungsband -> sp1" && s.Packets.Count + s.Queue.Count > 0);
+            }
+            Assert.Equal(takeover, sp1GotClay);
+            if (takeover) {
+                Assert.True(net.TakeoverBankM3 > 0.5 * fed, $"{net.TakeoverBankM3} of {fed}");   // once sp0's chain is full, nearly all clay goes on
+                Assert.True(net.OverburdenDeliveredBankM3 > 0.5 * fed);
+            } else {
+                Assert.Equal(0.0, net.TakeoverBankM3);
+                Assert.True(fed < 10_000.0, $"{fed}");   // the held clay stops the chain: little more than the belts and buffers hold is fed
+            }
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+        }
+
+        [Fact]
+        public void Takeover_PicksTheLeastLoadedSpreaderThatIsNotFull()
+        {
+            // review of PR 2943: an alternative that is itself full is never chosen; among the others the least loaded one is; ties go to the first
+            Assert.Equal(2, ConveyorNetwork.PickTakeoverCandidate(new[] { (false, 300.0), (true, 10.0), (false, 120.0), (false, 250.0) }));
+            Assert.Equal(-1, ConveyorNetwork.PickTakeoverCandidate(new[] { (true, 0.0), (true, 5.0) }));
+            Assert.Equal(0, ConveyorNetwork.PickTakeoverCandidate(new[] { (false, 80.0), (false, 80.0) }));
+            Assert.Equal(-1, ConveyorNetwork.PickTakeoverCandidate(System.Array.Empty<(bool, double)>()));
+        }
+
+        [Fact]
+        public void Takeover_ThreeSpreaders_SkipsAFullAlternative()
+        {
+            // sp0 (the clay spreader) and sp1 take nothing; sp2 takes everything. Once sp1's chain is full too, the clay goes to sp2 only.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork { TakeoverWhenFull = true };
+            var spreaders = Enumerable.Range(0, 3).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(1150f, 120f));
+            var full0 = new SpreaderAgent(); full0.ReceiveOverburden(2, full0.BufferBankM3 + 1.0);
+            var full1 = new SpreaderAgent(); full1.ReceiveOverburden(2, full1.BufferBankM3 + 1.0);
+            double fed = 0;
+            bool sp2GotClay = false;
+            for (int i = 0; i < 900; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(new double[] { 0.0, 0.0, 150.0, 0.0, 0.0 }); fed += 150.0; }
+                net.Step(30.0, id => id == "sp0" ? full0 : id == "sp1" ? full1 : null);
+                sp2GotClay |= net.Segments.Any(s => s.Name == "Verbindungsband -> sp2" && s.Packets.Count + s.Queue.Count > 0);
+            }
+            Assert.True(sp2GotClay);
+            Assert.True(fed > 20_000.0, $"{fed}");   // the flow goes on past two spreaders that take nothing
+            Assert.True(net.OverburdenDeliveredBankM3 > 0.5 * fed, $"{net.OverburdenDeliveredBankM3} of {fed}");   // sp2 takes it
+            Assert.True(net.TakeoverBankM3 > 0.5 * fed, $"{net.TakeoverBankM3} of {fed}");
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+        }
+
+        [Theory]
         [InlineData(2, "Verbindungsband -> sp0")]   // clay stays on the deep Vorkippe
         [InlineData(0, "Verbindungsband -> sp1")]   // topsoil stays on the recultivation spreader
         public void TwoSpreaders_KeepClayAndTopsoilSelective(int materialClass, string onlyLink)

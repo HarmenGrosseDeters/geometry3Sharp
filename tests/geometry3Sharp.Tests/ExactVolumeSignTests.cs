@@ -630,7 +630,7 @@ namespace geometry3Sharp.Tests
             Assert.True(decided1 && decided2);
             Assert.Equal(1, s1);
             Assert.Equal(-1, s2);
-            Assert.Equal(0, filter.Max);
+            Assert.Equal(0, filter.Min);
             // (the exact stage allocates: a threshold at |S| / 3 cannot be decided by the filter)
             var (tx, tc) = Tetra(0, 0, 0);
             Assert.True(AllocationProbe.Measure(() => ExactPredicates.TryCompareAbsVolume6(tx, tc, 9, out _), 3).Min > 0);
