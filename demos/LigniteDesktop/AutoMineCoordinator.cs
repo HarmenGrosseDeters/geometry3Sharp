@@ -1760,6 +1760,8 @@ namespace LigniteDesktop
             float bestScore = float.MinValue;
             Vector2 best = fallback;
             bool foundFlatRim = false;
+            double ex0 = double.IsNaN(store.PlanningExtentMinX) ? 0.0 : store.PlanningExtentMinX, ex1 = double.IsNaN(store.PlanningExtentMaxX) ? _w : store.PlanningExtentMaxX;
+            double ey0 = double.IsNaN(store.PlanningExtentMinY) ? 0.0 : store.PlanningExtentMinY, ey1 = double.IsNaN(store.PlanningExtentMaxY) ? _h : store.PlanningExtentMaxY;
             Vector2 prefDir = lateralPivotDir.HasValue && lateralPivotDir.Value.LengthSquared() > 1e-4f
                 ? Vector2.Normalize(lateralPivotDir.Value)
                 : Vector2.Normalize(new Vector2(-1f, -1f));
@@ -1769,15 +1771,17 @@ namespace LigniteDesktop
                     int distCells = _distFromPit[ix, iy];
                     if (distCells < 1 || distCells > maxRimCells) continue;
                     float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
-                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
-                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float cx = _x0 + (ix + 0.5f) * _cellSize, cy = _y0 + (iy + 0.5f) * _cellSize;
+                    if (cx < ex0 || cx > ex1 || cy < ey0 || cy > ey1) continue;   // padding around the data is not terrain
+                    float x = (float)Math.Clamp(cx, ex0 + margin, ex1 - margin);
+                    float y = (float)Math.Clamp(cy, ey0 + margin, ey1 - margin);
                     float z = store.SampleHeight(x, y);
                     if (z < store.ZRef - 38f) continue;
 
-                    float zx1 = store.SampleHeight(Math.Min(_w - 1f, x + probeSpan), y);
-                    float zx0 = store.SampleHeight(Math.Max(0f, x - probeSpan), y);
-                    float zy1 = store.SampleHeight(x, Math.Min(_h - 1f, y + probeSpan));
-                    float zy0 = store.SampleHeight(x, Math.Max(0f, y - probeSpan));
+                    float zx1 = store.SampleHeight(Math.Min((float)ex1 - 1f, x + probeSpan), y);
+                    float zx0 = store.SampleHeight(Math.Max((float)ex0, x - probeSpan), y);
+                    float zy1 = store.SampleHeight(x, Math.Min((float)ey1 - 1f, y + probeSpan));
+                    float zy0 = store.SampleHeight(x, Math.Max((float)ey0, y - probeSpan));
                     float gx = (zx1 - zx0) / (2f * probeSpan);
                     float gy = (zy1 - zy0) / (2f * probeSpan);
                     float slopeDeg = MathF.Atan(MathF.Sqrt(gx * gx + gy * gy)) * 180f / MathF.PI;
@@ -1967,6 +1971,15 @@ namespace LigniteDesktop
         internal static float LatticeStart(double origin, float margin, float step) =>
             double.IsNaN(origin) ? margin : (float)(origin + margin + step * Math.Ceiling(-origin / step));
 
+        /// <summary> first and last coordinate of one axis of the candidate scan: the lattice from <see cref="LatticeStart"/> inside the data extent (the canvas, or the window the store sets) minus the margin </summary>
+        internal static void ScanRange(double origin, double winMin, double winMax, float margin, float step, double size, out float first, out float last)
+        {
+            double lo = (double.IsNaN(winMin) ? 0.0 : winMin) + margin, hi = (double.IsNaN(winMax) ? size : winMax) - margin;
+            double s = LatticeStart(origin, margin, step);
+            if (s < lo) s += step * Math.Ceiling((lo - s) / step);
+            first = (float)s; last = (float)hi;
+        }
+
         /// <summary> offset in [0, cell) of the first cell edge of a mask grid that has a cell edge at the planning origin (NaN: 0) </summary>
         internal static float CellPhase(double origin, float cell) =>
             double.IsNaN(origin) ? 0f : (float)(((origin % cell) + cell) % cell);
@@ -2103,8 +2116,10 @@ namespace LigniteDesktop
             float margin = 350f;
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
 
-            for (float y = LatticeStart(store.PlanningOriginY, margin, step); y <= store.HeightMetres - margin; y += step) {
-                for (float x = LatticeStart(store.PlanningOriginX, margin, step); x <= store.WidthMetres - margin; x += step) {
+            ScanRange(store.PlanningOriginX, store.PlanningExtentMinX, store.PlanningExtentMaxX, margin, step, store.WidthMetres, out float x0, out float x1);
+            ScanRange(store.PlanningOriginY, store.PlanningExtentMinY, store.PlanningExtentMaxY, margin, step, store.HeightMetres, out float y0, out float y1);
+            for (float y = y0; y <= y1; y += step) {
+                for (float x = x0; x <= x1; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
@@ -2237,8 +2252,10 @@ namespace LigniteDesktop
             Vector2 pitFloor = pitMask.PitFloor;
             float minZ = pitMask.MinZ;
 
-            for (float y = LatticeStart(store.PlanningOriginY, margin, step); y <= store.HeightMetres - margin; y += step) {
-                for (float x = LatticeStart(store.PlanningOriginX, margin, step); x <= store.WidthMetres - margin; x += step) {
+            ScanRange(store.PlanningOriginX, store.PlanningExtentMinX, store.PlanningExtentMaxX, margin, step, store.WidthMetres, out float x0, out float x1);
+            ScanRange(store.PlanningOriginY, store.PlanningExtentMinY, store.PlanningExtentMaxY, margin, step, store.HeightMetres, out float y0, out float y1);
+            for (float y = y0; y <= y1; y += step) {
+                for (float x = x0; x <= x1; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float zx1 = store.SampleHeight(x + 25f, y), zx0 = store.SampleHeight(x - 25f, y);

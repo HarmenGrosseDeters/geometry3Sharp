@@ -17,7 +17,14 @@ namespace geometry3Sharp.Tests.LigniteStress
         readonly ITestOutputHelper _out;
         public LigniteWholeSimRealTests(ITestOutputHelper o) { _out = o; }
 
-        static DgmTileStore Layout(DgmTileStore src, int tilesX, int tilesY, int ox, int oy, double pad)
+        static float Noise(int sx, int sy, double amp, int seed)
+        {   // deterministic per world cell (the same in every frame): a few float32 ulps of height, physically nothing
+            if (amp == 0) return 0f;
+            uint h = (uint)(sx * 73856093) ^ (uint)(sy * 19349663) ^ (uint)(seed * 83492791); h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15;
+            return (float)(amp * ((h & 0xFFFFFF) / (double)0x800000 - 1.0));
+        }
+
+        static DgmTileStore Layout(DgmTileStore src, int tilesX, int tilesY, int ox, int oy, double pad, double noiseAmp = 0, int noiseSeed = 0)
         {
             int n = DgmTileStore.TileSize, w = tilesX * n, h = tilesY * n, sw = src.TilesX * n, sh = src.TilesY * n;
             var raw = new float[tilesX * tilesY][];
@@ -28,7 +35,7 @@ namespace geometry3Sharp.Tests.LigniteStress
                         int gy = ty * n + (n - 1 - row);
                         for (int col = 0; col < n; ++col) {
                             int gx = tx * n + col, sx = gx - ox, sy = gy - oy;
-                            t[row * n + col] = (sx >= 0 && sy >= 0 && sx < sw && sy < sh) ? (float)src.CellHeight(sx, sy) : (float)pad;
+                            t[row * n + col] = (sx >= 0 && sy >= 0 && sx < sw && sy < sh) ? (float)src.CellHeight(sx, sy) + Noise(sx, sy, noiseAmp, noiseSeed) : (float)pad;
                         }
                     }
                     raw[ty * tilesX + tx] = t;
@@ -48,6 +55,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = false };
             string msg = coord.BuildAndStart(store, net, 3, 2, opts);
             Assert.True(coord.IsActive, msg);
+            { var sb = new System.Text.StringBuilder("machines: "); foreach (var e in coord.Excavators) sb.Append($"E({e.Pos.X - store.PlanningOriginX0():F1},{e.Pos.Y - store.PlanningOriginY0():F1}) "); foreach (var sp in coord.Spreaders) sb.Append($"S({sp.agent.Pos.X - store.PlanningOriginX0():F1},{sp.agent.Pos.Y - store.PlanningOriginY0():F1}) "); _out.WriteLine(sb.ToString()); }
             float stepDt = 0.016667f * 40f;
             int steps = (int)Math.Round(hours * 3600.0 / stepDt);
             for (int i = 0; i < steps; ++i) coord.Step(stepDt, 0f, store, net, out _);
@@ -89,6 +97,30 @@ namespace geometry3Sharp.Tests.LigniteStress
         [Trait("Category", "Nightly")] // fresh shift, not used to set the volume bound of the judge (pre-registered on #3000)
         public void ShiftedRealTerrain_FreshShift_GivesTheSameCuts() => Shifted(2123, 457, false);
 
+        /// <summary>The planner is a chain of discrete float32 decisions, so two runs that differ by a few ulps of ground height need not match to the centimetre. This control
+        /// runs the SAME canvas twice, the second time with 0.1 mm of deterministic noise on the ground, and reports the same measures as the shifted runs: the size of the
+        /// difference that has nothing to do with the frame.</summary>
+        [RealDataFact]
+        [Trait("Category", "Nightly")] // real terrain download, two coordinator runs of an hour each
+        public void Control_TinyGroundNoise_SameCanvas()
+        {
+            double hours = double.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_HOURS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double hh) ? hh : 1.0;
+            var src = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+            var a = Layout(src, 10, 10, 0, 0, src.ZRef);
+            var ra = Run(a, hours);
+            foreach (var (amp, seed) in new[] { (1e-4, 1), (1e-4, 2), (1e-3, 1), (1e-2, 1) }) {
+                var b = Layout(src, 10, 10, 0, 0, src.ZRef, amp, seed);
+                var rb = Run(b, hours);
+                var (ua, ub) = MatchCuts(ra.cuts, rb.cuts, 0, 0, out _, out _);
+                string verdict = Judge(ra.cuts, rb.cuts, ra.excavated, rb.excavated, 0, 0);
+                _out.WriteLine($"CONTROL noise {amp} m seed {seed}, {hours} h: cuts A {ra.cuts.Count} B {rb.cuts.Count}; unmatched {ua}/{ub}; excavated {ra.excavated:F1} vs {rb.excavated:F1} (rel {Math.Abs(ra.excavated - rb.excavated) / ra.excavated:E2}); overburden {ra.overburden:F1} vs {rb.overburden:F1} (rel {Math.Abs(ra.overburden - rb.overburden) / Math.Max(1, ra.overburden):E2}); verdict {verdict ?? "equal"}");
+            }
+        }
+
+        [RealDataFact]
+        [Trait("Category", "Nightly")] // second fresh shift, registered on #3000 (2026-12-17 night) before its first run
+        public void ShiftedRealTerrain_SecondFreshShift_GivesTheSameCuts() => Shifted(3377, 1291, false);
+
         void Shifted(int ox, int oy, bool withCanary)
         {
             double hours = double.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_HOURS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double hh) ? hh : 1.0;
@@ -96,9 +128,12 @@ namespace geometry3Sharp.Tests.LigniteStress
             var a = Layout(src, 10, 10, 0, 0, src.ZRef);
             var b = Layout(src, 13, 13, ox, oy, src.ZRef);
             double zref = a.ZRef; b.SetZRef(zref);
+            _out.WriteLine($"z range A {a.ZMin:F4}..{a.ZMax:F4} B {b.ZMin:F4}..{b.ZMax:F4} zref {zref:F3}");
             double cx = a.WidthMetres * 0.5, cy = a.HeightMetres * 0.5;
             a.GeologyAnchorX = cx; a.GeologyAnchorY = cy; b.GeologyAnchorX = cx + ox; b.GeologyAnchorY = cy + oy;
-            b.PlanningOriginX = ox; b.PlanningOriginY = oy;   // the planner's lattices start at the same world point as in A
+            b.PlanningOriginX = ox; b.PlanningOriginY = oy;
+            b.PlanningExtentMinX = ox; b.PlanningExtentMaxX = ox + a.WidthMetres; b.PlanningExtentMinY = oy; b.PlanningExtentMaxY = oy + a.HeightMetres;   // the padding must not add scan candidates at the edge of the data   // the planner's lattices start at the same world point as in A
+            { int bad = 0; double mxd = 0; for (int y = 0; y < 10000; y += 7) for (int x = 0; x < 10000; x += 7) { double d = Math.Abs(a.SampleHeight(x + 0.37, y + 0.81) - b.SampleHeight(x + 0.37 + ox, y + 0.81 + oy)); if (d > 0.05) ++bad; mxd = Math.Max(mxd, d); } _out.WriteLine($"BEFORE start: samples differing {bad}, max {mxd:F3}"); }
             var ra = Run(a, hours); var rb = Run(b, hours);
             int n = Math.Min(ra.cuts.Count, rb.cuts.Count), first = -1; double maxPos = 0;
             for (int i = 0; i < n; ++i) {
@@ -119,6 +154,19 @@ namespace geometry3Sharp.Tests.LigniteStress
             if (ra.cuts.Count == rb.cuts.Count)
                 foreach (var i in Enumerable.Range(0, ra.cuts.Count).Where(i => Math.Abs(ra.cuts[i].Px + ox - rb.cuts[i].Px) < 0.1 && Math.Abs(ra.cuts[i].Py + oy - rb.cuts[i].Py) < 0.1 && Math.Abs(ra.cuts[i].Axis - rb.cuts[i].Axis) < 2e-3).OrderByDescending(i => Math.Abs(ra.cuts[i].BookedM3 - rb.cuts[i].BookedM3)).Take(5))
                     _out.WriteLine($"diag cut {i}: A ({ra.cuts[i].Px:F1},{ra.cuts[i].Py:F1}) ax {ra.cuts[i].Axis:F3} rOut {ra.cuts[i].ROut:F1} fl {ra.cuts[i].FloorZ:F3}/{rb.cuts[i].FloorZ:F3} booked {ra.cuts[i].BookedM3:F2} vs {rb.cuts[i].BookedM3:F2} exact {ra.cuts[i].ExactRemovedM3:F2} vs {rb.cuts[i].ExactRemovedM3:F2} analytic {ra.cuts[i].AnalyticSweepM3:F2} vs {rb.cuts[i].AnalyticSweepM3:F2}");
+            {   // where does the ground differ after the hour? (diagnostic) 100 m blocks of A against the same blocks of B, max |dz| and mean |dz|
+                var blocks = new List<(double max, double mean, int bx, int by)>();
+                for (int by = 0; by < 100; ++by) for (int bx = 0; bx < 100; ++bx) {
+                    double mx = 0, sum = 0; int cnt = 0;
+                    for (int j = 0; j < 100; j += 5) for (int i = 0; i < 100; i += 5) {
+                        double x = bx * 100 + i + 0.5, y = by * 100 + j + 0.5;
+                        double d = Math.Abs(a.SampleHeight(x, y) - b.SampleHeight(x + ox, y + oy)); mx = Math.Max(mx, d); sum += d; ++cnt;
+                    }
+                    if (mx > 0.05) blocks.Add((mx, sum / cnt, bx, by));
+                }
+                _out.WriteLine($"ground differs (>5 cm) in {blocks.Count} of 10000 100 m blocks");
+                foreach (var t in blocks.OrderByDescending(t => t.max).Take(8)) _out.WriteLine($"  block ({t.bx * 100},{t.by * 100}): max {t.max:F2} m mean {t.mean:F3} m");
+            }
             string verdict = Judge(ra.cuts, rb.cuts, ra.excavated, rb.excavated, ox, oy);
             _out.WriteLine($"{hours} h: cuts A {ra.cuts.Count} B {rb.cuts.Count}; excavated A {ra.excavated:F1} B {rb.excavated:F1} m3; coal A {ra.coal:F1} B {rb.coal:F1}, overburden A {ra.overburden:F1} B {rb.overburden:F1} m3; verdict: {verdict ?? "equal"}; residual {LastResidual:E2}");
             Assert.True(ra.excavated > 1000.0, "the run mines nothing: the test would compare air");
@@ -137,6 +185,7 @@ namespace geometry3Sharp.Tests.LigniteStress
         /// cut at their stand (a machine is one slewing step further or behind when the hour ends, when float32 travel time differs) and must explain the
         /// whole volume difference. Returns null when equal, else the reason.</summary>
         internal static double LastResidual;
+
         internal static string Judge(List<DigCutRecord> a, List<DigCutRecord> b, double exA, double exB, double ox, double oy)
         {
             var (ua, ub) = MatchCuts(a, b, ox, oy, out var onlyA, out var onlyB);
@@ -177,6 +226,18 @@ namespace geometry3Sharp.Tests.LigniteStress
         }
 
         [Fact]
+        public void ScanRange_DefaultIsTheCanvasMinusMargin_AndAWindowRestrictsItToTheDataRectangle()
+        {
+            AutoMineCoordinator.ScanRange(double.NaN, double.NaN, double.NaN, 350f, 80f, 10000.0, out float f0, out float l0);
+            Assert.Equal(350f, f0); Assert.Equal(9650f, l0);
+            // a 13 km canvas holding the same data 2123 m further on: the scan covers the data rectangle minus the margin, not the padding
+            AutoMineCoordinator.ScanRange(2123.0, 2123.0, 12123.0, 350f, 80f, 13000.0, out float f1, out float l1);
+            Assert.Equal(2123f + 9650f, l1);
+            Assert.InRange(f1, 2123.0 + 350.0, 2123.0 + 350.0 + 80.0);
+            double k = (f1 - 2123.0 - 350.0) / 80.0; Assert.True(Math.Abs(k - Math.Round(k)) < 1e-4);
+        }
+
+        [Fact]
         public void Judge_SeesAMovedCutAndAMiddleCutWithoutPartner()
         {
             // four stands, each cut again and again with the next slewing angle
@@ -195,3 +256,5 @@ namespace geometry3Sharp.Tests.LigniteStress
         }
     }
 }
+
+namespace geometry3Sharp.Tests.LigniteStress { static class ZzExt { public static double PlanningOriginX0(this LigniteDesktop.DgmTileStore s) => double.IsNaN(s.PlanningOriginX) ? 0 : s.PlanningOriginX; public static double PlanningOriginY0(this LigniteDesktop.DgmTileStore s) => double.IsNaN(s.PlanningOriginY) ? 0 : s.PlanningOriginY; } }

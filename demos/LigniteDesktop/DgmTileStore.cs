@@ -109,6 +109,17 @@ namespace LigniteDesktop
         public double PlanningOriginX { get; set; } = double.NaN;
         /// <summary> see <see cref="PlanningOriginX"/> </summary>
         public double PlanningOriginY { get; set; } = double.NaN;
+        /// <summary>
+        /// Canvas rectangle (m) that holds the data the planner may use (candidate scan, rim pivot); NaN (default) = the whole canvas. A canvas that holds the same
+        /// world as a smaller one plus padding sets the rectangle of the smaller canvas, so the padding does not add candidates at the edge of the data.
+        /// </summary>
+        public double PlanningExtentMinX { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMaxX { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMinY { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMaxY { get; set; } = double.NaN;
         public double GeologyAnchorX { get; set; } = double.NaN;
         /// <summary> see <see cref="GeologyAnchorX"/> </summary>
         public double GeologyAnchorY { get; set; } = double.NaN;
@@ -154,7 +165,7 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY, PlanningOriginX = PlanningOriginX, PlanningOriginY = PlanningOriginY
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY, PlanningOriginX = PlanningOriginX, PlanningOriginY = PlanningOriginY, PlanningExtentMinX = PlanningExtentMinX, PlanningExtentMaxX = PlanningExtentMaxX, PlanningExtentMinY = PlanningExtentMinY, PlanningExtentMaxY = PlanningExtentMaxY
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
