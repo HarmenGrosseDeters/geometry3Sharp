@@ -700,6 +700,23 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2, on top of 9.13g:
 - **Weak points named now:** the deep figure and the flat-top fraction are assumed; the deep slice lowers the top of the face and moves
   the face edge back, which the lower bench's excavator (here none) would see; travel per m3 is reported.
 
+### 9.13i Planned dump-bench move by measured strip room: pre-registration (2026-12-17, before any 72 h measurement)
+
+Census (B runs 9.13h, `trace-spreaders.csv`): Absetzer_2 (Tiefschuettung, 420 m bench, planum 139 m above the pit floor) never shifts and is
+not stuck: it places 788k-938k loose m3 from one stand area (bench distance 40 -> 32 m), tip room falls from 61k to ~0 by 70 h, room along the
+bench measured at 2.7 h is 1.37M loose m3. The detector and the planned move (`PlannedShiftDue`, 0.9 x strip) both use the model strip
+25 m x 60 m x bench length = 630k, which a deep dump exceeds about 2x. So the planned move is due from ~23 h and tried every step, and the
+warning fires on a spreader with room. Rule (`AutoMineCoordinator.MeasuredStripCapacity`, default on, recorder `--old-strip-capacity`): the
+strip capacity is the room measured along the bench (`DumpRoomM3`) when the strip starts (first step, and after every move); the detector
+reads it from the trace (`StripCapacity`), else the model.
+- **Pass:** no `no-shift-progress` on either seed; total volume within 0.5 % of 9.13h of the same seed (no shift succeeded in 9.13h, so the
+  prediction is an identical cut log unless a planned move now fires at a different time); no new anomaly class; overhang 0, fall-backs 0.
+- **Canary:** `--old-strip-capacity` reproduces the 9.13h seed 1 run exactly (cut-log hash).
+- **Kill / re-check:** a spreader-full stall with bench room below 10 % of its measured strip while the detector stays silent (the detector
+  would then hide a real stuck spreader), or volume below 9.13h by more than 0.5 %.
+- **Weak points named now:** `DumpRoomM3` is an estimate (5 m grid, fill to the median planum, no repose shape); the selftest canary keeps the
+  model path (its samples carry no measured room).
+
 ### 9.13h result: pass on volume, one clause missed (spreader shift detector), 2026-12-17, UI 72 h, seeds 1 and 2
 
 Base changed before measuring: 9.13g was removed (kill), so B runs on the 9.13d code (commit 55154d4 on the throttle branch) and is
