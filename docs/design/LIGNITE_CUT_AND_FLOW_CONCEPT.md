@@ -621,3 +621,34 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2:
 - **Kill / re-check:** a station move of at most 50 m still waits for a road on either seed.
 - **Weak point named now:** the straight line is checked for grade only along its centre; a 46 m wide crawler beside a face could clip the
   face edge. `PlanAdvance` checks the cross slope over the undercarriage width, which covers that, but not ground clearance.
+
+### 9.13d Station-move fix result (2026-12-17, UI 72 h `--trace`, code ff9ea56)
+
+| run | cuts | volume m3 | dozer waits before station moves | strips skipped (ground above reach) | overhang columns |
+|---|---:|---:|---|---:|---:|
+| seed 1, `--old-route-search` (canary = 9.13b seed 1 exactly) | 28,056 | 692,906 | Bagger_1 43.3 h (2 moves), Bagger_3 37.1 h (1) | 0 | 0 |
+| seed 1, fix | 29,925 | 838,748 (+21.0 %) | Bagger_3 37.1 h (1) | 112 | 0 |
+| seed 2, fix (9.13b: 696,163) | 30,583 | 833,890 (+19.8 %) | none | 112 | 0 |
+
+- Canary exact. Volume +21.0 / +19.8 %: **pass** (needed +5 %). Bagger_1 walks to stations 7 and 8 with no wait on both seeds.
+- **Kill clause hit on seed 1:** Bagger_3's 41 m move to station 16 still waits 37.1 h for a 74,260 m3 road. This is a different case: the
+  line falls 2.3 m (stand 17.3 m, pivot ground 15.0 m) with an 18 deg step at the previous slice's edge, so the straight line is rightly
+  refused; the average fall (3.2 deg over 41 m) is at the limit. The fallback designs a full access road for what a dozer would solve
+  with a short graded ramp along the line. Next step (pre-registered in 9.13e): grade the short line itself, priced by a dry run.
+- New anomaly class unreachable-strips (3): Bagger_1 now reaches stations 8 and 9, where 112 strips have ground above the reach top
+  (bench raise needed, the H2 case of 9.2 now has work). The I2b invariant message (BSW to Absetzer_1, 19.1 m over 45 m) is the same in the
+  canary: older, not caused by the fix.
+
+### 9.13e Short station moves on a graded track: pre-registration (2026-12-17, before any measurement)
+
+Hypothesis: a station move of at most `ShortMoveMaxM` (60 m, ASSUMED: about two stand spacings) whose height change keeps the grade limit
+over its length needs only the line itself graded (a crawler-wide track from the stand height to the pivot ground, batters to the ground),
+not a designed access road. `AutoExcavatorUnit.ShortMoveTrackGrading` (default on) tries this after the straight line and before
+`DesignAccessRoad`; the earthwork is booked (tag "track") and turned into dozer time like a road. Recorder `--no-track-grading`.
+Measured with the UI 72 h `--trace` run, seeds 1 and 2 (base = 9.13d):
+- **Pass:** no dozer wait above 2 h for a station move of at most 60 m on either seed; volume not lower than 9.13d minus 1 %
+  (838,748 / 833,890 m3); crawler grade contract and overhang columns 0 unchanged; booked track earthwork per move logged.
+- **Canary:** `--no-track-grading` reproduces 9.13d seed 1 exactly (29,925 cuts, 838,748 m3).
+- **Kill / re-check:** Bagger_3's move to station 16 (seed 1) still waits more than 2 h.
+- **Weak point named now:** the track batters may cut into the toe of the face beside the line (the next cut then sees a changed toe);
+  the overhang check covers the result, the earthwork volume is reported.
