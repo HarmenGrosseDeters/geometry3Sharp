@@ -479,7 +479,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh_ops/SolidBooleanPipeline.cs",
+    "file": "mesh_ops/SolidBooleanPipeline.Compute.cs",
     "text": "return fail(PipelineStatus.OpenInput, op.Error, total);",
     "after": [
       "if (!anyOpen)",
