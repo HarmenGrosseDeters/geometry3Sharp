@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
                     double sum = a[c] + t[c], bb = sum - a[c], err = (a[c] - (sum - bb)) + (t[c] - bb);   // TwoSum: err is the rounding error of the one addition
                     Assert.Equal(BitConverter.DoubleToInt64Bits(sum), BitConverter.DoubleToInt64Bits(b[c]));
                     if (err != 0) anyInexact = true;
-                    Assert.True(Math.Abs(err) <= 0.5 * Math.Abs(Math.BitIncrement(Math.Abs(sum)) - Math.Abs(sum)) + 1e-300);
+                    Assert.True(Math.Abs(err) <= 0.5 * (BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(Math.Abs(sum)) + 1) - Math.Abs(sum)) + 1e-300);
                 }
                 if (anyInexact) {
                     ++inexact;
@@ -446,6 +446,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, AdaptivePredicates.Orient3d(b.x, b.y, b.z, a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z));
             Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, b, c, a, d));
             Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, b, a, c, d));
+        }
+
+        // the exact predicate needs coordinates 0 or in [2^-100, 2^100] (the range audit of the callers): a tet outside is refused as changed, on either side
+        [Fact]
+        public void OrientationChanged_OutsideTheExactRange_IsRefusedAsChanged()
+        {
+            var a = new Vector3d(0, 0, 0); var b = new Vector3d(1, 0, 0); var c = new Vector3d(0, 1, 0); var d = new Vector3d(0, 0, 1);
+            var big = new Vector3d(0, 0, Math.Pow(2, 120));
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, d));
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, big));
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, big, a, b, c, d));
         }
 
         [Fact]

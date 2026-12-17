@@ -3483,7 +3483,12 @@ namespace gs
         // true if the exact orientation of the tet (a, b, c, d) differs from that of (a2, b2, c2, d2), the same vertices in another frame
         internal static bool OrientationChanged(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d a2, Vector3d b2, Vector3d c2, Vector3d d2)
         {
+            // (the predicate needs every coordinate 0 or in [2^-100, 2^100], Expansion.InRange; the range rules of the wrap keep the coordinates there, a tet outside is refused as changed)
+            if (Expansion.InRange(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z) == false)
+                return true;
             int before = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+            if (Expansion.InRange(a2.x, a2.y, a2.z, b2.x, b2.y, b2.z, c2.x, c2.y, c2.z, d2.x, d2.y, d2.z) == false)
+                return true;
             int after = AdaptivePredicates.Orient3d(a2.x, a2.y, a2.z, b2.x, b2.y, b2.z, c2.x, c2.y, c2.z, d2.x, d2.y, d2.z);
             return before != after;
         }
