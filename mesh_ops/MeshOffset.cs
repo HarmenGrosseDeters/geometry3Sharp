@@ -230,7 +230,7 @@ namespace gs
         internal int RefineFineCells;
         /// <summary> (probe) the uncertified triangles of the kept result (ids in Result) </summary>
         public List<int> LastBadTriangles = new List<int>();
-        public List<Vector3i> LastRegion; public Vector3d LastOrigin; public double LastH;
+        public List<Vector3i> LastRegion; public Vector3d LastOrigin; public double LastH; public Vector3d LastRefPt; public double LastS;
 
         public bool Compute()
         {
@@ -597,7 +597,7 @@ namespace gs
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
-                LastBadTriangles = badTriangles ?? new List<int>(); phase("refine");
+                LastBadTriangles = badTriangles ?? new List<int>(); LastRefPt = refPt; LastS = s; phase("refine");
             }
 
             if (recentred) {

@@ -205,12 +205,14 @@ static class Program
                     }
                 }
                 row["rb_worst_signed_err"] = wSigned;
+                row["rb_refpt_zero"] = o.LastRefPt.LengthSquared == 0; row["rb_scale"] = o.LastS;
                 if (o.LastRegion != null && o.LastH > 0) {
-                    int ci = (int)Math.Floor((wp.x - o.LastOrigin.x) / o.LastH), cj = (int)Math.Floor((wp.y - o.LastOrigin.y) / o.LastH), cl = (int)Math.Floor((wp.z - o.LastOrigin.z) / o.LastH);
+                    Vector3d wl = o.LastS * wp - o.LastRefPt;     // the frame the grid was made in
+                    int ci = (int)Math.Floor((wl.x - o.LastOrigin.x) / o.LastH), cj = (int)Math.Floor((wl.y - o.LastOrigin.y) / o.LastH), cl = (int)Math.Floor((wl.z - o.LastOrigin.z) / o.LastH);
                     var set = new HashSet<(int, int, int)>(); foreach (var c in o.LastRegion) set.Add((c.x, c.y, c.z));
                     int nb = 0; for (int dl = -1; dl <= 1; ++dl) for (int dj = -1; dj <= 1; ++dj) for (int di = -1; di <= 1; ++di) if ((di | dj | dl) != 0 && set.Contains((ci + di, cj + dj, cl + dl))) nb++;
                     row["rb_worst_in_region"] = set.Contains((ci, cj, cl)); row["rb_worst_region_neighbours"] = nb;
-                    row["rb_worst_cellfrac"] = new[] { Math.Round((wp.x - o.LastOrigin.x) / o.LastH - ci, 2), Math.Round((wp.y - o.LastOrigin.y) / o.LastH - cj, 2), Math.Round((wp.z - o.LastOrigin.z) / o.LastH - cl, 2) };
+                    row["rb_worst_cellfrac"] = new[] { Math.Round((wl.x - o.LastOrigin.x) / o.LastH - ci, 2), Math.Round((wl.y - o.LastOrigin.y) / o.LastH - cj, 2), Math.Round((wl.z - o.LastOrigin.z) / o.LastH - cl, 2) };
                 }
                 int nt = tr.FindNearestTriangle(wp, out double dsq3);
                 var it = input.GetTriangle(nt); Triangle3d IT = new Triangle3d(); input.GetTriVertices(nt, ref IT.V0, ref IT.V1, ref IT.V2);
