@@ -15,13 +15,19 @@ namespace MedialAxisPruningSpike
     {
         internal static readonly CultureInfo ci = CultureInfo.InvariantCulture;
 
-        static readonly PruningMethod[] AllMethods = {
+        internal static readonly PruningMethod[] AllMethods = {
             PruningMethod.RawVoronoi,
             PruningMethod.LengthPrune0_5x,
             PruningMethod.LengthPrune1x,
+            PruningMethod.LengthPrune1_5x,
             PruningMethod.LengthPrune2x,
+            PruningMethod.LengthPrune2_5x,
             PruningMethod.LengthPrune3x,
+            PruningMethod.LengthPrune3_5x,
+            PruningMethod.LengthPrune4x,
+            PruningMethod.LengthPrune4_5x,
             PruningMethod.LengthPrune5x,
+            PruningMethod.LengthPrune6x,
             PruningMethod.LengthPrune8x,
             PruningMethod.LambdaMA1x,
             PruningMethod.LambdaMA2x,
@@ -33,7 +39,9 @@ namespace MedialAxisPruningSpike
             PruningMethod.CarriedFlowExcl1x,
             PruningMethod.CarriedFlowExcl1_5x,
             PruningMethod.CarriedFlowExcl2x,
-            PruningMethod.CarriedFlowExclLegacyLune
+            PruningMethod.CarriedFlowExclLegacyLune,
+            PruningMethod.CarriedFlowGuarded,
+            PruningMethod.CarriedFlowGuarded1x
         };
 
         static int Main(string[] args)
@@ -42,7 +50,7 @@ namespace MedialAxisPruningSpike
             CultureInfo.CurrentCulture = ci;
 
             if (args.Length == 0 || args.Contains("--help")) {
-                Console.WriteLine("Usage: MedialAxisPruningSpike [--self-test] [--mutants] [--canaries] [--canary-csv <path>] [--thingi <dir> --skip 0 --limit 50 --csv <path> [--append] [--summary-md <path>]] [--summarize-csv <csvPath> --summary-md <path>] [--diagnose-r3 <dir> [--out <path>]] [--self-test-sb] [--mutants-sb] [--canaries-sb] [--thingi-sb <dir> ...] [--summarize-csv-sb <csvPath> ...]");
+                Console.WriteLine("Usage: MedialAxisPruningSpike [--self-test] [--mutants] [--canaries] [--canary-csv <path>] [--thingi <dir> --skip 0 --limit 50 --csv <path> [--append] [--summary-md <path>]] [--summarize-csv <csvPath> --summary-md <path>] [--diagnose-r3 <dir> [--out <path>]] [--self-test-sb] [--mutants-sb] [--canaries-sb] [--thingi-sb <dir> ...] [--summarize-csv-sb <csvPath> ...] [--gso-sb <dir> ...] [--summarize-gso-sb <csvPath> ...] [--thingi-r4-ab <dir> ...] [--summarize-thingi-r4-ab <csvPath> ...]");
                 return 0;
             }
 
@@ -65,8 +73,12 @@ namespace MedialAxisPruningSpike
             string canaryCsvPath = ArgVal("--canary-csv");
             string thingiDir = ArgVal("--thingi");
             string thingiSbDir = ArgVal("--thingi-sb");
+            string gsoSbDir = ArgVal("--gso-sb");
+            string thingiR4AbDir = ArgVal("--thingi-r4-ab");
             string summarizeCsvPath = ArgVal("--summarize-csv");
             string summarizeSbCsvPath = ArgVal("--summarize-csv-sb");
+            string summarizeGsoSbCsvPath = ArgVal("--summarize-gso-sb");
+            string summarizeThingiR4AbCsvPath = ArgVal("--summarize-thingi-r4-ab");
             string diagnoseR3Dir = ArgVal("--diagnose-r3");
             if (diagnoseR3Dir != null) {
                 string outPath = ArgVal("--out");
@@ -79,7 +91,7 @@ namespace MedialAxisPruningSpike
                 if (!canaryGateValid)
                     exitCode |= 1;
             }
-            bool runCanariesSb = args.Contains("--canaries-sb") || thingiSbDir != null;
+            bool runCanariesSb = args.Contains("--canaries-sb") || thingiSbDir != null || gsoSbDir != null || thingiR4AbDir != null;
             bool canarySbGateValid = true;
             if (runCanariesSb) {
                 canarySbGateValid = RunCanaries(canaryCsvPath, useShrinkingBall: true);
@@ -87,30 +99,43 @@ namespace MedialAxisPruningSpike
                     exitCode |= 1;
             }
 
-            if (thingiDir != null) {
-                int skip = int.TryParse(ArgVal("--skip"), NumberStyles.Integer, ci, out int sk) ? Math.Max(0, sk) : 0;
-                int limit = int.TryParse(ArgVal("--limit"), NumberStyles.Integer, ci, out int lm) ? lm : 50;
-                string csvPath = ArgVal("--csv");
-                string summaryMdPath = ArgVal("--summary-md");
-                bool append = args.Contains("--append");
+            string skipArg = ArgVal("--skip");
+            int skip = 0;
+            if (skipArg != null) {
+                if (!int.TryParse(skipArg, NumberStyles.Integer, ci, out skip) || skip < 0) {
+                    Console.Error.WriteLine($"Invalid --skip value: {skipArg}");
+                    return 1;
+                }
+            }
+            string limitArg = ArgVal("--limit");
+            int limit = 50;
+            if (limitArg != null) {
+                if (!int.TryParse(limitArg, NumberStyles.Integer, ci, out limit) || limit < 0) {
+                    Console.Error.WriteLine($"Invalid --limit value: {limitArg}");
+                    return 1;
+                }
+            }
+            string csvPath = ArgVal("--csv");
+            string summaryMdPath = ArgVal("--summary-md");
+            bool append = args.Contains("--append");
+
+            if (thingiDir != null)
                 exitCode |= RunThingiEvaluation(thingiDir, skip, limit, csvPath, append, summaryMdPath, canaryGateValid, useShrinkingBall: false);
-            }
-            if (thingiSbDir != null) {
-                int skip = int.TryParse(ArgVal("--skip"), NumberStyles.Integer, ci, out int sk) ? Math.Max(0, sk) : 0;
-                int limit = int.TryParse(ArgVal("--limit"), NumberStyles.Integer, ci, out int lm) ? lm : 50;
-                string csvPath = ArgVal("--csv");
-                string summaryMdPath = ArgVal("--summary-md");
-                bool append = args.Contains("--append");
+            if (thingiSbDir != null)
                 exitCode |= RunThingiEvaluation(thingiSbDir, skip, limit, csvPath, append, summaryMdPath, canarySbGateValid, useShrinkingBall: true);
-            }
-            if (summarizeCsvPath != null) {
-                string summaryMdPath = ArgVal("--summary-md");
+            if (gsoSbDir != null)
+                exitCode |= ShrinkingBallRunner.RunGsoEvaluation(gsoSbDir, skip, limit, csvPath, append, summaryMdPath, canarySbGateValid);
+            if (thingiR4AbDir != null)
+                exitCode |= ShrinkingBallRunner.RunThingiR4AbEvaluation(thingiR4AbDir, skip, limit, csvPath, append, summaryMdPath, canarySbGateValid);
+
+            if (summarizeCsvPath != null)
                 exitCode |= SummarizeThingiCsv(summarizeCsvPath, summaryMdPath, canaryGateValid, useShrinkingBall: false);
-            }
-            if (summarizeSbCsvPath != null) {
-                string summaryMdPath = ArgVal("--summary-md");
+            if (summarizeSbCsvPath != null)
                 exitCode |= SummarizeThingiCsv(summarizeSbCsvPath, summaryMdPath, canarySbGateValid, useShrinkingBall: true);
-            }
+            if (summarizeGsoSbCsvPath != null)
+                exitCode |= ShrinkingBallRunner.SummarizeGsoCsv(summarizeGsoSbCsvPath, summaryMdPath, runCanariesSb ? (bool?)canarySbGateValid : null);
+            if (summarizeThingiR4AbCsvPath != null)
+                exitCode |= ShrinkingBallRunner.SummarizeThingiR4AbCsv(summarizeThingiR4AbCsvPath, summaryMdPath, runCanariesSb ? (bool?)canarySbGateValid : null);
             return exitCode;
         }
 
@@ -300,6 +325,50 @@ namespace MedialAxisPruningSpike
                 }
             }
 
+            // 5. Polygonal (>=4-gon) Voronoi face guard regression test (VertexIds[3] must not be ignored).
+            {
+                bool Run4GonCase(double v3X, double maxGap, double maxCov)
+                {
+                    var nodes4 = new List<MedialNode> {
+                        new MedialNode { Id = 0, Center = new Vector3d(0.00, 0.00, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 1, Center = new Vector3d(0.01, 0.00, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 2, Center = new Vector3d(0.01, 0.01, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 3, Center = new Vector3d(v3X,  0.01, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 }
+                    };
+                    var edges4 = new List<MedialEdge> {
+                        new MedialEdge { A = 0, B = 1, Length = 0.01 },
+                        new MedialEdge { A = 1, B = 2, Length = 0.01 },
+                        new MedialEdge { A = 2, B = 3, Length = Math.Abs(v3X - 0.01) },
+                        new MedialEdge { A = 3, B = 0, Length = Math.Sqrt(v3X * v3X + 0.0001) }
+                    };
+                    var faces4 = new List<MedialFace> {
+                        new MedialFace { Id = 0, EdgeIds = new[] { 0, 1, 2, 3 }, VertexIds = new[] { 0, 1, 2, 3 } }
+                    };
+                    var vA = new[] { true, true, true, true };
+                    var eA = new[] { true, true, true, true };
+                    var fA = new[] { true };
+                    var vE = new[] { new HashSet<int> { 0, 3 }, new HashSet<int> { 0, 1 }, new HashSet<int> { 1, 2 }, new HashSet<int> { 2, 3 } };
+                    var vF = new[] { new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 } };
+                    var eF = new[] { new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 } };
+                    var sPos = new[] { new Vector3d(v3X, 0.01, 0.04) };
+                    var sArea = new[] { 1.0 };
+                    MedialPruningRunner.Prune2ComplexByCarriedFlow(
+                        nodes4, edges4, faces4, vA, eA, fA, vE, vF, eF,
+                        tauDepth: 1.0, useBallClip: false, accumulate: true, disableCycleGuard: false,
+                        useLegacyLune: false, maxCovDrop: maxCov, samplePosNorm: sPos, sampleAreasNorm: sArea,
+                        deltaNorm: 0.01, maxGapReach: maxGap);
+                    return fA[0];
+                }
+                bool gapBlocks = Run4GonCase(v3X: 0.50, maxGap: 0.05, maxCov: -1.0);
+                bool gapAllows = !Run4GonCase(v3X: 0.00, maxGap: 0.05, maxCov: -1.0);
+                bool covBlocks = Run4GonCase(v3X: 0.50, maxGap: -1.0, maxCov: 0.05);
+                bool covAllows = !Run4GonCase(v3X: 0.50, maxGap: -1.0, maxCov: 1.00);
+                bool ok4 = gapBlocks && gapAllows && covBlocks && covAllows;
+                if (!ok4)
+                    Fail($"4-gon guard failed: gapBlocks={gapBlocks}, gapAllows={gapAllows}, covBlocks={covBlocks}, covAllows={covAllows}");
+                Console.WriteLine($"  [4-gon guard]      polygonal Voronoi guards                     {(ok4 ? "PASS" : "FAIL")}");
+            }
+
             Console.WriteLine($"Self-test result: {(failures == 0 ? "ALL PASSED" : $"{failures} FAILED")}\n");
             return failures == 0 ? 0 : 1;
         }
@@ -387,7 +456,7 @@ namespace MedialAxisPruningSpike
         internal static bool RunCanaries(string canaryCsvPath, bool useShrinkingBall = false)
         {
             Console.WriteLine(useShrinkingBall
-                ? "=== ROUND 3 SHRINKING-BALL PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ==="
+                ? "=== ROUND 4 SHRINKING-BALL PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ==="
                 : "=== STEP 3 PROCEDURAL CANARY SUITE & KNOWN-GAIN VALIDITY GATE ===");
             var canaries = ProceduralCanaries.BuildAll();
             var runner = new MedialPruningRunner();
@@ -415,8 +484,9 @@ namespace MedialAxisPruningSpike
                 PruningMethod.CarriedFlowExcl0_25x,
                 PruningMethod.CarriedFlowExcl,
                 PruningMethod.CarriedFlowExcl1x,
-                PruningMethod.CarriedFlowExcl1_5x,
-                PruningMethod.CarriedFlowExcl2x
+                PruningMethod.CarriedFlowExcl2x,
+                PruningMethod.CarriedFlowGuarded,
+                PruningMethod.CarriedFlowGuarded1x
             };
 
             try {
@@ -437,7 +507,7 @@ namespace MedialAxisPruningSpike
                     DMesh3 iso2Mesh = iso1Ok ? RemeshOnce(c.Mesh, projTarget, hIso2, passes: 5, preserveFeatures, out iso2To) : null;
                     bool iso2Ok = iso1Ok && !iso2To && iso2Mesh != null && iso2Mesh.TriangleCount > 0 && iso2Mesh.IsClosed();
 
-                    if (c.IsKnownGainStructural && !iso2Ok) {
+                    if ((c.IsKnownGainStructural || (c.IsThinWallCanary && useShrinkingBall)) && !iso2Ok) {
                         allGateValid = false;
                         gateFailures.Add($"{c.Name}: remesh pair invalid (iso1Ok={iso1Ok}, iso2Ok={iso2Ok})");
                     }
@@ -448,8 +518,12 @@ namespace MedialAxisPruningSpike
                         variants.Add(("iso2x", iso2Mesh));
                     }
                     variants.Add(("noisy", noisyMesh));
+                    if (useShrinkingBall && c.Name == "canary_y_junction_tube") {
+                        DMesh3 waveMesh = ProceduralCanaries.AddCorrelatedScanUndulation(c.Mesh, noiseAmp, seed: FnvHash(c.Name) ^ 0x9E3779B97F4A7C15UL);
+                        variants.Add(("scan_wave", waveMesh));
+                    }
 
-                    Console.WriteLine($"\n--- Canary: {c.Name} (structural={c.IsKnownGainStructural}, expB={c.ExpectedBranches}, expBetti=({c.ExpectedBetti0},{c.ExpectedBetti1},0), delta={c.Delta:G4}, noise1%={noiseAmp:G4}, tris={c.Mesh.TriangleCount}) ---");
+                    Console.WriteLine($"\n--- Canary: {c.Name} (structural={c.IsKnownGainStructural}, thinWall={c.IsThinWallCanary}, expB={c.ExpectedBranches}, expBetti=({c.ExpectedBetti0},{c.ExpectedBetti1},0), delta={c.Delta:G4}, noise1%={noiseAmp:G4}, tris={c.Mesh.TriangleCount}) ---");
                     Console.WriteLine($"    {c.Description}");
 
                     var refPts = new Dictionary<PruningMethod, List<Vector3d>>();
@@ -458,8 +532,8 @@ namespace MedialAxisPruningSpike
                     foreach (var (vName, vMesh) in variants) {
                         var ext = sbExtractor != null ? sbExtractor.Extract(vMesh) : runner.Extract(vMesh);
                         var evals = new Dictionary<PruningMethod, PrunedGraphMetrics>();
-                        Console.WriteLine($"    [{vName,-5} tris={vMesh.TriangleCount,5} solidB=({ext.InputSolidBetti0},{ext.InputSolidBetti1},{ext.InputSolidBetti2}) pre=({ext.RawPreNodes}N,{ext.RawPreFaces}F,{ext.RawPreBranches}B) -> base=({ext.Nodes.Count}N,{ext.Faces.Count}F) collapse={ext.BaseCollapseMs:F1}ms]");
-                        Console.WriteLine("      Method            |    N/  F/ B (S:sm/lg, C-Rc) | Betti   | GT_SpurB | Chmf% /2SHaus% | GT_Loss/Excur%");
+                        Console.WriteLine($"    [{vName,-9} tris={vMesh.TriangleCount,5} solidB=({ext.InputSolidBetti0},{ext.InputSolidBetti1},{ext.InputSolidBetti2}) pre=({ext.RawPreNodes}N,{ext.RawPreFaces}F,{ext.RawPreBranches}B) -> base=({ext.Nodes.Count}N,{ext.Faces.Count}F) collapse={ext.BaseCollapseMs:F1}ms]");
+                        Console.WriteLine("      Method             |    N/  F/ B (S:sm/lg, C-Rc) | Betti   | GT_SpurB | Cov%   | Chmf% /2SHaus% | GT_Loss/Excur%");
 
                         foreach (var method in AllMethods) {
                             var pm = runner.EvaluateRule(ext, method, c.Delta);
@@ -475,7 +549,7 @@ namespace MedialAxisPruningSpike
                             } else if (vName == "iso2x") {
                                 if (iso1Pts.TryGetValue(method, out var ip))
                                     varDrift = MedialPruningRunner.ComputeMedialDriftMetrics(ip, pts, diag);
-                            } else if (vName == "noisy") {
+                            } else if (vName == "noisy" || vName == "scan_wave") {
                                 if (refPts.TryGetValue(method, out var rp))
                                     varDrift = MedialPruningRunner.ComputeMedialDriftMetrics(rp, pts, diag);
                             }
@@ -489,7 +563,7 @@ namespace MedialAxisPruningSpike
 
                             if (csv != null) {
                                 csv.WriteLine(string.Join(",",
-                                    c.Name, c.IsKnownGainStructural ? "1" : "0", vName, vMesh.TriangleCount,
+                                    c.Name, (c.IsKnownGainStructural || c.IsThinWallCanary) ? "1" : "0", vName, vMesh.TriangleCount,
                                     diag.ToString("G9", ci), c.Delta.ToString("G9", ci), noiseAmp.ToString("G9", ci),
                                     ext.InputSolidBetti0, ext.InputSolidBetti1, ext.InputSolidBetti2,
                                     ext.RawPreNodes, ext.RawPreFaces, ext.RawPreSheets, ext.RawPreCurveBranches, ext.RawPreRimChords, ext.RawPreBranches,
@@ -511,42 +585,80 @@ namespace MedialAxisPruningSpike
                                     ? $"{100 * gtDrift.HausAToBOverDiag,5:F2}%/{100 * gtDrift.HausBToAOverDiag,5:F2}%"
                                     : "     n/a     ";
                                 Console.WriteLine(
-                                    $"      {method,-17} | {pm.Nodes,4}/{pm.Faces,3}/{pm.Branches,2} ({pm.SheetCount}:{pm.SmallSheets}/{pm.LargeSheets}, {pm.CurveBranches}-{pm.RimChords}) | ({pm.Betti0},{pm.Betti1},{pm.Betti2}) | {spurBGt,8} | {100 * varDrift.SymChamferOverDiag,5:F2}%/{100 * varDrift.TwoSidedHausdorffOverDiag,5:F2}% | {gtStr}");
+                                    $"      {method,-18} | {pm.Nodes,4}/{pm.Faces,3}/{pm.Branches,2} ({pm.SheetCount}:{pm.SmallSheets}/{pm.LargeSheets}, {pm.CurveBranches}-{pm.RimChords}) | ({pm.Betti0},{pm.Betti1},{pm.Betti2}) | {spurBGt,8} | {100 * pm.CoveredSurfaceFraction,5:F1}% | {100 * varDrift.SymChamferOverDiag,5:F2}%/{100 * varDrift.TwoSidedHausdorffOverDiag,5:F2}% | {gtStr}");
                             }
                         }
 
                         if (c.IsKnownGainStructural) {
                             var rawM = evals[PruningMethod.RawVoronoi];
                             var flowM = evals[PruningMethod.CarriedFlowExcl];
+                            var flowG = evals[PruningMethod.CarriedFlowGuarded];
+                            bool isPerturbed = vName == "noisy" || vName == "scan_wave";
+
                             if (rawM.Betti0 != c.ExpectedBetti0 || rawM.Betti1 != c.ExpectedBetti1 || rawM.Betti2 != 0) {
                                 allGateValid = false;
                                 gateFailures.Add($"{c.Name} [{vName}] RawVoronoi Betti=({rawM.Betti0},{rawM.Betti1},{rawM.Betti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
                             }
-                            if (flowM.Betti0 != c.ExpectedBetti0 || flowM.Betti1 != c.ExpectedBetti1 || flowM.Betti2 != 0) {
-                                allGateValid = false;
-                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowExcl Betti=({flowM.Betti0},{flowM.Betti1},{flowM.Betti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
+                            foreach (var (mName, pmCheck) in new[] { ("CarriedFlowExcl", flowM), ("CarriedFlowGuarded", flowG) }) {
+                                if (pmCheck.Betti0 != c.ExpectedBetti0 || pmCheck.Betti1 != c.ExpectedBetti1 || pmCheck.Betti2 != 0) {
+                                    allGateValid = false;
+                                    gateFailures.Add($"{c.Name} [{vName}] {mName} Betti=({pmCheck.Betti0},{pmCheck.Betti1},{pmCheck.Betti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
+                                }
+                                if (!isPerturbed && pmCheck.Branches != c.ExpectedBranches) {
+                                    allGateValid = false;
+                                    gateFailures.Add($"{c.Name} [{vName}] {mName} Branches={pmCheck.Branches} != expected {c.ExpectedBranches}");
+                                }
+                                if (vName == "noisy" && (pmCheck.Nodes >= rawM.Nodes || pmCheck.Faces >= rawM.Faces)) {
+                                    allGateValid = false;
+                                    gateFailures.Add($"{c.Name} [{vName}] {mName} did not prune noisy complex ({pmCheck.Nodes}N/{pmCheck.Faces}F vs RawVoronoi {rawM.Nodes}N/{rawM.Faces}F)");
+                                }
+                                if (vName == "scan_wave" && pmCheck.Nodes > rawM.Nodes) {
+                                    allGateValid = false;
+                                    gateFailures.Add($"{c.Name} [{vName}] {mName} expanded nodes ({pmCheck.Nodes} > {rawM.Nodes})");
+                                }
+                                if (c.GroundTruthPoints != null) {
+                                    var pts = pmCheck.SurvivingNodes.Select(n => n.Center).ToList();
+                                    var gtd = MedialPruningRunner.ComputeMedialDriftMetrics(c.GroundTruthPoints, pts, diag);
+                                    if (!isPerturbed && gtd.TwoSidedHausdorffOverDiag > 0.06) {
+                                        allGateValid = false;
+                                        gateFailures.Add($"{c.Name} [{vName}] {mName} GT two-sided Hausdorff={100 * gtd.TwoSidedHausdorffOverDiag:F2}% > 6.0%");
+                                    } else if (isPerturbed && gtd.HausAToBOverDiag > 0.06) {
+                                        allGateValid = false;
+                                        gateFailures.Add($"{c.Name} [{vName}] {mName} GT feature-loss Hausdorff={100 * gtd.HausAToBOverDiag:F2}% > 6.0%");
+                                    }
+                                }
                             }
-                            if (vName != "noisy" && rawM.Branches != c.ExpectedBranches) {
+                            if (!isPerturbed && rawM.Branches != c.ExpectedBranches) {
                                 allGateValid = false;
                                 gateFailures.Add($"{c.Name} [{vName}] RawVoronoi base Branches={rawM.Branches} != expected {c.ExpectedBranches}");
                             }
-                            if (vName != "noisy" && flowM.Branches != c.ExpectedBranches) {
+                        }
+
+                        if (c.IsThinWallCanary && useShrinkingBall && (vName == "clean" || vName == "iso1x" || vName == "iso2x")) {
+                            var flowM = evals[PruningMethod.CarriedFlowExcl];
+                            var flowG = evals[PruningMethod.CarriedFlowGuarded];
+                            if (flowG.Betti0 != c.ExpectedBetti0 || flowG.Betti1 != c.ExpectedBetti1 || flowG.Betti2 != 0) {
                                 allGateValid = false;
-                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowExcl Branches={flowM.Branches} != expected {c.ExpectedBranches}");
+                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowGuarded Betti=({flowG.Betti0},{flowG.Betti1},{flowG.Betti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
                             }
-                            if (vName == "noisy" && (flowM.Nodes >= rawM.Nodes || flowM.Faces >= rawM.Faces)) {
+                            if (flowG.CoveredSurfaceFraction < 0.95) {
                                 allGateValid = false;
-                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowExcl did not prune noisy complex ({flowM.Nodes}N/{flowM.Faces}F vs RawVoronoi {rawM.Nodes}N/{rawM.Faces}F)");
+                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowGuarded CovFrac={flowG.CoveredSurfaceFraction:F4} < 0.95");
                             }
-                            if (c.GroundTruthPoints != null) {
-                                var pts = flowM.SurvivingNodes.Select(n => n.Center).ToList();
+                            if (flowG.Branches != c.ExpectedBranches) {
+                                allGateValid = false;
+                                gateFailures.Add($"{c.Name} [{vName}] CarriedFlowGuarded Branches={flowG.Branches} != {c.ExpectedBranches}");
+                            }
+                            if (vName == "clean" && !(flowM.CoveredSurfaceFraction < 0.50 || flowM.Branches > 5)) {
+                                allGateValid = false;
+                                gateFailures.Add($"{c.Name} [{vName}] unguarded CarriedFlowExcl did not exhibit thin-wall collapse known-gain baseline (Cov={flowM.CoveredSurfaceFraction:F4}, B={flowM.Branches})");
+                            }
+                            if (vName == "clean" && c.GroundTruthPoints != null) {
+                                var pts = flowG.SurvivingNodes.Select(n => n.Center).ToList();
                                 var gtd = MedialPruningRunner.ComputeMedialDriftMetrics(c.GroundTruthPoints, pts, diag);
-                                if (vName != "noisy" && gtd.TwoSidedHausdorffOverDiag > 0.06) {
+                                if (gtd.TwoSidedHausdorffOverDiag > 0.06) {
                                     allGateValid = false;
-                                    gateFailures.Add($"{c.Name} [{vName}] CarriedFlowExcl GT two-sided Hausdorff={100 * gtd.TwoSidedHausdorffOverDiag:F2}% > 6.0%");
-                                } else if (vName == "noisy" && gtd.HausAToBOverDiag > 0.06) {
-                                    allGateValid = false;
-                                    gateFailures.Add($"{c.Name} [{vName}] CarriedFlowExcl GT feature-loss Hausdorff={100 * gtd.HausAToBOverDiag:F2}% > 6.0%");
+                                    gateFailures.Add($"{c.Name} [{vName}] CarriedFlowGuarded GT two-sided Hausdorff={100 * gtd.TwoSidedHausdorffOverDiag:F2}% > 6.0%");
                                 }
                             }
                         }
@@ -560,7 +672,7 @@ namespace MedialAxisPruningSpike
             }
 
             Console.WriteLine(allGateValid
-                ? "\nCANARY GATE: VALID (all 3 structural known-gain canaries preserve Betti on all 4 variants, match expected branches and GT 2S-Haus <= 6% on clean/iso1x/iso2x, and keep GT feature-loss <= 6% with strict noise reduction on 1%-noisy)"
+                ? "\nCANARY GATE: VALID (structural canaries preserve Betti/bounds across clean/iso1x/iso2x/noisy/scan_wave; thin-wall canary across clean/iso1x/iso2x)"
                 : $"\nCANARY GATE: INVALID ({gateFailures.Count} failure(s)):\n  - " + string.Join("\n  - ", gateFailures));
             Console.WriteLine();
             return allGateValid;
