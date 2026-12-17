@@ -235,6 +235,12 @@ namespace TetCdtReference
             var (ccr, cseg, cbad) = Go(cube, cs.ToList(), ct);
             var vol = Cavity.InteriorVolume6(ccr);
             Check(cbad.Count == 0 && vol.Item1 == 6 * vol.Item2, "canary: the unit cube with its 12 triangles: checks hold and the volume inside the hull is exactly 1 (6 V = " + vol.Item1 + "/" + vol.Item2 + ")");
+            // the reduced fraction sums: the cube corners plus edge and face midpoints (weights 2 and 4, so the cell volumes have different denominators); the sum must come out reduced as exactly 6/1 (kills a missing gcd step, which only costs time and has no other visible effect)
+            var mp = cube.ToList(); mp.Add(Pt.Midpoint(cube[0], cube[1])); mp.Add(Pt.Midpoint(cube[0], cube[2])); mp.Add(Pt.Midpoint(cube[3], cube[7])); mp.Add(Pt.Midpoint(cube[0], cube[3])); mp.Add(Pt.Midpoint(cube[4], cube[7])); mp.Add(Pt.Midpoint(cube[0], cube[7]));
+            var dtm = new Dt3(mp); var rm = new Cavity.Result { Points = dtm.Points.ToList(), Cells = dtm.Cells.Select(c => (int[])c.Clone()).ToList() };
+            var vm = Cavity.InteriorVolume6(rm);
+            Check(mp.Skip(8).All(q => q.W > 1) && vm.Item1 == 6 && vm.Item2 == 1, "reduced sums: interior volume of the cube with 6 weighted midpoints is exactly 6/1 in lowest terms (got " + vm.Item1 + "/" + vm.Item2 + ")");
+            Check(Cavity.AddFracForTest((1, 6), (1, 6)) is var af && af.Item1 == 1 && af.Item2 == 3, "AddFrac reduces 1/6 + 1/6 to 1/3");
         }
 
         static void Mutants()

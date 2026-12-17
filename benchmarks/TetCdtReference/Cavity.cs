@@ -383,7 +383,8 @@ namespace TetCdtReference
             }
             return sum;
         }
-        /// <summary>Exact sum of two fractions, reduced: unreduced sums over tens of thousands of cells made the denominators (and the verification) grow quadratically.</summary>
+        /// <summary>Exact sum of two fractions, reduced: unreduced sums over tens of thousands of cells made the denominators grow in bit length with every cell, so the sum (and the verification) costs quadratic time.</summary>
+        public static (BigInteger, BigInteger) AddFracForTest((BigInteger, BigInteger) a, (BigInteger, BigInteger) b) { return AddFrac(a, b); }
         static (BigInteger, BigInteger) AddFrac((BigInteger, BigInteger) a, (BigInteger, BigInteger) b)
         {
             var n = a.Item1 * b.Item2 + b.Item1 * a.Item2; var d = a.Item2 * b.Item2;
