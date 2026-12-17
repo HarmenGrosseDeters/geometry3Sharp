@@ -141,14 +141,42 @@ static partial class Program
                 row[pre + "mo_ms_whole"] = sw.ElapsedMilliseconds;
                 ReduceJudge(input, moMesh, diag, pre + "mo_");
                 // our Reducer at the size meshoptimizer reached (same size, same input)
-                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true) }) {
-                    DMesh3 m = new DMesh3(input);
-                    var swr = Stopwatch.StartNew();
-                    var red = new Reducer(m) { PreventSelfIntersections = safe };
-                    red.ReduceToTriangleCount(Math.Max(4, reached));
-                    row[pre + name + "_ms"] = swr.ElapsedMilliseconds; row[pre + name + "_us"] = (long)(swr.ElapsedTicks * 1e6 / Stopwatch.Frequency);
-                    ReduceJudge(input, m, diag, pre + name + "_");
+                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true), ("redmid", false) }) {
+                    // TEMPORARY (#2229 profile): 3 repeats, the repeat with the least total time keeps its phase split; "redmid" = quadric optimum off (midpoint), an upper bound for the optimum solve
+                    long best = long.MaxValue; DMesh3 bestMesh = null; long[] bt = null, bn = null;
+                    for (int rep = 0; rep < 3; ++rep) {
+                        DMesh3 m = new DMesh3(input);
+                        RdProf.Reset(); RdProf.On = true;
+                        long t0 = Stopwatch.GetTimestamp();
+                        var red = new Reducer(m) { PreventSelfIntersections = safe };
+                        if (name == "redmid") red.MinimizeQuadricPositionError = false;
+                        red.ReduceToTriangleCount(Math.Max(4, reached));
+                        long el = Stopwatch.GetTimestamp() - t0;
+                        RdProf.On = false;
+                        if (el < best) { best = el; bestMesh = m; bt = (long[])RdProf.T.Clone(); bn = (long[])RdProf.N.Clone(); }
+                    }
+                    row[pre + name + "_ms"] = (long)(best * 1000.0 / Stopwatch.Frequency); row[pre + name + "_us"] = (long)(best * 1e6 / Stopwatch.Frequency);
+                    string[] sl = { "grid", "quad", "queue", "dequeue", "collapse", "neigh", "eq", "op", "qu", "flip", "si", "mesh", "reproject", "total" };
+                    for (int k = 0; k < sl.Length; ++k) { row[pre + name + "_p_" + sl[k] + "_us"] = (long)(bt[k] * 1e6 / Stopwatch.Frequency); row[pre + name + "_n_" + sl[k]] = bn[k]; }
+                    row[pre + name + "_n_done"] = bn[RdProf.Done]; row[pre + name + "_n_ign"] = bn[RdProf.Ign];
+                    if (name != "redmid") ReduceJudge(input, bestMesh, diag, pre + name + "_");
                 }
+            }
+            // canary (known gain): a procedural sphere, the Reducer with an added 400 ns of spin per queue update; the neighbour-update phase must grow by (updates x 400 ns)
+            {
+                var g = new Sphere3Generator_NormalizedCube() { EdgeVertices = 40 }; g.Generate(); DMesh3 sph = g.MakeDMesh();
+                long[] cu = new long[2], cn = new long[2];
+                foreach (int mode in new[] { 0, 1 }) {
+                    long bestT = long.MaxValue;
+                    for (int rep = 0; rep < 3; ++rep) {
+                        DMesh3 m = new DMesh3(sph); RdProf.Reset(); RdProf.On = true; RdProf.spinNs = mode == 0 ? 0 : 400;
+                        new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 4);
+                        RdProf.On = false; RdProf.spinNs = 0;
+                        if (RdProf.T[RdProf.Neigh] < bestT) { bestT = RdProf.T[RdProf.Neigh]; cu[mode] = bestT; cn[mode] = RdProf.N[RdProf.QU]; }
+                    }
+                }
+                double dUs = (cu[1] - cu[0]) * 1e6 / Stopwatch.Frequency, expectUs = cn[1] * 0.4;
+                row["canary_prof_neigh_delta_us"] = (long)dUs; row["canary_prof_expected_us"] = (long)expectUs; row["canary_prof_ok"] = Math.Abs(dUs - expectUs) <= 0.2 * expectUs;
             }
         } finally {
             try { System.IO.Directory.Delete(dir, true); } catch { }

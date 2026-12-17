@@ -28,6 +28,15 @@ namespace g3
     /// Supported input range (docs/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere, reduction to a quarter of the
     /// triangles): works from 2^-250 to 2^500; below 2^-300 it reduces nothing, above 2^700 the mesh turns invalid.
     /// </summary>
+	/// <summary> TEMPORARY (#2229 profile, not for master): phase ticks of the Reducer </summary>
+	public static class RdProf {
+		public static bool On; public static long[] T = new long[24]; public static long[] N = new long[24];
+		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16;
+		public static long spinNs = 0;
+		public static void Reset() { System.Array.Clear(T,0,T.Length); System.Array.Clear(N,0,N.Length); }
+		public static long Now() { return On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; }
+		public static void Add(int slot, long t0) { if (On) { T[slot] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; N[slot]++; } }
+	}
 	public class Reducer : MeshRefinerBase
 	{
         protected IProjectionTarget target = null;
@@ -592,16 +601,22 @@ namespace g3
 
             begin_setup();
             ensure_deviation_reference();
+            long pt0 = RdProf.Now(), ptTotal = pt0;
             ensure_triangle_grid();
+            RdProf.Add(RdProf.Grid, pt0);
             ensure_obstacle_deg_cache();
             Precompute();
             ensure_reference_normals();
             if (Cancelled())
                 return;
+            pt0 = RdProf.Now();
             InitializeVertexQuadrics();
+            RdProf.Add(RdProf.Quad, pt0);
             if (Cancelled())
                 return;
+            pt0 = RdProf.Now();
             InitializeQueue();
+            RdProf.Add(RdProf.Queue, pt0);
             if (Cancelled())
                 return;
             end_setup();
@@ -628,7 +643,9 @@ namespace g3
                 }
 
                 COUNT_ITERATIONS++;
+                long pt1 = RdProf.Now();
                 int eid = EdgeQueue.Dequeue();
+                RdProf.Add(RdProf.Dequeue, pt1);
                 if (!mesh.IsEdge(eid))
                     continue;
                 if (Cancelled())
@@ -637,11 +654,15 @@ namespace g3
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
+                pt1 = RdProf.Now();
                 try {
                     result = CollapseEdge(eid, EdgeQuadrics[eid].collapse_pt, out vKept);
                 } finally {
                     enforceQuadricBudget = false;
                 }
+                RdProf.Add(RdProf.Collapse, pt1);
+                if (RdProf.On) { if (result == ProcessResult.Ok_Collapsed) RdProf.N[RdProf.Done]++; else RdProf.N[RdProf.Ign]++; }
+                pt1 = RdProf.Now();
                 if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
@@ -659,6 +680,7 @@ namespace g3
                             UpdateNeighbours(pairTwin[vKept]);
                     }
                 }
+                RdProf.Add(RdProf.Neigh, pt1);
             }
             } finally {
                 bowtieState = null;
@@ -669,7 +691,10 @@ namespace g3
             if (Cancelled())
                 return;
 
+            pt0 = RdProf.Now();
             Reproject();
+            RdProf.Add(RdProf.Reproject, pt0);
+            RdProf.Add(RdProf.Total, ptTotal);
 
             end_pass();
         }
@@ -2653,15 +2678,20 @@ namespace g3
 		{
 			foreach (int eid in mesh.VtxEdgesFast(vid)) {
 				Index2i nev = mesh.GetEdgeV(eid);
+				long q0 = RdProf.Now();
 				QuadricError Q = edge_quadric(nev.a, nev.b);
+				RdProf.Add(RdProf.EQ, q0); q0 = RdProf.Now();
 				Vector3d opt = OptimalPoint(eid, ref Q, nev.a, nev.b);
 				double err = evaluate(ref Q, opt);
+				RdProf.Add(RdProf.OP, q0); q0 = RdProf.Now();
+                if (RdProf.spinNs > 0) { long end = System.Diagnostics.Stopwatch.GetTimestamp() + RdProf.spinNs * System.Diagnostics.Stopwatch.Frequency / 1000000000L; while (System.Diagnostics.Stopwatch.GetTimestamp() < end) { } }
                 EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
 				if ( EdgeQueue.Contains(eid) ) {
 					EdgeQueue.Update(eid, priority(err));
 				} else {
 					EdgeQueue.Insert(eid, priority(err));
 				}
+				RdProf.Add(RdProf.QU, q0);
 			}			
 		}
 
@@ -2851,6 +2881,7 @@ namespace g3
 		protected virtual ProcessResult CollapseEdge(int edgeID, Vector3d vNewPos, out int collapseToV) 
 		{
 			collapseToV = DMesh3.InvalidID;
+            int openSlot = -1; long openT = 0;
             pairKept2 = -1;
             // (fail closed: a pass of a subclass that skipped ensure_deviation_reference would collapse without the check)
             if (two_sided_active && reverseCoverage == null)
@@ -2986,6 +3017,7 @@ namespace g3
             // [TODO] could we skip this one-ring check in CollapseEdge? pass in hints?
             // (with PreventFoldOver in one pass with its check; without it, as before)
             // (the twin edge, if there is one, is checked like the edge, for the same new position: the two one-rings do not meet)
+            long fl0 = RdProf.Now(); openSlot = RdProf.Flip; openT = fl0;
             for (int side = 0; side < (twinEdge >= 0 ? 2 : 1); ++side) {
                 int sa = side == 0 ? a : ta, sb = side == 0 ? b : tb, s0 = side == 0 ? t0 : tT0, s1 = side == 0 ? t1 : tT1;
                 begin_quality_check(sa, sb, s0, s1);
@@ -3014,6 +3046,8 @@ namespace g3
                     goto skip_to_end;
                 }
             }
+            RdProf.Add(RdProf.Flip, fl0);
+            long si0 = RdProf.Now(); openSlot = RdProf.Si; openT = si0;
             bool checkSiHere = PreventSelfIntersections && (localSiVerts == null || is_marked(localSiVerts, a, b, twinEdge >= 0 ? ta : -1, tb));
             if (checkSiHere || (PreventSelfIntersections && KeepClearOf != null)) {
                 if (collapse_blocked_by_valence(a, b, t1, twinEdge >= 0 ? ta : -1, tb, tT1)) {
@@ -3032,6 +3066,7 @@ namespace g3
                     goto skip_to_end;
                 }
             }
+            RdProf.Add(RdProf.Si, si0); openSlot = -1;
             // (last: the most expensive check)
             bool twoSided = two_sided_active;
             if (twoSided && reverseCoverage.Check(mesh, a, b, t0, t1, vNewPos, MaxDeviationDepth) == false) {
@@ -3056,6 +3091,7 @@ namespace g3
             // lots of cases where we cannot collapse, but we should just let
             // mesh sort that out, right?
             COUNT_COLLAPSES++;
+            long me0 = RdProf.Now();
 			DMesh3.EdgeCollapseInfo collapseInfo;
 			MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 			if ( result == MeshResult.Ok ) {
@@ -3122,8 +3158,10 @@ namespace g3
 
 				retVal = ProcessResult.Ok_Collapsed;
 			}
+            RdProf.Add(RdProf.Mesh, me0);
 
 skip_to_end:
+            if (openSlot >= 0) RdProf.Add(openSlot, openT);
             end_collapse();
 			return retVal;
 		}
