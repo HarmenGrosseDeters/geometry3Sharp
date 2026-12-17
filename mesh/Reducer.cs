@@ -1888,7 +1888,9 @@ namespace g3
         internal bool SelfIntersectionGridInPlace = true;
 
         // per triangle id: the grid version at which candState was computed (finite and not degenerate = 1, else 2); the triangle's geometry only changes
-        // together with its grid entry (every collapse updates the triangles around the kept vertex), so a stored state is current while the version is
+        // together with its grid entry (every collapse updates the triangles around the kept vertex; with a localized grid a triangle that leaves it is removed
+        // and one that enters it is inserted, which counts a new version), so a stored state is current while the version is. A subclass that moves vertices
+        // in OnEdgeCollapse must keep the grid current the same way (or switch SelfIntersectionGridInPlace off), as the grid's boxes need it too
         int[] candVersion = new int[0];
         byte[] candState = new byte[0];
         // the one-ring triangles of the collapse under test (gridRingTris as an array of marks)
@@ -1898,7 +1900,7 @@ namespace g3
         /// <summary> (tests) "" if every stored candidate state of the self-intersection check is what a fresh computation gives for the triangle now, else the first difference </summary>
         internal string CandidateStateDifference()
         {
-            if (triangleGrid == null || localSiVerts != null)
+            if (triangleGrid == null)
                 return "";
             foreach (int tid in mesh.TriangleIndices()) {
                 if ((uint)tid >= (uint)candState.Length || candState[tid] == 0 || candVersion[tid] != triangleGrid.VersionOf(tid))
@@ -1917,7 +1919,7 @@ namespace g3
         {
             int gv = triangleGrid.VersionOf(tc);
             if (tc >= candVersion.Length) { int n = Math.Max(mesh.MaxTriangleID, tc + 1); Array.Resize(ref candVersion, n); Array.Resize(ref candState, n); }
-            if (SelfIntersectionGridInPlace == false || localSiVerts != null || candVersion[tc] != gv || candState[tc] == 0) {      // (a local grid is not kept current for every move: no cache there)
+            if (SelfIntersectionGridInPlace == false || candVersion[tc] != gv || candState[tc] == 0) {
                 candState[tc] = (byte)((is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) ? 2 : 1);
                 candVersion[tc] = gv;
             }

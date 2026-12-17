@@ -32,11 +32,78 @@ namespace geometry3Sharp.Tests
             Assert.True(r.SelfIntersectionGridInPlace);        // the default
             r.ReduceToTriangleCount(target);
             Assert.Equal("", Invariance.Difference(reference, fast));
+            // as clean as the input (closed and manifold where it is; the flat ring is open by construction), finite; the guard adds no intersection (the input of these cases may have some)
+            Assert.Equal(MeshRobustRepair.NotCleanReason(input, false), MeshRobustRepair.NotCleanReason(fast, false));
+            Assert.True(MeshRepairMetrics.SelfIntersections(fast) <= MeshRepairMetrics.SelfIntersections(input));
+            Assert.True(Invariance.AllFinite(fast));
             Assert.Equal("", r.TriangleGridDifference());
             Assert.Equal("", r.CandidateStateDifference());
             // the check refuses collapses here: without it the reduction differs
             new Reducer(unchecked_).ReduceToTriangleCount(target);
             Assert.NotEqual("", Invariance.Difference(unchecked_, fast));
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void LocalizedGrid_SameReductionAsRemoveAndInsert(string name, int target)
+        {
+            // the self-intersection check restricted to the vertices of one half (a localized grid, entries come and go with the marked region)
+            DMesh3 input = DefectFreeReduceTests.UnionQueryMesh(name);
+            bool[] mask = new bool[input.MaxVertexID];
+            AxisAlignedBox3d bounds = input.GetBounds();
+            foreach (int v in input.VertexIndices())
+                mask[v] = input.GetVertex(v).x <= bounds.Center.x;
+            DMesh3 reference = new DMesh3(input), fast = new DMesh3(input);
+            new Reducer(reference) { PreventSelfIntersections = true, SelfIntersectionGridInPlace = false, LocalizedSelfIntersectionVertices = mask }.ReduceToTriangleCount(target);
+            var r = new Reducer(fast) { PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = mask };
+            r.ReduceToTriangleCount(target);
+            Assert.Equal("", Invariance.Difference(reference, fast));
+            Assert.Equal(MeshRobustRepair.NotCleanReason(input, false), MeshRobustRepair.NotCleanReason(fast, false));
+            Assert.Equal("", r.CandidateStateDifference());
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void ReusedReducer_SameAsFreshOnesAfterTheMeshChanged(string name, int target)
+        {
+            // one instance reduces twice; between the two a vertex is moved onto a neighbour (its triangles become degenerate): the second grid counts its versions
+            // from the start again, and a state kept from the first run must not be taken for the changed triangles
+            DMesh3 input = DefectFreeReduceTests.UnionQueryMesh(name);
+            DMesh3 reused = new DMesh3(input);
+            var r = new Reducer(reused) { PreventSelfIntersections = true };
+            r.ReduceToTriangleCount(2 * target);
+            DMesh3 copy = new DMesh3(reused);
+            foreach (int vid in new[] { reused.VertexIndices().ElementAt(reused.VertexCount / 3), reused.VertexIndices().ElementAt(2 * reused.VertexCount / 3) }) {
+                int w = reused.VtxVerticesItr(vid).First();
+                Vector3d p = reused.GetVertex(w);
+                reused.SetVertex(vid, p); copy.SetVertex(vid, p);
+            }
+            DMesh3 fresh = new DMesh3(copy);
+            r.ReduceToTriangleCount(target);
+            new Reducer(fresh) { PreventSelfIntersections = true, SelfIntersectionGridInPlace = false }.ReduceToTriangleCount(target);
+            Assert.Equal("", Invariance.Difference(fresh, reused));
+            Assert.Equal("", r.CandidateStateDifference());
+            // (and the run is repeatable: the same input again gives the same bits)
+            DMesh3 again = new DMesh3(copy);
+            new Reducer(again) { PreventSelfIntersections = true }.ReduceToTriangleCount(target);
+            Assert.Equal("", Invariance.Difference(fresh, again));
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void Reduction_IsTheSameInEveryFrame(string name, int target)
+        {
+            // the 2^k scales (and the other exact frames) give the reduction of the base frame, bit for bit
+            DMesh3 source = DefectFreeReduceTests.UnionQueryMesh(name);
+            DMesh3 reference = new DMesh3(source);
+            new Reducer(reference) { PreventSelfIntersections = true }.ReduceToTriangleCount(target);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 mesh = Invariance.Transformed(source, s);
+                new Reducer(mesh) { PreventSelfIntersections = true }.ReduceToTriangleCount(target);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(reference, Invariance.MappedBack(mesh, s)));
+                Assert.Equal(MeshRobustRepair.NotCleanReason(Invariance.Transformed(source, s), false), MeshRobustRepair.NotCleanReason(mesh, false));
+            }
         }
 
         // a Reducer that exposes the grid and the candidate state to the test
