@@ -437,6 +437,23 @@ namespace LigniteDesktop
                     return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
             return null;
         }
+        /// <summary> I2 at registration: belts are graded one after the other before they are registered, so once all lines are registered every one is repaired to a fixed point (the repair the edits run) </summary>
+        public void RepairAllProtectedLines()
+        {
+            if (Tiles == null || _protectedLines.Count == 0) return;
+            var all = new HashSet<int>();
+            for (int i = 0; i < Tiles.Length; ++i) if (Tiles[i] != null) all.Add(i);
+            EnforceProtectedLines(all, "RegisterProtectedBelts");
+        }
+        /// <summary> True if another protected belt line starts or ends within 1.5 m of <paramref name="p"/>: a joint, where both belts must share one height (I2) </summary>
+        public bool IsProtectedJoint(IReadOnlyList<Vector2> line, Vector2 p)
+        {
+            foreach (var l in _protectedLines) {
+                if (ReferenceEquals(l, line) || l.Count < 2) continue;
+                if (Vector2.DistanceSquared(l[0], p) < 2.25f || Vector2.DistanceSquared(l[l.Count - 1], p) < 2.25f) return true;
+            }
+            return false;
+        }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
         readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
         public void ProtectLine(IReadOnlyList<Vector2> line, string name = null)
