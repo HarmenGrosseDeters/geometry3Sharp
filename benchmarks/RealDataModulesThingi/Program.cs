@@ -513,7 +513,7 @@ static partial class Program
                     var now = new HashSet<(int, int, int)>(); foreach (int t in m.TriangleIndices()) now.Add(Key(m.GetTriangle(t)));
                     foreach (int t in punched.TriangleIndices()) if (!now.Contains(Key(punched.GetTriangle(t)))) replacedOld += punched.GetTriArea(t);
                 }
-                if (filler == "smoothed") {   // (probe #2749 low ratios: what do the new triangles of a smoothed fill look like; never merged)
+                if (true) {   // (probe #2749 low ratios (every filler: the control for the volume loss): what do the new triangles of a smoothed fill look like; never merged)
                     double dd = holeDiam * holeDiam; int degen = 0, folds = 0; double minA = double.MaxValue;
                     var newSet = new HashSet<int>(fillTris);
                     foreach (int t in fillTris) { double ar = m.GetTriArea(t); minA = Math.Min(minA, ar); if (ar < 1e-9 * dd) degen++; }
