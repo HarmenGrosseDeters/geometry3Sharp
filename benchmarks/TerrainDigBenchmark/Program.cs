@@ -83,6 +83,7 @@ static class Program
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
             var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0 };   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
+            TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
@@ -114,6 +115,9 @@ static class Program
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                    foreach (var e in coord.Excavators)
+                        foreach (var w in e.EarthworkWaitLog.Where(w => w.StartH > hr - 1.0 - 1e-9 && w.StartH <= hr + 1e-9))
+                            Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} earthwork wait from {w.StartH:F2} h to station {w.Station}: {w.Kind} {w.EarthM3:F0} m3 cut+fill, {w.Hours:F2} h, distance {w.DistM:F0} m"));
                     foreach (var e in coord.Excavators)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
                 }
@@ -148,6 +152,11 @@ static class Program
                 Console.WriteLine(stalls.Census());
                 string thr = FormattableString.Invariant($"throttle {(coord.ThrottleExcavatorsToBelt ? "on" : "off")}: ") + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} throttled {e.ThrottledSeconds / 3600:F2} h, blocked {e.BlockedSeconds / 3600:F2} h")));
                 Console.WriteLine(thr);
+                foreach (var e in coord.Excavators) {
+                    Console.WriteLine(FormattableString.Invariant($"earthwork waits {e.Id}: {e.EarthworkWaitHours:F2} h in {e.EarthworkWaitLog.Count} moves"));
+                    foreach (var w in e.EarthworkWaitLog.Where(w => w.Hours >= 1.0))
+                        Console.WriteLine(FormattableString.Invariant($"  at {w.StartH:F1} h to station {w.Station}: {w.Kind} {w.EarthM3:F0} m3 cut+fill, wait {w.Hours:F1} h, distance {w.DistM:F0} m"));
+                }
                 Console.WriteLine(FormattableString.Invariant($"slewing blocks {(coord.SpreaderSlewingBlocks ? "on" : "off")}: stands kept ") + string.Join(", ", coord.Spreaders.Select(x => FormattableString.Invariant($"{x.id} {x.agent.StandsKept}"))));
                 string feed = FormattableString.Invariant($"wheel feed {(coord.ExcavatorWheelFeed ? "on" : "off")}: still on the wheels {net.WheelFeedBankM3():F0} bank m3; peak face queue ") + string.Join(", ", coord.Excavators.Select(e => { var f = net.ResolveFaceSegment(e.Id); return FormattableString.Invariant($"{e.Id} {f?.PeakQueueBankM3 ?? 0:F0}/{f?.BufferBankM3 ?? 0:F0}"); }));
                 Console.WriteLine(feed);

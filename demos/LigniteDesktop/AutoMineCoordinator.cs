@@ -88,6 +88,8 @@ namespace LigniteDesktop
         /// <summary> Haul ramps built for level changes, and the hours the machine waited for the dozers to build roads and ramps (volume / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
         public int RampsBuilt { get; private set; }
         public double EarthworkWaitHours { get; private set; }
+        /// <summary> One entry per dozer wait before a station move (sim hours at the start, target station, what was built: road or ramp, its cut + fill m3, the wait in hours, the straight distance to the station): the long-run trace of where excavators stand idle for earthwork. </summary>
+        public List<(double StartH, int Station, string Kind, double EarthM3, double Hours, double DistM)> EarthworkWaitLog { get; } = new();
         public double MaxCrawlerGradeDeg { get; private set; }
         /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
         public double CurrentGradeDeg { get; private set; }
@@ -1130,6 +1132,7 @@ namespace LigniteDesktop
             // invariant (no applied-then-flagged earthwork): each attempt (stand planum + route, access road, ramp) is recorded on its own and taken back, with its books, when it yields no route within the limits;
             // a failed road therefore never stays in the ground beside a ramp that works
             double roadHalfW = Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0);
+            string builtKind = "stand", directFail = "";
             if (dist <= 1.0) {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
@@ -1138,10 +1141,22 @@ namespace LigniteDesktop
             } else {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
-                    if (r == null) return (null, 0.0);
+                    if (r == null) {
+                        // diagnosis: ground along the straight line from the stand to the next pivot (max step grade over 10 m, heights at both ends)
+                        double zp = store.SampleHeight(st.Pivot.X, st.Pivot.Y), gmax = 0.0, zmin = double.MaxValue, zmax = double.MinValue;
+                        int nn = Math.Max(2, (int)(dist / 2.0));
+                        for (int q = 0; q <= nn; ++q) {
+                            var a = Vector2.Lerp(Pos, st.Pivot, (float)q / nn); double za = store.SampleHeight(a.X, a.Y);
+                            zmin = Math.Min(zmin, za); zmax = Math.Max(zmax, za);
+                            if (q > 0) { var b = Vector2.Lerp(Pos, st.Pivot, (float)(q - 1) / nn); gmax = Math.Max(gmax, Math.Atan(Math.Abs(za - store.SampleHeight(b.X, b.Y)) / Math.Max(1e-6, dist / nn)) * 180.0 / Math.PI); }
+                        }
+                        directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
+                        return (null, 0.0);
+                    }
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
-                    if (TerrainPlanner.MaxGradeDeg(store, r) > limit + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
-                    if (TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    double g = TerrainPlanner.MaxGradeDeg(store, r), xs = TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0);
+                    if (g > limit + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"grade {g:F1} deg after the stand planum (limit {limit:F1})"); return (null, 0.0); }
+                    if (xs > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"cross slope {xs:F1} deg (limit {(Spec?.MaxTravelCrossSlopeDeg ?? limit):F1})"); return (null, 0.0); }
                     return (r, 0.0);
                 }, out earthM3);
                 if (route == null) {
@@ -1150,7 +1165,7 @@ namespace LigniteDesktop
                         if (road == null) return (null, 0.0);
                         _pendingTouched.AddRange(road.TouchedTiles);
                         if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++AccessRoadsBuilt;
+                        ++AccessRoadsBuilt; builtKind = "road";
                         return (road.Route, road.CutM3 + road.FillM3);
                     }, out earthM3);
                 }
@@ -1161,7 +1176,7 @@ namespace LigniteDesktop
                         if (ramp == null) return (null, 0.0);
                         _pendingTouched.AddRange(ramp.TouchedTiles);
                         if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++RampsBuilt;
+                        ++RampsBuilt; builtKind = "ramp";
                         return (ramp.Route, ramp.CutM3 + ramp.FillM3);
                     }, out earthM3);
                 }
@@ -1180,6 +1195,7 @@ namespace LigniteDesktop
                     // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
                     double hours = earthM3 / Math.Max(1.0, TerrainPlanner.EarthworkRateM3PerHour);
                     EarthworkWaitHours += hours;
+                    EarthworkWaitLog.Add((_simSeconds / 3600.0, StationIndex, builtKind + (directFail.Length > 0 ? " (direct move refused: " + directFail + ")" : ""), earthM3, hours, dist));
                     _cooldown = (float)(hours * 3600.0);
                     Phase = ExcavatorPhase.Bandruecken;
                     return false;

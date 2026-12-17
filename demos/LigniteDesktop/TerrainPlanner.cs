@@ -101,11 +101,24 @@ namespace LigniteDesktop
         /// (<see cref="MaxGradeDeg"/>): if the smoothed route exceeds the limit the less smoothed routes are tried, and if none keeps it the result is null. A route that
         /// is returned always keeps the grade stated in its status; there is no fallback that ignores the terrain.
         /// </summary>
+        /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
+        public static bool StraightLineFirst { get; set; } = true;
         public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status, bool wide = true)
         {
             status = "";
             if (Vector2.Distance(from, to) < 3f) return new List<Vector2> { from, to };
             double limit = maxSlopeDeg + GradeToleranceDeg;
+            if (StraightLineFirst) {
+                // the straight line first, judged by the route contract itself (MaxGradeDeg): the grid search below snaps to 8 m nodes and drops a node
+                // whose 16 m cell gradient sees a face beside it, so a crawler standing at a face toe found no route for a level 22 m station step and
+                // waited a day for an access road (lignite 72 h runs, doc 9.13c)
+                var straight = Resample(new List<Vector2> { from, to }, 6f);
+                double gs = MaxGradeDeg(s, straight);
+                if (gs <= limit) {
+                    status = $"Route {PathLength(straight):F0} m, max. grade {gs:F1}° (limit {maxSlopeDeg:F0}°)";
+                    return straight;
+                }
+            }
             float margin = 1500f;
             for (int attempt = 0; attempt < 2; ++attempt) {
                 // the search keeps a safety factor below the limit: the finer sampling of the contract can see steeper ground between the 8 m cells

@@ -2973,6 +2973,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe()
+        {
+            // a level bench floor (z 70) with a 30 m face rising 3 m beside the crawler line (lignite 72 h runs: a 22 m station step at the face toe
+            // found no route and the excavator waited 20 h for a 41,000 m3 access road): the straight line is level, so it is the route
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : 70.0);
+            var from = new Vector2(500f, 1001f);
+            var to = new Vector2(522f, 1001f);
+            var route = TerrainPlanner.Plan(store, from, to, 3.18f, out string status, wide: false);
+            Assert.NotNull(route);
+            Assert.True(TerrainPlanner.PathLength(route) <= 23.0, $"route {TerrainPlanner.PathLength(route):F1} m for a 22 m step ({status})");
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, route) <= 3.18 + TerrainPlanner.GradeToleranceDeg, status);
+            // the straight line is taken only when it keeps the limit: a 2 m step on the same line still refuses it
+            var stepped = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : (x > 511.0 ? 72.0 : 70.0));
+            var r2 = TerrainPlanner.Plan(stepped, from, to, 3.18f, out _, wide: false);
+            Assert.True(r2 == null || TerrainPlanner.MaxGradeDeg(stepped, r2) <= 3.18 + TerrainPlanner.GradeToleranceDeg);
+        }
+
+        [Fact]
         public void AccessRoad_KnownAnswer_GradeLevelPlanumAndBookedVolumes()
         {
             // a plane rising 2 degrees to the east: a road of 150 m to the east keeps that grade, the stand planum is level, and the books equal the height change
