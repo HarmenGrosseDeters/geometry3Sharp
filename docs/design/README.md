@@ -225,6 +225,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
 | [MINE_PIT_OFFSETS.md](MINE_PIT_OFFSETS.md) | Lignite demo: pit and bench design from offsets (faceted pit solid, MiteredOffset crest envelope, MeshOffset buffer zones over OSM footprints), real-data stress of both offsets in UTM, findings (`NOT CERTIFIED`) |
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+| [LIGNITE_STRESS_TEST.md](LIGNITE_STRESS_TEST.md) | Lignite demo stress test: usable terrain epochs of the Hambach block (2022 laser, 2023 and 2025 image matching), adversarial cut fuzz oracles, grid-symmetry frame invariance of the exact dig, findings (#3000) |
 | [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
 
