@@ -279,6 +279,25 @@ namespace geometry3Sharp.Tests
             }
             o.WriteLine("result triangles on an operand triangle (kind+orientation): " + string.Join(", ", onA.Select(kv => kv.Key + "=" + kv.Value)));
             o.WriteLine("   of those with area < 1e-9: " + string.Join(", ", smallOnA.Select(kv => kv.Key + "=" + kv.Value)));
+            // H (#2979 comment 7820721429): operand triangles that lie in the wall plane (all vertices within 1e-9 of the most populated x value), by kind: deviation from that x in ulps
+            {
+                var xs = new Dictionary<double, int>();
+                foreach (int vi in A.VertexIndices()) { double x = A.GetVertex(vi).x; xs[x] = xs.TryGetValue(x, out int q) ? q + 1 : 1; }
+                foreach (var cand in xs.Where(kv => kv.Value >= 50).Select(kv => kv.Key).ToList()) {
+                double wx = cand; double ulp = Math.Abs(wx) * 1.1102230246251565e-16; if (ulp == 0) ulp = 1e-300;
+                o.WriteLine($"wall x = {wx:R} (vertices on it: {xs[wx]}), ulp = {ulp:E3}");
+                var hist = new Dictionary<string, int>();
+                foreach (int at in A.TriangleIndices()) {
+                    var atr = A.GetTriangle(at); double[] xv = { A.GetVertex(atr.a).x, A.GetVertex(atr.b).x, A.GetVertex(atr.c).x };
+                    if (xv.Any(x => Math.Abs(x - wx) > 1e-9)) continue;
+                    double maxu = xv.Max(x => Math.Abs(x - wx)) / ulp;
+                    byte kind = snap.Mesh0Kinds[at];
+                    string key = names[kind] + " maxdev=" + (maxu == 0 ? "0" : maxu <= 1 ? "<=1ulp" : maxu <= 16 ? "<=16ulp" : ">16ulp");
+                    hist[key] = hist.TryGetValue(key, out int q) ? q + 1 : 1;
+                }
+                foreach (var kv in hist.OrderBy(k => k.Key)) o.WriteLine("   " + kv.Key + ": " + kv.Value);
+                }
+            }
             o.WriteLine($"opposite coincident pairs in the result: {pairs}");
             foreach (var kv in tally) o.WriteLine($"   {kv.Key}: {kv.Value}");
         }
