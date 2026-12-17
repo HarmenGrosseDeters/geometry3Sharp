@@ -69,5 +69,100 @@ namespace geometry3Sharp.Tests
                 foreach (int v in results[0].VertexIndices()) Assert.Equal(results[0].GetVertex(v), results[1].GetVertex(v));
             }
         }
+
+        // a cube and a slightly rotated smaller cube inside it: the exact union rounds into a few degenerate triangles; with the first repair handicapped
+        // (MaxPasses 0) they are left, and StrictRounding makes that a RoundingNotClean refusal. k = 1 leaves 5, k = 6 leaves 6 (above the retry's limit of 5)
+        static ExactMeshBoolean Union(int k, int retries, double scale = 1.0, int firstPasses = 0, int retryPasses = -1, long maxPairTests = 5000000)
+        {
+            var a = Cube(1.0 * scale); var b = Cube(0.9 * scale);
+            var rot = Quaterniond.AxisAngleR(new Vector3d(0.3, 0.5, 0.8).Normalized, 1e-7 * (k + 1));
+            foreach (int v in b.VertexIndices()) b.SetVertex(v, rot * b.GetVertex(v) + new Vector3d(0.1 + 1e-9 * k, 0.0, 0.1) * scale);
+            return new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
+                SafeRounding = true, StrictRounding = true, RoundingRetryOrders = retries, FirstRepairMaxPassesForTests = firstPasses,
+                RetryMaxPassesForTests = retryPasses, RoundingMaxPairTests = maxPairTests
+            };
+        }
+
+        [Fact]
+        public void Retry_CleansARefusal_AndKeepsTheVertexNormals()
+        {
+            var off = Union(1, 0);
+            Assert.False(off.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, off.Status);
+            Assert.Equal(5, off.Rounding.RemainingDegenerate);
+            var on = Union(1, 3);
+            Assert.True(on.Compute());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, checkSelfIntersections: true));
+            Assert.True(on.Counts.ContainsKey("rounding_retries"));
+            Assert.True(on.Counts["rounding_retries"] >= 1);
+            Assert.True(on.Result.HasVertexNormals);
+        }
+
+        [Fact]
+        public void Retry_ThatDoesNotClean_RestoresTheFirstRun()
+        {
+            var off = Union(1, 0);
+            Assert.False(off.Compute());
+            var on = Union(1, 3, retryPasses: 0);                  // every retry is handicapped too: all runs end with defects
+            Assert.False(on.Compute());
+            Assert.Equal(off.Status, on.Status);
+            Assert.Equal(off.Error, on.Error);
+            Assert.Equal(off.Rounding.RemainingDegenerate, on.Rounding.RemainingDegenerate);
+            Assert.Equal(off.Rounding.InitialDegenerate, on.Rounding.InitialDegenerate);
+            Assert.False(on.Counts.ContainsKey("rounding_retries"));
+            Assert.Equal(3, on.RetryRunsForTests);                 // all three orders were tried
+            Assert.Equal(0, on.Rounding.OrderVariant);             // and the first run's repair is the one kept
+        }
+
+        [Fact]
+        public void NoRetry_AboveFiveDegenerateTriangles()
+        {
+            var off = Union(6, 0);
+            Assert.False(off.Compute());
+            Assert.Equal(6, off.Rounding.RemainingDegenerate);
+            var on = Union(6, 3);
+            Assert.False(on.Compute());
+            Assert.False(on.Counts.ContainsKey("rounding_retries"));
+            Assert.Equal(0, on.RetryRunsForTests);
+            Assert.Equal(off.Error, on.Error);
+        }
+
+        [Fact]
+        public void NoRetry_AfterTheEffortLimit()
+        {
+            var on = Union(1, 3, firstPasses: -1, maxPairTests: 1);
+            Assert.False(on.Compute());
+            Assert.True(on.Rounding.EvaluationLimitReached);
+            Assert.InRange(on.Rounding.RemainingDegenerate, 1, 5);          // eligible by the count: only the limit stops the retry
+            Assert.False(on.Counts.ContainsKey("rounding_retries"));
+            Assert.Equal(0, on.RetryRunsForTests);
+        }
+
+        [Fact]
+        public void Retry_IsScaleInvariant()
+        {
+            var one = Union(1, 3); Assert.True(one.Compute());
+            foreach (double scale in new[] { 0.0009765625, 1024.0 }) {
+                var other = Union(1, 3, scale: scale); Assert.True(other.Compute());
+                Assert.Equal(one.Result.TriangleCount, other.Result.TriangleCount);
+                Assert.Equal(one.Counts["rounding_retries"], other.Counts["rounding_retries"]);
+                var a = one.Result; var b = other.Result;
+                foreach (int v in a.VertexIndices()) Assert.Equal(a.GetVertex(v) * scale, b.GetVertex(v));
+            }
+        }
+
+        [Fact]
+        public void Variants_AreDifferentPaths()
+        {
+            // the refused first run is retried: variants 1 (largest first) and 2 (other collapse direction) give different clean results somewhere on the family;
+            // a variant that behaved like 0 would give the same result as the first run everywhere
+            int different = 0;
+            for (int k = 0; k < 20; ++k) {
+                var m0 = Union(k, 0, firstPasses: -1); m0.Compute();            // the ordinary repair (not handicapped)
+                var m1 = Union(k, 1, firstPasses: 0, retryPasses: -1); m1.Compute();
+                if (m0.Result != null && m1.Result != null && (m0.Result.TriangleCount != m1.Result.TriangleCount)) ++different;
+            }
+            Assert.True(different >= 1, "variant 1 gave the ordinary repair's result everywhere");
+        }
     }
 }

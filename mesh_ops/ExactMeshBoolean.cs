@@ -571,9 +571,11 @@ namespace g3
         /// SafeRounding retry (#2641): where the repair ends with a few degenerate triangles (1 to 5), no intersecting pair, no contact and no stop on its
         /// effort limit, it is run again from the same exact result with another edit order (MeshRoundingRepair.OrderVariant 1, 2, 3), at most this many
         /// times (0 to 3), and the first clean result is taken. Off (0) by default: without it the repair is as before, bit for bit. A retry costs
-        /// up to one more repair per step, on the refusals only. A different order is still deterministic and 2^k scale invariant
+        /// up to three more repairs (one per step), on the refusals only. A different order is still deterministic and 2^k scale invariant
         /// </summary>
         public int RoundingRetryOrders = 0;
+        // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
+        internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1455,7 +1457,7 @@ namespace g3
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
                 // (the exact result before the repair, for the retry: only kept with the option on)
-                DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.None) : null;
+                DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
@@ -1469,6 +1471,8 @@ namespace g3
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
+                if (FirstRepairMaxPassesForTests >= 0)
+                    Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 Rounding.Apply();
                 for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
                         && Rounding.IsClean == false && Rounding.RemainingIntersections == 0 && Rounding.RemainingFalseContacts == 0
@@ -1477,14 +1481,18 @@ namespace g3
                         && Cancellation.IsCancellationRequested == false; ++variant) {
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
-                    Result = new DMesh3(beforeRepair, false, MeshComponents.None);
+                    Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
                     Rounding = retry_repair(Result, failed, variant);
+                    ++RetryRunsForTests;
+                    if (RetryMaxPassesForTests >= 0)
+                        Rounding.MaxPasses = RetryMaxPassesForTests;
                     Rounding.Apply();
-                    Counts["rounding_retries"] = variant;
                     if (Rounding.IsClean == false) {
                         // (not better: the first run's result and diagnosis stay)
                         Result = keepFailed;
                         Rounding = failed;
+                    } else {
+                        Counts["rounding_retries"] = variant;
                     }
                 }
                 clock.Lap("rounding");
