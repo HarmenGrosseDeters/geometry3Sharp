@@ -1438,7 +1438,22 @@ namespace LigniteDesktop
         /// difference is a crack or an overlap in the ground. A vertex of a non-seam face that only touches the plane (a cutter edge lying on it whose solid side is
         /// in one chunk only) is no seam vertex: the other chunk has no material there.
         /// </summary>
+        /// <summary> EXPERIMENT (draft, #3003): accept a seam whose faces differ only by a one-sided wall: the smaller side's vertex set lies inside the larger side's and the larger face has more area. Default off. </summary>
+        public static bool AcceptOneSidedSeamWall = false;
+
         public static bool SeamsAgree(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail)
+        {
+            if (SeamsAgreeStrict(a, b, xAxis, v, out detail)) return true;
+            if (!AcceptOneSidedSeamWall) return false;
+            var (va, aa) = SeamFace(a, xAxis, v);
+            var (vb, ab) = SeamFace(b, xAxis, v);
+            var sa = new HashSet<(double, double)>(va); var sb = new HashSet<(double, double)>(vb);
+            bool bInA = vb.All(sa.Contains), aInB = va.All(sb.Contains);
+            if ((bInA && aa > ab) || (aInB && ab > aa)) { detail = "one-sided wall accepted: " + detail; return true; }
+            return false;
+        }
+
+        static bool SeamsAgreeStrict(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail)
         {
             var (va, aa) = SeamFace(a, xAxis, v);
             var (vb, ab) = SeamFace(b, xAxis, v);
