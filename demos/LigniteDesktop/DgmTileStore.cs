@@ -100,9 +100,15 @@ namespace LigniteDesktop
         /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
         public double GeologyHorizonShiftM { get; set; }
 
+        /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
+        public double GeologyAnchorX { get; set; } = double.NaN;
+        /// <summary> see <see cref="GeologyAnchorX"/> </summary>
+        public double GeologyAnchorY { get; set; } = double.NaN;
+
         double LocalHorizonZRefUnshifted(double x, double y)
         {
-            double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
+            double cx = double.IsNaN(GeologyAnchorX) ? WidthMetres * 0.5 : GeologyAnchorX;
+            double cy = double.IsNaN(GeologyAnchorY) ? HeightMetres * 0.5 : GeologyAnchorY;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
@@ -140,7 +146,7 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;

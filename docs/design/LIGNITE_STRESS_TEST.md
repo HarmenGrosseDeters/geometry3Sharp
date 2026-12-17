@@ -38,6 +38,7 @@ The whole simulation is not covariant under any of these: machine start places a
 ## 4. Findings so far (procedural harness validation)
 
 - A cutter face on or within about 1e-6 m of a chunk seam plane makes the exact path fall back to the grid (seam mismatch on up to six planes, or crossings the rounding repair cannot remove) in about a quarter to a third of seam-class cuts; with the face exactly on the plane every such cut falls back. Issue filed (see #3000). `Finding_CutterFaceOnSeamPlane_FallsBackToTheGrid` characterises it.
+- Survey noise band (fixed 2026-12-17 from published specs, before the verdict run): 95 % half-width 0.7 m for E2 - E0. Sources: AdV product standard for DOM (ALS: up to 10 cm + 5 % (flat) / 20 % (steep) of the raster width, 95 % level; image matching: 2 to 3 times the ground sampling distance) and the Bildflug NRW 2025 GSD of 10 or 20 cm. Steep ALS 0.30 m and image matching 3 x 0.20 m = 0.60 m combine in quadrature to 0.67 m, rounded up to 0.7 m. Which GSD feeds bDOM50 is not stated on the product page (weak point; 0.7 m is the conservative end). The run reports the share within the band; it is not asserted.
 - Noise floor of exact volumes, measured: 1e-8 to 1.1e-6 m3 per cut (vertex rounding times the area of a chunk set); the harness tolerance is 1e-5 m3.
 
 ## 5. Running
@@ -48,3 +49,14 @@ G3_FUZZ_CUTS=200 G3_FUZZ_SEED=1 dotnet test ... --filter "FullyQualifiedName~Lig
 python3 demos/LigniteDesktop/tools/epoch_rasters.py --out DIR --east0 321 --north0 5639 --km 6
 G3_REAL_TERRAIN=1 G3_EPOCH_DIR=DIR dotnet test ... --filter "FullyQualifiedName~Real_Hambach_EpochDig"
 ```
+
+## Whole-simulation frame test (part 3), 2026-12-17
+
+The demo is made frame-covariant for geology by `DgmTileStore.GeologyAnchorX/Y` (the world point of the tilted, faulted reference horizon; NaN = the canvas centre as before). `LigniteWholeSimTests` runs the coordinator on the same procedural pit laid out at two places of equal 3 km canvases, shifted by multiples of the 80 m planning lattice, with the geology anchored to the pit.
+
+What must hold, and what is only claimed approximately:
+- Geology (reference horizon, seam roof and base) at corresponding world points: equal to 1e-9 m (probe, runs in the normal tier).
+- Cut count, delivered coal and overburden, total excavated volume: equal. The cut list agrees with the shift removed to 2.7 mm in position and 3e-5 in angle and level (the coordinator plans in float32 `Vector2`, so bit identity is not claimed and not expected; 1500 steps = 50 min simulated, 840 cuts, no cut beyond 1 cm).
+- Not claimed: mirror, rotation, 2^k scaling and shifts that are not a lattice multiple (the pit mask resolution depends on the canvas size, the planner lattices on the canvas origin, heights are quantised).
+- Canaries: an unanchored geology is seen by the probe (differences of tens of metres); an 80 m error in the shift is seen by the cut comparison.
+- Not covered: 24 h (the run is the check and costs about 12 s per 150 steps; the Nightly tier takes `G3_WHOLESIM_STEPS`), real terrain, the pit design on real data. Delivered coal and overburden are still 0 at 150 steps, so material equality is only meaningful with a longer horizon.

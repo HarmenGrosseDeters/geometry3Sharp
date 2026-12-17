@@ -88,6 +88,13 @@ namespace geometry3Sharp.Tests
             var diffs = new List<double>();
             for (int y = 100; y < 400; y += 3) for (int x = 100; x < 400; x += 3) { double t = tr[x, y]; if (!double.IsNaN(t)) diffs.Add(t - store.CellHeight(x, y)); }
             diffs.Sort();
+            // survey noise band, fixed from the published product accuracies before the verdict run (#3000): 95 % half-width 0.7 m = quadrature of
+            // ALS DOM1 +-0.10 m + 20 % of the 1 m raster on steep ground = 0.30 m (AdV DOM standard) and image matching 3 x 20 cm GSD = 0.60 m (upper end of 2-3 x GSD)
+            const double SurveyNoiseBand95M = 0.7;
+            if (diffs.Count > 0) {
+                int within = diffs.Count(d => Math.Abs(d) <= SurveyNoiseBand95M);
+                _out.WriteLine($"H1.0 noise band +-{SurveyNoiseBand95M} m: {100.0 * within / diffs.Count:F1} % of corner-window samples within (published spec: 95 %) -> {(within >= 0.95 * diffs.Count ? "PASS" : "FAIL (data noise above the product spec, e.g. vegetation or machines; reported, not asserted)")}");
+            }
             if (diffs.Count > 0) _out.WriteLine($"E2 - E0 in the 300 m x 300 m corner window ({diffs.Count} samples): p5 {diffs[diffs.Count / 20]:F2} p50 {diffs[diffs.Count / 2]:F2} p95 {diffs[diffs.Count * 19 / 20]:F2} m");
             // three windows of 640 m x 640 m, chosen on a 160 m stride by their change: the largest cut, the largest fill, and the quietest window with data (control)
             double bestCut = -1, bestFill = -1, bestQuiet = double.MaxValue; (int, int) wc = (0, 0), wf = (0, 0), wq = (0, 0);
