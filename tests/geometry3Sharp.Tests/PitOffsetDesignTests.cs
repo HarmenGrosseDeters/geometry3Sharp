@@ -355,5 +355,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2 * nx * ny + 2 * (2 * nx + 2 * ny) + (2 * nx + 2 * ny), block.TriangleCount);   // top + sides + bottom fan
             Assert.Throws<ArgumentException>(() => PitSolids.TerrainBlock((x, y) => -100, 0, 0, 100, 100, 25, -50));
         }
+
+        [Fact]
+        public void OsmRelationOuterRings_StitchesReversedWays_AndRasterizesMarginClipMask()
+        {
+            // Two outer ways forming a closed square (second way intentionally reversed)
+            string json = @"{""elements"":[
+                {""type"":""node"",""id"":1,""lat"":50.900,""lon"":6.500},
+                {""type"":""node"",""id"":2,""lat"":50.900,""lon"":6.520},
+                {""type"":""node"",""id"":3,""lat"":50.910,""lon"":6.520},
+                {""type"":""node"",""id"":4,""lat"":50.910,""lon"":6.500},
+                {""type"":""way"",""id"":10,""nodes"":[1,2,3]},
+                {""type"":""way"",""id"":11,""nodes"":[1,4,3]},
+                {""type"":""relation"",""id"":99,""members"":[
+                    {""type"":""way"",""ref"":10,""role"":""outer""},
+                    {""type"":""way"",""ref"":11,""role"":""outer""}
+                ]}
+            ]}";
+            OsmFootprints.LonLatToUtm32(6.510, 50.905, out double ce, out double cn);
+            double oe = ce - 2000.0, on = cn - 2000.0;
+            var rings = OsmFootprints.LoadRelationOuterRings(json, oe, on);
+            Assert.Single(rings);
+            Assert.Equal(4, rings[0].Count);
+
+            byte[] mask = OsmFootprints.RasterizeClipMask(rings, 4000.0, 4000.0, maskSize: 128, marginMetres: 200.0);
+            Assert.Equal(128 * 128, mask.Length);
+            Assert.Equal((byte)255, mask[64 * 128 + 64]); // centre inside
+            Assert.Equal((byte)0, mask[0]);               // far corner outside
+        }
     }
 }

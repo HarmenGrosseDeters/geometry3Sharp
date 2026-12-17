@@ -275,7 +275,9 @@ float4 SampleOrtho(float2 wp, float4 meta, float tileSize)
     float slice = clamp(sy, 0.0, max(meta.w - 1.0, 0.0)) * meta.z + clamp(sx, 0.0, max(meta.z - 1.0, 0.0));
     float2 uv = float2(f.x, 1.0 - f.y);
     uv = clamp(uv, 0.5 / 1024.0, 1.0 - 0.5 / 1024.0);   // texel centres: no bleed between tiles
-    float4 c = OrthoTex.Sample(TexSampler, float3(uv, slice));
+    float2 dx = ddx(t);
+    float2 dy = ddy(t);
+    float4 c = OrthoTex.SampleGrad(TexSampler, float3(uv, slice), float2(dx.x, -dx.y), float2(dy.x, -dy.y));
     return float4(c.rgb, c.a * inside);
 }
 ";
@@ -298,6 +300,7 @@ cbuffer TerrainCB : register(b0)
 Texture2DArray<float> HeightTiles : register(t0);
 Texture2D<float> ShadowMap : register(t1);
 Texture2DArray<float> DeltaTiles : register(t2);   // height change since the original DGM, R16_SNORM: value * (zMax - zMin) metres
+Texture2D<float> ClipMask : register(t6);          // optional OSM pit boundary clip mask (R8_UNorm, 1 inside, 0 outside)
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -595,12 +598,26 @@ float3 ApplyTerrainTextures(float3 albedo, float3 wp, float3 n, bool fresh, floa
     float3 c = lerp(albedo, photo.rgb, w);
 
     float3 m = MatDetail(layer, wp, n, dist);
+    if (TexMeta.z > 0.5 && TexMeta.y > 0.5) {
+        // Aerial-derived materials: apply real Hambach sediment albedo + multi-scale grain on exposed strata, cuts and dumps (keep green grass tint on flat topsoil)
+        float3 matNear = MatTriplanar(layer, wp, n, 0.32);
+        float3 matFar = MatTriplanar(layer, wp + float3(29.0, 17.0, 7.0), n, 0.055);
+        float3 matCol = matNear * 0.50 + matFar * 0.50;
+        float blendAmt = flatGrass ? 0.22 : 0.85;
+        float3 dug = lerp(albedo * m, matCol, blendAmt);
+        return lerp(dug, photo.rgb * lerp(float3(1.0, 1.0, 1.0), m, 0.25), w);
+    }
     float k = TexMeta.y * lerp(0.85, 0.30, w);
     return c * lerp(float3(1.0, 1.0, 1.0), m, k);
 }
 
 float4 PSMain(PSIn input) : SV_TARGET
 {
+    if (TexMeta.w > 0.5) {
+        float2 cUV = input.WorldPos.xy / (TileMeta.xy * TileMeta.z);
+        if (cUV.x < 0.0 || cUV.x > 1.0 || cUV.y < 0.0 || cUV.y > 1.0) discard;
+        if (ClipMask.SampleLevel(TexSampler, cUV, 0) < 0.5) discard;
+    }
     float3 n = normalize(input.Normal);
     float3 sunDir = normalize(SunDir.xyz);
     int2 cell = int2(floor(input.WorldPos.xy));
@@ -827,8 +844,14 @@ float4 PSMain(PSIn i) : SV_TARGET
     if (ViewMeta.x < 0.5 && TexMeta.y > 0.5) {
         float faultT = saturate(((i.WorldPos.x - GeoDip.z) * 0.7 - (i.WorldPos.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
         float depthT = TileMeta.w + GeoDip.x * (i.WorldPos.x - GeoDip.z) + GeoDip.y * (i.WorldPos.y - GeoDip.w) - 25.0 * faultT - i.WorldPos.z;
-        float3 mT = MatDetail(MatLayerForDepth(depthT), i.WorldPos, n, length(i.WorldPos - CamPos.xyz));
-        albedo *= lerp(float3(1.0, 1.0, 1.0), mT, 0.85);
+        int layerT = MatLayerForDepth(depthT);
+        if (TexMeta.z > 0.5) {
+            float3 matCol = MatTriplanar(layerT, i.WorldPos, n, 0.32) * 0.50 + MatTriplanar(layerT, i.WorldPos + float3(29.0, 17.0, 7.0), n, 0.055) * 0.50;
+            albedo = lerp(albedo, matCol * texMod, 0.82);
+        } else {
+            float3 mT = MatDetail(layerT, i.WorldPos, n, length(i.WorldPos - CamPos.xyz));
+            albedo *= lerp(float3(1.0, 1.0, 1.0), mT, 0.85);
+        }
     }
 
     float ao = 1.0;
@@ -1022,17 +1045,24 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11PixelShader _terrainPS, _meshPS, _cutAtlasPS;
         ID3D11InputLayout _terrainLayout, _meshLayout, _cutAtlasLayout;
         ID3D11Buffer _terrainCB, _meshCB, _shadowCB, _cutAtlasCB;
-        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow, _rsCutAtlas;
+        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow, _rsCutAtlas, _rsWire;
         ID3D11Texture2D _cutTex;
         ID3D11ShaderResourceView _cutTexSRV;
         ID3D11SamplerState _cutSampler;
-        // surface textures: aerial photo (one slice per 1 km tile), CC0 material colour maps, and their sampler
-        ID3D11Texture2D _orthoTex, _matTex;
-        ID3D11ShaderResourceView _orthoSRV, _matSRV;
+        // surface textures: aerial photo (one slice per 1 km tile), CC0 material colour maps, optional OSM clip mask, and their sampler
+        ID3D11Texture2D _orthoTex, _matTex, _clipMaskTex;
+        ID3D11ShaderResourceView _orthoSRV, _matSRV, _clipMaskSRV;
         ID3D11SamplerState _texSampler;
         Vector4 _orthoMeta;
         /// <summary> switch for the aerial photo and the CC0 material grain (the procedural colours are used when off or not loaded) </summary>
-        public bool TexturesEnabled = true;
+        public bool OrthoPhotoEnabled = true;
+        public bool MaterialsEnabled = true;
+        public bool TexturesEnabled {
+            get => OrthoPhotoEnabled || MaterialsEnabled;
+            set { OrthoPhotoEnabled = value; MaterialsEnabled = value; }
+        }
+        public bool AerialDerivedMaterials;
+        public bool ClipToOsmBoundary;
         public bool OrthophotoLoaded => _orthoSRV != null;
         public bool MaterialsLoaded => _matSRV != null;
         const int MatTexSize = 1024;
@@ -1041,8 +1071,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11ShaderResourceView _shadowSrv;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
-        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _lakeDumpVB, _lakeDumpIB, _subVB, _subIB, _certVB, _certIB, _scanVB, _scanWireVB, _scanIB;
+        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _lakeDumpIdx, _subIdx, _certIdx, _scanIdx;
 
         sealed class CachedCutAtlasChunk
         {
@@ -1079,8 +1109,14 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowCertifiedSlope;
         /// <summary> 3D post-mining pit lake water surface </summary>
         public bool ShowPitLake;
+        /// <summary> 3D engineered shore backfill (Verkippung / dump wedge) for the pit lake </summary>
+        public bool ShowPitLakeBackfill;
         /// <summary> 3D consolidation subsidence heatmap drape </summary>
         public bool ShowSubsidenceMap;
+        /// <summary> 3D reconstructed LiDAR / scan-to-surface mesh overlay </summary>
+        public bool ShowScanSurface;
+        /// <summary> Draw triangle wireframe over the 3D scan surface overlay </summary>
+        public bool ShowScanWireframe = true;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -1616,12 +1652,63 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.UpdateSubresource((pixels[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(MatTexSize * 4), 0);
             _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
             _ctx.GenerateMips(_matSRV);
+            AerialDerivedMaterials = false;
+        }
+
+        /// <summary> Uploads RGBA8 material layers derived directly from the loaded NRW aerial orthophotos. </summary>
+        public void SetSurfaceMaterialsRgba(byte[][] rgbaLayers, int size)
+        {
+            _matSRV?.Dispose(); _matSRV = null;
+            _matTex?.Dispose(); _matTex = null;
+            if (_device == null || rgbaLayers == null || rgbaLayers.Length == 0 || size < 16) return;
+            int layers = rgbaLayers.Length, mips = MipCount(size);
+            bool any = false;
+            for (int i = 0; i < layers; ++i) if (rgbaLayers[i] != null && rgbaLayers[i].Length == size * size * 4) any = true;
+            if (!any) return;
+            EnsureTexSampler();
+            var grey = new byte[size * size * 4];
+            Array.Fill(grey, (byte)128);
+            var desc = new Texture2DDescription {
+                Width = (uint)size, Height = (uint)size, MipLevels = (uint)mips, ArraySize = (uint)layers,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _matTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < layers; ++i)
+                _ctx.UpdateSubresource((rgbaLayers[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(size * 4), 0);
+            _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
+            _ctx.GenerateMips(_matSRV);
+            AerialDerivedMaterials = true;
+        }
+
+        public void ClearClipMask()
+        {
+            _clipMaskSRV?.Dispose(); _clipMaskSRV = null;
+            _clipMaskTex?.Dispose(); _clipMaskTex = null;
+        }
+
+        /// <summary> Uploads an R8_UNorm terrain clip mask (size x size, 255 inside OSM outline, 0 outside). </summary>
+        public void SetTerrainClipMask(byte[] mask, int size)
+        {
+            ClearClipMask();
+            if (_device == null || mask == null || size < 16 || mask.Length != size * size) return;
+            EnsureTexSampler();
+            var desc = new Texture2DDescription {
+                Width = (uint)size, Height = (uint)size, MipLevels = 1, ArraySize = 1,
+                Format = Format.R8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource, Usage = ResourceUsage.Default
+            };
+            _clipMaskTex = _device.CreateTexture2D(desc);
+            _ctx.UpdateSubresource(mask.AsSpan(), _clipMaskTex, 0, (uint)size, 0);
+            _clipMaskSRV = _device.CreateShaderResourceView(_clipMaskTex);
         }
 
         void BindSurfaceTextures()
         {
             _ctx.PSSetShaderResource(4, _orthoSRV);
             _ctx.PSSetShaderResource(5, _matSRV);
+            _ctx.PSSetShaderResource(6, _clipMaskSRV);
             if (_texSampler != null) _ctx.PSSetSampler(1, _texSampler);
         }
 
@@ -1921,6 +2008,27 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lakeIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
+        public void SetPitLakeBackfill(SubsurfaceMesh m)
+        {
+            _lakeDumpVB?.Dispose(); _lakeDumpIB?.Dispose(); _lakeDumpVB = null; _lakeDumpIB = null; _lakeDumpIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var normals = new Vector3[m.Positions.Length];
+            for (int i = 0; i + 2 < m.Indices.Length; i += 3) {
+                uint ia = m.Indices[i], ib = m.Indices[i + 1], ic = m.Indices[i + 2];
+                Vector3 n = Vector3.Cross(m.Positions[ib] - m.Positions[ia], m.Positions[ic] - m.Positions[ia]);
+                if (n.Z < 0f) n = -n;
+                normals[ia] += n; normals[ib] += n; normals[ic] += n;
+            }
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) {
+                float len = normals[i].Length();
+                v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = len > 1e-6f ? normals[i] / len : Vector3.UnitZ, Color = m.Colors[i] };
+            }
+            _lakeDumpIdx = m.Indices.Length;
+            _lakeDumpVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _lakeDumpIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
         public void SetSubsidenceMap(SubsurfaceMesh m)
         {
             _subVB?.Dispose(); _subIB?.Dispose(); _subVB = null; _subIB = null; _subIdx = 0;
@@ -1930,6 +2038,54 @@ float4 PSMain(PSIn i) : SV_TARGET
             _subIdx = m.Indices.Length;
             _subVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _subIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        /// <summary> Uploads a reconstructed LiDAR / scan DMesh3 (in UTM coordinates) as a 3D overlay coloured by height difference vs the loaded DGM. </summary>
+        public void SetScanSurface(g3.DMesh3 mesh, double originE, double originN, DgmTileStore store)
+        {
+            _scanVB?.Dispose(); _scanWireVB?.Dispose(); _scanIB?.Dispose();
+            _scanVB = null; _scanWireVB = null; _scanIB = null; _scanIdx = 0;
+            if (_device == null || mesh == null || mesh.TriangleCount == 0) return;
+            int triCount = mesh.TriangleCount;
+            var verts = new VertexPNColor[triCount * 3];
+            var wireVerts = new VertexPNColor[triCount * 3];
+            var indices = new uint[triCount * 3];
+            var wireColor = new Vector3(0.06f, 0.14f, 0.24f);
+            int k = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                g3.Index3i t = mesh.GetTriangle(tid);
+                g3.Vector3d da = mesh.GetVertex(t.a), db = mesh.GetVertex(t.b), dc = mesh.GetVertex(t.c);
+                var pa = new Vector3((float)(da.x - originE), (float)(da.y - originN), (float)da.z + 0.25f);
+                var pb = new Vector3((float)(db.x - originE), (float)(db.y - originN), (float)db.z + 0.25f);
+                var pc = new Vector3((float)(dc.x - originE), (float)(dc.y - originN), (float)dc.z + 0.25f);
+                var n = Vector3.Cross(pb - pa, pc - pa);
+                float len = n.Length();
+                n = len > 1e-6f ? n / len : Vector3.UnitZ;
+                if (n.Z < 0f && MathF.Abs(n.Z) > 0.25f) n = -n;
+                Vector3 ColorFor(Vector3 p, double rawZ) {
+                    if (store == null) return new Vector3(0.15f, 0.82f, 0.90f);
+                    float dgmZ = store.SampleHeight(p.X, p.Y);
+                    float dz = (float)(rawZ - dgmZ);
+                    if (MathF.Abs(dz) < 0.35f) return new Vector3(0.15f, 0.82f, 0.88f);   // matches DGM: cyan-teal
+                    float s = Math.Clamp((MathF.Abs(dz) - 0.35f) / 6.0f, 0f, 1f);
+                    return dz > 0f
+                        ? Vector3.Lerp(new Vector3(0.95f, 0.78f, 0.20f), new Vector3(0.95f, 0.28f, 0.10f), s)   // higher than DGM: amber -> red-orange
+                        : Vector3.Lerp(new Vector3(0.25f, 0.60f, 0.95f), new Vector3(0.55f, 0.18f, 0.92f), s);  // lower than DGM: blue -> violet
+                }
+                verts[k] = new VertexPNColor { Pos = pa, Normal = n, Color = ColorFor(pa, da.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pa + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+                verts[k] = new VertexPNColor { Pos = pb, Normal = n, Color = ColorFor(pb, db.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pb + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+                verts[k] = new VertexPNColor { Pos = pc, Normal = n, Color = ColorFor(pc, dc.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pc + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+            }
+            _scanIdx = k;
+            _scanVB = _device.CreateBuffer(verts.AsSpan(0, k), BindFlags.VertexBuffer);
+            _scanWireVB = _device.CreateBuffer(wireVerts.AsSpan(0, k), BindFlags.VertexBuffer);
+            _scanIB = _device.CreateBuffer(indices.AsSpan(0, k), BindFlags.IndexBuffer);
         }
 
         public void SetConveyorGeometry(IReadOnlyList<(List<Vector2> pts, bool isShiftable, bool isCoal)> flights, Vector3? bandverteilerPos, bool hasActiveFlow)
@@ -2201,6 +2357,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsShadow = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = 800, SlopeScaledDepthBias = 2.0f });
             _rsCutAtlas = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = -32, SlopeScaledDepthBias = -1.5f });
+            _rsWire = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Wireframe) { DepthBias = -48, SlopeScaledDepthBias = -2.0f });
 
             const int cutTexSize = 512;
             byte[] cutPixels = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(cutTexSize);
@@ -3191,7 +3348,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                         GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
                         ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0),
                         OrthoMeta = _orthoMeta,
-                        TexMeta = new Vector4(TexturesEnabled && _orthoSRV != null ? 1f : 0f, TexturesEnabled && _matSRV != null ? 1f : 0f, 0, 0)
+                        TexMeta = new Vector4(OrthoPhotoEnabled && _orthoSRV != null ? 1f : 0f, MaterialsEnabled && _matSRV != null ? 1f : 0f, AerialDerivedMaterials ? 1f : 0f, ClipToOsmBoundary && _clipMaskSRV != null ? 1f : 0f)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
@@ -3238,7 +3395,20 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowCertifiedSlope) DrawTranslucentSurface(_certVB, _certIB, _certIdx, 0.78f, true);
             if (ShowDrawdownMap) DrawTranslucentSurface(_ddVB, _ddIB, _ddIdx, 0.52f, false);
             if (ShowSubsidenceMap) DrawTranslucentSurface(_subVB, _subIB, _subIdx, 0.48f, false);
+            if (ShowPitLakeBackfill && _lakeDumpVB != null && _lakeDumpIdx > 0) {
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_lakeDumpVB, _lakeDumpIB, _lakeDumpIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 1.0f);
+                _ctx.RSSetState(_rsMesh);
+            }
             if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
+            if (ShowScanSurface && _scanVB != null && _scanIdx > 0) {
+                DrawTranslucentSurface(_scanVB, _scanIB, _scanIdx, 0.78f, false);
+                if (ShowScanWireframe && _scanWireVB != null && _rsWire != null) {
+                    _ctx.RSSetState(_rsWire);
+                    DrawMesh(_scanWireVB, _scanIB, _scanIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 1.0f);
+                    _ctx.RSSetState(_rsMesh);
+                }
+            }
 
             DrawAllMachinesAndConveyors(shadowPass: false);
             if (_pendingSweepVB != null && _pendingSweepIdx > 0)
@@ -3428,7 +3598,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 SunDir = new Vector4(sunDir, _frameFogDist),
                 GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
                 ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax),
-                TexMeta = new Vector4(0, TexturesEnabled && _matSRV != null ? 1f : 0f, 0, 0)
+                TexMeta = new Vector4(0, MaterialsEnabled && _matSRV != null ? 1f : 0f, AerialDerivedMaterials ? 1f : 0f, 0)
             };
             _ctx.UpdateSubresource(cb, _cutAtlasCB);
             _ctx.RSSetState(_rsCutAtlas);
@@ -3633,14 +3803,15 @@ float4 PSMain(PSIn i) : SV_TARGET
             _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
-            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose(); _rsWire?.Dispose();
             _cutSampler?.Dispose(); _cutTexSRV?.Dispose(); _cutTex?.Dispose();
-            _orthoSRV?.Dispose(); _orthoTex?.Dispose(); _matSRV?.Dispose(); _matTex?.Dispose(); _texSampler?.Dispose();
+            _orthoSRV?.Dispose(); _orthoTex?.Dispose(); _matSRV?.Dispose(); _matTex?.Dispose(); _clipMaskSRV?.Dispose(); _clipMaskTex?.Dispose(); _texSampler?.Dispose();
             _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
             _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
             _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose(); _certVB?.Dispose(); _certIB?.Dispose();
-            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
+            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _lakeDumpVB?.Dispose(); _lakeDumpIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
+            _scanVB?.Dispose(); _scanWireVB?.Dispose(); _scanIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose(); _cutAtlasLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose(); _cutAtlasVS?.Dispose(); _cutAtlasPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

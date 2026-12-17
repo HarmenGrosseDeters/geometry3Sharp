@@ -18,8 +18,9 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(6, 6, 0, 0, 6, 6)]
-        [InlineData(20, 20, 6, 6, 8, 8)]
-        [InlineData(10, 3, 1, 0, 8, 3)]
+        [InlineData(10, 10, 0, 0, 10, 10)]
+        [InlineData(20, 20, 4, 4, 12, 12)]
+        [InlineData(14, 3, 1, 0, 12, 3)]
         public void Window_IsCentredAndCapped(int tx, int ty, int ex0, int ey0, int enx, int eny)
         {
             OrthophotoStore.Window(tx, ty, out int x0, out int y0, out int nx, out int ny);
@@ -217,15 +218,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public async Task LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNames()
         {
-            // 10 x 10 km block: the window is 8 x 8 starting at tile (1, 1), so slot 0 is the tile at (e0 + 1, n0 + 1) and slot 9 at (e0 + 2, n0 + 2)
+            // 14 x 14 km block: the window is 12 x 12 starting at tile (1, 1), so slot 0 is the tile at (e0 + 1, n0 + 1) and slot 13 at (e0 + 2, n0 + 2)
             var log = new List<string>();
-            var tiles = Enumerable.Range(0, 10).SelectMany(x => Enumerable.Range(0, 10).Select(y => (320 + x, 5640 + y, ""))).ToArray();
-            OrthoMosaic m = await OrthophotoStore.LoadAsync(320000, 5640000, 10, 10, _dir, FakeDecode, FakeDownload(log, tiles));
-            Assert.Equal((1, 1, 8, 8), (m.Tx0, m.Ty0, m.Nx, m.Ny));
-            Assert.Equal(64, m.ValidTiles);
+            var tiles = Enumerable.Range(0, 14).SelectMany(x => Enumerable.Range(0, 14).Select(y => (320 + x, 5640 + y, ""))).ToArray();
+            OrthoMosaic m = await OrthophotoStore.LoadAsync(320000, 5640000, 14, 14, _dir, FakeDecode, FakeDownload(log, tiles));
+            Assert.Equal((1, 1, 12, 12), (m.Tx0, m.Ty0, m.Nx, m.Ny));
+            Assert.Equal(144, m.ValidTiles);
             Assert.Equal((byte)(321 % 256), m.Tiles[0][0]); Assert.Equal((byte)(5641 % 256), m.Tiles[0][1]);
-            Assert.Equal((byte)(322 % 256), m.Tiles[9][0]); Assert.Equal((byte)(5642 % 256), m.Tiles[9][1]);
-            Assert.Equal((byte)(328 % 256), m.Tiles[63][0]); Assert.Equal((byte)(5648 % 256), m.Tiles[63][1]);
+            Assert.Equal((byte)(322 % 256), m.Tiles[13][0]); Assert.Equal((byte)(5642 % 256), m.Tiles[13][1]);
+            Assert.Equal((byte)(332 % 256), m.Tiles[143][0]); Assert.Equal((byte)(5652 % 256), m.Tiles[143][1]);
         }
 
         [Fact]
@@ -265,6 +266,48 @@ namespace geometry3Sharp.Tests
             OrthoMosaic m = await OrthophotoStore.LoadAsync(324000, 5642000, 1, 1, _dir, FakeDecode, FakeDownload(log, (324, 5642, "")));
             Assert.Equal(1, m.ValidTiles);
             Assert.Contains(log, u => u.Contains("_324_5642_"));   // dropped and fetched again
+        }
+
+        [Fact]
+        public void AerialMaterialExtractor_ExtractsFiveSeamlessDeterministicClasses()
+        {
+            int ts = 256;
+            var tile = new byte[ts * ts * 4];
+            // Quadrant colours: bright sand, darker coal, warm spoil, neutral clay (each with deterministic grain)
+            for (int y = 0; y < ts; ++y)
+                for (int x = 0; x < ts; ++x) {
+                    int q = (y >= 128 ? 2 : 0) + (x >= 128 ? 1 : 0);
+                    int grain = ((x * 37 + y * 17) & 15) - 8;
+                    (int r, int g, int b) = q switch {
+                        0 => (195 + grain, 185 + grain, 165 + grain), // bright sand
+                        1 => (45 + grain, 42 + grain, 38 + grain),    // dark coal
+                        2 => (145 + grain, 125 + grain, 98 + grain),  // warm spoil
+                        _ => (115 + grain, 116 + grain, 114 + grain), // neutral clay
+                    };
+                    int o = (y * ts + x) * 4;
+                    tile[o] = (byte)Math.Clamp(r, 0, 255);
+                    tile[o + 1] = (byte)Math.Clamp(g, 0, 255);
+                    tile[o + 2] = (byte)Math.Clamp(b, 0, 255);
+                    tile[o + 3] = 255;
+                }
+            var mosaic = new OrthoMosaic { Tx0 = 0, Ty0 = 0, Nx = 1, Ny = 1, TexSize = ts, Tiles = new[] { tile }, ValidTiles = 1 };
+            Func<double, double, double> h = (wx, wy) => wx > 500 && wy > 500 ? -160.0 : 40.0;
+            var d1 = AerialMaterialExtractor.Extract(mosaic, h, 100.0);
+            var d2 = AerialMaterialExtractor.Extract(mosaic, h, 100.0);
+
+            Assert.Equal(5, d1.Rgba.Length);
+            for (int i = 0; i < 5; ++i) {
+                Assert.NotNull(d1.Rgba[i]);
+                Assert.Equal(AerialMaterialExtractor.OutSize * AerialMaterialExtractor.OutSize * 4, d1.Rgba[i].Length);
+                Assert.Equal(d1.Rgba[i], d2.Rgba[i]); // deterministic across runs
+            }
+            // Sand (slot 0) must be markedly brighter than coal (slot 4)
+            double MeanLum(byte[] rgba) {
+                double s = 0;
+                for (int i = 0; i < rgba.Length; i += 4) s += 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+                return s / (rgba.Length / 4);
+            }
+            Assert.True(MeanLum(d1.Rgba[0]) > MeanLum(d1.Rgba[4]) + 60.0);
         }
     }
 }

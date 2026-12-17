@@ -26,6 +26,7 @@
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
     <Compile Include="..\G3Demos\Demos\*.cs" Link="Demos\%(Filename)%(Extension)" />
+    <None Include="tools\lidar_ground_points.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

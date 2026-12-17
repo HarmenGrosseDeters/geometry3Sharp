@@ -377,5 +377,184 @@ namespace LigniteDesktop
             }
             return res;
         }
+
+        /// <summary>
+        /// Parses an OpenStreetMap API v0.6 /relation/{id}/full.json payload and stitches its outer way members into closed ring(s)
+        /// in local store metres (UTM 32N minus origin). (c) OpenStreetMap contributors, ODbL 1.0 — cached in LocalAppData, never committed.
+        /// </summary>
+        public static List<List<(double X, double Y)>> LoadRelationOuterRings(string osmFullJson, double originEasting, double originNorthing)
+        {
+            var rings = new List<List<(double X, double Y)>>();
+            if (string.IsNullOrWhiteSpace(osmFullJson)) return rings;
+
+            var nodes = new Dictionary<long, (double lon, double lat)>();
+            var ways = new Dictionary<long, List<long>>();
+            var outerWayIds = new List<long>();
+
+            using (var doc = JsonDocument.Parse(osmFullJson)) {
+                if (!doc.RootElement.TryGetProperty("elements", out var elems)) return rings;
+                foreach (var el in elems.EnumerateArray()) {
+                    string type = el.GetProperty("type").GetString();
+                    long id = el.GetProperty("id").GetInt64();
+                    if (type == "node") {
+                        nodes[id] = (el.GetProperty("lon").GetDouble(), el.GetProperty("lat").GetDouble());
+                    } else if (type == "way" && el.TryGetProperty("nodes", out var wn)) {
+                        var list = new List<long>();
+                        foreach (var nid in wn.EnumerateArray()) list.Add(nid.GetInt64());
+                        if (list.Count >= 2) ways[id] = list;
+                    } else if (type == "relation" && el.TryGetProperty("members", out var members)) {
+                        foreach (var m in members.EnumerateArray()) {
+                            if (m.GetProperty("type").GetString() != "way") continue;
+                            string role = m.TryGetProperty("role", out var r) ? (r.GetString() ?? "") : "";
+                            if (role == "outer" || role == "") outerWayIds.Add(m.GetProperty("ref").GetInt64());
+                        }
+                    }
+                }
+            }
+
+            // Stitch outer ways end-to-end into closed node-ID rings
+            var unused = new List<List<long>>();
+            foreach (long wid in outerWayIds)
+                if (ways.TryGetValue(wid, out var w) && w.Count >= 2) unused.Add(new List<long>(w));
+
+            while (unused.Count > 0) {
+                var chain = unused[0];
+                unused.RemoveAt(0);
+                bool progress = true;
+                while (progress && chain[0] != chain[chain.Count - 1]) {
+                    progress = false;
+                    long tail = chain[chain.Count - 1];
+                    long head = chain[0];
+                    for (int i = 0; i < unused.Count; ++i) {
+                        var w = unused[i];
+                        if (w[0] == tail) {
+                            for (int k = 1; k < w.Count; ++k) chain.Add(w[k]);
+                            unused.RemoveAt(i); progress = true; break;
+                        }
+                        if (w[w.Count - 1] == tail) {
+                            for (int k = w.Count - 2; k >= 0; --k) chain.Add(w[k]);
+                            unused.RemoveAt(i); progress = true; break;
+                        }
+                        if (w[w.Count - 1] == head) {
+                            var next = new List<long>(w);
+                            for (int k = 1; k < chain.Count; ++k) next.Add(chain[k]);
+                            chain = next;
+                            unused.RemoveAt(i); progress = true; break;
+                        }
+                        if (w[0] == head) {
+                            var next = new List<long>(w); next.Reverse();
+                            for (int k = 1; k < chain.Count; ++k) next.Add(chain[k]);
+                            chain = next;
+                            unused.RemoveAt(i); progress = true; break;
+                        }
+                    }
+                }
+                if (chain.Count >= 4 && chain[0] == chain[chain.Count - 1]) chain.RemoveAt(chain.Count - 1);
+                var poly = new List<(double X, double Y)>(chain.Count);
+                foreach (long nid in chain) {
+                    if (!nodes.TryGetValue(nid, out var ll)) continue;
+                    LonLatToUtm32(ll.lon, ll.lat, out double e, out double n);
+                    poly.Add((e - originEasting, n - originNorthing));
+                }
+                if (poly.Count >= 3) rings.Add(poly);
+            }
+            return rings;
+        }
+
+        /// <summary>
+        /// Rasterises closed polygon ring(s) into a maskSize x maskSize R8 clip mask (255 inside, 0 outside) with a smooth rounded
+        /// outward margin of <paramref name="marginMetres"/> so the terrain rim stays intact.
+        /// </summary>
+        public static byte[] RasterizeClipMask(
+            IReadOnlyList<IReadOnlyList<(double X, double Y)>> rings, double widthM, double heightM, int maskSize = 1024, double marginMetres = 250.0)
+        {
+            int S = Math.Clamp(maskSize, 64, 2048);
+            var inside = new bool[S * S];
+            if (rings == null || rings.Count == 0 || widthM <= 0 || heightM <= 0) return new byte[S * S];
+
+            // Scanline even-odd rasterisation of all rings (parallel per row)
+            System.Threading.Tasks.Parallel.For(0, S, iy => {
+                double y = (iy + 0.5) * heightM / S;
+                var xs = new List<double>();
+                for (int r = 0; r < rings.Count; ++r) {
+                    var poly = rings[r];
+                    int m = poly.Count;
+                    for (int i = 0, j = m - 1; i < m; j = i++) {
+                        double y0 = poly[j].Y, y1 = poly[i].Y;
+                        if ((y0 > y) == (y1 > y)) continue;
+                        double x0 = poly[j].X, x1 = poly[i].X;
+                        xs.Add(x0 + (y - y0) * (x1 - x0) / (y1 - y0));
+                    }
+                }
+                if (xs.Count < 2) return;
+                xs.Sort();
+                int row = iy * S;
+                for (int k = 0; k + 1 < xs.Count; k += 2) {
+                    int ix0 = Math.Clamp((int)Math.Floor(xs[k] / widthM * S), 0, S - 1);
+                    int ix1 = Math.Clamp((int)Math.Ceiling(xs[k + 1] / widthM * S), 0, S - 1);
+                    for (int ix = ix0; ix <= ix1; ++ix) inside[row + ix] = true;
+                }
+            });
+
+            // Fast exact Euclidean distance transform (Felzenszwalb-Huttenlocher 1D squared distance) for rounded outward margin + soft 1-px edge
+            double cellM = 0.5 * (widthM + heightM) / S;
+            double marginPx = Math.Max(0.0, marginMetres / cellM);
+            var mask = new byte[S * S];
+            if (marginPx < 0.25) {
+                for (int i = 0; i < inside.Length; ++i) mask[i] = inside[i] ? (byte)255 : (byte)0;
+                return mask;
+            }
+
+            const float Inf = 1e12f;
+            var d1 = new float[S * S];
+            var d2 = new float[S * S];
+            System.Threading.Tasks.Parallel.For(0, S, y => {
+                int row = y * S;
+                float prev = Inf;
+                for (int x = 0; x < S; ++x) {
+                    prev = inside[row + x] ? 0f : prev + 1f;
+                    d1[row + x] = prev * prev;
+                }
+                prev = Inf;
+                for (int x = S - 1; x >= 0; --x) {
+                    prev = inside[row + x] ? 0f : prev + 1f;
+                    float sq = prev * prev;
+                    if (sq < d1[row + x]) d1[row + x] = sq;
+                }
+            });
+
+            // Vertical pass (exact parabola lower envelope per column)
+            System.Threading.Tasks.Parallel.For(0, S, x => {
+                var v = new int[S];
+                var z = new float[S + 1];
+                int k = 0;
+                v[0] = 0; z[0] = float.NegativeInfinity; z[1] = float.PositiveInfinity;
+                for (int q = 1; q < S; ++q) {
+                    float fq = d1[q * S + x];
+                    float s;
+                    while (true) {
+                        int vk = v[k];
+                        s = ((fq + q * q) - (d1[vk * S + x] + vk * vk)) / (2f * (q - vk));
+                        if (s <= z[k]) { k--; } else break;
+                    }
+                    k++; v[k] = q; z[k] = s; z[k + 1] = float.PositiveInfinity;
+                }
+                k = 0;
+                for (int q = 0; q < S; ++q) {
+                    while (z[k + 1] < q) k++;
+                    int vk = v[k];
+                    float dq = q - vk;
+                    d2[q * S + x] = dq * dq + d1[vk * S + x];
+                }
+            });
+
+            float rOut = (float)marginPx;
+            for (int i = 0; i < mask.Length; ++i) {
+                float dist = MathF.Sqrt(d2[i]);
+                float alpha = Math.Clamp(rOut + 0.5f - dist, 0f, 1f);
+                mask[i] = (byte)Math.Round(alpha * 255f);
+            }
+            return mask;
+        }
     }
 }
