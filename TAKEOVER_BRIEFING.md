@@ -105,3 +105,8 @@ Read their current prompts with `get_trigger` and copy them. Only after this, te
 - A merging PR closes its issue.
 - Every open PR has an owner and a next step, or a close proposal. The coordinator checks this at every sweep.
 - Also approved 2026-12-17: close #2734 now, fold the 26 single-seed issues into trackers, rerun the reproducers of #1806 #2062 #2464 #2226 before closing them, keep lignite result issues open.
+
+## Standing rule: hold manual real-data runs while CI is loaded (Harmen 2026-12-17 21:19 Berlin, "ja zu ... 3")
+Before dispatching a manual real-data workflow (Thingi10K/ABC runs, benchmarks), check that fewer than 4 PRs have `full-ci` queued or running; with 4 or more, wait and re-check. One-line check (prints the number of open `full-ci` PRs whose commit status is still pending):
+`gh api "repos/HarmenGrosseDeters/geometry3Sharp/pulls?state=open&per_page=100" --jq '.[]|select(any(.labels[];.name=="full-ci"))|.head.sha' | while read s; do gh api repos/HarmenGrosseDeters/geometry3Sharp/commits/$s/status --jq .state; done | grep -c pending`
+(Harmen declined a cap on the demo effort, 2026-12-17.)
