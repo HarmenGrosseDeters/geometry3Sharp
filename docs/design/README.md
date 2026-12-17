@@ -75,6 +75,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
+| [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md) | Raw-size budget of the alpha wrap: correcting the estimate with the real count (draft, #2430) |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
 | [VARIFOLD_CREASE_INPUT.md](VARIFOLD_CREASE_INPUT.md) | Design (opt-in): varifold creases as the input of the sharp-feature pass on unwelded soups, where the dihedral finds none: a point query at the crease points replacing `near_miter`, radius in alphas; built: unwelded, T-junction, duplicated and flipped soups at the ceiling, jittered ones at the oracle (fitted vertex planes), 7-21 % of the wrap |
 | [PASSAGE_WRAP.md](PASSAGE_WRAP.md) | Clearance-certified wrapping (`PassageWrap`) for open bores/channels |
