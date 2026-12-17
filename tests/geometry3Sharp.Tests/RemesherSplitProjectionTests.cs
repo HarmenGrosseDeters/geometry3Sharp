@@ -76,3 +76,70 @@ namespace geometry3Sharp.Tests
         }
     }
 }
+
+namespace geometry3Sharp.Tests
+{
+    // The thresholds of the split guard (#2994, ops review): a projected new vertex stays where it is while every ring triangle has quality of at least
+    // Remesher's DegenerateFlipQuality (1e-6), and goes back to the midpoint below it. Pinned with a hand-built split (the projection target moves the new vertex next to C).
+    public class RemesherSplitProjectionThresholdTests
+    {
+        sealed class FixedTarget : IProjectionTarget
+        {
+            public Vector3d To;
+            public Vector3d Project(Vector3d p, int id = -1) => To;
+        }
+
+        sealed class SplitProbe : Remesher
+        {
+            public SplitProbe(DMesh3 m) : base(m) { }
+            public int SplitEdgeNow(int e)
+            {
+                Index2i ev = mesh.GetEdgeV(e);
+                mesh.SplitEdge(e, out DMesh3.EdgeSplitInfo info);
+                update_after_split(e, ev.a, ev.b, ref info);
+                return info.vNew;
+            }
+        }
+
+        // A(0,0,0) B(1,0,0) C(0.5,0.5,0) D(0.5,-0.5,0): the edge AB is split, its midpoint (0.5,0,0); the projection puts the new vertex at C + (0,-eps,0), so the two triangles
+        // at C get quality of about 1.7 eps and the two at D stay good
+        static Vector3d Run(double eps, double minQuality)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(1, 0, 0)), c = m.AppendVertex(new Vector3d(0.5, 0.5, 0)), d = m.AppendVertex(new Vector3d(0.5, -0.5, 0));
+            m.AppendTriangle(a, b, c); m.AppendTriangle(b, a, d);
+            var r = new SplitProbe(m) { MinTriangleQuality = minQuality, ProjectionMode = Remesher.TargetProjectionMode.Inline };
+            r.SetProjectionTarget(new FixedTarget { To = new Vector3d(0.5, 0.5 - eps, 0) });
+            int e = m.FindEdge(a, b);
+            int vNew = r.SplitEdgeNow(e);
+            return m.GetVertex(vNew);
+        }
+
+        [Theory]
+        [InlineData(1e-4)]       // quality about 2e-4: above 1e-6, below 1e-3: stays projected (kills a threshold of 1e-3)
+        [InlineData(5e-6)]       // about 8e-6: stays projected
+        public void QualityAbove1e6_StaysProjected(double eps)
+        {
+            Vector3d p = Run(eps, 0.2);
+            Assert.Equal(0.5 - eps, p.y, 12);
+        }
+
+        [Theory]
+        [InlineData(1e-7)]       // about 1.7e-7: below 1e-6, above 1e-9: goes back to the midpoint (kills a threshold of 1e-9)
+        [InlineData(1e-8)]
+        [InlineData(1e-12)]
+        public void QualityBelow1e6_GoesBackToTheMidpoint(double eps)
+        {
+            Vector3d p = Run(eps, 0.2);
+            Assert.Equal(0.0, p.y, 12);
+            Assert.Equal(0.5, p.x, 12);
+        }
+
+        [Fact]
+        public void MinTriangleQualityZero_KeepsTheProjection()
+        {
+            Vector3d p = Run(1e-8, 0.0);
+            Assert.Equal(0.5 - 1e-8, p.y, 12);
+        }
+    }
+}

@@ -52,7 +52,7 @@ jobs:
         run: |
           set -o pipefail
           dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-            --filter "FullyQualifiedName~LigniteEpochDigTests&(FullyQualifiedName~Canary|FullyQualifiedName~MixedDifference)" \
+            --filter "FullyQualifiedName~LigniteStress.LigniteEpochDigTests&(FullyQualifiedName~.Canary_|FullyQualifiedName~.MixedDifference_)" \
             --logger "console;verbosity=normal" 2>&1 | tee canary.txt
           # a filter that matches nothing must not pass: the three procedural tests have to run
           n=$(grep -oE 'Total( tests)?: *[0-9]+' canary.txt | grep -oE '[0-9]+$' | tail -1)
@@ -72,7 +72,7 @@ jobs:
           set -o pipefail
           export G3_EPOCH_DIR="$RUNNER_TEMP/epochs"
           dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build \
-            --filter "FullyQualifiedName~Real_Hambach_EpochDig" --logger "console;verbosity=detailed" 2>&1 | tee epoch-dig.txt
+            --filter "FullyQualifiedName~LigniteStress.LigniteEpochDigTests.Real_Hambach_EpochDig" --logger "console;verbosity=detailed" 2>&1 | tee epoch-dig.txt
           n=$(grep -oE 'Total( tests)?: *[0-9]+' epoch-dig.txt | grep -oE '[0-9]+$' | tail -1)
           test "${n:-0}" -ge 1 || { echo "the epoch dig filter matched ${n:-0} tests, expected 1"; exit 1; }
           { echo '```'; grep -E "E2 tiles|H1.0|window|epoch dig|per year|Passed|Failed" epoch-dig.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
