@@ -173,7 +173,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -195,6 +195,26 @@ namespace g3
         public bool AllowZeroAreaLockedFlips = false;
         /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
         public int ZeroAreaLockedFlips;
+        /// <summary>
+        /// a zero-length edge (both ends at exactly the same position; fixed ends and a locked edge are allowed, an edge held in LockedEdges or
+        /// RuleLockedEdges is not, nor is a vertex with an edge there) is removed by merging its end a into b: the triangles at a move to b, those
+        /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
+        /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
+        /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
+        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
+        /// </summary>
+        public bool AllowZeroVolumePocketRemoval = false;
+        /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
+        public int ZeroLengthEdgesMerged;
+        /// <summary>
+        /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
+        /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is in doubles and only refuses (it never commits an edit): the added down-facing area has to exceed the removed one by more than the rounding error of both sums, so a retriangulation that keeps the area is not refused. The decision is per edit; the rest of the repair continues, so a fold-free
+        /// result costs no cut. Default false: output as before, bit for bit.
+        /// </summary>
+        public bool RejectFoldingEdits = false;
+        /// <summary> edits refused under RejectFoldingEdits </summary>
+        public int FoldEditsRejected;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -291,14 +311,14 @@ namespace g3
         /// <summary>
         /// the budget grows with the work (RC4a, owner 2026-11-17): the effective budget is MaxPairTests times
         /// min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth), D the initial defects (intersecting pairs, degenerate
-        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 100 D), 20M). A repair that finished within
+        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 250 D), 20M) (the scale was 50000, 100 D, until #2763: owner 2026-12-16, measured on real models that needed 1.03 to 1.6 times the budget they had). A repair that finished within
         /// MaxPairTests is unchanged, bit for bit (the budget is only compared with the count). Measured on the abc-chained
         /// cases that reached 5M: unions and intersections of a model with its 1-ulp copy needed 64 to 83 pair tests per
         /// defect and at most 12.7M to finish clean (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
         /// where more pair tests buy nothing: unlimited, a difference that ends empty and clean at any budget took 112M pair
         /// tests and 60 s. 0 or less: no growth
         /// </summary>
-        public double PairTestsDefectScale = 50000;
+        public double PairTestsDefectScale = 20000;
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
         /// <summary>
@@ -1069,7 +1089,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
-            ZeroAreaLockedFlips = 0;
+            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -1426,7 +1446,7 @@ namespace g3
         void repair_passes(ref List<Index2i> pairs, ref List<int> bad)
         {
             for (int pass = 0; pass < MaxPasses && SearchWithoutPasses == false && (pairs.Count > 0 || bad.Count > 0); ++pass) {
-                int edits = Collapses + Flips + Moves + Zips;
+                int edits = Collapses + Flips + Moves + Zips + ZeroLengthEdgesMerged;
                 // after the first pass, only where the mesh changed since (elsewhere the same edits would fail again)
                 HashSet<int> retry = (pass > 0) ? changed : null;
                 changed = new HashSet<int>();
@@ -1447,7 +1467,7 @@ namespace g3
                 }
                 // (no edit adds an intersecting pair: without pairs there are none to find)
                 if (pairs.Count > 0) {
-                    if (Collapses + Flips + Moves + Zips > edits)
+                    if (Collapses + Flips + Moves + Zips + ZeroLengthEdgesMerged > edits)
                         pairs = intersecting_pairs();
                     foreach (Index2i p in pairs) {
                         if (stopped)
@@ -1461,7 +1481,7 @@ namespace g3
                     pairs = intersecting_pairs();
                 }
                 bad = degenerate_triangles();
-                if (Collapses + Flips + Moves + Zips == edits || EvaluationLimitReached)
+                if (Collapses + Flips + Moves + Zips + ZeroLengthEdgesMerged == edits || EvaluationLimitReached)
                     break;
             }
         }
@@ -4859,6 +4879,11 @@ namespace g3
             recordPairs.Clear();
             lastEvalCached = false;
             rejectedBy = RejectNoGain;
+            if (RejectFoldingEdits && edit_adds_down_facing()) {
+                // (a refused edit returns before diag_note: the diagnostics do not count it; FoldEditsRejected does)
+                FoldEditsRejected++;
+                return false;
+            }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
@@ -4870,6 +4895,58 @@ namespace g3
                 recordAt = meshEdits;
             }
             return accepted;
+        }
+
+        // (RejectFoldingEdits: the added triangles at their proposed corners, the removed ones at their stored corners)
+        bool edit_adds_down_facing()
+        {
+            var add = new Triangle3d[added.Count];
+            for (int i = 0; i < add.Length; ++i)
+                add[i] = triangle(added[i]);
+            var rem = new Triangle3d[removed.Count];
+            for (int i = 0; i < rem.Length; ++i) {
+                Index3i r = Mesh.GetTriangle(removed[i]);
+                rem[i] = new Triangle3d(Mesh.GetVertex(r.a), Mesh.GetVertex(r.b), Mesh.GetVertex(r.c));
+            }
+            return AddsDownFacingTriangle(add, rem);
+        }
+
+        // (strictly down-facing: the exact orientation of the xy projection is clockwise, ie the normal has a negative z; vertical and degenerate triangles are not)
+        static bool IsDownFacing(ref Triangle3d t)
+        {
+            return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
+        }
+
+        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles); mag is the sum of the absolute products it was made from
+        // (the scale of the rounding error of the area, which cancels in a thin triangle)
+        static double DownArea(Triangle3d[] ts, out bool any, out double mag)
+        {
+            any = false;
+            mag = 0;
+            double sum = 0;
+            for (int i = 0; i < ts.Length; ++i) {
+                if (IsDownFacing(ref ts[i]) == false)
+                    continue;
+                any = true;
+                double p = (ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y), q = (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x);
+                sum -= 0.5 * (p - q);
+                mag += 0.5 * (Math.Abs(p) + Math.Abs(q));
+            }
+            return sum;
+        }
+
+        // an edit adds down-facing area (RejectFoldingEdits): the added triangles have a down-facing one and more down-facing xy area than the removed ones, which
+        // keeps a sliver that was already down-facing from excusing a large new overhang. The areas are doubles: the added area has to exceed the removed one by
+        // more than the rounding error of both (16 units in the last place of the sum of the products they are made of), so a retriangulation that keeps the
+        // down-facing area (a flip of a flat bottom, at any coordinates) is not refused for the rounding of its two sums
+        // (16 units is a rigorous bound of the rounding of the sums for up to about 12 down-facing triangles per side; a larger star may err either way, a false refusal or a growth just above the tolerance passing)
+        internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
+        {
+            double a = DownArea(added, out bool anyAdded, out double magA);
+            if (anyAdded == false)
+                return false;
+            double r = DownArea(removed, out bool anyRemoved, out double magR);
+            return anyRemoved == false || a > r + 16 * 1.1102230246251565e-16 * (magA + magR);
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
@@ -5465,11 +5542,132 @@ namespace g3
             return Mesh.IsBoundaryEdge(eid) || Mesh.IsBoundaryVertex(a) == false;
         }
 
+        // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
+        bool try_merge_zero_length(int a, int b)
+        {
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int x in Mesh.VtxVerticesItr(a))
+                    if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
+                        return false;
+            }
+            begin_edit();
+            var ta = new List<int>(Mesh.VtxTrianglesItr(a));
+            var taSet = new HashSet<int>(ta);
+            foreach (int t in ta) removed.Add(t);
+            var candidates = new List<Index3i>();
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
+                if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
+                candidates.Add(n);
+            }
+            // (a coincident pair: a candidate (b, x, y) and a triangle at b on the same three vertices; they share the edge x-y, found by its edge, so their
+            // orientations are opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
+            var dead = new bool[candidates.Count];
+            var existingDead = new HashSet<int>();
+            for (int i = 0; i < candidates.Count; ++i) {
+                Index3i n = candidates[i];
+                int k = n.a == b ? 0 : n.b == b ? 1 : 2;
+                int exy = Mesh.FindEdge(n[(k + 1) % 3], n[(k + 2) % 3]);
+                if (exy < 0) continue;
+                Index2i xt = Mesh.GetEdgeT(exy);
+                foreach (int t in new[] { xt.a, xt.b }) {
+                    if (t == DMesh3.InvalidID || taSet.Contains(t) || existingDead.Contains(t)) continue;
+                    Index3i tv = Mesh.GetTriangle(t);
+                    if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }
+                }
+            }
+            // (the pair that goes with a removes the edges of its triangles at b too: b-x, b-y and x-y; a locked one stays, as every edit keeps them)
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int t in existingDead) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k) {
+                        long key = LockedKey(tv[k], tv[(k + 1) % 3]);
+                        if ((LockedEdges != null && LockedEdges.Contains(key)) || (RuleLockedEdges != null && RuleLockedEdges.Contains(key)))
+                            return false;
+                    }
+                }
+            }
+            foreach (int t in existingDead) removed.Add(t);
+            for (int i = 0; i < candidates.Count; ++i)
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+            // (the edges x-y of the candidates keep their triangle on the other side with the same direction; only the edges b-x are new: the link check below covers them)
+            // (nothing added: the star of b would vanish, with a closed component of its own at times: not a merge)
+            if (added.Count == 0) return false;
+            // the triangles at b after the edit must close one cycle around b (every b-x edge then has one triangle per direction; an input vertex on the rim or a bowtie, a direction used twice, or a merge that splits the link in two is refused)
+            {
+                var next = new Dictionary<int, int>();
+                int links = 0;
+                bool ok = true;
+                void Link(Index3i t) {
+                    int k = t.a == b ? 0 : t.b == b ? 1 : 2;
+                    int u = t[(k + 1) % 3], v = t[(k + 2) % 3];
+                    ++links;
+                    if (next.ContainsKey(u)) ok = false; else next[u] = v;
+                }
+                foreach (int t in Mesh.VtxTrianglesItr(b))
+                    if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                foreach (Index3i t in added) Link(t);
+                if (ok) {
+                    int start = -1;
+                    foreach (var kv in next) { start = kv.Key; break; }
+                    int cur = start, steps = 0;
+                    do {
+                        if (next.TryGetValue(cur, out int nx) == false) { ok = false; break; }
+                        cur = nx; ++steps;
+                    } while (cur != start && steps <= links);
+                    if (ok && steps != links) ok = false;
+                }
+                if (ok == false) return false;
+            }
+            if (improves(0, 0, true) == false)
+                return false;
+            Vector3d pa = Mesh.GetVertex(a);
+            var old = new List<Index3i>();
+            var references = save_references(removed);
+            foreach (int t in removed) { old.Add(Mesh.GetTriangle(t)); remove_triangle(t); }
+            var tids = new List<int>();
+            foreach (Index3i t in added) {
+                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0) {
+                    foreach (int u in tids) remove_triangle(u);
+                    for (int j = 0; j < old.Count; ++j) {
+                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
+                        if (back >= 0) { mark_dirty(back); restore_reference(back, references[j]); }
+                    }
+                    return false;
+                }
+                tids.Add(tid);
+                mark_dirty(tid);
+            }
+            if (Mesh.GetVtxEdgeCount(a) == 0) {
+                if (atPosition != null) position_remove(a, pa);
+                Mesh.RemoveVertex(a);
+            }
+            // (a vertex that lost all its triangles with the pair is not kept)
+            foreach (Index3i t in old)
+                for (int k = 0; k < 3; ++k)
+                    if (t[k] != a && Mesh.IsVertex(t[k]) && Mesh.GetVtxEdgeCount(t[k]) == 0) {
+                        if (atPosition != null) position_remove(t[k], Mesh.GetVertex(t[k]));
+                        Mesh.RemoveVertex(t[k]);
+                    }
+            touched.Add(b);
+            addedIds.AddRange(tids);
+            commit_drift();
+            ZeroLengthEdgesMerged++;
+            return true;
+        }
+
+        internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
+
         // contract edge (a, b): b is kept, at position p
         [MethodImpl(JitHints.Optimize)]
         bool try_collapse(int a, int b, Vector3d p)
         {
             int eid = Mesh.FindEdge(a, b);
+            // (the merge first; where it refuses, the plain contraction below gets its turn, so, edit by edit, the option does no worse than the default; the final counts are not guaranteed to be better)
+            if (AllowZeroVolumePocketRemoval && eid >= 0 && stopped == false && IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b))
+                return true;
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))

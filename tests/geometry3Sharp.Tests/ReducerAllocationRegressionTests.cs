@@ -104,6 +104,15 @@ namespace geometry3Sharp.Tests
             Assert.True(allocated <= 16 * 1024, $"Expected <= 16 KB (one net48 quantum), got {allocated} B");
 #else
             Assert.Equal(0L, allocated);
+            // every measured run of the loop allocates nothing, after the warm-up above (#2953)
+            Assert.Equal(0L, AllocationProbe.Measure(() => {
+                for (int i = 0; i < 200; ++i) {
+                    Reducer.TrianglesTouch(tree, trisMiss);
+                    Reducer.TrianglesTouch(tree, trisHit);
+                    Reducer.TetrahedraMeet(tree, cornersMiss, facesMiss);
+                    Reducer.TetrahedraMeet(tree, cornersEnclose, emptyFaces);
+                }
+            }, 3).Max);
 #endif
         }
 

@@ -360,7 +360,7 @@ namespace gs
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
             return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads,
-                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField };
+                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false };
         }
 
         const int DeviationSamples = 20000;

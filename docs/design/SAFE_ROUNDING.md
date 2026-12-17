@@ -482,8 +482,8 @@ a vertex of valence 3 instead of the weld.
   hash gate (`profile --repeat 1 --safe-rounding`, 263 runs) reaches it nowhere and stays identical.
 - **The budget grows with the defects** (RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md, owner 2026-11-17;
   `PairTestsDefectScale`, `PairTestsMaxGrowth`; `RoundingPairTestsDefectScale`, `RoundingPairTestsMaxGrowth`): the
-  effective budget is `MaxPairTests` times min(max(1, D / 50000), 4), D the initial defects (intersecting pairs,
-  degenerate triangles, contacts the rounding made), so min(max(5M, 100 D), 20M) with the defaults. Both are settable on every caller:
+  effective budget is `MaxPairTests` times min(max(1, D / 20000), 4), D the initial defects (intersecting pairs,
+  degenerate triangles, contacts the rounding made), so min(max(5M, 250 D), 20M) with the defaults (the scale was 50000 until #2763, owner 2026-12-16). Both are settable on every caller:
   `RoundingPairTestsDefectScale` / `RoundingPairTestsMaxGrowth` on `ExactMeshBoolean`, `MeshRobustRepair` and `ExactMeshImprint`,
   `--rounding-defect-scale` / `--rounding-max-growth` in g3cli (`boolean`, `resolve`, `repair`). It never lowers the
   budget, and the budget is only compared with the count, so a repair that finished within `MaxPairTests` is unchanged,
