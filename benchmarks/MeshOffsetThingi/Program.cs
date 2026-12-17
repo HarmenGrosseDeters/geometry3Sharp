@@ -147,6 +147,7 @@ static class Program
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
                 if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified && res.TriangleCount <= 1000000) RulesProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
@@ -410,6 +411,45 @@ static class Program
         row["hd_ms"] = deadline.ElapsedMilliseconds;
         row["hd_over_d"] = hd.UpperBound / d;
         row["hd_converged"] = hd.Converged;
+    }
+
+    // #2623, check 1 of docs/design/MESH_OFFSET_ALGORITHM.md section 9 (PROBE BRANCH, never merged): the contouring rules against the grid. Plain run again (the identity check),
+    // then QEFCellMargin 0.001 (I1), no area floor (I2), no self-intersection resolve (I3) and the global half cell with the original absolute tolerance (control); the counters of the plain contouring
+    static void RulesProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        double dd = Math.Abs(signedDistance);
+        DualContouring dc0 = op.ProbeLastDc;
+        if (dc0 != null) { row["rp_clamped_face_vertices"] = dc0.ClampedFaceVertices; row["rp_forced_diagonals"] = dc0.ForcedDiagonals; row["rp_transition_errors"] = dc0.TransitionErrors; row["rp_face_vertices"] = dc0.FaceVertices; row["rp_resolve_found"] = dc0.SelfIntersectionsFound; }
+        Func<string, Action<MeshOffset>, double, bool> run = (name, set, relCell) => {
+            var sw = Stopwatch.StartNew();
+            try {
+                var o = new MeshOffset(new DMesh3(input), signedDistance);
+                if (relCell > 0) o.RelativeCellSize = relCell;
+                o.BandTolerance = op.BandTolerance > 0 ? op.BandTolerance : 0.5 * op.UsedCellSize;
+                set(o);
+                o.Compute();
+                row["rp_" + name + "_status"] = o.ResultStatus.ToString();
+                if (o.ResultStatus == MeshOffset.Status.Success && o.Result != null) {
+                    row["rp_" + name + "_dev_over_d"] = o.BandDeviation / dd; row["rp_" + name + "_unc"] = o.UncertifiedTriangles; row["rp_" + name + "_tris"] = o.Result.TriangleCount;
+                    row["rp_" + name + "_cert"] = o.BandCertified; row["rp_" + name + "_free"] = o.SelfIntersectionFree;
+                }
+                row["rp_" + name + "_ms"] = sw.ElapsedMilliseconds;
+            } catch (Exception e) { row["rp_" + name + "_error"] = e.GetType().Name; }
+            return true;
+        };
+        // the canary with a known result: the tilted cube of the fallback tests (inset 0.4, tolerance 0.036): the plain cell 0.1 is uncertified, the half cell certifies
+        {
+            var gen = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, 1.5 * Vector3d.One) }; gen.Generate();
+            DMesh3 cube = gen.MakeDMesh(); MeshTransforms.Rotate(cube, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 53));
+            var a = new MeshOffset(new DMesh3(cube), -0.4) { BandTolerance = 0.036 }; a.Compute();
+            var b = new MeshOffset(new DMesh3(cube), -0.4) { BandTolerance = 0.036, RelativeCellSize = 0.125 }; b.Compute();
+            row["rp_canary_plain_cert"] = a.BandCertified; row["rp_canary_plain_tris"] = a.Result?.TriangleCount ?? 0; row["rp_canary_half_cert"] = b.BandCertified; row["rp_canary_half_tris"] = b.Result?.TriangleCount ?? 0;
+        }
+        run("base", (o) => { }, 0);
+        run("i1", (o) => o.ProbeQefMargin = 0.001, 0);
+        run("i2", (o) => o.ProbeNoAreaFloor = true, 0);
+        run("i3", (o) => o.ProbeSkipResolve = true, 0);
+        run("ctl", (o) => { }, 0.5 * op.RelativeCellSize);
     }
 
     static string Head(string s)
