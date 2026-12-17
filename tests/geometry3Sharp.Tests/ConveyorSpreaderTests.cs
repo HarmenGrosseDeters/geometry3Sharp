@@ -2998,6 +2998,22 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
+        {
+            // a 400 m dump bench at z 100 beside a pit 100 m deep (lignite 72 h runs, doc 9.13i: Absetzer_2 dumps into a pit 139 m below its planum and
+            // its bench holds ~1.37M loose m3, while the 25 m x 60 m model strip is 630k): the planned move must wait for the measured room
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y < 960.0 ? 0.0 : 100.0);
+            var line = new List<Vector2> { new Vector2(300f, 1000f), new Vector2(700f, 1000f) };
+            double measured = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: false);
+            double model = 400.0 * 25.0 * 60.0;
+            Assert.True(measured > 2.0 * model, $"measured {measured:F0} vs model {model:F0}");
+            Assert.Equal(measured, AutoMineCoordinator.ShiftCapacityLooseM3(true, measured, model));
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(false, measured, model));   // --old-strip-capacity
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, double.NaN, model));   // not measured yet
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, 0.0, model));   // a bench with no room keeps the model strip
+        }
+
+        [Fact]
         public void TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe()
         {
             // a level bench floor (z 70) with a 30 m face rising 3 m beside the crawler line (lignite 72 h runs: a 22 m station step at the face toe

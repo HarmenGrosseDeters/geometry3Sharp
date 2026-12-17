@@ -25,7 +25,7 @@ sealed class SprSample
     public bool Down;
     public double Pending, Buffer, ReceivedBank, PlacedLoose, DumpedLoose, StalledS, Planum;
     public int Shifts;
-    public double BenchLength, BenchDist;
+    public double BenchLength, BenchDist, StripCapacity = double.NaN;
     /// <summary> fill room (loose m3) in reach of the bench: AutoMineCoordinator.DumpRoomM3 on the current ground; NaN = not measured at this instant </summary>
     public double RoomLoose = double.NaN;
     /// <summary> ground height at the discharge tip minus the median ground height on a 35 m ring round it (cone or volcano mound: large) </summary>

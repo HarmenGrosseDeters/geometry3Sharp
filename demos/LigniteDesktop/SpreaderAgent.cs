@@ -137,6 +137,8 @@ namespace LigniteDesktop
         public double LooseSinceShiftM3 { get; private set; }
         public void NoteDumpBenchMoved() { LooseSinceShiftM3 = 0.0; _auditBsw = null; _auditSp = null; }
         public const double PlannedShiftFraction = 0.9;
+        /// <summary> Fill room (loose m3) of the dump strip measured along the bench when it was set up or last moved (<see cref="AutoMineCoordinator.DumpRoomM3"/>); NaN until measured. A deep dump into a pit holds far more than the 25 m strip model (concept doc 9.13i). </summary>
+        public double MeasuredStripLooseM3 { get; set; } = double.NaN;
         public bool PlannedShiftDue(double stripCapacityLooseM3) => stripCapacityLooseM3 > 0 && LooseSinceShiftM3 >= PlannedShiftFraction * stripCapacityLooseM3;
         public const double StuckShiftAfterSeconds = 900.0;
         public bool IsStuckForShift => NoRoomStreakSeconds >= StuckShiftAfterSeconds;
