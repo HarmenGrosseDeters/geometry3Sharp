@@ -181,8 +181,8 @@ namespace geometry3Sharp.Tests
                     string why = MeshRobustRepair.NotCleanReason(m);
                     if (why.Length > 0 && !why.StartsWith("self-intersections", StringComparison.Ordinal) && !(why == "degenerate triangles" && MinTriangleArea(m) <= TinyArea))
                         list.Add($"chunk ({cx},{cy}) not clean: {why}");
-                    if (cx < reg.Item3) { if (!ExactDigWorld.SeamsAgree(m, w.ChunkMesh(cx + 1, cy), true, (cx + 1) * ExactDigWorld.ChunkCells + 0.5, out string d)) list.Add($"seam x ({cx},{cy})|({cx + 1},{cy}): {d}"); }
-                    if (cy < reg.Item4) { if (!ExactDigWorld.SeamsAgree(m, w.ChunkMesh(cx, cy + 1), false, (cy + 1) * ExactDigWorld.ChunkCells + 0.5, out string d)) list.Add($"seam y ({cx},{cy})|({cx},{cy + 1}): {d}"); }
+                    if (cx < reg.Item3) { if (!w.SeamsAgreeWorld(m, w.ChunkMesh(cx + 1, cy), true, (cx + 1) * ExactDigWorld.ChunkCells + 0.5, cy, cy * ExactDigWorld.ChunkCells, (cy + 1) * ExactDigWorld.ChunkCells, null, out string d)) list.Add($"seam x ({cx},{cy})|({cx + 1},{cy}): {d}"); }
+                    if (cy < reg.Item4) { if (!w.SeamsAgreeWorld(m, w.ChunkMesh(cx, cy + 1), false, (cy + 1) * ExactDigWorld.ChunkCells + 0.5, cx, cx * ExactDigWorld.ChunkCells, (cx + 1) * ExactDigWorld.ChunkCells, null, out string d)) list.Add($"seam y ({cx},{cy})|({cx},{cy + 1}): {d}"); }
                 }
             return list;
         }
