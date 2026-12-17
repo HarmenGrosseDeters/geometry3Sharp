@@ -89,6 +89,50 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        // PROBE #2430 (never merge): the seven wrap budget configurations of the pre-registered kill rule in one row per model
+        try {
+            var aTree = new DMeshAABBTree3(mesh, true);
+            var configs = new (int budget, bool two)[] { (0, false), (100000, false), (100000, true), (200000, false), (200000, true), (400000, false), (400000, true) };
+            foreach (var cfg in configs) {
+                string k = "c" + cfg.budget / 1000 + (cfg.two ? "t_" : "o_");
+                var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapMaxEstimatedTriangles = cfg.budget, WrapTwoPassBudget = cfg.two };
+                var swc = Stopwatch.StartNew();
+                bool okc = rp.Apply();
+                row[k + "ms"] = swc.ElapsedMilliseconds;
+                row[k + "ok"] = okc;
+                row[k + "path"] = rp.ResultPath.ToString();
+                DMesh3 rm = rp.Mesh;
+                row[k + "tris_out"] = rm?.TriangleCount ?? 0;
+                row[k + "hash"] = rm == null ? "" : HashMesh(rm);
+                if (rp.AlphaWrap != null) {
+                    row[k + "wrap_raw"] = rp.AlphaWrapTriangles;
+                    row[k + "est"] = rp.AlphaWrap.EstimatedTriangles;
+                    row[k + "coarsening"] = rp.AlphaWrapCoarsening;
+                    row[k + "alpha_rel"] = rp.AlphaWrap.UsedAlpha / diag;
+                    row[k + "offset_rel"] = rp.AlphaWrap.UsedOffset / diag;
+                    foreach (var key in new[] { "budget_pass1_triangles", "budget_pass2", "budget_pass2_stopped" })
+                        if (rp.AlphaWrap.Counts.TryGetValue(key, out long cv)) row[k + key] = cv;
+                    if (rp.AlphaWrap.Result != null) row[k + "rawhash"] = HashMesh(rp.AlphaWrap.Result);
+                }
+                if (rm != null && rm.TriangleCount > 0) {
+                    double area = 0, far = 0, d2cut = 1e-3 * diag * 1e-3 * diag;
+                    foreach (int tid in rm.TriangleIndices()) {
+                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; rm.GetTriVertices(tid, ref a, ref b, ref c);
+                        double ar = Vector3d.Cross(b - a, c - a).Length * 0.5;
+                        area += ar;
+                        aTree.FindNearestTriangle((a + b + c) / 3, out double dsq);
+                        if (dsq > d2cut) far += ar;
+                    }
+                    row[k + "far_1e3"] = area > 0 ? far / area : 0.0;
+                    row[k + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(rm, true));
+                }
+            }
+            Emit(row, "d2probe");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+        }
+        return 0;
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -130,6 +174,14 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    static string HashMesh(DMesh3 m)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); foreach (double d in new[] { p.x, p.y, p.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(d)) * 1099511628211UL; }
+        foreach (int t in m.TriangleIndices()) { Index3i tr = m.GetTriangle(t); h = (h ^ (ulong)tr.a) * 1099511628211UL; h = (h ^ (ulong)tr.b) * 1099511628211UL; h = (h ^ (ulong)tr.c) * 1099511628211UL; }
+        return h.ToString("X16");
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
