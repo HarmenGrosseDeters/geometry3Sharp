@@ -3603,6 +3603,23 @@ namespace geometry3Sharp.Tests
             Assert.True(coord.IsActive, msg);
             Assert.Null(MineInvariants.BeltGeometry(net, store));
         }
+
+        /// <summary> The same start-up with the network plan on (opt-in): the hub seeds that the sequential grading leaves at 19-24 deg. </summary>
+        [Theory]
+        [InlineData(1, 0.12, 0.05)]
+        [InlineData(3, -0.10, 0.10)]
+        [InlineData(4, 0.16, -0.06)]
+        public void StartUpOnAHillside_WithTheNetworkPlan_EveryBeltIsWithinTheLimit(int seed, double tiltX, double tiltY)
+        {
+            var store = MineTestTerrain.TerracedPit(seed, tiltX, tiltY);
+            store.UseNetworkPlan = true;
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            string msg = coord.BuildAndStart(store, net, 3, 2, LigniteInvariantTests.Opts());
+            Assert.True(coord.IsActive, msg);
+            Assert.True(net.HeightPlan == null || net.HeightPlan.Feasible, net.HeightPlan == null ? "" : string.Join(";", net.HeightPlan.Cycle));
+            Assert.Null(MineInvariants.BeltGeometry(net, store));
+        }
     }
 
     /// <summary> The network height solve (pure function): feasibility with a named cycle, ground left alone where feasible, cone around a pin, hubs, side-by-side spurs, order and scale invariance. </summary>
@@ -3813,8 +3830,10 @@ namespace geometry3Sharp.Tests
             // the profile follows the ground where the ground is gentle: not flattened to one height
             var pa = r.Profiles[a.Item2];
             Assert.True(pa.z.Max() - pa.z.Min() > 20.0, $"range {pa.z.Max() - pa.z.Min()}");
-            // vertices: one per sample, joint ends shared (root + samples of a, b, c minus 2 shared joint vertices)
-            Assert.True(1 + r.Profiles.Values.Sum(v => v.pts.Count) - 2 == r.Vertices, $"vertices {r.Vertices} vs {r.Profiles.Values.Sum(v => v.pts.Count)}");
+            // the 7 m pad: at the joint each belt holds the joint height at the point 7 m before it
+            var pb = r.Profiles[b.Item2]; var pc = r.Profiles[c.Item2];
+            Assert.Equal(za, pa.z[pa.z.Count - 2], 9); Assert.Equal(zb, pb.z[1], 9); Assert.Equal(zc, pc.z[1], 9);
+            Assert.InRange(Vector2.Distance(pa.pts[pa.pts.Count - 2], pa.pts[pa.pts.Count - 1]), 6.9, 7.1);
         }
 
         [Fact]
@@ -3825,10 +3844,9 @@ namespace geometry3Sharp.Tests
             var r = NetworkPlan.Plan(st, new[] { a });
             Assert.True(r.Feasible);
             var (pts, z) = r.Profiles[a.Item2];
-            bool old = TerrainPlanner.UseNetworkPlan;
-            try {
-                TerrainPlanner.UseNetworkPlan = true;
-                st.SetBeltPlan(a.Item2, z);
+            {
+                st.UseNetworkPlan = true;
+                st.SetBeltPlan(a.Item2, pts, z);
                 TerrainPlanner.GradeBeltLine(st, a.Item2);
                 // mid-line samples (away from the 6 m corridor ends) lie at the planned height
                 for (int i = 1; i < pts.Count - 1; ++i) Assert.InRange(st.SampleHeight(pts[i].X, pts[i].Y), z[i] - 0.6, z[i] + 0.6);
@@ -3837,7 +3855,7 @@ namespace geometry3Sharp.Tests
                 double before = st.SampleHeight(pts[k].X, pts[k].Y);
                 TerrainPlanner.GradeBeltLine(st, a.Item2);
                 Assert.Equal(before, st.SampleHeight(pts[k].X, pts[k].Y), 1);
-            } finally { TerrainPlanner.UseNetworkPlan = old; }
+            }
         }
 
         [Fact]

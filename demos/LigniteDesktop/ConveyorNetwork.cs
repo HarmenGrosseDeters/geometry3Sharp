@@ -588,7 +588,7 @@ namespace LigniteDesktop
             foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
             HeightPlan = NetworkPlan.Plan(store, belts);
             store.ClearBeltPlans();
-            if (TerrainPlanner.UseNetworkPlan && HeightPlan.Feasible) foreach (var kv in HeightPlan.Profiles) store.SetBeltPlan(kv.Key, kv.Value.z);
+            if (store.UseNetworkPlan && HeightPlan.Feasible) foreach (var kv in HeightPlan.Profiles) store.SetBeltPlan(kv.Key, kv.Value.pts, kv.Value.z);
         }
 
         /// <summary>

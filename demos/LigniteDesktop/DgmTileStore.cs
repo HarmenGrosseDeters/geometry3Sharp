@@ -411,11 +411,13 @@ namespace LigniteDesktop
 
         // Planned heights of belt lines (NetworkPlan): a belt that has a plan is graded to it (and repaired to it), not to the ground clamped from where the neighbours left it.
         sealed class RefEq : IEqualityComparer<IReadOnlyList<Vector2>> { public bool Equals(IReadOnlyList<Vector2> x, IReadOnlyList<Vector2> y) => ReferenceEquals(x, y); public int GetHashCode(IReadOnlyList<Vector2> o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
-        readonly Dictionary<IReadOnlyList<Vector2>, List<double>> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, List<double>>(new RefEq());
-        /// <summary> the heights of the 15 m samples of this belt line as the network plan found them (same resampling as GradeBeltLine) </summary>
-        public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = new List<double>(z); }
+        readonly Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>(new RefEq());
+        /// <summary> the points of this belt line (15 m samples, joint pads, crossings) and their heights as the network plan found them </summary>
+        public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<Vector2> pts, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = (new List<Vector2>(pts), new List<double>(z)); }
+        /// <summary> belts that have a plan are graded to the plan (the network height solve); opt-in while it is measured (design note section 16) </summary>
+        public bool UseNetworkPlan { get; set; }
         public void ClearBeltPlans() => _beltPlans.Clear();
-        public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<double> z) { z = null; return line != null && _beltPlans.TryGetValue(line, out z); }
+        public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<Vector2> pts, out List<double> z) { pts = null; z = null; if (line == null || !_beltPlans.TryGetValue(line, out var pl)) return false; pts = pl.pts; z = pl.z; return true; }
 
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
         bool _enforcing;
