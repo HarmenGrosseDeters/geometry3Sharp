@@ -353,6 +353,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.RemainingFalseContacts);
         }
 
+        // completeness of the lock check (exact review of #2917, weak point: argued from one fixture): on two fixtures, whichever single edge is locked (either set),
+        // a merge that still happens (the twin pair is tried in both directions, so a lock at one twin only blocks one of them) keeps that edge
+        [Theory]
+        [InlineData(0)] [InlineData(1)]
+        public void WhicheverEdgeIsLocked_AMergeThatHappensKeepsIt(int fixture)
+        {
+            Func<DMesh3> make = fixture == 0 ? (Func<DMesh3>)(() => Pocket(1)) : () => ClosedTinyPocket(1, 0);
+            DMesh3 before = make();
+            var edges = new List<Index2i>();
+            foreach (int e in before.EdgeIndices()) { Index2i ev = before.GetEdgeV(e); edges.Add(new Index2i(ev.a, ev.b)); }
+            int refused = 0, merged = 0;
+            foreach (Index2i ed in edges)
+                foreach (bool rule in new[] { false, true }) {
+                    DMesh3 m = make();
+                    var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+                    var keys = new HashSet<long> { MeshRoundingRepair.LockedKey(ed.a, ed.b) };
+                    if (rule) r.RuleLockedEdges = keys; else r.LockedEdges = keys;
+                    r.Apply();
+                    if (r.ZeroLengthEdgesMerged == 0) { ++refused; continue; }
+                    ++merged;
+                    Assert.True(m.IsVertex(ed.a) && m.IsVertex(ed.b) && m.FindEdge(ed.a, ed.b) != DMesh3.InvalidID, "locked edge " + ed.a + "-" + ed.b + " (rule " + rule + ") was removed by a merge");
+                }
+            Assert.True(refused > 0 && merged > 0, "refused " + refused + " merged " + merged);
+        }
+
         [Fact]
         public void EdgeAtTheVanishingVertexInLockedEdges_StaysRefused()
         {

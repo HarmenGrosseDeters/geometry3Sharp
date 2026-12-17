@@ -89,6 +89,165 @@ namespace geometry3Sharp.Tests
             Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
         }
 
+        static TerrainDualContouring CloudWithVoid(double spacing, double voidSide)
+        {
+            var rnd = new Random(3);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += spacing)
+                for (double y = -100; y <= 100; y += spacing) {
+                    double px = x + (rnd.NextDouble() - 0.5) * spacing * 0.9, py = y + (rnd.NextDouble() - 0.5) * spacing * 0.9;
+                    if (Math.Abs(px) < voidSide / 2 && Math.Abs(py) < voidSide / 2) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            return t;
+        }
+
+        // #2974: an interior void of the cloud is reported (the guide's rule: voids up to about 8 spacings are bridged by the fit, wider ones leave a gap in the middle)
+        [Theory]
+        [InlineData(1.0, 8.0, false)]
+        [InlineData(1.0, 25.0, true)]
+        [InlineData(2.0, 16.0, false)]
+        [InlineData(2.0, 32.0, true)]
+        public void InteriorVoid_IsReportedOrBridgedByTheRule(double spacing, double side, bool reported)
+        {
+            TerrainDualContouring t = CloudWithVoid(spacing, side);
+            if (!reported) {
+                Assert.Equal(0, t.GapCells);
+                Assert.Empty(t.Gaps);
+                return;
+            }
+            Assert.True(t.GapCells > 0);
+            Assert.True(t.GapArea > 0 && t.GapArea < side * side);
+            double cell = Math.Sqrt(t.GapArea / t.GapCells);
+            Assert.InRange(cell, 0.9, 1.1);                          // the finest cell: 200 / GridResolution
+            Assert.True(t.Gaps[0].Width * t.Gaps[0].Height >= t.GapArea);
+            AxisAlignedBox2d g = t.Gaps[0];
+            Assert.True(g.Center.Distance(Vector2d.Zero) < 3 * spacing);        // the void's middle
+            Assert.True(g.Width < side && g.Height < side && g.Width > 0.5 * side);
+            // no triangle over the middle of the gap
+            var tree = new DMeshAABBTree3(t.Result, true);
+            Assert.Equal(DMesh3.InvalidID, tree.FindNearestHitTriangle(new Ray3d(new Vector3d(g.Center.x, g.Center.y, 1e4), new Vector3d(0, 0, -1))));
+            // the reported boxes lie inside the cloud's bounds (a gap is interior) and the report is reset by a second Compute()
+            Assert.True(g.Min.x > -100 && g.Max.x < 100 && g.Min.y > -100 && g.Max.y < 100);
+            int cells = t.GapCells, boxes = t.Gaps.Count;
+            double area = t.GapArea;
+            Assert.True(t.Compute());
+            Assert.Equal(cells, t.GapCells);
+            Assert.Equal(boxes, t.Gaps.Count);
+            Assert.Equal(area, t.GapArea);
+        }
+
+        // a round cloud with two voids of different size: the outside (corners, edge) is no gap, the largest gap is first
+        [Fact]
+        public void RoundCloudWithTwoVoids_ReportsOnlyTheVoids_LargestFirst()
+        {
+            var rnd = new Random(5);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    if (px * px + py * py > 95 * 95) continue;
+                    if (Math.Abs(px + 40) < 6 && Math.Abs(py + 30) < 6) continue;      // 12 m void
+                    if (Math.Abs(px - 30) < 11 && Math.Abs(py - 35) < 11) continue;    // 22 m void
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 100 };       // cells of 2 m
+            Assert.True(t.Compute());
+            Assert.InRange(Math.Sqrt(t.GapArea / t.GapCells), 1.8, 2.2);                             // GapArea = cells x cell^2
+            Assert.True(t.Gaps.Count >= 2);
+            Assert.True(t.Gaps[0].Center.Distance(new Vector2d(30, 35)) < 3);              // the 22 m void first (found last in scan order)
+            for (int k = 1; k < t.Gaps.Count; ++k) {                                       // the 12 m void leaves a few small pieces in its middle
+                Assert.True(t.Gaps[k].Center.Distance(new Vector2d(-40, -30)) < 6);
+                Assert.True(t.Gaps[k].Width * t.Gaps[k].Height <= t.Gaps[k - 1].Width * t.Gaps[k - 1].Height);
+            }
+            Assert.True(t.Gaps[0].Width * t.Gaps[0].Height > 10 * t.Gaps[1].Width * t.Gaps[1].Height / 2);
+            Assert.True(t.GapCells < 700);                           // the corners outside the disc (about 5000 cells) are not gaps
+        }
+
+        // a no-data notch cut into an edge of the cloud (data on both sides and below it) is outside, not an interior gap: it is reached only through the
+        // border seeds of its own side
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void NotchAtAnEdge_IsNoGap(int side)
+        {
+            var rnd = new Random(11);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    double u = (side == 0 || side == 1) ? px : py, v = (side == 0) ? py : (side == 1) ? -py : (side == 2) ? px : -px;
+                    if (Math.Abs(u) < 30 && v > 50) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.Equal(0, t.GapCells);
+            Assert.Empty(t.Gaps);
+        }
+
+        // two separated voids: GapCells is the sum over the gaps (not the last one)
+        [Fact]
+        public void TwoVoids_GapCellsIsTheSum()
+        {
+            var rnd = new Random(6);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    if (Math.Abs(px + 50) < 13 && Math.Abs(py) < 13) continue;
+                    if (Math.Abs(px - 50) < 13 && Math.Abs(py) < 13) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.Equal(2, t.Gaps.Count);
+            double cell = Math.Sqrt(t.GapArea / t.GapCells);
+            double boxCells = t.Gaps[0].Width * t.Gaps[0].Height / (cell * cell);
+            Assert.True(t.GapCells > 1.5 * 0.8 * boxCells);
+        }
+
+        // the report in the 2^k frames: the same cells, boxes (mapped back) and area (scaled by s^2)
+        [Fact]
+        public void GapReport_Pow2Frames_Identical()
+        {
+            var pts = new List<Vector3d>();
+            var rnd = new Random(3);
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    if (Math.Abs(px) < 12.5 && Math.Abs(py) < 12.5) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var a = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(a.Compute());
+            Assert.True(a.GapCells > 0);
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                var moved = new List<Vector3d>();
+                foreach (Vector3d p in pts) moved.Add(sim.Apply(p));
+                var b = new TerrainDualContouring(moved) { Tolerance = 0.05 * sim.Scale, GridResolution = 200 };
+                Assert.True(b.Compute(), sim.Name);
+                Assert.Equal(a.GapCells, b.GapCells);
+                Assert.Equal(a.Gaps.Count, b.Gaps.Count);
+                Assert.Equal(a.GapArea * sim.Scale * sim.Scale, b.GapArea);
+            }
+        }
+
+        // no void: nothing reported (the outer boundary of a cloud is not a gap)
+        [Fact]
+        public void CompleteCloud_ReportsNoGap()
+        {
+            TerrainDualContouring t = CloudWithVoid(2.0, 0.0);
+            Assert.Equal(0, t.GapCells);
+            Assert.Equal(0.0, t.GapArea);
+            Assert.Empty(t.Gaps);
+        }
+
         // the fold smoothing depends on the cloud only through the grid: the 2^k frames give the same mesh bit for bit, mapped back
         [Fact]
         public void BenchedPointCloud_Pow2Frames_BitIdentical()
