@@ -111,7 +111,11 @@ namespace geometry3Sharp.Tests
                 Console.WriteLine($"LAND lift {lift}: ARAP {r.Status}, {r.Iterations} it, {ms:F0} ms, intersections {r.SelfIntersections}, min nz {m1.minNz:F3}; slope change {m1.meanSlopeChange:F2} deg (baseline {m0.meanSlopeChange:F2}), max edge strain {m1.maxStrain:P1} (baseline {m0.maxStrain:P1})");
                 Assert.True(r.Status == ArapMeshDeformer.Status.Success || r.Status == ArapMeshDeformer.Status.MaxIterations, "status " + r.Status);
                 Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, r.SelfIntersections);      // H7b
-                Assert.True(m1.minNz > 0.05, $"lift {lift}: the result is no longer a height field (smallest normal z {m1.minNz})");
+                Assert.True(m1.minNz > 0.6, $"lift {lift}: the result is no longer a gentle height field (smallest normal z {m1.minNz}, measured 0.73)");
+                // the finding of H7c, held as a regression guard of the measurement (pre-registered goal was <= 50 % of the baseline and was MISSED): ARAP changes the slopes more than the one-iteration baseline, and the edge strain is the same order
+                Assert.True(m1.meanSlopeChange >= m0.meanSlopeChange, $"lift {lift}: ARAP slope change {m1.meanSlopeChange} vs baseline {m0.meanSlopeChange}");
+                Assert.True(m1.maxStrain < 0.03 && m0.maxStrain < 0.03, $"lift {lift}: edge strain {m1.maxStrain} / {m0.maxStrain}");
+                Assert.True(ms < 10000.0, $"lift {lift}: converged solve {ms} ms");
                 Assert.Equal(rest.GetVertex(c).z + lift, r.Mesh.GetVertex(c).z, 6);                   // the handle is exact
             }
             // the interactive drag: 40 steps of 0.5 m, each warm-started from the previous result (the drag path of the API)
@@ -124,7 +128,7 @@ namespace geometry3Sharp.Tests
                     var pos = new Dictionary<int, Vector3d>(); foreach (int v in r.Mesh.VertexIndices()) pos[v] = r.Mesh.GetVertex(v); prev = pos;
                 }
                 stepMs.Sort(); its.Sort();
-                Assert.Equal(0, bad);
+                Assert.Equal(0, bad); Assert.True(its[20] <= 100, $"warm-started drag step needs {its[20]} iterations (measured 39)");
                 Console.WriteLine($"LAND warm-started drag, 40 steps of 0.5 m: median {stepMs[20]:F0} ms (min {stepMs[0]:F0}, max {stepMs[39]:F0}), median {its[20]} iterations, {bad} steps not Success or not clean");
             }
             // the same drag with a budget of 5 iterations per step (the usual interactive use): time and distance of the final pose from the converged pose
@@ -140,12 +144,14 @@ namespace geometry3Sharp.Tests
                 double dmax = 0, dmean = 0; foreach (int v in rest.VertexIndices()) { double d = (last.Mesh.GetVertex(v) - conv.Mesh.GetVertex(v)).Length; dmax = Math.Max(dmax, d); dmean += d / rest.VertexCount; }
                 stepMs.Sort();
                 Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, last.SelfIntersections);
+                Assert.True(dmean < 0.6 && dmax < 2.5, $"budgeted drag vs converged pose: mean {dmean}, max {dmax} (measured 0.27 / 1.05)");
+                Assert.True(stepMs[20] < 500.0, $"budgeted drag step {stepMs[20]} ms (measured 69; pre-registered interactive bound 100 ms, generous here because CI machines differ)");
                 Console.WriteLine($"LAND budgeted drag (5 iterations per step): median {stepMs[20]:F0} ms per step, final pose vs converged: mean {dmean:F3} m, max {dmax:F3} m, last step {last.Status}, intersections {last.SelfIntersections}");
             }
             // a 1.2 km window is the interactive unit; the whole block as one mesh gives the Prepare cost
             var whole = TerrainGrid(store, 20.0); var wm = whole.ToMesh(); int wn = whole.Nx;
             var wh = new List<int>(); foreach (int v in wm.VertexIndices()) if (OnBorder(v, wn)) wh.Add(v); wh.Add((whole.Ny / 2) * wn + wn / 2);
-            sw.Restart(); var wprep = new ArapMeshDeformer(wm).Prepare(wh); Console.WriteLine($"LAND whole block {wm.VertexCount} vertices: Prepare {sw.Elapsed.TotalSeconds:F1} s, {wprep.Status}"); Assert.Equal(ArapMeshDeformer.Status.Success, wprep.Status);
+            sw.Restart(); var wprep = new ArapMeshDeformer(wm).Prepare(wh); Console.WriteLine($"LAND whole block {wm.VertexCount} vertices: Prepare {sw.Elapsed.TotalSeconds:F1} s, {wprep.Status}"); Assert.Equal(ArapMeshDeformer.Status.Success, wprep.Status); Assert.True(sw.Elapsed.TotalSeconds < 30.0, "Prepare of the whole block: pre-registered bound 30 s");
             solveMs.Sort(); Console.WriteLine($"LAND window Prepare {prepMs:F0} ms, Solve median {solveMs[solveMs.Count / 2]:F0} ms");
         }
 
