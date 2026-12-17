@@ -62,6 +62,47 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.CandidateStateDifference());
         }
 
+        // (Invariance.Difference compares with ==, which is false for NaN)
+        static string BitDifference(DMesh3 a, DMesh3 b)
+        {
+            if (a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount || a.MaxVertexID != b.MaxVertexID)
+                return "counts differ";
+            foreach (int v in a.VertexIndices()) {
+                if (b.IsVertex(v) == false) return "vertex " + v + " missing";
+                Vector3d p = a.GetVertex(v), q = b.GetVertex(v);
+                if (BitConverter.DoubleToInt64Bits(p.x) != BitConverter.DoubleToInt64Bits(q.x) || BitConverter.DoubleToInt64Bits(p.y) != BitConverter.DoubleToInt64Bits(q.y)
+                    || BitConverter.DoubleToInt64Bits(p.z) != BitConverter.DoubleToInt64Bits(q.z))
+                    return "vertex " + v + " differs";
+            }
+            foreach (int t in a.TriangleIndices())
+                if (b.IsTriangle(t) == false || a.GetTriangle(t) != b.GetTriangle(t)) return "triangle " + t + " differs";
+            return "";
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void LocalizedGrid_WithNonFiniteVertex_SameReductionAsRemoveAndInsert(string name, int target)
+        {
+            // a collapse next to a NaN vertex gets a ring box that is not finite and touches no entry of the localized grid; the finite triangles
+            // that then become non-finite must not keep a cached "usable" state (the exact predicates throw on non-finite input)
+            for (int k = 1; k <= 4; ++k) {
+                DMesh3 input = DefectFreeReduceTests.UnionQueryMesh(name);
+                bool[] mask = new bool[input.MaxVertexID];
+                AxisAlignedBox3d bounds = input.GetBounds();
+                foreach (int v in input.VertexIndices())
+                    mask[v] = input.GetVertex(v).x <= bounds.Center.x;
+                var ids = input.VertexIndices().ToList();
+                for (int i = 0; i < k; ++i)
+                    input.SetVertex(ids[(i + 1) * ids.Count / (k + 1)], new Vector3d(double.NaN, 0, 0));
+                DMesh3 reference = new DMesh3(input), fast = new DMesh3(input);
+                new Reducer(reference) { PreventSelfIntersections = true, SelfIntersectionGridInPlace = false, LocalizedSelfIntersectionVertices = mask }.ReduceToTriangleCount(target);
+                var r = new Reducer(fast) { PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = mask };
+                r.ReduceToTriangleCount(target);
+                Assert.Equal("", BitDifference(reference, fast));
+                Assert.Equal("", r.CandidateStateDifference());
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Cases))]
         public void ReusedReducer_SameAsFreshOnesAfterTheMeshChanged(string name, int target)

@@ -1900,7 +1900,7 @@ namespace g3
         /// <summary> (tests) "" if every stored candidate state of the self-intersection check is what a fresh computation gives for the triangle now, else the first difference </summary>
         internal string CandidateStateDifference()
         {
-            if (triangleGrid == null)
+            if (triangleGrid == null || localSiVerts != null)    // (a localized grid does not use the cache: candidate_unusable)
                 return "";
             foreach (int tid in mesh.TriangleIndices()) {
                 if ((uint)tid >= (uint)candState.Length || candState[tid] == 0 || candVersion[tid] != triangleGrid.VersionOf(tid))
@@ -1919,7 +1919,8 @@ namespace g3
         {
             int gv = triangleGrid.VersionOf(tc);
             if (tc >= candVersion.Length) { int n = Math.Max(mesh.MaxTriangleID, tc + 1); Array.Resize(ref candVersion, n); Array.Resize(ref candState, n); }
-            if (SelfIntersectionGridInPlace == false || candVersion[tc] != gv || candState[tc] == 0) {
+            // (a localized grid: a collapse whose ring box is not finite touches no entry (the box test is false for NaN), so a stored state could outlive a triangle that became non-finite: no cache then)
+            if (SelfIntersectionGridInPlace == false || localSiVerts != null || candVersion[tc] != gv || candState[tc] == 0) {
                 candState[tc] = (byte)((is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) ? 2 : 1);
                 candVersion[tc] = gv;
             }
