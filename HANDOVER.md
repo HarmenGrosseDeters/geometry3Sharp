@@ -56,8 +56,11 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 
 - Never read, port or run Triangle/Triangle.NET code or docs, and never load data from the owner's Triangle.NET fork repos.
   Never open Üngör's "aCute" pages.
-- Never read or port CGAL (GPL). CGAL, fTetWild, meshoptimizer and PMP may only be used as black boxes on GitHub-hosted runners.
-  No GEOS code, and no CGAL- or GEOS-derived data. Never open alecjacobson/alpha-wrap code.
+- Licence policy (Harmen 2026-12-17 21:21Z, replaces the earlier black-box-only rule for permissive code): permissive licences
+  (MIT, BSD, Apache-2.0, zlib; e.g. meshoptimizer, PMP, Manifold, GTE) may be read. Code ported or closely adapted carries the
+  original copyright and licence notice (third-party notices file) and is named in the PR. MPL-2.0 (fTetWild, libigl): may be read,
+  not copied (file-level copyleft). GPL/LGPL/AGPL (CGAL, Triangle/Triangle.NET, GEOS, TetGen, MeshFix): never read, never ported;
+  black box on GitHub-hosted runners only. No GEOS or CGAL-derived data. Never open alecjacobson/alpha-wrap code (GPL).
 - Paper or docs only: libigl, TetGen, Gmsh, fTetWild, MeshFix. Manifold (Apache-2.0) and GTE (Boost) may be read. Geogram: only
   the BSD-3 `src/lib/geogram` files. Clipper2 is vendored: never post upstream.
 - No mesh files committed; test meshes are procedural. Thingi10K and ABC are fetched only on GitHub-hosted runners. No geometry

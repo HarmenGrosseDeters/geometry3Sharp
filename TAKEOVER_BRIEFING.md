@@ -110,3 +110,6 @@ Read their current prompts with `get_trigger` and copy them. Only after this, te
 Before dispatching a manual real-data workflow (Thingi10K/ABC runs, benchmarks), check that fewer than 4 PRs have `full-ci` queued or running; with 4 or more, wait and re-check. One-line check (prints the number of open `full-ci` PRs whose commit status is still pending):
 `gh api "repos/HarmenGrosseDeters/geometry3Sharp/pulls?state=open&per_page=100" --jq '.[]|select(any(.labels[];.name=="full-ci"))|.head.sha' | while read s; do gh api repos/HarmenGrosseDeters/geometry3Sharp/commits/$s/status --jq .state; done | grep -c pending`
 (Harmen declined a cap on the demo effort, 2026-12-17.)
+
+## Licence policy (Harmen 2026-12-17 21:21Z)
+Permissive licences (MIT, BSD, Apache-2.0, zlib, e.g. meshoptimizer, PMP) may be read. Ported or closely adapted code carries the original copyright and licence notice (third-party notices file) and is named in the PR. MPL-2.0 (fTetWild, libigl): read, do not copy. GPL/LGPL/AGPL (CGAL, Triangle, GEOS, TetGen, MeshFix): never read, black box on runners only. Supersedes the "black boxes only" lines for permissive code in the constraints list of HANDOVER.md.
