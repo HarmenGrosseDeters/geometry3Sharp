@@ -662,3 +662,20 @@ ground, before any run) did not change that. No 72 h run was judged; the attempt
 (`spikes/lignite-dig/concept-c-runs-2026-12-16/track-grading-attempt.diff.txt`). Candidate for a new pre-registration: when the pads
 overlap, the next stand keeps the current planum level (fill or cut under the pad, about 5,000-6,000 m3, about 3 h of dozer time at
 2,000 m3/h instead of 37 h). Weak point: that rule moves material into the pit floor that the next slice may cut again.
+
+### 9.13g Short moves keep the working level where stand pads overlap: pre-registration (2026-12-17, before any measurement)
+
+Follows 9.13f. `AutoExcavatorUnit.ShortMoveTrackGrading` (default on, recorder `--no-track-grading`): a station move of at most 60 m is
+made on the graded line itself before an access road is designed. Where the two stand pads overlap (distance below two stand radii,
+2 x 26 m) the new pad keeps the current working level (the dozers fill or cut under it); otherwise the pad follows the pivot ground within
+the grade limit (95 %) between the pads. Either way the new pad may differ from the pivot ground by at most `ShortMoveStandAdjustM`
+(3 m, ASSUMED: about one slice-edge step); beyond that the old road design applies. Earthwork is booked (tag "track") as dozer time.
+Unit test `ShortStationStep_DownASliceEdge_IsGradedAsATrack` (41 m, 2.3 m step): track wait below 4 h; fails with the overlap rule removed.
+Estimate before running: pad fill about 5,000-6,000 m3, about 3 h at 2,000 m3/h.
+Measured with the UI 72 h `--trace` run, seeds 1 and 2 (base = 9.13d):
+- **Pass:** no dozer wait above 4 h for a station move of at most 60 m on either seed; volume not lower than 9.13d minus 1 %
+  (838,748 / 833,890 m3); overhang columns 0; crawler grade contract holds; track earthwork per move logged.
+- **Canary:** `--no-track-grading` reproduces 9.13d seed 1 exactly (29,925 cuts, 838,748 m3).
+- **Kill / re-check:** Bagger_3's move to station 16 (seed 1) still waits more than 4 h.
+- **Weak point named now:** the fill under the pad lands on the pit floor that a later slice may cut again (double handling); the booked
+  track volume is reported.
