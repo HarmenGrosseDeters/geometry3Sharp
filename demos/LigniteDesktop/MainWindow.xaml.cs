@@ -230,6 +230,7 @@ namespace LigniteDesktop
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                SurveyOnStoreInstalled();
                 _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
@@ -1641,6 +1642,9 @@ namespace LigniteDesktop
             }
             if (name == "compare_plans") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
+            }
+            if (name == "reconcile_survey") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
             }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));

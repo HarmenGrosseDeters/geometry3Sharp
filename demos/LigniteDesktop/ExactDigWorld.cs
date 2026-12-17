@@ -222,6 +222,14 @@ namespace LigniteDesktop
             return new Chunk { Mesh = m, Hash = hashCells(x0, x1, y0, y1), MaxZ = MaxZOf(m), TileGen = ChunkTileGen(cx, cy) };
         }
 
+        /// <summary> chunk solid of a plan surface: the column of chunk (cx, cy) built like a ground chunk from <paramref name="planCellHeight"/> (sample column to height), for the survey reconciliation (<see cref="SurveyReconciliation"/>) </summary>
+        internal DMesh3 BuildPlanChunkMesh(int cx, int cy, Func<int, int, double> planCellHeight) => BuildCore(cx, cy, planCellHeight, (a, b, c, d) => 0UL).Mesh;
+
+        /// <summary> sample column range of chunk (cx, cy), inclusive, and the number of chunks along both axes </summary>
+        internal void ChunkRange(int cx, int cy, out int x0, out int x1, out int y0, out int y1) => Range(cx, cy, out x0, out x1, out y0, out y1);
+        internal int ChunksX => (MaxSampleX + ChunkCells - 1) / ChunkCells;
+        internal int ChunksY => (MaxSampleY + ChunkCells - 1) / ChunkCells;
+
         /// <summary> chunks rebuilt from the grid because the grid changed under them or under a neighbour (see <see cref="Get"/>), since the world was made </summary>
         public long ResyncedChunks { get; private set; }
 

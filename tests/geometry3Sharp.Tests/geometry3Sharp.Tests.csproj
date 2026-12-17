@@ -166,6 +166,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExactDigWorld.cs" Link="LigniteDesktop\ExactDigWorld.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CutBlockPlan.cs" Link="LigniteDesktop\CutBlockPlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurveyReconciliation.cs" Link="LigniteDesktop\SurveyReconciliation.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
