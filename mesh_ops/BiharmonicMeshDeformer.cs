@@ -953,6 +953,10 @@ namespace g3
                 for (int c = 0; c < nc; ++c) sum = sum + W[c][i];
                 poErr = Math.Max(poErr, Math.Abs(sum.Hi + sum.Lo));
             }
+            // The two worstDx gates (here and after the displacement solves) are belt and braces (#2841 M10): the refinement error they bound
+            // is already visible in the partition-of-unity error above and in the per-axis duErr checks below. A sweep of 60 Schur-routed cases
+            // (sliver 1e-3..1e-13, tolerance 1e-10..1e-16, translation and bend) returned bit-identical results with both gates removed, so no
+            // test input is known that only they reject; they stay as a guard against a refinement that stalls without moving those sums.
             if (!MathUtil.IsFinite(poErr) || poErr > relTol || worstDx > relTol) return false;
 
             var S = new DD[nc, nc];
