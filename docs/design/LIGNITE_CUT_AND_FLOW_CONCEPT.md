@@ -741,6 +741,20 @@ Unit test `SlewingBlocks_ArcWhoseDumpsFail_MovesOn`.
 - **Weak points named now:** "half the load" is the existing refusal threshold, not a cited practice; whether `DumpTerrace` refuses
   rightly (repose shape) is not checked here.
 
+### 9.13j result: kill, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
+
+The runs with the rule equal the canary `--arc-room-by-height` cut for cut (seed 1 `cuts.csv` identical, and identical to 9.13i); Absetzer_2
+stall unchanged (17,790 s seed 1, 10,177 s seed 2): kill clause (not 25 % lower) hit. Cause, from new per-spreader counters (recorder hourly
+`diag` line, no effect on the run): up to ~40 h Absetzer_2 places every dump (0 refused of ~3k by 15 h); later 32-34 % of its dumps are refused
+(12,565 of 39,824 / 15,484 of 45,609), all with the tip ground still below the target, but every half arc still places at least one, so it
+keeps its stand all 72 h (4,186 / 4,442 stands kept, 0 advances, 0 track blocks) and places 891k / 990k loose m3 from the 40 m point of its
+330 m bench. Correction to 9.13i: 9,303 s of seed 1's stall is a breakdown (2.7-5.3 h); the rest (~8.5k s, 3 % of 72 h) is the nearly full block.
+The excavators are never blocked (takeover routes past it), so mined volume does not depend on it. The rule is kept as a diff
+(`spikes/lignite-dig/concept-c-runs-2026-12-16/arc-room-from-dumps-9.13j.diff.txt`), logs `spreader-913ij/`.
+Status: stopped, cause understood. A move-on rule for a nearly full block needs an acceptance threshold (share of refused dumps per arc), which
+is a tuning value without a cited practice; per the two-miss rule the next step is a method change (real slewing-block sizes and refill
+practice from the literature, or a block plan for the spreader like `CutBlockPlan`), not a third threshold.
+
 ### 9.13h result: pass on volume, one clause missed (spreader shift detector), 2026-12-17, UI 72 h, seeds 1 and 2
 
 Base changed before measuring: 9.13g was removed (kill), so B runs on the 9.13d code (commit 55154d4 on the throttle branch) and is
