@@ -184,6 +184,20 @@ namespace gs
         /// only where it is on and the result was not certified. RefinedCells is the number of coarse cells refined in a kept result.
         /// </summary>
         public bool RefineUncertified;
+        /// <summary>
+        /// Opt-in (default false, #2623): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
+        /// on a grid of half the cell (CellSize or RelativeCellSize halved, up to 8 times the nodes) with the tolerance of the requested cell (BandTolerance, or half the
+        /// requested cell), and that result replaces the first only if it is Success, band certified, closed and manifold, and no worse in SelfIntersectionFree. A grid
+        /// over MaxGridNodes / MaxStoredNodes, a cancel or a result that does not certify leave the first result as it was (FinerCellUsed false). UsedCellSize and the
+        /// refine outputs then describe the finer result. Changes the output only where it is on and the result was not certified.
+        /// </summary>
+        public bool FallbackToFinerCell;
+        /// <summary> with FallbackToFinerCell: the result is that of the grid of half the cell </summary>
+        public bool FinerCellUsed;
+        /// <summary> with FallbackToFinerCell: the second computation was made (the first result was Success and not certified, no cancel) </summary>
+        public bool FinerCellTried;
+        /// <summary> with FinerCellTried: the status of the second computation (GridTooLarge where its grid was over the node limits; Success does not mean it was kept, see FinerCellUsed) </summary>
+        public Status FinerCellStatus;
         /// <summary> with RefineUncertified: coarse cells refined in the result (0: not refined, or the refined result was not kept) </summary>
         public int RefinedCells;
         /// <summary> with RefineUncertified: coarse cells flagged around the uncertified triangles in the last Compute(), kept or not (0: not tried) </summary>
@@ -230,6 +244,36 @@ namespace gs
         internal int RefineFineCells;
 
         public bool Compute()
+        {
+            FinerCellUsed = false; FinerCellTried = false; FinerCellStatus = Status.Success;
+            bool ok = compute_attempts();
+            if (ok && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && !BandCertified && UncertifiedTriangles > 0 && !CancelF())
+                finer_cell_fallback();
+            return ok;
+        }
+
+        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it certifies
+        void finer_cell_fallback()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth,
+                MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF };
+            FinerCellTried = true;
+            bool okf = o.Compute();
+            FinerCellStatus = o.ResultStatus;
+            if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.BandCertified || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
+            if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
+            long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
+            new Snapshot(o).Restore(this);
+            PhaseMilliseconds["first"] = firstMs;
+            PhaseMilliseconds["fallback"] = sw.ElapsedMilliseconds;
+            FinerCellUsed = true;
+        }
+
+        bool compute_attempts()
         {
             // Far from the origin the contour is made near it and translated back (position, class comment): the rounding of the way back (half an ulp of the
             // position) can turn a fold that the exact check allowed (two triangles within the rounding of each other) into an intersection, in some frames only
@@ -279,7 +323,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
