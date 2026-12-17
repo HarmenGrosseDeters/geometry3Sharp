@@ -53,6 +53,8 @@ namespace LigniteDesktop
         public double OldFoldAreaM2;
         /// <summary> shared seam planes between two cut chunks whose vertex sets differ after the cut (must be 0: a mismatch is a crack) </summary>
         public int SeamMismatches;
+        /// <summary> seam pairs this cut accepted as a one-sided wall (cutter face in the seam plane); a statistic, no decision reads it </summary>
+        public int OneSidedWalls;
         /// <summary> chunks whose result has triangles below 1e-12 of the squared chunk diagonal (exact slivers; not a defect, counted) </summary>
         public int ChunksWithTinyTriangles;
         /// <summary> volume booked to the material classes (and so to the belts): per 1 m2 column, the solid before minus after; includes undercuts below the top </summary>
@@ -886,6 +888,8 @@ namespace LigniteDesktop
             public double[][] NewTop;
             public List<(double x, double y, double zTop, double zBot)>[] RemovedCol;
             public Dictionary<long, Chunk> ExtraChunks;
+            /// <summary> seam pairs this cut accepted as one-sided walls; entered in the world's post-hoc set only when the cut commits </summary>
+            public readonly List<(bool, double, int)> OneSidedPairs = new List<(bool, double, int)>();
             public Dictionary<long, Chunk> BuiltUntouchedNeighbours;
             /// <summary> speculative cuts: the cells and chunk slots the preparation read, with the values it saw (see <see cref="SpeculationHolds"/>) </summary>
             public Dictionary<long, ushort> CellReads;
@@ -1227,7 +1231,7 @@ namespace LigniteDesktop
                 if (errors[i] != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
             if (extraError != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
 
-            rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra, GetLocal, rec);
+            rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra, GetLocal, rec, prep.OneSidedPairs);
             Lap("dig.seams");
             if (rec.SeamMismatches > 0) {
                 if (ctx.IsLive) Dump(rec, cutter, work, chunks);
@@ -1403,6 +1407,7 @@ namespace LigniteDesktop
                 foreach (var kv in prep.ExtraChunks)
                     _chunks[kv.Key] = kv.Value;
             }
+            lock (_wallPairs) foreach (var k in prep.OneSidedPairs) _wallPairs.Add(k);
 
             double commitMs = sw.Elapsed.TotalMilliseconds;
             AddPhase(prep.Record.Phases, "dig.commit", commitMs);
@@ -1438,43 +1443,61 @@ namespace LigniteDesktop
         /// difference is a crack or an overlap in the ground. A vertex of a non-seam face that only touches the plane (a cutter edge lying on it whose solid side is
         /// in one chunk only) is no seam vertex: the other chunk has no material there.
         /// </summary>
-        /// <summary> Accept a seam pair whose faces differ only by a one-sided wall (see <see cref="SeamsAgreeWorld"/>). Default on (owner decision 2026-12-17, #3003); false restores the strict comparison (A/B runs, tests). </summary>
-        public static bool AcceptOneSidedSeamWall = true;
+        /// <summary> Accept a seam pair whose faces differ only by a one-sided wall (see <see cref="SeamsAgreeWorld"/>). Default on (owner decision 2026-12-17, #3003); false restores the strict comparison (A/B runs, tests). Per world, so tests that switch it do not race. </summary>
+        public bool AcceptOneSidedSeamWall = true;
+
+        /// <summary> seam pairs (plane, chunk index along the plane) that a committed cut left with a one-sided wall; read only by <see cref="SeamsAgreePostHoc"/> </summary>
+        readonly HashSet<(bool, double, int)> _wallPairs = new HashSet<(bool, double, int)>();
+        public int OneSidedWallPairs { get { lock (_wallPairs) return _wallPairs.Count; } }
 
         public static bool SeamsAgree(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail) => SeamsAgreeStrict(a, b, xAxis, v, out detail);
 
-        /// <summary> seam pairs (plane, chunk index along the plane) that an earlier cut left with a one-sided wall the cutter's own face explains </summary>
-        readonly HashSet<(bool, double, int)> _wallPairs = new HashSet<(bool, double, int)>();
-        public int OneSidedWallPairs => _wallPairs.Count;
-
         /// <summary>
-        /// Seam comparison of the world. Strictly equal faces agree. With <see cref="AcceptOneSidedSeamWall"/> a pair also agrees when (1) the smaller face's vertex set lies in the larger's and the
-        /// larger has more area (the other side has no material there: its chunk was cut open), (2) the larger side's seam face has the area it had before the cut (it may carry more vertices:
-        /// the cutter's edges are imprinted; the cut removed nothing from that chunk at the plane, so the difference is exactly the wall the cut took out of the other chunk), and (3) the cutter has a radial face in this
-        /// plane (face in the plane to 1e-9 m, area &gt; 0 over this stretch). Or the pair was recorded by an earlier cut under these conditions (then only (1)). A cutter face near the plane (1e-6 m off) has no face
-        /// in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preFirst"/>/<paramref name="preSecond"/> are the chunks' meshes before the cut.
+        /// Seam comparison of the world; it reads only its arguments and the cut record, no state of earlier cuts (so a discarded speculative cut or a fall-back leaves nothing behind).
+        /// Strictly equal faces agree. With <see cref="AcceptOneSidedSeamWall"/> a pair also agrees when (1) the smaller face's vertex set lies in the larger's and the larger has more area
+        /// (the other side has no material there: its chunk was cut open), and either (2a) neither side's seam face changed in this cut (areas equal to those before the cut: the one-sided wall
+        /// is inherited from an earlier cut that was judged then), or (2b) the larger side's seam face has the area it had before the cut (it may carry more vertices: the cutter's edges are imprinted;
+        /// the cut removed nothing from that chunk at the plane, so the difference is the wall the cut took out of the other chunk) and (3) the cutter has a radial face in this plane
+        /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm). "Same area" means relative 1e-9. A cutter face near the plane (1e-6 m off)
+        /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut.
         /// </summary>
-        public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, out string detail)
+        public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail)
         {
             if (SeamsAgreeStrict(a, b, xAxis, v, out detail)) return true;
             if (!AcceptOneSidedSeamWall) return false;
+            if (preA == null || preB == null) return false;
             var (va, aa) = SeamFace(a, xAxis, v);
             var (vb, ab) = SeamFace(b, xAxis, v);
             var sa = new HashSet<(double, double)>(va); var sb = new HashSet<(double, double)>(vb);
             bool aLarger = va.All(sb.Contains) && ab > aa ? false : (vb.All(sa.Contains) && aa > ab);
             bool bLarger = !aLarger && va.All(sb.Contains) && ab > aa;
             if (!aLarger && !bLarger) return false;
-            var key = (xAxis, v, seg);
-            lock (_wallPairs) {
-                if (_wallPairs.Contains(key)) return true;
-                if (rec == null || preA == null || preB == null) return false;
-                var (vl, al) = aLarger ? (va, aa) : (vb, ab);
-                var (vp, ap) = SeamFace(aLarger ? preA : preB, xAxis, v);
-                bool unchanged = Math.Abs(al - ap) <= 1e-9 * Math.Max(1.0, al);   // same wall area (the face may carry more vertices: the cutter's edges are imprinted on it)
-                if (!unchanged) return false;
-                if (CutterPlaneFaceArea(rec, xAxis, v, t0 + 0.5, t1 + 0.5) <= 0) return false;
-                _wallPairs.Add(key); detail = "one-sided wall accepted: " + detail; return true;
-            }
+            var (_, apA) = SeamFace(preA, xAxis, v);
+            var (_, apB) = SeamFace(preB, xAxis, v);
+            bool SameArea(double x, double y) => Math.Abs(x - y) <= 1e-9 * Math.Max(1.0, Math.Max(x, y));
+            if (SameArea(aa, apA) && SameArea(ab, apB)) { detail = "one-sided wall inherited: " + detail; return true; }
+            if (rec == null) return false;
+            var (al, ap) = aLarger ? (aa, apA) : (ab, apB);
+            if (!SameArea(al, ap)) return false;
+            if (CutterPlaneFaceArea(rec, xAxis, v, t0 + 0.5, t1 + 0.5) <= 0) return false;
+            System.Threading.Interlocked.Increment(ref rec.OneSidedWalls);
+            accepted?.Add((xAxis, v, seg));
+            detail = "one-sided wall accepted: " + detail; return true;
+        }
+
+        /// <summary>
+        /// Seam comparison after the fact (oracle, tests), when the meshes before the cut are no longer known: strictly equal, or a pair that a committed cut accepted as a one-sided wall and
+        /// whose smaller face still lies in the larger one. Reads the set of committed cuts only; no cut-time decision reads it.
+        /// </summary>
+        public bool SeamsAgreePostHoc(DMesh3 a, DMesh3 b, bool xAxis, double v, int seg, out string detail)
+        {
+            if (SeamsAgreeStrict(a, b, xAxis, v, out detail)) return true;
+            bool known; lock (_wallPairs) known = _wallPairs.Contains((xAxis, v, seg));
+            if (!known) return false;
+            var (va, aa) = SeamFace(a, xAxis, v);
+            var (vb, ab) = SeamFace(b, xAxis, v);
+            var sa = new HashSet<(double, double)>(va); var sb = new HashSet<(double, double)>(vb);
+            return (va.All(sb.Contains) && ab > aa) || (vb.All(sa.Contains) && aa > ab);
         }
 
         /// <summary> area (m2) of the cutter's two radial faces that lie in the plane (x = v for xAxis, else y = v), for along-plane coordinates in [t0, t1], over the ground now (before the cut) </summary>
@@ -1918,7 +1941,7 @@ namespace LigniteDesktop
         /// neighbours the cut left alone (their current solid, built from the grid if it was never built): a cutter that changed one side of a seam must have
         /// changed the other side the same way
         /// </summary>
-        int CountSeamMismatches(List<(int cx, int cy)> work, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, Func<int, int, Chunk> getChunk = null, DigCutRecord rec = null)
+        int CountSeamMismatches(List<(int cx, int cy)> work, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, Func<int, int, Chunk> getChunk = null, DigCutRecord rec = null, List<(bool, double, int)> accepted = null)
         {
             getChunk ??= Get;
             var idx = new Dictionary<long, int>();
@@ -1939,7 +1962,7 @@ namespace LigniteDesktop
                     if (!seen.Add(ka < kb ? (ka, kb) : (kb, ka))) continue;
                     DMesh3 other = idx.TryGetValue(kb, out int j) ? results[j] : extra.TryGetValue(kb, out var ex) ? ex : getChunk(bx, by).Mesh;
                     DMesh3 first = mineFirst ? results[i] : other, second = mineFirst ? other : results[i];
-                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, out string d)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
+                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
                 }
             }
             return bad;

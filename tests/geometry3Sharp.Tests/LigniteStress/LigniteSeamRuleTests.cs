@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using g3;
 using LigniteDesktop;
 using Xunit;
@@ -41,15 +42,15 @@ namespace geometry3Sharp.Tests
             return (w.Store.EnsureExactWorld(), rec);
         }
 
-        static bool Agree(ExactDigWorld world, DigCutRecord rec, DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB) =>
-            world.SeamsAgreeWorld(a, b, preA, preB, true, V, 6, 0, 1000, rec, out _);
+        static bool Agree(ExactDigWorld world, DigCutRecord rec, DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, List<(bool, double, int)> accepted = null) =>
+            world.SeamsAgreeWorld(a, b, preA, preB, true, V, 6, 0, 1000, rec, accepted, out _);
 
         [Fact]
         public void OneSidedWall_IsAccepted_WhenEveryConditionHolds()
         {
             var (world, rec) = Setup(0.0);
             Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), Large()));
-            Assert.Equal(1, world.OneSidedWallPairs);
+            Assert.Equal(1, rec.OneSidedWalls);
         }
 
         [Fact]
@@ -64,7 +65,7 @@ namespace geometry3Sharp.Tests
         {
             var (world, rec) = Setup(0.0);
             Assert.False(Agree(world, rec, Large(), SmallWithForeignVertex(), Large(), Large()));
-            Assert.Equal(0, world.OneSidedWallPairs);
+            Assert.Equal(0, rec.OneSidedWalls);
         }
 
         [Fact]
@@ -87,6 +88,61 @@ namespace geometry3Sharp.Tests
             Assert.False(Agree(world, rec, Large(), SmallInside(), pre, Large()));
         }
 
+        static DMesh3 LargeLostATenMillionth() => Wall(   // before the cut 1e-7 relative bigger (right edge at 102.0000002 instead of 102)
+            new[] { (100.0, 50.0), (102.0000002, 50.0), (101.0, 51.0) }, new[] { (102.0000002, 50.0), (102.0000002, 52.0), (101.0, 51.0) },
+            new[] { (102.0000002, 52.0), (100.0, 52.0), (101.0, 51.0) }, new[] { (100.0, 52.0), (100.0, 50.0), (101.0, 51.0) });
+
+        [Fact]
+        public void LargerWallThatLostATenMillionthOfItsArea_IsRejected() // kills a loosened area tolerance (1e-3)
+        {
+            var (world, rec) = Setup(0.0);
+            Assert.False(Agree(world, rec, Large(), SmallInside(), LargeLostATenMillionth(), Large()));
+        }
+
+        [Fact]
+        public void CutterWhoseRadialFacesCrossThePlane_IsRejected() // apex in the plane, but both radial faces leave it: no face lies in the plane
+        {
+            var (world, rec) = Setup(0.0);
+            rec.Axis = Math.PI / 4; rec.Lo = Math.PI / 8; rec.Hi = Math.PI / 8;
+            Assert.False(Agree(world, rec, Large(), SmallInside(), Large(), Large()));
+        }
+
+        [Fact]
+        public void SmallerFaceThatIsOnlyARetriangulation_IsNotAOneSidedWall() // equal area, subset vertices: needs strictly more area on the larger side
+        {
+            var (world, rec) = Setup(0.0);
+            Assert.False(Agree(world, rec, Large(), LargeWithMoreVertices(), Large(), Large()));
+        }
+
+        [Fact]
+        public void AWallLeftOneSidedByAnEarlierCut_IsInherited_ByACutThatDidNotTouchThePlane()
+        {
+            var (world, rec) = Setup(1e-3);   // this cut has no face in the plane, and changed neither side's seam face
+            Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), SmallInside()));
+            Assert.False(Agree(world, rec, Large(), SmallInside(), LargeWithBiggerPre(), SmallInside()), "a side whose seam face changed is not inherited");
+        }
+
+        [Fact]
+        public void AnAcceptedPair_IsReportedToTheCaller_AndNotKnownToTheWorldUntilCommit()
+        {
+            var (world, rec) = Setup(0.0);
+            var accepted = new List<(bool, double, int)>();
+            Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), Large(), accepted));
+            Assert.Single(accepted);
+            Assert.Equal(0, world.OneSidedWallPairs);   // a cut that is discarded or falls back leaves nothing in the world
+            Assert.False(world.SeamsAgreePostHoc(Large(), SmallInside(), true, V, 6, out _));
+        }
+
+        [Fact]
+        public void AcceptingOnePair_LeavesNoStateBehind() // an earlier accepted (or discarded speculative) pair must not waive the checks for the same pair later
+        {
+            var (world, rec) = Setup(0.0);
+            Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), Large()));
+            Assert.False(Agree(world, rec, Large(), SmallInside(), LargeWithBiggerPre(), Large()), "same pair, but this cut also shrank the larger wall");
+            var (_, noFace) = Setup(1e-3);
+            Assert.False(Agree(world, noFace, Large(), SmallInside(), Large(), Large()), "same pair, but this cutter has no face in the plane");
+        }
+
         [Fact]
         public void CutterWithoutAFaceInThePlane_IsRejected()
         {
@@ -98,8 +154,8 @@ namespace geometry3Sharp.Tests
         public void RuleOff_RejectsTheOneSidedWall()
         {
             var (world, rec) = Setup(0.0);
-            ExactDigWorld.AcceptOneSidedSeamWall = false;
-            try { Assert.False(Agree(world, rec, Large(), SmallInside(), Large(), Large())); } finally { ExactDigWorld.AcceptOneSidedSeamWall = true; }
+            world.AcceptOneSidedSeamWall = false;
+            Assert.False(Agree(world, rec, Large(), SmallInside(), Large(), Large()));
         }
     }
 }

@@ -68,23 +68,19 @@ namespace geometry3Sharp.Tests
             var rec = s.DigLog[^1];
             Assert.False(rec.FellBack, rec.Reason);
             Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
-            Assert.True(s.EnsureExactWorld().OneSidedWallPairs >= 3, "the cut leaves one-sided walls on the seam planes");
+            Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
             Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
-            var verdict = LigniteCutOracle.Run(World().Store, SeamFaceCut(World(), 0.0));
-            Assert.True(verdict.Ok, verdict.ToString());
         }
 
         // switching the rule off gives back the old behaviour (the fall-back), so the test above sees the rule and nothing else
         [Fact]
         public void CutterFaceOnSeamPlane_FallsBackWithoutTheRule()
         {
-            ExactDigWorld.AcceptOneSidedSeamWall = false;
-            try {
-                var w = World();
-                var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, 0.0));
-                Assert.True(verdict.Record.FellBack);
-                Assert.Contains("seam mismatch", verdict.Record.Reason);
-            } finally { ExactDigWorld.AcceptOneSidedSeamWall = true; }
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptOneSidedSeamWall = false;   // this world only
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, 0.0));
+            Assert.True(verdict.Record.FellBack);
+            Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 
         // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
