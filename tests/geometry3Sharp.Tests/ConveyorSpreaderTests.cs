@@ -3863,6 +3863,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void APlanThatTheGroundHasOutgrown_FallsBackToGradingFromTheGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            st.UseNetworkPlan = true;
+            var spiked = new List<double>(z); spiked[pts.Count / 2] += 15.0;   // a plan the ground has outgrown: a 15 m step in one 15 m span
+            st.SetBeltPlan(a.Item2, pts, spiked);
+            TerrainPlanner.GradeBeltLine(st, a.Item2);
+            Assert.True(TerrainPlanner.MaxGradeDeg(st, new List<Vector2>(a.Item2)) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5, "the fallback must bring the line within the limit");
+        }
+
+        [Fact]
         public void AStandOnTheBelt_PinsTheProfileToTheStandLevel()
         {
             var st = MineTestTerrain.TerracedPit(1);

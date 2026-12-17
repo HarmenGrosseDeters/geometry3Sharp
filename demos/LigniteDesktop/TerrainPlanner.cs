@@ -375,7 +375,7 @@ namespace LigniteDesktop
         /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
         /// Returns the tile indices that changed (the caller reports them to the viewport).
         /// </summary>
-        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
+        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg, bool usePlan = true)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
             s.EarthworkTag = "belt";
@@ -387,8 +387,13 @@ namespace LigniteDesktop
             var z = new List<double>(n);
             var pinned = new List<bool>(n);
             for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
-            if (s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> planPts, out List<double> planZ))   // the plan holds the whole chain (samples, joint pads, crossings) at its heights: the corridor is cut to it as it is
-                return s.GradeCorridor(planPts, planZ, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
+            if (usePlan && s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> planPts, out List<double> planZ))   // the plan holds the whole chain (samples, joint pads, crossings) at its heights: the corridor is cut to it as it is
+            {
+                var planned = s.GradeCorridor(planPts, planZ, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
+                if (MaxGradeDeg(s, new List<Vector2>(line)) <= maxGradeDeg + GradeToleranceDeg * 0.5) return planned;
+                // the plan was made on older ground (a dig or a dump has changed it since): the line is graded from the ground as it is, like a belt without a plan
+                var rest = GradeBeltLine(s, line, maxGradeDeg, usePlan: false); rest.AddRange(planned); return rest;
+            }
             // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors
             // share, so the two profiles join without a step; the pad ends 7 m from the joint, where the grade limit takes over
             const double JointPadM = 7.0;
