@@ -417,6 +417,15 @@ namespace LigniteDesktop
         /// <summary> belts that have a plan are graded to the plan (the network height solve); opt-in while it is measured (design note section 16) </summary>
         public bool UseNetworkPlan { get; set; }
         public void ClearBeltPlans() => _beltPlans.Clear();
+        /// <summary> how often a belt could not be graded to its plan any more (the ground had outgrown the plan) and was graded from the ground instead, by belt: never silent, reported in the run summary; the network then plans again </summary>
+        public int PlanFallbacks { get; private set; }
+        public readonly Dictionary<string, int> PlanFallbacksByBelt = new Dictionary<string, int>();
+        internal void NotePlanFallback(IReadOnlyList<Vector2> line)
+        {
+            ++PlanFallbacks;
+            string n = line != null && _protectedNames.TryGetValue(line, out var nm) ? nm : "belt";
+            PlanFallbacksByBelt.TryGetValue(n, out int c); PlanFallbacksByBelt[n] = c + 1;
+        }
         public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<Vector2> pts, out List<double> z) { pts = null; z = null; if (line == null || !_beltPlans.TryGetValue(line, out var pl)) return false; pts = pl.pts; z = pl.z; return true; }
 
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();

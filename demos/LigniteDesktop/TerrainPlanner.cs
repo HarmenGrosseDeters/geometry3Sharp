@@ -392,6 +392,7 @@ namespace LigniteDesktop
                 var planned = s.GradeCorridor(planPts, planZ, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
                 if (MaxGradeDeg(s, new List<Vector2>(line)) <= maxGradeDeg + GradeToleranceDeg * 0.5) return planned;
                 // the plan was made on older ground (a dig or a dump has changed it since): the line is graded from the ground as it is, like a belt without a plan
+                s.NotePlanFallback(line);
                 var rest = GradeBeltLine(s, line, maxGradeDeg, usePlan: false); rest.AddRange(planned); return rest;
             }
             // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors

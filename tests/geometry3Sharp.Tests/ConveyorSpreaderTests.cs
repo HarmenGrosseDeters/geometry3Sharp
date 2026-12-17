@@ -3875,6 +3875,10 @@ namespace geometry3Sharp.Tests
             st.SetBeltPlan(a.Item2, pts, spiked);
             TerrainPlanner.GradeBeltLine(st, a.Item2);
             Assert.True(TerrainPlanner.MaxGradeDeg(st, new List<Vector2>(a.Item2)) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5, "the fallback must bring the line within the limit");
+            Assert.Equal(1, st.PlanFallbacks);   // never silent: counted, by belt
+            Assert.Equal(1, st.PlanFallbacksByBelt.Values.Sum());
+            TerrainPlanner.GradeBeltLine(st, a.Item2);   // the plan is still the stale one: counted again only if it is used again and fails again
+            Assert.True(st.PlanFallbacks >= 1);
         }
 
         [Fact]

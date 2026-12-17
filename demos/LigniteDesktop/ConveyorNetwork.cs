@@ -299,6 +299,7 @@ namespace LigniteDesktop
         public void MaintainBeltGrade(DgmTileStore store)
         {
             if (store == null) return;
+            if (store.PlanFallbacks != _fallbacksSeen) { _fallbacksSeen = store.PlanFallbacks; ++PlanResolves; PlanHeights(store); }   // a belt was graded from the ground because its plan was outgrown: the whole network plans again on the ground as it is now
             RegisterProtectedBelts(store);
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
             foreach (var seg in Segments) {
@@ -580,6 +581,9 @@ namespace LigniteDesktop
 
         /// <summary> The height plan of the ground belts, made on the ground before the first belt was graded (shadow: nothing is graded from it yet), null without a terrain </summary>
         public NetworkPlan.Result HeightPlan { get; private set; }
+        int _fallbacksSeen;
+        /// <summary> how often the network plan was solved again because a belt had outgrown its plan (see <see cref="DgmTileStore.PlanFallbacks"/>) </summary>
+        public int PlanResolves { get; private set; }
         void PlanHeights(DgmTileStore store)
         {
             HeightPlan = null;
