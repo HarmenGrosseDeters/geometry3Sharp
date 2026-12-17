@@ -345,3 +345,14 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 | Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
 | No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
 | Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |
+
+## Lignite demo surface textures
+
+Demo only (`demos/LigniteDesktop/SurfaceTextures.cs`); nothing is committed, both sources are downloaded at run time into the app-data cache.
+
+| Part | Source |
+|---|---|
+| Aerial photos of untouched ground: NRW digital orthophotos (DOP, JPEG 2000, 10 cm) | Geobasis NRW / Bezirksregierung Köln, OpenGeodata.NRW, licence *Datenlizenz Deutschland Zero 2.0* (dl-de/zero-2-0, no attribution required); only a downsampled tile (about 1 m per texel) is cached |
+| JPEG 2000 decoding at reduced resolution | CoreJ2K 2.4.2 (NuGet, port of the JJ2000 decoder, BSD-style licence); demo project only, not the library |
+| Material colour maps for strata, dug and dumped ground | ambientCG (<https://ambientcg.com>), CC0 1.0; the asset id of each downloaded map is written next to the cached file (`G3Lignite/materials/<slot>_source.txt`) |
+| Triplanar mapping with a second, larger scale against repetition | standard technique (Ben Golus, *Normal Mapping for a Triplanar Shader*, 2017, and the terrain splat-map practice of Unity and Unreal); implemented in the demo's HLSL |

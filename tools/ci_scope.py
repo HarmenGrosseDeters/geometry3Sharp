@@ -84,6 +84,7 @@ SHARED = (
     "demos/LigniteDesktop/BooleanHealthLog.cs",   # compiled into the tests (BooleanHealthLogTests)
     "demos/LigniteDesktop/AutoMineCoordinator.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/CopernicusDem.cs",   # compiled into the tests (CopernicusDemTests)
+    "demos/LigniteDesktop/SurfaceTextures.cs",   # compiled into the tests (LigniteSurfaceTexturesTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
     "demos/LigniteDesktop/DgmTileStore.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)

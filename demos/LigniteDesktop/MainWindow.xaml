@@ -211,6 +211,8 @@
                             <ComboBoxItem x:Name="ViewModeItem4" Content="Slope angle classes (6 / 16 / 22 / 35°)" />
                         </ComboBox>
                         <CheckBox x:Name="TerrainAoShadowCheck" Content="Terrain shadows &amp; ambient occlusion" IsChecked="True" Click="VisualOptions_Changed" />
+                        <CheckBox x:Name="TexturesCheck" Content="Surface textures (aerial photo, CC0 materials)" IsChecked="True" Click="VisualOptions_Changed"
+                                  ToolTip="NRW digital orthophotos (dl-de/zero-2.0) on untouched ground; CC0 material grain on strata, dug and dumped ground. Downloaded on first use into the app-data cache. Off: procedural colours." />
                         <CheckBox x:Name="CutAtlasCheck" Content="3D cut faces (UV atlas)" IsChecked="True" Click="VisualOptions_Changed" />
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
