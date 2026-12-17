@@ -422,7 +422,7 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "liepa", "biharmonic", "auto" }) {
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothedc", "liepa", "biharmonic", "auto" }) {
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -436,6 +436,7 @@ static partial class Program
                             break;
                         }
                         case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothedc": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true }; ok = f.Apply(); fillTris = f.FillTriangles; break; }   // (probe #2749: constrained to the hole interior)
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
@@ -530,6 +531,17 @@ static partial class Program
                     double v0 = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x, v1 = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
                     row[k + "_p_vol_change_over_diam3"] = (v1 - v0) / (dd * holeDiam);
                     row[k + "_p_tris_total_delta"] = m.TriangleCount - mesh.TriangleCount;
+                    {   // the size of the region the filler worked in: vertices of the punched mesh that moved (count, largest move over the hole diameter, farthest moved vertex from the hole box over the diameter), old triangles it replaced
+                        int movedV = 0; double maxMove = 0, farthest = 0; var hb = box;
+                        foreach (int v in punched.VertexIndices()) {
+                            if (!m.IsVertex(v)) continue;
+                            double mv = (m.GetVertex(v) - punched.GetVertex(v)).Length;
+                            if (mv > 0) { ++movedV; maxMove = Math.Max(maxMove, mv); Vector3d q = punched.GetVertex(v); double dx = Math.Max(0, Math.Max(hb.Min.x - q.x, q.x - hb.Max.x)), dy = Math.Max(0, Math.Max(hb.Min.y - q.y, q.y - hb.Max.y)), dz = Math.Max(0, Math.Max(hb.Min.z - q.z, q.z - hb.Max.z)); farthest = Math.Max(farthest, Math.Sqrt(dx * dx + dy * dy + dz * dz)); }
+                        }
+                        int replacedTris = 0; var nowK = new HashSet<(int, int, int)>(); foreach (int t in m.TriangleIndices()) nowK.Add(Key(m.GetTriangle(t)));
+                        foreach (int t in punched.TriangleIndices()) if (!nowK.Contains(Key(punched.GetTriangle(t)))) replacedTris++;
+                        row[k + "_p_moved_vertices"] = movedV; row[k + "_p_max_move_over_diam"] = maxMove / holeDiam; row[k + "_p_farthest_moved_over_diam"] = farthest / holeDiam; row[k + "_p_replaced_old_tris"] = replacedTris; row[k + "_p_loop_vertices"] = loop.VertexCount;
+                    }
                 }
                 row[k + "_area_ratio_raw"] = fillArea / removedArea;
                 row[k + "_replaced_old_area_over_removed"] = replacedOld / removedArea;
