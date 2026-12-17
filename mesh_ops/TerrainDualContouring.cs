@@ -90,6 +90,15 @@ namespace gs
         public int SplitLeaves;
         /// <summary> triangles dropped because they overlapped others in XY (finest cells, boundary of point clouds) </summary>
         public int RemovedTriangles;
+        /// <summary>
+        /// Interior data gaps (#2974): finest cells with no sample (no input point or surface within reach, see the guide) that are not connected to the
+        /// outside of the grid through other such cells, so the footprint has a hole there. The result has no triangles over them unless the point
+        /// fit bridged them (the rule is in docs/guides/terrain.md). GapCells counts the cells, GapArea is their area (XY units squared), Gaps the
+        /// bounding boxes (world XY) of their 4-connected components, largest first.
+        /// </summary>
+        public int GapCells;
+        public double GapArea;
+        public List<AxisAlignedBox2d> Gaps = new List<AxisAlignedBox2d>();
         /// <summary> finest cells whose vertex moved to the mean of their samples because the triangles around it overlapped a neighbour's in XY (#2974) </summary>
         public int SmoothedLeaves;
 
@@ -126,6 +135,7 @@ namespace gs
             RemovedTriangles = 0;
             SmoothedLeaves = 0;
             smoothLeaves.Clear();
+            GapCells = 0; GapArea = 0; Gaps = new List<AxisAlignedBox2d>();
             // (in finally: build_mesh sets Result before the last cancel checks and before an empty result is
             // known, and an exception from SampleF or CancelF is a failure too)
             bool success = false;
@@ -617,6 +627,44 @@ namespace gs
                 for (int i = 0; i < tnx; ++i)
                     collect_leaves(levels, i, j, false);
             LeafCells = leaves.Count;
+            find_gaps();
+        }
+
+        // cells without data that the outside of the grid cannot reach through cells without data: flood fill from the grid border, the rest are gaps
+        void find_gaps()
+        {
+            int n = NX * NY;
+            var outside = new bool[n];
+            var stack = new Stack<int>();
+            Action<int, int> seed = (i, j) => { int c = cid(i, j); if (owner[c] < 0 && !outside[c]) { outside[c] = true; stack.Push(c); } };
+            for (int i = 0; i < NX; ++i) { seed(i, 0); seed(i, NY - 1); }
+            for (int j = 0; j < NY; ++j) { seed(0, j); seed(NX - 1, j); }
+            while (stack.Count > 0) {
+                int c = stack.Pop(), i = c % NX, j = c / NX;
+                if (i > 0) seed(i - 1, j);
+                if (i + 1 < NX) seed(i + 1, j);
+                if (j > 0) seed(i, j - 1);
+                if (j + 1 < NY) seed(i, j + 1);
+            }
+            var seen = new bool[n];
+            for (int c0 = 0; c0 < n; ++c0) {
+                if (owner[c0] >= 0 || outside[c0] || seen[c0]) continue;
+                int i0 = c0 % NX, j0 = c0 / NX, lo_i = i0, hi_i = i0, lo_j = j0, hi_j = j0, count = 0;
+                seen[c0] = true; stack.Push(c0);
+                while (stack.Count > 0) {
+                    int c = stack.Pop(), i = c % NX, j = c / NX;
+                    count++;
+                    lo_i = Math.Min(lo_i, i); hi_i = Math.Max(hi_i, i); lo_j = Math.Min(lo_j, j); hi_j = Math.Max(hi_j, j);
+                    if (i > 0 && owner[c - 1] < 0 && !seen[c - 1]) { seen[c - 1] = true; stack.Push(c - 1); }
+                    if (i + 1 < NX && owner[c + 1] < 0 && !seen[c + 1]) { seen[c + 1] = true; stack.Push(c + 1); }
+                    if (j > 0 && owner[c - NX] < 0 && !seen[c - NX]) { seen[c - NX] = true; stack.Push(c - NX); }
+                    if (j + 1 < NY && owner[c + NX] < 0 && !seen[c + NX]) { seen[c + NX] = true; stack.Push(c + NX); }
+                }
+                GapCells += count;
+                Gaps.Add(new AxisAlignedBox2d(origin.x + lo_i * cell, origin.y + lo_j * cell, origin.x + (hi_i + 1) * cell, origin.y + (hi_j + 1) * cell));
+            }
+            GapArea = GapCells * cell * cell;
+            Gaps.Sort((a, b) => (b.Width * b.Height).CompareTo(a.Width * a.Height));
         }
         static int level_dim(int n, int l) { return (n + (1 << l) - 1) >> l; }
 
