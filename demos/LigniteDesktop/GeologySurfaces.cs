@@ -950,6 +950,266 @@ namespace LigniteDesktop
             return model;
         }
     }
+    // ======================================================================================================================================
+    // Digital-twin data interfaces. The demo never needs real data to run: every interface has a procedural implementation below. Real data
+    // (belt axes, a deposit modelled as triangulated horizons with its faults, quality values) is plugged in by implementing the same interface.
+    // Nothing here reads a file; a reader for a concrete format is the job of whoever owns the data.
+    // ======================================================================================================================================
+
+    /// <summary> Axis of one belt as a polyline in the terrain frame (metres) </summary>
+    public sealed class BeltRouteData
+    {
+        public string Name = "";
+        public List<Vector2> Polyline = new List<Vector2>();
+        /// <summary> 0 = the demo default of the belt class </summary>
+        public double CapacityBankM3PerHour;
+        public string Source = "";
+    }
+
+    public interface IBeltRouteSource { IReadOnlyList<BeltRouteData> GetBeltRoutes(); }
+
+    /// <summary> Belt axes given directly, for tests, examples or a reader of any file format </summary>
+    public sealed class ListBeltRouteSource : IBeltRouteSource
+    {
+        readonly List<BeltRouteData> _routes;
+        public ListBeltRouteSource(IEnumerable<BeltRouteData> routes) { _routes = routes.ToList(); }
+        public IReadOnlyList<BeltRouteData> GetBeltRoutes() => _routes;
+    }
+
+    /// <summary> What importing a belt axis found and did </summary>
+    public sealed class BeltImportReport
+    {
+        public string Name = "";
+        public bool Accepted;
+        public string Reason = "";
+        public double LengthM;
+        /// <summary> steepest gradient (degrees) of the ground along the axis before grading, and of the graded corridor </summary>
+        public double GroundGradeDeg, GradedGradeDeg;
+        public double CutM3, FillM3;
+    }
+
+    public static class BeltRouteImport
+    {
+        /// <summary>
+        /// Checks every axis (at least two distinct finite points, inside the terrain, no gap longer than 400 m), measures the ground gradient along it and, when
+        /// <paramref name="grade"/> is true, grades a belt corridor with <see cref="TerrainPlanner.GradeBeltLine"/> (earthworks are booked in the store).
+        /// The belts are not wired into the material flow: the topology of a mine is a decision of the plan; this is the check and the earthwork of real axes.
+        /// </summary>
+        public static List<BeltImportReport> Check(DgmTileStore store, IBeltRouteSource source, bool grade = false)
+        {
+            var list = new List<BeltImportReport>();
+            foreach (var r in source.GetBeltRoutes()) {
+                var rep = new BeltImportReport { Name = r.Name };
+                list.Add(rep);
+                var pts = r.Polyline ?? new List<Vector2>();
+                if (pts.Count < 2) { rep.Reason = "fewer than two points"; continue; }
+                if (pts.Any(p => float.IsNaN(p.X) || float.IsNaN(p.Y) || float.IsInfinity(p.X) || float.IsInfinity(p.Y))) { rep.Reason = "non-finite point"; continue; }
+                if (pts.Any(p => p.X < 0 || p.Y < 0 || p.X > store.WidthMetres || p.Y > store.HeightMetres)) { rep.Reason = "outside the terrain"; continue; }
+                double len = 0.0; bool gap = false;
+                for (int i = 1; i < pts.Count; ++i) { double d = Vector2.Distance(pts[i], pts[i - 1]); len += d; if (d > 400.0) gap = true; }
+                if (len < 1.0) { rep.Reason = "zero length"; continue; }
+                if (gap) { rep.Reason = "a segment is longer than 400 m (axis points missing)"; continue; }
+                rep.LengthM = len;
+                rep.GroundGradeDeg = TerrainPlanner.MaxGradeDeg(store, pts, TerrainPlanner.GradeBaselineM);
+                rep.GradedGradeDeg = rep.GroundGradeDeg;
+                if (grade) {
+                    double c0 = store.EarthworkCutM3, f0 = store.EarthworkFillM3;
+                    TerrainPlanner.GradeBeltLine(store, pts, TerrainPlanner.BeltMaxGradeDeg);
+                    rep.CutM3 = store.EarthworkCutM3 - c0; rep.FillM3 = store.EarthworkFillM3 - f0;
+                    rep.GradedGradeDeg = TerrainPlanner.MaxGradeDeg(store, pts, TerrainPlanner.GradeBaselineM);
+                }
+                rep.Accepted = true;
+            }
+            return list;
+        }
+    }
+
+    /// <summary> One horizon of an imported deposit: a triangulated surface, single valued over (x, y) (a fault shows as a step of the surface) </summary>
+    public sealed class DepositHorizon
+    {
+        public string Name = "";
+        public DMesh3 Surface;
+        public string Basis = "";
+        DMeshAABBTree3 _tree;
+
+        /// <summary> Height of the horizon above (x, y); false outside the surface </summary>
+        public bool TryZ(double x, double y, out double z)
+        {
+            z = 0.0;
+            if (Surface == null) return false;
+            _tree ??= new DMeshAABBTree3(Surface, true);
+            var ray = new Ray3d(new Vector3d(x, y, 1e7), new Vector3d(0, 0, -1));
+            int tid = _tree.FindNearestHitTriangle(ray);
+            if (tid == DMesh3.InvalidID) return false;
+            var hit = MeshQueries.TriangleIntersection(Surface, tid, ray);
+            if (hit.Result != IntersectionResult.Intersects) return false;
+            z = ray.PointAt(hit.RayParameter).z;
+            return true;
+        }
+
+        /// <summary> A regular triangle grid over a rectangle with heights from <paramref name="zFn"/> (a procedural horizon, or a gridded survey) </summary>
+        public static DepositHorizon FromGrid(string name, double x0, double y0, double x1, double y1, double stepM, Func<double, double, double> zFn, string basis = "")
+        {
+            int nx = Math.Max(2, (int)Math.Ceiling((x1 - x0) / stepM) + 1), ny = Math.Max(2, (int)Math.Ceiling((y1 - y0) / stepM) + 1);
+            var m = new DMesh3();
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    double x = x0 + (x1 - x0) * i / (nx - 1), y = y0 + (y1 - y0) * j / (ny - 1);
+                    m.AppendVertex(new Vector3d(x, y, zFn(x, y)));
+                }
+            for (int j = 0; j + 1 < ny; ++j)
+                for (int i = 0; i + 1 < nx; ++i) {
+                    int a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+                    m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c);
+                }
+            return new DepositHorizon { Name = name, Surface = m, Basis = basis };
+        }
+    }
+
+    /// <summary> A fault as the model gives it (trace and throw); informational, the horizons already carry the step </summary>
+    public sealed class DepositFault
+    {
+        public string Name = "";
+        public List<Vector2> Trace = new List<Vector2>();
+        public double ThrowM;
+        public string Basis = "";
+    }
+
+    public interface IDepositSource
+    {
+        IReadOnlyList<DepositHorizon> Horizons { get; }
+        IReadOnlyList<DepositFault> Faults { get; }
+        /// <summary> What the data is: "synthetic" for procedural, a survey name otherwise. Shown with every result. </summary>
+        string Provenance { get; }
+    }
+
+    public static class DepositNames { public const string SeamRoof = "Seam roof", SeamBase = "Seam base"; }
+
+    /// <summary> The deposit given directly by its horizons </summary>
+    public sealed class ListDepositSource : IDepositSource
+    {
+        readonly List<DepositHorizon> _h; readonly List<DepositFault> _f;
+        public ListDepositSource(IEnumerable<DepositHorizon> horizons, IEnumerable<DepositFault> faults = null, string provenance = "imported")
+        { _h = horizons.ToList(); _f = (faults ?? Enumerable.Empty<DepositFault>()).ToList(); Provenance = provenance; }
+        public IReadOnlyList<DepositHorizon> Horizons => _h;
+        public IReadOnlyList<DepositFault> Faults => _f;
+        public string Provenance { get; }
+        public DepositHorizon Find(string name) => _h.FirstOrDefault(x => x.Name == name);
+    }
+
+    /// <summary> The procedural deposit of the demo (roof and base of the main seam, with the dip and the fault step of the reference horizon), as triangulated horizons </summary>
+    public static class ProceduralDeposit
+    {
+        public static ListDepositSource Create(DgmTileStore store, double stepM = 50.0)
+        {
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var roof = GeologySurfaces.Defs.First(d => d.Name.StartsWith("Seam roof")); var bas = GeologySurfaces.Defs.First(d => d.Name.StartsWith("Seam base"));
+            return new ListDepositSource(new[] {
+                DepositHorizon.FromGrid(DepositNames.SeamRoof, 0, 0, w, h, stepM, (x, y) => store.LocalHorizonZRef(x, y) - roof.DepthM, roof.Basis),
+                DepositHorizon.FromGrid(DepositNames.SeamBase, 0, 0, w, h, stepM, (x, y) => store.LocalHorizonZRef(x, y) - bas.DepthM, bas.Basis)
+            }, provenance: "synthetic (procedural horizons of the demo layer table)");
+        }
+    }
+
+    /// <summary> Coal quality at a point of the deposit (calorific value MJ/kg, ash %, sulphur %) </summary>
+    public interface ICoalQualitySource
+    {
+        bool TrySample(double x, double y, double z, out double calorificMJPerKg, out double ashPercent, out double sulphurPercent);
+        string Provenance { get; }
+    }
+
+    /// <summary> Quality interpolated from borehole samples (synthetic ones from <see cref="SeamBlockModelBuilder.GenerateSyntheticBoreholes"/>, or measured ones) </summary>
+    public sealed class BoreholeQualitySource : ICoalQualitySource
+    {
+        readonly IReadOnlyList<BoreholeSample> _bh;
+        public BoreholeQualitySource(IReadOnlyList<BoreholeSample> boreholes, string provenance = "synthetic boreholes") { _bh = boreholes; Provenance = provenance; }
+        public string Provenance { get; }
+        public bool TrySample(double x, double y, double z, out double cal, out double ash, out double sul)
+        {
+            cal = ash = sul = 0.0;
+            if (_bh == null || _bh.Count == 0) return false;
+            var q = SeamBlockModelBuilder.InterpolateIdw(_bh.ToList(), new Vector3d(x, y, z));
+            cal = q.Calorific; ash = q.Ash; sul = q.Sulphur;
+            return true;
+        }
+    }
+
+    // ======================================================================================================================================
+    // Pit design and sequencing: the overburden to move and the coal to win for every advance cut of a pit, from the deposit and the terrain.
+    // ======================================================================================================================================
+
+    public sealed class PitCut
+    {
+        public int Index;
+        public double X0, X1;
+        public double OverburdenBankM3, CoalBankM3, CoalTonnes;
+        /// <summary> overburden bank m3 per coal bank m3; infinity when the cut holds no coal </summary>
+        public double StrippingRatio => CoalBankM3 > 1e-9 ? OverburdenBankM3 / CoalBankM3 : double.PositiveInfinity;
+        public double MeanCalorificMJPerKg, MeanAshPercent, MeanSulphurPercent;
+        /// <summary> days to move the cut at <c>nameplate x operating factor</c> of the machines given to <see cref="PitSequencer.Plan"/> </summary>
+        public double Days;
+        public double CumulativeCoalTonnes, CumulativeDays;
+        /// <summary> tonnes-weighted calorific value of everything mined up to and including this cut </summary>
+        public double CumulativeMeanCalorificMJPerKg;
+    }
+
+    public sealed class PitSequence
+    {
+        public List<PitCut> Cuts = new List<PitCut>();
+        public double TotalOverburdenBankM3, TotalCoalBankM3, TotalCoalTonnes, TotalDays;
+        public double StrippingRatio => TotalCoalBankM3 > 1e-9 ? TotalOverburdenBankM3 / TotalCoalBankM3 : double.PositiveInfinity;
+        public string DepositProvenance = "", QualityProvenance = "";
+        public bool Certified => false;
+        public string Disclaimer => "NON-CERTIFIED demo figures; not a resource estimate and not a mine plan.";
+    }
+
+    public static class PitSequencer
+    {
+        public const double DefaultDensityTPerM3 = 1.3;
+
+        /// <summary>
+        /// Splits the rectangle [x0,x1] x [y0,y1] into <paramref name="cuts"/> strips along x (the advance direction, ascending) and, per strip, integrates over cells of
+        /// <paramref name="cellM"/>: overburden = terrain above the seam roof, coal = between roof and base (clipped by the terrain), quality sampled at mid seam and weighted by volume.
+        /// Machine capacity (loose m3 per hour, swell 1.25) times the operating factor gives the duration. Horizons are found by name <see cref="DepositNames"/>.
+        /// </summary>
+        public static PitSequence Plan(DgmTileStore terrain, IDepositSource deposit, ICoalQualitySource quality, double x0, double y0, double x1, double y1, int cuts,
+            double cellM = 25.0, double machineCapacityLooseM3PerHour = 0.0, double operatingFactor = 1.0, double densityTPerM3 = DefaultDensityTPerM3)
+        {
+            var roof = deposit.Horizons.FirstOrDefault(h => h.Name == DepositNames.SeamRoof);
+            var bas = deposit.Horizons.FirstOrDefault(h => h.Name == DepositNames.SeamBase);
+            if (roof == null || bas == null) throw new ArgumentException("the deposit needs the horizons '" + DepositNames.SeamRoof + "' and '" + DepositNames.SeamBase + "'");
+            if (cuts < 1 || x1 <= x0 || y1 <= y0 || cellM <= 0) throw new ArgumentException("invalid area or cut count");
+            var seq = new PitSequence { DepositProvenance = deposit.Provenance, QualityProvenance = quality?.Provenance ?? "none" };
+            double wCut = (x1 - x0) / cuts, cumTonnes = 0.0, cumCalT = 0.0, cumDays = 0.0;
+            double bankPerHour = machineCapacityLooseM3PerHour > 0 ? machineCapacityLooseM3PerHour / SpreaderAgent.SwellFactor * Math.Max(1e-9, operatingFactor) : 0.0;
+            for (int c = 0; c < cuts; ++c) {
+                var cut = new PitCut { Index = c, X0 = x0 + c * wCut, X1 = x0 + (c + 1) * wCut };
+                int nx = Math.Max(1, (int)Math.Round(wCut / cellM)), ny = Math.Max(1, (int)Math.Round((y1 - y0) / cellM));
+                double dx = wCut / nx, dy = (y1 - y0) / ny, dA = dx * dy, sCal = 0, sAsh = 0, sSul = 0, sW = 0;
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        double x = cut.X0 + (i + 0.5) * dx, y = y0 + (j + 0.5) * dy;
+                        if (!roof.TryZ(x, y, out double zr) || !bas.TryZ(x, y, out double zb)) continue;
+                        double zt = terrain.SampleHeight(x, y);
+                        cut.OverburdenBankM3 += Math.Max(0.0, zt - zr) * dA;
+                        double top = Math.Min(zt, zr), th = Math.Max(0.0, top - zb);
+                        if (th <= 0) continue;
+                        cut.CoalBankM3 += th * dA;
+                        if (quality != null && quality.TrySample(x, y, zb + th * 0.5, out double cal, out double ash, out double sul)) { double wv = th * dA; sCal += cal * wv; sAsh += ash * wv; sSul += sul * wv; sW += wv; }
+                    }
+                cut.CoalTonnes = cut.CoalBankM3 * densityTPerM3;
+                if (sW > 0) { cut.MeanCalorificMJPerKg = sCal / sW; cut.MeanAshPercent = sAsh / sW; cut.MeanSulphurPercent = sSul / sW; }
+                cut.Days = bankPerHour > 0 ? (cut.OverburdenBankM3 + cut.CoalBankM3) / bankPerHour / 24.0 : 0.0;
+                cumTonnes += cut.CoalTonnes; cumCalT += cut.MeanCalorificMJPerKg * cut.CoalTonnes; cumDays += cut.Days;
+                cut.CumulativeCoalTonnes = cumTonnes; cut.CumulativeDays = cumDays;
+                cut.CumulativeMeanCalorificMJPerKg = cumTonnes > 0 ? cumCalT / cumTonnes : 0.0;
+                seq.Cuts.Add(cut);
+                seq.TotalOverburdenBankM3 += cut.OverburdenBankM3; seq.TotalCoalBankM3 += cut.CoalBankM3; seq.TotalCoalTonnes += cut.CoalTonnes; seq.TotalDays += cut.Days;
+            }
+            return seq;
+        }
+    }
+
 
     /// <summary> Regular grid of elevations (m NHN) over the demo window; nodes at X0 + i*Cell, Y0 + j*Cell, bilinear sampling, clamped at the border. </summary>
     public sealed class GeoGrid
@@ -1099,6 +1359,46 @@ namespace LigniteDesktop
                     if (mid <= l.Top.Sample(x, y) + horizonJitterM && mid > BaseOf(l, x, y) + horizonJitterM) { cls = l.Cls; break; }
                 dst[cls] += a - b;
             }
+        }
+
+        /// <summary>
+        /// Closed solid of layer <paramref name="k"/>: the top grid surface, the base grid surface (reversed) and the four side walls at the window
+        /// border, outward oriented, sharing vertices (a layer without base goes down to <see cref="FloorBelowM"/>). Top and base use the same grid
+        /// diagonals, so the solid is exactly the union of the triangular prisms between them. Where the thickness is zero the two surfaces coincide
+        /// (a pinch-out): those vertices are merged, and a top and base triangle that both collapse onto the same three vertices are dropped together, so the result stays manifold.
+        /// </summary>
+        public DMesh3 BuildLayerSolid(int k)
+        {
+            var l = Layers[k];
+            var top = l.Top; int nx = top.Nx, ny = top.Ny;
+            var mesh = new DMesh3();
+            var vt = new int[nx * ny]; var vb = new int[nx * ny];
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int q = j * nx + i; double x = top.X0 + i * top.Cell, y = top.Y0 + j * top.Cell;
+                    double zt = top.Z[q], zb = l.Base != null ? l.Base.Z[q] : zt - FloorBelowM;
+                    vt[q] = mesh.AppendVertex(new Vector3d(x, y, zt));
+                    vb[q] = zb < zt ? mesh.AppendVertex(new Vector3d(x, y, zb)) : vt[q];
+                }
+            void Tri(int a, int b, int c) { if (a != b && b != c && a != c) mesh.AppendTriangle(a, b, c); }
+            for (int j = 0; j + 1 < ny; ++j)
+                for (int i = 0; i + 1 < nx; ++i) {
+                    int q00 = j * nx + i, q10 = q00 + 1, q01 = q00 + nx, q11 = q01 + 1;
+                    bool P(int q) => vt[q] == vb[q];
+                    if (!(P(q00) && P(q10) && P(q11))) { Tri(vt[q00], vt[q10], vt[q11]); Tri(vb[q00], vb[q11], vb[q10]); }
+                    if (!(P(q00) && P(q11) && P(q01))) { Tri(vt[q00], vt[q11], vt[q01]); Tri(vb[q00], vb[q01], vb[q11]); }
+                }
+            for (int i = 0; i + 1 < nx; ++i) {          // y = min wall (normal -y) and y = max wall (+y)
+                int a = i, b = i + 1, c = (ny - 1) * nx + i, d = c + 1;
+                Tri(vt[a], vb[a], vb[b]); Tri(vt[a], vb[b], vt[b]);
+                Tri(vt[c], vt[d], vb[d]); Tri(vt[c], vb[d], vb[c]);
+            }
+            for (int j = 0; j + 1 < ny; ++j) {          // x = min wall (-x) and x = max wall (+x)
+                int a = j * nx, b = (j + 1) * nx, c = j * nx + nx - 1, d = (j + 1) * nx + nx - 1;
+                Tri(vt[a], vt[b], vb[b]); Tri(vt[a], vb[b], vb[a]);
+                Tri(vt[c], vb[c], vb[d]); Tri(vt[c], vb[d], vt[d]);
+            }
+            return mesh;
         }
 
         // ---------------------------------------------------------------- mesh import
@@ -1284,6 +1584,266 @@ namespace LigniteDesktop
             string path = System.IO.Path.Combine(dir, "manifest.json");
             System.IO.File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             return path;
+        }
+    }
+
+    /// <summary>
+    /// UV-parameterised 3D surface mesh extracted from an exact-Boolean cut chunk, generated via <see cref="UVAtlasGenerator"/>.
+    /// </summary>
+    public sealed class ExactCutAtlasMesh
+    {
+        public bool Ok;
+        public UVAtlasStatus Status;
+        public int ChartCount;
+        public double Coverage;
+        public Vector3[] Positions = Array.Empty<Vector3>();
+        public Vector3[] Normals = Array.Empty<Vector3>();
+        public Vector2[] UVs = Array.Empty<Vector2>();
+        public uint[] Indices = Array.Empty<uint>();
+    }
+
+    /// <summary>
+    /// Extracts exposed 3D cut faces from <see cref="ExactDigWorld"/> chunks, parameterises them with
+    /// <see cref="UVAtlasGenerator"/>, and synthesises a deterministic rock/bucket-wheel detail texture.
+    /// </summary>
+    public static class ExactCutAtlasBuilder
+    {
+        /// <summary>
+        /// Extracts the exposed cut-surface triangles of an exact-dig chunk solid, excluding the 4 vertical
+        /// chunk seam walls and the flat bottom plane at <paramref name="zMin"/>.
+        /// When <paramref name="store"/> is provided, only triangles touching fresh excavated cells are kept.
+        /// </summary>
+        public static DMesh3 ExtractExposedCutSurface(
+            DMesh3 chunkSolid, int x0, int x1, int y0, int y1, double zMin, DgmTileStore store = null)
+        {
+            var surface = new DMesh3();
+            if (chunkSolid == null || chunkSolid.TriangleCount == 0) return surface;
+
+            const double wallEps = 1e-4;
+            const double botEps = 1e-3;
+            double wx0 = x0 + 0.5, wx1 = x1 + 0.5, wy0 = y0 + 0.5, wy1 = y1 + 0.5;
+            var vmap = new Dictionary<int, int>();
+
+            bool IsFreshCutCell(double wx, double wy)
+            {
+                if (store == null || store.Tiles == null) return true;
+                int ix = Math.Clamp((int)Math.Floor(wx), 0, store.TilesX * DgmTileStore.TileSize - 1);
+                int iy = Math.Clamp((int)Math.Floor(wy), 0, store.TilesY * DgmTileStore.TileSize - 1);
+                ushort raw = store.RawCell(ix, iy);
+                if ((raw & 1u) == 0u) return false;
+                if (store.Original == null) return true;
+                ushort origRaw = store.Original.RawCell(ix, iy);
+                double dz = ((raw >> 1) - (origRaw >> 1)) / 32767.0 * (store.ZMax - store.ZMin);
+                return dz < -0.05;
+            }
+
+            foreach (int tid in chunkSolid.TriangleIndices()) {
+                Index3i t = chunkSolid.GetTriangle(tid);
+                Vector3d a = chunkSolid.GetVertex(t.a);
+                Vector3d b = chunkSolid.GetVertex(t.b);
+                Vector3d c = chunkSolid.GetVertex(t.c);
+
+                // Exclude flat bottom and 4 vertical chunk seam walls (sample centres lie at x0+0.5 .. x1+0.5, y0+0.5 .. y1+0.5)
+                if (a.z <= zMin + botEps && b.z <= zMin + botEps && c.z <= zMin + botEps) continue;
+                if (Math.Abs(a.x - wx0) <= wallEps && Math.Abs(b.x - wx0) <= wallEps && Math.Abs(c.x - wx0) <= wallEps) continue;
+                if (Math.Abs(a.x - wx1) <= wallEps && Math.Abs(b.x - wx1) <= wallEps && Math.Abs(c.x - wx1) <= wallEps) continue;
+                if (Math.Abs(a.y - wy0) <= wallEps && Math.Abs(b.y - wy0) <= wallEps && Math.Abs(c.y - wy0) <= wallEps) continue;
+                if (Math.Abs(a.y - wy1) <= wallEps && Math.Abs(b.y - wy1) <= wallEps && Math.Abs(c.y - wy1) <= wallEps) continue;
+
+                Vector3d cross = (b - a).Cross(c - a);
+                if (cross.LengthSquared < 1e-10) continue;
+
+                if (store != null) {
+                    double mx = (a.x + b.x + c.x) / 3.0;
+                    double my = (a.y + b.y + c.y) / 3.0;
+                    if (!IsFreshCutCell(mx, my)
+                        && !IsFreshCutCell(a.x, a.y)
+                        && !IsFreshCutCell(b.x, b.y)
+                        && !IsFreshCutCell(c.x, c.y))
+                        continue;
+                }
+
+                int MapVertex(int srcId, Vector3d p)
+                {
+                    if (!vmap.TryGetValue(srcId, out int dstId)) {
+                        dstId = surface.AppendVertex(p);
+                        vmap[srcId] = dstId;
+                    }
+                    return dstId;
+                }
+
+                int va = MapVertex(t.a, a);
+                int vb = MapVertex(t.b, b);
+                int vc = MapVertex(t.c, c);
+                if (va != vb && vb != vc && vc != va)
+                    surface.AppendTriangle(va, vb, vc);
+            }
+            return surface;
+        }
+
+        /// <summary>
+        /// Builds a packed, overlap-free UV atlas for an extracted cut surface using <see cref="UVAtlasGenerator"/>.
+        /// </summary>
+        public static ExactCutAtlasMesh BuildAtlas(DMesh3 surfaceMesh)
+        {
+            var result = new ExactCutAtlasMesh();
+            if (surfaceMesh == null || surfaceMesh.TriangleCount == 0) {
+                result.Status = UVAtlasStatus.InvalidMesh;
+                return result;
+            }
+
+            // Centre the input mesh around its vertex bounding-box centre before parameterisation so UVAtlasGenerator
+            // sees identical local coordinates regardless of world/UTM offset (translation invariance + numerical stability).
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            foreach (int vid in surfaceMesh.VertexIndices()) {
+                Vector3d v = surfaceMesh.GetVertex(vid);
+                if (!double.IsFinite(v.x) || !double.IsFinite(v.y) || !double.IsFinite(v.z)) {
+                    result.Status = UVAtlasStatus.InvalidMesh;
+                    return result;
+                }
+                bounds.Contain(v);
+            }
+            Vector3d origin = bounds.Center;
+            var centered = new DMesh3(surfaceMesh);
+            foreach (int vid in centered.VertexIndices())
+                centered.SetVertex(vid, centered.GetVertex(vid) - origin);
+
+            var gen = new UVAtlasGenerator(centered) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxAreaDistortion = 0.25,
+                MaxConformalDistortion = 1.2,
+                MaxNormalAngle = 50.0,
+                MaxCharts = 32,
+                Padding = 0.01,
+                Pack = true
+            };
+            gen.Compute();
+
+            result.Status = gen.Status;
+            result.ChartCount = gen.ChartCount;
+            result.Coverage = gen.Coverage;
+            if (gen.AtlasMesh == null || gen.UV == null
+                || gen.Status == UVAtlasStatus.Failed
+                || gen.Status == UVAtlasStatus.InvalidMesh
+                || gen.Status == UVAtlasStatus.InvalidInput)
+                return result;
+
+            DMesh3 atlas = gen.AtlasMesh;
+            int maxV = atlas.MaxVertexID;
+            var remap = new int[maxV];
+            Array.Fill(remap, -1);
+
+            var posList = new List<Vector3>(atlas.VertexCount);
+            var nrmAccum = new List<Vector3d>(atlas.VertexCount);
+            var uvList = new List<Vector2>(atlas.VertexCount);
+
+            foreach (int vid in atlas.VertexIndices()) {
+                Vector3d p = atlas.GetVertex(vid) + origin;
+                Vector2d uv = vid < gen.UV.Length ? gen.UV[vid] : Vector2d.Zero;
+                if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)
+                    || !double.IsFinite(uv.x) || !double.IsFinite(uv.y))
+                    return result;
+                remap[vid] = posList.Count;
+                posList.Add(new Vector3((float)p.x, (float)p.y, (float)p.z));
+                nrmAccum.Add(Vector3d.Zero);
+                uvList.Add(new Vector2((float)Math.Clamp(uv.x, 0.0, 1.0), (float)Math.Clamp(uv.y, 0.0, 1.0)));
+            }
+
+            var idxList = new List<uint>(atlas.TriangleCount * 3);
+            foreach (int tid in atlas.TriangleIndices()) {
+                Index3i t = atlas.GetTriangle(tid);
+                int ia = remap[t.a], ib = remap[t.b], ic = remap[t.c];
+                if (ia < 0 || ib < 0 || ic < 0) continue;
+                Vector3d pa = atlas.GetVertex(t.a);
+                Vector3d pb = atlas.GetVertex(t.b);
+                Vector3d pc = atlas.GetVertex(t.c);
+                Vector3d fn = (pb - pa).Cross(pc - pa);
+                if (fn.LengthSquared < 1e-14) continue;
+                nrmAccum[ia] += fn;
+                nrmAccum[ib] += fn;
+                nrmAccum[ic] += fn;
+                idxList.Add((uint)ia);
+                idxList.Add((uint)ib);
+                idxList.Add((uint)ic);
+            }
+
+            if (idxList.Count == 0) return result;
+
+            var normals = new Vector3[posList.Count];
+            for (int i = 0; i < posList.Count; ++i) {
+                Vector3d n = nrmAccum[i];
+                double len = n.Length;
+                normals[i] = len > 1e-12
+                    ? new Vector3((float)(n.x / len), (float)(n.y / len), (float)(n.z / len))
+                    : Vector3.UnitZ;
+            }
+
+            result.Ok = true;
+            result.Positions = posList.ToArray();
+            result.Normals = normals;
+            result.UVs = uvList.ToArray();
+            result.Indices = idxList.ToArray();
+            return result;
+        }
+
+        /// <summary>
+        /// Generates a deterministic procedural RGBA8 rock-grain and curved bucket-wheel striation detail map.
+        /// RGB stores neutral albedo modulation centred around 224/255; alpha stores subtle micro-roughness/cavity.
+        /// </summary>
+        public static byte[] GenerateCutFaceTextureRgba(int size = 512)
+        {
+            if (size < 16 || size > 2048) throw new ArgumentOutOfRangeException(nameof(size));
+            var pixels = new byte[size * size * 4];
+
+            static double Hash(int x, int y)
+            {
+                uint h = (uint)(x * 374761393 + y * 668265263);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return ((h ^ (h >> 16)) & 0xFFFFu) / 65535.0;
+            }
+
+            static double SmoothNoise(double x, double y, int period)
+            {
+                double fx = Math.Floor(x), fy = Math.Floor(y);
+                int ix = ((int)fx % period + period) % period;
+                int iy = ((int)fy % period + period) % period;
+                int ix1 = (ix + 1) % period;
+                int iy1 = (iy + 1) % period;
+                double tx = x - fx, ty = y - fy;
+                tx = tx * tx * (3.0 - 2.0 * tx);
+                ty = ty * ty * (3.0 - 2.0 * ty);
+                double a = Hash(ix, iy), b = Hash(ix1, iy);
+                double c = Hash(ix, iy1), d = Hash(ix1, iy1);
+                return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+            }
+
+            for (int y = 0; y < size; ++y) {
+                double v = (double)y / size;
+                for (int x = 0; x < size; ++x) {
+                    double u = (double)x / size;
+                    double n1 = SmoothNoise(u * 16.0, v * 16.0, 16);
+                    double n2 = SmoothNoise(u * 48.0, v * 48.0, 48);
+                    double n3 = SmoothNoise(u * 96.0, v * 96.0, 96);
+                    double grain = 0.50 * n1 + 0.32 * n2 + 0.18 * n3;
+
+                    // Subtle horizontal mineral bedding + gently curved bucket-wheel tooth rib grooves
+                    double bedding = Math.Sin(2.0 * Math.PI * (v * 18.0 + (n1 - 0.5) * 0.45));
+                    double wheelGroove = Math.Sin(2.0 * Math.PI * (v * 34.0 + Math.Sin(2.0 * Math.PI * u * 2.0) * 0.65));
+                    double mod = 0.88 + 0.16 * (grain - 0.5) + 0.055 * bedding + 0.045 * wheelGroove;
+
+                    double r = Math.Clamp(mod * 1.01, 0.62, 1.12);
+                    double g = Math.Clamp(mod * 0.99, 0.60, 1.10);
+                    double b = Math.Clamp(mod * 0.96, 0.58, 1.08);
+                    double cav = Math.Clamp(0.5 + 0.35 * wheelGroove + 0.25 * (grain - 0.5), 0.0, 1.0);
+
+                    int o = (y * size + x) * 4;
+                    pixels[o + 0] = (byte)Math.Clamp((int)Math.Round(r * 226.0), 0, 255);
+                    pixels[o + 1] = (byte)Math.Clamp((int)Math.Round(g * 226.0), 0, 255);
+                    pixels[o + 2] = (byte)Math.Clamp((int)Math.Round(b * 226.0), 0, 255);
+                    pixels[o + 3] = (byte)Math.Clamp((int)Math.Round(cav * 255.0), 0, 255);
+                }
+            }
+            return pixels;
         }
     }
 }

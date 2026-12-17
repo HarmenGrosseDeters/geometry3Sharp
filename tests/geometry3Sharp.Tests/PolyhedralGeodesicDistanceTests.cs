@@ -650,12 +650,12 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Pins()
         {
-            yield return new object[] { "sliver 1e-6", 2753L, 332L };      // #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
-            yield return new object[] { "sliver 1e-4 rotated", 551L, 54L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
-            yield return new object[] { "pyramid rotated", 3340L, 265L };     // #1792: was 3387 (smaller xi: more pruning)
+            yield return new object[] { "sliver 1e-6", 2765L, 331L };      // #1965: was 2753 / 331 (the hop error derived in GEODESICS.md A.10: the parent's P turned by the direction error, the placement 16 Eps |A|: one more merge). #1792: was 1661 / 57 (P includes the hop error of the strip's short edges: more windows; xi below xiCap: more merges); 3084 / 291 before each end opened by its own error (#1850), 2934 / 305 before the review of 2026-11-29 (the margin 8 dHop: 2969 / 306; the opening's R in the canonical frame: 2753 / 331)
+            yield return new object[] { "sliver 1e-4 rotated", 552L, 54L };   // #1792: was 1591 / 110 (xi no longer grows at the ring: more pruning)
+            yield return new object[] { "pyramid rotated", 3433L, 265L };     // #1792: was 3387 (smaller xi: more pruning)
             yield return new object[] { "plane corner", 2927L, 637L };
-            yield return new object[] { "plane two sources rotated", 1588L, 212L };
-            yield return new object[] { "valley rotated", 2895L, 354L };
+            yield return new object[] { "plane two sources rotated", 1615L, 212L };
+            yield return new object[] { "valley rotated", 2905L, 354L };
             yield return new object[] { "jittered plane rotated", 4922L, 85L };
         }
 
@@ -667,6 +667,18 @@ namespace geometry3Sharp.Tests
             var g = Run(m, src);
             Assert.Equal((windows, merges), (g.Windows, g.Merges));
             AssertAboveStraight(m, g, src);
+        }
+
+        // #2902: the hop's angle is delta / (R - delta) per end with a snapped end measured at its vertex, no floor Max(R, 8 cEps) (GEODESICS.md
+        // A.7 (d')). On the rotated pyramid that costs windows (3340 before, 3433 now, merges unchanged at 265) and the result still agrees with the oracle:
+        // this runs against the base's library too (public API only) and fails there, which is the "new test fails on the base" rule for the bugfix label
+        [Fact]
+        public void SoundAngleTerm_RotatedPyramid_NeedsTheCountOfTheSoundBound()
+        {
+            var (m, src) = PinMesh("pyramid rotated");
+            var g = Run(m, src);
+            Assert.Equal((3433L, 265L), (g.Windows, g.Merges));
+            AssertAgreesWithOracle(m, g, src);
         }
 
         [Theory]

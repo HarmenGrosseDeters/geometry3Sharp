@@ -3219,4 +3219,43 @@ namespace LigniteDesktop
             return sf[0];
         }
     }
+
+    /// <summary>
+    /// Reference heads from an external groundwater model, used as an oracle for <see cref="DarcyGroundwater"/>. The reference code (for example MODFLOW run by whoever has it)
+    /// is a black box: this class only reads its result as text, one point per line "x,y,z,head" (metres, same frame as the terrain), '#' starts a comment.
+    /// </summary>
+    public sealed class HeadReference
+    {
+        public string Source = "";
+        public List<(double x, double y, double z, double head)> Points = new List<(double, double, double, double)>();
+
+        public static HeadReference Parse(string text, string source = "")
+        {
+            var r = new HeadReference { Source = source };
+            foreach (var raw in (text ?? "").Split('\n')) {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var f = line.Split(',');
+                if (f.Length != 4) throw new FormatException("expected x,y,z,head: " + line);
+                var v = new double[4];
+                for (int i = 0; i < 4; ++i)
+                    if (!double.TryParse(f[i].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v[i]) || double.IsNaN(v[i]) || double.IsInfinity(v[i]))
+                        throw new FormatException("not a finite number: " + f[i]);
+                r.Points.Add((v[0], v[1], v[2], v[3]));
+            }
+            return r;
+        }
+
+        /// <summary> Root mean square and largest absolute difference (m) between <paramref name="modelHead"/> and the reference at the reference points </summary>
+        public (double rms, double max, int n) Compare(Func<double, double, double, double> modelHead)
+        {
+            double s2 = 0, mx = 0; int n = 0;
+            foreach (var p in Points) {
+                double d = modelHead(p.x, p.y, p.z) - p.head;
+                if (double.IsNaN(d)) continue;
+                s2 += d * d; mx = Math.Max(mx, Math.Abs(d)); ++n;
+            }
+            return (n > 0 ? Math.Sqrt(s2 / n) : double.NaN, mx, n);
+        }
+    }
 }

@@ -8,6 +8,7 @@ namespace TetCdtReference
         static int Main(string[] args)
         {
             if (args.Length > 2 && args[0] == "mesh") return MeshRun.Run(args);
+            if (args.Length > 0 && args[0] == "dttests") return Dt3Tests.Run() == 0 ? 0 : 1;
             if (args.Length > 0 && args[0] == "meshheader") { Console.WriteLine(MeshRun.Header); return 0; }
             if (args.Length > 0 && args[0] == "selftest") { if (args.Length > 1) Recovery.Cap = int.Parse(args[1]); return SelfTest.Run(); }
             if (args.Length > 0 && args[0] == "facets") { if (Environment.GetEnvironmentVariable("REGCOUNT") != null) FacetTests.RegisteredCount = int.Parse(Environment.GetEnvironmentVariable("REGCOUNT")); Recovery.Cap = args.Length > 1 ? int.Parse(args[1]) : 150; Recovery.Trace = Environment.GetEnvironmentVariable("TRACE") != null; return FacetTests.Run(args.Length > 2 ? args[2] : null) == 0 ? 0 : 1; }
