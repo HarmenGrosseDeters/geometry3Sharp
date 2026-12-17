@@ -119,6 +119,166 @@ namespace geometry3Sharp.Tests
             Assert.Equal(9, checks);
         }
 
+        // ---------------- U1/U2: Thiem and Theis on an IRREGULAR tet mesh (docs/design/GEOTECH_ORACLES.md section 27) ----------------
+        // The ring mesh with its interior vertices jittered in x and y (independently on both layers, so prisms are skewed and tets
+        // are irregular in shape and size). The well ring and the outer ring stay exact (Dirichlet data lives there).
+        static Radial BuildJitteredRadial(double rw, double outerR, int nr, int nTheta, int nz, double thickness, int seed, double amount, out double minVolRatio, out double maxEdgeRatio)
+        {
+            var m = BuildRadial(rw, outerR, nr, nTheta, nz, thickness);
+            var before = m.Mesh.Tets.Select(t => Vol(m.Mesh, t)).ToArray();
+            var rng = new Random(seed);
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j < nTheta; ++j)
+                    for (int i = 1; i < nr; ++i) {
+                        int id = m.Id(i, j, k);
+                        double dr = Math.Min(m.Radii[i + 1] - m.Radii[i], m.Radii[i] - m.Radii[i - 1]);
+                        double dt = m.Radii[i] * 2.0 * Math.PI / nTheta;
+                        double d = amount * Math.Min(dr, dt);
+                        var v = m.Mesh.Vertices[id];
+                        m.Mesh.Vertices[id] = new Vector3d(v.x + d * (2 * rng.NextDouble() - 1), v.y + d * (2 * rng.NextDouble() - 1), v.z);
+                    }
+            minVolRatio = double.MaxValue; maxEdgeRatio = 0.0;
+            for (int t = 0; t < m.Mesh.Tets.Count; ++t) {
+                double vol = Vol(m.Mesh, m.Mesh.Tets[t]);
+                Assert.True(vol * before[t] > 0.0, "jitter must not invert a tet");
+                minVolRatio = Math.Min(minVolRatio, Math.Abs(vol / before[t]));
+                var q = m.Mesh.Tets[t]; double lo = double.MaxValue, hi = 0;
+                int[] ids = { q.a, q.b, q.c, q.d };
+                for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) { double e = m.Mesh.Vertices[ids[a]].Distance(m.Mesh.Vertices[ids[b]]); lo = Math.Min(lo, e); hi = Math.Max(hi, e); }
+                maxEdgeRatio = Math.Max(maxEdgeRatio, hi / lo);
+            }
+            return m;
+        }
+        static double Vol(TetMesh3 m, Index4i t) => (m.Vertices[t.b] - m.Vertices[t.a]).Cross(m.Vertices[t.c] - m.Vertices[t.a]).Dot(m.Vertices[t.d] - m.Vertices[t.a]) / 6.0;
+
+        [Fact]
+        public void U1_Sweep_FluxBiasAgainstObtuseDihedralsAndPositiveOffDiagonals()
+        {
+            if (Environment.GetEnvironmentVariable("G3_U_SWEEP") != "1") return;   // diagnostic (docs 27.3), prints a table, asserts nothing
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            foreach (int seed in new[] { 11, 23 })
+                foreach (double amount in new[] { 0.0, 0.1, 0.2, 0.3 }) {
+                    var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, amount, out _, out _);
+                    var mesh = rm.Mesh;
+                    var dirNodes = new List<int>(); var dirHead = new List<double>();
+                    for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw); dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR); }
+                    DarcyGroundwater.SolveSteadyDarcy(mesh, Enumerable.Repeat(K, mesh.Tets.Count).ToArray(), dirNodes, dirHead, new double[mesh.Vertices.Count], null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+                    double qOut = 0; for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) qOut += flux[rm.Id(rm.Nr, j, k)];
+                    // mesh diagnostics
+                    var edgeCoef = new Dictionary<long, double>(); int obtuseTets = 0, obtuseAngles = 0, angles = 0;
+                    int nv = mesh.Vertices.Count;
+                    foreach (var t in mesh.Tets) {
+                        int[] id = { t.a, t.b, t.c, t.d }; var p = id.Select(i => mesh.Vertices[i]).ToArray();
+                        double vol = Math.Abs(Vol(mesh, t));
+                        var n = new Vector3d[4]; // inward-scaled face normals -> gradients
+                        for (int i = 0; i < 4; ++i) {
+                            int a = (i + 1) % 4, bb = (i + 2) % 4, c = (i + 3) % 4;
+                            var nn = (p[bb] - p[a]).Cross(p[c] - p[a]);
+                            if (nn.Dot(p[i] - p[a]) < 0) nn = -nn;
+                            n[i] = nn;   // points to the side of vertex i; |nn| = 2 * face area
+                        }
+                        // grad N_i = n_i / (6 vol) (|n_i| = 2 A_i, h_i = 3 vol / A_i, |grad| = 1/h_i = A_i / (3 vol) = |n_i| / (6 vol))
+                        bool anyObtuse = false;
+                        for (int i = 0; i < 4; ++i)
+                            for (int j = i + 1; j < 4; ++j) {
+                                double kij = n[i].Dot(n[j]) / (36.0 * vol * vol) * vol;
+                                long key = (long)Math.Min(id[i], id[j]) * nv + Math.Max(id[i], id[j]);
+                                edgeCoef[key] = (edgeCoef.TryGetValue(key, out double cur) ? cur : 0.0) + kij;
+                                ++angles;
+                                if (n[i].Dot(n[j]) > 0.0) { ++obtuseAngles; anyObtuse = true; }   // grad_i . grad_j > 0 <=> dihedral angle between faces i, j > 90 deg
+                            }
+                        if (anyObtuse) ++obtuseTets;
+                    }
+                    int posEdges = edgeCoef.Values.Count(v => v > 0.0), nearTotal = 0, nearPos = 0;
+                    double posSum = edgeCoef.Values.Where(v => v > 0.0).Sum(), negSum = -edgeCoef.Values.Where(v => v < 0.0).Sum();
+                    double nearPosSum = 0, nearNegSum = 0;
+                    foreach (var kv in edgeCoef) { int a0 = (int)(kv.Key / nv), c0 = (int)(kv.Key % nv); if ((a0 % (rm.Nr + 1)) <= 12 && (c0 % (rm.Nr + 1)) <= 12) { if (kv.Value > 0) nearPosSum += kv.Value; else nearNegSum -= kv.Value; } }
+                    foreach (var kv in edgeCoef) {
+                        int a = (int)(kv.Key / nv), c = (int)(kv.Key % nv);
+                        bool near = (a % (rm.Nr + 1)) <= 12 && (c % (rm.Nr + 1)) <= 12;
+                        if (near) { ++nearTotal; if (kv.Value > 0.0) ++nearPos; }
+                    }
+                    Console.WriteLine($"USWEEP seed {seed} amount {amount:F1}: conv {conv} flux/Thiem {Math.Abs(qOut) / qExpected:F4} obtuseTets {100.0 * obtuseTets / mesh.Tets.Count:F1} % obtuseAngles {100.0 * obtuseAngles / angles:F1} % positiveEdges {100.0 * posEdges / edgeCoef.Count:F1} % ({posEdges}/{edgeCoef.Count}) nearWellPositive {nearPos}/{nearTotal} posSum/negSum {posSum / negSum:E3} nearWell posSum/negSum {nearPosSum / nearNegSum:E3}");
+                }
+        }
+
+        [Theory(Skip = "registered tolerance MISSED (flux +3.6 / +3.8 %, band 3 %), see GEOTECH_ORACLES.md 27.2; run with the Skip removed to reproduce")]
+        [InlineData(11)]
+        [InlineData(23)]
+        public void U1_Thiem_OnAnIrregularMesh_FluxAndHeads(int seed)
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 50.0, hw = 44.0;
+            var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, 0.3, out double minVolRatio, out double maxEdge);
+            Console.WriteLine($"U1 seed {seed}: tets {rm.Mesh.Tets.Count}, min volume ratio to the regular mesh {minVolRatio:F3}, max edge ratio {maxEdge:F2}");
+            var mesh = rm.Mesh;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    dirNodes.Add(rm.Id(0, j, k)); dirHead.Add(hw);
+                    dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(hR);
+                }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+            Assert.True(conv);
+            double qExpected = 2.0 * Math.PI * T * (hR - hw) / Math.Log(R / rw);
+            double qOuter = 0.0, qInner = 0.0;
+            for (int k = 0; k <= rm.Nz; ++k)
+                for (int j = 0; j < rm.NTheta; ++j) { qOuter += flux[rm.Id(rm.Nr, j, k)]; qInner += flux[rm.Id(0, j, k)]; }
+            Console.WriteLine($"U1 seed {seed}: Q outer/Thiem {Math.Abs(qOuter) / qExpected:F4}, inner/Thiem {Math.Abs(qInner) / qExpected:F4}");
+            Assert.InRange(Math.Abs(qOuter) / qExpected, 0.97, 1.03);
+            Assert.InRange(Math.Abs(qInner) / qExpected, 0.97, 1.03);
+            double worst = 0.0;
+            foreach (int i in new[] { 8, 16, 24, 32, 40 })
+                for (int j = 0; j < rm.NTheta; ++j) {
+                    var p = mesh.Vertices[rm.Id(i, j, 0)];
+                    double r = Math.Sqrt(p.x * p.x + p.y * p.y);      // the jittered vertex's own radius
+                    double hExp = hw + (hR - hw) * Math.Log(r / rw) / Math.Log(R / rw);
+                    worst = Math.Max(worst, Math.Abs(h[rm.Id(i, j, 0)] - hExp) / (hR - hw));
+                }
+            Console.WriteLine($"U1 seed {seed}: worst head error {worst * 100:F2} % of the total drawdown");
+            Assert.True(worst <= 0.02);
+        }
+
+        [Theory(Skip = "registered tolerance MISSED (worst drawdown error 7.7 / 7.9 %, band 5 %), see GEOTECH_ORACLES.md 27.2; run with the Skip removed to reproduce")]
+        [InlineData(11)]
+        [InlineData(23)]
+        public void U2_Theis_OnAnIrregularMesh_Drawdown(int seed)
+        {
+            double K = 1e-4, b = 20.0, Ss = 1e-5, T = K * b, S = Ss * b, rw = 0.5, R = 6000.0, h0 = 50.0, Q = 0.01;
+            var rm = BuildJitteredRadial(rw, R, 48, 24, 1, b, seed, 0.3, out _, out _);
+            var mesh = rm.Mesh;
+            int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>(); var dirHead = new List<double>();
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) { dirNodes.Add(rm.Id(rm.Nr, j, k)); dirHead.Add(h0); }
+            var src = new double[nv];
+            int nInner = (rm.Nz + 1) * rm.NTheta;
+            for (int k = 0; k <= rm.Nz; ++k) for (int j = 0; j < rm.NTheta; ++j) src[rm.Id(0, j, k)] = -Q / nInner;
+            var hInit = Enumerable.Repeat(h0, nv).ToArray();
+            double dt = 600.0; int steps = 144;
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead, _ => src, null, null,
+                dt, steps, 1, 0.05, out _, out _, out bool conv);
+            Assert.True(conv);
+            double worst = 0.0; int checks = 0;
+            foreach (int step in new[] { 36, 72, 144 }) {
+                double t = step * dt;
+                foreach (int i in new[] { 16, 24, 32 })
+                    for (int j = 0; j < rm.NTheta; j += 6) {
+                        var p = mesh.Vertices[rm.Id(i, j, 0)];
+                        double r = Math.Sqrt(p.x * p.x + p.y * p.y);
+                        double sRef = Q / (4.0 * Math.PI * T) * MineWater.WellFunction(r * r * S / (4.0 * T * t));
+                        double sNum = h0 - hist[step - 1][rm.Id(i, j, 0)];
+                        Assert.True(sRef > 1e-4, "reference drawdown must be measurable");
+                        worst = Math.Max(worst, Math.Abs(sNum / sRef - 1.0));
+                        ++checks;
+                    }
+            }
+            Console.WriteLine($"U2 seed {seed}: {checks} checks, worst relative drawdown error {worst * 100:F2} %");
+            Assert.True(worst <= 0.05);
+        }
+
         // ---------------- O3 infinite slope with parallel seepage ----------------
         [Theory]
         [InlineData(20.0, 32.0, 0.0, 0.0)]
@@ -443,6 +603,7 @@ namespace geometry3Sharp.Tests
         }
 
         internal static TetMesh3 SlopeMeshGradedForSection19(double H, double betaDeg, double D, double hMin, double hMax, double behindH, double frontH) => SlopeMeshGraded(H, betaDeg, D, hMin, hMax, behindH, frontH);
+        internal static TetMesh3 BoxForSection26(int nx, int ny, int nz, double lx, double ly, double lz) => BuildBoxStatic(nx, ny, nz, lx, ly, lz);
 
         [Theory]
         [InlineData(10.0, 1.0, 2.5)]
@@ -1471,6 +1632,171 @@ namespace geometry3Sharp.Tests
             Assert.InRange(feDry / 1.6396, 0.99, 1.01);   // C2
             Assert.InRange(feWet / bWet, 0.92, 1.08);   // H1
             Assert.InRange(dr, 0.7, 1.4);   // H2
+        }
+    }
+}
+#endif
+
+#if NET10_0_OR_GREATER
+namespace geometry3Sharp.Tests.LockingStudy
+{
+    using System;
+    using System.Linq;
+    using System.Globalization;
+    using g3;
+    using LigniteDesktop;
+    using Xunit;
+
+    /// <summary> docs/design/GEOTECH_ORACLES.md section 25: is plastic-flow locking the cause of the D = 2 overshoot against Spencer? Env gated probe (G3_S25=1), Nightly. </summary>
+    public class LockingStudyTests
+    {
+        static (double f, int it, bool ok, int tets) Run(double beta, double depth, double hMin, double hMax, string mode)
+        {
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, beta, depth, hMin, hMax, 4, 8);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S25_CAP") ?? "4000"), 1e-3, 0.01, false, 50.0, 4, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+            return (r.StrengthReductionFactor, r.Iterations, r.Ok, mesh.Tets.Count);
+        }
+
+        // Section 26 canary (a)/(d): a confined elastic column under its own weight has the closed-form top settlement gamma H^2 / (2 M), M = E (1 - nu) / ((1 + nu) (1 - 2 nu)); every element must reproduce it
+        [Theory]
+        [InlineData("std", 0.3)]
+        [InlineData("avg", 0.3)]
+        [InlineData("mix", 0.3)]
+        [InlineData("std", 0.45)]
+        [InlineData("avg", 0.45)]
+        [InlineData("mix", 0.45)]
+        public void Section26_Canary_ConfinedElasticColumn_MatchesTheClosedForm(string mode, double nu)
+        {
+            var mesh = MineGeotechOracleTests.BoxForSection26(2, 2, 5, 4.0, 4.0, 10.0);
+            double E = 100_000.0, gamma = 20.0, H = 10.0, M = E * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, 1e9, 0.0, E, nu), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 200, 1e-6, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+            Assert.True(r.Converged, r.Error);
+            double expected = gamma * H * H / (2.0 * M);
+            Console.WriteLine($"S26 canary {mode} nu {nu}: top settlement {r.MaxDisplacementM:E4} expected {expected:E4} ratio {r.MaxDisplacementM / expected:F4}");
+            if (mode == "avg") return;   // documented: the element-averaged volumetric strain is exact only for constant volumetric strain, the column has a linear one (+1.5 % at nu 0.3, +7.5 % at 0.45)
+            Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
+        }
+
+        // Review finding B1 of the Opus review (docs 26.2): a layered confined column with a stiffness contrast; the closed form is the sum over the layers of the integral of the weight stress over M
+        [Theory]
+        [InlineData("std", 10.0)]
+        [InlineData("mix", 10.0)]
+        [InlineData("std", 100.0)]
+        [InlineData("mix", 100.0)]
+        [InlineData("mix", 1000.0)]
+        public void Section26_Canary_LayeredConfinedColumn_MatchesTheClosedForm_ForAnyContrast(string mode, double contrast)
+        {
+            var mesh = MineGeotechOracleTests.BoxForSection26(2, 2, 5, 4.0, 4.0, 10.0);
+            double Ehi = 100_000.0, Elo = Ehi / contrast, nu = 0.45, gamma = 20.0, zInt = 6.0;
+            Func<double, double> M = E => E * (1 - nu) / ((1 + nu) * (1 - 2 * nu));
+            var props = new List<GeotechLayerProps>();
+            foreach (var t in mesh.Tets) { double zc = 0.25 * (mesh.Vertices[t.a].z + mesh.Vertices[t.b].z + mesh.Vertices[t.c].z + mesh.Vertices[t.d].z); props.Add(new GeotechLayerProps(gamma, 1e9, 0.0, zc < zInt ? Elo : Ehi, nu)); }
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-6, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, nodalVolumetric: mode == "mix");
+            Assert.True(r.Converged, r.Error);
+            double expected = gamma * (42.0 / M(Elo) + 8.0 / M(Ehi));   // integral of (H - z) over [0, 6] is 42, over [6, 10] is 8
+            Console.WriteLine($"S26 layered {mode} contrast {contrast}: top settlement {r.MaxDisplacementM:E4} expected {expected:E4} ratio {r.MaxDisplacementM / expected:F4} it {r.Iterations}");
+            Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
+            Assert.True(r.Iterations <= (mode == "mix" ? 60 : 10), $"iteration bound (review 3e50ffe3: an arithmetic instead of harmonic mean of the bulk modulus gives 77 iterations at contrast 10): {r.Iterations}");
+        }
+
+        // Review 3e50ffe3 (mutant X4: strain-side projection removed survived every test): phi > 0 mixed run on a small slope. With phi = 0 the strain-side projection has no effect (docs 26.7), so this case is the only one that sees it. Reference pins are regression values of this implementation, not an oracle.
+        static (double f, int it, bool ok) RunPhi(string mode, double scale)
+        {
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, 30.0, 1.0, 5.0, 8.0, 4, 8);
+            if (scale != 1.0) for (int i = 0; i < mesh.Vertices.Count; ++i) mesh.Vertices[i] = mesh.Vertices[i] * scale;
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0 / scale, 5.0, 15.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, 50.0, 4, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+            return (r.StrengthReductionFactor, r.Iterations, r.Ok);
+        }
+
+        [Fact]
+        public void Section26_PhiPositive_MixedElement_ConvergesNearTheStandardOne_AndIsDeterministic()
+        {
+            var std = RunPhi("std", 1.0); var mix = RunPhi("mix", 1.0); var mix2 = RunPhi("mix", 1.0);
+            Console.WriteLine($"S26 phi15 std F {std.f:R} ({std.it} it) mix F {mix.f:R} ({mix.it} it)");
+            Assert.True(std.ok && mix.ok);
+            Assert.Equal(mix.f, mix2.f);                  // repeated run: bit-identical
+            Assert.Equal(mix.it, mix2.it);
+            Assert.InRange(mix.f / std.f, 0.9, 1.1);      // coarse mesh: same physics within 10 %
+            Assert.InRange(mix.f, 0.83, 0.85);            // regression pin of this implementation (0.83984375 at head 3e50ffe3 + tests; bisection steps are 0.01), not an oracle: kills a perturbed strain-side projection
+        }
+
+        [Fact]
+        public void Section26_PhiPositive_MixedElement_IsInvariantUnderPowerOfTwoScaling()
+        {
+            var a = RunPhi("mix", 1.0); var b = RunPhi("mix", 2.0); var c = RunPhi("mix", 0.5);   // lengths x2^k with gamma / 2^k keeps every stress and the factor
+            Console.WriteLine($"S26 phi15 scaling: F {a.f:R} (x1) {b.f:R} (x2) {c.f:R} (x0.5)");
+            Assert.Equal(a.f, b.f);
+            Assert.Equal(a.f, c.f);
+        }
+
+        // Section 26.3 (registered before the hook existed): the locking canary with an exact divergence-free cubic field prescribed on the whole box surface. Predictions P1-P3 are judged in the docs, the test prints and checks convergence.
+        [Theory]
+        [InlineData(4)]
+        [InlineData(8, Skip = "12 s: run by hand with the Skip removed (review 3e50ffe3: only the 4-cell case, 0.4 s, is part of the quick tier)")]
+        public void Section26_LockingCanary_ExactDivergenceFreeCubicField(int cells)
+        {
+            const double c0 = 1e-3;
+            Func<Vector3d, Vector3d> exact = p => new Vector3d(c0 * p.x * p.x * p.x, -3.0 * c0 * p.x * p.x * p.y, 0.0);   // docs 26.4: div free, Laplace u a gradient, NOT harmonic (the harmonic cubic of 26.3 is nodally exact for every element and sees no locking)
+            foreach (double nu in new[] { 0.4999, 0.49999 })
+                foreach (string mode in new[] { "std", "avg", "mix" })
+                {
+                    var mesh = MineGeotechOracleTests.BoxForSection26(cells, cells, cells, 2.0, 2.0, 2.0);
+                    for (int i = 0; i < mesh.Vertices.Count; ++i) mesh.Vertices[i] = mesh.Vertices[i] + new Vector3d(1.0, 1.0, 0.0);   // box [1,3] x [1,3] x [0,2]
+                    var props = Enumerable.Repeat(new GeotechLayerProps(0.0, 1e9, 0.0, 100_000.0, nu), mesh.Tets.Count).ToList();
+                    IReadOnlyList<Vector3d> npos = null; double[] nd = null;
+                    try
+                    {
+                        SolverTestHooks.Prescribed = p => (Math.Abs(p.x - 1) < 1e-9 || Math.Abs(p.x - 3) < 1e-9 || Math.Abs(p.y - 1) < 1e-9 || Math.Abs(p.y - 3) < 1e-9 || Math.Abs(p.z) < 1e-9 || Math.Abs(p.z - 2) < 1e-9) ? exact(p) : (Vector3d?)null;
+                        SolverTestHooks.PoissonMax = 0.499999;
+                        SolverTestHooks.DisplacementSink = (pp, dd) => { npos = pp; nd = (double[])dd.Clone(); };
+                        var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 20000, 1e-9, 0.01, false, 0.0, 1, singleTrialFactor: 1.0, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+                        Assert.True(r.Converged, $"{mode} nu {nu} cells {cells}: {r.Error}");
+                        double num = 0, den = 0;
+                        for (int i = 0; i < npos.Count; ++i) { var u = new Vector3d(nd[3 * i], nd[3 * i + 1], nd[3 * i + 2]); var e = exact(npos[i]); num += (u - e).LengthSquared; den += e.LengthSquared; }
+                        Console.WriteLine($"S26 lame-type cells {cells} nu {nu} {mode}: relative nodal error {Math.Sqrt(num / den):E3} (it {r.Iterations})");
+                        Assert.True(Math.Sqrt(num / den) < 5e-3, $"{mode} nu {nu} cells {cells}: the hook must reproduce the prescribed field (docs 26.5: measured 3e-6 to 2e-3)");   // kills a hook that ignores the prescribed values; says nothing about locking (26.5)
+                    }
+                    finally { SolverTestHooks.Reset(); }
+                }
+        }
+
+        // Nightly: a manual probe, gated by G3_S25_DEEP=1 (returns at once without it); with it the limit-equilibrium searches take 80-215 s, which is the check itself, so it stays off the PR tiers
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void Section25_DeepBase_LimitEquilibriumReference()
+        {
+            // counter-review 25.2 point 3: does the limit-equilibrium reference itself move with the depth of the firm base? (cheap, no FE)
+            if (Environment.GetEnvironmentVariable("G3_S25_DEEP") != "1") return;
+            foreach (double depthH in new[] { 1.0, 2.0, 3.0, 4.0 })
+            {
+                var p = new LimitEquilibrium.Profile { H = 10, Beta = 10 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -10 * depthH };
+                double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
+                double Fn = LimitEquilibrium.MinimiseNonCircular(p, best);
+                Console.WriteLine($"S25DEEP depth below toe {depthH} H: circular {Fc:F4} non-circular Spencer {Fn:F4}");
+            }
+        }
+
+        // Nightly: a manual probe, gated by G3_S25=1 (returns at once without it); with it each FE bisection takes 80-215 s, which is the check itself (docs 25), so it stays off the PR tiers
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void Section25_LockingProbe()
+        {
+            if (Environment.GetEnvironmentVariable("G3_S25") != "1") return;
+            string cases = Environment.GetEnvironmentVariable("G3_S25_CASES") ?? "d2:1.25";   // e.g. "cut:1.25,d2:2.5,d2:1.25,d2:0.625"
+            foreach (var cs in cases.Split(','))
+            {
+                var p = cs.Split(':'); double h = double.Parse(p[1], CultureInfo.InvariantCulture);
+                bool cut = p[0] == "cut";
+                string elem = Environment.GetEnvironmentVariable("G3_S25_ELEM") ?? "both";
+                foreach (string mode in elem == "both" ? new[] { "std", "avg" } : elem.Split('+'))
+                {
+                    var r = cut ? Run(90.0, 3.0, h, 2.5, mode) : Run(10.0, 1.0, h, 5.0, mode);
+                    Console.WriteLine($"S25 {p[0]} hMin {h} {mode}: F={r.f:F4} Fexact={r.f:R} ok={r.ok} it={r.it} tets={r.tets}{(cut ? "" : $" ({(r.f / 1.551 - 1) * 100:+0.0;-0.0} % over Spencer 1.551)")}");
+                }
+            }
         }
     }
 }

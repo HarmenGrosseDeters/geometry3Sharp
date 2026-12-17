@@ -53,6 +53,25 @@ namespace LigniteDesktop
             public float[][] WaterContour;
         }
 
+        sealed class EgoHudSnapshot
+        {
+            public bool IsActive;
+            public string UnitId = "";
+            public string UnitLabel = "";
+            public int UnitIndex = -1;
+            public float SpeedMs;
+            public double GroundSlopeDeg;
+            public double CrossSlopeDeg;
+            public double GradeLimitDeg;
+            public float BoomPitchDeg;
+            public bool WheelOn;
+            public double BeltFillPct;
+            public string RefusalReason = "";
+            public double ManualBankM3;
+            public double ManualTravelM;
+            public float FunSpeedTimeScale = 1f;
+        }
+
         sealed class SimRenderSnapshot
         {
             public long Version;
@@ -84,6 +103,7 @@ namespace LigniteDesktop
             /// <summary> the exact-cut counter and chunk count of the store when the worker built this snapshot (the render thread's atlas sync compares these instead of reading the live store) </summary>
             public long ExactCuts = -1;
             public int ExactChunkCount = -1;
+            public EgoHudSnapshot EgoHud;
         }
 
         sealed class SimOverlaySnapshot
@@ -114,6 +134,69 @@ namespace LigniteDesktop
         OverlayUiState _overlayUiState = OverlayUiState.Empty;
         volatile float _requestedTimeScale = 40f;
         MiningOptions _cachedManualOptions = new MiningOptions();
+        readonly object _egoInputLock = new object();
+        ManualControlInput _pendingManualInput;
+        volatile bool _egoWheelOn;
+        volatile bool _egoIgnoreBreakdowns;
+        volatile float _egoFunSpeedScale = 15f;
+
+        // Rolling worker tick + Ego Mode step trace (read via MCP get_perf_trace and Copy Trace button)
+        readonly object _traceLock = new object();
+        readonly double[] _workerStepRingMs = new double[120];
+        int _workerRingPos, _workerRingCount;
+        readonly Stopwatch _traceClock = Stopwatch.StartNew();
+        double _lastWorkerTickWallSec;
+        double _workerHzEma;
+        readonly Queue<string> _egoTraceRing = new Queue<string>(100);
+
+        void RecordWorkerTickTrace(double stepMs, string egoEvent = null)
+        {
+            double now = _traceClock.Elapsed.TotalSeconds;
+            lock (_traceLock) {
+                if (_lastWorkerTickWallSec > 0.0) {
+                    double dt = now - _lastWorkerTickWallSec;
+                    if (dt > 1e-4 && dt < 5.0) {
+                        double instHz = 1.0 / dt;
+                        _workerHzEma = _workerHzEma <= 0.0 ? instHz : _workerHzEma * 0.85 + instHz * 0.15;
+                    }
+                }
+                _lastWorkerTickWallSec = now;
+                _workerStepRingMs[_workerRingPos] = stepMs;
+                _workerRingPos = (_workerRingPos + 1) % _workerStepRingMs.Length;
+                if (_workerRingCount < _workerStepRingMs.Length) _workerRingCount++;
+                if (!string.IsNullOrEmpty(egoEvent)) {
+                    if (_egoTraceRing.Count >= 100) _egoTraceRing.Dequeue();
+                    _egoTraceRing.Enqueue(FormattableString.Invariant($"t={now:F2}s {egoEvent}"));
+                }
+            }
+        }
+
+        (double p50, double p95, double max, double hz, string[] egoEvents) SnapshotWorkerPerfTrace()
+        {
+            lock (_traceLock) {
+                int n = _workerRingCount;
+                double p50 = 0, p95 = 0, max = 0;
+                if (n > 0) {
+                    var tmp = new double[n];
+                    Array.Copy(_workerStepRingMs, tmp, n);
+                    Array.Sort(tmp);
+                    p50 = tmp[n / 2];
+                    p95 = tmp[Math.Min(n - 1, (int)(n * 0.95))];
+                    max = tmp[n - 1];
+                }
+                return (p50, p95, max, _workerHzEma, _egoTraceRing.ToArray());
+            }
+        }
+
+        void PublishManualInputToWorker(ManualControlInput input)
+        {
+            lock (_egoInputLock) _pendingManualInput = input;
+        }
+
+        ManualControlInput ReadPendingManualInput()
+        {
+            lock (_egoInputLock) return _pendingManualInput;
+        }
 
         /// <summary>
         /// Captures an immutable snapshot of all UI-owned overlay collections/fields on the UI thread and publishes
@@ -192,8 +275,38 @@ namespace LigniteDesktop
             if (store == null || simDt <= 0f) return 0f;
 
             if (_auto.IsActive) {
+                if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
+                    var manualIn = ReadPendingManualInput();
+                    _auto.ManualInput = manualIn;
+                    // Publish after a single bounded sub-step while Ego Mode is active so cab/chase pose updates stay low-latency
+                    float egoSubDt = MathF.Min(1.5f, simDt);
+                    var manualUnit = _auto.Excavators.FirstOrDefault(e => e.Id == _auto.ManualExcavatorId);
+                    Vector2 p0 = manualUnit?.Pos ?? Vector2.Zero;
+                    float y0 = manualUnit?.Yaw ?? 0f, s0 = manualUnit?.BoomSlew ?? 0f, bp0 = manualUnit?.BoomPitch ?? 0f;
+                    var stepSw = Stopwatch.StartNew();
+                    _auto.Step(egoSubDt, realDt, store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    double stepMs = stepSw.Elapsed.TotalMilliseconds;
+                    foreach (int t in stepTiles) touchedTiles.Add(t);
+                    var res = _auto.LastManualStep;
+                    bool hasInput = MathF.Abs(manualIn.DriveThrottle) > 1e-3f || MathF.Abs(manualIn.Steer) > 1e-3f
+                        || MathF.Abs(manualIn.SlewInput) > 1e-3f || MathF.Abs(manualIn.PitchInput) > 1e-3f
+                        || manualIn.WheelOn;
+                    if (hasInput || res.CutsAttempted > 0 || !string.IsNullOrEmpty(res.RefusalReason) || stepMs >= 20.0) {
+                        double dp = manualUnit != null ? Vector2.Distance(p0, manualUnit.Pos) : 0.0;
+                        float dy = manualUnit != null ? Wrap(manualUnit.Yaw - y0) * 180f / MathF.PI : 0f;
+                        float ds = manualUnit != null ? Wrap(manualUnit.BoomSlew - s0) * 180f / MathF.PI : 0f;
+                        float dbp = manualUnit != null ? (manualUnit.BoomPitch - bp0) * 180f / MathF.PI : 0f;
+                        string ev = FormattableString.Invariant(
+                            $"step={stepMs:F1}ms simDt={egoSubDt:F2}s in=({manualIn.DriveThrottle:F0},{manualIn.Steer:F0},{manualIn.SlewInput:F0},{manualIn.PitchInput:F0},W={(manualIn.WheelOn ? 1 : 0)}) dp={dp:F2}m dy={dy:F2}d ds={ds:F2}d dbp={dbp:F2}d cut={res.CutsAttempted}/{res.CutsRefused} vol={res.RemovedBankM3:F0}m3 slope={res.GroundSlopeDeg:F1}/{res.CrossSlopeDeg:F1}d tiles={stepTiles.Count} reason='{res.RefusalReason}'");
+                        RecordWorkerTickTrace(stepMs, ev);
+                    } else {
+                        RecordWorkerTickTrace(stepMs);
+                    }
+                    return egoSubDt;
+                }
                 // Enforce the <= 6 s sub-step cap for volume accuracy across BOTH ExactBoolean and HeightGrid modes
                 // (never allowing 47 s sub-steps at x3000 on a lagging tick) and report actual applied simDt.
+                var autoSw = Stopwatch.StartNew();
                 int targetSubSteps = Math.Clamp((int)MathF.Ceiling(simDt / maxSubStepSec), 1, maxSubStepsPerTick);
                 float subDt = MathF.Min(maxSubStepSec, simDt / targetSubSteps);
                 float subRealDt = realDt / targetSubSteps;
@@ -207,6 +320,7 @@ namespace LigniteDesktop
                         applied += subDt;
                         if (budgetSw.ElapsedMilliseconds >= 250) break;
                     }
+                    RecordWorkerTickTrace(autoSw.Elapsed.TotalMilliseconds);
                     return applied;
                 } else {
                     float applied = 0f;
@@ -215,6 +329,7 @@ namespace LigniteDesktop
                         foreach (int t in stepTiles) touchedTiles.Add(t);
                         applied += subDt;
                     }
+                    RecordWorkerTickTrace(autoSw.Elapsed.TotalMilliseconds);
                     return applied;
                 }
             }
@@ -266,7 +381,8 @@ namespace LigniteDesktop
 
             string autoStatus = _auto.IsActive
                 ? string.Join(" · ", _auto.Excavators.Select(e => {
-                    string stateTag = e.IsDown ? (de ? " [Störung]" : " [Down]")
+                    string stateTag = e.ControlMode == ControlMode.Manual ? (de ? " [EGO]" : " [EGO]")
+                        : e.IsDown ? (de ? " [Störung]" : " [Down]")
                         : e.IsBlockedDownstream ? (de ? " [Band voll]" : " [Belt full]")
                         : e.Phase == ExcavatorPhase.Bandruecken ? (de ? " [Bandrücken]" : " [Shift]")
                         : e.Phase == ExcavatorPhase.Advancing ? (de ? " [Fahrt]" : " [Move]")
@@ -274,6 +390,36 @@ namespace LigniteDesktop
                     return $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift){stateTag}";
                 }))
                 : null;
+
+            EgoHudSnapshot egoHud = null;
+            if (!string.IsNullOrEmpty(_auto.ManualExcavatorId)) {
+                int idx = _auto.Excavators.FindIndex(e => e.Id == _auto.ManualExcavatorId);
+                if (idx >= 0) {
+                    var u = _auto.Excavators[idx];
+                    var faceSeg = _conveyor.ResolveFaceSegment(u.Id);
+                    double beltFill = (faceSeg != null && faceSeg.BufferBankM3 > 1e-6)
+                        ? Math.Clamp(100.0 * faceSeg.QueueBankM3 / faceSeg.BufferBankM3, 0.0, 150.0)
+                        : 0.0;
+                    var lastStep = _auto.LastManualStep;
+                    egoHud = new EgoHudSnapshot {
+                        IsActive = true,
+                        UnitId = u.Id,
+                        UnitLabel = u.Label,
+                        UnitIndex = idx,
+                        SpeedMs = lastStep.SpeedMs,
+                        GroundSlopeDeg = Math.Max(lastStep.GroundSlopeDeg, u.CurrentGradeDeg),
+                        CrossSlopeDeg = lastStep.CrossSlopeDeg,
+                        GradeLimitDeg = u.Spec?.MaxTravelGradeDeg ?? 3.18,
+                        BoomPitchDeg = u.BoomPitch * 180f / MathF.PI,
+                        WheelOn = _egoWheelOn,
+                        BeltFillPct = beltFill,
+                        RefusalReason = u.LastManualRefusalReason ?? "",
+                        ManualBankM3 = u.ManualExcavatedBankM3,
+                        ManualTravelM = u.ManualTravelM,
+                        FunSpeedTimeScale = _egoFunSpeedScale
+                    };
+                }
+            }
 
             return new SimRenderSnapshot {
                 Version = version,
@@ -304,7 +450,8 @@ namespace LigniteDesktop
                 RequestedTimeScale = _requestedTimeScale,
                 EffectiveTimeScale = effectiveTimeScale,
                 WorkerError = err,
-                WorkerErrorCount = errCount
+                WorkerErrorCount = errCount,
+                EgoHud = egoHud
             };
         }
 
@@ -476,19 +623,24 @@ namespace LigniteDesktop
                       : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris)")
                 : "";
 
-            if (MaterialText != null) MaterialText.Text = snap?.MaterialText ?? "";
-            if (TelemetryText != null)
-                TelemetryText.Text = de
-                    ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
-                    : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}";
-            if (KpiExcavated != null) KpiExcavated.Text = $"{(snap?.ExcavatedM3 ?? 0):N0} m³";
-            if (KpiCoal != null) KpiCoal.Text = $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³";
-            if (KpiSpoil != null) KpiSpoil.Text = $"{(snap?.SpoilLooseM3 ?? 0):N0} m³";
-            if (KpiBelt != null) KpiBelt.Text = $"{(snap?.BeltThroughputM3PerH ?? 0):N0} m³/h";
-            if (HudBunkerText != null && snap?.HudBunkerText != null) HudBunkerText.Text = snap.HudBunkerText;
-            if (ConveyorStatusText != null && snap?.ConveyorStatusText != null) ConveyorStatusText.Text = snap.ConveyorStatusText;
-            if (AutoStatusText != null && snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
-                AutoStatusText.Text = snap.AutoStatusText;
+            static void SetTextIfChanged(System.Windows.Controls.TextBlock tb, string val)
+            {
+                if (tb != null && tb.Text != val) tb.Text = val;
+            }
+
+            SetTextIfChanged(MaterialText, snap?.MaterialText ?? "");
+            SetTextIfChanged(TelemetryText, de
+                ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
+                : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}");
+            SetTextIfChanged(KpiExcavated, $"{(snap?.ExcavatedM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiCoal, $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiSpoil, $"{(snap?.SpoilLooseM3 ?? 0):N0} m³");
+            SetTextIfChanged(KpiBelt, $"{(snap?.BeltThroughputM3PerH ?? 0):N0} m³/h");
+            if (snap?.HudBunkerText != null) SetTextIfChanged(HudBunkerText, snap.HudBunkerText);
+            if (snap?.ConveyorStatusText != null) SetTextIfChanged(ConveyorStatusText, snap.ConveyorStatusText);
+            if (snap != null && snap.IsAutoActive && !string.IsNullOrEmpty(snap.AutoStatusText))
+                SetTextIfChanged(AutoStatusText, snap.AutoStatusText);
+            ApplyEgoHudToUi(snap?.EgoHud, de);
         }
     }
 }
