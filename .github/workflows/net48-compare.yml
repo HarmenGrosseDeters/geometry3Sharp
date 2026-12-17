@@ -20,7 +20,7 @@ on:
         description: 'Rounds per runtime (the median and the range are reported)'
         default: '3'
       runtimes:
-        description: 'Runtimes, comma separated (net10.0, net48, net10.0-pgo0)'
+        description: 'Runtimes, comma separated (net10.0, net48, net10.0-pgo0, net10.0-ns20: the net10.0 host with the netstandard2.0 library)'
         default: 'net10.0,net48'
 
 permissions:
@@ -59,15 +59,22 @@ jobs:
         run: |
           if ($env:STRATUM -notin @('boolean-thingi-tail', 'boolean-thingi')) { throw 'stratum: boolean-thingi-tail or boolean-thingi' }
           if ($env:ROUNDS -notmatch '^[0-9]+$' -or [int]$env:ROUNDS -lt 1 -or [int]$env:ROUNDS -gt 9) { throw 'rounds: 1 to 9' }
-          foreach ($r in ($env:RUNTIMES -split ',')) { if ($r -notmatch '^(net10\.0|net48|net10\.0-pgo0)$') { throw "runtime not allowed: $r" } }
+          foreach ($r in ($env:RUNTIMES -split ',')) { if ($r -notmatch '^(net10\.0|net48|net10\.0-pgo0|net10\.0-ns20)$') { throw "runtime not allowed: $r" } }
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
       - name: Build both runtimes
         shell: pwsh
+        env:
+          RUNTIMES: ${{ inputs.runtimes }}
         run: |
           # the smoke canary also runs the small-wrap and repair tools, so all three are built
           foreach ($n in 'BooleanComparison', 'SmallInputWrapBenchmark', 'MeshRepairBenchmark') {
             dotnet build "benchmarks\$n\$n.csproj" -c Release -p:BenchNet48=true -v q -nologo
             if ($LASTEXITCODE -ne 0) { throw "build of $n failed" }
+          }
+          if ($env:RUNTIMES -split ',' -contains 'net10.0-ns20') {
+            # (arm B of the net48 profile: the net10.0 host with the netstandard2.0 build of the library, its own output folder)
+            dotnet build benchmarks\BooleanComparison\BooleanComparison.csproj -c Release -p:BenchNs20=true -o benchmarks\BooleanComparison\bin\Release\net10.0-ns20 -v q -nologo
+            if ($LASTEXITCODE -ne 0) { throw 'build of BooleanComparison for net10.0-ns20 failed' }
           }
       - name: Fetch and export the models
         shell: pwsh
@@ -141,3 +148,9 @@ jobs:
           $lines += '(Hosted runner: judge the ratio and the range, not the absolute times.)'
           $lines | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Get-Content "$env:OUTDIR\settings.json" -ErrorAction SilentlyContinue | Out-String | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Phases (per runtime and phase, in the job summary only; nothing is uploaded)
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:OUTDIR\phases.csv")) { 'no phases.csv' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8; exit 0 }
+          python benchmarks\net48-compare\phase_summary.py "$env:OUTDIR\phases.csv" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

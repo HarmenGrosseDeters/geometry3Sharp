@@ -46,6 +46,8 @@ for (int i = 0; i < 50; ++i) {
 }
 ```
 
+A fixed count of 15 passes is a good start for a target near the input's edge length (`g3cli remesh` default): on 86 Thingi10K models, 15 passes left 1146 triangles below quality 0.01 against 1445 after 10, and 20 or 30 passes left 1154 (#2664, `docs/perf/REMESHER_DEFAULT_QUALITY.md`).
+
 ### Safeguards & Sizing Options
 
 - **Feature preservation:** `MeshConstraintUtil.PreserveBoundaryAndFeatures` locks boundary edges, sharp crease edges, and bowtie vertices. Call `MeshConstraintUtil.PinSharpVertices` afterward to pin sharp apices (such as cone tips) by angle deficit.
@@ -253,3 +255,9 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Input / mutability:** Modifies `DMesh3` in place, removing the positive half-space (`planeNormal` side) and returning `CutLoops` and `CutSpans`.
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` with `SimpleHoleFiller` (one triangle for a 3-vertex loop, else a fan around a new centroid vertex); open `CutSpans` are not filled.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
+
+---
+
+## End-to-End Showcase
+
+- [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.

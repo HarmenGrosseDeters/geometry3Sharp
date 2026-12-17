@@ -21,6 +21,7 @@ for id in $(cat "$IDS"); do
   fi
   if [ ! -s "$f" ]; then echo "$id,MISSING_MESH" >> "$OUT"; continue; fi
   : > "$MESH/run.err"
+  export G3_DEADLINE_S=$(( TO > 90 ? TO - 60 : TO / 2 ))   # the program reports its stage before the hard timeout
   timeout -k 30 "$TO" dotnet "$DLL" mesh "$f" "$id" "$MAXV" "$CAP" > "$MESH/run.out" 2>> "$MESH/run.err"; rc=$?   # exit code 137 after the kill is mapped to TIMEOUT below but can also be an out-of-memory kill of the runner
   line=$(tail -n 1 "$MESH/run.out")
   case "$line" in "$id,"*) ;; *) line="";; esac

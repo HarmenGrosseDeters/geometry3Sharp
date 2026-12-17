@@ -66,8 +66,10 @@ def main():
     s_mf = H0 - mf
     err = np.abs(ours - mf)
     ratio = err[m] / np.maximum(s_mf[m], 1e-9)
-    print(f"max |dh| = {err[m].max():.5f} m, max |dh|/s = {ratio.max():.4f}, drawdown at r>=200 m: {s_mf[m].min():.4f}..{s_mf[m].max():.4f} m")
-    if not (s_mf[m].min() > 0.02):
+    print(f"max |dh| = {err[m].max():.3e} m, max |dh|/s = {ratio.max():.3e}, drawdown at r>=200 m (ring excluded): {s_mf[m].min():.4f}..{s_mf[m].max():.4f} m")
+    # measurability guard: the drawdown must be far above the solver closure (1e-10 m) at every compared node and clearly present somewhere; the first run (49870897389) showed that
+    # the farthest interior nodes next to the constant-head ring have a drawdown of only 2e-3 m, so the earlier absolute guard of 0.02 m at the minimum rejected a valid case
+    if not (s_mf[m].min() > 1e-4 and s_mf[m].max() > 0.1):
         raise SystemExit("canary failed: MODFLOW drawdown is not measurable, the case is invalid")
     if ratio.max() > TOL_FRACTION:
         print("FAIL: tolerance exceeded")

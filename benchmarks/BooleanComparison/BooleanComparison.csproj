@@ -10,8 +10,12 @@
     <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
-  <ItemGroup>
+  <!-- -p:BenchNs20=true: net10.0 host with the netstandard2.0 build of the library (the library code of net48 on the runtime of net10.0, #929 arm B of the net48 profile; build it with -o bin\Release\net10.0-ns20) -->
+  <ItemGroup Condition="'$(BenchNs20)' != 'true'">
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BenchNs20)' == 'true'">
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" SetTargetFramework="TargetFramework=netstandard2.0" />
   </ItemGroup>
 
   <ItemGroup>
