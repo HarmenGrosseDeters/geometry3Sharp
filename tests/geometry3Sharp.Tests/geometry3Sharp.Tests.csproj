@@ -173,6 +173,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\PitLake.cs" Link="LigniteDesktop\PitLake.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ScanVolume.cs" Link="LigniteDesktop\ScanVolume.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
@@ -208,6 +209,7 @@
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
     <Compile Remove="LigniteGeodesicRouteTests.cs" />

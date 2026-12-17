@@ -414,6 +414,16 @@ namespace LigniteDesktop
         public bool TakeoverWhenFull { get; set; } = true;
         /// <summary> bank m3 the distribution point sent to another spreader than its class's because that one's belt was full (counted once per routing decision) </summary>
         public double TakeoverBankM3 { get; private set; }
+        /// <summary> The takeover target among the other spreaders' links: never a full one; the least loaded; ties go to the first (deterministic). -1: none can take it. </summary>
+        internal static int PickTakeoverCandidate(IReadOnlyList<(bool full, double loadBankM3)> candidates)
+        {
+            int best = -1; double bestLoad = double.MaxValue;
+            for (int i = 0; i < candidates.Count; ++i) {
+                if (candidates[i].full) continue;
+                if (candidates[i].loadBankM3 < bestLoad - 1e-9) { bestLoad = candidates[i].loadBankM3; best = i; }
+            }
+            return best;
+        }
         public double OverburdenDeliveredBankM3 { get; private set; }
         public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
         public int FlopGateSwitchCount { get; private set; }
@@ -950,15 +960,16 @@ namespace LigniteDesktop
                 // the distributor's belt for every excavator behind this packet, also those whose own spreader has room (head-of-line). The volume
                 // dumped away from its class's spreader is booked (TakeoverBankM3), so the geotechnical class deviation stays visible.
                 if (TakeoverWhenFull && next != null && next.IsBufferFull) {
-                    ConveyorSegment alt = null; double altLoad = double.MaxValue;
+                    // The class rule is set aside for the taken-over packet (a clay packet may land on the topsoil spreader); the deviation is booked.
+                    var cands = new List<(ConveyorSegment seg, bool full, double load)>();
                     foreach (var k in keys) {
                         if (!BswBySpreaderId.TryGetValue(k, out var b)) continue;
                         var sg = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == b);
-                        if (sg == null || sg == next || sg.IsBufferFull) continue;
-                        double load = SpreaderBeltLoadBankM3(k);
-                        if (load < altLoad - 1e-9) { altLoad = load; alt = sg; }
+                        if (sg == null || sg == next) continue;
+                        cands.Add((sg, sg.IsBufferFull, SpreaderBeltLoadBankM3(k)));
                     }
-                    if (alt != null) { next = alt; TakeoverBankM3 += pkt.BankVolumeM3; }
+                    int pick = PickTakeoverCandidate(cands.ConvertAll(c => (c.full, c.load)));
+                    if (pick >= 0) { next = cands[pick].seg; TakeoverBankM3 += pkt.BankVolumeM3; }
                 }
             } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
                 next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);

@@ -621,8 +621,8 @@
                         <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
                         <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
                         <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
-                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 20 yr" FontSize="12" />
-                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="40" Value="20" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
+                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 40 yr" FontSize="12" />
+                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="80" Value="40" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
                         <CheckBox x:Name="ShowSubsidenceCheck" Content="Show subsidence contour drape" Click="LifecycleOverlay_Changed" />
                         <TextBlock x:Name="LifecycleSummaryText" Text="No mine lifecycle evaluation yet." FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
                     </StackPanel>
