@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import random
-import re
 import time
 import urllib.error
 import urllib.parse
@@ -23,7 +22,6 @@ MODEL_ZIP_URL = "https://fuel.gazebosim.org/1.0/GoogleResearch/models/{name}/tip
 USER_AGENT = "geometry3Sharp-benchmark"
 MAX_ZIP_BYTES = 50 * 1024 * 1024
 MAX_OBJ_BYTES = 50 * 1024 * 1024
-_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 class _PermanentDownloadError(RuntimeError):
@@ -31,8 +29,16 @@ class _PermanentDownloadError(RuntimeError):
 
 
 def validate_model_name(name: object) -> str:
-    if not isinstance(name, str) or not _SAFE_NAME_RE.match(name) or ".." in name:
+    if not isinstance(name, str) or not (1 <= len(name) <= 200):
         raise ValueError(f"Unsafe or malformed GSO model name: {name!r}")
+    if not all(ord(c) >= 32 and ord(c) != 127 for c in name):
+        raise ValueError(f"Control characters in GSO model name: {name!r}")
+    if name in (".", "..") or name.startswith(".") or ".." in name:
+        raise ValueError(f"Dot-traversal in GSO model name: {name!r}")
+    if any(ch in name for ch in ("/", "\\", ":")):
+        raise ValueError(f"Path separator or drive marker in GSO model name: {name!r}")
+    if Path(name).name != name or len(Path(name).parts) != 1:
+        raise ValueError(f"Non-single-component GSO model name: {name!r}")
     return name
 
 
