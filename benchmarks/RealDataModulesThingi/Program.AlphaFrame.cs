@@ -4,7 +4,7 @@
 // C is the same geometry in a local frame). Wrap(P) and Wrap(C) with the library defaults; Wrap(C) is translated back by T. Row fields: status of each, whether each is clean
 // (NotCleanReason), triangle counts, the vertex sampled symmetric distance (a lower bound of the Hausdorff distance) between Wrap(P) and Wrap(C) + T in units of the ulp at the offset magnitude ("hd_ulps"), times.
 // Defects (class -> value): status_differs, clean_differs (value 1: P not clean while C is, 2: the other way), hausdorff_gt_8ulp (value: hd_ulps).
-// The shipped path (library default CenterInput = true) is measured on the same P and C (fields lib_*, hd_lib_ulps; defects lib_status_differs, lib_frame_loss); the baselines above use CenterInput = false.
+// The shipped path (library default CenterInput = true) is measured on the same P and C (fields lib_*, hd_lib_ulps; defects lib_status_differs, lib_frame_loss when the two results differ by more than 2 ulp at the offset magnitude; owner 2026-12-17: identical up to one ulp at a few vertices, not bit for bit); the baselines above use CenterInput = false.
 // The environment variable ALPHAFRAME_OFFSET_SCALE (default 1) scales the offset; 0 is the canary (P == C: Hausdorff exactly 0, everything equal).
 using System;
 using System.Collections.Generic;
@@ -86,8 +86,8 @@ static partial class Program
             return m;
         };
         double hdSample = dist(rp, rc);   // (a sample of the Hausdorff distance, so a lower bound of it)
-        // (the shipped path, #2751: the same P and C with the library default CenterInput (true): the wrap centres its input itself. Expected: Wrap(P) and Wrap(C) + T are bit-identical
-        // (both are moved to the same lattice frame; the lattice shift is translation consistent), so hd_lib_ulps is exactly 0; "lib_frame_loss" if it is not. hd_lib_vs_off_*: the
+        // (the shipped path, #2751: the same P and C with the library default CenterInput (true): the wrap centres its input itself. Expected: Wrap(P) and Wrap(C) + T are identical in the centred frame, and in the world frames up to one ulp of a coordinate at a few vertices (#2965: where C has a lattice shift of its own, the C side is moved back by two roundings, fl(fl(c + S_C) + T), P by one, fl(c + S_P); they differ at the ties of the second rounding),
+        // (both are moved to the same lattice frame; the lattice shift is translation consistent), so hd_lib_ulps is 0 or about one ulp of a coordinate (at most 2 ulp at the offset magnitude); "lib_frame_loss" above that. hd_lib_vs_off_*: the
         // library result against the uncentred wrap in the same frame (information, no defect))
         var wpl = new MeshAlphaWrap(P);
         var wcl = new MeshAlphaWrap(C);
@@ -108,7 +108,7 @@ static partial class Program
             row["hd_lib_ulps"] = hl / ulpU;
             row["hd_lib_vs_off_p_ulps"] = dist(rpl, rp) / ulpU;
             row["hd_lib_vs_off_c_ulps"] = dist(rcl, rc) / ulpU;
-            if (hl > 0) Defect("lib_frame_loss", hl / ulpU);
+            if (hl > 2 * ulpU) Defect("lib_frame_loss", hl / ulpU);   // (one ulp of a coordinate at a few vertices is the contract, #2965)
         }
         if (!okC2 || wc2.Result == null || wc2.Status != wc.Status) {
             // (without the control the main oracle cannot fire: say so, never skip silently)

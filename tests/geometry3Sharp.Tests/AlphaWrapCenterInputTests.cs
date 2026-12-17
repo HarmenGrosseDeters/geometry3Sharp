@@ -413,6 +413,20 @@ namespace geometry3Sharp.Tests
         }
 
         // the orientation check itself, on a tet that the move back flips and one that it flattens
+        // review of #2905 (hand mutant: a naive double determinant instead of the exact Orient3d): four coplanar points (z = 1 - x - y) and the same with d moved by one ulp of z, which flips the exact orientation
+        // from flat to positive or negative while the double determinant rounds to the wrong sign or zero
+        [Fact]
+        public void OrientationChanged_IsExact_AOneUlpMoveOfACoplanarPoint()
+        {
+            var a = new Vector3d(0.0938595867742349, 0.02834747652200631, 0.8777929367037588);
+            var b = new Vector3d(0.8357651039198697, 0.43276706790505337, -0.26853217182492306);
+            var c = new Vector3d(0.762280082457942, 0.0021060533511106927, 0.23561386419094732);
+            var d2 = new Vector3d(0.4453871940548014, 0.7215400323407826, -0.166927226395584);
+            var d = new Vector3d(d2.x, d2.y, -0.16692722639558402);
+            Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, d2));
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, d));
+        }
+
         [Fact]
         public void OrientationChanged_DetectsAFlipAndAFlattening_NotASameSignMove()
         {
