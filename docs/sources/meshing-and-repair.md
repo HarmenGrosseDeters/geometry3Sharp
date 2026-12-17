@@ -541,6 +541,15 @@ Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/P
 | Output-sensitive box intersection, the lowest-corner rule of duplicate avoidance (held) | A. Zomorodian, H. Edelsbrunner, *Fast software for box intersections*, IJCGA 12(1-2):143-172, 2002 (abstract; no library code read) |
 | The exact sweep on the sphere around the hub (held; the predicate degrees in the GX brainstorm of #2230) | J.-D. Boissonnat, F. P. Preparata, *Robust plane sweep for intersecting segments*, SIAM J. Comput. 29(5):1401-1421, 2000; I. J. Balaban, *An optimal algorithm for finding segments intersections*, SoCG 1995, 211-219 (records and abstracts only) |
 
+## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
+
+| Part | Source |
+|---|---|
+| Incremental Delaunay tetrahedralization of the reference (cavity of cells whose circumsphere contains the point, refill by the cavity boundary) | A. Bowyer, *Computing Dirichlet tessellations*, Comput. J. 24(2):162-166, 1981; D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, Comput. J. 24(2):167-172, 1981 |
+| Walk to the start cell (`Dt3.StartCell`) | O. Devillers, S. Pion, M. Teillaud, *Walking in a triangulation*, Int. J. Found. Comput. Sci. 13(2):181-199, 2002 |
+| Exact predicates (BigInteger Orient and InSphere, no library predicate) | J. R. Shewchuk, *Adaptive precision floating-point arithmetic and fast robust geometric predicates*, DCG 18(3):305-363, 1997 (the definitions only); the code is the library's own BigInteger arithmetic |
+| Segment recovery by Gabriel test and splitting, facet recovery by cavities, the CDT theorem and edge protection | H. Si, K. Gaertner, *Meshing piecewise linear complexes by constrained Delaunay tetrahedralizations*, IMR 14, 2005 (design note [TET_CDT_DESIGN.md](../design/TET_CDT_DESIGN.md); read through the design note, not yet in full); J. R. Shewchuk, *Updating and constructing constrained Delaunay and constrained regular triangulations by flips*, SoCG 2003 (listed, not yet read); J. R. Shewchuk, M. Brown, *Fast segment insertion and incremental construction of constrained Delaunay triangulations* (2D, read in full; its 3D part assumes edge-protected input); Diazzi, Panozzo, Vaxman, Attene, *Constrained Delaunay tetrahedrization: a robust and practical approach*, TOG 2023 (read in full). No GPL code (TetGen is run only as a black-box binary on runners) |
+
 ## Robust medial axis and skeleton pruning (research track 3, stopped spike)
 
 Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.md](../research/MEDIAL_AXIS_PRUNING_2026-12.md), issue [#2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782). Papers only; **no external code read or ported**.
