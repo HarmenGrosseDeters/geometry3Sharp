@@ -189,10 +189,54 @@ namespace geometry3Sharp.Tests
                 foreach (Vector3d p in pts) moved.Add(sim.Apply(p));
                 var t = new TerrainDualContouring(moved) { Tolerance = 0.05 * sim.Scale, GridResolution = 128 };
                 Assert.True(t.Compute(), sim.Name);
+                Assert.True(t0.SmoothedLeaves > 0);
                 Assert.Equal(t0.SmoothedLeaves, t.SmoothedLeaves);
                 Assert.Equal(t0.RemovedTriangles, t.RemovedTriangles);
                 Assert.Equal("", Invariance.Difference(t0.Result, Invariance.MappedBack(t.Result, sim)));
             }
+        }
+
+        static List<Vector3d> NoisyCloud(double sp)
+        {
+            var rnd = new Random(2 * 7);
+            var pts = new List<Vector3d>();
+            for (double x = -150; x <= 150; x += sp)
+                for (double y = -150; y <= 150; y += sp) {
+                    double px = x + (rnd.NextDouble() - 0.5) * sp * 0.9, py = y + (rnd.NextDouble() - 0.5) * sp * 0.9;
+                    if (rnd.NextDouble() < 0.1) continue;
+                    pts.Add(new Vector3d(px, py, 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23) + 0.15 * (rnd.NextDouble() - 0.5)));
+                }
+            return pts;
+        }
+
+        // reuse (the smoothing keeps state) and repeated runs (vertices are filled by a parallel loop): the same mesh each time
+        [Fact]
+        public void FoldSmoothing_ReuseAndRepeatedRuns_Identical()
+        {
+            var pts = NoisyCloud(3.0);
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            DMesh3 first = new DMesh3(t.Result);
+            int smoothed = t.SmoothedLeaves;
+            for (int k = 0; k < 3; ++k) {
+                Assert.True(t.Compute());
+                Assert.Equal(smoothed, t.SmoothedLeaves);
+                Assert.Equal("", Invariance.Difference(first, t.Result));
+                var fresh = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+                Assert.True(fresh.Compute());
+                Assert.Equal("", Invariance.Difference(first, fresh.Result));
+            }
+        }
+
+        // a smoothed vertex is the mean of its cell's samples, so it lies inside its cell (a shifted vertex would not)
+        [Fact]
+        public void SmoothedVertices_StayInsideTheirCell()
+        {
+            var t = new TerrainDualContouring(NoisyCloud(3.0)) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            Assert.True(t.SmoothedVerticesInsideCells());
         }
 
         static DMesh3 Soup(DMesh3 m)
