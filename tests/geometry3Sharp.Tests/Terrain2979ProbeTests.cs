@@ -373,5 +373,77 @@ namespace geometry3Sharp.Tests
             foreach (var l in log) o.WriteLine(l);
             if (ok) o.WriteLine($"result tris={op.Result.TriangleCount}");
         }
+
+        // G3_2979_EXACT=1 (with G3_2979=L, G3_2979_GEN=real): H2 of #2979 comment 7823204101. The union without the rounding repair (SafeRounding off, probe only), with the exact vertices:
+        // pairs of result triangles with the same rounded corners and opposite orientation; their exact distance (the corners of one to the plane of the other).
+        static System.Numerics.BigInteger Det4(System.Numerics.BigInteger[,] m)
+        {
+            System.Numerics.BigInteger det = 0;
+            for (int c = 0; c < 4; ++c) {
+                var sub = new System.Numerics.BigInteger[3, 3];
+                for (int r = 1; r < 4; ++r) { int cc = 0; for (int k = 0; k < 4; ++k) { if (k == c) continue; sub[r - 1, cc++] = m[r, k]; } }
+                var d3 = sub[0, 0] * (sub[1, 1] * sub[2, 2] - sub[1, 2] * sub[2, 1]) - sub[0, 1] * (sub[1, 0] * sub[2, 2] - sub[1, 2] * sub[2, 0]) + sub[0, 2] * (sub[1, 0] * sub[2, 1] - sub[1, 1] * sub[2, 0]);
+                det += ((c & 1) == 0 ? 1 : -1) * m[0, c] * d3;
+            }
+            return det;
+        }
+        static double ExactDistToPlane(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, ExactPoint3 p, double nlen)
+        {
+            var m = new System.Numerics.BigInteger[4, 4];
+            ExactPoint3[] q = { a, b, c, p };
+            for (int i = 0; i < 4; ++i) { m[i, 0] = q[i].X; m[i, 1] = q[i].Y; m[i, 2] = q[i].Z; m[i, 3] = q[i].W; }
+            var num = Det4(m); var den = a.W * b.W * c.W * p.W;
+            double vol6 = ExactPoint3.ToDouble(num, den, 0);
+            return vol6 / nlen;
+        }
+        [Fact]
+        public void ExactFinGap()
+        {
+            if (Environment.GetEnvironmentVariable("G3_2979_EXACT") != "1") return;
+            double L = double.Parse(Environment.GetEnvironmentVariable("G3_2979") ?? "900", System.Globalization.CultureInfo.InvariantCulture);
+            var mesh = TerrainBlock(L);
+            MeshMiteredOffset.ArrangementProvenanceSnapshot snap = null;
+            ExactMeshBoolean last = null;
+            var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, ArrangementProvenanceHook = sn => snap = sn,
+                BooleanCreatedHook = b => { b.ComputeExactVertices = true; b.SafeRounding = false; b.StrictRounding = false; last = b; } };
+            bool ok = op.Compute();
+            o.WriteLine($"offset ok={ok} {op.Status}");
+            var R = last?.Result; var ev = last?.ResultExactVertices;
+            if (R == null || ev == null) { o.WriteLine("no result/exact vertices"); return; }
+            o.WriteLine($"result tris={R.TriangleCount} exact vertices={ev.Length}");
+            var byKey = new Dictionary<string, List<int>>();
+            foreach (int t in R.TriangleIndices()) {
+                var tr = R.GetTriangle(t);
+                string[] ps = { R.GetVertex(tr.a).ToString("R"), R.GetVertex(tr.b).ToString("R"), R.GetVertex(tr.c).ToString("R") };
+                Array.Sort(ps, StringComparer.Ordinal);
+                string key = string.Join("|", ps);
+                if (!byKey.TryGetValue(key, out var l)) byKey[key] = l = new List<int>(); l.Add(t);
+            }
+            int sameIdPairs = 0, diffIdPairs = 0; var hist = new SortedDictionary<int, int>();
+            double maxGap = 0; int shown = 0; var xs = new Dictionary<double, int>();
+            foreach (var kv in byKey) {
+                if (kv.Value.Count != 2) continue;
+                int t1 = kv.Value[0], t2 = kv.Value[1];
+                var a = R.GetTriangle(t1); var b = R.GetTriangle(t2);
+                Vector3d n1 = (R.GetVertex(a.b) - R.GetVertex(a.a)).Cross(R.GetVertex(a.c) - R.GetVertex(a.a));
+                Vector3d n2 = (R.GetVertex(b.b) - R.GetVertex(b.a)).Cross(R.GetVertex(b.c) - R.GetVertex(b.a));
+                if (n1.Dot(n2) >= 0) continue;
+                var ids1 = new[] { a.a, a.b, a.c }.OrderBy(i => i).ToArray(); var ids2 = new[] { b.a, b.b, b.c }.OrderBy(i => i).ToArray();
+                if (ids1.SequenceEqual(ids2)) { ++sameIdPairs; continue; }
+                ++diffIdPairs;
+                double nlen = n1.Length; if (!(nlen > 0)) nlen = 1e-300;
+                double gap = 0;
+                foreach (int vi in new[] { b.a, b.b, b.c }) gap = Math.Max(gap, Math.Abs(ExactDistToPlane(ev[a.a], ev[a.b], ev[a.c], ev[vi], nlen)));
+                foreach (int vi in new[] { a.a, a.b, a.c }) gap = Math.Max(gap, Math.Abs(ExactDistToPlane(ev[b.a], ev[b.b], ev[b.c], ev[vi], nlen)));
+                int bucket = gap == 0 ? -999 : (int)Math.Floor(Math.Log10(gap));
+                hist[bucket] = hist.TryGetValue(bucket, out int q) ? q + 1 : 1;
+                maxGap = Math.Max(maxGap, gap);
+                double x = Math.Round(R.GetVertex(a.a).x, 8); xs[x] = xs.TryGetValue(x, out int qx) ? qx + 1 : 1;
+                if (shown++ < 3) o.WriteLine($"pair {shown}: gap={gap:E2} at {R.GetVertex(a.a)}");
+            }
+            o.WriteLine($"opposite pairs with the same rounded corners: identical exact vertices {sameIdPairs}, different exact vertices {diffIdPairs}; max gap {maxGap:E2}");
+            foreach (var kv in hist) o.WriteLine($"   gap 1e{kv.Key}: {kv.Value}");
+            foreach (var kv in xs.OrderByDescending(k => k.Value).Take(5)) o.WriteLine($"   x={kv.Key}: {kv.Value} pairs (first vertex)");
+        }
     }
 }
