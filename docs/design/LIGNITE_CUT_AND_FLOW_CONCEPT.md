@@ -652,3 +652,13 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2 (base = 9.13d):
 - **Kill / re-check:** Bagger_3's move to station 16 (seed 1) still waits more than 2 h.
 - **Weak point named now:** the track batters may cut into the toe of the face beside the line (the next cut then sees a changed toe);
   the overhang check covers the result, the earthwork volume is reported.
+
+### 9.13f Short-move track grading: stopped before measurement, cause understood (2026-12-17)
+
+The 9.13e build failed its own unit test (41 m step down a 2.3 m slice edge): the route over the graded line broke the grade limit. Cause:
+stations 41 m apart have overlapping stand planums (radius 26 m each), and each planum is graded flat, so the 2.3 m fall cannot be spread
+over the line between two flat pads; it lands in the 15 m between the pad edges. A first amendment (stand planum up to 1 m off the pivot
+ground, before any run) did not change that. No 72 h run was judged; the attempt is kept as a diff
+(`spikes/lignite-dig/concept-c-runs-2026-12-16/track-grading-attempt.diff.txt`). Candidate for a new pre-registration: when the pads
+overlap, the next stand keeps the current planum level (fill or cut under the pad, about 5,000-6,000 m3, about 3 h of dozer time at
+2,000 m3/h instead of 37 h). Weak point: that rule moves material into the pit floor that the next slice may cut again.
