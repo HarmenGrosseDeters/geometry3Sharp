@@ -3830,8 +3830,12 @@ namespace geometry3Sharp.Tests
             // the profile follows the ground where the ground is gentle: not flattened to one height
             var pa = r.Profiles[a.Item2];
             Assert.True(pa.z.Max() - pa.z.Min() > 20.0, $"range {pa.z.Max() - pa.z.Min()}");
-            // the 7 m pad: at the joint each belt holds the joint height at the point 7 m before it
             var pb = r.Profiles[b.Item2]; var pc = r.Profiles[c.Item2];
+            // belt ends tie to machines, dumps and nodes: they stay at the ground (free ends 1 m, a joint 3 m)
+            Assert.InRange(pa.z.First(), st.SampleHeight(1300f, 1000f) - NetworkPlan.FreeEndDevM - 1e-6, st.SampleHeight(1300f, 1000f) + NetworkPlan.FreeEndDevM + 1e-6);
+            Assert.InRange(zb, st.SampleHeight(1640f, 1000f) - NetworkPlan.JointDevM - 1e-6, st.SampleHeight(1640f, 1000f) + NetworkPlan.JointDevM + 1e-6);
+            Assert.InRange(pb.z.Last(), st.SampleHeight(1640f, 1150f) - NetworkPlan.FreeEndDevM - 1e-6, st.SampleHeight(1640f, 1150f) + NetworkPlan.FreeEndDevM + 1e-6);
+            // the 7 m pad: at the joint each belt holds the joint height at the point 7 m before it
             Assert.Equal(za, pa.z[pa.z.Count - 2], 9); Assert.Equal(zb, pb.z[1], 9); Assert.Equal(zc, pc.z[1], 9);
             Assert.InRange(Vector2.Distance(pa.pts[pa.pts.Count - 2], pa.pts[pa.pts.Count - 1]), 6.9, 7.1);
         }

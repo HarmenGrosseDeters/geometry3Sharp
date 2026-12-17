@@ -1604,6 +1604,10 @@ namespace LigniteDesktop
         public const double JoinM = 1.5;
         /// <summary> a belt runs level this far either side of a crossing with another belt </summary>
         public const double CrossPadM = 8.0;
+        /// <summary> how far a belt end that belongs to one belt only (machine, dump, plant) may leave the ground </summary>
+        public const double FreeEndDevM = 1.0;
+        /// <summary> how far a node where belts meet may leave the ground (the sequential grading takes the ground at the node; the plan may move it a little to join stands and slopes) </summary>
+        public const double JointDevM = 3.0;
         public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
 
         public static Result Plan(DgmTileStore s, IReadOnlyList<(string name, IReadOnlyList<Vector2> line)> belts)
@@ -1618,6 +1622,7 @@ namespace LigniteDesktop
                 foreach (var e in endVerts) if (Vector2.DistanceSquared(e.p, p) <= JoinM * JoinM) return e.v;
                 gr.Add(s.SampleHeight(p.X, p.Y)); int v = gr.Count - 1; endVerts.Add((p, v)); return v;
             }
+            var pinnedV = new HashSet<int>();
             var lineVerts = new List<(IReadOnlyList<Vector2> line, List<Vector2> pts, List<int> v)>(); var lineNames = new List<string>();
             foreach (var (name, line) in belts) {
                 if (line == null || line.Count < 2) continue;
@@ -1630,15 +1635,22 @@ namespace LigniteDesktop
                     if (i == 0) v = EndVertex(line[0]); else if (i == pts.Count - 1) v = EndVertex(line[line.Count - 1]);
                     else { gr.Add(s.SampleHeight(pts[i].X, pts[i].Y)); v = gr.Count - 1; }
                     vs.Add(v);
-                    if (s.StandLevelAt(pts[i].X, pts[i].Y, out double sz)) { cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
+                    if (s.StandLevelAt(pts[i].X, pts[i].Y, out double sz)) { pinnedV.Add(v); cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
                 }
                 lineVerts.Add((line, pts, vs)); lineNames.Add(name);
             }
             // a belt end shared by several belts is a joint: GradeBeltLine runs level over a 7 m pad there (a point 7 m from the end at the height of the end), so the plan has the same pad vertex
             var chainEdges = new List<(int u, int v, double d)>();
+            var freeEndsDone = new HashSet<int>();
             var chains = new List<(List<Vector2> p, List<int> v, string name)>(); var crossingPts = new List<Vector2>();
             var uses = new Dictionary<int, int>();
             foreach (var (line, pts, vs) in lineVerts) { uses[vs[0]] = uses.GetValueOrDefault(vs[0]) + 1; uses[vs[vs.Count - 1]] = uses.GetValueOrDefault(vs[vs.Count - 1]) + 1; }
+            // a belt end that no other belt shares is tied to a machine, a dump or the plant: it stays at the ground there (a fill or cut of metres under a machine is no plan, and the stand level is pinned on top)
+            for (int li = 0; li < lineVerts.Count; ++li) {
+                var (line, pts, vs) = lineVerts[li];
+                foreach (int ev in new[] { vs[0], vs[vs.Count - 1] })
+                    if (!vs.Any(pinnedV.Contains) && freeEndsDone.Add(ev)) { cons.Add(NetworkHeights.Constraint.Reach(ev, gr[ev], uses[ev] == 1 ? FreeEndDevM : JointDevM)); names.Add($"{(uses[ev] == 1 ? "free end" : "joint")} of belt {lineNames[li]} at the ground"); }
+            }
             for (int li = 0; li < lineVerts.Count; ++li) {
                 var (line, pts, vs) = lineVerts[li]; string nm = lineNames[li];
                 var cp = new List<Vector2>(pts); var cv = new List<int>(vs);
