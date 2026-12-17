@@ -230,14 +230,14 @@ DualContouring.Generate():                                      # sparse mode, C
                    per front: evaluate corner values (parallel); serial: for each cell, each of its 12 edges once (seen set):
                    sign change -> crossing edge, add its 4 quadrant cells to the next front (visited set)
                  sort the crossings in a fixed order (node key, axis, coarse)
-  S2 hermite:    per crossing edge (parallel): HermiteF -> point p on the edge and normal n      # regula falsi (Illinois) on F, 40 steps at most; where the gradient is unbracketed or on the medial axis a finite-difference fallback
+  S2 hermite:    per crossing edge (parallel): HermiteF -> point p on the edge and normal n      # regula falsi (Illinois) on F, 40 steps at most; normal = side times the unit vector from the nearest input point; if `hermite` returns false (no nearest triangle, or zero distance) a finite-difference gradient of `Implicit.Value`
   S3 vertices:   per cell (parallel): group the cell's crossings into surface patches (inside corners connected along cube edges, face rule on
                  ambiguous faces), one vertex per patch = QEF minimum of the (p, n) pairs (eigendecomposition, `QEFEigenTolerance`; a box-constrained active-set solve over the 26 faces, edges and corner of the cell box, margin `QEFCellMargin`), strictly inside the cell
                  (manifold dual contouring: several patches -> several vertices)
   S4 polygons:   serial: append all vertices (cellEdgeVertex / cellFaceVertex tables); per crossing edge build the polygon from the 4 cell vertices;
-                 faces between cells of different size or ambiguous faces between two single-patch cells get a face vertex (Ju and Udeshi 2006), the polygon becomes a fan around an edge vertex
+                 faces between cells of different size, cells with several patches, or ambiguous faces get a face vertex (Ju and Udeshi 2006), the polygon becomes a fan around an edge vertex
                  resolve_self_intersections: check the not covered triangles exactly against all; move the vertices of the intersecting pairs
-                 (vertex mass point of the rank-1 dominant plane or `ring_target`: half way on the first rounds, then directly, then the last resort), rebuild the tree, repeat up to 10 rounds
+                 (per vertex, by how often it has been moved: the first 4 moves go half way to the fallback, the next 2 to the fallback, later moves to the last resort `vertexLast`; the fallback is the mass point of the vertex, for transition vertices `ring_target`, the centroid of the neighbours moved onto the vertex's dominant plane and clamped into its cell), rebuild the tree, repeat up to 10 rounds
   S5 mesh:       result mesh, counters; a negative signed volume reverses the orientation
 ```
 
@@ -276,7 +276,7 @@ The hot spots on large results: S1 is half serial (the per-cell edge loop and th
 
 ```
 band_deviation(mesh, tree, result, d, tol, depth):
-  for each result triangle (parallel):  dev[t] = triangle_deviation(whole triangle)     # pass 1 stops early when the centre alone exceeds tol (!(centre <= tol))
+  for each result triangle (parallel):  dev[t] = triangle_deviation(whole triangle)     # pass 1 stops where the centre alone exceeds tol (the bound can only be inflated by the radius); the lazy tightening of a failing triangle splits it TightenDepth (3) more levels for the reported number
      triangle_deviation(T, depth):  c = centre, r = radius;  bound = | sd_bounds(c) - d | + r
                                     if bound <= tol or depth == 0: return bound
                                     else: max over the 4 children (3 corner and 1 middle sub-triangle), depth - 1
@@ -295,7 +295,7 @@ On real data each output triangle costs exactly 5 evaluations at first sight (th
 **Decisions and dropped ideas**
 
 - Tolerance stays half a cell, `BandDeviation` reports the honest bound (owner 2026-12-12). Tolerance changes are owner only.
-- Skip the top evaluation of every triangle: bit-identical but 5 to 36 % slower (the children lose the sign witness of the top, `SignWitness`: the sign of the nearest-triangle test passed from a parent to its children). Stopped, cause understood.
+- Skip the top evaluation of every triangle: bit-identical but 5 to 36 % slower (the children lose the sign witness of the top, `SignWitness`: a centre, a lower bound of the distance there and the sign of `sd`, passed from a parent to its children so that a child near that centre needs no inside test). Stopped, cause understood.
 
 ---
 
@@ -320,12 +320,12 @@ RefineUncertified (up to 3 rounds, F = 2, 4, 8):
   fine cells = the F^3 sub-cells of the region that have a sign change; fine node signs by a direct inside test per node (coarse cap `ad + 2h`, a `ConcurrentDictionary`), not the flood fill
   DualContouring.SetRefinement(F, region, fine cells, field);  Generate();  recompute the band;  accept by the rules above
 FallbackToFinerCell:
-  after M6, if uncertified: run a new MeshOffset on a copy with half the requested cell and BandTolerance = 0.5 * UsedCellSize of the requested run (the tolerance of the requested cell), same limits
+  after M6, if uncertified: run a new MeshOffset on a copy with half the requested cell and BandTolerance = the requested `BandTolerance`, else half `UsedCellSize` of the first run (the tolerance of the requested cell), same limits
   (if M1 already halved h, the fallback restarts from the requested CellSize, not from UsedCellSize)
   keep it only if Success, certified, closed, manifold, not worse in self-intersection freedom
 ```
 
-**Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when a later attempt is not better; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
+**Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when no later attempt is free of self-intersection; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
 
 **Known failure modes (measured, #2623)**
 
