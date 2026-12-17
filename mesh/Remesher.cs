@@ -1147,6 +1147,28 @@ namespace g3 {
 
         protected virtual void update_after_split(int edgeID, int va, int vb, ref DMesh3.EdgeSplitInfo splitInfo)
         {
+            Vector3d vMidBefore = mesh.GetVertex(splitInfo.vNew);
+            update_after_split_core(edgeID, va, vb, ref splitInfo);
+            // MinTriangleQuality: the projection of the new vertex (onto the constraint curve or the target) must not leave a triangle around it without extent
+            // (#2664: on creased inputs the projected vertex landed on a neighbour or on the line of two, 14 births in 125067); then the vertex stays at the
+            // midpoint, where the split itself left the triangles of the halves of the old ones
+            if (MinTriangleQuality > 0 && ring_has_flat_triangle(splitInfo.vNew))
+                mesh.SetVertex(splitInfo.vNew, vMidBefore);
+        }
+
+        bool ring_has_flat_triangle(int vID)
+        {
+            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)
+                    return true;
+            }
+            return false;
+        }
+
+        void update_after_split_core(int edgeID, int va, int vb, ref DMesh3.EdgeSplitInfo splitInfo)
+        {
             bool bPositionFixed = false;
             if (constraints != null && constraints.HasEdgeConstraint(edgeID)) {
                 // inherit edge constraint

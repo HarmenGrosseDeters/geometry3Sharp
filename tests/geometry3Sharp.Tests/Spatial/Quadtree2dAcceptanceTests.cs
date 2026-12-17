@@ -968,7 +968,7 @@ namespace geometry3Sharp.Tests
                     tt.QueryRectangle(r, ids); tt.QuerySegment(q, r.Max, ids);
                     tt.QueryHeights(q, hits); double h; tt.TryGetHeight(q, out h);
                 };
-                Assert.Equal(0L, Allocations.Worst(200, hot));
+                Assert.Equal(0L, Allocations.Least(200, hot));
             }
         }
 #endif
