@@ -366,6 +366,10 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> R2b: what the wheel may deliver onto the face belt in a step: dig rate (bank m3/s) x throttle x effective seconds; an unlimited rate delivers all. </summary>
+        internal static double WheelFeedWantBankM3(double throttle, double capBankPerSec, double effectiveSeconds)
+            => double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, effectiveSeconds);
+
         /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
@@ -607,7 +611,7 @@ namespace LigniteDesktop
             // R2b: the wheel delivers what it has cut at its dig rate (times the throttle); while the face buffer is full it stands with the material on it
             bool metered = WheelFeed && _interlocks && net != null;
             if (metered && net.WheelFeedBankM3(Id) > 1e-9) {
-                double want = double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds);
+                double want = WheelFeedWantBankM3(throttle, capBankPerSec, _stepEffectiveSeconds);
                 double moved = net.ReleaseWheelFeed(Id, want);
                 _enqueuedSinceStepBankM3 += moved;
                 // the part of the step the hopper had no room for is a stop (the wheel stands with material on it)

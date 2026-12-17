@@ -461,6 +461,12 @@ namespace LigniteDesktop
         {
             // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
             DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3 - WheelFeedBankM3();   // the wheels keep their material: it goes onto the new belts
+            // ... except the wheel of an excavator the new network no longer has: nothing would ever release it, so it is dropped and booked like the belts
+            var keptIds = new HashSet<string>(excavators.Select(e => e.id ?? ""));
+            foreach (var key in _wheelFeed.Keys.Where(k => k.Length > 0 && !keptIds.Contains(k)).ToList()) {
+                DiscardedOnRebuildBankM3 += _wheelFeed[key].Sum(p => p.BankVolumeM3);
+                _wheelFeed.Remove(key);
+            }
             Nodes.Clear();
             Segments.Clear();
             FaceSegmentsById.Clear();
