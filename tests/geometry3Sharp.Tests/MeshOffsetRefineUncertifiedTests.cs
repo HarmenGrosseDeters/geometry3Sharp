@@ -6,8 +6,8 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshOffset.RefineUncertified (#2623, docs/design/MESH_OFFSET_CREASE_BAND.md): the cells around the uncertified triangles are contoured once at half the
-    /// cell and the result is kept if its band bound is lower. The tolerance is set below the bound of the plain grid (BandTolerance) so that a rotated cube is
+    /// MeshOffset.RefineUncertified (#2623, docs/design/MESH_OFFSET_CREASE_BAND.md): the cells around the uncertified triangles are contoured again at half, a quarter
+    /// and an eighth of the cell (up to three rounds), and a round is kept if its band bound is lower. The tolerance is set below the bound of the plain grid (BandTolerance) so that a rotated cube is
     /// band-uncertified on its creases; refining brings it down. Off by default, so nothing changes unless it is on.
     /// </summary>
     public class MeshOffsetRefineUncertifiedTests
@@ -66,31 +66,57 @@ namespace geometry3Sharp.Tests
             Assert.True(two.BandCertified);
             MeshOffset tight = Run(m, D, true, true, 0.07);
             Assert.Equal(3, tight.RefineRounds);                    // every round kept: a lower bound each time
-            Assert.True(tight.BandDeviation < Run(m, D, false, true, 0.07).BandDeviation);
-            Assert.Equal(0, Run(m, D, false, true, 0.07).RefineRounds);
+            MeshOffset plain = Run(m, D, false, true, 0.07);
+            Assert.True(tight.BandDeviation < plain.BandDeviation);
+            Assert.Equal(0, plain.RefineRounds);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(tight.Result, checkSelfIntersections: true) ?? "");
         }
 
         [Fact]
-        public void TiltedCube_PinnedRegions_AndARejectedRound()
+        public void TiltedCube_PinnedRegions_AndTriangleCountsOfEveryRound()
         {
             DMesh3 m = TiltedCube();
             // the cells flagged: the cells of the uncertified triangles' vertices and their 26 neighbours (a mutant that flags fewer cells changes the count)
             MeshOffset a = Run(m, D, true, true, 0.09);
             Assert.Equal(79, a.RefineFlaggedCells);
             Assert.Equal(79, a.RefinedCells);
+            Assert.Equal(9956, a.Result.TriangleCount);
             Assert.Equal("", a.RefineRejectReason);
+            // three rounds, each kept: the triangle count pins the geometry of the quarter and eighth cell rounds (a mutant that changes the factor or
+            // the region of a later round changes it)
             MeshOffset b = Run(m, D, true, true, 0.07);
             Assert.Equal(3, b.RefineRounds);
             Assert.Equal(208, b.RefinedCells);
-            // a tolerance far below the certificate's floor: a round that does not lower the bound is not kept (the result of the round before stays)
-            MeshOffset c = Run(m, D, true, true, 0.02);
+            Assert.Equal(42226, b.Result.TriangleCount);
+        }
+
+        // a tolerance far below the certificate's floor: a round that does not lower the bound is not kept (the result of the round before stays)
+        [Fact]
+        [Trait("Category", "Slow")]   // 5 s: the 0.02 d tolerance flags 1162 cells over two rounds
+        public void TiltedCube_ARejectedRound_KeepsTheRoundBefore()
+        {
+            MeshOffset c = Run(TiltedCube(), D, true, true, 0.02);
             Assert.Equal(2, c.RefineRounds);
             Assert.Equal("bound not lower", c.RefineRejectReason);
-            Assert.True(c.RefineFlaggedCells > c.RefinedCells);
-            Assert.True(c.BandDeviation <= Run(m, D, true, true, 0.03).BandDeviation * 1.2);
+            Assert.Equal(1136, c.RefinedCells);
+            Assert.Equal(1162, c.RefineFlaggedCells);
+            Assert.Equal(55058, c.Result.TriangleCount);
             Assert.True(c.SelfIntersectionFree);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(c.Result, checkSelfIntersections: true) ?? "");
+        }
+
+        // the self-intersection guard: DualContouring's own resolver is switched off after the band phase, so the refined mesh does self-intersect and the
+        // round is refused (no natural input exists, the resolver removes the intersections)
+        [Fact]
+        public void SelfIntersectingRefinedMesh_IsRefused()
+        {
+            var o = new MeshOffset(TiltedCube(), D) { RefineUncertified = true, UseParallel = false, BandTolerance = TolOverD * Math.Abs(D) };
+            o.CancelF = () => { if (o.PhaseMilliseconds.ContainsKey("band")) DualContouring.SkipResolveForTests = true; return false; };
+            try { Assert.True(o.Compute()); } finally { DualContouring.SkipResolveForTests = false; }
+            Assert.Equal(0, o.RefineRounds);
+            Assert.Equal("self-intersecting", o.RefineRejectReason);
+            Assert.True(o.SelfIntersectionFree);
+            Assert.False(o.BandCertified);
         }
 
         [Fact]

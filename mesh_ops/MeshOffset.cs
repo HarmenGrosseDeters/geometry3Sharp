@@ -250,18 +250,18 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried; string rejectReason;
             Dictionary<string, long> phases;
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
-                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds;
+                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds; rejectReason = o.RefineRejectReason;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
-                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds;
+                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds; o.RefineRejectReason = rejectReason;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -551,7 +551,7 @@ namespace gs
                     dc.Generate();
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
-                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; edgeSideLast = edgeSide;
+                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
                 }
@@ -576,7 +576,7 @@ namespace gs
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles);
             phase("band");
             if (RefineUncertified && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
-                // up to two rounds: half the cell around the uncertified triangles, then a quarter of it around those still uncertified (and the first round's cells)
+                // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
                 List<Vector3i> region = null;
                 for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
                     var nextBad = new List<int>();
@@ -626,7 +626,7 @@ namespace gs
         }
 
 
-        // (#2623) One refinement of the cells around the uncertified triangles (and the cells of an earlier round, region) at the factor F (2 or 4) of the cell,
+        // (#2623) One refinement of the cells around the uncertified triangles (and the cells of an earlier round, region) at the factor F (2, 4 or 8) of the cell,
         // kept only where the band bound is lower (RefineUncertified). The fields RefinedCells, RefineFlaggedCells, NonManifoldTriangles and SelfIntersectionFree
         // describe the returned mesh; null: the first result stays. region and bad: the refined cells and the uncertified triangles of the returned mesh
         DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
