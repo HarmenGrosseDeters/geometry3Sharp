@@ -325,6 +325,19 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
+                Tool("scan_surface", "Point cloud to surface: simulate a drone scan of the current ground in real UTM coordinates (or read a thinned NRW laser-scan file made by demos/LigniteDesktop/tools/lidar_ground_points.py), then run the surface paths on it (wrap = closed alpha wrap solid on a datum base, dual = 2.5D dual contouring from the points, greedy = Garland-Heckbert TIN, gridtin = error-bounded constrained Delaunay TIN) and compare each volume above the datum with an independent volume of the ground. Returns triangles, seconds, volume, volume vs reference, vertical error against the points, and the area of cells without scan points. With a file the reference is the grid of the scan points themselves (referenceKind says so): the ratios then check the paths against each other, they do not validate against the ground. Stops on stop_simulation. NON-CERTIFIED. At most 250,000 cells (sizeM / cellM squared).",
+                    Schema(new JsonObject {
+                        ["sizeM"] = new JsonObject { ["type"] = "number", ["default"] = 256 },
+                        ["cellM"] = new JsonObject { ["type"] = "number", ["default"] = 4 },
+                        ["centreX"] = new JsonObject { ["type"] = "number" },
+                        ["centreY"] = new JsonObject { ["type"] = "number" },
+                        ["noiseM"] = new JsonObject { ["type"] = "number", ["default"] = 0.05 },
+                        ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 1 },
+                        ["paths"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
+                        ["file"] = new JsonObject { ["type"] = "string" },
+                        ["windowEasting"] = new JsonObject { ["type"] = "number" },
+                        ["windowNorthing"] = new JsonObject { ["type"] = "number" }
+                    })),
                 Tool("reconcile_survey", "Survey reconciliation: compare the as-mined ground (exact chunk solids) with the planned strips (nominal floors of every applied cut) by two exact Boolean differences per chunk. Returns over-excavation (plan stays, survey gone) and under-excavation (survey above plan) in m3, cumulative and for the period since the previous call, per 6 m bench band, with failures. Needs cuts (run Auto Mode first).",
                     Schema(new JsonObject())),
                 Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, NON-CERTIFIED / synthetic, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
