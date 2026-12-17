@@ -3445,7 +3445,7 @@ namespace gs
         /// before the snap, not the snapped Result). Delaunay, positive
         /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result, or if the input was moved
         /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; seen for near-flat sliver
-        /// tets of symmetric inputs of mm to cm size at UTM coordinates): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
+        /// tets of symmetric inputs of mm to cm size at UTM coordinates), or if a tet has a coordinate outside the exact predicate's range (0 or 2^-100 to 2^100 in magnitude, eg a model near 2^110): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
         /// the rounded ones: the boundary equals Result, and the tets are positive, but the Delaunay property holds in the centred frame only.
         /// </summary>
         public TetMesh3 ExtractTetMesh()
@@ -3483,7 +3483,7 @@ namespace gs
         // true if the exact orientation of the tet (a, b, c, d) differs from that of (a2, b2, c2, d2), the same vertices in another frame
         internal static bool OrientationChanged(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d a2, Vector3d b2, Vector3d c2, Vector3d d2)
         {
-            // (the predicate needs every coordinate 0 or in [2^-100, 2^100], Expansion.InRange; the range rules of the wrap keep the coordinates there, a tet outside is refused as changed)
+            // (the predicate needs every coordinate 0 or in [2^-100, 2^100], Expansion.InRange; the wrap's range rules do not bound the coordinates after the move back (a model near 2^110 can reach this guard), so a tet outside the range is refused as changed and ExtractTetMesh returns null)
             if (Expansion.InRange(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z) == false)
                 return true;
             int before = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
