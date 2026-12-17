@@ -431,6 +431,23 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d2, a, b, c, d2));
         }
 
+        // review of #2905 (hand mutants: a double determinant referenced at a, and the one referenced at d): four points of the plane x + y + z = 1 on a grid of 2^-30 (exactly coplanar: the exact
+        // orientation is 0 in every vertex order, so nothing changed), where the double determinant has a nonzero sign that depends on the vertex order: the a-referenced one differs between the
+        // orders (a,b,c,d) and (b,c,a,d), the d-referenced one between (a,b,c,d) and (b,a,c,d)
+        [Fact]
+        public void OrientationChanged_ExactlyCoplanarPoints_AreUnchangedInEveryVertexOrder()
+        {
+            var a = new Vector3d(0.11806577816605568, 0.41812282241880894, 0.4638113994151354);
+            var b = new Vector3d(0.16496210265904665, 0.3420558078214526, 0.49298208951950073);
+            var c = new Vector3d(0.1519845323637128, 0.4889630973339081, 0.35905237030237913);
+            var d = new Vector3d(0.4216983560472727, 0.03920725453644991, 0.5390943894162774);
+            Assert.Equal(0, AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z));
+            Assert.Equal(0, AdaptivePredicates.Orient3d(b.x, b.y, b.z, c.x, c.y, c.z, a.x, a.y, a.z, d.x, d.y, d.z));
+            Assert.Equal(0, AdaptivePredicates.Orient3d(b.x, b.y, b.z, a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z));
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, b, c, a, d));
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, b, a, c, d));
+        }
+
         [Fact]
         public void OrientationChanged_DetectsAFlipAndAFlattening_NotASameSignMove()
         {
