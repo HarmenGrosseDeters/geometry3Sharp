@@ -52,6 +52,7 @@ static partial class Program
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
+                case "reduce_ext": ReduceExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
