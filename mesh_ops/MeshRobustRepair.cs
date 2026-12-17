@@ -997,6 +997,8 @@ namespace gs
             }
         }
 
+        /// <summary> PROBE (never merge) </summary>
+        public static string ProbeLostPart;
         bool apply_reported_inner()
         {
             end_phase("pre_input");
@@ -1044,6 +1046,19 @@ namespace gs
             if (ok && parts != null)
                 end_phase("lost_parts");
             if (lost != null) {
+                // PROBE (never merge): which part, how far the result is from it
+                {
+                    double nearest = double.MaxValue;
+                    if (Mesh != null && Mesh.TriangleCount > 0) {
+                        var pt = new DMeshAABBTree3(Mesh, true);
+                        foreach (Vector3d q in lost.Samples) { pt.FindNearestTriangle(q, out double d2); nearest = Math.Min(nearest, Math.Sqrt(d2)); }
+                    }
+                    var parts2 = parts;
+                    int idx = parts2.IndexOf(lost);
+                    ProbeLostPart = "part " + idx + " of " + parts2.Count + " diag " + lost.Diagonal.ToString("R") + " open " + lost.Open + " samples " + lost.Samples.Length
+                        + " nearest_result_dist_over_diag " + (nearest / lost.Diagonal).ToString("R") + " result_tris " + (Mesh?.TriangleCount ?? 0)
+                        + " part_diags_over_largest " + string.Join(",", parts2.ConvertAll(x => (x.Diagonal / parts2[0].Diagonal).ToString("G4"))).Substring(0, Math.Min(300, 1000));
+                }
                 string reason = lost.Open ? LostFarOpenPart : far ? LostFarPart : LostSeparatePart;
                 ResultReason = ResultReason == "" ? reason : reason + "; " + ResultReason;
                 ok = false;

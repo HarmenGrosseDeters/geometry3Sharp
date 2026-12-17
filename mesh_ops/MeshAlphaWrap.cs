@@ -731,6 +731,7 @@ namespace gs
 
         bool compute_once()
         {
+            ProbeTrace?.Clear();
             Result = null;
             Error = null;
             PhaseMilliseconds.Clear();
@@ -1688,6 +1689,8 @@ namespace gs
 
         // inserts a Steiner point on the offset surface (from cell hint); its new cells are inside, and their facets
         // towards outside cells are queued as gates. False if the triangulation rejects it (unchanged then)
+        /// <summary> PROBE (never merge): every Steiner insertion attempt of the last compute_once, if not null </summary>
+        public static List<(Vector3d p, int which, bool ok)> ProbeTrace;
         bool insert_steiner(Vector3d p, int hint, int which)
         {
             removedCells.Clear(); addedCells.Clear();
@@ -1696,6 +1699,7 @@ namespace gs
             var res = RejectInsertF != null && RejectInsertF(which) ? Delaunay3.InsertResult.Failed
                 : dt.Insert(p, hint, 1e-9 * alpha, out int vid, removedCells, addedCells);
             ticksInsert += Stopwatch.GetTimestamp() - t2;
+            ProbeTrace?.Add((p, which, res == Delaunay3.InsertResult.Inserted));
             if (res != Delaunay3.InsertResult.Inserted)
                 return false;
             labelsManifold = false;

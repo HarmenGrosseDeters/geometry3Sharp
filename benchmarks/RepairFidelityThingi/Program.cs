@@ -26,6 +26,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using System.IO;
 using System.Text.Json;
 using g3;
@@ -89,6 +90,70 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        // PROBE #2430 (never merge): the seven wrap budget configurations of the pre-registered kill rule in one row per model
+        try {
+            var aTree = new DMeshAABBTree3(mesh, true);
+            string mid = row["id"].ToString();
+            if (mid == "170991") {
+                // lost-part probe: the default alpha and a 4x finer one
+                foreach (double kk in new[] { 1.0, 0.25 }) {
+                    var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
+                    MeshRobustRepair.ProbeLostPart = null;
+                    bool okk = rp.Apply();
+                    string k = "lp" + kk.ToString(CultureInfo.InvariantCulture) + "_";
+                    row[k + "ok"] = okk; row[k + "reason"] = Head(rp.ResultReason); row[k + "lost"] = MeshRobustRepair.ProbeLostPart;
+                    row[k + "path"] = rp.ResultPath.ToString(); row[k + "tris_out"] = rp.Mesh?.TriangleCount ?? 0;
+                    row[k + "phases"] = string.Join(";", rp.PhaseMilliseconds.Select(kv => kv.Key + "=" + kv.Value));
+                    row[k + "thin_removed"] = rp.ThinComponentsRemoved; row[k + "used_input"] = rp.UsedInput;
+                }
+            } else if (mid == "101952" || mid == "163739") {
+                // trace probe: two adjacent alphas, first divergence of the Steiner insertion sequence
+                double ka = mid == "101952" ? 3.4409918649477591 : 2.8441340341205366, kb = mid == "101952" ? 3.4409918649477595 : 2.844134034120537;
+                var traces = new List<List<(Vector3d p, int which, bool ok)>>();
+                var alphas = new List<double>();
+                foreach (double kk in new[] { ka, kb, ka }) {
+                    MeshAlphaWrap.ProbeTrace = new List<(Vector3d p, int which, bool ok)>();
+                    var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
+                    bool okk = rp.Apply();
+                    int n = traces.Count; string k = "t" + n + "_";
+                    traces.Add(MeshAlphaWrap.ProbeTrace); MeshAlphaWrap.ProbeTrace = null;
+                    var aw = rp.AlphaWrap; alphas.Add(aw?.UsedAlpha ?? 0);
+                    row[k + "k"] = kk.ToString("R", CultureInfo.InvariantCulture); row[k + "ok"] = okk;
+                    if (aw != null) {
+                        row[k + "alpha"] = aw.UsedAlpha.ToString("R", CultureInfo.InvariantCulture); row[k + "offset"] = aw.UsedOffset.ToString("R", CultureInfo.InvariantCulture);
+                        row[k + "raw"] = rp.AlphaWrapTriangles; row[k + "input_hash"] = HashMesh(aw.Mesh); row[k + "rawhash"] = aw.Result != null ? HashMesh(aw.Result) : "";
+                        row[k + "counts"] = string.Join(";", aw.Counts.OrderBy(kv => kv.Key).Select(kv => kv.Key + "=" + kv.Value));
+                        row[k + "phases"] = string.Join(";", aw.PhaseMilliseconds.OrderBy(kv => kv.Key).Select(kv => kv.Key + "=" + kv.Value));
+                        row[k + "trace_len"] = traces[n].Count;
+                    }
+                }
+                // first differing insertion between run 0 and run 1 (point bits, attempt kind, outcome); run 2 = run 0 again (determinism)
+                var A = traces[0]; var Bt = traces[1]; var C = traces[2];
+                row["t2_equals_t0"] = A.Count == C.Count && Enumerable.Range(0, A.Count).All(i => A[i].p == C[i].p && A[i].which == C[i].which && A[i].ok == C[i].ok);
+                int m = Math.Min(A.Count, Bt.Count), first = -1, firstBig = -1;
+                double alphaA = alphas[0];
+                for (int i = 0; i < m; ++i) {
+                    bool same = A[i].p == Bt[i].p && A[i].which == Bt[i].which && A[i].ok == Bt[i].ok;
+                    if (!same && first < 0) first = i;
+                    if (firstBig < 0 && (A[i].which != Bt[i].which || A[i].ok != Bt[i].ok || (A[i].p - Bt[i].p).Length > 1e-9 * alphaA)) firstBig = i;
+                    if (firstBig >= 0) break;
+                }
+                row["first_diff"] = first; row["first_decision_diff"] = firstBig; row["trace_len_a"] = A.Count; row["trace_len_b"] = Bt.Count;
+                string Fmt((Vector3d p, int which, bool ok) e) => e.p.x.ToString("R", CultureInfo.InvariantCulture) + "," + e.p.y.ToString("R", CultureInfo.InvariantCulture) + "," + e.p.z.ToString("R", CultureInfo.InvariantCulture) + " which " + e.which + " ok " + e.ok;
+                foreach (int idx in new[] { first, firstBig }) if (idx >= 0) {
+                    row["at" + idx + "_a"] = Fmt(A[idx]); row["at" + idx + "_b"] = Fmt(Bt[idx]);
+                    if (idx > 0) row["at" + idx + "_prev"] = Fmt(A[idx - 1]);
+                    row["at" + idx + "_dist_over_alpha"] = (A[idx].p - Bt[idx].p).Length / alphaA;
+                }
+                // counts of kinds before the first decision difference
+                if (firstBig >= 0) row["which_hist_before"] = string.Join(",", Enumerable.Range(0, firstBig).GroupBy(i => A[i].which + (A[i].ok ? "+" : "-")).Select(g => g.Key + ":" + g.Count()));
+            }
+            Emit(row, "d2probe");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+        }
+        return 0;
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -130,6 +195,14 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    static string HashMesh(DMesh3 m)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); foreach (double d in new[] { p.x, p.y, p.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(d)) * 1099511628211UL; }
+        foreach (int t in m.TriangleIndices()) { Index3i tr = m.GetTriangle(t); h = (h ^ (ulong)tr.a) * 1099511628211UL; h = (h ^ (ulong)tr.b) * 1099511628211UL; h = (h ^ (ulong)tr.c) * 1099511628211UL; }
+        return h.ToString("X16");
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
