@@ -560,6 +560,24 @@ static partial class Program
                     var now = new HashSet<(int, int, int)>(); foreach (int t in m.TriangleIndices()) now.Add(Key(m.GetTriangle(t)));
                     foreach (int t in punched.TriangleIndices()) if (!now.Contains(Key(punched.GetTriangle(t)))) replacedOld += punched.GetTriArea(t);
                 }
+                if (filler == "smoothed") {   // (probe #2749 low ratios: what do the new triangles of a smoothed fill look like; never merged)
+                    double dd = holeDiam * holeDiam; int degen = 0, folds = 0; double minA = double.MaxValue;
+                    var newSet = new HashSet<int>(fillTris);
+                    foreach (int t in fillTris) { double ar = m.GetTriArea(t); minA = Math.Min(minA, ar); if (ar < 1e-9 * dd) degen++; }
+                    foreach (int t in fillTris) {
+                        Index3i te = m.GetTriEdges(t);
+                        for (int e = 0; e < 3; ++e) {
+                            Index2i et = m.GetEdgeT(te[e]); if (et.b == DMesh3.InvalidID) continue;
+                            int o2 = et.a == t ? et.b : et.a; if (newSet.Contains(o2) && o2 < t) continue;
+                            if (m.GetTriNormal(t).Dot(m.GetTriNormal(o2)) < -0.866) folds++;
+                        }
+                    }
+                    row[k + "_p_new_tris"] = fillTris.Length; row[k + "_p_degenerate"] = degen; row[k + "_p_folds"] = folds; row[k + "_p_min_area_over_diam2"] = minA / dd;
+                    row[k + "_p_new_area_over_diam2"] = fillArea / dd; row[k + "_p_removed_area_over_diam2"] = removedArea / dd; row[k + "_p_replaced_old_over_diam2"] = replacedOld / dd;
+                    double v0 = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x, v1 = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+                    row[k + "_p_vol_change_over_diam3"] = (v1 - v0) / (dd * holeDiam);
+                    row[k + "_p_tris_total_delta"] = m.TriangleCount - mesh.TriangleCount;
+                }
                 row[k + "_area_ratio_raw"] = fillArea / removedArea;
                 row[k + "_replaced_old_area_over_removed"] = replacedOld / removedArea;
                 row[k + "_area_ratio"] = fillArea / (removedArea + replacedOld);
