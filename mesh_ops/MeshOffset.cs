@@ -222,6 +222,13 @@ namespace gs
         /// <summary> (tests) false: the quad splitting gets no area floor (#2211), as before; a degenerate triangle left then makes SelfIntersectionFree false </summary>
         internal bool UseAreaFloor = true;
 
+        /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
+        internal bool ForceRetryForTests;
+        bool suppressRefine;
+
+        /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
+        internal int RefineFineCells;
+
         public bool Compute()
         {
             // Far from the origin the contour is made near it and translated back (position, class comment): the rounding of the way back (half an ulp of the
@@ -232,7 +239,9 @@ namespace gs
             Snapshot first = null;
             for (int attempt = 0; ; ++attempt) {
                 gridAttempt = attempt; wayBackBroke = false;
+                suppressRefine = ForceRetryForTests && attempt > 0;
                 bool ok = compute_once();
+                if (ForceRetryForTests) { if (attempt == 0) wayBackBroke = true; else SelfIntersectionFree = false; }
                 Attempts = attempt + 1;
                 if (attempt == 0) {
                     if (!(ok && wayBackBroke))
@@ -270,7 +279,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -572,10 +581,10 @@ namespace gs
 
             // the band certificate, on the scaled copy
             int unc;
-            var badTriangles = RefineUncertified ? new List<int>() : null;
+            var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles);
             phase("band");
-            if (RefineUncertified && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
+            if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
                 List<Vector3i> region = null;
                 for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
@@ -689,6 +698,7 @@ namespace gs
                     }
                     if (any && !all) fineCells.Add(fc);
                 }
+            RefineFineCells = fineCells.Count;
             if (CancelF()) return null;
             dc.SetRefinement(F, region, fineCells, fine);
             dc.Generate();

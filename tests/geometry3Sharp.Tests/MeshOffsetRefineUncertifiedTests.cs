@@ -81,6 +81,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(79, a.RefineFlaggedCells);
             Assert.Equal(79, a.RefinedCells);
             Assert.Equal(9956, a.Result.TriangleCount);
+            Assert.Equal(318, a.RefineFineCells);          // the fine cells of the half-cell round (a sign change on a cell): pins their choice and offsets
             Assert.Equal("", a.RefineRejectReason);
             // three rounds, each kept: the triangle count pins the geometry of the quarter and eighth cell rounds (a mutant that changes the factor or
             // the region of a later round changes it)
@@ -88,14 +89,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, b.RefineRounds);
             Assert.Equal(208, b.RefinedCells);
             Assert.Equal(42226, b.Result.TriangleCount);
+            Assert.Equal(14573, b.RefineFineCells);        // the eighth-cell round
         }
 
-        // a tolerance far below the certificate's floor: a round that does not lower the bound is not kept (the result of the round before stays)
+        // a tolerance far below the certificate's floor: a round that does not lower the bound is not kept (the result of the round before stays). The retry
+        // hook makes the first attempt count as broken on the way back, so Compute() runs three more attempts (without refinement) and then restores the first
+        // attempt's snapshot: its outputs, the reject reason included, are those of the first attempt and not of the last
         [Fact]
-        [Trait("Category", "Slow")]   // 5 s: the 0.02 d tolerance flags 1162 cells over two rounds
-        public void TiltedCube_ARejectedRound_KeepsTheRoundBefore()
+        [Trait("Category", "Slow")]   // about 6 s: the 0.02 d tolerance flags 1162 cells over two rounds
+        public void TiltedCube_ARejectedRound_KeepsTheRoundBefore_AndTheSnapshotRestoresItsReason()
         {
-            MeshOffset c = Run(TiltedCube(), D, true, true, 0.02);
+            var c = new MeshOffset(TiltedCube(), D) { RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
+            Assert.True(c.Compute());
+            Assert.Equal(4, c.Attempts);
             Assert.Equal(2, c.RefineRounds);
             Assert.Equal("bound not lower", c.RefineRejectReason);
             Assert.Equal(1136, c.RefinedCells);
