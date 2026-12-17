@@ -36,6 +36,10 @@ Why D2 and not A or B: A stops a refinement without knowing the work left and re
 
 Deviations from section 4, found in the implementation and the Opus review: (1) pass 1 is not stored whole; where pass 2 is rejected the first wrap is computed again (it is deterministic), so the callers read the internal state of that wrap, at the price of one more pilot wrap; (2) k2 snaps to 1 where the requested alpha is predicted within the tolerance, `N1 * k1^2 <= g * B`, not `<= B` (the law is approximate: a first test missed by 0.8 percent); (3) the point stop of pass 2 is `1.25 * g * B * (Steiner points per triangle of pass 1)`, a safety stop, and the acceptance on the count decides near it; `Counts["budget_pass2_stopped"]` reports it.
 
+## 4c. Intermediate retry (follow-up, #2430)
+
+Run 50096355704 (11 open models, budgets 100k/200k/400k): 4 of 33 two-pass cells kept the pilot (point stop at a coarsening of 3 to 4, or N2 above 1.3 B). Where pass 2 is stopped or rejected by its count, one retry runs at `k3 = sqrt(k1 * k2)`, accepted by the same rule; else the pilot is kept. `Counts["budget_pass3"]` (1 accepted, 0 not), `budget_pass3_rejected`. A pass that was accepted at k2 is untouched (bit for bit).
+
 ## 5. Interactions
 
 - `MaxAlphaCoarsening` applies to pass 1 as today; pass 2 is never coarser than pass 1.

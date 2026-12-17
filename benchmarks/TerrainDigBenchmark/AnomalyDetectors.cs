@@ -46,9 +46,14 @@ static class AnomalyDetectors
             for (int i = 0; i < l.Count; ++i) {
                 var s = l[i];
                 if (s.TipMound >= MoundM) hits.Add(A("dump-mound", "warn", s.Id, s.T, s.TipX, s.TipY, $"tip ground {s.TipMound:F1} m above its 35 m ring (cone or volcano; limit {MoundM:F0} m), shifts {s.Shifts}"));
-                int j = l.FindLastIndex(i, p => s.T - p.T >= NoShiftHours * 3600);
-                if (j >= 0 && l[j].Shifts == s.Shifts && s.PlacedLoose - l[j].PlacedLoose >= NoShiftMinPlacedLoose)
-                    hits.Add(A("no-shift-progress", "critical", s.Id, s.T, s.X, s.Y, $"shift count {s.Shifts} unchanged for {(s.T - l[j].T) / 3600:F0} h while {s.PlacedLoose - l[j].PlacedLoose:F0} m3 loose were placed"));
+                // volume, not time: a spreader that fills blocks by slewing from one stand may go a day without a shift (concept doc 9.13a). The defect is
+                // placing more since the last shift than the dump strip along its bench can hold (bench length x 25 m x 60 m loose), with a margin
+                int j = l.FindLastIndex(i, p => p.Shifts != s.Shifts);
+                double placedSince = s.PlacedLoose - (j >= 0 ? l[j + 1].PlacedLoose : l[0].PlacedLoose);
+                // the strip room measured along the bench when the sim has it (concept doc 9.13i); else the 25 m x 60 m model strip
+                double strip = !double.IsNaN(s.StripCapacity) && s.StripCapacity > 0.0 ? s.StripCapacity : s.BenchLength * DumpStripHeightM * DumpStripWidthM;
+                if (strip > 0.0 && placedSince > NoShiftStripFactor * strip)
+                    hits.Add(A("no-shift-progress", "critical", s.Id, s.T, s.X, s.Y, $"shift count {s.Shifts} unchanged while {placedSince:F0} m3 loose were placed, more than {NoShiftStripFactor:F2} x the {strip:F0} m3 strip room along its {s.BenchLength:F0} m bench"));
             }
         }
         return Dedupe(hits);
