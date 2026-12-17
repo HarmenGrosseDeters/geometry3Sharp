@@ -97,3 +97,11 @@ Read their current prompts with `get_trigger` and copy them. Only after this, te
 - Checklist class "budget charge coupled to the implementation" (from the budget audit): you proposed it; owner decides.
 - Weekly status task in the project: English, jittered minute.
 - AlphaEvolve-style heuristic-search pilot: approved (option A), next week after #2230 probe 1.
+
+## Issue and PR hygiene (Harmen 2026-12-17, "ja")
+- One tracking issue per package, with a `pkg:` label. A new issue only with its own reproducer and fix path; otherwise a comment on the tracker.
+- Pre-registrations go in the tracker or a design doc, not in a fresh issue.
+- A package item with no activity for 14 days gets a status comment or is parked.
+- A merging PR closes its issue.
+- Every open PR has an owner and a next step, or a close proposal. The coordinator checks this at every sweep.
+- Also approved 2026-12-17: close #2734 now, fold the 26 single-seed issues into trackers, rerun the reproducers of #1806 #2062 #2464 #2226 before closing them, keep lignite result issues open.
