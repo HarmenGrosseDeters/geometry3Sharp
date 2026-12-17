@@ -230,6 +230,7 @@ namespace gs
         internal int RefineFineCells;
         /// <summary> (probe) the uncertified triangles of the kept result (ids in Result) </summary>
         public List<int> LastBadTriangles = new List<int>();
+        public int RefineRing = 1, RefineMaxRounds = 3;
         public List<Vector3i> LastRegion; public Vector3d LastOrigin; public double LastH; public Vector3d LastRefPt; public double LastS;
 
         public bool Compute()
@@ -590,10 +591,10 @@ namespace gs
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
                 List<Vector3i> region = null;
-                for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
+                for (int round = 0; round < RefineMaxRounds && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
                     var nextBad = new List<int>();
                     DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
-                        2 << round, ref region, ref dev, ref unc, nextBad);
+                        2 << Math.Min(round, 2), ref region, ref dev, ref unc, nextBad);
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
@@ -658,9 +659,9 @@ namespace gs
                 for (int k = 0; k < 3; ++k) {
                     Vector3d v = first.GetVertex(t[k]);
                     int ci = (int)Math.Floor((v.x - origin.x) / h), cj = (int)Math.Floor((v.y - origin.y) / h), cl = (int)Math.Floor((v.z - origin.z) / h);
-                    for (int dl = -1; dl <= 1; ++dl)
-                        for (int dj = -1; dj <= 1; ++dj)
-                            for (int di = -1; di <= 1; ++di) {
+                    for (int dl = -RefineRing; dl <= RefineRing; ++dl)
+                        for (int dj = -RefineRing; dj <= RefineRing; ++dj)
+                            for (int di = -RefineRing; di <= RefineRing; ++di) {
                                 int i = ci + di, j = cj + dj, l = cl + dl;
                                 if (i < 0 || j < 0 || l < 0) continue;
                                 long key = pack(i, j, l);

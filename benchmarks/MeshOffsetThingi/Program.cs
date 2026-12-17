@@ -228,6 +228,17 @@ static class Program
                 row["rb_g2_ms"] = sw3.ElapsedMilliseconds;
                 if (okg && g2.Result != null) { row["rb_g2_dev_over_d"] = g2.BandDeviation / dd; row["rb_g2_cert"] = g2.BandCertified; row["rb_g2_unc"] = g2.UncertifiedTriangles; }
             }
+            // variants of the refinement on the same case: a wider ring of cells around the uncertified triangles (2, 3), more rounds (5), both
+            if (op.Result != null && op.Result.TriangleCount < 300000) {
+                foreach (var v in new[] { (ring: 2, rounds: 3), (ring: 3, rounds: 3), (ring: 1, rounds: 5), (ring: 2, rounds: 5) }) {
+                    var swv = Stopwatch.StartNew();
+                    var q = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true, RefineRing = v.ring, RefineMaxRounds = v.rounds };
+                    bool okv = q.Compute();
+                    string pre = "rv" + v.ring + "_" + v.rounds + "_";
+                    row[pre + "ms"] = swv.ElapsedMilliseconds;
+                    if (okv && q.Result != null) { row[pre + "cert"] = q.BandCertified; row[pre + "dev_over_d"] = q.BandDeviation / dd; row[pre + "unc"] = q.UncertifiedTriangles; row[pre + "tris"] = q.Result.TriangleCount; row[pre + "rounds"] = q.RefineRounds; row[pre + "free"] = q.SelfIntersectionFree; }
+                }
+            }
             row["rb_n"] = o.LastBadTriangles.Count; row["rb_true_max_over_d"] = maxTrue; row["rb_max_area_over_cell2"] = maxArea / (o.UsedCellSize * o.UsedCellSize);
         }
         if (!(ok && o.BandCertified) && rfDeep) {
