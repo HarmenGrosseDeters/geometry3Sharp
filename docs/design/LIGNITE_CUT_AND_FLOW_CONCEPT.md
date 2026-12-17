@@ -760,6 +760,22 @@ Canary hook `--force-shift-h H`: from hour H every spreader that has not moved i
 - **Weak points named now:** the 8 h bound and the crew rate are assumptions; a refused move leaves the spreader on a full strip, which only
   takeover routing absorbs.
 
+### 9.14a Forced-move canary missed twice; cause and amended pre-registration (2026-12-17, before measuring the fix)
+
+Forced pair 1 (`--force-shift-h 6`, once): the forced moves were free (self-built track), so the bound was never reached. Forced pair 2 (a
+move every 3 h): with the bound, 135 high-dump moves were refused, priced up to 191,538 m3; without it, no large move was accepted either.
+Procedural probe (high dump, ground waving 4-14 m beside the bench): the dozer grading of a moved track (`GradeProfileLine`) clamps only the
+grade, the move is then judged by `IsSelfBuiltTrackReady`, which also limits roughness against the chord (2 m); a graded track with 3.4-6.3 m
+roughness fails. And the grading is done on the real ground before that check, so the earthwork happens, no move follows, and its price is
+charged to the next move: this is how 9.6's 129k m3 hold arose. Fix (`SpreaderAgent.GradeToChord`, default on, recorder
+`--old-shift-grading`): the track is graded to the grade limit AND within 0.4 x the flatness of its chord (half the check's limit each side,
+so any sub-stretch chord holds), on a copy; the real ground is graded only if the graded copy passes the check and the price is within the
+bound. Known-answer test `HighDumpMove_OverWavyGround_IsGradedUsable_AndBoundedByDozerTime` (8 m waves: usable after grading and priced above
+64,000 m3 with the old cap; refused by the bound with the real ground untouched); hand mutants "old grading" and "no bound" killed.
+Amended runs (same pass/kill lines as 9.14): seeds 1 and 2 with the fix; canary `--old-dump-layout --no-shift-bound --old-shift-grading`
+vs 9.13i seed 1; forced pair every 3 h with and without `--no-shift-bound`, where the run without the bound must now accept a move above
+64,000 m3 and the run with it none.
+
 ### 9.13j result: kill, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
 
 The runs with the rule equal the canary `--arc-room-by-height` cut for cut (seed 1 `cuts.csv` identical, and identical to 9.13i); Absetzer_2
