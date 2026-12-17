@@ -66,6 +66,7 @@ static class Profile
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
         ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
         ["cluster-move"] = (_, on) => MeshRoundingRepair.ClusterMoveOnThisThread = on,
+        ["sign-potential"] = (b, on) => { if (b != null) { b.SignPotentialSpike = on; if (on) b.ComputeExactVertices = true; } },
     };
 
     public static int Run(string[] args)
@@ -214,7 +215,7 @@ static class Profile
                     if (repairDiag > 1 && r == 0)
                         PrintStuckPairs(c, run.Key, boolean.Rounding);
                     if (r == 0 && Environment.GetEnvironmentVariable("BOOLCMP_CENSUS") == "1")
-                        Census.Print(c, run.Key, boolean, censusInputs);
+                        Census.Print(c, run.Key + (ab == null ? "" : (sd == 0 ? "-A" : "-B")), boolean, censusInputs);
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);

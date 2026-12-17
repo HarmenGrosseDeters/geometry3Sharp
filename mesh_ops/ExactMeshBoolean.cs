@@ -619,6 +619,8 @@ namespace g3
         /// compute ResultExactVertices: the exact coordinates of the result's vertices, before they are rounded
         /// </summary>
         public bool ComputeExactVertices = false;
+        /// <summary> SPIKE (#1047, P-L2, never merged): the repair refuses an edit that raises the number of flipped exact signs; needs ComputeExactVertices </summary>
+        internal bool SignPotentialSpike = false;
         /// <summary>
         /// if ComputeExactVertices: per vertex id of Result, its exact (rational) coordinates in the input's
         /// coordinate system; Result's coordinates are these rounded to the nearest double, except the vertices that split
@@ -1436,6 +1438,7 @@ namespace g3
                 int[] pointId = resultPointId;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
+                    SignPotential = SignPotentialSpike, ExactPointF = SignPotentialSpike ? (v) => ResultExactVertices != null && v < ResultExactVertices.Length ? ResultExactVertices[v] : default(ExactPoint3) : null,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)

@@ -4915,6 +4915,10 @@ namespace g3
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && SignPotential && ExactPointF != null && Script == null && sign_veto()) {
+                accepted = false;
+                rejectedBy = RejectNewDefect;
+            }
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
                 diag_note(accepted);

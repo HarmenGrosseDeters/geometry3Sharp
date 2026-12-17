@@ -163,6 +163,7 @@ static class Census
             Console.WriteLine(head + " group=" + gi++ + " class=" + cls + " pairs=" + g[6] + " A=" + g[0] + " Ap=" + g[1] + " Br=" + g[2] + " Bp=" + g[3] + " C_pairs=" + g[4] + " D_pairs=" + g[5]);
         }
         Console.WriteLine(head + " summary stuck_pairs=" + pairs.Count + " groups=" + groups.Count);
+        Console.WriteLine(head + " signpot checks=" + rr.SignChecks + " vetoes=" + rr.SignVetoes + " s_old=" + rr.SignOldTotal + " s_new=" + rr.SignNewTotal + " remaining_deg=" + rr.RemainingDegenerate + " remaining_int=" + rr.RemainingIntersections + " clean=" + rr.IsClean);
     }
 }
 
