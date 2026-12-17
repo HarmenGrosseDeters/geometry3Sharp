@@ -2973,6 +2973,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeanFaceHeight_KnownAnswer_SlopeAndFlatTop()
+        {
+            // ground rising 10 % along +x in front of stations facing +x: the face above a working level of 100 m is 0.1 k at k = 10..100 m, mean 5.5 m;
+            // on a flat top at the working level it is 0 (doc 9.13h: Bagger_2's raised stand had 0.6 m, the others 16.5 and 10.6 m)
+            var slope = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.1 * Math.Max(0.0, x - 500.0));
+            var flat = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var stations = new List<Station>();
+            for (int i = 0; i < 5; ++i) stations.Add(new Station { Pivot = new Vector2(500f, 400f + 40f * i), Axis = 0f });
+            Assert.Equal(5.5, AutoMineCoordinator.MeanFaceHeightM(slope, stations, 100.0), 1);
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 100.0), 6);
+            // ground below the working level counts as no face, not as a negative one
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
+        }
+
+        [Fact]
         public void TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe()
         {
             // a level bench floor (z 70) with a 30 m face rising 3 m beside the crawler line (lignite 72 h runs: a 22 m station step at the face toe

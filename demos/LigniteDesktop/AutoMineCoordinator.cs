@@ -1547,6 +1547,31 @@ namespace LigniteDesktop
         public bool ExcavatorWheelFeed { get; set; } = true;
         /// <summary> R4: spreaders advance only when the arc they swept had no room (<see cref="SpreaderAgent.AdvanceOnlyWhenArcFull"/>) </summary>
         public bool SpreaderSlewingBlocks { get; set; } = true;
+        /// <summary> A stand that H1 raised to the top of a face taller than the reach, with almost no ground above its working level (mean face height in front of
+        /// its stations below <see cref="FlatTopFaceFraction"/> of the high window), digs high and deep (<see cref="DeepCutM"/> below its level); default on (doc 9.13h, owner choice B). </summary>
+        public bool DeepCutFromFlatTop { get; set; } = true;
+        /// <summary> Mean face height in front of the stations, as a fraction of the high window, below which a raised stand counts as standing on a flat top (named parameter, ASSUMED). </summary>
+        public double FlatTopFaceFraction { get; set; } = 0.25;
+        /// <summary> Deep-cut depth (m) below the working level of a flat-top stand (named parameter, ASSUMED: one slice, about half the wheel diameter of the Bagger 288 class; public
+        /// sources say the working block spans above and below the bench level but give no figure). </summary>
+        public double DeepCutM { get; set; } = 10.8;
+        /// <summary> Excavators whose stand was judged a flat top and given the deep cut. </summary>
+        public List<string> DeepTopStands { get; } = new List<string>();
+
+        /// <summary> Mean height (m) of the ground above the working level <paramref name="standZ"/> along each station's swing axis, 10 to 100 m in front, over all stations: what a stand can win by high cut. </summary>
+        public static double MeanFaceHeightM(DgmTileStore store, IReadOnlyList<Station> stations, double standZ)
+        {
+            if (store == null || stations == null || stations.Count == 0) return 0.0;
+            double sum = 0.0; int n = 0;
+            foreach (var st in stations) {
+                for (int k = 10; k <= 100; k += 10) {
+                    var q = st.Pivot + k * new Vector2(MathF.Cos(st.Axis), MathF.Sin(st.Axis));
+                    if (q.X < 1f || q.Y < 1f || q.X > store.WidthMetres - 1.0 || q.Y > store.HeightMetres - 1.0) continue;
+                    sum += Math.Max(0.0, store.SampleHeight(q.X, q.Y) - standZ); ++n;
+                }
+            }
+            return n > 0 ? sum / n : 0.0;
+        }
 
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
@@ -2121,6 +2146,15 @@ namespace LigniteDesktop
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
                 unit.SyncGround(store);
+                if (DeepCutFromFlatTop && opts.PlannedBlocks && opts.Kind == CutKind.High && i < BenchRaiseSteps.Count && BenchRaiseSteps[i] > 0
+                    && MeanFaceHeightM(store, stations, unit.Z) < FlatTopFaceFraction * opts.HighWindow) {
+                    // H1 raised this stand to the top of a face taller than the reach, where almost nothing stands above its working level (doc 9.13h,
+                    // owner choice B 2026-12-17): the stand digs high and deep, the deep slice lowers the top of the face below the machine's level.
+                    // Judged at the machine's working level after it has its ground (the stands along the bench are graded to it); opts is the unit's own.
+                    opts.Kind = CutKind.HighDeep;
+                    opts.DeepWindow = (float)Math.Min(DeepCutM, opts.HighWindow);
+                    DeepTopStands.Add($"Bagger_{i + 1}");
+                }
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 unit.ThrottleToBelt = ThrottleExcavatorsToBelt; unit.WheelFeed = ExcavatorWheelFeed;
                 Excavators.Add(unit);

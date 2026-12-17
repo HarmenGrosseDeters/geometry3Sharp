@@ -81,10 +81,32 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0 };   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0 };   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
+            if (Array.IndexOf(args, "--face-census") >= 0) {
+                // face census: mean ground height above the stand level along each station's swing axis, 10..120 m into the face, and the bank
+                // volume in front of the stations per metre of bench (strip 0..100 m deep): how much one stand can win
+                foreach (var e in coord.Excavators) {
+                    double zs = e.Z; var sb = new StringBuilder(FormattableString.Invariant($"face census {e.Id} (stand z {zs:F1}, {e.Stations.Count} stations):"));
+                    double vol = 0.0;
+                    for (int k = 10; k <= 120; k += 10) {
+                        double sum = 0.0; int n = 0;
+                        foreach (var st in e.Stations) {
+                            var q = st.Pivot + k * new System.Numerics.Vector2(MathF.Cos(st.Axis), MathF.Sin(st.Axis));
+                            if (q.X < 10 || q.Y < 10 || q.X > store.WidthMetres - 10 || q.Y > store.HeightMetres - 10) continue;
+                            sum += Math.Max(0.0, store.SampleHeight(q.X, q.Y) - zs); ++n;
+                        }
+                        double mh = n > 0 ? sum / n : 0.0;
+                        if (k <= 100) vol += mh * 10.0;
+                        sb.Append(FormattableString.Invariant($" {k} m {mh:F1}"));
+                    }
+                    double spacing = e.Stations.Count > 1 ? System.Numerics.Vector2.Distance(e.Stations[0].Pivot, e.Stations[e.Stations.Count - 1].Pivot) / (e.Stations.Count - 1) : 0.0;
+                    Console.WriteLine(sb.Append(FormattableString.Invariant($"; bank m3 per m of bench (0-100 m) {vol:F0}, station spacing {spacing:F1} m")).ToString());
+                }
+            }
+            Console.WriteLine("deep cut from a flat top: " + (coord.DeepTopStands.Count == 0 ? "none" : string.Join(", ", coord.DeepTopStands)) + "; mean face height in front of the stations: " + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} {AutoMineCoordinator.MeanFaceHeightM(store, e.Stations, e.Z):F1} m"))));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
             // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
