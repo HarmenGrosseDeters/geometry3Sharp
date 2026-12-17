@@ -89,19 +89,22 @@ namespace geometry3Sharp.Tests
         public void Tutorial08_Section3_AlphaWrapCenterInputPreservesPointWrapAtUtm()
         {
             var r = UtmRun.Value;
-            AssertCleanClosedSolid(r.OriginWrapMesh);
-            AssertCleanClosedSolid(r.UtmCenterOnWrapMesh);
-            Assert.Equal(0, r.OriginOutsideCount);
-            Assert.Equal(0, r.UtmCenterOnOutsideCount);
-            Assert.Equal(r.OriginTriangles, r.UtmCenterOnTriangles);
-            Assert.Equal(r.OriginVolume, r.UtmCenterOnVolume, 6);
-            Assert.True(r.MaxUtmVsOriginVertexDrift < 1e-9, $"MaxDrift={r.MaxUtmVsOriginVertexDrift}");
-
             output.WriteLine(
                 $"Section3: OriginTris={r.OriginTriangles}; OriginVol={r.OriginVolume:F4}; " +
                 $"UtmCenterOnTris={r.UtmCenterOnTriangles}; UtmCenterOnVol={r.UtmCenterOnVolume:F4}; " +
                 $"UtmCenterOffTris={r.UtmCenterOffTriangles}; MaxDrift={r.MaxUtmVsOriginVertexDrift:E3}; " +
                 $"OutsideOrigin={r.OriginOutsideCount}; OutsideUtm={r.UtmCenterOnOutsideCount}");
+
+            AssertCleanClosedSolid(r.OriginWrapMesh);
+            AssertCleanClosedSolid(r.UtmCenterOnWrapMesh);
+            Assert.NotNull(r.UtmCenterOffWrapMesh);
+            Assert.True(r.UtmCenterOffTriangles > 0);
+            Assert.NotEqual(r.OriginTriangles, r.UtmCenterOffTriangles);
+            Assert.Equal(0, r.OriginOutsideCount);
+            Assert.Equal(0, r.UtmCenterOnOutsideCount);
+            Assert.Equal(r.OriginTriangles, r.UtmCenterOnTriangles);
+            Assert.Equal(r.OriginVolume, r.UtmCenterOnVolume, 6);
+            Assert.True(r.MaxUtmVsOriginVertexDrift < 1e-9, $"MaxDrift={r.MaxUtmVsOriginVertexDrift}");
         }
 
         [Fact]
@@ -121,25 +124,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(u1.OriginWrapMesh, u2.OriginWrapMesh));
             Assert.Equal("", Invariance.Difference(u1.UtmCenterOnWrapMesh, u2.UtmCenterOnWrapMesh));
 
-            // Reuse ClothSimulationFilter & MeshAlphaWrap across instances
+            // Reuse ClothSimulationFilter & verify per-point permutation invariance
             var reversedPts = new List<Vector3d>(c1.AllPoints);
             reversedPts.Reverse();
             var csfReused = new ClothSimulationFilter(c1.AllPoints) { ClothResolution = 1.0, ClassThreshold = 0.5, Rigidness = 2 };
             Assert.True(csfReused.Compute());
             csfReused.Points = reversedPts;
             Assert.True(csfReused.Compute());
-            int groundPerm = 0;
-            foreach (bool g in csfReused.IsGround)
-                if (g) groundPerm++;
-            Assert.Equal(c1.TrueGroundPredicted, groundPerm);
+            int nPts = c1.PredictedIsGround.Length;
+            for (int i = 0; i < nPts; ++i)
+                Assert.Equal(c1.PredictedIsGround[nPts - 1 - i], csfReused.IsGround[i]);
 
-            // Permutation invariance on PointCloudSurface
+            // Permutation invariance on PointCloudSurface (volume + surface vertex proximity)
             var permSphere = new List<Vector3d>(r1.CompletePoints);
             permSphere.Reverse();
             var permSurf = new PointCloudSurface(permSphere) { CubeSize = 0.12 };
             Assert.True(permSurf.Compute());
             AssertCleanClosedSolid(permSurf.Result);
-            Assert.Equal(Invariance.Volume(r1.ModernCompleteMesh), Invariance.Volume(permSurf.Result), 2);
+            Assert.Equal(Invariance.Volume(r1.ModernCompleteMesh), Invariance.Volume(permSurf.Result), 3);
+            double surfDist = Invariance.VertexDistance(r1.ModernCompleteMesh, permSurf.Result);
+            Assert.True(surfDist < 0.05, $"Expected permuted PointCloudSurface distance < 0.05, got {surfDist}");
         }
 
         [Fact]

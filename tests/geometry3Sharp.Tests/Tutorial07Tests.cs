@@ -176,7 +176,7 @@ namespace geometry3Sharp.Tests
             string scenePath = Path.Combine(root, "tools", "DocRender", "Scenes", "Tutorial07Scene.cs");
 
             Assert.True(File.Exists(mdPath), "Missing tutorial markdown: " + mdPath);
-            Tutorial05Tests.VerifyMarkdownSnippetsAndLengths(root, mdPath, expectedMinimumSnippets: 3);
+            Tutorial05Tests.VerifyMarkdownSnippetsAndLengths(root, mdPath, expectedMinimumSnippets: 4);
 
             string png = Path.Combine(root, "docs", "guides", "tutorials", "assets", "t07-provenance-intrinsic-and-geodesics.png");
             Tutorial05Tests.AssertValidPngAndNoVendors(png, new[] { mdPath, csPath, scenePath });

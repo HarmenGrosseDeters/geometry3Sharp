@@ -17,13 +17,12 @@ This tutorial revisits the implicit-modeling notes from [Signed Distance Fields 
 
 ### Then: Single-Field Marching Cubes Shatters Thin Shells
 
-In `1.0.324`, extracting a thin shell meant wrapping `|f(p)| - t` in `FuncImplicit` and contouring `0` with `MarchingCubes`. When the wall thickness `2t` drops below the cell size `h`, grid corners on both sides of the shell stay positive and the sheet breaks into fragments or disappears.
+In `1.0.324`, extracting a thin shell meant implementing `ImplicitFunction3d` (or composing `ImplicitSphere3d` and `ImplicitHalfSpace3d`) for `|f(p)| - t` and contouring `0` with `MarchingCubes`. When the wall thickness `2t` drops below the cell size `h`, grid corners on both sides of the shell stay positive and the sheet breaks into fragments or disappears.
 
 In `CompareThinShellContouring` (`r = 1.0`, `t = 0.0125`, `h = 0.10`, clipped by `z <= 0.5`), the wall is `w = 0.0250` (`CellSize = 0.10`). Classic `MarchingCubes` emits `1,888` triangles split across `154` disconnected pods holding only `0.004252` volume out of `0.235628`:
 
 <!-- snippet: Tutorial06ImplicitAndLatticesExample.cs#t06_classic_mc_thin_shell -->
 ```csharp
-var singleField = new FuncImplicit(p => Math.Max(Math.Abs(p.Length - 1.0) - halfWidth, p.z - 0.5));
 var mc = new MarchingCubes {
     Implicit = singleField,
     IsoValue = 0.0,
@@ -42,9 +41,9 @@ DMesh3 mcMesh = mc.Mesh;
 <!-- snippet: Tutorial06ImplicitAndLatticesExample.cs#t06_two_level_mt -->
 ```csharp
 var twoLevel = new TwoLevelMarchingTetrahedra {
-    Field = new FuncImplicit(p => p.Length - 1.0),
+    Field = sphereField,
     HalfWidth = halfWidth,
-    Domain = new FuncImplicit(p => p.z - 0.5),
+    Domain = capDomain,
     Bounds = bounds,
     CellSize = cellSize
 };
@@ -66,7 +65,7 @@ On the same input (`h = 0.10`), `TwoLevelMarchingTetrahedra` builds `1` closed c
 
 Hand-evaluating trigonometric fields in `MarchingCubes` left open box boundaries and required trial-and-error offsets for target solid fraction. `TpmsLattice` maps `VolumeFraction` via sampled quantiles, caps boundaries cleanly, and runs exact self-intersection checks (`VerifySelfIntersections = true`).
 
-For `TpmsStyle.Sheet`, keep walls at least two cubes thick (`CellSize / Divisions`): `gyroidSheet` uses `Divisions = 24` to realize `0.2859` volume fraction (target `0.30`, mean thickness `0.0834`). The graded `SkeletalLow` run uses `Divisions = 12` with `VolumeFractionAt`:
+For `TpmsStyle.Sheet`, keep walls at least two cubes thick (`CellSize / Divisions`): `gyroidSheet` uses `Divisions = 24` to realize `0.2859` volume fraction (target `0.30`, mean thickness `0.0834`). The graded `SkeletalLow` run uses `Divisions = 12` with `VolumeFractionAt` (which overrides fixed `VolumeFraction`):
 
 <!-- snippet: Tutorial06ImplicitAndLatticesExample.cs#t06_tpms_lattices -->
 ```csharp
@@ -80,18 +79,21 @@ var gyroidSheet = new TpmsLattice {
     VerifySelfIntersections = true
 };
 gyroidSheet.Compute();
+if (gyroidSheet.Status != TpmsStatus.Ok || gyroidSheet.Mesh == null)
+    throw new InvalidOperationException("Gyroid TPMS failed: " + gyroidSheet.Status + " " + gyroidSheet.Message);
 
 var gradedNetwork = new TpmsLattice {
     Type = TpmsType.Gyroid,
     Style = TpmsStyle.SkeletalLow,
     CellSize = 1.0,
     Divisions = divisions,
-    VolumeFraction = 0.35,
     VolumeFractionAt = p => 0.22 + 0.32 * p.z,
     Box = box,
     VerifySelfIntersections = true
 };
 gradedNetwork.Compute();
+if (gradedNetwork.Status != TpmsStatus.Ok || gradedNetwork.Mesh == null)
+    throw new InvalidOperationException("Graded TPMS failed: " + gradedNetwork.Status + " " + gradedNetwork.Message);
 ```
 <!-- /snippet -->
 
@@ -112,6 +114,8 @@ var frustumLoft = new ContourLoft {
     CheckSelfIntersections = true
 };
 ContourLoftResult frustum = frustumLoft.Compute(lower, upper);
+if (frustum.Status != ContourLoftStatus.Success || frustum.Mesh == null)
+    throw new InvalidOperationException("ContourLoft failed: " + frustum.Status);
 
 var slices = new List<IList<IList<Vector3d>>> {
     new List<IList<Vector3d>> { Circle(0.0, 0.0, 0.0, 2.4, 24) },
@@ -130,13 +134,15 @@ var stackLoft = new ContourLoftStack {
     CheckSelfIntersections = true
 };
 ContourLoftStackResult branch = stackLoft.Compute(slices);
+if (branch.Status != ContourLoftStackStatus.Success || branch.Mesh == null)
+    throw new InvalidOperationException("ContourLoftStack failed: " + branch.Status);
 ```
 <!-- /snippet -->
 
 | Loft Case | Status | Triangles | Volume | Clean & Grouping |
 |---|---|---|---|---|
 | `ContourLoft` frustum (`r1 = 2, r2 = 1, h = 2`) | `Success` | `92` | `14.493867` | Clean (`2.451e-14 %` volume error) |
-| `ContourLoftStack` (`LoweredSaddle = true`) | `Success` | `196` | `23.305183` | Clean, `0` SI, `3` face groups |
+| `ContourLoftStack` (`LoweredSaddle = true`) | `Success` | `196` | `23.305183` | Clean, `0` SI, `3` slab loft groups |
 
 ![Comparison of MarchingCubes sub-cell shattering, TwoLevelMarchingTetrahedra thin bowl, graded Gyroid TPMS, and branching ContourLoftStack](assets/t06-implicit-thin-shells-and-tpms.png)
 

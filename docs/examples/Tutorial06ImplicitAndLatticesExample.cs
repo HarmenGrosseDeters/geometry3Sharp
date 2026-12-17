@@ -83,6 +83,7 @@ namespace g3.Examples
             public int StackTriangles;
             public double StackVolume;
             public string StackCleanReason;
+            /// <summary> Slab correspondence group count from <see cref="ContourLoftStackResult.Groups"/>. </summary>
             public int StackGroupCount;
             public int StackSelfIntersections;
         }
@@ -91,9 +92,11 @@ namespace g3.Examples
         public static ThinShellResult CompareThinShellContouring(double cellSize = 0.1, double halfWidth = 0.0125)
         {
             AxisAlignedBox3d bounds = new AxisAlignedBox3d(new Vector3d(-1.23, -1.27, -1.21), new Vector3d(1.2, 1.2, 0.7));
+            ImplicitFunction3d singleField = new FuncImplicit(p => Math.Max(Math.Abs(p.Length - 1.0) - halfWidth, p.z - 0.5));
+            ImplicitFunction3d sphereField = new FuncImplicit(p => p.Length - 1.0);
+            ImplicitFunction3d capDomain = new FuncImplicit(p => p.z - 0.5);
 
             // <snippet:t06_classic_mc_thin_shell>
-            var singleField = new FuncImplicit(p => Math.Max(Math.Abs(p.Length - 1.0) - halfWidth, p.z - 0.5));
             var mc = new MarchingCubes {
                 Implicit = singleField,
                 IsoValue = 0.0,
@@ -106,9 +109,9 @@ namespace g3.Examples
 
             // <snippet:t06_two_level_mt>
             var twoLevel = new TwoLevelMarchingTetrahedra {
-                Field = new FuncImplicit(p => p.Length - 1.0),
+                Field = sphereField,
                 HalfWidth = halfWidth,
-                Domain = new FuncImplicit(p => p.z - 0.5),
+                Domain = capDomain,
                 Bounds = bounds,
                 CellSize = cellSize
             };
@@ -179,18 +182,21 @@ namespace g3.Examples
                 VerifySelfIntersections = true
             };
             gyroidSheet.Compute();
+            if (gyroidSheet.Status != TpmsStatus.Ok || gyroidSheet.Mesh == null)
+                throw new InvalidOperationException("Gyroid TPMS failed: " + gyroidSheet.Status + " " + gyroidSheet.Message);
 
             var gradedNetwork = new TpmsLattice {
                 Type = TpmsType.Gyroid,
                 Style = TpmsStyle.SkeletalLow,
                 CellSize = 1.0,
                 Divisions = divisions,
-                VolumeFraction = 0.35,
                 VolumeFractionAt = p => 0.22 + 0.32 * p.z,
                 Box = box,
                 VerifySelfIntersections = true
             };
             gradedNetwork.Compute();
+            if (gradedNetwork.Status != TpmsStatus.Ok || gradedNetwork.Mesh == null)
+                throw new InvalidOperationException("Graded TPMS failed: " + gradedNetwork.Status + " " + gradedNetwork.Message);
             // </snippet:t06_tpms_lattices>
 
             double gVol = MeshMeasurements.VolumeArea(
@@ -251,6 +257,8 @@ namespace g3.Examples
                 CheckSelfIntersections = true
             };
             ContourLoftResult frustum = frustumLoft.Compute(lower, upper);
+            if (frustum.Status != ContourLoftStatus.Success || frustum.Mesh == null)
+                throw new InvalidOperationException("ContourLoft failed: " + frustum.Status);
 
             var slices = new List<IList<IList<Vector3d>>> {
                 new List<IList<Vector3d>> { Circle(0.0, 0.0, 0.0, 2.4, 24) },
@@ -269,6 +277,8 @@ namespace g3.Examples
                 CheckSelfIntersections = true
             };
             ContourLoftStackResult branch = stackLoft.Compute(slices);
+            if (branch.Status != ContourLoftStackStatus.Success || branch.Mesh == null)
+                throw new InvalidOperationException("ContourLoftStack failed: " + branch.Status);
             // </snippet:t06_contour_loft_stack>
 
             double fVol = MeshMeasurements.VolumeArea(

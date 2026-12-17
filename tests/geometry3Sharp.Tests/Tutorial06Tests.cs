@@ -161,7 +161,6 @@ namespace geometry3Sharp.Tests
             reusedTpms.Compute();
             Assert.Equal(TpmsStatus.Ok, reusedTpms.Status);
             reusedTpms.Style = TpmsStyle.SkeletalLow;
-            reusedTpms.VolumeFraction = 0.35;
             reusedTpms.VolumeFractionAt = p => 0.22 + 0.32 * p.z;
             reusedTpms.Compute();
             Assert.Equal(TpmsStatus.Ok, reusedTpms.Status);

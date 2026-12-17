@@ -86,7 +86,7 @@ At the same `CellSize = 0.1`, `CleanupResult = true` simplifies the exact contou
 
 `MeshWindingNumberSolidify` follows the Nonzero winding rule: an inward cavity shell inside an outward shell subtracts volume cleanly (`OuterVol = 8.0000`, `InnerVol = 4.291016`, hollow `3.708984`, error `4.514e-12 %`, `ProperFlipped = 0`).
 
-When an *outward* inner shell occupies more than half (`53.64 %`) of its outer enclosure, parity and nonzero rules disagree sharply. Instead of silently inverting the inner cavity (`Flipped = 1`), default `MinVolumeIoU = 0.99` fails closed with `MeshWindingNumberSolidify.NestingAmbiguous`:
+When an *outward* inner shell fills more than half (`53.64 %`) of its outward outer enclosure, the nonzero rule merges both into a solid (`V = 8.0000`), whereas the parity reading flips the inner shell into a cavity (`Flipped = 1`, `V = 3.708984`). Because their volume IoU drops below `min(MinVolumeIoU, 0.5) = 0.5` (default `MinVolumeIoU = 0.99`), `MeshWindingNumberSolidify` fails closed with `NestingAmbiguous`:
 
 <!-- snippet: Tutorial05VoxelsWindingAndSolidifyExample.cs#t05_nested_shells -->
 ```csharp

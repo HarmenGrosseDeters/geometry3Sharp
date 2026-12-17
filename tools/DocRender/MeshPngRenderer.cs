@@ -621,6 +621,8 @@ namespace DocRender
                         Vector3d wp = ptl.Points[pi];
                         if (!wp.IsFinite) continue;
                         Vector3d sp = Project(wp);
+                        if (!sp.IsFinite) continue;
+                        if (sp.x < -rad - 1 || sp.x >= vw + rad + 1 || sp.y < -rad - 1 || sp.y >= vh + rad + 1) continue;
                         int px = (int)Math.Round(sp.x);
                         int py = (int)Math.Round(sp.y);
                         double pz = sp.z - ptBias;
@@ -634,7 +636,7 @@ namespace DocRender
                                 if (xx < 0 || xx >= vw) continue;
                                 int idx = yy * vw + xx;
                                 if (pz <= zbuf[idx] + segTieEps) {
-                                    zbuf[idx] = pz;
+                                    zbuf[idx] = Math.Min(zbuf[idx], pz);
                                     img.SetPixel(vx + xx, vy + yy, col);
                                 }
                             }

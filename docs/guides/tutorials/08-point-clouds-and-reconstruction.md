@@ -39,6 +39,19 @@ DMesh3 classicMesh = mc.Mesh;
 ```
 <!-- /snippet -->
 
+`FuncImplicit` is the example's local `ImplicitFunction3d` delegate adapter:
+
+<!-- snippet: Tutorial08PointCloudsAndReconstructionExample.cs#t08_func_implicit -->
+```csharp
+sealed class FuncImplicit : ImplicitFunction3d
+{
+    readonly Func<Vector3d, double> fn;
+    public FuncImplicit(Func<Vector3d, double> fn) { this.fn = fn; }
+    public double Value(ref Vector3d pt) { return fn(pt); }
+}
+```
+<!-- /snippet -->
+
 ### Now: `PointCloudNormals` + `PointCloudSurface` (with Gap Bridging)
 
 `PointCloudNormals` estimates and propagates consistent outward orientation directly from `(x, y, z)` positions (`ConfidentFraction = 1.000`, `MeanNormalDot = 0.99962` against true ellipsoid normals). `PointCloudSurface` reconstructs a closed, self-intersection-free solid — and automatically bridges open holes where points are missing (`z > 0.72`) via an alpha-wrap patch:
@@ -46,17 +59,20 @@ DMesh3 classicMesh = mc.Mesh;
 <!-- snippet: Tutorial08PointCloudsAndReconstructionExample.cs#t08_modern_normals_and_surface -->
 ```csharp
 var normalEst = new PointCloudNormals(pts) { Orient = true };
-normalEst.Compute();
+if (!normalEst.Compute() || normalEst.Normals == null)
+    throw new InvalidOperationException("PointCloudNormals failed: " + normalEst.Status + " " + normalEst.Error);
 
 var surfaceComplete = new PointCloudSurface(pts) { CubeSize = 0.12 };
-surfaceComplete.Compute();
+if (!surfaceComplete.Compute() || surfaceComplete.Result == null)
+    throw new InvalidOperationException("PointCloudSurface failed: " + surfaceComplete.Status + " " + surfaceComplete.Error);
 
 var surfaceGapped = new PointCloudSurface(gappedPts) {
     CubeSize = 0.12,
     Alpha = 0.80,
     Offset = 0.08
 };
-surfaceGapped.Compute();
+if (!surfaceGapped.Compute() || surfaceGapped.Result == null)
+    throw new InvalidOperationException("Gapped PointCloudSurface failed: " + surfaceGapped.Status + " " + surfaceGapped.Error);
 ```
 <!-- /snippet -->
 
@@ -101,21 +117,23 @@ var wrapOrigin = new MeshAlphaWrap(originPts) {
     Offset = offset,
     CenterInput = true
 };
-wrapOrigin.Compute();
+if (!wrapOrigin.Compute() || wrapOrigin.Result == null)
+    throw new InvalidOperationException("Origin MeshAlphaWrap failed: " + wrapOrigin.Status + " " + wrapOrigin.Error);
 
 var wrapUtmCenterOn = new MeshAlphaWrap(utmPts) {
     Alpha = alpha,
     Offset = offset,
     CenterInput = true
 };
-wrapUtmCenterOn.Compute();
+if (!wrapUtmCenterOn.Compute() || wrapUtmCenterOn.Result == null)
+    throw new InvalidOperationException("UTM CenterInput MeshAlphaWrap failed: " + wrapUtmCenterOn.Status + " " + wrapUtmCenterOn.Error);
 
 var wrapUtmCenterOff = new MeshAlphaWrap(utmPts) {
     Alpha = alpha,
     Offset = offset,
     CenterInput = false
 };
-wrapUtmCenterOff.Compute();
+DMesh3 utmOffMesh = wrapUtmCenterOff.Compute() ? wrapUtmCenterOff.Result : null;
 ```
 <!-- /snippet -->
 
