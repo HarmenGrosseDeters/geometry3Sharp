@@ -230,6 +230,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_STRESS_TEST.md](LIGNITE_STRESS_TEST.md) | Lignite demo stress test: usable terrain epochs of the Hambach block (2022 laser, 2023 and 2025 image matching), adversarial cut fuzz oracles, grid-symmetry frame invariance of the exact dig, findings (#3000) |
 | [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
+| [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
 
 ---
 

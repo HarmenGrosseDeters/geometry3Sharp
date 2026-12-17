@@ -103,6 +103,8 @@ namespace LigniteDesktop
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
             public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = reserved
+            public Vector4 OrthoMeta;   // photo window: x = first tile x, y = first tile y, z = tiles x, w = tiles y
+            public Vector4 TexMeta;     // x = aerial photo on, y = CC0 materials on
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -126,6 +128,7 @@ namespace LigniteDesktop
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
             public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
+            public Vector4 TexMeta;     // x = aerial photo on (unused here), y = CC0 materials on
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -151,7 +154,75 @@ float4 VSMain(VSIn i) : SV_POSITION
 }
 ";
 
-        internal const string TerrainHlsl = @"
+        internal const string TexturesHlsl = @"
+Texture2DArray<float4> OrthoTex : register(t4);   // aerial photo of untouched ground, one 1024^2 slice per 1 km tile, alpha 0 = no photo
+Texture2DArray<float4> MatTex : register(t5);     // CC0 colour maps: 0 sand, 1 gravel, 2 soil, 3 clay, 4 coal
+SamplerState TexSampler : register(s1);           // linear, wrap, anisotropic
+
+// material (layer of MatTex) of a depth below the regional reference horizon: the same classes as the strata colours
+int MatLayerForDepth(float depth)
+{
+    if (depth < 15.0) return 2;
+    if (depth < 30.0) return 1;
+    if (depth < 48.0) return 0;
+    if (depth < 62.0) return 3;
+    if (depth < 85.0) return 0;
+    if (depth < 100.0) return 3;
+    if (depth < 125.0) return 1;
+    if (depth < 150.0) return 3;
+    if (depth < 180.0) return 0;
+    if (depth < 200.0) return 3;
+    if (depth < 235.0) return 0;
+    if (depth < 260.0) return 3;
+    if (depth < 300.0) return 2;
+    if (depth < 330.0) return 0;
+    if (depth < 347.0) return 3;
+    if (depth < 372.0) return 4;
+    if (depth < 376.0) return 3;
+    if (depth < 417.0) return 4;
+    return 0;
+}
+
+// triplanar sample: no UV maps, so it works on every dug mesh
+float3 MatTriplanar(int layer, float3 wp, float3 n, float scale)
+{
+    float3 w = pow(abs(n), 4.0);
+    w /= max(w.x + w.y + w.z, 1e-4);
+    float3 p = wp * scale;
+    float3 cx = MatTex.Sample(TexSampler, float3(p.y, p.z, layer)).rgb;
+    float3 cy = MatTex.Sample(TexSampler, float3(p.x, p.z, layer)).rgb;
+    float3 cz = MatTex.Sample(TexSampler, float3(p.x, p.y, layer)).rgb;
+    return cx * w.x + cy * w.y + cz * w.z;
+}
+
+// relative brightness and detail of a material at a point (about 1 on average): keeps the strata colour, adds the grain; two scales hide the repeat
+float3 MatDetail(int layer, float3 wp, float3 n, float dist)
+{
+    float3 avg = max(MatTex.SampleLevel(TexSampler, float3(0.5, 0.5, layer), 10.0).rgb, 0.03);
+    float3 nearC = MatTriplanar(layer, wp, n, 0.40) / avg;
+    float3 farC = MatTriplanar(layer, wp + float3(37.0, 11.0, 5.0), n, 0.057) / avg;
+    float3 m = clamp(nearC * 0.6 + farC * 0.4, 0.35, 2.0);
+    return lerp(m, float3(1.0, 1.0, 1.0), saturate((dist - 500.0) / 1500.0));
+}
+
+// aerial photo at a world position; alpha 0 where there is none (outside the window or the tile failed to load)
+float4 SampleOrtho(float2 wp, float4 meta, float tileSize)
+{
+    float2 t = wp / tileSize;
+    float2 ti = floor(t);
+    float2 f = t - ti;
+    float sx = ti.x - meta.x;
+    float sy = ti.y - meta.y;
+    float inside = (sx >= 0.0 && sy >= 0.0 && sx < meta.z && sy < meta.w) ? 1.0 : 0.0;
+    float slice = clamp(sy, 0.0, max(meta.w - 1.0, 0.0)) * meta.z + clamp(sx, 0.0, max(meta.z - 1.0, 0.0));
+    float2 uv = float2(f.x, 1.0 - f.y);
+    uv = clamp(uv, 0.5 / 1024.0, 1.0 - 0.5 / 1024.0);   // texel centres: no bleed between tiles
+    float4 c = OrthoTex.Sample(TexSampler, float3(uv, slice));
+    return float4(c.rgb, c.a * inside);
+}
+";
+
+        internal const string TerrainHlsl = TexturesHlsl + @"
 cbuffer TerrainCB : register(b0)
 {
     float4x4 ViewProj;
@@ -162,6 +233,8 @@ cbuffer TerrainCB : register(b0)
     float4 SunDir;
     float4 GeoDip;
     float4 ViewMeta;
+    float4 OrthoMeta;
+    float4 TexMeta;
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
@@ -448,6 +521,26 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
     return lerp(1.0, lerp(1.0 - strength, 1.0, lit), fade);
 }
 
+// Aerial photo on untouched ground (blended out where the simulation cut or filled: the photo shows the old state there) and CC0 grain on top
+float3 ApplyTerrainTextures(float3 albedo, float3 wp, float3 n, bool fresh, float dz)
+{
+    float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+    float depth = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT - wp.z;
+    float dist = length(wp - CamPos.xyz);
+    bool spoil = dz > 0.15;
+    bool flatGrass = depth < 25.0 && n.z >= 0.92 && !spoil;
+    int layer = (spoil || flatGrass) ? 2 : MatLayerForDepth(depth);
+
+    float4 photo = SampleOrtho(wp.xy, OrthoMeta, TileMeta.z);
+    float untouched = fresh ? 0.0 : (1.0 - saturate((abs(dz) - 0.05) / 0.30));
+    float w = photo.a * untouched * TexMeta.x;
+    float3 c = lerp(albedo, photo.rgb, w);
+
+    float3 m = MatDetail(layer, wp, n, dist);
+    float k = TexMeta.y * lerp(0.85, 0.30, w);
+    return c * lerp(float3(1.0, 1.0, 1.0), m, k);
+}
+
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
@@ -456,6 +549,8 @@ float4 PSMain(PSIn input) : SV_TARGET
     bool fresh = (LoadRaw(cell) & 1u) != 0u;
     float dz = LoadDelta(cell);
     float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
+    if (ViewMeta.x < 0.5 && (TexMeta.x > 0.5 || TexMeta.y > 0.5))
+        albedo = ApplyTerrainTextures(albedo, input.WorldPos, n, fresh, dz);
 
     bool diagnosticMode = (ViewMeta.x > 2.5);
     if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
@@ -521,7 +616,7 @@ float4 PSMain(PSIn input) : SV_TARGET
 }
 ";
 
-        internal const string CutAtlasHlsl = @"
+        internal const string CutAtlasHlsl = TexturesHlsl + @"
 cbuffer CutAtlasCB : register(b0)
 {
     float4x4 ViewProj;
@@ -531,6 +626,7 @@ cbuffer CutAtlasCB : register(b0)
     float4 SunDir;      // xyz = sun dir, w = fogDist
     float4 GeoDip;      // xy = dip slope, zw = pit centre
     float4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
+    float4 TexMeta;     // y = CC0 materials on
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
@@ -670,6 +766,12 @@ float4 PSMain(PSIn i) : SV_TARGET
     float4 tex = CutDetailTex.Sample(CutSampler, saturate(i.UV));
     float3 texMod = tex.rgb * 1.13;
     float3 albedo = StrataBaseColor(i.WorldPos) * texMod;
+    if (ViewMeta.x < 0.5 && TexMeta.y > 0.5) {
+        float faultT = saturate(((i.WorldPos.x - GeoDip.z) * 0.7 - (i.WorldPos.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+        float depthT = TileMeta.w + GeoDip.x * (i.WorldPos.x - GeoDip.z) + GeoDip.y * (i.WorldPos.y - GeoDip.w) - 25.0 * faultT - i.WorldPos.z;
+        float3 mT = MatDetail(MatLayerForDepth(depthT), i.WorldPos, n, length(i.WorldPos - CamPos.xyz));
+        albedo *= lerp(float3(1.0, 1.0, 1.0), mT, 0.85);
+    }
 
     float ao = 1.0;
     float shTerrain = 1.0;
@@ -866,6 +968,16 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11Texture2D _cutTex;
         ID3D11ShaderResourceView _cutTexSRV;
         ID3D11SamplerState _cutSampler;
+        // surface textures: aerial photo (one slice per 1 km tile), CC0 material colour maps, and their sampler
+        ID3D11Texture2D _orthoTex, _matTex;
+        ID3D11ShaderResourceView _orthoSRV, _matSRV;
+        ID3D11SamplerState _texSampler;
+        Vector4 _orthoMeta;
+        /// <summary> switch for the aerial photo and the CC0 material grain (the procedural colours are used when off or not loaded) </summary>
+        public bool TexturesEnabled = true;
+        public bool OrthophotoLoaded => _orthoSRV != null;
+        public bool MaterialsLoaded => _matSRV != null;
+        const int MatTexSize = 1024;
         ID3D11Texture2D _shadowTex;
         ID3D11DepthStencilView _shadowDsv;
         ID3D11ShaderResourceView _shadowSrv;
@@ -1129,9 +1241,111 @@ float4 PSMain(PSIn i) : SV_TARGET
             else if (name == "excavator") FocusExcavator();
         }
 
+        /// <summary> always a Texture2DArray view, also for one slice (the shader declares an array) </summary>
+        static ShaderResourceViewDescription ArrayViewDesc(int slices, int mips) => new ShaderResourceViewDescription {
+            Format = Format.R8G8B8A8_UNorm,
+            ViewDimension = ShaderResourceViewDimension.Texture2DArray,
+            Texture2DArray = new Texture2DArrayShaderResourceView { MostDetailedMip = 0, MipLevels = (uint)mips, FirstArraySlice = 0, ArraySize = (uint)slices }
+        };
+
+        static int MipCount(int size) { int n = 1; while (size > 1) { size >>= 1; ++n; } return n; }
+
+        void EnsureTexSampler()
+        {
+            if (_texSampler != null) return;
+            var sd = new SamplerDescription(Filter.Anisotropic, TextureAddressMode.Wrap, TextureAddressMode.Wrap, TextureAddressMode.Wrap) { MaxAnisotropy = 8 };
+            sd.MaxLOD = float.MaxValue;
+            _texSampler = _device.CreateSamplerState(sd);
+        }
+
+        /// <summary> drops the aerial photo (a new terrain block has another one) </summary>
+        public void ClearOrthophoto()
+        {
+            _orthoSRV?.Dispose(); _orthoSRV = null;
+            _orthoTex?.Dispose(); _orthoTex = null;
+        }
+
+        /// <summary> uploads the aerial photo tiles (one array slice each, with mip levels) </summary>
+        public void SetOrthophoto(OrthoMosaic m)
+        {
+            ClearOrthophoto();
+            if (_device == null || m == null || m.Tiles == null || m.Tiles.Length == 0 || m.ValidTiles == 0) return;
+            EnsureTexSampler();
+            int mips = MipCount(m.TexSize);
+            var desc = new Texture2DDescription {
+                Width = (uint)m.TexSize, Height = (uint)m.TexSize, MipLevels = (uint)mips, ArraySize = (uint)m.Tiles.Length,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _orthoTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < m.Tiles.Length; ++i)
+                _ctx.UpdateSubresource(m.Tiles[i].AsSpan(), _orthoTex, (uint)(i * mips), (uint)(m.TexSize * 4), 0);
+            _orthoSRV = _device.CreateShaderResourceView(_orthoTex, ArrayViewDesc(m.Tiles.Length, mips));
+            _ctx.GenerateMips(_orthoSRV);
+            _orthoMeta = new Vector4(m.Tx0, m.Ty0, m.Nx, m.Ny);
+        }
+
+        /// <summary> decodes a JPEG (Windows imaging) into 1024^2 RGBA bytes; null if it cannot be read </summary>
+        static byte[] DecodeJpegRgba(byte[] jpeg)
+        {
+            try {
+                using var ms = new MemoryStream(jpeg);
+                var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                System.Windows.Media.Imaging.BitmapSource src = dec.Frames[0];
+                if (src.PixelWidth != MatTexSize || src.PixelHeight != MatTexSize)
+                    src = new System.Windows.Media.Imaging.TransformedBitmap(src,
+                        new System.Windows.Media.ScaleTransform((double)MatTexSize / src.PixelWidth, (double)MatTexSize / src.PixelHeight));
+                var bgra = new System.Windows.Media.Imaging.FormatConvertedBitmap(src, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                var px = new byte[MatTexSize * MatTexSize * 4];
+                bgra.CopyPixels(px, MatTexSize * 4, 0);
+                for (int i = 0; i < px.Length; i += 4) { (px[i], px[i + 2]) = (px[i + 2], px[i]); px[i + 3] = 255; }
+                return px;
+            } catch (Exception) { return null; }
+        }
+
+        /// <summary> uploads the CC0 material colour maps (a slot without a map stays mid-grey, which leaves the strata colour unchanged) </summary>
+        public void SetSurfaceMaterials(SurfaceMaterialSet set)
+        {
+            _matSRV?.Dispose(); _matSRV = null;
+            _matTex?.Dispose(); _matTex = null;
+            if (_device == null || set == null) return;
+            int layers = set.Jpeg.Length, mips = MipCount(MatTexSize);
+            var pixels = new byte[layers][];
+            bool any = false;
+            for (int i = 0; i < layers; ++i) {
+                pixels[i] = set.Jpeg[i] == null ? null : DecodeJpegRgba(set.Jpeg[i]);
+                if (pixels[i] != null) any = true;
+            }
+            if (!any) return;
+            EnsureTexSampler();
+            var grey = new byte[MatTexSize * MatTexSize * 4];
+            Array.Fill(grey, (byte)128);
+            var desc = new Texture2DDescription {
+                Width = MatTexSize, Height = MatTexSize, MipLevels = (uint)mips, ArraySize = (uint)layers,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _matTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < layers; ++i)
+                _ctx.UpdateSubresource((pixels[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(MatTexSize * 4), 0);
+            _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
+            _ctx.GenerateMips(_matSRV);
+        }
+
+        void BindSurfaceTextures()
+        {
+            _ctx.PSSetShaderResource(4, _orthoSRV);
+            _ctx.PSSetShaderResource(5, _matSRV);
+            if (_texSampler != null) _ctx.PSSetSampler(1, _texSampler);
+        }
+
         public void SetTileStore(DgmTileStore store)
         {
             _store = store;
+            ClearOrthophoto();
             ClearCutAtlasCache();
             UploadHeightArray();
             ExcX = store.WidthMetres * 0.5;
@@ -2377,6 +2591,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.VSSetShaderResource(0, _heightSRV);
                 _ctx.PSSetShaderResource(0, _heightSRV);
                 if (_deltaSRV != null) _ctx.PSSetShaderResource(2, _deltaSRV);
+                BindSurfaceTextures();
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
                 var steps = new List<float> { 1f };
@@ -2395,7 +2610,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                         SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
                         GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                        ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0)
+                        ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0),
+                        OrthoMeta = _orthoMeta,
+                        TexMeta = new Vector4(TexturesEnabled && _orthoSRV != null ? 1f : 0f, TexturesEnabled && _matSRV != null ? 1f : 0f, 0, 0)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
@@ -2557,7 +2774,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                 SunDir = new Vector4(sunDir, _frameFogDist),
                 GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax)
+                ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax),
+                TexMeta = new Vector4(0, TexturesEnabled && _matSRV != null ? 1f : 0f, 0, 0)
             };
             _ctx.UpdateSubresource(cb, _cutAtlasCB);
             _ctx.RSSetState(_rsCutAtlas);
@@ -2571,6 +2789,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_shadowSrv != null) _ctx.PSSetShaderResource(1, _shadowSrv);
             _ctx.PSSetShaderResource(3, _cutTexSRV);
             _ctx.PSSetSampler(0, _cutSampler);
+            BindSurfaceTextures();
 
             uint stride = (uint)Marshal.SizeOf<VertexPNUV>();
             foreach (var entry in _cutAtlasCache.Values) {
@@ -2764,6 +2983,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();
             _cutSampler?.Dispose(); _cutTexSRV?.Dispose(); _cutTex?.Dispose();
+            _orthoSRV?.Dispose(); _orthoTex?.Dispose(); _matSRV?.Dispose(); _matTex?.Dispose(); _texSampler?.Dispose();
             _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
             _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
