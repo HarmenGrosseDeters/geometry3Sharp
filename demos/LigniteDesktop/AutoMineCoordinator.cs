@@ -1860,7 +1860,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2123,7 +2123,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2268,6 +2268,7 @@ namespace LigniteDesktop
 
             net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
+            _simSeconds += simDt;
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
                     _spreaderFlowApplied.Add(agent);
@@ -2279,6 +2280,8 @@ namespace LigniteDesktop
                 foreach (int t in dt) touched.Add(t);
                 if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
+                // canary hook: from ForceShiftAtHours on, a spreader that has not moved its bench yet tries to (the move is priced and bounded as any other)
+                if (!double.IsNaN(ForceShiftAtHours) && _simSeconds >= ForceShiftAtHours * 3600.0 && GetSpreaderShiftCount(sid) == 0) planned = true;
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -2335,6 +2338,11 @@ namespace LigniteDesktop
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
         /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
         public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> R3 (concept doc 9.14): a dump bench move is refused when its dozer earthwork is above one shift of the crew (<see cref="SpreaderAgent.ShiftEarthworkBoundM3"/>); off = the old 400,000 m3 cap. </summary>
+        public bool BoundShiftEarthwork { get; set; } = true;
+        /// <summary> Test/canary hook: from this simulated hour on, every spreader that has not moved its bench tries to move it (NaN = never). </summary>
+        public double ForceShiftAtHours { get; set; } = double.NaN;
+        double _simSeconds;
         /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
         internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
             => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;

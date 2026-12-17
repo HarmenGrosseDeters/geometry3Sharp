@@ -741,6 +741,25 @@ Unit test `SlewingBlocks_ArcWhoseDumpsFail_MovesOn`.
 - **Weak points named now:** "half the load" is the existing refusal threshold, not a cited practice; whether `DumpTerrace` refuses
   rightly (repose shape) is not checked here.
 
+### 9.14 Dump layout rule in the flow stack and R3 shift-earthwork bound: pre-registration (2026-12-17, before any measurement)
+
+The layout rule of 9.6 (`LevelSpreaderTrack`, `TraversableRange`, `TrimDumpLineToTrack`) lived only on the 2940 branch; it is merged into the
+stack of PR 2952. Its 24 h result there was -23 % volume, because Absetzer_2 accepted a bench move priced at 129k m3 of dozer work (13 h hold);
+the 72 h runs of the stack never moved a bench, which does not show the case is gone. R3 bound (`AutoMineCoordinator.BoundShiftEarthwork`,
+default on, recorder `--no-shift-bound`): a bench move whose priced earthwork is above one 8 h shift of the dump bench crew
+(`SpreaderAgent.MaxShiftDozerHours` x 8,000 m3/h = 64,000 m3, both ASSUMED, no public figure) is refused and retried later, like any refused move.
+Canary hook `--force-shift-h H`: from hour H every spreader that has not moved its bench tries to.
+- **Runs:** UI 72 h `--trace` seeds 1 and 2 (layout on, bound on); canary seed 1 `--old-dump-layout --no-shift-bound` vs 9.13i seed 1;
+  forced-move pair, 24 h seed 1, `--force-shift-h 6` with and without `--no-shift-bound`.
+- **Pass:** volume on both seeds at least 99.5 % of 9.13i of the same seed; no spreader start position outside its traversable track
+  (the 9.6 defect); forced pair: with the bound no accepted move above 64,000 m3 and the refusals are logged with their price; without the
+  bound at least one move above 64,000 m3 is accepted (shows the bound is what stops it); no new anomaly class against the canary.
+- **Canary:** `--old-dump-layout --no-shift-bound` reproduces the 9.13i seed 1 cut list exactly.
+- **Kill / re-check:** volume below 99.5 % on either seed, or the forced pair without the bound accepts no large move (then the hook does not
+  reach the case and the bound is untested).
+- **Weak points named now:** the 8 h bound and the crew rate are assumptions; a refused move leaves the spreader on a full strip, which only
+  takeover routing absorbs.
+
 ### 9.13j result: kill, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
 
 The runs with the rule equal the canary `--arc-room-by-height` cut for cut (seed 1 `cuts.csv` identical, and identical to 9.13i); Absetzer_2

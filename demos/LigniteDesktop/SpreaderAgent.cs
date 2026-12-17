@@ -413,7 +413,7 @@ namespace LigniteDesktop
                 TerrainPlanner.GradeProfileLine(dryP, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out double pcb, out double pfb);
                 TerrainPlanner.GradeProfileLine(dryP, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out double pcc, out double pfc);
                 double priceP = pcb + pfb + pcc + pfc;
-                if (priceP > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                if (priceP > MaxShiftEarthworkM3) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = priceP; return false; }
                 LastShiftEarthworkM3 = priceP;
                 touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out _, out _));
                 touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out _, out _));
@@ -438,7 +438,7 @@ namespace LigniteDesktop
                 var dry = store.Clone();
                 dry.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cb, out double fb);
                 dry.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cc, out double fc);
-                if (cb + fb + cc + fc > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                if (cb + fb + cc + fc > MaxShiftEarthworkM3) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = cb + fb + cc + fc; return false; }
                 LastShiftEarthworkM3 = cb + fb + cc + fc;
             }
             store.EarthworkTag = "dumpshift";
@@ -451,6 +451,12 @@ namespace LigniteDesktop
         public double MaxPlanumDeviationM { get; set; } = 20.0;
         /// <summary> Most earthwork (m3, estimated) one dump bench move may do (named parameter, ASSUMED: no public figure). Bounds the dozer work per move; with 20 m deviation and no bound the moves booked more fill than the mine excavated. </summary>
         public double MaxShiftEarthworkM3 { get; set; } = 400_000.0;
+        /// <summary> Dump bench moves refused because their priced earthwork was above <see cref="MaxShiftEarthworkM3"/>, and the price of the last one (m3, cut + fill). </summary>
+        public int ShiftsRefusedByBound { get; private set; }
+        public double LastRefusedShiftEarthworkM3 { get; private set; }
+        /// <summary> R3 (concept doc 9.14): a dump bench move may need at most this many hours of the dump bench crew's dozer work (ASSUMED one 8 h shift; no public figure); <see cref="ShiftEarthworkBoundM3"/> turns it into m3. </summary>
+        public const double MaxShiftDozerHours = 8.0;
+        public static double ShiftEarthworkBoundM3 => MaxShiftDozerHours * DumpBenchEarthworkRateM3PerHour;
 
         /// <summary> I2b: a move that would make the bridge between the BSW and the spreader steeper than the belt limit (plus tolerance) is refused, unless the bridge is already steeper than the new one would be. </summary>
         internal static bool BridgeMoveAllowed(double candSpZ, double candBswZ, double spZ, double bswZ)
