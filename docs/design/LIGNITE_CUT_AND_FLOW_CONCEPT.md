@@ -560,3 +560,64 @@ Measured with the UI 24 h `--trace` run on fleet B+C (9.12a), seeds 1 and 2:
 - Reading: the room around one stand (tens of thousands of m3 within the 100 m boom) holds a whole day at these rates, so every 7.5 m advance
   was travel without need. Weak points: 24 h is too short to see the move-on behaviour in the full run (covered only by the unit tests); the
   recultivation spreader still places little (topsoil only; seed 1 it stands 5.3 h with a full buffer while down).
+
+### 9.13b Step R4 over 72 h (2026-12-17, UI `--trace`, code 0d1fa45, fleet B+C)
+
+Closes the 9.13a weak point "24 h is too short to see the move-on behaviour".
+
+| run | cuts | volume m3 | blocked h | spreader travel m | spreader shifts | stall hours (all "down") |
+|---|---:|---:|---:|---:|---:|---:|
+| seed 1 | 28,056 | 692,906 | 0.00 | 0 | 0 | 10.7 |
+| seed 2 | 29,416 | 696,163 | 0.00 | 8 | 0 | 0 |
+
+- The spreader side holds over 72 h: no excavator was blocked by the belt, and no spreader travelled or shifted, because the room around the
+  start stands (1.64 / 1.40 / 0.90 million loose m3) is not used up in 72 h. The move-on step therefore still is not seen in a full run; it is
+  covered by the unit tests only. Overhang columns 0, fall-backs 0.
+- New finding, excavator side: the mining rate falls to 24-29 % of its peak after about 48 h (detector volume-collapse). Machine phase hours
+  over 72 h (trace-machines):
+
+| machine | seed | cutting | belt shift / dozer wait | travel | maintenance |
+|---|---:|---:|---:|---:|---:|
+| Bagger_1 | 1 | 29.8 | 27.5 | 0.5 | 14.3 |
+| Bagger_1 | 2 | 30.0 | 26.7 | 0.3 | 15.2 |
+| Bagger_2 | 1 | 16.0 | 18.0 | 24.8 | 12.8 |
+| Bagger_2 | 2 | 18.5 | 20.2 | 25.2 | 7.7 |
+| Bagger_3 | 1 | 57.2 | 4.0 | 1.0 | 10.0 |
+
+- Bagger_1 stops at exactly 184,097 bank m3 at station 7 on both seeds and stands about 20 h in phase Bandruecken (the phase also carries
+  the dozer wait for a road or ramp, `TerrainPlanner.EarthworkRateM3PerHour` = 2,000 m3/h). Deterministic, not a breakdown. Cause being
+  confirmed with a per-move earthwork log (`EarthworkWaitLog`).
+- Bagger_2 works a shallow face: one pass over its 23 stations yields about 4,500 m3, so a third of its time is travel and a quarter belt
+  shifts (one every two passes, `slicesPerShift` from the 6 m cut depth). This breaks the volume-per-stand rule (9.7) on the excavator side.
+- R3 (bounded shift earthwork): the PR 2940 layout rule merged into this stack (48de7a9) gives 326,559 m3 in 24 h and no spreader shift in
+  57 h (the 72 h run ended at a machine restart), so there is no dozer hold to bound. R3 is parked until a run shows spreader moves.
+- The 72 h logs use the old time-based no-shift-progress rule (built before 8c6f49e); the reruns with the earthwork log use the new rule.
+
+### 9.13c Station moves at a face toe: cause and pre-registration (2026-12-17, before the fix is measured)
+
+Per-move earthwork log (`AutoExcavatorUnit.EarthworkWaitLog`, recorder prints each wait) on the 72 h runs of 9.13b, code 8c6f49e:
+
+| seed | machine | at h | to station | distance m | road m3 (cut + fill) | wait h |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | Bagger_1 | 34.0 | 7 | 22 | 41,220 | 20.6 |
+| 1 | Bagger_1 | 65.1 | 8 | 25 | 45,418 | 22.7 |
+| 1 | Bagger_3 | 68.0 | 16 | 41 | 74,260 | 37.1 |
+| 2 | Bagger_1 | 42.7 | 7 | 22 | 41,220 | 20.6 |
+| 2 | Bagger_1 | 66.2 | 8 | 25 | 45,418 | 22.7 |
+
+Cause (logged on the first move): the direct route was refused with "no path within the grade limit" although the straight 22 m line is
+level (ground 195.9 m along its whole length, steepest 2 m step 0.0 deg). `TerrainPlanner.Plan` only searches a grid of 8 m nodes and drops a
+node whose 16 m cell gradient exceeds 1.5 times the limit; at a face toe every node near the crawler sees the face, so the search finds
+nothing and the move falls through to `DesignAccessRoad`. A real excavator walks along its own level working bench.
+
+Fix: `Plan` first tries the straight line and returns it when it keeps the route contract (`MaxGradeDeg` within the limit plus tolerance);
+the cross-slope check in `PlanAdvance` still applies. `TerrainPlanner.StraightLineFirst` (default on), recorder `--old-route-search`.
+Unit test `TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe` (level floor, 30 m face 3 m beside the line) fails without the fix (null route).
+
+Measured with the UI 72 h `--trace` run, seeds 1 and 2:
+- **Pass:** no dozer wait above 1 h for a station move of at most 50 m; excavated volume at least 5 % above 9.13b (692,906 / 696,163 m3);
+  crawler grade contract holds (max crawler grade within the limit plus tolerance); overhang columns 0; no new anomaly class.
+- **Canary:** `--old-route-search` reproduces the 9.13b seed 1 run exactly (28,056 cuts, 692,906 m3).
+- **Kill / re-check:** a station move of at most 50 m still waits for a road on either seed.
+- **Weak point named now:** the straight line is checked for grade only along its centre; a 46 m wide crawler beside a face could clip the
+  face edge. `PlanAdvance` checks the cross slope over the undercarriage width, which covers that, but not ground clearance.
