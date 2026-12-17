@@ -850,11 +850,25 @@ namespace gs
         int[] vertexLeaf;       // leaf of each vertex of Result
         readonly HashSet<int> smoothLeaves = new HashSet<int>();
 
-        // the mean of the cell's samples (inside the cell, on the plane they fit)
+        // the mean of the cell's samples (inside the cell: they are the samples of that cell; it cannot fold with its neighbours' vertices)
         Vector3d smooth_vertex(Leaf leaf)
         {
             Qef q = qef[cid(leaf.I, leaf.J)];
             return q.mass / Math.Max(1, q.n);
+        }
+
+        // test hook: every smoothed vertex of the last Compute lies in the XY square of its cell
+        internal bool SmoothedVerticesInsideCells()
+        {
+            if (Result == null || vertexLeaf == null) return false;
+            foreach (int vid in Result.VertexIndices()) {
+                int li = vertexLeaf[vid];
+                if (leaves[li].Level != 0 || smoothLeaves.Contains(li) == false) continue;
+                Vector3d p = Result.GetVertex(vid) - origin;
+                double x = p.x / cell - leaves[li].I, y = p.y / cell - leaves[li].J;
+                if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
+            }
+            return true;
         }
 
         void build_mesh()
