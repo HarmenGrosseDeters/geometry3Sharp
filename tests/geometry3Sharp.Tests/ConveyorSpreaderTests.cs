@@ -2067,7 +2067,7 @@ namespace geometry3Sharp.Tests
         /// A 2 x 2 km surface at 100 m with a terraced bowl (benches of 14 m at 35 degrees, 38 m berms) around (1000, 1000), a smooth seeded undulation of about 0.4 m, and a
         /// regional tilt. The bowl is the "pit"; no ramp exists, so the benches are only connected where the tests build a road.
         /// </summary>
-        public static DgmTileStore TerracedPit(int seed = 1)
+        public static DgmTileStore TerracedPit(int seed = 1, double tiltX = 0.002, double tiltY = 0.0)
         {
             var rnd = new Random(seed);
             double ph1 = rnd.NextDouble() * 6.28, ph2 = rnd.NextDouble() * 6.28;
@@ -2089,7 +2089,7 @@ namespace geometry3Sharp.Tests
             }
             return FromFunction(2, (x, y) => {
                 double r = Math.Sqrt((x - 1000) * (x - 1000) + (y - 1000) * (y - 1000));
-                return 100.0 - Depth(r) + 0.4 * Math.Sin(x * 0.045 + ph1) * Math.Cos(y * 0.037 + ph2) + 0.002 * (x - 1000);
+                return 100.0 - Depth(r) + 0.4 * Math.Sin(x * 0.045 + ph1) * Math.Cos(y * 0.037 + ph2) + tiltX * (x - 1000) + tiltY * (y - 1000);
             });
         }
 
@@ -2112,7 +2112,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class LigniteInvariantTests
     {
-        static MiningOptions Opts() => new MiningOptions {
+        internal static MiningOptions Opts() => new MiningOptions {
             Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f,
             Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
         };
