@@ -88,6 +88,8 @@ namespace LigniteDesktop
         /// <summary> Haul ramps built for level changes, and the hours the machine waited for the dozers to build roads and ramps (volume / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
         public int RampsBuilt { get; private set; }
         public double EarthworkWaitHours { get; private set; }
+        /// <summary> One entry per dozer wait before a station move (sim hours at the start, target station, what was built: road or ramp, its cut + fill m3, the wait in hours, the straight distance to the station): the long-run trace of where excavators stand idle for earthwork. </summary>
+        public List<(double StartH, int Station, string Kind, double EarthM3, double Hours, double DistM)> EarthworkWaitLog { get; } = new();
         public double MaxCrawlerGradeDeg { get; private set; }
         /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
         public double CurrentGradeDeg { get; private set; }
@@ -144,6 +146,24 @@ namespace LigniteDesktop
         /// <summary> Human-readable operating status: reports Down during breakdowns/maintenance and Blocked on belt interlock instead of the last Phase. </summary>
         public string StatusLabel => IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         public double BlockedSeconds { get; private set; }
+        /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
+        public bool ThrottleToBelt { get; set; } = true;
+        /// <summary> R2b (concept doc 9.11): a cut goes onto the face belt at the dig rate (times the throttle) through the network's wheel feed, not as one packet; needs the interlocks </summary>
+        public bool WheelFeed { get; set; } = true;
+        /// <summary> the buffer fill (fraction) above which the dig rate follows what the face belt takes off </summary>
+        public const double ThrottleBandFraction = 0.5;
+        /// <summary> time constant (s) of the throttle: the belt's take-off rate is smoothed over it, and the queue is brought back to the band within it </summary>
+        public const double ThrottleTimeConstantS = 60.0;
+        /// <summary> R2: a throttle factor below this stops the wheel (booked as blocked) </summary>
+        public const double ThrottleStopFraction = 0.02;
+        bool _faceQueueSeen;
+        double _lastFaceQueueBankM3, _enqueuedSinceStepBankM3, _faceDrainBankPerSec, _lastFaceBlockedSeconds;
+        /// <summary> rate factor of the last step (1 = full rate) </summary>
+        public double LastThrottle { get; private set; } = 1.0;
+        /// <summary>R2: what the face belt takes off, as this machine estimates it (bank m3/h, smoothed over <see cref="ThrottleTimeConstantS"/>).</summary>
+        public double FaceDrainEstimateBankM3PerHour => _faceDrainBankPerSec * 3600.0;
+        /// <summary> dig time lost to throttling, as equivalent full-stop seconds (sum of (1 - factor) x step time) </summary>
+        public double ThrottledSeconds { get; private set; }
         public double DownSeconds => Timeline != null ? TimeUse.TotalStopSeconds : Availability?.DownSeconds ?? 0.0;
         bool _interlocks;
         bool _flowConfigured;
@@ -346,6 +366,10 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> R2b: what the wheel may deliver onto the face belt in a step: dig rate (bank m3/s) x throttle x effective seconds; an unlimited rate delivers all. </summary>
+        internal static double WheelFeedWantBankM3(double throttle, double capBankPerSec, double effectiveSeconds)
+            => double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, effectiveSeconds);
+
         /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
@@ -503,9 +527,39 @@ namespace LigniteDesktop
                 : double.PositiveInfinity;
             _lastCapBankPerSec = capBankPerSec;
 
+            // R2: the slew speed follows the belt load as on real excavators (the volume flow on the boom belt sets it): full rate while the face belt's
+            // buffer is up to half full; above, the rate the belt takes off (so a belt that keeps up costs no output). The interlock stays as the backstop.
+            double throttle = 1.0;
+            if (ThrottleToBelt && _interlocks && net != null && !double.IsInfinity(capBankPerSec)) {
+                var fs = net.ResolveFaceSegment(Id);
+                if (fs != null && fs.BufferBankM3 > 0.0) {
+                    // what the face belt can take off, smoothed over a minute: its rated flow while its head runs free (what it took then is only what this
+                    // machine gave it, and learning that would throttle the machine down to its own rate); while the next stage holds its head, what it
+                    // really took since the last step (the queue then, plus what this machine put in, minus the queue now)
+                    double q = fs.QueueBankM3;
+                    double rated = fs.CapacityBankM3PerHour / 3600.0;
+                    bool headHeld = _faceQueueSeen && fs.BlockedSeconds > _lastFaceBlockedSeconds;
+                    if (!_faceQueueSeen) _faceDrainBankPerSec = rated;
+                    else if (simDt > 0f) {
+                        double took = headHeld ? Math.Max(0.0, _lastFaceQueueBankM3 + _enqueuedSinceStepBankM3 - q) / simDt : rated;
+                        _faceDrainBankPerSec += (took - _faceDrainBankPerSec) * Math.Min(1.0, simDt / ThrottleTimeConstantS);
+                    }
+                    _faceQueueSeen = true; _lastFaceQueueBankM3 = q; _enqueuedSinceStepBankM3 = 0.0; _lastFaceBlockedSeconds = fs.BlockedSeconds;
+                    // below half full: full rate. Above: dig what the belt takes, scaled down linearly to zero at a full buffer, so the queue settles back
+                    // toward half full while the wheel keeps turning; it stands only when the belt takes nothing or the buffer is full
+                    double band = ThrottleBandFraction * fs.BufferBankM3;
+                    if (q > band) {
+                        double room = Math.Clamp((fs.BufferBankM3 - q) / (fs.BufferBankM3 - band), 0.0, 1.0);
+                        throttle = Math.Clamp(_faceDrainBankPerSec * room / capBankPerSec, 0.0, 1.0);
+                        if (throttle < ThrottleStopFraction) throttle = 0.0;   // the wheel does not creep: below a few per cent of its rate it stands
+                    }
+                }
+            }
+            LastThrottle = throttle;
             if (!double.IsInfinity(capBankPerSec)) {
+                if (throttle > 0.0) ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);   // a throttle of zero is a stop: booked as blocked below
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -553,7 +607,22 @@ namespace LigniteDesktop
             }
 
             IsBlockedDownstream = false;
+            double excavatedBeforeStrips = ExcavatedBankM3;
+            // R2b: the wheel delivers what it has cut at its dig rate (times the throttle); while the face buffer is full it stands with the material on it
+            bool metered = WheelFeed && _interlocks && net != null;
+            if (metered && net.WheelFeedBankM3(Id) > 1e-9) {
+                double want = WheelFeedWantBankM3(throttle, capBankPerSec, _stepEffectiveSeconds);
+                double moved = net.ReleaseWheelFeed(Id, want);
+                _enqueuedSinceStepBankM3 += moved;
+                // the part of the step the hopper had no room for is a stop (the wheel stands with material on it)
+                if (want > 0.0 && moved < want && net.WheelFeedBankM3(Id) > 1e-9) {
+                    double held = double.IsInfinity(want) ? (moved > 0.0 ? 0.0 : 1.0) : 1.0 - moved / want;
+                    IsBlockedDownstream = held >= 0.5;
+                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += held * simDt;
+                }
+            }
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
+                if (metered && net.WheelFeedBankM3(Id) > 1e-9) break;   // R2b: the next strip waits until the wheel has delivered the last one
                 // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
                 if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
                     IsBlockedDownstream = true;
@@ -618,7 +687,8 @@ namespace LigniteDesktop
                         ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rCutOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
-                        assay?.cal, assay?.ash, assay?.sul);
+                        assay?.cal, assay?.ash, assay?.sul, metered);
+                    if (!metered) foreach (double v in delta) _enqueuedSinceStepBankM3 += v;
                 } else {
                     // Empty air in this strip: glide across at realistic empty-slew speed without hoarding cut budget
                     float stepRad = MathF.Abs(nextFront - prevFront);
@@ -630,6 +700,12 @@ namespace LigniteDesktop
                     airBudgetRad -= stepRad;
                     if (airBudgetRad <= 0f) break;
                 }
+            }
+
+            // R2: a throttle of zero means the belt takes nothing off: the wheel stands as if the interlock had stopped it, so it is booked as blocked (status, stall log)
+            if (throttle == 0.0 && !IsBlockedDownstream && ExcavatedBankM3 == excavatedBeforeStrips) {
+                IsBlockedDownstream = true;
+                if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt;
             }
 
             // Smooth monotonic visual BoomSlew tracking (zero backward jitter while chewing off a strip)
@@ -662,6 +738,7 @@ namespace LigniteDesktop
                 return false;
             }
             if (_interlocks && net != null && !net.CanAcceptCut(Id)) return false;
+            if (WheelFeed && _interlocks && net != null && net.WheelFeedBankM3(Id) > 1e-9) return false;   // R2b: no strip while the wheel still delivers
 
             int idx = StationIndex >= Stations.Count ? 0 : StationIndex;
             Station st = Stations[idx];
@@ -844,7 +921,8 @@ namespace LigniteDesktop
             }
 
             bool finishedSweep = ((_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f))
-                              && _digBudgetBankM3 >= -0.05;
+                              && _digBudgetBankM3 >= -0.05
+                              && (net == null || net.WheelFeedBankM3(Id) <= 1e-9);   // R2b: the sweep ends when the wheel has delivered its last strip
             if (finishedSweep) {
                 BoomSlew = Math.Clamp(_cutFrontSlew, lo, hi);
                 _slewDir = -_slewDir;
@@ -1058,6 +1136,7 @@ namespace LigniteDesktop
             // invariant (no applied-then-flagged earthwork): each attempt (stand planum + route, access road, ramp) is recorded on its own and taken back, with its books, when it yields no route within the limits;
             // a failed road therefore never stays in the ground beside a ramp that works
             double roadHalfW = Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0);
+            string builtKind = "stand", directFail = "";
             if (dist <= 1.0) {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
@@ -1066,10 +1145,22 @@ namespace LigniteDesktop
             } else {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
-                    if (r == null) return (null, 0.0);
+                    if (r == null) {
+                        // diagnosis: ground along the straight line from the stand to the next pivot (max step grade over 10 m, heights at both ends)
+                        double zp = store.SampleHeight(st.Pivot.X, st.Pivot.Y), gmax = 0.0, zmin = double.MaxValue, zmax = double.MinValue;
+                        int nn = Math.Max(2, (int)(dist / 2.0));
+                        for (int q = 0; q <= nn; ++q) {
+                            var a = Vector2.Lerp(Pos, st.Pivot, (float)q / nn); double za = store.SampleHeight(a.X, a.Y);
+                            zmin = Math.Min(zmin, za); zmax = Math.Max(zmax, za);
+                            if (q > 0) { var b = Vector2.Lerp(Pos, st.Pivot, (float)(q - 1) / nn); gmax = Math.Max(gmax, Math.Atan(Math.Abs(za - store.SampleHeight(b.X, b.Y)) / Math.Max(1e-6, dist / nn)) * 180.0 / Math.PI); }
+                        }
+                        directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
+                        return (null, 0.0);
+                    }
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
-                    if (TerrainPlanner.MaxGradeDeg(store, r) > limit + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
-                    if (TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    double g = TerrainPlanner.MaxGradeDeg(store, r), xs = TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0);
+                    if (g > limit + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"grade {g:F1} deg after the stand planum (limit {limit:F1})"); return (null, 0.0); }
+                    if (xs > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"cross slope {xs:F1} deg (limit {(Spec?.MaxTravelCrossSlopeDeg ?? limit):F1})"); return (null, 0.0); }
                     return (r, 0.0);
                 }, out earthM3);
                 if (route == null) {
@@ -1078,7 +1169,7 @@ namespace LigniteDesktop
                         if (road == null) return (null, 0.0);
                         _pendingTouched.AddRange(road.TouchedTiles);
                         if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++AccessRoadsBuilt;
+                        ++AccessRoadsBuilt; builtKind = "road";
                         return (road.Route, road.CutM3 + road.FillM3);
                     }, out earthM3);
                 }
@@ -1089,7 +1180,7 @@ namespace LigniteDesktop
                         if (ramp == null) return (null, 0.0);
                         _pendingTouched.AddRange(ramp.TouchedTiles);
                         if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++RampsBuilt;
+                        ++RampsBuilt; builtKind = "ramp";
                         return (ramp.Route, ramp.CutM3 + ramp.FillM3);
                     }, out earthM3);
                 }
@@ -1108,6 +1199,7 @@ namespace LigniteDesktop
                     // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
                     double hours = earthM3 / Math.Max(1.0, TerrainPlanner.EarthworkRateM3PerHour);
                     EarthworkWaitHours += hours;
+                    EarthworkWaitLog.Add((_simSeconds / 3600.0, StationIndex, builtKind + (directFail.Length > 0 ? " (direct move refused: " + directFail + ")" : ""), earthM3, hours, dist));
                     _cooldown = (float)(hours * 3600.0);
                     Phase = ExcavatorPhase.Bandruecken;
                     return false;
@@ -1451,6 +1543,40 @@ namespace LigniteDesktop
     public sealed class AutoMineCoordinator
     {
 
+        /// <summary> R2: excavators throttle their dig rate to the face belt's buffer fill (AutoExcavatorUnit.ThrottleToBelt) </summary>
+        public bool ThrottleExcavatorsToBelt { get; set; } = true;
+        /// <summary> fleet B+C (concept doc 9.12): spreaders and the belts that feed them take the cited spreader class rating (<see cref="CitedRatings"/>); false keeps the legacy 10,000 loose m3/h (owner choice B+C, 2026-12-16) </summary>
+        public bool CitedSpreaderClass { get; set; } = true;
+        /// <summary> R2b: excavators deliver each cut at their dig rate (<see cref="AutoExcavatorUnit.WheelFeed"/>) </summary>
+        public bool ExcavatorWheelFeed { get; set; } = true;
+        /// <summary> R4: spreaders advance only when the arc they swept had no room (<see cref="SpreaderAgent.AdvanceOnlyWhenArcFull"/>) </summary>
+        public bool SpreaderSlewingBlocks { get; set; } = true;
+        /// <summary> A stand that H1 raised to the top of a face taller than the reach, with almost no ground above its working level (mean face height in front of
+        /// its stations below <see cref="FlatTopFaceFraction"/> of the high window), digs high and deep (<see cref="DeepCutM"/> below its level); default on (doc 9.13h, owner choice B). </summary>
+        public bool DeepCutFromFlatTop { get; set; } = true;
+        /// <summary> Mean face height in front of the stations, as a fraction of the high window, below which a raised stand counts as standing on a flat top (named parameter, ASSUMED). </summary>
+        public double FlatTopFaceFraction { get; set; } = 0.25;
+        /// <summary> Deep-cut depth (m) below the working level of a flat-top stand (named parameter, ASSUMED: one slice, about half the wheel diameter of the Bagger 288 class; public
+        /// sources say the working block spans above and below the bench level but give no figure). </summary>
+        public double DeepCutM { get; set; } = 10.8;
+        /// <summary> Excavators whose stand was judged a flat top and given the deep cut. </summary>
+        public List<string> DeepTopStands { get; } = new List<string>();
+
+        /// <summary> Mean height (m) of the ground above the working level <paramref name="standZ"/> along each station's swing axis, 10 to 100 m in front, over all stations: what a stand can win by high cut. </summary>
+        public static double MeanFaceHeightM(DgmTileStore store, IReadOnlyList<Station> stations, double standZ)
+        {
+            if (store == null || stations == null || stations.Count == 0) return 0.0;
+            double sum = 0.0; int n = 0;
+            foreach (var st in stations) {
+                for (int k = 10; k <= 100; k += 10) {
+                    var q = st.Pivot + k * new Vector2(MathF.Cos(st.Axis), MathF.Sin(st.Axis));
+                    if (q.X < 1f || q.Y < 1f || q.X > store.WidthMetres - 1.0 || q.Y > store.HeightMetres - 1.0) continue;
+                    sum += Math.Max(0.0, store.SampleHeight(q.X, q.Y) - standZ); ++n;
+                }
+            }
+            return n > 0 ? sum / n : 0.0;
+        }
+
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
         /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
@@ -1719,6 +1845,7 @@ namespace LigniteDesktop
             Vector2 bunkerPos = new Vector2(
                 Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
                 Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
+            net.SpreaderLineCapacityBankM3PerHour = CitedSpreaderClass ? CitedRatings.SpreaderLineBankM3PerHour : 10000.0 / 1.25;
             net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
 
             for (int j = 0; j < spreaderCount; ++j) {
@@ -1730,6 +1857,8 @@ namespace LigniteDesktop
                     TargetLiftM = recult ? SpreaderAgent.HighDumpLiftM : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
+                if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -1744,6 +1873,7 @@ namespace LigniteDesktop
                 };
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+                unit.ThrottleToBelt = ThrottleExcavatorsToBelt; unit.WheelFeed = ExcavatorWheelFeed;
                 Excavators.Add(unit);
             }
 
@@ -1975,6 +2105,7 @@ namespace LigniteDesktop
             Vector2 bunkerPos = new Vector2(
                 Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
                 Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
+            net.SpreaderLineCapacityBankM3PerHour = CitedSpreaderClass ? CitedRatings.SpreaderLineBankM3PerHour : 10000.0 / 1.25;
             net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
 
             // 3. Create spreaders oriented along their contour-matched Kippstrosse
@@ -1987,6 +2118,8 @@ namespace LigniteDesktop
                     TargetLiftM = recultivationSpreader ? SpreaderAgent.HighDumpLiftM : 0.0,
                     DumpToRight = chosenDumps[j].dumpRight
                 };
+                if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2018,7 +2151,17 @@ namespace LigniteDesktop
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
                 unit.SyncGround(store);
+                if (DeepCutFromFlatTop && opts.PlannedBlocks && opts.Kind == CutKind.High && i < BenchRaiseSteps.Count && BenchRaiseSteps[i] > 0
+                    && MeanFaceHeightM(store, stations, unit.Z) < FlatTopFaceFraction * opts.HighWindow) {
+                    // H1 raised this stand to the top of a face taller than the reach, where almost nothing stands above its working level (doc 9.13h,
+                    // owner choice B 2026-12-17): the stand digs high and deep, the deep slice lowers the top of the face below the machine's level.
+                    // Judged at the machine's working level after it has its ground (the stands along the bench are graded to it); opts is the unit's own.
+                    opts.Kind = CutKind.HighDeep;
+                    opts.DeepWindow = (float)Math.Min(DeepCutM, opts.HighWindow);
+                    DeepTopStands.Add($"Bagger_{i + 1}");
+                }
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+                unit.ThrottleToBelt = ThrottleExcavatorsToBelt; unit.WheelFeed = ExcavatorWheelFeed;
                 Excavators.Add(unit);
             }
 
@@ -2130,7 +2273,8 @@ namespace LigniteDesktop
                 }
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
-                bool planned = agent.PlannedShiftDue(StripCapacityLooseM3(bench.LengthM));
+                if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
+                bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -2149,7 +2293,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers(); agent.MeasuredStripLooseM3 = double.NaN;   // re-measured for the new strip at the next step
                         }
                     } else {
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
@@ -2166,7 +2310,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers(); agent.MeasuredStripLooseM3 = double.NaN;   // re-measured for the new strip at the next step
                         }
                     }
                 }
@@ -2185,6 +2329,11 @@ namespace LigniteDesktop
 
         /// <summary> Dump strip model: the move of the dump bench is planned from the filled volume (the owner's model: 25 m high, 60 m wide, bench long), not left to the moment the spreader is stuck. </summary>
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
+        /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
+        public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
+        internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
+            => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;
         double StripCapacityLooseM3(double benchLengthM) => benchLengthM * DumpStrip.DumpHeightM * DumpStrip.DumpWidthM;
 
         /// <summary>
@@ -2327,6 +2476,7 @@ namespace LigniteDesktop
                 };
                 var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
                 var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
+                replacement.ThrottleToBelt = ThrottleExcavatorsToBelt; replacement.WheelFeed = ExcavatorWheelFeed;
                 replacement.SyncGround(store);
                 Excavators[0] = replacement;
                 RebuildAutoTopology(store, net);

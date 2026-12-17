@@ -328,6 +328,27 @@ namespace geometry3Sharp.Tests
             return store;
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Fleet_TakesTheCitedSpreaderClassRating_OnTheSpreadersAndTheBeltsThatFeedThem(bool cited)
+        {
+            // fleet B+C (concept doc 9.12): spreaders and their connecting belts and bridges carry the cited spreader class (15,400 loose m3/h), face and
+            // collecting belts keep the excavator's 10,000; off keeps everything at 10,000 loose (8,000 bank) m3/h
+            var store = PitStore(floorZ: 60.0);
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator { CitedSpreaderClass = cited, Flow = new FlowModelOptions { UseAvailability = false } };
+            Assert.True(Start(coord, store, net) != null && coord.IsActive);
+            double spr = cited ? CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor : 8000.0;
+            Assert.Equal(12320.0, CitedRatings.SpreaderLineBankM3PerHour, 9);
+            Assert.All(coord.Spreaders, x => Assert.Equal(spr, x.agent.CapacityBankM3PerHour, 9));
+            foreach (var (sid, _, _, _) in coord.Spreaders) {
+                Assert.Equal(spr, net.BridgeBySpreaderId[sid].CapacityBankM3PerHour, 9);
+                Assert.Equal(spr, net.Segments.Single(sg => sg.From == net.Bandverteiler && sg.To == net.BswBySpreaderId[sid]).CapacityBankM3PerHour, 9);
+            }
+            foreach (var e in coord.Excavators) Assert.Equal(8000.0, net.ResolveFaceSegment(e.Id).CapacityBankM3PerHour, 9);
+        }
+
         static string Start(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
         {
             var opts = new MiningOptions {

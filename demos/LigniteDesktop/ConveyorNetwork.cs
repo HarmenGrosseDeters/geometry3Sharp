@@ -330,6 +330,12 @@ namespace LigniteDesktop
         public ConveyorSegment DumpBenchSegment { get; private set; }
         public ConveyorSegment BswBridgeSegment { get; private set; }
 
+        /// <summary>
+        /// Rated flow of the belts that feed one spreader (connecting belt from the distributor and the tripper-car bridge), bank m3/h. Default: the
+        /// excavator class's 10,000 loose m3/h (legacy). <see cref="CitedRatings.SpreaderLineBankM3PerHour"/> is the cited value (concept doc 9.12).
+        /// Applies to belts built after it is set.
+        /// </summary>
+        public double SpreaderLineCapacityBankM3PerHour { get; set; } = 10000.0 / 1.25;
         public Dictionary<string, ConveyorSegment> FaceSegmentsById { get; } = new Dictionary<string, ConveyorSegment>();
         public Dictionary<string, ConveyorSegment> FaceBenchByExcavatorId { get; } = new Dictionary<string, ConveyorSegment>();
         public Dictionary<string, ConveyorNode> HopperByExcavatorId { get; } = new Dictionary<string, ConveyorNode>();
@@ -372,6 +378,7 @@ namespace LigniteDesktop
         public void ResetRunCounters()
         {
             TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
+            _wheelFeed.Clear();
             _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
         }
 
@@ -388,6 +395,7 @@ namespace LigniteDesktop
                     foreach (var p in s.Packets) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                     foreach (var p in s.Queue) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                 }
+                foreach (var feed in _wheelFeed.Values) foreach (var p in feed) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                 return sum;
             }
         }
@@ -402,6 +410,7 @@ namespace LigniteDesktop
                     foreach (var p in s.Packets) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                     foreach (var p in s.Queue) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                 }
+                foreach (var feed in _wheelFeed.Values) foreach (var p in feed) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                 return sum;
             }
         }
@@ -451,7 +460,13 @@ namespace LigniteDesktop
             Vector2? bandverteilerPos = null)
         {
             // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
-            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
+            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3 - WheelFeedBankM3();   // the wheels keep their material: it goes onto the new belts
+            // ... except the wheel of an excavator the new network no longer has: nothing would ever release it, so it is dropped and booked like the belts
+            var keptIds = new HashSet<string>(excavators.Select(e => e.id ?? ""));
+            foreach (var key in _wheelFeed.Keys.Where(k => k.Length > 0 && !keptIds.Contains(k)).ToList()) {
+                DiscardedOnRebuildBankM3 += _wheelFeed[key].Sum(p => p.BankVolumeM3);
+                _wheelFeed.Remove(key);
+            }
             Nodes.Clear();
             Segments.Clear();
             FaceSegmentsById.Clear();
@@ -567,6 +582,8 @@ namespace LigniteDesktop
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
                     new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);
+                linkSeg.CapacityBankM3PerHour = SpreaderLineCapacityBankM3PerHour;
+                bridgeSeg.CapacityBankM3PerHour = SpreaderLineCapacityBankM3PerHour;
                 Segments.Add(linkSeg);
                 Segments.Add(dumpSeg);
                 Segments.Add(bridgeSeg);
@@ -669,8 +686,57 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary>
+        /// R2b (concept doc 9.11): material a wheel has cut but not yet delivered, per excavator. <see cref="EnqueueCut"/> with <c>metered</c> puts a cut here,
+        /// and <see cref="ReleaseWheelFeed"/> moves it onto the face belt at the excavator's dig rate, so a hopper never receives a whole strip at once.
+        /// Counted as enqueued and in transit.
+        /// </summary>
+        readonly Dictionary<string, List<BeltPacket>> _wheelFeed = new Dictionary<string, List<BeltPacket>>();
+
+        /// <summary> bank m3 cut by <paramref name="excavatorId"/>'s wheel and not yet on its face belt (all excavators when null) </summary>
+        public double WheelFeedBankM3(string excavatorId = null)
+        {
+            double sum = 0.0;
+            foreach (var kv in _wheelFeed)
+                if (excavatorId == null || kv.Key == excavatorId)
+                    foreach (var p in kv.Value) sum += p.BankVolumeM3;
+            return sum;
+        }
+
+        /// <summary>
+        /// Moves up to <paramref name="maxBankM3"/> of <paramref name="excavatorId"/>'s wheel feed onto its face belt (packets split, order kept), and no more
+        /// than the face buffer has room for. Returns the bank m3 moved.
+        /// </summary>
+        public double ReleaseWheelFeed(string excavatorId, double maxBankM3)
+        {
+            string key = excavatorId ?? "";
+            if (maxBankM3 <= 0.0 || !_wheelFeed.TryGetValue(key, out var feed) || feed.Count == 0) return 0.0;
+            ConveyorSegment faceSeg = FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
+            if (faceSeg == null || faceSeg.IsBufferFull) return 0.0;
+            maxBankM3 = Math.Min(maxBankM3, faceSeg.BufferBankM3 - faceSeg.QueueBankM3);   // the hopper never holds more than its volume
+            double startDist = HopperDistanceByExcavatorId.TryGetValue(key, out double d) ? d : 0.0;
+            double moved = 0.0;
+            while (feed.Count > 0 && maxBankM3 - moved > 1e-9) {
+                var p = feed[0];
+                double take = Math.Min(p.BankVolumeM3, maxBankM3 - moved);
+                if (take >= p.BankVolumeM3 - 1e-12) {
+                    feed.RemoveAt(0);
+                    faceSeg.OfferAt(p, startDist);
+                    moved += p.BankVolumeM3;
+                } else {
+                    faceSeg.OfferAt(new BeltPacket {
+                        MaterialClass = p.MaterialClass, BankVolumeM3 = take, TargetSpreaderId = p.TargetSpreaderId, HasAssay = p.HasAssay,
+                        CalorificMJPerKg = p.CalorificMJPerKg, AshPercent = p.AshPercent, SulphurPercent = p.SulphurPercent
+                    }, startDist);
+                    p.BankVolumeM3 -= take;
+                    moved += take;
+                }
+            }
+            return moved;
+        }
+
         public void EnqueueCut(double[] bankDeltaByClass, string excavatorId = null, string targetSpreaderId = null,
-            double? coalCalMJPerKg = null, double? coalAshPct = null, double? coalSulphurPct = null)
+            double? coalCalMJPerKg = null, double? coalAshPct = null, double? coalSulphurPct = null, bool metered = false)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault() ?? "";
             ConveyorSegment faceSeg = !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
@@ -696,7 +762,7 @@ namespace LigniteDesktop
             for (int c = 0; c < bankDeltaByClass.Length; ++c) {
                 double vol = bankDeltaByClass[c];
                 if (vol <= 0.01) continue;
-                faceSeg.OfferAt(new BeltPacket {
+                var pkt = new BeltPacket {
                     MaterialClass = c,
                     BankVolumeM3 = vol,
                     TargetSpreaderId = targetSpreaderId,
@@ -704,7 +770,13 @@ namespace LigniteDesktop
                     CalorificMJPerKg = c == 3 ? cal : 0.0,
                     AshPercent = c == 3 ? ash : 0.0,
                     SulphurPercent = c == 3 ? sul : 0.0
-                }, startDist);
+                };
+                if (metered) {
+                    if (!_wheelFeed.TryGetValue(key, out var feed)) _wheelFeed[key] = feed = new List<BeltPacket>();
+                    feed.Add(pkt);
+                } else {
+                    faceSeg.OfferAt(pkt, startDist);
+                }
                 TotalEnqueuedBankM3 += vol;
             }
         }
@@ -965,5 +1037,23 @@ namespace LigniteDesktop
             }
             Bunker.StepDraw(simDt);
         }
+    }
+
+    /// <summary>
+    /// Public ratings of the modelled machine class (theoretical values; the demo's performance and availability factors apply on top). Concept doc 9.12.
+    /// </summary>
+    public static class CitedRatings
+    {
+        /// <summary> bucket-wheel excavator class: 240,000 m3/day = 10,000 loose m3/h (Bagger 288, en.wikipedia.org/wiki/Bagger_288) </summary>
+        public const double ExcavatorLooseM3PerHour = 10000.0;
+        /// <summary> spreader class Bandabsetzer 1102 A2RsB 15400: theoretical 15,400 loose m3/h (KuLaDig, LVR, licence dl-by-de/2.0) </summary>
+        public const double SpreaderLooseM3PerHour = 15400.0;
+        /// <summary>
+        /// B 2800 steel-cord belt, 2,800 mm at 7.5 m/s (KuLaDig BKM 20103032, dl-by-de/2.0); no public volume rating, so the theoretical flow comes from the
+        /// DIN 22101 cross-section (3-roll trough 35 deg, dynamic surcharge 15 deg, usable width 0.9 B - 0.05 m, middle roll 1.05 m): A = 0.88 m2, Q = A v
+        /// </summary>
+        public const double B2800LooseM3PerHour = 23900.0;
+        /// <summary> a belt that feeds one spreader carries no more than the spreader takes: min(belt, spreader), in bank m3/h </summary>
+        public const double SpreaderLineBankM3PerHour = (SpreaderLooseM3PerHour < B2800LooseM3PerHour ? SpreaderLooseM3PerHour : B2800LooseM3PerHour) / 1.25;
     }
 }
