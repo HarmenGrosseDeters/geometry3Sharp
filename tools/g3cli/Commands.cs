@@ -504,7 +504,7 @@ namespace g3cli
                 "0 stops once one pair test was made (there is no 'no limit' value), at most 2147483647 (RoundingMaxPairTests; MeshRoundingRepair.MaxPairTests)") { Default = 5000000 });
             c.Params.Add(new Param("rounding_defect_scale", ParamType.Number, prefix + "safe_rounding's growth of the effort budget with the initial " +
                 "defects: the budget is rounding_max_pair_tests times min(max(1, defects / this), rounding_max_growth); 0 = no growth, >= 0 " +
-                "(RoundingPairTestsDefectScale; MeshRoundingRepair.PairTestsDefectScale)") { Default = 50000.0 });
+                "(RoundingPairTestsDefectScale; MeshRoundingRepair.PairTestsDefectScale)") { Default = 20000.0 });
             c.Params.Add(new Param("rounding_max_growth", ParamType.Number, prefix + "safe_rounding's ceiling of that growth, as a factor of " +
                 "rounding_max_pair_tests, >= 1 (1 = no growth) (RoundingPairTestsMaxGrowth; MeshRoundingRepair.PairTestsMaxGrowth)") { Default = 4.0 });
             c.Params.Add(new Param("strict_rounding", ParamType.Boolean, repair
@@ -774,7 +774,7 @@ namespace g3cli
             c.Params.Add(Input());
             c.Params.Add(Output());
             c.Params.Add(new Param("edge_length", ParamType.Number, "target edge length (default: mean edge length of the input)"));
-            c.Params.Add(new Param("iterations", ParamType.Integer, "remesh passes") { Default = 20 });
+            c.Params.Add(new Param("iterations", ParamType.Integer, "remesh passes (15: more passes leave no fewer slivers, measured on Thingi10K, #2664)") { Default = 15 });
             c.Params.Add(new Param("preserve_boundary", ParamType.Boolean, "keep boundary edges fixed") { Default = true });
             c.Params.Add(new Param("crease_angle", ParamType.Number, "with preserve_boundary: also keep edges whose dihedral angle exceeds this (degrees, 0 = off)") { Default = 30.0 });
             c.Params.Add(new Param("smooth", ParamType.Number, "smoothing speed per pass, 0..1") { Default = 0.5 });

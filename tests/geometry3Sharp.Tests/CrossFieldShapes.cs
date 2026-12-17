@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using g3;
 using gs;
 
@@ -85,6 +86,40 @@ namespace geometry3Sharp.Tests
             g.Generate();
             return g.MakeDMesh();
         }
+
+        /// <summary> the boundary of a union of unit voxels (i, j, k) in [0, nx) x [0, ny) x [0, nz) for which fill is true: two
+        /// triangles per exposed voxel face, outward oriented, shared grid vertices (closed when no two voxels touch at an edge only) </summary>
+        public static DMesh3 Voxels(int nx, int ny, int nz, Func<int, int, int, bool> fill)
+        {
+            var m = new DMesh3();
+            var vid = new Dictionary<long, int>();
+            Func<int[], int> V = p => {
+                long key = ((long)p[0] * 1000 + p[1]) * 1000 + p[2];
+                int id;
+                if (!vid.TryGetValue(key, out id)) { id = m.AppendVertex(new Vector3d(p[0], p[1], p[2])); vid[key] = id; }
+                return id;
+            };
+            Func<int, int, int, bool> F = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && fill(i, j, k);
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) for (int k = 0; k < nz; ++k) {
+                if (!F(i, j, k)) continue;
+                for (int a = 0; a < 3; ++a) for (int s = -1; s <= 1; s += 2) {
+                    int[] nb = { i, j, k }; nb[a] += s;
+                    if (F(nb[0], nb[1], nb[2])) continue;
+                    int[] p0 = { i, j, k }; if (s > 0) p0[a] += 1;
+                    int u = (a + 1) % 3, w = (a + 2) % 3;
+                    int[] p1 = (int[])p0.Clone(); p1[u] += 1;
+                    int[] p2 = (int[])p1.Clone(); p2[w] += 1;
+                    int[] p3 = (int[])p0.Clone(); p3[w] += 1;
+                    int q0 = V(p0), q1 = V(p1), q2 = V(p2), q3 = V(p3);
+                    if (s > 0) { m.AppendTriangle(q0, q1, q2); m.AppendTriangle(q0, q2, q3); }
+                    else { m.AppendTriangle(q0, q2, q1); m.AppendTriangle(q0, q3, q2); }
+                }
+            }
+            return m;
+        }
+
+        /// <summary> a 6 x 6 x 2 voxel box with a 2 x 2 square hole through it (genus 1, chi 0, sharp edges) </summary>
+        public static DMesh3 BoxWithHole() => Voxels(6, 6, 2, (i, j, k) => !(i >= 2 && i <= 3 && j >= 2 && j <= 3));
 
         /// <summary> an open n x n grid patch on [0, 1]^2 with a smooth height (a boundary of straight edges and four corners) </summary>
         public static DMesh3 OpenPatch(int n = 24)

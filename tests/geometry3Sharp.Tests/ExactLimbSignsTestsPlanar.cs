@@ -321,9 +321,8 @@ namespace geometry3Sharp.Tests
                 for (int k = 0; k < 4; ++k) v[k] = ExactPoint3.CreateUnreduced(Rand(r, r.Next(1, 700)), Rand(r, r.Next(1, 700)), Rand(r, r.Next(1, 700)), BigInteger.Abs(Rand(r, r.Next(1, 700))));
                 pts.Add(v);
             }
-            long sum = 0, allocated = 0, big = 0;
-            for (int pass = 0; pass < 3; ++pass) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
+            long sum = 0, big = 0;
+            Action pass = () => {
                 foreach (var v in pts) {
                     int used;
                     sum += ExactLimbSigns.Orient2(v[0], v[1], v[2], 0, 1, out used);
@@ -331,9 +330,11 @@ namespace geometry3Sharp.Tests
                     sum += ExactLimbSigns.InCircle(v[0], v[1], v[2], v[3], 1, 2, out used);
                     if (used < 0) big++;
                 }
-                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            }
-            Assert.True(allocated == 0 && big == 0, $"{allocated} bytes allocated in {3 * pts.Count} calls of each, {big} of them in BigIntegers (sum {sum})");
+            };
+            var (min, max) = AllocationProbe.Measure(pass, 5);      // warm-up passes, then every measured pass (#2953)
+            big = 0;
+            pass();
+            Assert.True(max == 0 && big == 0, $"{min}..{max} bytes allocated per pass of {pts.Count} calls of each, {big} of them in BigIntegers (sum {sum})");
         }
 #endif
     }

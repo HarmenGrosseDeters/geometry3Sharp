@@ -1,0 +1,300 @@
+# Lignite demo: undercuts and full belts by construction (concept)
+
+Status: concept; the owner chose option C on 2026-12-15 (23:50 Berlin). Build order: B (cut blocks), dump plan, rate network, after the lane's spreader and pullback PRs. No code yet. Thread "Design a better undercut and belt-full concept", 2026-12-15. A **NON-CERTIFIED** demo model; the option names and numbers below are assumptions unless a source or a measurement is given.
+
+Code references are to the test branch `claude/lignite-2883-with-dump-room` at 6a9e3e8 (the build the 240 h trace ran on). The spreader and pullback code is being changed in the owner's local lane right now; this note does not touch it and its options start after those PRs.
+
+## 1. Problem and baseline
+
+Both problems are handled **after** they arise today:
+
+- **Undercuts.** The planner picks a strip (ring sector) and a cutter from the terrace floor to the reach top. If the grid samples show ground above the reach, the outer radius is pulled back by bisection and 3 m (`ResolveSafeReachWithoutOverhang`); if the exact result still has a roof, the cut is refused, pulled back 5 m and tried once more (`AutoExcavatorUnit.Step`). What is pulled back stays as a nose or fin; what is refused is not dug.
+- **Full belts.** A strip is one lump of up to about 1,100 bank m3 (trimmed from up to 6,000), dropped at once into a face-belt queue whose buffer is 250 bank m3 (`ConveyorSegment.DefaultBufferBankM3`). The spreader buffer is 400 bank m3. The excavator freezes while its face-belt queue is full (`ConveyorNetwork.CanAcceptCut`). A spreader shifts only after a pass of 25,000 bank m3 or a stalled pass, and only if the shifted track is level within 4.5 m (`IsShiftTrackLevel`).
+
+Baseline (PR 2893 trace, 240 h, UI-matched headless run on the 10 km Hambach block, report in the project files `reports/lignite-trace-2026-12-15/`):
+
+| Metric | Baseline 6a9e3e8, 240 h |
+|---|---|
+| Refused cuts (overhang) | 1,575 of 10,810 (15 %); 181 of 212 refusals in the 24 h run are below 1e-3 m2 |
+| Strips skipped (ground above reach) | 1,097, mostly after 145 h (up to 42 per hour) |
+| Face fins (detector) | 108 hits on all three excavators |
+| Belt-blocked share | Bagger_1 0 %, Bagger_2 48 % (115 h), Bagger_3 29 % (69 h) |
+| Spreader stalled | Absetzer_2 90 h, Absetzer_1 32 h; buffers full 54 h and 27 h equivalent |
+| Spreader shifts | 0 for both spreaders in 240 h |
+| Dump mounds | up to 16.7 m above the ring |
+| Mined volume per day | 308k falling to 187k bank m3 (sum about 2.59 Mm3) |
+| Mass balance | closes, 0 m3 unbooked |
+
+**What the numbers say.** The belt is not the bottleneck: the spreaders are. Both spreaders stall for 32 h and 90 h because they never shift and keep dumping on their first stand (mounds of 16.7 m). The full belt in front of Bagger_2 and Bagger_3 is the backlog of a sink that has stopped. A rate controller at the excavator alone would turn "blocked 48 %" into "digs at half rate" and would not move one more cubic metre. Any option must therefore fix the sink (dump planning) first; the lump size is the second-order cause.
+
+**Undercut cause.** The planner chooses the cut first and checks reach afterwards, on 1 m grid samples, while the exact solid has ground between the samples. The cutter top is a plane at floor + window; any ground a millimetre above that plane inside the footprint becomes a roof and a refusal. The bench height is not guaranteed to be at most the reach, because the stations are placed on the existing terrain, not on a bench design (the pit design package found the same: the designed stair does not fit the existing pit, `MINE_PIT_DESIGN.md` section 5.1).
+
+## 2. Prior art (public sources only)
+
+| Source | What it shows | Use here |
+|---|---|---|
+| Bucket-wheel textbooks: Rasper, *Der Schaufelradbagger als Gewinnungsgerät* (1973); Durst and Vogt, *Bucket Wheel Excavator* (1988). Not re-read in this session; general content. | Block (terrace) cutting: a block is planned per stand and cut top-down in slices; slice height is a fraction of the wheel diameter; the highest slice is bounded by the machine's cutting height. | Plan blocks and slices from the bench design, not strip by strip from the terrain. |
+| Che and Chen, "Determination and Analysis of the Theoretical Production of a Bucket Wheel Excavator", *Archives of Mining Sciences* 59(1), 2014, 283-291 | Slice height 8.5 m with a 17 m wheel on a Rhenish-type excavator (about half the diameter); a slewing speed law for constant output instead of the 1/cos rule. | Slice height = 0.5 wheel diameter (the demo already uses this); output is set by slewing speed. |
+| EP 0412399 B1 (priority 1989, granted 1994), "dug volume control for a bucket wheel excavator" | Slewing speed and boom height are controlled from the wheel drive current and the weight and volume of the dug material. | The dig rate is a controlled continuous quantity, not a sequence of lumps. |
+| Vendor application note: laser volume-flow scanner (SICK Bulkscan LMS511) on the boom belt of a bucket-wheel excavator in a Rhenish lignite mine | The measured volume flow on the first belt varies the slewing speed and so the output; peak loads are avoided. | Backpressure acts through the slewing speed, as a rate. |
+| US 5,857,274 (Krupp Fördertechnik, 1999) | Short-term surge storage at a transfer point by stopping or creeping belts while the wheel keeps digging. | Small surge stores at transfer points are real; they absorb seconds to minutes, not the stop of a spreader. |
+| Michalakopoulos, Roumpos, Panagiotou, "ARENA simulation of continuous lignite excavation systems" (year not shown on the page read) | Discrete-event model of 7 excavators and 16 km of belts; continuous flow approximated by discrete bucket loads; the study target is the bottleneck probability at a junction. | Discrete-event with small packets is the standard model; it reports bottlenecks, it does not prevent them. |
+| "Discrete-Event Simulation of Continuous Mining Systems in Multi-layer Lignite Deposits", Springer, Mine Planning and Equipment Selection proceedings (2014/15) | Same model class for multi-seam lignite (only the title and abstract page were reachable). | As above. |
+| Rate-based simulation libraries (Arena Flow process panel, AnyLogic Fluid Library), general knowledge | Mixed discrete-continuous models: tanks with capacity, pipelines with rate limits, rates solved from downstream capacity each step. | The pattern for option C's flow network. |
+
+Two things follow. Real operations plan the cut geometry (blocks and slices) before digging and control the output continuously through the slewing speed with belt-load feedback. Mine simulations of continuous systems are mostly discrete-event with small packets and measure blocking as an output; a model where full belts cannot arise needs the rates to be limited by the downstream state, which is what the fluid libraries do.
+
+## 3. Options
+
+All three keep the exact Boolean digging, the mass balance and the invariant layer (I1-I10, PR 2796). They differ in how much is planned before the state change.
+
+### Option A: reactive, tightened (keep the structure)
+
+**What changes.** (1) Admission instead of freeze: a strip starts only if the free room downstream (face-belt buffer + spreader buffer) is at least its estimated volume; the strip size follows the free room. (2) The exact reach pre-check: before the Boolean, the highest point of the chunk meshes inside the strip footprint (exact, from the chunk vertices and the footprint boundary crossings) is compared to the reach top, replacing the 1 m grid test. (3) Spreader shift on time: shift when the pass is done or the room at the current stand falls below one hour of inflow, with a level check over the boom's reach instead of the 4.5 m band.
+
+**What it removes.** Grid-grazing refusals (the 181 of 212 below 1e-3 m2) and lumps larger than the free room.
+
+**What it leaves.** Fins and noses from pullback, refusals of real roofs, bench height above reach (still found per strip), and the spreader still has no plan of where its room is.
+
+**Cost.** One Sonnet session, one PR, about one day.
+
+### Option B: planned cut blocks (geometry by construction), lump flow kept
+
+**What changes.**
+
+1. **Block plan per stand.** From the bench design (`PitDesign`, `PitBlockModel` slabs) each stand gets a block: the ring sector the wheel reaches from that stand, between two radial planes, split into slices of height at most 0.5 wheel diameter from the reach top down to the bench floor. Neighbouring blocks share their radial planes and stands share their advance planes, so the blocks tile the bench: a fin between two blocks cannot exist.
+2. **Column cutter.** Each slice is cut with a cutter whose top lies above the highest point of the world (`max chunk MaxZ + 1 m`), whose sides are vertical (radial planes, inner clearance cylinder) and whose outer face leans back at the batter. A solid minus such a cutter has no downward-facing face from the cutter, so the overhang refusal cannot fire (section 5 of `LIGNITE_EXACT_DIG.md` stays as the invariant backstop, expected count 0).
+3. **Reach is a plan constraint, checked once, exactly.** Before a block is assigned, the highest ground inside its footprint (exact, from the chunk meshes) must be at most the reach top + δ, where δ is the wheel's own height above its nominal reach (assumed 0.5 m, to be sourced). A block above it is not attempted: the plan assigns its upper part to a stand on a higher bench or marks it unreachable for the current machine set, and the UI shows the plan coverage. Bench height <= reach becomes a property of the plan, checked before the machine moves.
+
+**Flow.** Lumps stay, with option A's admission rule.
+
+**What it removes.** Refusals, pullback, noses, fins and strips skipped mid-run (they become plan-time decisions with a visible cause).
+
+**What it leaves.** The lump flow and its freeze, and the spreader still has no plan of its room. On Hambach, part of the face may honestly be unreachable with three machines; output may fall until the plan adds a stand on a higher bench (see weak points).
+
+**Cost.** Two to three Sonnet sessions, two PRs (block plan + cutter; UI coverage view), one Opus review of the cutter argument and the exact reach check.
+
+### Option C (recommended): planned cut blocks + flow-rate network + dump plan
+
+Option B's geometry, plus a material flow in which a full belt and a stuck spreader cannot arise.
+
+1. **Rates, not lumps.** Every belt has a capacity (bank m3/s) and a small surge store (transfer chute, assumed 1 to 2 minutes of belt capacity). Each flow sub-step the allowed rates are solved from the sinks back to the sources: a node accepts at most its outflow plus its free store per step, never more than its capacity. A Bandverteiler splits by the receiving spreaders' acceptance. The excavator's dig rate is `min(nameplate x performance factor, allowed inflow of its face belt)`, applied as slewing speed, as on the real machine (EP 0412399, the volume-flow control above). A belt above capacity or a store above its size cannot occur; the only hard stops are breakdowns (`MachineAvailability`) and a chain whose sink accepts nothing.
+2. **The Boolean as the swept volume.** A slice is cut in strips sized to about one minute at nameplate (about 170 bank m3 at 10,000 m3/h). The strip's Boolean is applied when the wheel starts it; its material is held in a bounded "in the wheel" store and released onto the face belt at the dig rate. The mass balance gets this term; it is at most one strip per excavator. The next strip starts only when the store is empty.
+3. **Dump plan with reserved room.** Each spreader gets a dump design (high dump and deep dump target surfaces from the dump bench and the repose angle) split into dump blocks along its track. The room of a block is the volume between the current ground and the target surface (measured, as `DumpRoomM3` does today). The spreader fills blocks in a planned order and shifts its track when the blocks it reaches from the current stand are full: the shift is planned from the room, not triggered by a failure. The dispatcher looks ahead: when the remaining reachable room divided by the inflow falls below the shift time plus a margin, the shift is scheduled and the Bandverteiler sends the flow to the other spreader during it. No dump surface rises above its target, so the 16.7 m mounds cannot form.
+4. **Admission at the plan level.** An excavator starts a block only if the dump plan has room reserved for its loose volume (bank x swell). Running out of room is then a plan-time event ("dump design full") with a cause, not a frozen machine.
+
+**What it removes.** Everything option B removes, plus full belts, freezes, the spreader's never-shift state and the mounds. "Blocked" is replaced by "rate-limited", which is a cause the UI can show (which sink limits which excavator).
+
+**Cost.** Four to six Sonnet sessions in three PRs (B's block plan and cutter; flow network; dump plan and dispatcher), an Opus review of the cutter argument and the flow solver's bounds, and two 240 h runs per PR.
+
+## 4. Comparison
+
+| | A reactive, tightened | B planned blocks | C blocks + flow + dump plan |
+|---|---|---|---|
+| Overhang refusals | fewer (grid grazing gone) | 0 by construction (backstop only) | 0 by construction |
+| Fins and noses | stay | gone (blocks tile the bench) | gone |
+| Bench above reach | found per strip during the run | found at plan time, shown | found at plan time, shown |
+| Full belt, frozen excavator | fewer | fewer | cannot arise (rate limit) |
+| Spreader never shifts, mounds | better trigger, no plan | as A | planned shifts, target surface |
+| Throughput | small gain | may fall where the plan finds the face unreachable | bounded by the real sink capacity, which is the honest number |
+| Cost | 1 session | 2 to 3 sessions | 4 to 6 sessions |
+
+## 5. Recommendation
+
+Option C, built in the order B (geometry), then the dump plan, then the rate network. Long-term reason: the owner's rule says an impossible state is never applied; A keeps checking after choosing and will keep finding new edge cases (the 15 % refusals came from exactly that pattern), while C makes the impossible states unreachable by the way the plan and the flow are built. The order puts the larger measured cause first: the spreaders stall 32 h and 90 h, so the dump plan moves more volume than any change at the excavator. Short-term argument for A: it is cheap and lowers the counts quickly, but it does not remove a class.
+
+## 6. Verification (pre-registered before any code)
+
+Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourly --machines --trace`, 10 km Hambach block, Auto defaults, 3 excavators, 2 spreaders), 24 h per push and 240 h before ready, each logging the commit and the canary result. Baseline: section 1 (6a9e3e8). Anomaly detectors: PR 2893. Invariants: I1-I10 of PR 2796 run in every recorded step.
+
+| Id | Check | Pass rule (C; B only the geometry rows) |
+|---|---|---|
+| V1 | Overhang refusals and `WorldOverhangColumns` | 0 refusals in 240 h (the backstop stays armed); 0 overhang columns |
+| V2 | Face fins | 0 hits of the face-fin detector, or each remaining hit explained as a block edge on the plan |
+| V3 | Plan coverage | every block above reach is reported at plan time; 0 strips skipped during the run |
+| V4 | Belt and store bounds | every belt flow at most its capacity and every store at most its size at every sub-step (asserted, not sampled) |
+| V5 | Spreaders | each spreader shifts at least once per its planned room; no dump surface above its target + 0.5 m; mound detector quiet |
+| V6 | Throughput | mined volume over 240 h at least 90 % of the baseline's 2.59 Mm3, or the shortfall named by a sink (dump design full, plan coverage) |
+| V7 | Mass balance | closes to the existing tolerance, with the new "in the wheel" term at most one strip per excavator |
+| V8 | Determinism | same commit, same seed: identical trace; the per-step check does not change the trace |
+
+**Kill rules.** Option C stops ("stopped, cause understood" or "not understood", per the project rule) if V6 fails with no sink named, or if the 240 h wall time exceeds twice the baseline's 27 minutes. Option B stops if the block plan cannot cover at least 80 % of the baseline's dug volume on Hambach with the default stands and no higher-bench stand helps.
+
+**Canaries.** (1) Geometry: a procedural tall face 10 m above the reach must be rejected at plan time and dug 0 m3; the 6a9e3e8 build on the same seed must show its known refusals (the detector sees the defect). (2) Flow: a spreader with zero room must drive its excavators' rate to 0 with V4 holding; a scratch patch that lets one belt run 10 % over capacity must fire V4. (3) Dump: the 52534b5 build (spreader on the pit floor at -205 m) must still fire the no-fill-room detector. (4) Mass balance: the vanishing-spoil scratch patch must fire the books detector.
+
+**Blind counter-review.** A separate session gets the traces and the pass table, not this note's conclusion, and argues against the verdict.
+
+## 7. Weak points and their status
+
+| Weak point | Status |
+|---|---|
+| Why the spreaders never shift is not fully diagnosed. Measured on the 240 h trace (step 0, 2026-12-15): the spreaders hardly travel along their belts. Absetzer_2 stays within 19 m in x at constant y for 240 h (phase alternates AdvancingAlongBelt and DumpingSlew); Absetzer_1 stays within 3 m for most samples (range 172 m by 145 m over the run). So almost all spoil is placed from one stand, which explains the mounds. Hypotheses for the cause: the along-belt traversability test (`IsBeltPointTraversable`) stops the travel, and the shift tests then fail on the spreader's own mounds or on the rim. | Partly measured; the cause in the code is not confirmed (observe-only; the owner's lane is changing the spreader code). The dump plan step starts by reproducing it on a 24 h run. |
+| The reach tolerance δ (wheel height above the nominal reach) is assumed at 0.5 m. | Open; needs a source or a geometry argument from the wheel radius. |
+| On Hambach, the existing faces may be higher than the default stands reach, so option B may honestly dig less until the plan adds stands on higher benches. | Open; V6 and the kill rule measure it. The pit design package's fit to the existing pit is the related open item. |
+| The "in the wheel" store shows the ground cut up to one minute before the material reaches the belt. | Accepted as a bounded lag (one strip per excavator, in the mass balance); the alternative, Booleans per sub-step, costs more Booleans. |
+| One strip per minute raises the Boolean count by about 4x over today's 300 to 1,100 m3 strips (37 ms each at 16 m chunks). | Estimated 240 h headless time about 1.5x to 2x; the kill rule bounds it. |
+| Surge store sizes, belt capacities and the dump target surfaces are assumptions, not published values. | Same status as `LIGNITE_MATERIAL_FLOW.md`; the time-model package calibrates throughput on public annual totals. |
+| Prior art is the public literature above; the two textbooks were not re-read in this session, and the Springer and ARENA papers were read as abstracts only. | Open; read before the flow solver design is frozen. |
+| One terrain, one seed, one build per canary. | Accepted for the demo; a second seed is part of V8. |
+
+## 8. Step B design (chosen option C, first step; prepared 2026-12-16 before code)
+
+**Block.** A stand gets a `CutBlock`: stand position, slew range `[axis - lo, axis + hi]`, inner clearance `rIn`, outer radius `rOut` = stand-off reach for one cut depth, bench floor `zFloor`, reach top `zReach` (stand + high window, at most `ExcavatorSpec.MaxBench`), slice floors from `zReach` down to `zFloor` in steps of at most 0.5 wheel diameter. Strips inside a slice are consecutive slew intervals (`StripEdges`); every strip after the first starts `StripOverlapRad` (0.003 rad, the planner's value) before its edge, inside ground the previous strip removed, so their union is the slice and nothing is left out. Neighbouring stands along the bench take their slew limits from the same plane, so blocks of one bench tile it.
+
+**Column cutter.** No new geometry: `ExactDigWorld.BuildCutter` with `window = reach top + δ + 1 m - floor` (`CutBlockPlan.ColumnWindow`); the reach check below guarantees that no ground in its footprint is higher than reach top + δ, so the top lies at least 1 m above all of it. Its top lies above all ground in the footprint, its sides are the radial planes and the inner cylinder (vertical), its outer face leans back at the batter (the remaining ground lies below that plane, so its face points up) and turns vertical where the 80 m batter run ends. A difference with this solid has no face from the cutter's top inside ground, so the roof test (`OverhangArea`) has nothing to find. The refusal stays as the backstop and is expected to fire 0 times.
+
+**Reach check (plan time).** `FootprintMaxZ(world, footprint)`: the highest ground in the cutter's plan footprint (the 2-degree polygon of `BuildCutter`), from the chunk meshes: the maximum over chunk vertices inside the polygon, the crossings of top-surface edges with the polygon edges, and the polygon corners. The top surface is piecewise linear, so its maximum over a polygon lies at one of these points; double arithmetic is enough against δ = 0.5 m. A block is accepted for a stand only if `FootprintMaxZ <= zReach + δ` for every slice footprint; otherwise its slices above `zReach` go to the plan as "needs a higher stand" (shown in the UI coverage layer) and the block is not attempted. Ground that rises during the run cannot happen inside a block (only digging changes it there; dumps are outside the pit) and is asserted.
+
+**What goes.** `ResolveSafeReachWithoutOverhang`, the 5 m retry after a refusal, `CertainlyOverhangs` for planning and the strip trim at 1,100 m3 (the strip size becomes a parameter of the flow step). These are in the code of PR 2896, so step B is wired after it merges; the block plan, the footprint maximum and their tests are new files and do not depend on it.
+
+**Pre-registered tests** (each with a hand mutant that must make it fail):
+
+| Id | Test | Mutant it must kill |
+|---|---|---|
+| B1 | Procedural ridge 1 mm above the old reach plane between two samples (the 181 grazing refusals of the 24 h run): column cutter cut is accepted, result has `OverhangArea` 0 and `WorldOverhangColumns` 0 | cutter top at floor + window (old rule) |
+| B2 | Strips of one slice: the sum of the removed volumes equals one cut of the whole slice to 1e-9 relative; no cell left above the slice floor in the footprint | gap of 1e-3 rad between strips; overlapping strips |
+| B3 | `FootprintMaxZ` against brute force (1 cm sampling plus all chunk vertices) on 50 random procedural terrains and footprints, including footprints across chunk seams | vertices only (no edge crossings); polygon without corners |
+| B4 | Tall face 10 m above `zReach`: block rejected at plan time, 0 m3 dug, the coverage layer lists the slice | check only the first slice |
+| B5 | Invariance: translation by whole chunks and a 500 m datum shift, a uniform 2^k scale of the whole scene (positions, heights, radii, δ) gives the same accepted blocks and volumes bit for bit | footprint maximum in world coordinates without a local origin |
+| B6 | Determinism: the block plan of a stand is the same in parallel and serial and on repeated runs | |
+| B7 | 24 h UI-matched Hambach run: 0 overhang refusals, 0 strips skipped mid-run, face-fin detector 0 hits or each hit on a block edge, mined volume per day reported against the baseline | (run check, section 6 V1 to V3) |
+
+Cost of the probes: B1 to B6 are procedural and well under 5 s each; B7 is the real-data run (27 minutes for 240 h, about 3 minutes for 24 h).
+
+### 8.1 Results of the first run (2026-12-16, before the wiring)
+
+Code: `demos/LigniteDesktop/CutBlockPlan.cs` (new file; it does not touch the cut loop of PR 2896), tests `CutBlockPlanTests` (net10.0, about 1 s each). B1, B3 and B4 pass as pre-registered. Three pre-registered rules were wrong and were changed after the first run; each change and its cause:
+
+| Id | Pre-registered | Result | Change |
+|---|---|---|---|
+| B2 | strips share their end angle bit for bit; volume equal to 1e-9 | strip 2 fell back to the grid (6 crossing pairs after the rounding): coplanar radial faces of neighbouring strips. With the planner's 0.003 rad overlap: clean, but 1.1e-5 more volume | overlap kept (`StripOverlapRad`); the volume bound is now the chord loss of a 2 degree segment (relative θ²/12 = 1.0e-4, one-sided: finer chords cut more). Both cutters are chord polygons; the 1e-9 ignored that |
+| B4 | the first slice is rejected | the upper slice's footprint ends before the face; the lower slice's batter reaches under it, so slice 1 is rejected | expectation corrected to slice 1; the block is rejected as pre-registered |
+| B5 | 2^k scale of the whole scene | not applicable: the store's grid is fixed at 1 m | translation by two chunks plus a 500 m datum shift; heights within one packing quantum (the stores pack over their own height range) |
+| B6 | parallel equals serial | dropped: the code has no parallel path (repeatability is checked in B3) | |
+
+Hand mutants, each of which makes at least one of these tests fail (8 of 8 killed): old cutter top, vertices only in the footprint maximum, no polygon corners, only the first slice checked, no strip overlap (fall-back), a gap of 0.01 rad between strips, reach tolerance ignored, footprint without the batter run.
+
+**Weakest point.** B7 (the 24 h Hambach run) is not done: it needs the wiring into the cut loop, which waits for PR 2896. All checks so far are procedural.
+
+### 8.2 Wiring into the cut loop (branch `claude/lignite-step-b-wiring`, on top of PR 2913)
+
+`MiningOptions.PlannedBlocks` (default on, passed through by the coordinator): when a terrace becomes active, the footprint of its whole sweep (widened by the strips' overlap and minimum half arc) is checked once with `FootprintMaxZ`. A reachable terrace is cut strip by strip with the column window and the full outer radius: no pullback, no retry. An unreachable terrace is skipped whole (`AutoExcavatorUnit.UnreachableTerraces`, also counted as skipped strips). A refusal can still happen only if the check missed ground; it then counts in `RefusedCuts` as the backstop. Off: the reactive pullback of PR 2913, unchanged. `TerrainDigBenchmark record --reactive` switches it off for A/B runs.
+
+**First real-data A/B** (master recorder `record --hours 6`, 6 km Hambach block, not the UI-matched 10 km run, one seed):
+
+| | planned blocks | reactive (PR 2913) |
+|---|---|---|
+| cuts | 91 | 784 |
+| refused / pulled back / pullback retries | 0 / 0 / 0 | 13 / 727 / 31 |
+| terraces skipped at plan time | 294 | 0 |
+| excavated | 26,921 m3 | 44,350 m3 |
+| overhang columns in the world | 0 | 0 |
+
+The planned path removes every refusal and pullback, but digs 39 % less. The cause is the weak point named in section 7: at most stands the face is taller than the reach, and the reactive path digs the toe of those faces in 727 pulled-back strips. Cutting the toe of a face taller than the bench design is what a block plan exists to prevent, so the difference is not a defect of the check; it means the plan needs stands on higher benches (or a pit design whose benches are at most the reach) before planned blocks can carry the output. Against the kill rule of section 6 (at least 80 % of the baseline volume, and no higher-bench stand helps) this is **not yet a kill**: 61 % fails the first half, and the higher-bench stand has not been tried.
+
+**Tests changed.** Four existing tests (`AutoExcavator_NeverDiggsFasterThanCapacity`, `Evaluate_WithAHalfRateTimeModel_...`, `Coordinator_GivesEveryExcavatorItsOwnTimeline_...`, `Excavators_StopWhenTheSpreadersCannotTakeMaterial_...`) dug the toe of a 120 m pit wall with a 24 m reach; their scenes now have a 20 m face, which keeps what they test (capacity, time model, interlock). The two pullback tests of PR 2913 set `PlannedBlocks = false`. New: `B7a` (reachable bench cut whole with 0 refusals and 0 pullbacks; cliff above the reach skipped and untouched; cliff only at the sweep's edge skipped; bench 0.2 m above the reach cut) and the coordinator pass-through test. 284 lignite tests pass.
+
+**Wiring mutants:** old window in the planned path, reach check ignored, no re-check after stepping down a terrace, footprint narrowed to a fifth of the sweep, coordinator dropping the switch: all killed. Survivor: the footprint without the strips' overlap and minimum half arc (0.009 rad, about 1 m at 116 m). It is below the 1 m grid: ground above the reach within that band also raises the interpolated surface inside the narrower footprint, so the procedural cases cannot separate it; the backstop refusal stays armed for it.
+
+### 8.3 Stands on a higher bench, H1 (pre-registered 2026-12-16 06:40 Berlin, before code)
+
+Decision: faces taller than the reach are worked from a higher bench (coordinator decision on the owner's card, recommended option; the owner can overrule). Cause seen in the code: `BuildAndStart` seeds each bench line on the steepest point of a slope and traces the contour through it, so the machine stands in the middle of a face whose top is far above its reach.
+
+**H1 (initial selection).** After the seed is chosen, it moves uphill along the terrain gradient in 10 m steps (at most 400 m) until the face it would cut fits the reach: the column-cutter footprint of a sweep of `SweepTotalDeg` facing uphill from the seed, with floor at the seed's ground and reach top at ground + `HighWindow`, holds no ground above reach top + δ (`CutBlockPlan.FootprintMaxZ`). The contour is traced through that point. If no step passes, the original seed is kept (and the plan-time check skips its terraces, as now). Re-planning during the run (H2: an excavator whose whole bench is unreachable moves to a higher bench by crawler travel on a ramp) is not part of H1.
+
+**Hypothesis.** Most of the 39 % shortfall comes from the initial bench lines: with H1, the planned path digs at least 80 % of the reactive path's volume in 6 h on the same block, with 0 refusals and 0 pullbacks.
+
+**Checks, fixed now.** (1) 6 h master recorder on the 6 km Hambach block, planned with H1 against the reactive run of section 8.2 (44,350 m3); the canary of the recorder must pass and the commit is logged. Pass: planned volume >= 80 % of 44,350 m3, refusals 0, overhang columns 0. (2) The same at 24 h (planned with H1 against reactive at 24 h, both run now). (3) Procedural test: a two-level scene (a 60 m face in front of a 20 m bench, reach 24 m) where the seed on the face moves up to the bench whose face fits; mutants: no move, move downhill, check without the tolerance.
+
+**Kill rule.** If (1) fails with the cause understood (for example: the raised lines stand on plateaus with little to dig, or they collide), H1 is stopped and the shortfall stays until H2; "cause not understood" means re-check first. A pass of (1) is not a validation of the design: it is one seed, one block and the non-UI recorder.
+
+**Results (2026-12-16, master recorder, 6 km Hambach block, canary OK, recorder logs commit f4a0683 plus the uncommitted fix below).**
+
+| run | cuts | refused | pulled back | terraces skipped | volume m3 |
+|---|---:|---:|---:|---:|---:|
+| (1) 6 h, H1 | 64 | 0 | 0 | 289 | 46,149 (104 % of 44,350) |
+| (2) 24 h, H1, before the fix | 315 | 8 | 0 | 675 | 202,450 |
+| (2) 24 h, reactive, before the fix | 2906 | 186 | 2532 | 0 | 211,759 |
+| (2) 24 h, H1, with the fix | 308 | 0 | 0 | 675 | 202,514 (95.6 %) |
+| (2) 24 h, reactive, with the fix | 2796 | 6 | 2602 | 0 | 211,803 |
+
+Bench raise steps on the three seeds: 2, 0, 1. Overhang columns in the world: 0 in every run.
+
+- (1) passes. (2) as measured first FAILED on the refusal count (8 against 0), with the volume share passing. Cause understood: the backstop in `ExactDigWorld.TryCut` judged the downward area of the whole result chunk, so sub-millimetre folds that earlier rounding repairs had committed (logged as `RepairFoldAreaM2`, not refused) refused every later cut through that chunk. A diagnostic run showed, for each refused cut, no ground above the cut top (footprint maximum about 4 m below the reach top) and a refused area equal to the downward area the chunks held before the cut.
+- Fix: `ExactDigWorld.NewOverhangArea` counts only result triangles that are not in the input chunk (same three vertex positions, same orientation; untouched triangles keep their vertices bit for bit because the result is the nearest double of each exact point). Test `OverhangRefusal_CountsOnlyTheRoofTheCutAdds_NotDownwardFacesAlreadyInTheChunk` (a 1e-2 m2 cave in the chunk stands in for a fold); mutants killed: old whole-chunk measure, no rotation to a canonical start vertex, every downward triangle counted. The roof tests (`ReachBelowTerrain_IsRefused...`, `CutUnderAHillside_IsRefused...`) still pass. The same fix cuts the reactive refusals from 186 to 6, and the 6 h recorded replay (`cuts-hambach-6h.csv`) from 31 to 18 refusals (0 fall-backs, 0 overhang columns).
+- (3) passes: `H1_SeedOnATallFace_MovesUpToTheBenchWhoseFaceFits` (seed on a 60 m face, one 10 m step onto the 100 m bench, footprint 8.7 m below the reach top; a bump 0.3 m above the reach top keeps the seed). Mutants killed: no move, move downhill, check without the tolerance.
+- Weak points: one seed and one block, non-UI recorder (the `--ui` recorder is on the 2883 test branch only); the planned path skips 675 terraces in 24 h and still digs 4.4 % less (faces that need H2); a pre-existing fold that the cutter splits counts as new roof area (not seen on Hambach); the folds themselves stay in the world (sub-millimetre, below the overhang-column check).
+
+**Correction (2026-12-16, integration PR 2926): H1 judged the wrong stand.** The check above put the stand on the seed, but `MiningPlan.Build` puts every pivot `StandOff` (about 90 m for the Bagger 288) downhill of the line traced through the seed. On the terraced test pit of PR 2796 the line moved up 90 to 130 m, so the stands landed on a berm whose footprint held the next bench: every terrace was skipped at plan time and no excavator dug. `RaiseToReachableBench` now takes `standOffM` and judges the stand in front of the line (test `H1_JudgesTheStandInFrontOfTheLine_NotTheLinePoint`).
+
+UI-matched 6 h run on the integration (10 km, `record --ui --hourly --machines`): with the fix 1862 cuts, 74,317 m3, 0 terraces skipped, 0 pulled back, 2 refused, 0 overhang columns, raise steps 9, 5, 4. Before: 40 cuts, 22,423 m3, 370 terraces skipped (raise steps 2, 0, 0). Reactive on the same build: 1274 cuts, 75,592 m3.
+
+**Keeping the narrowed check honest.** The backstop now leaves out downward faces the chunk already held, so those folds are logged instead: `DigCutRecord.OldFoldAreaM2` per cut (the area left out) and `ExactDigWorld.WorldFolds()` per run (triangles, chunks, plan area, largest triangle; printed by the recorder). The world state check I3 (`WorldOverhangColumns`, PR 2796) counts columns that cross the solid twice and does not use the cut-time measure, so it is unchanged by this fix; it does not see sub-millimetre folds either (they cross no cell's sample line).
+
+**UI-matched runs (24 h, recorder `--ui`: 10 km region, frame step 1/60 s x 40, exact dig, High cut, terraces bottom-to-top; flags ported from PR 2901).**
+
+| run | cuts | refused | pulled back | terraces skipped | volume m3 | folds in the world |
+|---|---:|---:|---:|---:|---:|---|
+| planned + H1 | 293 | 0 | 0 | 1185 | 102,091 (96.1 %) | 4247 triangles, 8.9e-10 m2 |
+| reactive | 2670 | 0 | 2514 | 0 | 106,286 | 15,701 triangles, 1.1e-3 m2 (largest 2.7e-4 m2) |
+
+Both runs stop digging after 17 h with the same pattern. This base has no dump-room fix (PR 2890 open), so this is most likely the known belt-full stall (spreaders full, interlock); not checked with machine states here. The reactive path's pullback strips leave about a million times more fold area than the planned column cuts.
+
+### 8.4 Re-planning to a higher bench, H2 (pre-registered 2026-12-16 07:30 Berlin, before code)
+
+Owner decision 2026-12-16 07:20 Berlin (card): faces taller than the reach are worked from a higher bench. H1 handles the start. H2 handles a bench that becomes unreachable during the run: in the 6 km 24 h run the planned path skips 675 terraces, and in the UI-matched run 1185.
+
+**H2.** An excavator re-plans when it finishes one whole pass along its bench (all stations, both directions) without cutting, and at least one terrace of that pass was skipped as unreachable. The new stand comes from `RaiseToReachableBench`, seeded at the current stand. The move to it is a crawler trip that must keep the travel contract of PR 2796 (invariant I1: crawler grade and cross slope within the limits, path on the ground). If no such path exists (the higher bench has no ramp), the excavator stays and the case is counted (`UnreachableBenchStops`). It never teleports.
+
+**Dependencies.** H2 changes `AutoMineCoordinator`, which PR 2913 (pullback) and PR 2796 (terrain-true travel, I1) both rewrite. H2 is built only on a base with both merged. Ramps belong to pit design. Without a ramp, H2 can only reach benches whose slope is within the crawler limit.
+
+**Hypothesis.** H2 brings the planned path to at least 100 % of the reactive path's volume over 24 h on the 6 km block, with 0 refusals, 0 I1 violations and 0 overhang columns.
+
+**Checks, fixed now.** (1) 24 h master recorder, 6 km, planned + H1 + H2 against reactive. (2) The same with `--ui` once the belt-full stall fix (PR 2890) is on the base; until then, UI runs stop at 17 h for both paths (section 8.3) and cannot judge H2. (3) A procedural test with a bench that runs out of reach after one pass and a higher bench linked by a slope within the crawler limit: the machine drives there and cuts. A second scene with a cliff and no ramp: the machine stays and the stop is counted. Mutants: no trigger, a trigger after any skipped terrace (re-planning thrash), a move without the I1 check.
+
+**Kill rule.** If (1) stays below 95 % because the needed benches have no ramp (`UnreachableBenchStops` > 0 on most machines), H2 stops and ramps go to the pit design step. "Cause not understood" means re-check first.
+
+## 9. Dump plan (second step of option C; pre-registered 2026-12-16 08:10 Berlin, before code)
+
+Started on its own branch after the owner's lane moved off the spreader PR (coordinator, 2026-12-16 07:24 Berlin). The base is PR 2890 (dump room, belt-full stall fix), which is not merged yet.
+
+### 9.1 Step 0: why the spreaders do not travel (confirmed)
+
+Reproduced on the UI-matched 24 h run (PR 2890 merged locally, planned blocks): Absetzer_2 stays between 36 and 54 m of its 420 m bench for 24 h; Absetzer_1 between 262 and 265 m of 285 m. A probe that counts why a travel step reverses (not committed) gives:
+
+| spreader | advances | reversed: own crawler path too steep | reversed: belt line too steep or off planum | reversed: bench end |
+|---|---:|---:|---:|---:|
+| Absetzer_1 | 902 | 413 | 0 | 414 |
+| Absetzer_2 | 713 | 223 | 0 | 0 |
+
+**Correction (2026-12-16 08:50 Berlin): the cause stated in the next paragraph is wrong for the start of the run.** A height profile along the belts and the crawler lines at t = 0 (before any dump) shows the crawler lines already off the planum. Absetzer_2: a +5.9 m bump at 75 m and a -12 m drop at 0-15 m, so its first 8 m look-ahead is over 11.5 deg either way. Absetzer_1 (deep dump): its whole crawler line lies 8 to 27 m below the planum, on the pit slope. A keep-clear band that keeps spoil off the track (built on the dump-plan branch) did not change the travel: Absetzer_2 stayed at 35-54 m of 420 m. The real cause is the dump bench layout: the belt line is chosen level, but the 45 m bridge puts the crawler line on unlevelled ground. Own spoil may add to this later in a run; that part is not measured. The superseded text follows.
+
+Superseded: the check on the spreader's own crawler path (`IsBeltPointTraversable`, the stand line `BridgeLengthM` beside the belt, 11.5 deg over at least 8 m) fails on spoil the spreader has just dumped, because the discharge point and the crawler line overlap on the dump side. The spreader reverses at its own mound, dumps again near the same place and builds the mound higher: a closed loop. Absetzer_1 also sits at the bench end, so it ping-pongs between the end and its mound.
+
+### 9.2 Design
+
+- **Dump blocks.** Each spreader's dump bench is split into blocks of 20 m along the belt. A block is the reach band on the dump side (between the boom's inner and outer discharge radius) minus a **crawler keep-clear band** (the spreader's own stand line plus half its track width plus a 5 m margin). The target surface is the planum plus the lift (high dump) or minus the depth (deep dump), limited by the repose angle from the band edge. The room of a block is the volume between the current ground and the target surface, measured on the grid like `DumpRoomM3`.
+- **By construction.** Spoil is placed only inside a block, never above its target surface. The keep-clear band is never filled, so a spreader cannot block its own path (closes 9.1), and no mound can rise above the design (closes the 16.7 m mounds of section 1).
+- **Fill order and travel.** The spreader fills the block in front of it until its room is below one batch, then travels to the next block with room, in its pass direction, and reverses at the bench end. Travel uses the crawler band, which stays at the planum.
+- **Planned shift.** When the room left within reach from the current track, divided by the measured inflow, falls below the shift time plus a margin, a track shift (Bandruecken, one reach width) is scheduled. During the shift the Bandverteiler sends the flow to the other spreader. If the dump design has no further track, the state "dump design full" is reported with its cause, instead of a frozen machine.
+- Admission of excavator blocks against reserved room is left to the rate-network step.
+
+**Amendment (2026-12-16 08:50 Berlin, after the correction in 9.1 and before any further code).** The design adds a layout rule: the dump bench is placed only where the whole band from the belt to the crawler line plus `TrackHalfWidthM` is within the crawler grade, and within 0.35 m of the planum after road fill (a spreader can fill up to the planum but cannot cut). Where no such line exists in the search area, "no dump bench site" is reported with its cause. The layout code is in `AutoMineCoordinator` (`RelocateSpreader`, `BuildLevelDumpBenchLine`), so this part waits for #2913 and #2796 like H2. The keep-clear band stays as the guard against own spoil. The checks below are unchanged.
+
+### 9.3 Checks, fixed now
+
+1. **UI-matched 24 h and 240 h** (`record --ui`, PR 2890 base, planned blocks). Pass if all of these hold:
+   - each spreader's travel covers at least 80 % of its bench length in every full pass;
+   - max over dump areas of (ground minus target) is at most 0.35 m (the existing room tolerance);
+   - the crawler keep-clear band stays within 0.35 m of the planum;
+   - stalled spreader time is at most 1 % of the run, unless "dump design full" is reported with its cause;
+   - excavated volume is at least the 2890 baseline (224,137 m3 at 24 h, section 8.3);
+   - mass balance closes.
+2. **Procedural test.** On a straight 400 m dump bench, 60,000 m3 bank is fed at nameplate rate. The spreader must pass the whole bench, no cell may rise above its target, and the crawler band must stay at the planum. A second scene with a short bench must schedule a shift before the room runs out, and route the flow to the other spreader during it.
+3. **Mutants:**
+   - keep-clear band width 0 (the loop of 9.1 must come back);
+   - target surface ignored;
+   - shift never scheduled;
+   - block room not updated after a dump.
+
+**Kill rule.** If check 1 fails with the cause understood (for example, the dump benches the auto layout makes are too short for one pass per shift), the dump plan stops at that point and the layout goes to pit design. "Cause not understood" means re-check first. A pass of check 1 is one layout, one region, and the recorder.

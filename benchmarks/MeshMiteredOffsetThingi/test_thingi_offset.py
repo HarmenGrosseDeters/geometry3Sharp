@@ -30,6 +30,11 @@ class Plan(unittest.TestCase):
         cs = self.cases(ids=["137707", "5", "137707"], count=1, max_tris=12)
         self.assertEqual([c["id"] for c in cs], ["137707"] * 4 + ["5"] * 4)
 
+    def test_variants_multiply_the_cases_and_name_the_order(self):
+        cs = self.cases(ids=["5"], variants=[("master", 0), ("B", 0), ("B", 1)], modes=["Outward"], fractions=["0.02"])
+        self.assertEqual([c["case"] for c in cs], ["5-Outward-0.02-master-p0", "5-Outward-0.02-B-p0", "5-Outward-0.02-B-p1"])
+        self.assertEqual([(c["variant"], c["perm"]) for c in cs], [("master", 0), ("B", 0), ("B", 1)])
+
     def test_max_tris_is_respected(self):
         self.assertTrue(all(c["tris"] <= 500 for c in self.cases(max_tris=500)))
 
@@ -54,6 +59,22 @@ class Summary(unittest.TestCase):
         self.assertIn("| Outward | 0.02 | 5 | 1 | 1 | 1 | 1 | 1 | 25.0 | 25.0 | 25.0 |", s)    # rates over the 4 cases that are not empty
         self.assertIn("oracle-fail / Success / # violations at #d", s)                           # numbers are masked: classes group
         self.assertEqual(s.count("| 1 | 100 |"), 0)                                              # an ok case is not listed
+
+    def test_variant_rows_give_failures_over_the_orders(self):
+        def row(v, p, verdict):
+            return {"case": f"1-Outward-0.02-{v}-p{p}", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 10, "variant": v, "perm": p, "verdict": verdict, "status": "Success" if verdict == "ok" else "Failed"}
+        rows = [row("master", 0, "refused"), row("master", 1, "ok"), row("master", 2, "refused"), row("B", 0, "ok"), row("B", 1, "ok"), row("B", 2, "refused")]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "o.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(t.summary([p]), 0)
+        s = out.getvalue()
+        self.assertIn("| B | 3 | 2 | 1 | 33.3 |", s)
+        self.assertIn("| master | 3 | 1 | 2 | 66.7 |", s)
+        self.assertIn("| 1 | Outward | 0.02 | 1/3 | 2/3 |", s)        # B, master (columns sorted by name)
 
 class Log(unittest.TestCase):
     def test_rows_are_read_from_a_job_log(self):

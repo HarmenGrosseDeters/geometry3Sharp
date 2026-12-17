@@ -368,6 +368,7 @@ static partial class Program
             var s = make();
             bool ok = s.Compute();
             row[name + "_ms"] = sw.ElapsedMilliseconds;
+            if (s.RetriedOnSelfIntersections) row[name + "_retried_si"] = true;      // (#2665) the half-cell rerun of the self-intersection check
             bool overBudget = sw.Elapsed.TotalSeconds > budgetS;
             if (!ok || s.Result == null) {
                 row[name + "_reason"] = Head(s.ResultReason);
@@ -391,6 +392,38 @@ static partial class Program
             }
             var s2 = make();
             if (s2.Compute() && s2.Result != null && !SamePositions(res, s2.Result)) Defect(name + "_not_deterministic", 1);
+            if (name == "plain") plainCell = s.UsedCellSize;
+        }
+        if (defects.Count > 0) ContourDiagnostics(mesh, diag, plainCell);
+    }
+
+    // (#2665) for a case with a defect: the wall thickness of the input against the cell of the 64 grid (min and 5th percentile of the vertex thickness over the cell),
+    // and the same contouring at 128 cells and at 64 without the cleanup: status, not-clean reason, IoU and certificate status of each. Numbers only.
+    static double plainCell;
+    static void ContourDiagnostics(DMesh3 mesh, double diag, double cell)
+    {
+        try {
+            var wt = new MeshWallThickness(mesh) { ComputeTriangles = false };
+            if (wt.Compute() && wt.VertexThickness != null && cell > 0) {
+                var t = wt.VertexThickness.Where(x => x > 0 && !double.IsInfinity(x) && !double.IsNaN(x)).OrderBy(x => x).ToArray();
+                if (t.Length > 0) {
+                    row["diag_cell"] = cell; row["diag_thick_min_over_cell"] = t[0] / cell;
+                    row["diag_thick_p05_over_cell"] = t[(int)(0.05 * (t.Length - 1))] / cell; row["diag_thick_p50_over_cell"] = t[t.Length / 2] / cell;
+                }
+            }
+        } catch (Exception e) { row["diag_thick_error"] = Head(e.GetType().Name); }
+        foreach (var (tag, res, adaptive, cleanup) in new[] { ("r128_plain", 128, false, true), ("r128_adaptive", 128, true, true), ("r64_nocleanup_plain", 64, false, false), ("r64_nocleanup_adaptive", 64, true, false) }) {
+            try {
+                var s = new MeshWindingNumberSolidify(mesh) { GridResolution = res, Adaptive = adaptive, ComputeTopologyCertificate = adaptive, CleanupResult = cleanup, CancelF = Deadline(budgetS) };
+                var sw = Stopwatch.StartNew();
+                bool ok = s.Compute();
+                row["diag_" + tag + "_ms"] = sw.ElapsedMilliseconds;
+                if (!ok || s.Result == null) { row["diag_" + tag + "_reason"] = Head(s.ResultReason); continue; }
+                row["diag_" + tag + "_tris"] = s.Result.TriangleCount;
+                row["diag_" + tag + "_not_clean"] = Head(MeshRobustRepair.NotCleanReason(s.Result, true));
+                row["diag_" + tag + "_iou"] = MeshRepairMetrics.VolumeIoU(mesh, s.Result, out double _m, out double _e, 20000, 1);
+                if (adaptive) row["diag_" + tag + "_cert"] = s.TopologyCertificateStatus.ToString();
+            } catch (Exception e) { row["diag_" + tag + "_error"] = Head(e.GetType().Name); }
         }
     }
 

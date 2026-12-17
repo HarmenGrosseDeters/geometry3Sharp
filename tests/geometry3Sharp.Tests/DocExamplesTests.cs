@@ -17,6 +17,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class DocExamplesTests
     {
+
         [Fact]
         public void EveryExample_IsTestedAndLinked()
         {
@@ -1691,6 +1692,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, part.ParallelVsSerialBitMismatches);
             Assert.Equal("", part.PartitionedNotCleanReason);
             Assert.True(part.PartitionedParallelMs > 0);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsParametricBracket()
+        {
+            var solid = LightweightPartShowcaseExample.BuildParametricBracket();
+            Assert.Equal("", solid.CleanReason);
+            Assert.Equal(340, solid.Triangles);
+            Assert.InRange(solid.Volume, 45434.775, 45434.785);
+        }
+
+        [Fact]
+        public void SiteModelShowcaseExample_GradesUtmSiteAndTetrahedralizesSubsurface()
+        {
+            var grading = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
+            Assert.False(grading.LocalFrameFallback);
+            Assert.True(grading.UsedLocalOrigin != Vector2d.Zero);
+            Assert.Equal(3, grading.BreaklineSegments);
+            Assert.Equal(0, grading.TerrainDiffBeforeOverlaps);
+            Assert.Equal(0, grading.TerrainDiffAfterOverlaps);
+            Assert.Equal(0, grading.PadDiffAfterOverlaps);
+            Assert.Equal("", grading.ExistingSolidCleanReason);
+            Assert.Equal("", grading.DesignSolidCleanReason);
+            Assert.True(grading.ExactBooleanCutVolume > 50.0);
+            Assert.True(grading.ExactBooleanFillVolume > 50.0);
+            Assert.True(Math.Abs(grading.SlopeDiffCutVolume - grading.SlopeDesignCutVolume) <= 1e-8 * grading.SlopeDesignCutVolume);
+            Assert.True(Math.Abs(grading.SlopeDiffFillVolume - grading.SlopeDesignFillVolume) <= 1e-8 * grading.SlopeDesignFillVolume);
+            Assert.True(grading.CutVolumeRelativeDiff < 1e-4);
+            Assert.True(grading.FillVolumeRelativeDiff < 1e-4);
+
+            var tets = SiteModelShowcaseExample.TetrahedralizeSubsurfaceGround(grading.DesignSolid);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
+            Assert.True(tets.TetCount > 0);
+            Assert.Equal(0, tets.InvertedTetCount);
+            Assert.Contains("$MeshFormat", tets.Msh41Text);
         }
 
         [Fact]

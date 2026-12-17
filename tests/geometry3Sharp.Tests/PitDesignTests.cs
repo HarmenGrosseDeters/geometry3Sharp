@@ -93,7 +93,9 @@ namespace geometry3Sharp.Tests
             Assert.True(design.BermWidthM >= design.P.Spec.MinBerm);
         }
 
+        // Slow: 3.7 s alone (several pit designs) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Design_RefusesWhatTheMachineCannotWorkOrTheBeltCannotClimb()
         {
             Assert.Contains(Make(tweak: p => p.BermWidthM = 50).Issues, i => i.Contains("below the working minimum"));
@@ -265,7 +267,9 @@ namespace geometry3Sharp.Tests
             Assert.All(model.Blocks, k => Assert.True(k.VolumeBankM3 > 0));
         }
 
+        // Slow: 5.2 s alone (the pit design three times, in three frames) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Volumes_AreInvariantUnderTranslationAndRotation()
         {
             const double cell = 10;
@@ -449,6 +453,353 @@ namespace geometry3Sharp.Tests
                 Assert.True(c.BenchLine.Count >= 2 && c.Stations.Count > 0, $"block {any.Id} bench {any.Bench} band {any.Band}");
             }
             Assert.True(usable > model.Blocks.Count / 2);
+        }
+
+        [Fact]
+        public void PlanAdapter_GivesOneCandidatePerMachine_FromTheirFirstScheduledBlocks()
+        {
+            var (design, model) = PrecedenceCase();
+            var machines = Enumerable.Range(0, 3).Select(i => new ExtractionMachine { RateBankM3PerHour = 4000 }).ToList();
+            var sched = ExtractionScheduler.Run(model, machines, 240);
+            var opt = PitPlanAdapter.ToOptimizationResult(model, sched, 3);
+            Assert.InRange(opt.SelectedBenches.Count, 1, 3);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.CoalBankM3), opt.CoalBankM3, 6);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.OverburdenBankM3), opt.OverburdenBankM3, 6);
+            // every candidate is the candidate of the first block its machine starts
+            for (int m = 0; m < 3; ++m) {
+                var first = sched.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH).Select(i => model.ToBenchCandidate(model.Blocks[i.Block])).FirstOrDefault(c => c != null);
+                if (first == null) continue;
+                Assert.Contains(opt.SelectedBenches, c => c.BenchLine[0] == first.BenchLine[0] && c.BenchLine[^1] == first.BenchLine[^1]);
+            }
+            Assert.Equal(0, PitPlanAdapter.ToOptimizationResult(model, sched, 0).SelectedBenches.Count);
+        }
+
+        static (DgmTileStore store, PitPlanAdapterCase c) AutoModeCase(DigMode mode)
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 80, tiles: 1, digMode: DigMode.HeightGrid);
+            store.CarveSector(512, 512, 0, Math.PI, Math.PI, 0, 200, 50, 30, 0.8, out _);          // an existing pit so the coordinator finds a pit mask
+            store.DigMode = mode;
+            var design = PitDesign.Create(PitFloor.Ellipse(512, 512, 160, 160, 48), new PitDesignParameters { BenchCount = 1, FloorZ = 50 });
+            Assert.True(design.Valid, string.Join("; ", design.Issues));
+            var model = PitBlockModel.Build(design, (x, y) => store.SampleHeight(x, y), 112, 112, 912, 912, 25, 60, 200, PitGeology.Classifier(store));
+            var sched = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 3000 }, new ExtractionMachine { RateBankM3PerHour = 3000 } }, 48);
+            return (store, new PitPlanAdapterCase { Design = design, Model = model, Opt = PitPlanAdapter.ToOptimizationResult(model, sched, 2) });
+        }
+
+        sealed class PitPlanAdapterCase { public PitDesign Design; public PitBlockModel Model; public OptimizationResult Opt; }
+
+        [Fact]
+        [Trait("Category", "Slow")]   // exact booleans cost about 50 ms per cut; ten coordinator steps are the least that dig under a bench
+        public void AutoMode_StartedFromThePitDesignsBenchStack_DigsExactlyWithoutUndercuts()
+        {
+            var (store, c) = AutoModeCase(DigMode.ExactBoolean);
+            Assert.NotEmpty(c.Opt.SelectedBenches);
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            string msg = coord.StartOptimized(store, net, c.Opt, 1);
+            Assert.True(coord.IsActive, msg);
+            Assert.Equal(c.Opt.SelectedBenches.Count, coord.Excavators.Count);                     // one excavator per bench candidate of the design
+            double dugBefore = store.ExcavatedM3;
+            for (int i = 0; i < 10; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            var applied = store.DigLog.Where(r => !r.Refused).ToList();
+            double exact = applied.Sum(r => r.ExactRemovedM3);
+            Assert.True(store.ExcavatedM3 > dugBefore, "auto mode dug nothing after the start");
+            Assert.True(applied.Count > 0 && exact > 0, $"no exact cut was applied: exact {store.ExactCuts} refused {store.RefusedCuts} unreach {store.UnreachableStrips}");
+            Assert.True(applied.Count >= store.RefusedCuts, $"most cuts were refused ({store.RefusedCuts} refused, {applied.Count} applied): the design's benches are out of the wheel's reach");
+            Assert.Equal(0, store.FallbackCuts);
+            // a refused cut changed nothing (the rule: impossible states are refused, never applied); every cut that was applied is clean, and the world has no overhang
+            Assert.All(applied, r => Assert.True(r.Clean, r.ToString() + " " + r.Reason));
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+
+        [Fact]
+        public void OffsetInward_ShrinksAConvexPolygonByTheDistance_AndEmptiesItWhenTooLarge()
+        {
+            var sq = new List<(double X, double Y)> { (0, 0), (100, 0), (100, 60), (0, 60) };
+            var inner = PitFit.OffsetInward(sq, 10);
+            Assert.NotNull(inner);
+            var fl = new PitFloor(inner, 50, 30);
+            Assert.Equal(-20, fl.SignedDistance(50, 30), 6);                                         // 60 wide, 20 deep after 10 m on each side: distance of the centre to the new edges
+            Assert.Equal(0, fl.SignedDistance(10, 30), 6);
+            Assert.Equal(0, fl.SignedDistance(90, 30), 6);
+            Assert.Null(PitFit.OffsetInward(sq, 30));                                                // 60 m wide: nothing left at 30 m
+            Assert.Null(PitFit.OffsetInward(sq, 31));
+        }
+
+        [Fact]
+        public void Fit_NarrowingDesign_PutsTheFloorInsideTheRim_AndTheBenchesFromTheRimLevel()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            // a wide, deep bowl so that the stair fits inside the rim
+            double Wide(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+            var n = PitFit.FromTerrain(Wide, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520, narrowDown: true);
+            Assert.True(n.Floor != null, n.Note);
+            Assert.Equal(-520, n.DesignFloorZ, 9);
+            Assert.True(n.ContourLevel > -400 && n.UncappedBenchCount >= 4);
+            Assert.Equal((int)Math.Ceiling((n.ContourLevel - n.DesignFloorZ) / p.BenchHeightM), n.UncappedBenchCount);
+            // the floor lies the stair's run inside the rim of the bowl at that level
+            double rimR = Math.Sqrt((n.ContourLevel + 400) / 0.00002);
+            var design = PitDesign.Create(n.Floor, new PitDesignParameters { FloorZ = n.DesignFloorZ, BenchCount = n.BenchCount });
+            double run = (n.UncappedBenchCount - 1) * design.CycleM + design.WallRunM;
+            double maxR = n.Floor.Vertices.Max(v => Math.Sqrt((v.X - 3000) * (v.X - 3000) + (v.Y - 3000) * (v.Y - 3000)));
+            Assert.InRange(maxR, rimR - run - 3 * cell, rimR - run + 3 * cell);
+        }
+
+        static double WideBowl(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+
+        [Fact]
+        public void Fit_Narrowing_SamplesTheSeamBaseOverTheFloor_NotAtTheCentre_AndIgnoresNonFiniteSamples()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            // a seam that dips toward +x: the deepest base over the floor lies at its +x end
+            var dip = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520 - 0.05 * (x - 3000), narrowDown: true);
+            Assert.NotNull(dip.Floor);
+            double minOver = dip.Floor.Vertices.Min(v => -520 - 0.05 * (v.X - 3000));
+            Assert.True(dip.DesignFloorZ <= minOver + 1e-6, $"design floor {dip.DesignFloorZ} not at or below the seam base over the floor {minOver}");
+            Assert.True(dip.DesignFloorZ < -520 - 1);                                               // deeper than the centre value
+            Assert.True(dip.UncappedBenchCount * p.BenchHeightM >= dip.ContourLevel - dip.DesignFloorZ - 1e-9);   // the stair reaches the rim
+            // a NaN base at part of the floor does not poison the result
+            var nan = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => x < 2900 ? double.NaN : -520, narrowDown: true);
+            Assert.NotNull(nan.Floor); Assert.True(double.IsFinite(nan.DesignFloorZ));
+            // a NaN base at the centre means no seam: no narrowing
+            var none = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN, narrowDown: true);
+            Assert.True(double.IsFinite(none.DesignFloorZ) || none.Floor == null);
+        }
+
+        [Fact]
+        public void Fit_Narrowing_NeverRaisesTheFloorAboveTheRim_AndRefusesRimsThatLeaveTheWindow()
+        {
+            const double cell = 25; var p = new PitDesignParameters();
+            var above = PitFit.FromTerrain(WideBowl, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -100, narrowDown: true);
+            Assert.NotNull(above.Floor);
+            Assert.Equal(above.ContourLevel, above.DesignFloorZ, 9);                                // a seam base above the rim level: the floor stays at the rim
+            // a seam so deep that no rim inside the 4 km window can hold the stair: no floor, instead of a rim that is cut by the window
+            var deep = PitFit.FromTerrain(WideBowl, 1000, 1000, 5000, 5000, cell, p, 0.9, 0.9, (x, y) => -1000, narrowDown: true);
+            Assert.Null(deep.Floor);
+            Assert.Contains("holds the machine", deep.Note);
+        }
+
+        [Fact]
+        public void SlopeSizing_FsGrowsWithTheBerm_FallsWithPorePressure_AndAnInvalidDesignHasNoFs()
+        {
+            var p = new PitDesignParameters();
+            Func<double, int> sand = z => 1;
+            double f90 = PitSlopeSizing.CriticalFs(p, 90, -300, 300, sand, 0.25, 8), f130 = PitSlopeSizing.CriticalFs(p, 130, -300, 300, sand, 0.25, 8);
+            Assert.True(f90 > 1 && f130 > f90, $"Fs {f90:F2} at 90 m, {f130:F2} at 130 m");
+            Assert.True(PitSlopeSizing.CriticalFs(p, 130, -300, 300, sand, 0.6, 8) < f130);
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 40, -300, 300, sand, 0.25)));        // berm narrower than the ramp: no design, no Fs
+            var steepBelt = new PitDesignParameters { BeltMaxGradeDeg = 10 };
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(steepBelt, 90, -300, 300, sand, 0.25, 8)));   // slope belts steeper than 10 degrees (30 m per 61.5 + 90 m is 11.2): the design refuses, no Fs
+        }
+
+        [Fact]
+        public void SlopeSizing_UsesTheCallersParameters_NotDefaults()
+        {
+            var p = new PitDesignParameters { BeltMaxGradeDeg = 10.0 };
+            Func<double, int> sand = z => 1;
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 90, -300, 300, sand, 0.25, 8)));      // 30 m per (61.5 + 90) m is 11.2 degrees: refused at a 10 degree belt limit of the caller
+            Assert.False(double.IsNaN(PitSlopeSizing.CriticalFs(new PitDesignParameters(), 90, -300, 300, sand, 0.25, 8)));   // valid at the default 16
+        }
+
+        [Fact]
+        public void SlopeSizing_MinBerm_IsTheBeltGradeLimitWhenTheSlopeIsStable_AndNaNWhenNoBermHolds()
+        {
+            var p = new PitDesignParameters();
+            Func<double, int> sand = z => 1;
+            double fs;
+            Assert.Equal(p.RampWidthM, PitSlopeSizing.MinBerm(p, -300, 300, sand, 1.25, 0.25, out fs, 8), 9);   // stable and belts easy at 26 degrees: only the ramp width bounds the berm
+            Assert.True(fs >= 1.25);
+            var steep = new PitDesignParameters { BeltMaxGradeDeg = 10 };                           // belts limited to 10 degrees: the belt grade bounds the berm
+            double berm = PitSlopeSizing.MinBerm(steep, -300, 300, sand, 1.25, 0.25, out fs, 8);
+            double beltLimit = steep.BenchHeightM / Math.Tan(10 * Math.PI / 180.0) - steep.BenchHeightM / Math.Tan(steep.BatterDeg * Math.PI / 180.0);
+            Assert.InRange(berm, beltLimit - 0.5, beltLimit + 1.0);
+            Assert.True(fs >= 1.25);
+            Assert.True(double.IsNaN(PitSlopeSizing.MinBerm(p, -300, 300, sand, 50.0, 0.25, out _, 8)));   // no berm holds Fs 50
+        }
+
+        [Fact]
+        public void SlopeSizing_TheCriticalFsIsTheMinimumOverTheNineSurfaces()
+        {
+            var p = new PitDesignParameters();
+            double fs = PitSlopeSizing.CriticalFs(p, 130, -300, 300, z => 1, 0.25, out var per, 8);
+            Assert.Equal(9, per.Length);
+            Assert.All(per, v => Assert.True(!double.IsNaN(v) && v > 0));
+            Assert.Equal(per.Min(), fs, 12);
+            Assert.True(per.Max() > per.Min() * 1.05, "the surfaces differ, so a maximum or a first-surface mutant is visible");
+        }
+
+        [Fact]
+        public void BenchFs_MatchesTheCulmannHeightOfAnUndrainedClay_AndFallsWithPorePressureAndBatter()
+        {
+            // phi = 0, ru = 0: planar failure at psi = beta/2 gives the Culmann critical height Hc = 4 c sin(beta) cos(phi) / (gamma (1 - cos(beta - phi))): Fs = 1 at h = Hc
+            double c = 25, gamma = 20.5, beta = 38.0, b = beta * Math.PI / 180.0;
+            double hc = 4 * c * Math.Sin(b) / (gamma * (1 - Math.Cos(b)));
+            Assert.InRange(PitSlopeSizing.BenchFs(hc, beta, gamma, c, 0, 0), 0.99, 1.01);
+            Assert.True(PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.25) < PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.0));
+            Assert.True(PitSlopeSizing.BenchFs(30, 50, gamma, 4, 33, 0.0) < PitSlopeSizing.BenchFs(30, 30, gamma, 4, 33, 0.0));
+            Assert.True(PitSlopeSizing.BenchFs(30, 25, gamma, 4, 33, 0.0) > 1.25);                    // a flat face in sand holds
+            Assert.InRange(PitSlopeSizing.BenchFs(30, 38, 20, 4, 33, 0.25), 0.80, 0.84);               // pinned (pore term: mean depth half its maximum; peak would give 0.46)
+            double phiR = 33 * Math.PI / 180.0, hc2 = 4 * 10 * Math.Sin(b) * Math.Cos(phiR) / (20 * (1 - Math.Cos(b - phiR)));   // Culmann with friction
+            Assert.InRange(PitSlopeSizing.BenchFs(hc2, beta, 20, 10, 33, 0), 0.99, 1.01);
+            Assert.True(double.IsPositiveInfinity(PitSlopeSizing.BenchFs(0, 38, 20, 4, 33, 0)));
+        }
+
+        [Fact]
+        public void TheDefaultDesignHoldsItsBenchFaces_AndTheDemosSteepExcavatorBatterIsRefusedByDefault()
+        {
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            var def = PitDesign.Create(floor, new PitDesignParameters { BenchCount = 3, FloorZ = -300 });
+            Assert.True(def.Valid, string.Join("; ", def.Issues));                                  // 26 degrees: weakest in-situ layer, wet, Fs 1.36
+            var steep = PitDesign.Create(floor, new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 });   // no BenchFs given: the default check applies
+            Assert.False(steep.Valid);
+            Assert.Contains(steep.Issues, i => i.Contains("unstable"));
+        }
+
+        [Fact]
+        public void TheDefaultBenchCheck_IsTheLeastFavourableOfTheInSituClasses_SandDecides()
+        {
+            var def = PitSlopeSizing.DefaultBenchFs(new PitDesignParameters());
+            var g = SlopeStability3D.LayerPropsForClass(1);                                            // sand: the weakest face at every angle checked
+            Assert.Equal(PitSlopeSizing.BenchFs(30, 28, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, 0.25), def(-300, 28), 12);
+            Assert.InRange(def(-300, 28), 1.23, 1.25);                                                 // below 1.25 at 28 degrees: only sand (class 1) fails there, the others hold
+            for (int c = 0; c <= 3; ++c) { var h = SlopeStability3D.LayerPropsForClass(c); Assert.True(def(-300, 26) <= PitSlopeSizing.BenchFs(30, 26, h.UnitWeightKNPerM3, h.CohesionKPa, h.FrictionDeg, 0.25) + 1e-12); }
+        }
+
+        [Fact]
+        public void StableFaceDeg_IsTheSteepestHoldingAngle_PerMaterialAndHeight()
+        {
+            double sand30 = PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 1.25);
+            Assert.Equal(27.5, sand30, 9);                                                       // sand, wet, 30 m: Fs 1.298 at 27, 1.241 at 28, so the 0.5 degree grid gives 27.5 (below 1.25 from 28)
+            Assert.True(PitSlopeSizing.BenchFs(30, sand30, 20, 4, 33, 0.25) >= 1.25 && PitSlopeSizing.BenchFs(30, sand30 + 0.5, 20, 4, 33, 0.25) < 1.25);
+            Assert.True(PitSlopeSizing.StableFaceDeg(10, -300, z => 1, 0.25, 1.25) > sand30);      // a lower face holds a steeper angle
+            Assert.True(PitSlopeSizing.StableFaceDeg(30, -300, z => 3, 0.25, 1.25) > sand30);      // lignite is stronger than sand
+            Assert.Equal(0, PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 50.0));           // nothing holds Fs 50
+        }
+
+        [Fact]
+        public void DumpAndFillFaces_HaveTheirOwnStableAngle_BelowThatOfInSituSand()
+        {
+            double dump30 = PitSlopeSizing.DumpFaceDeg(30);
+            Assert.Equal(25.5, dump30, 9);                                                          // class 4 (c 6 kPa, phi 27): Fs 1.249 at 26, 1.30 at 25.5
+            Assert.True(dump30 < PitSlopeSizing.StableFaceDeg(30, -300, z => 1, 0.25, 1.25));      // flatter than sand (27.5)
+            Assert.True(PitSlopeSizing.DumpFaceDeg(10) > dump30);                                   // a lower dump face holds a steeper angle
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            var onDump = new PitDesignParameters { BenchCount = 2, FloorZ = -300 };                // the in-situ default batter of 26 degrees
+            Assert.True(PitDesign.Create(floor, onDump).Valid);                                     // in-situ ground holds it
+            onDump.BenchFs = PitSlopeSizing.DumpBenchFs(onDump);
+            var refused = PitDesign.Create(floor, onDump);
+            Assert.False(refused.Valid);                                                            // the same faces on made ground do not
+            Assert.Contains(refused.Issues, i => i.Contains("unstable"));
+            var flat = new PitDesignParameters { BenchCount = 2, FloorZ = -300, BatterDeg = dump30 };
+            flat.BenchFs = PitSlopeSizing.DumpBenchFs(flat);
+            Assert.DoesNotContain(PitDesign.Create(floor, flat).Issues, i => i.Contains("unstable"));
+        }
+
+        [Fact]
+        public void AnUnstableBenchFace_IsRefused_ByTheDesign()
+        {
+            var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            Func<double, int> sand = z => 1;
+            p.BenchFs = PitSlopeSizing.BenchFsFunction(p, sand, 0.25);
+            var bad = PitDesign.Create(floor, p);                                                        // 30 m face at 38 degrees in wet sand: Fs below 1
+            Assert.False(bad.Valid);
+            Assert.Contains(bad.Issues, i => i.Contains("unstable"));
+            double a = PitSlopeSizing.MaxStableBatter(p, -300, 3, sand, 0.25, 1.25);
+            Assert.InRange(a, 10, 37);                                                                    // flatter than the 38 degree default
+            var ok = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = Math.Max(a, 10) };
+            ok.BenchFs = PitSlopeSizing.BenchFsFunction(ok, sand, 0.25);
+            Assert.DoesNotContain(PitDesign.Create(floor, ok).Issues, i => i.Contains("unstable"));
+            // layered ground: strong lignite below -270 holds, sand above does not: the bench at the toe -300 is lignite (middle -285), the bench from -270 is sand (middle -255):
+            // looking at the toe height, only the bottom bench or only the first bench would miss the sand benches
+            var layered = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
+            Func<double, int> layers = z => z < -270 ? 3 : 1;   // lignite (c 45 kPa, phi 30) below, sand above
+            layered.BenchFs = PitSlopeSizing.BenchFsFunction(layered, layers, 0.25);
+            Assert.Contains(PitDesign.Create(floor, layered).Issues, i => i.Contains("unstable"));
+            Assert.Contains("bench 2", PitDesign.Create(floor, layered).Issues.First(i => i.Contains("unstable")));            // the lignite bench 1 passes, the sand bench 2 is the first refused
+            double aLayered = PitSlopeSizing.MaxStableBatter(layered, -300, 3, layers, 0.25, 1.25);
+            Assert.True(aLayered <= PitSlopeSizing.MaxStableBatter(layered, -300, 1, layers, 0.25, 1.25));
+            Assert.True(aLayered < 38 && PitSlopeSizing.MaxStableBatter(layered, -300, 1, layers, 0.25, 1.25) >= 28);          // the lignite bench alone holds more than the sand ones
+            // a NaN factor of safety is refused, not passed
+            var nanp = new PitDesignParameters { BenchCount = 2, FloorZ = -300 };
+            nanp.BenchFs = (zToe, deg) => double.NaN;
+            Assert.Contains(PitDesign.Create(floor, nanp).Issues, i => i.Contains("unstable"));
+            var clay = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
+            clay.BenchFs = PitSlopeSizing.BenchFsFunction(clay, z => 2, 0.0);
+            Assert.DoesNotContain(PitDesign.Create(floor, clay).Issues, i => i.Contains("unstable"));   // dry clay (c 25 kPa, phi 22) holds a 30 m face at 38 degrees
+        }
+
+        [Fact]
+        public void OriginalSurface_OfABowlInATiltedPlane_GivesThePlaneBack_AndTheRimOfThePit()
+        {
+            double Plane(double x, double y) => 100 + 0.02 * x + 0.01 * y;
+            double Terrain(double x, double y) { double r2 = (x - 5000) * (x - 5000) + (y - 5200) * (y - 5200); double depth = Math.Max(0, 300 * (1 - r2 / (1200.0 * 1200.0))); return Plane(x, y) - depth; }
+            var o = PitOriginalSurface.Reconstruct(Terrain, 0, 0, 10000, 10000, 25);
+            Assert.Equal("", o.Note);
+            foreach (var (x, y) in new[] { (500.0, 800.0), (9000.0, 9500.0), (5000.0, 5200.0), (2000.0, 7000.0) }) Assert.Equal(Plane(x, y), o.ZAt(x, y), 0);   // within 1 m
+            Assert.True(o.Rms < 1.0);
+            Assert.InRange(o.TiltDeg, 1.0, 1.4);
+            // the hull: the circle where the depth exceeds 30 m, radius 1200 sqrt(0.9) = 1138 m
+            var fl = new PitFloor(o.Hull, o.DeepestX, o.DeepestY);
+            Assert.InRange(-fl.SignedDistance(5000, 5200), 1138 - 60, 1138 + 30);
+            Assert.True(o.HullFitShare > 0.9);
+            Assert.InRange(o.DeepestX, 4950, 5050);
+            // a pit at the window edge: the fit ring is cut, refused with a note instead of a skewed plane
+            var edge = PitOriginalSurface.Reconstruct((x, y) => Terrain(x - 4200, y), 0, 0, 10000, 10000, 25);
+            Assert.Contains("window edge", edge.Note);
+            // no pit in the window: a note, not a one-cell hull
+            var flat = PitOriginalSurface.Reconstruct((x, y) => 100 - Math.Max(0, 10 * (1 - ((x - 5000) * (x - 5000) + (y - 5000) * (y - 5000)) / (1000.0 * 1000.0))), 0, 0, 10000, 10000, 25);   // a 10 m dent: no pit
+            Assert.Contains("no pit", flat.Note);
+            // a 150 m high dump inside the ring is trimmed away: the plane is still recovered; a pit larger than the starting ring radius is found by the iteration
+            double Dumped(double x, double y) { double r2 = (x - 5000 - 2500) * (x - 5000 - 2500) + (y - 5200) * (y - 5200); return Terrain(x, y) + (r2 < 400.0 * 400.0 ? 150 * (1 - r2 / (400.0 * 400.0)) : 0); }
+            var dumped = PitOriginalSurface.Reconstruct(Dumped, 0, 0, 10000, 10000, 25);
+            Assert.Equal("", dumped.Note);
+            Assert.Equal(Plane(2000, 7000), dumped.ZAt(2000, 7000), 0);
+            double Big(double x, double y) { double r2 = (x - 6000) * (x - 6000) + (y - 5000) * (y - 5000); return Plane(x, y) - Math.Max(0, 300 * (1 - r2 / (2300.0 * 2300.0))); }
+            var big = PitOriginalSurface.Reconstruct(Big, 0, 0, 12000, 10000, 25);
+            Assert.Equal("", big.Note);
+            Assert.InRange(-new PitFloor(big.Hull, big.DeepestX, big.DeepestY).SignedDistance(6000, 5000), 2300 * Math.Sqrt(0.9) - 80, 2300 * Math.Sqrt(0.9) + 30);   // radius above the starting ring (1500 m)
+            Assert.InRange(big.HullFitShare, 0.9, 1.0);
+        }
+
+        [Fact]
+        public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);
+            double deepest = DgmTileStore.LayerTable.Where(l => l.cls == 3 && l.d1 < 1e8).Max(l => l.d1);
+            var f = PitGeology.SeamBaseZ(store);
+            foreach (var (x, y) in new[] { (Cx, Cy), (Cx + 700, Cy - 500) }) Assert.Equal(store.LocalHorizonZRef(x, y) - deepest, f(x, y), 9);
+        }
+
+        [Fact]
+        public void BenchHeightAboveTheWheelsReach_IsADesignIssue()
+        {
+            var spec = ExcavatorSpec.Bagger288;
+            var ok = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach - 1 });
+            Assert.DoesNotContain(ok.Issues, i => i.Contains("reach"));
+            var bad = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach + 2 });
+            Assert.False(bad.Valid);
+            Assert.Contains(bad.Issues, i => i.Contains("reach"));
+        }
+
+        [Fact]
+        public void Fit_DeepensTheDesignFloorToTheSeamBase_AndOnlyThenAndNeverRaisesIt()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            var plain = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p);
+            Assert.Equal(plain.FloorZ, plain.DesignFloorZ, 9);                                       // no seam: the floor stays at the contour level
+            var deep = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ - 70);
+            Assert.Equal(plain.FloorZ, deep.FloorZ, 9);                                              // the contour (the floor outline) is unchanged
+            Assert.Equal(plain.FloorZ - 70, deep.DesignFloorZ, 9);
+            Assert.True(deep.UncappedBenchCount >= plain.UncappedBenchCount + 2);                    // 70 m = 3 more 30 m benches, counted from the deeper floor
+            var high = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ + 70);
+            Assert.Equal(plain.FloorZ, high.DesignFloorZ, 9);                                        // a seam base above the contour never raises the floor
+            var inf = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NegativeInfinity);
+            Assert.Equal(plain.FloorZ, inf.DesignFloorZ, 9);                                         // a non-finite seam base is ignored
+            var nan = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN);
+            Assert.Equal(plain.FloorZ, nan.DesignFloorZ, 9);
         }
 
         // ---------------------------------------------------------------- fit to a terrain
