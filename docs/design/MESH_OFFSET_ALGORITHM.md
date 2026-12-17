@@ -1,8 +1,12 @@
 # MeshOffset and dual contouring of geometry3Sharp: algorithm
 
-Audience: a geometry programmer who does not know the code. This text explains the phases M0 to M6 of `MeshOffset` (offset and inset of a closed mesh by a Euclidean distance) and the dual contouring stages S1 to S5 it runs inside M3. It names what each phase takes and gives, the rules that matter, and what is known to go wrong. It does not replace the code or the older design notes, which it links. Phases are named as in the keys of `PhaseMilliseconds` where one exists (`inputcheck`, `setup`, `sparse`, `distance`, `signs`, `cells`, `contour`, `band`). Claims taken from a design note or an issue that could not be re-checked in the code say so in the text; the code claims were checked against master on 2026-12-17. "Run" means a measurement quoted in an issue; the numbers are from the Thingi10K workflow `mesh-offset-thingi.yml` (300 models, 0.5, 2 and 5 % of the bounding box diagonal, Outward and Inward) unless said otherwise.
+Audience: a geometry programmer who does not know the code. This text explains the phases M0 to M6 of `MeshOffset` (offset and inset of a closed mesh by a Euclidean distance) and the dual contouring stages S1 to S5 it runs inside M3. It names what each phase takes and gives, the rules that matter, and what is known to go wrong. It does not replace the code or the older design notes, which it links.
 
-Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `sd(x)` is the signed distance to the input, positive outside. `u(x) = |sd(x)|`. The field is `F = d - sd`; the result is the surface `F = 0`, and F > 0 is the inside of the offset solid. `h` is the cell, `RelativeCellSize * |d|` (default 1/4) or `CellSize`. `tol` is the band tolerance, `BandTolerance` or half a cell. "Certified" always means `BandDeviation <= BandTolerance`.
+Phases are named as in the keys of `MeshOffset.PhaseMilliseconds` where one exists (`inputcheck`, `setup`, `sparse`, `distance`, `signs`, `cells`, `contour`, `band`, `refine`, `selfcheck`, `first`, `fallback`). `DualContouring.PhaseMilliseconds` is a separate dictionary: `sample`, `crossings`, `gaps`, `hermite`, `vertices`, `intersections`, `mesh`, `simplify`.
+
+Evidence tags. **[code]**: read in the code of master on 2026-12-17 (the Contract, Invariants, Algorithm and Names blocks of sections 1 to 7 are [code] unless a tag says otherwise; they were corrected after a cross-model review, PR 3034). **[doc]**: taken from a design note or an owner decision, linked. **[run]**: a measurement, with the run id or issue comment; the runs are of the Thingi10K workflow `mesh-offset-thingi.yml` (300 models, 0.5, 2 and 5 % of the bounding box diagonal, Outward and Inward) unless said otherwise. A claim without a tag in a "Known failure modes" or "Decisions" block is [doc] or [run] by the issue it names.
+
+Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `sd(x)` is the signed distance to the input, positive outside. `u(x) = |sd(x)|`. The field is `F = d - sd`; the result is the surface `F = 0`. A node is inside the offset solid iff `F > 0` (`sd < d`); a cell is a candidate iff it has corners with `F > 0` and with `F <= 0`. `h` is the cell, `RelativeCellSize * |d|` (default 1/4) or `CellSize`. `tol` is the band tolerance, `BandTolerance` or half a cell. "Certified" always means `BandDeviation <= BandTolerance`.
 
 ---
 
@@ -15,17 +19,19 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M0 input and frame       scaled copy (extent in [1,2), power of two), refPt, tree      fail: InvalidInput, NotClosed, InsideOut, InvalidParameters
    |
- M1 grid and field        nodes, F = d - sd, candidate cells (dense array or sparse band)  fail: GridTooLarge, Empty, NotResolved
-   |
- M2 narrow band           only where the dense grid does not fit: Lipschitz pruning to the cells that can hold the surface
+ M1 grid and field        nodes, F = d - sd, candidate cells (dense array), or
+   +-- M2 narrow band     (a branch of M1 where the dense grid does not fit or a halving needs it): Lipschitz pruning to the cells that can hold
+   |                      the surface, same values and cells     fail: GridTooLarge, Empty, NotResolved
    |
  M3 contouring            DualContouring: S1 crossings, S2 Hermite data, S3 vertices, S4 polygons and resolve, S5 mesh   => Result (closed, manifold)
    |
  M4 band certificate      BandDeviation, UncertifiedTriangles, BandCertified (a proven bound on |sd - d| over the triangles)
    |
- M5 recovery (opt-in)     RefineUncertified (local finer cells), FallbackToFinerCell (the whole grid at half the cell)
+ M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
- M6 way back              translate and unscale (exact), repeat with another grid shift if the way back broke self-intersection freedom
+ M6 way back              translate and unscale, repeat M1 to M5a with another grid shift if the way back broke self-intersection freedom
+   |
+ M5b FallbackToFinerCell  (opt-in) after M6: a new MeshOffset at half the cell on the whole grid; kept only if certified
    v
  Result (DMesh3), ResultStatus, SelfIntersectionFree, BandCertified, BandDeviation, UncertifiedTriangles, UsedCellSize, timings
 ```
@@ -34,8 +40,8 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 
 - **Contour a distance field, certify the band.** The offset surface is the level set `d = sd`. The field is evaluated at grid nodes from exact nearest-triangle queries, the surface is extracted by dual contouring, and the result is then checked against the exact field, not against the grid.
 - **One side is proven, the other measured.** The band certificate proves that every point of the result is within `BandDeviation` of the true offset distance. It does not prove that every point of the true offset surface is near the result (a lost thin part or acute tip is invisible to it), nor the topology. A stage that would prove the topology (A2) was probed and shelved (section 8).
-- **Scale free and position free.** The input is processed as a copy scaled by a power of two and, far from the origin, translated, so that a scaled or moved input gives the scaled or moved result bit for bit (`Similarity.All()` tests).
-- **Failure is a status, not a guess.** A grid that is too large, a part that may be lost between nodes, or an invalid input gives a status and `Result = null`; `Success` always carries a closed manifold mesh whose quality is reported by flags.
+- **Scale free and position free.** The input is processed as a copy scaled by a power of two and, far from the origin, translated, so that an input scaled by a power of two gives the scaled result bit for bit (`Similarity.All()` tests); a moved input gives the same result up to the way-back rounding (M6) when it is recentred, or up to the shifted grid rounding within 16 extents of the origin.
+- **Failure is a status, not a guess.** A grid that is too large, a part that may be lost between nodes, or an invalid input gives a status; `Result` is null for the refusals and for `GridTooLarge`, `Empty` and `NotResolved`, while `Failed` may keep a result for diagnostics. `Success` always carries a closed manifold mesh whose quality is reported by flags.
 
 ### 0.3 The output specification
 
@@ -51,7 +57,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 
 Not promised: triangle quality beyond the degenerate check; features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
 
-Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the median case takes 2.4 s.
+Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the median case over the 300 models took 3.0 s on a 2-vCPU VM (#2624 comment 7662996989; only that figure is published). Shares: runs 49678809570 and 49693376282 [run].
 
 ---
 
@@ -60,7 +66,7 @@ Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M trian
 **Contract**
 
 - In: `Mesh` (`DMesh3`), `Distance` (finite, non-zero, magnitude at most 2^900), cell options, `BandTolerance`, limits.
-- Out: a scaled and possibly translated copy `mesh`, the factors `s = 2^k`, `refPt`, the AABB tree of the copy, `h`, `tol`; or a failure status and `Result = null`. The given mesh is never modified.
+- Out: a scaled and possibly translated copy `mesh`, the factors `s = 2^k`, `refPt`, the AABB tree of the copy, `h`, `tol`; or a failure status and `Result = null` (`Failed` after contouring may keep a result for diagnostics). The given mesh is never modified.
 - Isolated vertices (not used by a triangle) are ignored, also non-finite ones.
 
 **Invariants after the phase**
@@ -77,16 +83,17 @@ Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M trian
 prepare(mesh, d):
   validate d, RelativeCellSize in (0, 1/2] or CellSize <= |d|/2, BandTolerance finite, MaxBandSplitDepth >= 0   # else InvalidParameters
   drop isolated vertices; require finite coordinates; require mesh closed (NotClosed)
-  extent = max(box.MaxDim, |d|);  k = -exponent(extent);  s = 2^k
+  (null or empty mesh is refused before the parameters are validated)
+  extent = max(box.MaxDim, |d|);  k = -exponent(extent);  s = 2^k                   # extent in [2^-900, 2^900], h >= 2^-1000, r finite, else InvalidParameters
   copy = s * mesh;  d = s * d;  h = (CellSize > 0) ? s * CellSize : RelativeCellSize * |d|
-  refPt = per coordinate, if |centre| > 16 * extent: round(centre / q) * q, q = 2^exponent(h)       # else 0
+  refPt = per coordinate, if |s * centre| > 16 * (s * extent): round(s * centre / q) * q, q = 2^exponent(h)    # else 0; all in the scaled frame
   copy -= refPt
   if volume(copy) < 0:        fail InsideOut
   if OverlapsItself(copy):    fail InvalidInput                  # winding outside {0,1}: the parity sign would invent a cavity
   tree = DMeshAABBTree3(copy)
 ```
 
-Key details. The sign of `sd` comes from the ray-crossing parity of `DMeshAABBTree3.IsInside`, which is the solid only where the winding number is 0 or 1, hence the overlap check. The check is exact (integer winding). Inputs with self-intersections that are only contacts are accepted; others must be repaired first (`MeshRobustRepair`, `ExactMeshBoolean.Resolve`) or wrapped (`MeshAlphaWrap`).
+Key details. The sign of `sd` comes from the ray-crossing parity of `DMeshAABBTree3.IsInside`, which is the solid only where the winding number is 0 or 1, hence the overlap check. The check is exact (integer winding). `OverlapsItself` runs `ExactMeshBoolean`; if that throws `InvalidOperationException` it returns false, so the input then proceeds without the proof that the winding is in {0, 1}. Inputs with self-intersections that are only contacts are accepted; others must be repaired first (`MeshRobustRepair`, `ExactMeshBoolean.Resolve`) or wrapped (`MeshAlphaWrap`).
 
 **Names**: `MeshOffset.Compute`, `compute_attempts`, `compute_once`, `OverlapsItself`, `RecentreExtents`, `Pow2`, `Exponent`, `MeshOffset.Status`.
 
@@ -98,7 +105,7 @@ Key details. The sign of `sd` comes from the ray-crossing parity of `DMeshAABBTr
 
 **Decisions and dropped ideas**
 
-- Refuse instead of repairing: an open or inside-out mesh has no well defined solid, so `NotClosed` and `InsideOut` are statuses (owner decision 2026-11-13, [MESH_OFFSET.md](MESH_OFFSET.md) section 9).
+- Refuse instead of repairing: an open or inside-out mesh has no well defined solid, so `NotClosed` and `InsideOut` are statuses (decision recorded in [MESH_OFFSET.md](MESH_OFFSET.md) section 9, 2026-11-13).
 - Option B of that note (a thin API over `MeshAlphaWrap`) stays the documented route for broken inputs, not part of `MeshOffset`.
 
 ---
@@ -115,7 +122,7 @@ Key details. The sign of `sd` comes from the ray-crossing parity of `DMeshAABBTr
 
 - `F` at a node is `d - sd(node)` computed by the same code on the dense and the sparse path, so both give the same candidate cells and values (tested bit for bit).
 - A cell is a candidate iff the signs of F at its 8 corners are not all equal. Nodes farther than the capped distance `|d| + 2h` hold the cap; only their sign matters.
-- A node within `1.5 h` of the input needs no inside test: `|d| > 2h` makes `F` positive (for `d > 0`) or its sign that of `d` for either side of the input.
+- A node within `1.5 h` of the input needs no inside test: `|d| >= 2h` (the cell options allow `CellSize <= |d|/2` and `RelativeCellSize <= 1/2`) gives `1.5 h < |d|`, so the sign of `F` there is that of `d - sd` with `|sd| <= 1.5 h`, whatever the side.
 
 **Algorithm (dense path)**
 
@@ -125,7 +132,8 @@ field(grid):
      u[n] = min(sqrt(distance^2 to nearest triangle, capped at cap), cap),  cap = |d| + 2h
   signs:  for each node with u > 1.5 h not yet decided:
             side = IsInside(node) ? -1 : +1            # one exact parity test per connected set of far nodes
-            flood fill the side over grid neighbours that are also farther than 1.5 h
+            flood fill: every undecided neighbour m of a far node gets the same side (also a near one, u[m] <= 1.5 h);
+            only far neighbours are queued   # a near node next to a far outside node must be outside: needed for NodesExcludeAPart at |d| = 2h
   F[n] = d - (side[n] < 0 ? -u[n] : u[n])
   maxU = max u[n] over nodes with side <= 0           # nodes that are not known to be outside
   cells = { c : corners of c have both F > 0 and F <= 0 }
@@ -136,6 +144,8 @@ When no cell is a candidate: for `d >= 0` or when `NodesExcludeAPart` (`maxU < |
 ```
 decide():   # a grid found nothing and cannot be excluded as empty
   if refinements < MaxCellRefinements (default 2) and the halved grid fits:  h /= 2     # dense if it fits, else sparse within MaxStoredNodes, MaxRefinementNodes
+     # (when the dense halving does not fit but the dense retry at h/4 does (`masterRetry`), the sparse halving is skipped: pre-sparse master bit-identity, PR 2720;
+     #  laterTooLarge restores h, UsedCellSize and the sparse fields when a halving fails and decides again)
   elif RetryAtSuggestedCell (default true) and not yet retried:                h /= 4     # one grid at the suggested cell, bounded by MaxGridNodes / MaxStoredNodesForRetry
   else:                                                                        fail NotResolved, SuggestedCellSize = h / 4
 ```
@@ -147,12 +157,12 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 **Known failure modes**
 
 - #1597 (closed): an inset leaving a part thinner than half a cell returned `Empty`. Fixed by the halvings and the retry.
-- #2625 (closed): Inward `NotResolved` on 6 cases; 12 more at the dense limit until the halvings ran on the sparse grid (PR 2720).
+- #2625 (closed): Inward `NotResolved`: 6 cases in the 100-model run, 15 in the 300-model run (cut to 6 by PR 2720, halvings on the sparse grid); closed by PR 2879 (`MaxStoredNodesForRetry`).
 - #2624 (closed): `GridTooLarge` at 0.5 % of the diagonal, 65 of 600 cases; the sparse grid brought it to 4 (and 11 of 1800 on the 300 models).
 
 **Decisions and dropped ideas**
 
-- Dense path kept next to the sparse one (owner 2026-12-12): retire it only after a runner re-run shows the sparse path bit-identical and not slower; in the 300-model run it was identical on the 443 common Successes and equal in median time.
+- Dense path kept next to the sparse one (owner 2026-12-12): retire it only after a runner re-run shows the sparse path bit-identical and not slower; the 100-model comparison (runs 48988523498 and 49097147938, #2623 comment 7680037378) had 443 common Successes, identical, with equal median time, but all of them fit `MaxGridNodes` and ran on the dense path in both runs, so it does not test sparse against dense. The bit-identity of the two paths rests on the unit tests that force the sparse path (`ForceSparseForTests`). Owner decisions 2026-12-12: #2637 (the suggested-cell retry may ignore `MaxRefinementNodes` for one grid) and 2026-12-15: #2879 (option C, `MaxStoredNodesForRetry`).
 - `AllowCoarserCell` (a coarser `d/2` fallback for `GridTooLarge`) was decided as an opt-in, default off (owner 2026-12-12); it does not exist in the code (checked 2026-12-17): the only fallback to a different cell is `FallbackToFinerCell` (finer, opt-in).
 
 ---
@@ -163,13 +173,13 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 
 - In: the tree, `d`, `h`, the grid, `cap`, the stored node limit (`MaxStoredNodes`, default 10M; `MaxStoredNodesForRetry` for the retry at the suggested cell).
 - Out: the same candidate cells and node value function as M1, only for nodes of cells that can hold the surface; `Stored` nodes; `TooLarge`, `Cancelled`.
-- Used where the dense grid would exceed `MaxGridNodes` (or 2^28) or an axis is long, and for refinements that do not fit densely.
+- Used where the dense grid would exceed `MaxGridNodes` (or 2^28 nodes), and for halvings that do not fit densely. The sparse path refuses an axis above `SparseMaxAxis = 2^21` nodes; the dense path allows an axis up to `int.MaxValue`, so the sparse path has the tighter axis cap.
 
 **Invariants after the phase**
 
-- The kept cells are a superset of the candidate cells (cells with a sign change): `F` is 1-Lipschitz, so a cube of half diagonal `R` around `c` can hold a zero of `F` only if `|u(c) - |d|| <= R` (+ rounding slack `2e`, `e` the error bound of one distance evaluation), and a sign change proves a zero.
+- The kept cells are a superset of the candidate cells (cells with a sign change): `F` is 1-Lipschitz, so a cube of half diagonal `R` around `c` can hold a zero of `F` only if `|u(c) - |d|| <= R` (+ a fixed slack `1e-11 * (1 + diag)`, `diag` the grid box diagonal; the early design note proposed an evaluated error bound `2e`, the code does not use it), and a sign change proves a zero.
 - Node values are those of the dense path, node by node. The candidate cells come in the dense order (z, then y, then x).
-- The stored nodes are about 3.8 times the kept finest cells; the finest level may keep at most `MaxStoredNodes` of them (a memory guard only: no level may keep more cells than `MaxStoredNodes`, so a case that cannot fit fails early; a tighter per-level rule refused cases that fit).
+- The finest level may keep at most `MaxStoredNodes` of them (a memory guard only; a tighter per-level rule refused cases that fit). There is no geometric per-level cap, so a hopeless case can run to about 8 times the limit in distance evaluations before it fails; further bounds: `EffectiveStoredLimit = 2^27 - 16` nodes and `ChildrenArrayTooLarge` at 2^24 kept cells per level.
 
 **Algorithm**
 
@@ -188,9 +198,9 @@ build_sparse_band(tree, d, h, origin, n, cap, limit):
 
 **Known failure modes**
 
-- #2687 (closed): unit box at `d = 0.004` takes 30 s and 3.4 GB (contour 19 s): output size, not an algorithm defect.
+- #2687 (closed): unit box at `d = 0.004` took 30 s and 3.4 GB (contour 19 s) when filed; on current master it returns `GridTooLarge` in 5.6 s and 0.7 GB at the default `MaxStoredNodes` (#2687 comments 7717713650, 7762589999).
 - #2724 (closed, folded into #2623): sparse retry on a thin plate takes 36 s (4.2M triangles) where master gave `NotResolved` in 0.7 s. The time is about 6 microseconds per stored node plus the triangles; `MaxStoredNodes` bounds memory (about 4 GB at the cap), not time.
-- The 10M default is effectively a memory limit of a 7 GB machine: a node-limit run at 25M certified 5 of 21 miss cases, 12 ran out of memory (#2623).
+- The 10M default is effectively a memory limit of a 7 GB machine: a node-limit run at 25M (run 50092614355, probe branch `claude/p3-fallback-nodes-probe`) certified 5 of 21 miss cases, 12 ran out of memory [run].
 
 **Decisions and dropped ideas**
 
@@ -203,13 +213,13 @@ build_sparse_band(tree, d, h, origin, n, cap, limit):
 
 **Contract**
 
-- In: the candidate cells, `F(node)`, an `Implicit` with `Value` (distance field with sign, for the exact bisection and the exact checks), `HermiteF` (the point of the offset surface on a grid edge and the outward normal there), `Bounds`, `AreaFloor`, `Simplify = false`.
+- In: the candidate cells, `F(node)`, an `Implicit` with `Value` (used only for a finite-difference gradient when `HermiteF` returns false; the exact bisection runs only when `HermiteF` is null, and `MeshOffset` always supplies it), `HermiteF` (the point of the offset surface on a grid edge and the outward normal there), `Bounds`, `AreaFloor`, `Simplify = false`.
 - Out: `Mesh` (closed, manifold), `NonManifoldTriangles`, `SelfIntersectionFree`, counters (`SelfIntersectionsFound`, `SelfIntersectionsLeft`, `CheckedTriangles`, `ClampedFaceVertices`...), `PhaseMilliseconds`.
 
 **Invariants after the phase**
 
-- One polygon per crossing grid edge, around it the 4 cells; a polygon is split into triangles by the diagonal that keeps it inside the envelope (Wang's criterion) and above `AreaFloor`.
-- Every vertex lies strictly inside its cell (margin `QEFCellMargin`), on the cell's dominant plane for transition vertices; every triangle either lies in a region disjoint from all others (covered, no check) or is checked exactly against the others.
+- One polygon per crossing grid edge, around it the 4 cells; a polygon is split into triangles by the diagonal that keeps it inside the envelope (Wang's criterion). A forced diagonal (one concave vertex) is taken without the `AreaFloor` check; the floor is checked in the free choice (`append_quad`); two or more concave or coplanar vertices insert an edge vertex (a 4-triangle fan).
+- A cell vertex lies strictly inside its cell (margin `QEFCellMargin`); face vertices and edge vertices lie on grid faces and edges. The dominant plane of the cell (`ring_target`) is used only as a target of the self-intersection repair, not in S3. Every triangle either lies in a region disjoint from all others (covered, no check) or is checked exactly against the others.
 - `NonManifoldTriangles == 0` for a `Success` (else the status is `Failed` or the refinement is rejected).
 
 **Algorithm**
@@ -220,18 +230,18 @@ DualContouring.Generate():                                      # sparse mode, C
                    per front: evaluate corner values (parallel); serial: for each cell, each of its 12 edges once (seen set):
                    sign change -> crossing edge, add its 4 quadrant cells to the next front (visited set)
                  sort the crossings in a fixed order (node key, axis, coarse)
-  S2 hermite:    per crossing edge (parallel): HermiteF -> point p on the edge and normal n      # regula falsi (Illinois) on F, 40 steps at most
+  S2 hermite:    per crossing edge (parallel): HermiteF -> point p on the edge and normal n      # regula falsi (Illinois) on F, 40 steps at most; where the gradient is unbracketed or on the medial axis a finite-difference fallback
   S3 vertices:   per cell (parallel): group the cell's crossings into surface patches (inside corners connected along cube edges, face rule on
-                 ambiguous faces), one vertex per patch = QEF minimum of the (p, n) pairs, clamped strictly inside the cell
+                 ambiguous faces), one vertex per patch = QEF minimum of the (p, n) pairs (eigendecomposition, `QEFEigenTolerance`; a box-constrained active-set solve over the 26 faces, edges and corner of the cell box, margin `QEFCellMargin`), strictly inside the cell
                  (manifold dual contouring: several patches -> several vertices)
   S4 polygons:   serial: append all vertices (cellEdgeVertex / cellFaceVertex tables); per crossing edge build the polygon from the 4 cell vertices;
-                 faces between different cells or ambiguous faces get a face vertex (Ju and Udeshi 2006), the polygon becomes a fan around an edge vertex
+                 faces between cells of different size or ambiguous faces between two single-patch cells get a face vertex (Ju and Udeshi 2006), the polygon becomes a fan around an edge vertex
                  resolve_self_intersections: check the not covered triangles exactly against all; move the vertices of the intersecting pairs
-                 (half way to the mass point, then to it, then to the last resort), rebuild the tree, repeat up to 10 rounds
-  S5 mesh:       result mesh, counters
+                 (vertex mass point of the rank-1 dominant plane or `ring_target`: half way on the first rounds, then directly, then the last resort), rebuild the tree, repeat up to 10 rounds
+  S5 mesh:       result mesh, counters; a negative signed volume reverses the orientation
 ```
 
-The hot spots on large results: S1 is half serial (the per-cell edge loop and the hash sets), S3 is parallel, S4 is mostly serial (vertex append, polygon assembly, tree build) with a parallel traversal in the resolve. The probe reading (runs 49678809570, 49693376282): contour phase 1.7 to 1.8 of 4 cores; see [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md).
+The hot spots on large results: S1 is half serial (the per-cell edge loop and the hash sets), S3 is parallel, S4 is mostly serial (vertex append, polygon assembly, tree build) with a parallel traversal in the resolve (always `gParallel`, independent of `ParallelCompute`; degenerate triangles are skipped). The probe reading (runs 49678809570, 49693376282): contour phase 1.7 to 1.8 of 4 cores; see [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md).
 
 **Names**: `DualContouring.Generate`, `run_sparse_flood_fill`, `finish_sparse_crossings`, `quadrant_cell`, `solve_qef`, `cell_patches`, `resolve_self_intersections`, `QEFCellMargin`, `QEFEigenTolerance` (pinned to `LegacyQEFEigenTolerance` here), `ParallelCompute`, `Simplify` (pinned false), `AreaFloor`, `ResolveSelfIntersections`, `SetRefinement`, `HiddenGapF` / `HiddenWallF` (not used by `MeshOffset`), `FieldImplicit`, `hermite`.
 
@@ -239,7 +249,7 @@ The hot spots on large results: S1 is half serial (the per-cell edge loop and th
 
 - #800 and #2211 (closed): degenerate (zero-area) triangles in the result; 1 of 32 cases until the quad split avoided them with an `AreaFloor`, and a `SelfIntersectionFree = true` result with degenerate triangles until the floor was taken from the grid box (#2211).
 - #1977 (closed): `SelfIntersectionFree` false in the UTM frame only (4 of 141): the way back moved a near-collinear triple. Handled by the repeated attempts in M6.
-- Open: the multi-patch cell interior stays "checked exactly, repaired heuristically, reported" (`UncoveredTriangles`, `SelfIntersectionsLeft`), design note [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) section 4; not seen failing in the offset benchmark.
+- Open: the multi-patch cell interior stays "checked exactly, repaired heuristically, reported" (`CheckedTriangles`, `SelfIntersectionsLeft`), design note [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) section 4; not seen failing in the offset benchmark.
 
 **Decisions and dropped ideas**
 
@@ -260,32 +270,32 @@ The hot spots on large results: S1 is half serial (the per-cell edge loop and th
 
 - For every result triangle, `BandDeviation >=` the maximum of `|sd(x) - d|` over the triangle. `sd` is 1-Lipschitz, so on a triangle within radius `r` of a point `c`, `|sd(x) - sd(c)| <= r`; `sd(c)` is enclosed by range-guarded hardware-double certified bounds (MO-1 to MO-4, CTB-1 and CTB-2), falling back to interval arithmetic outside the normal double range, so the bound is valid at any scale.
 - A triangle whose bound exceeds `tol` is split into 4 up to `MaxBandSplitDepth` times (the result mesh is not changed). The reported deviation of a failing triangle is tightened lazily and capped (#2630: 0.22 to 0.32 d became 0.15 to 0.22 d).
-- The bound is not scale normalised (its value depends on the rounding), only valid.
+- The standalone static `CertifyBand` is not scale normalised; inside `Compute()` the bound is computed in the 2^k scaled frame. Error bounds MO-1 to MO-4 and CTB-1, CTB-2 are audited by `tools/ErrorBoundAudit/bounds.py`.
 
 **Algorithm**
 
 ```
 band_deviation(mesh, tree, result, d, tol, depth):
-  for each result triangle (parallel):  dev[t] = triangle_deviation(whole triangle)
+  for each result triangle (parallel):  dev[t] = triangle_deviation(whole triangle)     # pass 1 stops early when the centre alone exceeds tol (!(centre <= tol))
      triangle_deviation(T, depth):  c = centre, r = radius;  bound = | sd_bounds(c) - d | + r
                                     if bound <= tol or depth == 0: return bound
                                     else: max over the 4 children (3 corner and 1 middle sub-triangle), depth - 1
   uncertified = triangles with dev > tol;  BandDeviation = max dev, tightened for the failing ones
 ```
 
-On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores.
+On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (runs 49678809570, 49693376282) [run].
 
 **Names**: `CertifyBand` (public static), `band_deviation`, `triangle_deviation`, `BandQueryState`, `BandTolerance`, `MaxBandSplitDepth`, `BandCertified`, `BandDeviation`, `UncertifiedTriangles`.
 
 **Known failure modes**
 
-- #2623 (open): 15 % of the first 100 models' cases were uncertified (89 of 514, mostly Inward, mostly at creases); 98 of 505 Successes in the next run. Sampled true errors are up to 0.165 d and the bound is tight within about a third, so the results are right to within a cell, not wrong; the certificate says "not within half a cell".
+- #2623 (open): 89 of 514 Successes (17 %; 15 % of all 600 cases) of the first 100 models were uncertified, mostly Inward; 98 of 505 Successes in the next run (run 48988523498). The sampled worst points show no single feature class (#2623 comment 7633142268); on the 12 leftover cases 9 faces, 3 edges, 0 vertices (comment 7796033225). Sampled true errors are up to 0.165 d and the bound is tight within about a third (#2623), so the results are right to within a cell, not wrong; the certificate says "not within half a cell".
 - #2191 (open): an acute convex edge loses its tip in a closing (offset then inset); the certificate is one-sided and does not see it.
 
 **Decisions and dropped ideas**
 
 - Tolerance stays half a cell, `BandDeviation` reports the honest bound (owner 2026-12-12). Tolerance changes are owner only.
-- Skip the top evaluation of every triangle: bit-identical but 5 to 36 % slower (the children lose the sign witness of the top). Stopped, cause understood.
+- Skip the top evaluation of every triangle: bit-identical but 5 to 36 % slower (the children lose the sign witness of the top, `SignWitness`: the sign of the nearest-triangle test passed from a parent to its children). Stopped, cause understood.
 
 ---
 
@@ -294,12 +304,12 @@ On real data each output triangle costs exactly 5 evaluations at first sight (th
 **Contract**
 
 - In: a `Success` result with `UncertifiedTriangles > 0`, the contouring state of the last grid (cells, node values, origin, `h`).
-- Out: possibly a replaced `Result` with a lower `BandDeviation`; `RefinedCells`, `RefineRounds`, `RefineRejectReason`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`.
-- Both options are default off. Order: `RefineUncertified`, then `FallbackToFinerCell`.
+- Out: possibly a replaced `Result` with a lower `BandDeviation`; `RefineRounds`, `RefineRejectReason`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`.
+- Both options are default off. `RefineUncertified` runs inside the attempt before the way back; `FallbackToFinerCell` runs after M6 (`Compute()` calls `finer_cell_fallback()` after `compute_attempts()`).
 
 **Invariants after the phase**
 
-- A replacement is kept only if it is closed, manifold, free of bowtie vertices, at least as self-intersection free as the first result, has no new degenerate triangle and a strictly lower bound (or the same bound with fewer uncertified triangles). Otherwise the first result is restored bit for bit.
+- `RefineUncertified`: a refined result is kept only if it is closed, manifold, free of bowtie vertices, at least as self-intersection free as the previous accepted result, has no new degenerate triangle and a strictly lower bound (or the same with fewer uncertified triangles). Rejecting round 1 ends the rounds (`if (refined == null) break`); rejecting round 2 or 3 keeps the previous accepted round. `band_deviation` is computed before the acceptance test. `FallbackToFinerCell` keeps its result only if that is Success and certified (no partial improvement); it needs `UncertifiedTriangles > 0`, so a result that is uncertified only by the way-back rounding term is not retried.
 - Without the options the output is the one of M4, bit for bit.
 
 **Algorithm**
@@ -307,24 +317,25 @@ On real data each output triangle costs exactly 5 evaluations at first sight (th
 ```
 RefineUncertified (up to 3 rounds, F = 2, 4, 8):
   region = cells around the vertices of the uncertified triangles, plus their neighbours, plus the region of earlier rounds (fixed order)
-  fine cells = the F^3 sub-cells of the region that have a sign change, field by the dense formula at fine nodes
-  DualContouring.SetRefinement(F, region, fine cells, field);  Generate();  accept by the rules above;  recompute the band
+  fine cells = the F^3 sub-cells of the region that have a sign change; fine node signs by a direct inside test per node (coarse cap `ad + 2h`, a `ConcurrentDictionary`), not the flood fill
+  DualContouring.SetRefinement(F, region, fine cells, field);  Generate();  recompute the band;  accept by the rules above
 FallbackToFinerCell:
-  if still uncertified: run a new MeshOffset on a copy with half the cell and the tolerance of the requested cell, same limits
+  after M6, if uncertified: run a new MeshOffset on a copy with half the requested cell and BandTolerance = 0.5 * UsedCellSize of the requested run (the tolerance of the requested cell), same limits
+  (if M1 already halved h, the fallback restarts from the requested CellSize, not from UsedCellSize)
   keep it only if Success, certified, closed, manifold, not worse in self-intersection freedom
 ```
 
-**Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineFineCells`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `Snapshot` (the results of one attempt, restored on rejection; carries the grid fields since PR 2995).
+**Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when a later attempt is not better; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).
 
 **Known failure modes (measured, #2623)**
 
-- `RefineUncertified` (PR 2992) lifts the certified share of the Successes from 81.7 % to 97.8 % on the 300 models; the other 2 % are mostly cases within 1 % above the tolerance.
-- With the fallback as well: 98.4 % on the 300 (tuning set) and 99.2 % on 100 held-out models (PR 2995); 22 of the 23 remaining misses are the finer grid over `MaxStoredNodes`.
-- Split depth is not the floor (probe 49939148776). The "local floor" mechanism, why 10 of 14 near-tolerance cases are not moved by any refinement variant (ring 3, five rounds), is not understood; see section 9.
+- `RefineUncertified` (PR 2992) lifts the certified share of the Successes from 81.7 % to 98.0 % (1493 of 1523, run 49915379011 plus the reruns, #2623 comment 7794186983); 12 of the 30 misses (40 %) are within 1 % above the tolerance. Pre-registered H2 (90 % on the cases it was meant for) was not met (246 of 279, 88.2 %; PR 2992).
+- With the fallback as well (a different run, 49990476395, 1537 Successes, plain 78.8 %, only 166 shared Successes with the run above): 98.4 % on the 300 (tuning set, 24 uncertified Successes left, 23 with fallback rows) and 99.2 % on 100 held-out models (PR 2995); 22 of the 23 miss rows are the finer grid over `MaxStoredNodes`. Pre-registered H7 (99 %) was not met on the 300. The cleanliness checks were skipped above 3M (refine) or 1M (fallback probe) triangles (11 fallback rows on the 300, 3 held-out, 5 of 5 at 25M); the fallback took up to 447 s, 117 cases over 20 s (#2623 comment 7803093139).
+- Split depth is not the floor (probe 49939148776). The "local floor" mechanism, why 10 of 14 near-tolerance cases are not moved by any refinement variant (ring 3, five rounds), is not understood; see section 11.
 
 **Decisions and dropped ideas**
 
-- Harmen chose local refinement for #2623 (option 2); the global fallback is a brute-force complement, not a replacement.
+- Owner decision 2026-12-17: local refinement for #2623 (option 2); the global fallback is a brute-force complement, not a replacement.
 - Raising the tolerance (a "loosened threshold") is not done; owner only.
 
 ---
@@ -334,17 +345,17 @@ FallbackToFinerCell:
 **Contract**
 
 - In: the last accepted result on the scaled, translated copy.
-- Out: the `Result` in the input frame (`result / s`, plus `refPt`), `SelfIntersectionFree` decided again on the returned coordinates, `BandDeviation` including the rounding of the way back.
+- Out: the `Result` in the input frame (`(result + refPt) / s`: refPt is in the scaled frame, added first, then the unscaling), `SelfIntersectionFree` decided again on the returned coordinates, `BandDeviation` including the rounding of the way back.
 
 **Invariants after the phase**
 
 - Scaling by `s^-1` is exact. The translation by `refPt` rounds once per coordinate.
 - If the way back turned an intersection-free contour self-intersecting (the rounding of the position can move a near-collinear triple by half an ulp), the contouring is repeated with the next grid shift, up to 4 attempts (`GridShifts`); the first free result is returned, else the first attempt's result with `SelfIntersectionFree` false (`Attempts`).
-- Nothing changes for parts near the origin: they are computed as before, bit for bit.
+- Near the origin (not recentred) there is no translation; the repeat still happens when `MeshRobustRepair.HasDegenerateTriangles(result)` is true (#2211). The way-back rounding term `sqrt(3) * ulp(m)` is added to the deviation; it can leave `BandCertified` false with `UncertifiedTriangles == 0`. `compute_attempts` ignores `Cancelled` on attempts 1 to 3.
 
 **Names**: `compute_attempts`, `Attempts`, `MaxAttempts`, `GridShifts`, `Snapshot`, `RecentreExtents`, `ForceRetryForTests`.
 
-**Known failure modes**: #1977 (closed, above). Far from the origin a result without degenerate triangles is likely, not guaranteed.
+**Known failure modes**: #1977 (closed, above). Far from the origin a result without degenerate triangles is likely, not guaranteed. `DualContouring.store_value` truncates node values to a 24-bit mantissa at their exponent (a deliberate storage rounding).
 
 **Decisions and dropped ideas**: attempts instead of a global exact translation, because the offset surface itself is not exact (one rounding is the cheapest honest model).
 
@@ -354,19 +365,37 @@ FallbackToFinerCell:
 
 - **TerrainDualContouring** (`mesh_ops/TerrainDualContouring.cs`) is a separate class, not a user of the 3D `DualContouring` of this document: dual contouring of height fields from points or a mesh, with fold smoothing (`SmoothedLeaves`, PR 2984) and the report of the area it does not cover (`GapCells`, `GapArea`, `Gaps`, PR 2987), issues #2974 (closed) and #2973 (open: a TIN with an error bound against scattered points; the grid paths snap laser-scan points to cell centres, twice the error of dual contouring, per the issue). Not covered further here.
 - **Stage A2, topology certificate** (shelved 2026-11-13): proves that the level set inside every cell is one disc; the enclosure proof [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) is reviewed, the probe stayed below the stop rule (best case 94 %, the rotated box inset 0.8 %, sphere inset 34 %); see MESH_OFFSET.md section 11.
-- **Option C, exact Minkowski sum**: decided as a test oracle only, no public API (MESH_OFFSET.md section 9); the offset tests compare against analytic volumes (cube, sphere) and the exact distance oracle of the certificate; I found no Minkowski oracle test (grep, not exhaustive). **Mitered offsets** (Cao et al. 2024) are a separate operation, `MeshMiteredOffset` ([MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md)), not a mode of this one.
+- **Option C, exact Minkowski sum**: decided as a test oracle only, no public API (MESH_OFFSET.md section 9); the offset tests compare against analytic volumes (cube, sphere) and the exact distance oracle of the certificate; no Minkowski oracle test was found by grep (not exhaustive).
+- **Mitered offsets** (Cao et al. 2024) are a separate operation, `MeshMiteredOffset` ([MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md)), not a mode of this one.
+- **Owner decisions of the way here:** #2637 (2026-12-12, the suggested-cell retry may ignore `MaxRefinementNodes` for one grid), #2879 (2026-12-15, option C, `MaxStoredNodesForRetry`), option B of [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) (2026-12-16, parallelise the serial stages of the contouring, one lever per PR), the drop of the refinement of clamped face vertices (DC_INTERSECTION_FREE.md, 2026-11-10), and the dropped 8^3 blocks and geometric per-level cap of the narrow band ([MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) section 8). Further certificate classes in the code, not part of M4: `ContouringTopologyCertificate` (#2665, PR 2806) and `ContouringSmoothCertificate`. Vertex projection (P3 probes 1 to 3, [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md), #2623 comments 5 to 12) was tested and parked; the halved-versus-original tolerance discovery of step 1 is in run 49813639220.
 - **Acute edges** (#2191, [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md)): design only, no owner decision; the grid loses an acute tip by about `h / (2 tan theta)`.
 
 ---
 
-## 9. Open problems seen again with this document (2026-12-17)
+## 9. Where exactness ends
 
-What reading the pipeline as a whole changes, each with the check that decides it. These are hypotheses, not results.
+[code] Exact: the winding and overlap test of M0 (integer winding through `ExactMeshBoolean`), the parity sign of a node (`IsInside`, exact ray crossings), the self-intersection test of the resolve (`ExactTriangleIntersection`) and the final `HasSelfIntersections` after the way back, the power-of-two scaling, and the tests of `Empty` from node distances as a proof (a Lipschitz argument over doubles with the stated margins).
 
-1. **The remaining uncertified cases may be a vertex placement rule, not a resolution limit.** The facts: near-tolerance triangles are not moved by ring 3 or five rounds of local refinement, the sampled worst points sit on faces (9) and edges (3), and a global half cell with the same absolute tolerance certifies 12 of 12. Refinement changes the grid, not the rules of S3 and S4: vertices are clamped strictly inside their cell (`QEFCellMargin`), face vertices that cannot sit at their in-face QEF point are clamped (`ClampedFaceVertices`), the quad split follows Wang's envelope criterion and `AreaFloor`. A triangle that those rules force into a position can keep its deviation at any resolution that still gives the same cell pattern around it. Check: for the 10 unmoved cases print `Diagnostics.VerticesNotStrictlyInCell`, `ClampedFaceVertices` and the diagonal choice (forced or free) for the uncertified triangles, on a runner (existing probe branch). Kill: if none of these counters is non-zero near the uncertified triangles, the rule hypothesis is dropped as "cause understood".
-2. **The thin plate (#2724) is a refinement problem, not a grid-size problem.** The retry at the suggested cell (a quarter of the last one, uniform) produces 4.2M triangles for a part that is thin in one direction only. M5 already has a local refinement path (`SetRefinement`) that contours a region at `F` times the cell. A `NotResolved` retry could refine only the cells near the lost part, if they can be found from the node distances, instead of the whole grid. Check: measure how many coarse cells have `u` within the thin part's range (the Lipschitz test of M2 at the suggested cell already knows them); if they are a small share of the uniform retry, a local retry is cheaper by the same share. Not designed; needs its own pre-registration.
-3. **Option B (serial stages) gets a clearer target.** Section 4 shows the contour phase is half serial because S1 and S4 are serial by structure (breadth first with hash sets, one `AppendTriangle` chain). The design note ([MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md)) stands; what the document adds is that the time rule (20 s per case) is dominated by the output size (4 to 5M triangles), so the long term gain is at most about 15 s of 70 to 100 s per case unless M5 or the retry above reduce the triangle count. Step 1 (measurement) is therefore not preempted, but the retry point 2 may be worth more per effort.
-4. **The certificate and the contouring use different geometry.** M4 certifies triangles, M3 places vertices by QEF at the Hermite points on grid edges: a triangle spanning a crease samples the field at its middle only through the certificate. A cheap check that is not in the code: the share of uncertified triangles whose three vertices are within tolerance of the surface (they are, by the QEF fit) but whose centre is not; if it is near 100 %, a vertex-only post step (insert or move one vertex per such triangle) is a candidate lever, with the same acceptance rules as M5.
+Not exact: the field values (double nearest-triangle distances, node values stored with a 24-bit mantissa), the Hermite points and normals (regula falsi, 40 steps), the QEF vertex positions, the translation back (one rounding per coordinate). The certificate is a proven bound over the result mesh in doubles with audited error terms (MO-1 to MO-4, CTB-1, CTB-2), not a statement about the true offset surface beyond "every result point is within `BandDeviation` of distance `d`". The one-sided limit of section 0.2 stays: a lost thin part or an acute tip is not seen.
+
+## 10. Tests and oracles
+
+[code] The tests of the area are in `tests/geometry3Sharp.Tests`: `MeshOffset*Tests` and `DualContouring*Tests` (grid, sparse, refinement, fallback, certificate, scale and `Similarity.All()` invariance, serial equals parallel, reuse). The oracles are analytic volumes (cube, sphere), the exact distance oracle of the certificate, the bit-identity of the sparse and the dense path with `ForceSparseForTests`, and `MeshRobustRepair.NotCleanReason` for the result. Real data: `benchmarks/MeshOffsetThingi` with the workflow `mesh-offset-thingi.yml`; every comparison carries a canary case and logs the checked-out commit.
+
+Maintenance. A change to any phase updates its section in the same PR (contract, invariants, names, failure modes with the issue) and moves a measured number only with a run id; claims without a code check are not added. The section 11 list is revisited when one of its items is decided.
+
+## 11. Open problems seen again with this document (2026-12-17)
+
+Hypotheses, not results, each with the check that decides it. Items 1 and 2 were corrected after the cross-model review (PR 3034): the first version used a counter that cannot show the effect and a refinement idea that does not reduce the size.
+
+1. **Are the remaining uncertified cases held by a vertex placement rule?** Facts: near-tolerance triangles are not moved by ring 3 or five rounds of local refinement (round 1 rejected also ends the rounds, which explains part of the 10 of 14 identical results), the sampled worst points sit on faces, edges and no vertices, and a global half cell with the same absolute tolerance certifies every case.
+   Check 1 (probe branch `claude/p3-rules-probe`, run 50149549941, #2623 comments 7820579583 and 7820616389): QEF margin 0.001 and no area floor change the deviation by at most 0.004 d, but the area floor variant was bit-identical in all 26 rows (untested), the resolve skip certified two near-tolerance cases and lowered the uncertified count in others.
+   Status: not supported, not killed; the next checks are how far the resolve moves vertices (check 2) and an excess-relative kill rule. `Diagnostics.VerticesNotStrictlyInCell` is not a usable counter: it tests strictly inside the whole cell, not the margin, so it is 0.
+2. **The thin plate (#2724) needs fewer triangles, not a different refinement.** The retry at the suggested cell is already pruned to the narrow band by M2 (4.25M stored nodes gave 4.23M triangles); the surviving midplane covers the whole plate, so an isotropic local refinement near the lost part still covers all of it. Only anisotropic cells or simplification of a flat result would reduce the size; neither exists. Not designed.
+3. **Option B (serial stages) gets a clearer target.** Section 4 shows the contour phase is half serial (S1 and S4 by structure). The note [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) stands; the gain is at most about 15 s of 70 to 100 s per case on the large results (size of output), so step 1 (measurement) is still the right first step, and item 2 would be worth more only if a design for fewer triangles existed.
+4. **The certificate and the contouring use different geometry.** M4 certifies triangles, M3 places vertices by QEF at the Hermite points on grid edges. A vertex-only post step was tested and parked in the vertex-projection probes (P3, #2623 comments 5 to 12); the share of uncertified triangles whose vertices are within tolerance is not known to be near 100 %, and comments 6 and 7 show vertices outside it. A new lever needs a new pre-registration against those results.
 5. **No owner decision is touched by this note.** The tolerance, the defaults and the node limits stay as decided.
 
 Open for the document itself: the cost figures are from 4-core runners; the section 6 shares are copied from issue #2623 comments, not recomputed here.
+
+The review also asked for: the stitching of fine and coarse cells in `SetRefinement` (not explained in this version), a pseudocode block for M6, and the definition of "covered" triangles beyond section 4 (a triangle inside the envelope of its grid edge; the envelopes of different edges are disjoint).
