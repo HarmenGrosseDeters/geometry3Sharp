@@ -1,5 +1,7 @@
 # The exact boolean of geometry3Sharp: algorithm
 
+Scope: `ExactMeshBoolean` and the arrangement under it; the wrapper `SolidBooleanPipeline` is only named (end of P7).
+
 Audience: a geometry programmer who does not know the code. This text explains the phases P0 to P7 of `ExactMeshBoolean`
 (Union, Intersection, Difference, n-ary and winding-predicate operations), names what each phase takes and gives, the
 rules that matter, and what is known to go wrong. It does not replace the code. Phases are named as in the keys of
@@ -20,7 +22,7 @@ is the normal of triangle `T = (a,b,c)`; its front is the side `n_T` points to. 
 ```
  meshes (doubles), roles, Orientation, AllowOpenMeshes, chi (the operation)
    |
- P0 input preparation      Input[m], Closed[m]          fail: InvalidInput, OpenInput, InconsistentOrientation, SheetRefused ...
+ P0 input preparation      Input[m], Closed[m]          fail: InvalidInput, OpenInput, InconsistentOrientation, SelfIntersectingInconsistent, SheetRefused
    |
  P1 setup, predicates      welded point ids, triangles (corners, plane, axis), implicit-point constructions
    |
@@ -65,7 +67,7 @@ representative (the stack member with the lowest triangle index) and `s(u) = +1`
 | Kept surface | `c` is kept iff `chi(w^F) != chi(w^B)`. The result normal points to the side where `chi` is false: the front if `chi(w^F)` is false, else the back (the piece is flipped). |
 | Result | The kept, oriented patches as a 2-chain: each kept point is covered once, normals point out of the region where `chi` holds, edges and vertices have area zero and are never decided on their own. |
 
-How touching and coplanar inputs come out (unit cube A = [0,1]^3, outward oriented, B another cube; [run] when the document was written):
+How touching and coplanar inputs come out (unit cube A = [0,1]^3, outward oriented, B another cube):
 
 | Case | Union | Intersection | A - B |
 |---|---|---|---|
@@ -91,7 +93,7 @@ Cost shape, one sentence (run, #2409): on the two slowest Thingi10K cases the cl
 **Contract**
 
 - In: `n >= 1` `DMesh3`, `Roles` (Solid, or Sheet for the tool of a Difference), `Orientation` (`Refuse` default, `AreaMajority`, `ByNesting`), `AllowOpenMeshes` (default false), the operation.
-- Out: per mesh `Input[m]` (the given mesh or a copy with some triangles reversed; vertices never move), `Closed[m]` (`ExactWinding[m]`), the flip counts (`ReorientedTriangles`).
+- Out: per mesh `Input[m]` (the given mesh or a copy with some triangles reversed; vertices never move), `Closed[m]` (`ExactWinding[m]`), the number of flipped triangles (`ReorientedTriangles`, one integer over all inputs).
 - Or a failure status and `Result = null`. The meshes passed in are never modified.
 - "Closed" means winding-closed: for every pair of welded points, as many triangles run `(u,v)` as run `(v,u)`. Non-manifold edges and self-intersections are allowed.
 
@@ -109,10 +111,11 @@ prepare(meshes, orientation, allowOpen):
   require every vertex of every mesh finite                                  # else InvalidInput
   for each solid mesh m:
     closed[m] = edge table balanced (welded by exact position)
-    if orientation == ByNesting:           Input[m] = orient_by_parity(m)
-    elif not closed[m]:                    Input[m] = orient_by_area(m)      # closed meshes are used as given
+    if orientation == ByNesting and the mesh is closed modulo 2:  Input[m] = orient_by_parity(m)   # self-intersecting and inconsistent: SelfIntersectingInconsistent
+    elif not closed[m]:                    Input[m] = orient_by_area(m)      # also with Refuse; closed meshes are used as given
   if orientation == Refuse and a component became closed only through flips: fail InconsistentOrientation
-  if first mesh is a Sheet workpiece and not closed: fail SheetRefused
+  sheet checks (prepare_sheet, per role Sheet mesh): not the first mesh, only in a Difference, no WindingPredicate, an oriented manifold
+    surface, a closed workpiece                                                 # else SheetRefused with a SheetRefusal reason
   if not allowOpen and some solid mesh not closed: fail OpenInput
 
 orient_by_area(m):                    # per connected component (neighbour = edge used by exactly two triangles)
@@ -128,7 +131,7 @@ orient_by_parity(m):                  # only if every edge has an even number of
 
 Key details. Which side of a closed surface is "inside" is not in the data, so the default refuses a mesh that is closed
 only after flipping triangles; the other modes decide by area or by parity. Welding is by exact double equality (`-0` equals
-`+0`), also across meshes. The area tie rule and the negative-volume test are floating-point with a bound; all other decisions
+`+0`), per mesh; the points of different meshes are identified in P1. The area tie rule and the negative-volume test are floating-point with a bound; all other decisions
 are exact integers (edge balance, crossing parity). Degenerate cases:
 
 - Empty mesh: closed, `w = 0` everywhere. Triangle with two equal welded corners: skipped in the edge table, dropped later.
@@ -137,6 +140,11 @@ are exact integers (edge balance, crossing parity). Degenerate cases:
 - Same mesh passed twice: two independent inputs with `w = (1,1)`.
 
 **Names**: `ExactMeshBoolean.Compute`, `prepare_inputs`, `prepare_input`, `prepare_sheet`, `oriented`, `nest_input`, `NestingContext`, `negative_volume`, `windingClosed`, `IsWindingClosed`, `ExactMeshBoolean.OrientationModes`, `BooleanStatus`.
+
+**Further details**
+
+- Sheet refusals: `SheetRefusal` reasons are checked in P0 (`InUnion`, `InIntersection`, `AsFirstOperand`, `WithWindingPredicate`, `NotSurface`, `OrientationInconsistent`, `WorkpieceNotClosed`) and in P5 by `label_sheets` (`RimInsideWorkpiece`, `SidesInconsistent`, `UncutComponents`, `FloatingComponent`). `ExactWinding[m]` is false for a sheet.
+- `Refuse` still orients an input that stays open by area (it only refuses a mesh that becomes closed through flips). `ByNesting` falls back to the area rule when an edge has an odd number of triangles, and refuses a self-intersecting, inconsistently oriented, closed-modulo-2 mesh with `SelfIntersectingInconsistent`.
 
 **Known failure modes**
 
@@ -195,10 +203,14 @@ point), so identity is by value (P3).
 
 **Names**: `ExactPredicates.Orient3d`, `Orient3dFilter`, `ExactLimbSigns.PlaneSide`, `ExactLimbSigns.Orient2`, `ExactPoint3`, `ExactMeshArrangement.build_points`, `build_triangles`, `InputTriangle`, `Orient`, `ComparePoints`, `ExactEquals`, `plane_value`, `orient2d_approx`, `order_key`, `edge_plane_exact`, `segments_exact`, `planes_exact`, `EdgePlanePointImplicit`, `SegmentsPointImplicit`, `PlanesPointImplicit`, `AdaptivePredicates`.
 
+**Further details**
+
+- Planes (`compute_planes`) and edge planes (`compute_edge_planes`, the planes through an edge, used by `PL` points in P3) are built lazily when first needed, not all in P1. Points are `FixedPoint3` first and become `ExactPoint3` only where the fixed-width path cannot decide.
+
 **Known failure modes**
 
 - No wrong sign is known on any input in the sources behind this text.
-- netstandard2.0 / net48: the fast limb kernels exist only under `#if NET`; there the BigInteger expressions run (S2 chain 3.7 s against 0.7 s, `classification.winding` about 30 times slower; measured 2026-11-29 in #929, quoted in #2751). The owner decided to port the kernels; whether that is done is OPEN.
+- netstandard2.0 / net48: the fast limb kernels exist only under `#if NET`; there the BigInteger expressions run (S2 chain 3.7 s against 0.7 s, `classification.winding` about 30 times slower; measured 2026-11-29 in #929, quoted in #2751). The port of the kernels to netstandard2.0 (B8) is not done: closed by the owner on 2026-12-17 (#929 comment 7797732076; the netstandard2.0 build explains 18 to 22 % of the net48 excess on the tail models, PR #2956).
 - First call in a process about 420 ms on two 12-triangle boxes (#2701, closed): start-up cost, not an algorithm cost.
 
 **Decisions and dropped ideas**
@@ -215,7 +227,7 @@ point), so identity is by value (P3).
 
 - In: points and triangles of P1. Out, per non-degenerate triangle `T`: `Seg(T)` (segments, each with a source tag: from a non-coplanar partner, or from edge `k` of a coplanar partner `U`), `Pt(T)` (single touching points), `Coplanar(T)` (coplanar partners whose closed triangles meet).
 - Ends of segments and points are point ids; new ones are implicit points (EP or SS).
-- Counts: `intersecting_pairs`, `candidate_pairs`, `coplanar_tests`; the property `SelfIntersectingPairs` (pairs inside one mesh that meet beyond their common corners).
+- Counts: `intersecting_pairs`, `candidate_pairs`; the property `SelfIntersectingPairs` (pairs inside one mesh that meet beyond their common corners).
 
 **Invariants after the phase**
 
@@ -232,16 +244,16 @@ for each unordered pair (T,U) of non-degenerate triangles with overlapping boxes
   sT[k] = side(U, T_k);  sU[k] = side(T, U_k)
   if all sT strictly one sign, or all sU strictly one sign: continue                # apart
   if all sT == 0:                                                                   # coplanar
-      Coplanar[T] += U;  Coplanar[U] += T
       for each edge e of U:  clip(e, T) -> point or segment into T      (tag: U, edge)
       for each edge e of T:  clip(e, U) -> point or segment into U
+      if any clip produced something: Coplanar[T] += U;  Coplanar[U] += T      # (or the pair is pre-decided, below)
   else:                                                                             # planes meet in a line L
       PT = { corners of T with sT==0 } + { EP(T_k,T_k+1, plane U) for edges with sT[k]*sT[k+1] < 0 }    # 1 or 2 points on L
       PU = likewise for U against plane T
       lo = max(min PT, min PU);  hi = min(max PT, max PU)                            # order along L
       if lo > hi: continue                                                           # apart on L
       if lo == hi: Pt[T] += lo; Pt[U] += lo        else: Seg[T] += (lo,hi); Seg[U] += (lo,hi)
-clip(pq, T) = closed segment pq cut by the three closed half planes orient2(T; edge_k, x) >= 0, parameter s = fp/(fp-fq)
+clip(pq, T) = closed segment pq cut by the three closed half planes orient2(T; edge_k, x) >= 0, the end points are ordered along pq by exact comparison of points (no rational parameter is computed)
 ```
 
 Key details. One rule covers the proper crossing, a corner on the other plane and an edge in the other plane; there is no
@@ -251,7 +263,7 @@ skipped because the surface of one mesh is not cut at its own edges; a coplanar 
 triangle, or a T-junction is a real overlap and is processed. Degenerate cases:
 
 - Coplanar pair sharing a corner or an edge and meeting only there (`PreDecideCoplanar`, default on): only the `Coplanar` entries are made, no clip. This changes only which side sub-edges reach `ConstraintEdges`, not points or pieces.
-- Identical triangles of different meshes: coplanar; clips equal the sides; each keeps one piece; each lists the other.
+- Identical triangles of different meshes: coplanar, three shared corners, so with `PreDecideCoplanar` (default) only the `Coplanar` entries are made and no clip; each lists the other.
 - Shared edge of two non-coplanar triangles of different meshes: the segment equals the shared edge and becomes a constraint along a side of both.
 - Vertex of `U` strictly inside coplanar `T`: the clips of `U`'s edges end there, so it becomes a point of `T`.
 - Degenerate triangle: no pair.
@@ -262,11 +274,15 @@ P3), parallel loops, the proxy path for big coplanar planes.
 
 **Names**: `ExactMeshArrangement.Compute`, `find_intersections`, `find_intersections_linear`, `cull`, `separated`, `touch_only`, `meets_only_at_shared`, `intersect`, `plane_points_min_max`, `apart_on_the_line`, `intersect_coplanar`, `clip_into`, `ExactTriangleIntersection.IntersectsBeyondShared`, `TriangleTriangleFilter`, `ExactMeshArrangement.PreDecideCoplanar`, `LinearCoplanarPairs`, `RegionClipping`, `ExactMeshArrangement.build_regions`, `flat_edge`.
 
+**Further details**
+
+- `CullOutsideA` (default true, Difference and Intersection): an input triangle of the first mesh that lies wholly outside a closed mesh (winding number 0 or less, one exact ray, `cull_outside`) is dropped before the pairs are formed. `LinearCoplanarPairs` (default true) skips the pair loop for very large coplanar planes; P5 then asks `QueryActiveCoplanarPartners`, because `Coplanar` is incomplete there.
+
 **Known failure modes**
 
 - No wrong intersection is known. The failures are cost.
-- #2230 (closed): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 are listed as merged in the plan comment of #2409; not re-measured.
-- #1630 (open): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). Run 2026-12-08: intersections 294 ms against an 8 to 16 ms bound at n = 1920.
+- #2230 (closed): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s (comment 7686182812, procedural data only).
+- #1630 (open): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). The 294 ms of an early run (n = 1920) is obsolete: the pieces are linear now.
 - Thingi10K 55928 (#2409): 524,505 intersecting pairs, intersections 2.2 s of 412 s. Pair finding is not the bottleneck there.
 
 **Decisions and dropped ideas**
@@ -322,6 +338,10 @@ stack members, not triangles. Without `RegionClipping`, P5 uses triangles.
 
 **Names**: `ExactMeshArrangement.merge_points`, `merge_cluster`, `Canonical`, `prepare_triangle`, `prepare_touched`, `test_segment_crossing`, `is_ghost_segment`, `ghost_points`, `endpoint_budget_lower_bound`, `predict_pieces`, `PostIntersectionCullOpen`, `MaxPieces`, `EnableEarlyPieceBudgetCheck`, `MergedPoints`, `ExactMeshArrangement.build_regions`, `RegionOf`.
 
+**Further details**
+
+- Order in `ExactMeshArrangement.Compute`: `merge_points`, `PostIntersectionCullOpen` (R1), `endpoint_budget_lower_bound`, `prepare_touched`, a second `merge_points`, `predict_pieces`. `EnableEarlyPieceBudgetCheck` lets the lower bound refuse before the crossings are prepared (`Counts["piece_lower_bound"]`); #2751 settled it as opt-in. With region clipping off, `ghost_points` treats every side as non-flat.
+
 **Known failure modes**
 
 - No wrong merge is known (equality is exact).
@@ -332,8 +352,8 @@ stack members, not triangles. Without `RegionClipping`, P5 uses triangles.
 
 - Merge by value because different constructions give equal points; the library sorts points by an interval of a linear key and compares exactly only where intervals overlap.
 - The early piece-budget check (#1738, `EnableEarlyPieceBudgetCheck`, default off): 27.86 s to 5.80 s on a tight cap, one control regressed; making it the default waits for control data (owner), listed in #2751 as item 4.
-- The R1 cull of unpartnered open regions (#2409) is on, with an exactness fallback that keeps `OpenInputsWithoutEffect` identical (pilot dossier, from code comments; unverified here).
-- Two culls drop whole triangles that P5 would drop anyway. `CullOutsideA` has an argument for its interaction with embedded regions (a region that contains a culled triangle is not embedded; `COPLANAR_REGION_CLIPPING.md`, certificate C2); the open-region cull (#2409) has only a code comment, no written soundness argument (OPEN, tracked on #3028).
+- The R1 cull of unpartnered open regions (#2409) is on, with an exactness fallback that keeps `OpenInputsWithoutEffect` identical (code comment).
+- Two culls drop whole triangles that P5 would drop anyway. `CullOutsideA` has an argument for its interaction with embedded regions (a region that contains a culled triangle is not embedded; `COPLANAR_REGION_CLIPPING.md`, certificate C2); the open-region cull (#2409 R1) has a soundness lemma (bit identity to the unculled reference) in the body of PR #2538, with an independent exact review and 15 hand mutants; that lemma is not copied here.
 
 ---
 
@@ -376,6 +396,10 @@ the boundary of their overlap are the same, the interior triangulation of the ov
 can differ). Hence P5 decides a coplanar overlap per piece (stack of the piece's centroid), never by matching pieces.
 
 **Names**: `ExactMeshArrangement.triangulate_touched`, `touched_points`, `insertion_order`, `Orient`, `InCircle`, `ExactTriangulation2` (`InsertPoint`, `EnsureDelaunay`), `ExactMeshArrangement.Output`, `OutputTriangle`, `ConstraintEdges`.
+
+**Further details**
+
+- Points are inserted in a BRIO and Hilbert order when a triangle has more than `BrioMinPoints = 64` points (#2551, owner 2026-12-11); `EnsureDelaunay` runs after the points and again after the constraints; constraint recovery by flips checks that the quadrilateral is strictly convex and re-queues otherwise. `ConstraintEdges` is used by `join_pieces` in P5.
 
 **Known failure modes**
 
@@ -426,7 +450,7 @@ for each piece i with source S (one ray per patch in the library, see below):
 
 Key details. `back = front + delta` because crossing one outward triangle from its front to its back raises the winding number
 of its mesh by one; for a coplanar opposite triangle the front of `S` is the back of `U`, so the step is -1; all layers of
-the stack are crossed at once, nothing is evaluated between them. Only the sign `w_m > 0` enters `chi` for closed meshes.
+the stack are crossed at once, nothing is evaluated between them. Only the sign `w_m > 0` enters `chi` for closed meshes in the built-in operations (a `WindingPredicate` gets the full signed winding vector).
 A mesh whose box does not contain `q` has `w_m = 0` without a ray. The far point is random and may not change the value.
 
 Degenerate cases:
@@ -437,7 +461,7 @@ Degenerate cases:
 - Centroid on an edge shared by two coplanar triangles of one flat region: the region counts once (`region_listed_before`), else `delta` doubles.
 - Touching at an edge or a vertex only, nested shells, inside-out meshes: nothing special; the winding vectors handle them.
 
-Optimisations that must not change `keep` or `flip`: patches (`join_pieces`: pieces of one mesh joined across an edge with exactly two pieces, equal stacks, one ray per patch; closed meshes only); the cell graph (`classify_cell_graph`: union-find over the two sides of every piece, joined around each edge by the radial order of the pieces, one ray per connected component; active for 3 or more meshes and 64 or more patches, no culling, no open input); floating filters; box trees for the ray; far-point choice; the cull `CullOutsideA` (a piece next to a culled region can have a partial `front`, `keep` and `flip` agree).
+Optimisations that must not change `keep` or `flip`: patches (`join_pieces`: pieces of one mesh joined across an edge with exactly two pieces, equal stacks, one ray per patch; closed meshes only); the cell graph (`classify_cell_graph`: union-find over the two sides of every piece, joined around each edge by the radial order of the pieces, one ray per connected component; active for 2 or more meshes and 64 or more patches (`CellGraphMinMeshes = 2`, `CellGraphMinPatches = 64`), no sheet, no culling, no open input); floating filters; box trees for the ray; far-point choice; the cull `CullOutsideA` (a piece next to a culled region can have a partial `front`, `keep` and `flip` agree).
 
 Open inputs (`AllowOpenMeshes`). An open mesh `M` gets the generalized winding number `gw_M = (1/4 pi) sum Omega_t`
 (solid angles; Jacobson et al. 2013), thresholded as `ceil(gw - 1/2)` and fed to `chi` in place of `w_M`. It is evaluated per piece by an exact ray count plus a floating-point sum over the boundary half-edges with an error bound
@@ -445,20 +469,24 @@ Open inputs (`AllowOpenMeshes`). An open mesh `M` gets the generalized winding n
 
 **Names**: `ExactMeshBoolean.classify`, `inside` (chi), `AtLeast`, `coplanar_stack`, `coplanar_walk`, `inside_coplanar`, `region_listed_before`, `front_crossings`, `far_point`, `join_pieces`, `patch_winding`, `classify_cell_graph`, `cg_canonical_delta`, `cg_glue_deg4`, `radial_order`, `antipodal_front_winding`, `front_generalized_winding`, `threshold_generalized`, `AntipodalTree`, `trace_open_winding`, `IsWindingClosed`; `ExactMeshCells` (sheets), `ExactLimbSigns.PlaneSide`.
 
+**Further details**
+
+- Hard failure: `front_crossings` throws `InvalidOperationException` after 200 random ray directions all hit a vertex or an edge. `OpenInputsWithoutEffect` is empty when a `WindingPredicate` is set or `Status` is not `Success`. For open inputs more levers exist (L1 patch bounds, L2 carried rays, the R1 fallback); none may change `keep` or `flip` (#2409).
+
 **Known failure modes**
 
 - Closed inputs: no wrong classification is known. A missing intersection in P2 to P4 would make `front` wrong silently (the classification assumes its entry invariants).
 - Time on open, self-intersecting or fan inputs is the dominant cost (runs in the issues): #1047, Thingi10K 42327 with its rotated copy (4,624 triangles each, 112,257 self-intersecting pairs), 17.6 to 26 s with 9.8 to 14 s in classification (stacks 4.6 to 7.4 s, open pass 4.4 to 8.0 s); the spread between processes is partly dynamic PGO noise (#825, closed as not planned).
-- #2409: 55928 (15.1M pieces): classification 274 s of 412 s, `classification.open` 261 s; 1087141 (1.57M pieces): 15.8 of 26.4 s. After levers 1 to 4 the roadmap states 312 s and 16.6 s; a comment of 2026-12-09 on a loaded host states 397 s and 31.9 s median of 3 (OPEN: which is current).
+- #2409: 55928 (15.1M pieces): classification 274 s of 412 s, `classification.open` 261 s; 1087141 (1.57M pieces): 15.8 of 26.4 s. The comment of 2026-12-09 (397 s and 31.9 s) predates #2513, #2500 and #2509; after them 312 s and 16.6 s (2026-12-10); a hosted runner measured 150 s and 13.3 s on 2026-12-13 (#2409 comment 20). Size exception for 55928 (owner 2026-12-10, #2519).
 - #1630 before its fixes: `coplanar_stack` scanned all coplanar triangles for each of `O(n^2)` cap pieces (cubic); the later measurement shows classification at 43 ms for n = 1920.
 - #1587 (closed): an open-input piece within about 1e-8 of an open boundary edge was classified outside silently; the counters `antipodal_*` now report how many pieces were snapped, undecided, wide or unresolved.
-- #1514 (closed PR): exact winding was wrong next to open edges.
+- #1514 (merged PR): `spatial/ExactWindingCache.cs`, which `ExactMeshBoolean` does not call; not part of this pipeline.
 
 **Decisions and dropped ideas**
 
 - Classification by winding vectors with the operation as a predicate follows Zhou et al. 2016 and Cherchi et al. 2022 (`docs/SOURCES.md`); n-ary and any `chi` come from this form.
 - Open inputs are refused by default; with the option the result is open by design and not exact near a half-integer (guide).
-- #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (the reason is not in the sources: unverified). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) no decision found (OPEN).
+- #2409 levers, each its own bit-identical PR: lever 3 (skip `patch_winding` when no mesh uses exact closed winding, #2420), 1 (strict same-patch carry, #2426), 2 (strict early exit of the 20-ray retry, #2449), 4 (#2471) merged; lever 5 (`AntipodalTreeMinSegments` 1000 to 64..128) was measured and dropped (55928 3.5 % slower, `EXACT_BOOLEAN_TAIL_55928.md` section 7). Levers 6 to 8 (limb `InCircle`, `LocalFrame` filter in `front_crossings`, `MeshRoundingRepair`) are discussed in the first comments of #2409; lever 8 went through #2478, #2500, #2509, #2516.
 - The cell graph replaces one ray per patch only above the stated thresholds because it needs conforming, unculled pieces; with culling the pieces are classified by ray.
 
 ---
@@ -511,6 +539,10 @@ helper point survives is not proved (OPEN).
 
 **Names**: `ExactMeshBoolean.assemble`, `order_pieces`, `join_slots`, `pair_around_edge`, `radial_order`, `append_triangle`, `split_bowties`, `provenance_of`, `count_contacts`, `ExactMeshEdgeGroups`, `ExactMeshResultBuilder.TryBuild`, `ExactPlanarSimplify.Run`, `kernel_ears`, `ear_clip`, `group_of`, `normalize_plane`, `ExactPoint3.ToDouble`.
 
+**Further details**
+
+- `order_pieces` rotates the corners to the smallest `ComparePoints` rank, not the smallest point id. `split_bowties` splits vertices; `ExactMeshResultBuilder.TryBuild` builds the result. A split midpoint is the exact rational `(pu + pv)/2` with one synthetic point id shared by both sides (`ResultExactVertices`). `ExactPlanarSimplify` retriangulates a flat region by ear clipping and then flips to Delaunay (Lawson). `PhaseMilliseconds` also has `classification.sheets_us`, `simplify` and the `assembly.*_us` keys (`gather`, `order`, `edges`, `pairing`, `used`, `coords`, `vertices`, `split`, `triangles`, `rest`).
+
 **Known failure modes**
 
 - No assembly defect is known on closed inputs; the counters above stay zero in all runs I know of. A concrete input that makes `ConflictEdges` nonzero for a closed input was not found (OPEN).
@@ -539,21 +571,23 @@ helper point survives is not proved (OPEN).
 
 - Triangles the repair did not touch are the exact result, rounded. Every accepted edit moved the surface by at most `maxLength` (Hausdorff, two-sided; removed closed components excepted).
 - The defect count `D = degenerate triangles + intersecting pairs + false contacts` never rises and falls with every accepted edit.
-- Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem, no removed component thicker than 256 ulps and 1e-3 of `maxLength`. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
+- Clean: `Rounding.IsClean` = no remaining intersections, no degenerate triangles, no false contacts, no scale problem (`OutsideRange`: 2^-200 to 2^200; `ScaleDisparity`), no removed component thicker than 256 ulps and 1e-3 of `maxLength`. `RoundingClean` can be true with `IsClean` false when only thin removed components remain and `AcceptThinRemovedThickness` (default 0) accepts them. Independent check: `MeshRobustRepair.NotCleanReason(mesh)` (also reports pinches at contacts as "self-intersections").
 - Diagnostics: `PhaseMilliseconds["rounding"]`; `Counts["rounding_intersections"|"rounding_degenerate"|"rounding_false_contacts"]` (initial), `["rounding_edits"]`, `["rounding_removed_resolvable"]`; `Rounding.MaxDrift`, `MaxLength`, `SmallestRejectedDrift`, `RemainingDegenerate`, `RemainingIntersections`, `VolumeChange`.
 
 **Algorithm**
 
 ```
 round every exact vertex to the nearest double (correctly rounded, ties to even)                      # P6 does this while building
-maxLength[c] = max( RoundingMaxDisplacement * diag(largest component) , 256 * ulp(L_c) , AbsoluteTolerance )   # per component c; 1e-5 default
-bad(t)   = area(t) < 1e-12 * diag^2  or corners exactly collinear
+maxLength[c] = max( RoundingMaxDisplacement * diag(largest component) , UlpFactor * ulp(L_c) , AbsoluteTolerance )   # per component c; 1e-5 default
+                       # UlpFactor = RoundingUlpFactor (256) and AbsoluteTolerance = RoundingAbsoluteTolerance (0); both 0 with StrictRounding
+bad(t)   = area(t) < 1e-12 * D^2  or corners exactly collinear   # D: diagonal of the whole mesh, except for a component far apart from the rest (FarApart = 100)
 defects  = bad triangles + exact intersecting pairs (touching at coinciding positions counts) + false contacts
 repeat <= 4 passes while an edit is accepted:
     for each bad triangle (smallest area first):  try cap flip, contractions, flips, zips, strip zip, move of the apex
     for each intersecting pair:                   try contractions, moves of corners, flips
     edit accepted iff   drift(edit) <= maxLength  and  no vertex lands on another vertex  and  no more bad triangles
-                        and no triangle turns over  and  no new intersecting pair  and  (defects strictly fewer)    # exact predicates on the doubles
+                        and no triangle turns over (slivers excepted)  and  intersecting pairs not more than before  and  (defects strictly fewer)
+                        # exact predicates on the doubles; the final stage may accept a contraction that keeps the counts (AcceptNeutralContractionsInStage)
 separate false contacts (move one vertex off); coarse components: remove valence-3 vertices
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
 remove tiny or thin closed components (rules below); joint move of two corners as the last resort
@@ -576,13 +610,19 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 
 **Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
 
+**Further details**
+
+- Before the passes, #2478 lever 1A exits early when `all_components_doomed`. Edits also include `try_slide` on boundary vertices; `repair_passes` runs again after `separate_false_contacts`, `remove_contact_vertices` and around `position_search`; a stage `RuleLocksFollow` follows; `joint_stage` runs only when bad triangles remain (extended to soft-fixed pairs, #1465, #1679); `RejectFoldingEdits` (#2929) refuses folding edits.
+- `RoundingRetryOrders` (default 0, #3007): for 1 to 5 remaining degenerate triangles the repair is retried with up to `min(3, RoundingRetryOrders)` other edit orders. Opt-in zero-volume pocket removal: #2917. `PairTestsDefectScale` was lowered from 50k to 20k (#2923). More `Counts`: `rounding_retries`, `rounding_accepted_removed`, `rounding_outside_range`, `rounding_scale_disparity`, `rounding_scale_not_finite`, `rounding_vertex_removals`, `rounding_removed_components`, `rounding_removed_triangles`.
+- `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline*.cs`) is outside this document. It wraps the exact boolean with stricter defaults (`StrictRounding`, no open meshes), a Grid retry, sheet extension, batch union, removal of thin inside-out solids, `MinThickness` and `Diagnose`, and reports `PipelineStatus`.
+
 **Known failure modes** (all with `Status = Success` and `RoundingClean` false unless noted; the exact stages were fine in each)
 
-- #2757 (closed): ABC model 00001240 against its mirror (7,300 triangles), difference: 4 degenerate triangles left, `max_drift` = cap 2.58e-7. With the cap x2: 2 left; x10: 0 left and clean (`max_drift` 1.85e-6); x100: 0 degenerate but not clean (reason not read). Of 1800 results in the sweep this was the only row with degenerate triangles left (run 49209632720). Recommended outcome: a documented limit (the issue is closed).
-- #1047 (open, "diagnosed, rare, no lever"): Thingi10K 42327 with its rotated copy leaves hundreds of intersections (336, 465, 1,830 for difference, intersection, union); the union closure at 4 ulps is 43 % of the mesh, so it is a sheet-like case. 107554 and 1087141 end with local clusters. Census over 12 models of a first list and 40 tail models: unclean only on 42327, 107554, 1087141, plus one thin-solid case (472139); no unclean row in 47 real pair cases (runs 49568630908, 49582698641 and neighbours).
+- #2757 (closed): ABC model 00001240 against its mirror (7,300 triangles), difference: 4 degenerate triangles left, `max_drift` = cap 2.58e-7. With the cap x2: 2 left; x10: 0 left and clean (`max_drift` 1.85e-6); x100: 0 degenerate but not clean (`NotCleanReason` self-intersections, comment 7688244514). Of 1800 results in the sweep this was the only row with degenerate triangles left (run 49209632720). Recommended outcome: a documented limit (the issue is closed).
+- #1047 (open): Thingi10K 42327 with its rotated copy leaves hundreds of intersections (336, 465, 1,830 for difference, intersection, union); the union closure at 4 ulps is 43 % of the mesh, a sheet-like case. 107554 and 1087141 end with local clusters. The earlier "rare" census (0 of 40) is invalid (see the decisions below); the valid census is running (comment 7814385489).
 - #2978 (open): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results not clean. Four reproduce locally; two of them in a second boolean (intersection with an axis-aligned slab) after a clean first difference, with 2 remaining intersections; constructed points 1e-9 to 6e-8 m apart. No procedural repro; flat procedural ground gives 0 failures in 2,986.
 - #2979 (open): MeshMiteredOffset on terrain blocks at L = 1500 refuses with `RoundingNotClean`, 1 degenerate triangle; the smallest rejected edit needed 2.09e-5 against the bound 2.08e-5. The retry with another edit order (`RoundingRetryOrders` 3) makes it succeed in 56 s against 32 s.
-- #1630, #2380: the union of the 2-ulp cap pair was unclean from n = 2400 on because the pair-test budget was reached; after the budget law (#2402) and the pair-test levers it finishes clean up to 7,680 slices and stops from 15,360. #2478 (closed): ulp-shift differences of one ABC model took 25 to 26 s with the rounding at its budget and the result emptied.
+- #1630, #2380: the union of the 2-ulp cap pair was unclean from n = 2400 on because the pair-test budget was reached; after the budget law (#2402) and the pair-test levers it finishes clean up to 15,360 slices (comments of 2026-12-14); the remaining quadratic hub-walk time is parked for lack of real-data hubs. #2478 (closed): ulp-shift differences of one ABC model took 25 to 26 s with the rounding at its budget and the result emptied.
 - #1465 (closed, limit documented): a degenerate triangle with edges of 1e-8 in the neck of a genus-1 handle that no edit removes.
 
 **Decisions and dropped ideas**
@@ -592,9 +632,9 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 - Correct rounding of rational to double (#1410, merged as #1445 and #1484): double rounding had given up to 1 ulp error.
 - Dropped (SAFE_ROUNDING.md, section 8, 2026-11-02): option A, snap rounding with linear programs (Milenkovic and Sacks expansion): no-go; it made none of 38 Thingi10K failures clean and does not model the defects after rounding. Option B (snap to a grid and re-resolve) was the stronger prototype (33 of 41 generated leftovers clean) but resolves the whole mesh (median 30 s on Thingi10K failures); recommended only locally and optional; neither prototype is in the library.
 - Dropped: closing a handle by contracting a cluster (option C, owner 2026-11-30, #1465): topology must not change; the fallback is the Grid retry of `SolidBooleanPipeline`.
-- Not built after the 40-model census: region move for local clusters (plan A) and plane-aware snapping at the source (plan B), #1047; frequency too low (1 unclean of 40, of another kind).
+- #1047: the 40-model census that argued "too rare" was invalidated by blind review (0 initial intersections on all rows; comment 7744601008, withdrawal 7744621935), as was a second pass. A new stuck-cluster census (pre-registered 2026-12-16) read out on 2026-12-17: 4 models, 539 groups, plane-snappable classes 14 %, classes where rounding or repair flipped the exact sign 71 % (comment 7814385489, design note PR #3001); probes P-L and P-K are running. Region move and plane-aware snapping are therefore not decided.
 - Escalating the displacement bound after a failed repair: recommended as documented limit only, because the sweep gave n = 1 (#2757).
-- Certified empty ball per vertex as a rounding guarantee: closed, no build (#1521): it certifies only what the exact verifier certifies already.
+- Certified empty ball per vertex as a rounding guarantee: no build (#1521, merged as a research note): it certifies only what the exact verifier certifies already.
 
 ---
 
@@ -606,16 +646,16 @@ If that result is closed, oriented and has the right volume (`IndependentChecks.
 
 | Symptom | Phase it points to | First diagnostic |
 |---|---|---|
-| `InvalidInput`, `OpenInput`, `InconsistentOrientation`, `SheetRefused` | P0 | `Status`, `Error`, `ReorientedTriangles`, `ExactWinding` |
+| `InvalidInput`, `OpenInput`, `InconsistentOrientation`, `SelfIntersectingInconsistent`, `SheetRefused` | P0 (`OpenInput`, `SheetRefused` can also come from P5) | `Status`, `Error`, `ReorientedTriangles`, `ExactWinding` |
 | `BudgetExceeded`, or a huge piece count | P2 or P3 | `Counts["predicted_pieces"]`, `["piece_lower_bound"]`, `["pieces"]`; `PhaseMilliseconds["merge.*"]` |
 | Time in `intersections` | P2 | `Counts["candidate_pairs"]`, `["intersecting_pairs"]`, `["coplanar_tests"]`, `["used_linear_coplanar_pairs"]`, `["path_choice_*"]` |
 | Time in `merge.points2` or memory growth | P3 | `Counts["merged_points"]`, `["points"]` (many equal implicit points) |
-| Time in `classification.stacks_us` | P5 (coplanar stacks) | `Counts["coplanar_tests"]`; look for large coplanar fans (#1630) |
+| Time in `classification.stacks_us` | P5 (coplanar stacks) | `Counts["coplanar_tests"]` (counted in P5); look for large coplanar fans (#1630) |
 | Time in `classification.open_us` | P5 (open input) | `Counts["antipodal_*"]`, `["l2_*"]`, `["winding_plane_sides"]` |
 | `antipodal_unresolved` or `antipodal_fast_winding` above 0 | P5 | the result near open edges is a guess; `OpenInputsWithoutEffect` |
-| Whole faces missing, doubled or flipped in the exact result | P5 (stack, delta, representative), or P0 (orientation) | `Reoriented` count; `classify` on the piece: front, delta, chi on both sides; check against `BooleanOracle` |
+| Whole faces missing, doubled or flipped in the exact result | P5 (stack, delta, representative), or P0 (orientation) | `ReorientedTriangles`; `classify` on the piece: front, delta, chi on both sides; check against `BooleanOracle` |
 | Hole or T-junction in the exact result | P3 or P4 (a missing point or pair), else P6 pairing | compare `Counts["predicted_pieces"]` with `["pieces"]`; `ConflictEdges`, `NonManifoldTriangles`, `DroppedTriangles` |
-| A zero-thickness fin (two result triangles on the same vertices with opposite normals), or result vertices on an input plane closer than the expected bound, **that stay with `SafeRounding = false`** | Not P7. P2 to P6: coplanar pairs and their `Coplanar` lists (P2), independent triangulation of coplanar triangles (P4), the stack and `delta` of the piece (P5), the pairing in P6. The input itself can also hold sub-ulp slabs or near-coplanar faces (the cause of the #2979 case is not settled) | Dump the pieces on that plane with `(Mesh, Source)`, their stacks and `delta`; run with `SimplifyFlatRegions = false`; check the input for faces within an ulp of one plane |
+| A zero-thickness fin (two result triangles, same vertices, opposite normals), or vertices on an input plane closer than the bound, **that stay with `SafeRounding = false`** | Not P7. P2 to P6: `Coplanar` lists (P2), triangulation of coplanar triangles (P4), stack and `delta` (P5), pairing (P6); or sub-ulp slabs in the input (#2979) | Dump the pieces on that plane with `(Mesh, Source)`, stacks, `delta`; try `SimplifyFlatRegions = false`; look for input faces within an ulp of a plane |
 | Open edges or `ConflictEdges` above 0 on closed inputs | P6, or an upstream defect of P2 to P5 | `ConflictEdges`; run with simplify off (`SimplifyFlatRegions = false`) to separate P6 |
 | Extra vertices on flat faces | P6 simplify | `Counts["removed_vertices"]`, `assembly.simplify_us` |
 | `Contacts` above 0 and `NotCleanReason` says "self-intersections" | P6 (by design: pinches) or P7 (false contacts) | `Counts["contacts"]` against `["rounding_false_contacts"]` |
@@ -660,9 +700,8 @@ that file were not read; an empty gap column means none was found, not that none
 ## 11. OPEN items
 
 - OPEN: exact semantics of open inputs (generalized winding evaluated per piece in floating point; the evaluation point inside a piece) and of sheets (`label_sheets`): read from comments only.
-- OPEN: which post-lever measurement of #2409 is current (312 s and 16.6 s in the roadmap, 397 s and 31.9 s in a comment); why lever 5 was dropped; the status of levers 6 to 8.
 - OPEN: `LinearCoplanarPairs` code path not read; whether its default cost rule ever changes a result.
-- OPEN: no written soundness argument for the open-region cull (`CullOutsideA` has one for regions only); the exceptions of `ExactTriangulation2` (preconditions) argued, not proved.
+- OPEN: the soundness lemma of the open-region cull is in PR #2538, not in the design notes; the exceptions of `ExactTriangulation2` (preconditions) argued, not proved.
 - OPEN: whether the arrangement can leave a removable helper point that P6 simplification does not remove; whether `ConflictEdges` can be nonzero for closed inputs; which phase makes the opposite-oriented fins in #2979.
 - OPEN: the first-hand reason of the 100x-cap result in #2757 (not clean after 0 degenerate); the cause of #2978 (hypothesis: near-coincident exact points rounded together, class B of the #1047 census) is not shown.
 - OPEN: the 32,766-triangle vertex split was not run (80 s test); why P4 uses a Delaunay triangulation rather than a flip-only one (hypothesis in P4, asked on #3028).
