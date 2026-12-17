@@ -1522,6 +1522,14 @@ namespace LigniteDesktop
         /// Isolates the single deepest open-pit basin via 8-connected flood-fill from the deepest terrain point
         /// so auto-planned benches, dumps, distributor hubs, and critical slopes stay inside one connected mine.
         /// </summary>
+        /// <summary> first lattice coordinate (>= margin, below margin + step) of a scan lattice that starts at the planning origin <paramref name="origin"/> (NaN: at the margin) </summary>
+        internal static float LatticeStart(double origin, float margin, float step) =>
+            double.IsNaN(origin) ? margin : (float)(origin + margin + step * Math.Ceiling(-origin / step));
+
+        /// <summary> offset in [0, cell) of the first cell edge of a mask grid that has a cell edge at the planning origin (NaN: 0) </summary>
+        internal static float CellPhase(double origin, float cell) =>
+            double.IsNaN(origin) ? 0f : (float)(((origin % cell) + cell) % cell);
+
         public static PrimaryPitMask BuildPrimaryPitMask(DgmTileStore store, float stepM = 80f, float depthThresholdM = 12f)
         {
             if (store == null || store.Tiles == null) {
@@ -1531,21 +1539,22 @@ namespace LigniteDesktop
             float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
             float minDim = MathF.Min(w, h);
             float cellSize = Math.Clamp(stepM, MathF.Max(10f, minDim / 260f), MathF.Max(10f, minDim / 25f));
-            int nx = Math.Max(4, (int)MathF.Floor(w / cellSize));
-            int ny = Math.Max(4, (int)MathF.Floor(h / cellSize));
+            float px = CellPhase(store.PlanningOriginX, cellSize), py = CellPhase(store.PlanningOriginY, cellSize);
+            int nx = Math.Max(4, (int)MathF.Floor((w - px) / cellSize));
+            int ny = Math.Max(4, (int)MathF.Floor((h - py) / cellSize));
             var elev = new float[nx, ny];
             float minZ = float.MaxValue;
             int minIx = nx / 2, minIy = ny / 2;
             for (int iy = 0; iy < ny; ++iy) {
-                float y = Math.Clamp((iy + 0.5f) * cellSize, 0f, h - 1f);
+                float y = Math.Clamp(py + (iy + 0.5f) * cellSize, 0f, h - 1f);
                 for (int ix = 0; ix < nx; ++ix) {
-                    float x = Math.Clamp((ix + 0.5f) * cellSize, 0f, w - 1f);
+                    float x = Math.Clamp(px + (ix + 0.5f) * cellSize, 0f, w - 1f);
                     float z = store.SampleHeight(x, y);
                     elev[ix, iy] = z;
                     if (z < minZ) { minZ = z; minIx = ix; minIy = iy; }
                 }
             }
-            var pitFloor = new Vector2((minIx + 0.5f) * cellSize, (minIy + 0.5f) * cellSize);
+            var pitFloor = new Vector2(px + (minIx + 0.5f) * cellSize, py + (minIy + 0.5f) * cellSize);
             double pitRelief = Math.Max(0.0, store.ZRef - minZ);
             double adaptiveDrop = Math.Clamp(pitRelief * 0.22, depthThresholdM, 85.0);
             double cutoff = store.ZRef - adaptiveDrop;
@@ -1560,7 +1569,7 @@ namespace LigniteDesktop
                 for (int iy = 0; iy < ny; ++iy)
                     for (int ix = 0; ix < nx; ++ix)
                         inPitOrRim[ix, iy] = true;
-                return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, false, pitFloor, minZ, minDim * 0.25f,
+                return new PrimaryPitMask(px, py, cellSize, w, h, nx, ny, false, pitFloor, minZ, minDim * 0.25f,
                     inPit, inPitOrRim, dist);
             }
 
@@ -1615,7 +1624,7 @@ namespace LigniteDesktop
                     inPitOrRim[ix, iy] = inPit[ix, iy] || (dist[ix, iy] > 0 && dist[ix, iy] <= rimHaloCells);
 
             float pitRadiusM = MathF.Max(cellSize * 2f, MathF.Sqrt(pitCount * cellSize * cellSize / MathF.PI));
-            return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, true, pitFloor, minZ, pitRadiusM,
+            return new PrimaryPitMask(px, py, cellSize, w, h, nx, ny, true, pitFloor, minZ, pitRadiusM,
                 inPit, inPitOrRim, dist);
         }
 
@@ -1653,8 +1662,8 @@ namespace LigniteDesktop
             float margin = 350f;
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
 
-            for (float y = margin; y <= store.HeightMetres - margin; y += step) {
-                for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+            for (float y = LatticeStart(store.PlanningOriginY, margin, step); y <= store.HeightMetres - margin; y += step) {
+                for (float x = LatticeStart(store.PlanningOriginX, margin, step); x <= store.WidthMetres - margin; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
@@ -1783,8 +1792,8 @@ namespace LigniteDesktop
             Vector2 pitFloor = pitMask.PitFloor;
             float minZ = pitMask.MinZ;
 
-            for (float y = margin; y <= store.HeightMetres - margin; y += step) {
-                for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+            for (float y = LatticeStart(store.PlanningOriginY, margin, step); y <= store.HeightMetres - margin; y += step) {
+                for (float x = LatticeStart(store.PlanningOriginX, margin, step); x <= store.WidthMetres - margin; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float zx1 = store.SampleHeight(x + 25f, y), zx0 = store.SampleHeight(x - 25f, y);
