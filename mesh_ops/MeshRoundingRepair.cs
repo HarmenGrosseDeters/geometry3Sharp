@@ -173,7 +173,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -5394,6 +5394,17 @@ namespace g3
                     if (t == DMesh3.InvalidID || taSet.Contains(t) || existingDead.Contains(t)) continue;
                     Index3i tv = Mesh.GetTriangle(t);
                     if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }
+                }
+            }
+            // (the pair that goes with a removes the edges of its triangles at b too: b-x, b-y and x-y; a locked one stays, as every edit keeps them)
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int t in existingDead) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k) {
+                        long key = LockedKey(tv[k], tv[(k + 1) % 3]);
+                        if ((LockedEdges != null && LockedEdges.Contains(key)) || (RuleLockedEdges != null && RuleLockedEdges.Contains(key)))
+                            return false;
+                    }
                 }
             }
             foreach (int t in existingDead) removed.Add(t);
