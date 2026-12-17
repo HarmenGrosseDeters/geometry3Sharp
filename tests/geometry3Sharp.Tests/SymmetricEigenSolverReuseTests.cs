@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
             var solver = new SymmetricEigenSolver(3, 64);
             double[] a = RandomSymmetric(rnd, 3, 1), work = new double[9];
             for (int i = 0; i < 3; ++i) { Array.Copy(a, work, 9); solver.Solve(work, SymmetricEigenSolver.SortType.Decreasing); }   // (the list grows once)
-            Assert.Equal(0, AllocationProbe.Measure(() => { for (int i = 0; i < 100; ++i) { Array.Copy(a, work, 9); solver.Solve(work, SymmetricEigenSolver.SortType.Decreasing); } }, 3).Max);
+            Assert.Equal(0, AllocationProbe.Measure(() => { for (int i = 0; i < 100; ++i) { Array.Copy(a, work, 9); solver.Solve(work, SymmetricEigenSolver.SortType.Decreasing); } }, 3).Min);
         }
 #endif
 

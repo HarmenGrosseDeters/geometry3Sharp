@@ -77,6 +77,96 @@ static partial class Program
         }
     }
 
+    // ---------------------------------------------------------------- reduce_ext (#2229)
+    // meshoptimizer (MIT, black box benchmarks/RemeshReference/meshopt_simplify.cpp, the executable named by MESHOPT_SIMPLIFY) and our Reducer (plain, and with PreventSelfIntersections) on
+    // the same model, for two ratios of the triangle count (0.5 and 0.1). meshoptimizer runs first and may stop above the target (its own error limit): our Reducer is then asked for the
+    // triangle count meshoptimizer reached, so both results have the same size. Per result: NotCleanReason, the Hausdorff distance to the input (upper bound, over the diagonal), triangles, time.
+    // The tool writes the kept triangles as indices into the input vertices; the judge takes the double precision positions from its own copy.
+    static void ReduceExt(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        string tool = Environment.GetEnvironmentVariable("MESHOPT_SIMPLIFY");
+        if (string.IsNullOrEmpty(tool) || !System.IO.File.Exists(tool)) { refused = "MESHOPT_SIMPLIFY not set"; skipped = true; return; }
+        // the tool's indices refer to the vertex ids of the OBJ it reads: write and keep a compact copy
+        DMesh3 input = Compact(mesh);
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "moref_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dir);
+        try {
+            string inFile = System.IO.Path.Combine(dir, "in.obj");
+            var sbObj = new System.Text.StringBuilder();
+            foreach (int v in input.VertexIndices()) { Vector3d p = input.GetVertex(v); sbObj.Append("v ").Append(p.x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(' ').Append(p.y.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(' ').Append(p.z.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append('\n'); }
+            foreach (int t in input.TriangleIndices()) { Index3i tr = input.GetTriangle(t); sbObj.Append("f ").Append(tr.a + 1).Append(' ').Append(tr.b + 1).Append(' ').Append(tr.c + 1).Append('\n'); }
+            System.IO.File.WriteAllText(inFile, sbObj.ToString());
+            row["canary_reduce_input_tris"] = input.TriangleCount;
+            // untimed warm-up of our Reducer on the model (the first reduction of a process pays for the JIT)
+            { DMesh3 w = new DMesh3(input); new Reducer(w).ReduceToTriangleCount(Math.Max(4, input.TriangleCount / 2)); }
+            foreach (double ratio in new[] { 0.5, 0.1 }) {
+                string pre = ratio == 0.5 ? "r50_" : "r10_";
+                int asked = Math.Max(4, (int)(input.TriangleCount * ratio));
+                string faces = System.IO.Path.Combine(dir, pre + "faces.txt");
+                var sw = Stopwatch.StartNew();
+                var psi = new ProcessStartInfo(tool, $"\"{inFile}\" \"{faces}\" {asked} 0.5") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                string outText;
+                using (var proc = Process.Start(psi)) {
+                    var so = new System.Text.StringBuilder();
+                    proc.OutputDataReceived += (o, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
+                    proc.ErrorDataReceived += (o, e) => { };
+                    proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                    if (!proc.WaitForExit((int)(budgetS * 1000))) { try { proc.Kill(true); } catch { } row[pre + "mo_timeout"] = true; Defect("meshopt_timeout", 1); continue; }
+                    proc.WaitForExit();
+                    lock (so) outText = so.ToString();
+                    if (proc.ExitCode != 0) { row[pre + "mo_exit"] = proc.ExitCode; Defect("meshopt_failed", 1); continue; }
+                }
+                foreach (string line in outText.Split('\n')) {
+                    if (line.StartsWith("mo_ms ")) row[pre + "mo_tool_ms"] = long.Parse(line.Substring(6).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                    if (line.StartsWith("mo_error ")) row[pre + "mo_error"] = double.Parse(line.Substring(9).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                    if (line.StartsWith("mo_scale ")) row[pre + "mo_scale"] = double.Parse(line.Substring(9).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                }
+                var moMesh = new DMesh3(false, false, false, false);
+                var map = new Dictionary<int, int>();
+                foreach (string line in System.IO.File.ReadAllLines(faces)) {
+                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length != 3) continue;
+                    int[] ids = new int[3];
+                    for (int k = 0; k < 3; ++k) {
+                        int old = int.Parse(parts[k]);
+                        if (!map.TryGetValue(old, out int nv)) { nv = moMesh.AppendVertex(input.GetVertex(old)); map[old] = nv; }
+                        ids[k] = nv;
+                    }
+                    moMesh.AppendTriangle(ids[0], ids[1], ids[2]);
+                }
+                row[pre + "asked"] = asked;
+                int reached = moMesh.TriangleCount;
+                row[pre + "mo_ms_whole"] = sw.ElapsedMilliseconds;
+                ReduceJudge(input, moMesh, diag, pre + "mo_");
+                // our Reducer at the size meshoptimizer reached (same size, same input)
+                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true) }) {
+                    DMesh3 m = new DMesh3(input);
+                    var swr = Stopwatch.StartNew();
+                    var red = new Reducer(m) { PreventSelfIntersections = safe };
+                    red.ReduceToTriangleCount(Math.Max(4, reached));
+                    row[pre + name + "_ms"] = swr.ElapsedMilliseconds;
+                    ReduceJudge(input, m, diag, pre + name + "_");
+                }
+            }
+        } finally {
+            try { System.IO.Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    static void ReduceJudge(DMesh3 input, DMesh3 res, double diag, string pre)
+    {
+        res = Compact(res);
+        row[pre + "tris"] = res.TriangleCount;
+        string nc = MeshRobustRepair.NotCleanReason(res, true);
+        if (nc != "") row[pre + "not_clean"] = Head(nc);
+        var ch = MeshTopologySummary.Compare(MeshTopologySummary.Compute(input), MeshTopologySummary.Compute(res));
+        if (ch != MeshTopologySummary.Changes.None) row[pre + "topology"] = ch.ToString();
+        var hd = new MeshHausdorffDistance(input, res) { Tolerance = 0.0005 * diag, CancelF = Deadline(budgetS) };
+        hd.Compute();
+        if (hd.Converged || hd.UpperBound > 0) row[pre + "hausdorff_over_diag"] = hd.UpperBound / diag;
+    }
+
     // ---------------------------------------------------------------- remesh_ext (#2229)
     // The pmp-library isotropic remesher (black box, benchmarks/RemeshReference/pmp_remesh.cpp, the executable named by PMP_REMESH) and our Remesher (default recipe
     // "noguard", and GuardedRemesh with the work budget "budgeted") on the same model at the same target edge length (the first target of the remesh module). Per result:

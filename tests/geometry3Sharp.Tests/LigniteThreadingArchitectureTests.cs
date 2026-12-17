@@ -229,6 +229,11 @@ namespace g3.Tests
             store.GeologyHorizonShiftM = 15.0;
             _ = store.FaceLimitTan(500.0, 500.0, -10.0, 25.0);
             Assert.Equal(3, evalCount);
+
+            // Moving the geology anchor tilts the reference horizon: the cached value must not be reused
+            store.GeologyAnchorX = 123.0; store.GeologyAnchorY = 456.0;
+            _ = store.FaceLimitTan(500.0, 500.0, -10.0, 25.0);
+            Assert.Equal(4, evalCount);
         }
 
         [Fact]

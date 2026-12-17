@@ -584,7 +584,7 @@ namespace LigniteDesktop
                 var faceBenchSeg = new ConveyorSegment($"Strossenband ({id})", tailNode, headNode,
                     OnPlanum(store, new List<Vector2> { tailPt, headPt }), isShiftable: true);
                 var faceLinkSeg = new ConveyorSegment($"Sammelband ({id})", headNode, Bandverteiler,
-                    OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f)), isShiftable: false);
+                    OnPlanum(store, NoBacktrack(TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f), bvPos)), isShiftable: false);
 
                 double hopperDist = faceBenchSeg.ProjectDistance(pos);
                 Vector2 hopperPt = faceBenchSeg.SamplePointAt(hopperDist);
@@ -651,7 +651,19 @@ namespace LigniteDesktop
             }            RegisterProtectedBelts(store);
         }
 
-        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
+        /// <summary>
+        /// A belt leaves its node towards its destination: leading route points that lie behind the node (the route search sometimes starts with a spur back over the incoming belt)
+        /// are dropped, so two belts that meet at a node never run side by side with overlapping corridors (I2 at the joint: the first 25 m of such a spur made a 25 deg step).
+        /// </summary>
+        public static List<Vector2> NoBacktrack(List<Vector2> route, Vector2 dest)
+        {
+            if (route == null || route.Count < 3) return route;
+            var r = new List<Vector2>(route);
+            Vector2 to = dest - r[0];
+            while (r.Count > 2 && Vector2.Dot(r[1] - r[0], to) < 0f) r.RemoveAt(1);
+            return r;
+        }
+
         /// <summary>
         /// True for a belt that lies on the ground (invariant I2 grades it and keeps it within the belt limit). Not ground belts: the dump bench rails (their own height is the dump),
         /// and the bridges that machines carry (loader bridge, BSW bridge): their incline follows the machine positions and is a separate item of the design note.
@@ -659,11 +671,13 @@ namespace LigniteDesktop
         public static bool IsGroundBelt(ConveyorSegment seg)
             => seg.From != seg.To && seg.Points != null && seg.Points.Count >= 2 && !seg.Name.StartsWith("Beladegeraet") && !seg.Name.StartsWith("BSW ->");
 
+        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
         public void RegisterProtectedBelts(DgmTileStore store)
         {
             if (store == null) return;
             foreach (var seg in Segments)
                 if (IsGroundBelt(seg)) store.ProtectLine(seg.Points, seg.Name);
+            store.RepairAllProtectedLines();
         }
 
         /// <summary>
