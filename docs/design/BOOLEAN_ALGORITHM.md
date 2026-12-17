@@ -269,7 +269,7 @@ P3), parallel loops, the proxy path for big coplanar planes.
 
 **Decisions and dropped ideas**
 
-- Region clipping (internal switch `RegionClipping`, default true in the code; owner approved 2026-11-27 after a corpus run, `COPLANAR_REGION_CLIPPING.md`): the flat edges inside one mesh's coplanar region produce "ghost" segments that are not constraints (P3), so coplanar fans are cut linearly instead of quadratically (union of the 2-ulp pair at ring 481: 27.5 s to 1.4 s). The roadmap line that says "off by default" is older than the code.
+- Region clipping (internal switch `RegionClipping`, default true in the code; owner approved 2026-11-27 after a corpus run, `COPLANAR_REGION_CLIPPING.md`): the flat edges inside one mesh's coplanar region produce "ghost" segments that are not constraints (P3), so coplanar fans are cut linearly instead of quadratically (union of the 2-ulp pair at ring 481: 27.5 s to 1.4 s). (The roadmap and the design note said "off by default" until this was corrected; the default has been on since 2026-11-28.)
 - Dropped: a linear pair stage (stacks by spatial query, no clipping of pairs that cannot cut). Upper bound 0.9 of 1.4 s at ring 481; decided 2026-11-27 not to build (roadmap).
 - Pair candidate path for big coplanar planes (`LinearCoplanarPairs`, default true): gave the same points, constraints and pieces on three forced grid cases; its code was not read (OPEN).
 
@@ -331,7 +331,7 @@ stack members, not triangles. Without `RegionClipping`, P5 uses triangles.
 - Merge by value because different constructions give equal points; the library sorts points by an interval of a linear key and compares exactly only where intervals overlap.
 - The early piece-budget check (#1738, `EnableEarlyPieceBudgetCheck`, default off): 27.86 s to 5.80 s on a tight cap, one control regressed; making it the default waits for control data (owner), listed in #2751 as item 4.
 - The R1 cull of unpartnered open regions (#2409) is on, with an exactness fallback that keeps `OpenInputsWithoutEffect` identical (pilot dossier, from code comments; unverified here).
-- Two culls drop whole triangles that P5 would drop anyway; their soundness is argued in design notes and was not re-derived (OPEN).
+- Two culls drop whole triangles that P5 would drop anyway. `CullOutsideA` has an argument for its interaction with embedded regions (a region that contains a culled triangle is not embedded; `COPLANAR_REGION_CLIPPING.md`, certificate C2); the open-region cull (#2409) has only a code comment, no written soundness argument (OPEN, tracked on #3028).
 
 ---
 
@@ -384,7 +384,7 @@ can differ). Hence P5 decides a coplanar overlap per piece (stack of the piece's
 **Decisions and dropped ideas**
 
 - Each input triangle is triangulated on its own, in its projection, in parallel; coplanar copies are therefore not identical (P5 copes).
-- Why Delaunay and not a flip-only triangulation: not stated in the sources (OPEN). A flip-only reference met the invariants above on 756 touched triangles.
+- Why Delaunay and not a flip-only triangulation: not stated in the sources (OPEN; hypothesis, unconfirmed: a canonical result that does not depend on insertion order, #1464, and good triangle shape; asked on #3028). A flip-only reference met the invariants above on 756 touched triangles.
 - No dropped idea specific to this phase is recorded in the issues listed here.
 
 ---
@@ -632,7 +632,7 @@ Sign conventions to check first when a reimplementation disagrees: `orient3d` po
 - OPEN: exact semantics of open inputs (generalized winding evaluated per piece in floating point; the evaluation point inside a piece) and of sheets (`label_sheets`): read from comments only.
 - OPEN: which post-lever measurement of #2409 is current (312 s and 16.6 s in the roadmap, 397 s and 31.9 s in a comment); why lever 5 was dropped; the status of levers 6 to 8.
 - OPEN: `LinearCoplanarPairs` code path not read; whether its default cost rule ever changes a result.
-- OPEN: soundness of the two culls (`CullOutsideA`, the open-region cull) not re-derived; the exceptions of `ExactTriangulation2` (preconditions) argued, not proved.
+- OPEN: no written soundness argument for the open-region cull (`CullOutsideA` has one for regions only); the exceptions of `ExactTriangulation2` (preconditions) argued, not proved.
 - OPEN: whether the arrangement can leave a removable helper point that P6 simplification does not remove; whether `ConflictEdges` can be nonzero for closed inputs; which phase makes the opposite-oriented fins in #2979.
 - OPEN: the first-hand reason of the 100x-cap result in #2757 (not clean after 0 degenerate); the cause of #2978 (hypothesis: near-coincident exact points rounded together, class B of the #1047 census) is not shown.
-- OPEN: the 32,766-triangle vertex split was not run (80 s test); why P4 uses a Delaunay triangulation rather than a flip-only one.
+- OPEN: the 32,766-triangle vertex split was not run (80 s test); why P4 uses a Delaunay triangulation rather than a flip-only one (hypothesis in P4, asked on #3028).

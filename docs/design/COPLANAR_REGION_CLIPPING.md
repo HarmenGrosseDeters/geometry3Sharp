@@ -179,7 +179,7 @@ scope and in the shard `stryker-mesh-arrangement-4`.
 
 ### Stage 2 built (2026-11-27): the rule behind `RegionClipping`
 
-Internal switch `ExactMeshBoolean.RegionClipping` (off by default; `ExactMeshArrangement.RegionClipping` below it). With it on:
+Internal switch `ExactMeshBoolean.RegionClipping` (on by default since 2026-11-28, see Stage 4 part 2; the switch stays as opt-out; `ExactMeshArrangement.RegionClipping` below it). With it on:
 
 1. **Clips.** `intersect_coplanar` clips every edge of each triangle into the other as before and adds every clip as a segment. In `prepare_touched`, the segments
    that are clips of a flat edge of an *embedded* region become **ghosts**: not constraints (that is the whole saving), but their vertices are kept so that the
