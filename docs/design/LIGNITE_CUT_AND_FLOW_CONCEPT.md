@@ -700,6 +700,32 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2, on top of 9.13g:
 - **Weak points named now:** the deep figure and the flat-top fraction are assumed; the deep slice lowers the top of the face and moves
   the face edge back, which the lower bench's excavator (here none) would see; travel per m3 is reported.
 
+### 9.13h result: pass on volume, one clause missed (spreader shift detector), 2026-12-17, UI 72 h, seeds 1 and 2
+
+Base changed before measuring: 9.13g was removed (kill), so B runs on the 9.13d code (commit 55154d4 on the throttle branch) and is
+compared with the 9.13d runs of the same seed (route-fix-ff9ea56); 9.13g equalled 9.13d up to 68 h and booked the same 37 h wait.
+
+| | seed 1 base | seed 1 B | seed 2 base | seed 2 B |
+|---|---:|---:|---:|---:|
+| total m3 | 838,748 | 1,134,315 (+35.2 %) | 833,890 | 1,155,423 (+38.6 %) |
+| Bagger_2 m3 | 101,242 | 396,813 (3.92x) | 108,048 | 429,585 (3.98x) |
+| Bagger_1 / Bagger_3 m3 | 349,185 / 388,318 | identical | 341,141 / 384,697 | identical |
+| refused cuts / fall-backs / overhang columns | 624 / 0 / 0 | 0 / 0 / 0 | 655 / 0 / 0 | 0 / 0 / 0 |
+| cuts | 29,925 | 6,289 | 31,305 | 6,190 |
+| belt blocked h | 0 | 0 | 0 | 0 |
+
+- **Pass clauses met:** Bagger_2 at least 2x (3.9x / 4.0x), total at least +5 % (+35 % / +39 %), overhang 0, fall-backs 0. Only Bagger_2's
+  plan changes (the other two excavators dig the same m3 to the cubic metre). The refused cuts of the base (624 / 655) are gone, and B's deep cuts are
+  full-size where the base made many tiny cuts on the thin top, so the cut count drops.
+- **Missed clause: a new anomaly class.** `no-shift-progress` (critical) fires for Absetzer_2 (seed 1 at 63.5 h; seed 2 at 54.3 h and
+  66.3 h): it placed 788k-938k loose m3 without a shift, more than 1.25x its 630k m3 strip. It did not fire in the base because the base
+  delivered about 300k m3 less. Not a B mechanism: it is the spreader move-on gap parked after three failed scenario attempts (9.13a);
+  higher excavator output now makes it binding. `face-fins` warnings rise (22 -> 34) only because Bagger_2 now digs (12-13 warnings,
+  largest share 0.17 % of cells, below the base maximum 0.25 %).
+- **Canary:** `--no-deep-top` on seed 1 reproduces the 9.13d seed 1 run exactly (29,925 cuts, 838,748 m3, same cut-log hash and anomaly list).
+- **Weak points:** the deep window (10.8 m) and the flat-top fraction (0.25) are assumed, not cited; seed 1 still has Bagger_3's 37 h
+  road wait (9.13g open); the spreader shift is now the limit of the next 24 h of any longer run.
+
 ### 9.13g result: kill clause hit, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
 
 Up to 68 h the runs equal the 9.13d runs (canary `--no-track-grading` identical to 9.13d seed 1). At 68.0 h on seed 1 Bagger_3's 41 m move to
