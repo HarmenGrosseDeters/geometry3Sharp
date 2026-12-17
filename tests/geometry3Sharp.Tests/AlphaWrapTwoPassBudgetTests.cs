@@ -26,6 +26,14 @@ namespace geometry3Sharp.Tests
             return w;
         }
 
+        // the retry case on the flattened sphere: the budget is the real size, the tolerance 0.9 rejects the second pass and accepts the retry
+        static MeshAlphaWrap RetryWrap(DMesh3 m, int real, int threads)
+        {
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9, MaxThreads = threads };
+            Assert.True(w.Compute(), w.Error);
+            return w;
+        }
+
         static string Hash(MeshAlphaWrap w) => AlphaWrapManifoldStepTests.Hash(w.Result);
 
         // the budgets of the cases, from the unbudgeted wrap of the input: the real raw size at the requested alpha, and the estimate above it
@@ -97,9 +105,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(one.AlphaCoarsening, w.AlphaCoarsening);
         }
 
-        // a second pass that finishes above the tolerance (the point stop is not reached) is rejected by its count
+        // a second pass that finishes above the tolerance is rejected, and one retry runs at the geometric mean of the pilot's and the predicted coarsening (#2430)
         [Fact]
-        public void SecondPassAboveTheTolerance_IsRejectedByItsCount()
+        public void RejectedSecondPass_IsRetriedAtTheGeometricMean()
         {
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
@@ -107,7 +115,34 @@ namespace geometry3Sharp.Tests
             var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(1L, w.Counts["budget_pass3"]);
+            Assert.False(w.Counts.ContainsKey("budget_pass3_rejected"));
+            // (k2: the law's prediction from the pilot's count)
+            double k1 = w.BudgetPass1Coarsening;
+            double k2 = Math.Max(1.0, k1 * Math.Sqrt(w.Counts["budget_pass1_triangles"] / (double)real));
+            Assert.Equal(Math.Sqrt(k1 * k2), w.AlphaCoarsening, 12);
+            Assert.True(w.AlphaCoarsening > k2 && w.AlphaCoarsening < k1);
+            Assert.True(w.Result.TriangleCount <= 0.9 * real && w.Result.TriangleCount > one.Result.TriangleCount);
+            Assert.NotEqual(Hash(one), Hash(w));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
+        }
+
+        // a retry that also finishes above the tolerance keeps the pilot
+        [Fact]
+        public void RejectedRetry_KeepsTheFirstWrap()
+        {
+            DMesh3 m = Flat();
+            Sizes(m, out int real, out _, out _);
+            MeshAlphaWrap one = Wrap(m, real, false);
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.7 };
+            Assert.True(w.Compute(), w.Error);
+            Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(0L, w.Counts["budget_pass3"]);
+            Assert.Equal(1L, w.Counts["budget_pass3_rejected"]);
             Assert.Equal(Hash(one), Hash(w));
+            Assert.Equal(one.AlphaCoarsening, w.AlphaCoarsening);
+            Assert.Equal(one.UsedAlpha, w.UsedAlpha);
+            Assert.Equal(one.UsedOffset, w.UsedOffset);
         }
 
         [Fact]
@@ -128,10 +163,20 @@ namespace geometry3Sharp.Tests
             Sizes(m, out int real, out _, out _);
             int budget = real * 6 / 10;
             MeshAlphaWrap w0 = Wrap(m, budget, true);
+            // (the retry path too: budget at the real size, tolerance 0.9 rejects the second pass and accepts the retry)
+            MeshAlphaWrap r0 = RetryWrap(m, real, 0);
+            Assert.Equal(1L, r0.Counts["budget_pass3"]);
             foreach (Similarity sim in Similarity.All()) {
                 if (!sim.IsExact) continue;
                 var c = new DMesh3(m, false);
                 foreach (int v in c.VertexIndices()) c.SetVertex(v, sim.Apply(c.GetVertex(v)));
+                if (sim.IsExact) {
+                    MeshAlphaWrap r = RetryWrap(c, real, 0);
+                    Assert.Equal(1L, r.Counts["budget_pass3"]);
+                    Assert.Equal(r0.Result.TriangleCount, r.Result.TriangleCount);
+                    foreach (int v in r0.Result.VertexIndices())
+                        Assert.Equal(sim.Apply(r0.Result.GetVertex(v)), r.Result.GetVertex(v));
+                }
                 MeshAlphaWrap w = Wrap(c, budget, true);
                 Assert.Equal(w0.Counts["budget_pass2"], w.Counts["budget_pass2"]);
                 Assert.Equal(w0.Result.TriangleCount, w.Result.TriangleCount);
@@ -146,6 +191,13 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
             int budget = real * 6 / 10;
+            MeshAlphaWrap rs = RetryWrap(m, real, 1), rp = RetryWrap(m, real, 4);
+            Assert.Equal(1L, rs.Counts["budget_pass3"]);
+            Assert.Equal(Hash(rs), Hash(rp));
+            string rfirst = Hash(rs);
+            Assert.True(rs.Compute(), rs.Error);
+            Assert.Equal(rfirst, Hash(rs));
+            Assert.Equal(1L, rs.Counts["budget_pass3"]);
             MeshAlphaWrap serial = Wrap(m, budget, true, 1), parallel = Wrap(m, budget, true, 4);
             Assert.Equal(Hash(serial), Hash(parallel));
             string first = Hash(serial);
@@ -154,19 +206,91 @@ namespace geometry3Sharp.Tests
             Assert.Equal(serial.Counts["budget_pass2"], parallel.Counts["budget_pass2"]);
         }
 
-        // the point stop of the second pass: a tolerance of 0.5 ends it at the stop (not by the count), and the first wrap is kept
+        // the point stop of the second pass and of the retry: a tolerance of 0.5 stops both (not by the count), the first wrap is kept
         [Fact]
-        public void SecondPassStop_IsReportedAndKeepsTheFirstWrap()
+        public void SecondPassAndRetryStopped_KeepTheFirstWrap()
         {
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
+            MeshAlphaWrap one = Wrap(m, real, false);
             var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.5 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
             Assert.Equal(1L, w.Counts["budget_pass2_stopped"]);
-            // (and a pass that is accepted was not stopped: no key, or 0)
+            Assert.Equal(0L, w.Counts["budget_pass3"]);
+            Assert.Equal(1L, w.Counts["budget_pass3_rejected"]);
+            Assert.Equal(1L, w.Counts["budget_pass3_stopped"]);
+            Assert.Equal(Hash(one), Hash(w));
+            // (and a pass that is accepted was not stopped: no key)
             MeshAlphaWrap ok = Wrap(m, real, true);
             Assert.False(ok.Counts.ContainsKey("budget_pass2_stopped"));
+        }
+
+        static DMesh3 Ball() => Defects.Sphere(Vector3d.Zero, 1);
+
+        static MeshAlphaWrap BallWrap(double tolerance, int budgetOfReal100, int threads = 0)
+        {
+            DMesh3 m = Ball();
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
+            Assert.True(off.Compute(), off.Error);
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * budgetOfReal100 / 100, TwoPassBudget = true, BudgetPassTolerance = tolerance, MaxThreads = threads };
+            Assert.True(w.Compute(), w.Error);
+            return w;
+        }
+
+        // the motivating case of the retry: the second pass hits its point stop, the retry at the geometric mean is accepted (sphere, budget at the real size, tolerance 0.7)
+        [Fact]
+        public void StoppedSecondPass_RetryIsAcceptedAndReportsTheStop()
+        {
+            MeshAlphaWrap w = BallWrap(0.7, 100);
+            Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(1L, w.Counts["budget_pass2_stopped"]);
+            Assert.Equal(1L, w.Counts["budget_pass3"]);
+            Assert.False(w.Counts.ContainsKey("budget_pass3_rejected"));
+            Assert.False(w.Counts.ContainsKey("budget_pass3_stopped"));
+            double k1 = w.BudgetPass1Coarsening;
+            Assert.True(w.AlphaCoarsening > 1 && w.AlphaCoarsening < k1);
+            Assert.True(w.Result.TriangleCount <= 0.7 * w.MaxEstimatedTriangles);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
+        }
+
+        // a retry that is itself stopped by the point cap (tolerance 0.5) or finishes above the tolerance (0.6): the pilot is kept and the reason is reported
+        [Fact]
+        public void Retry_StoppedByTheCapOrRejectedByItsCount_KeepsThePilot()
+        {
+            MeshAlphaWrap stopped = BallWrap(0.5, 100), counted = BallWrap(0.6, 100);
+            foreach (MeshAlphaWrap w in new[] { stopped, counted }) {
+                Assert.Equal(1L, w.Counts["budget_pass2_stopped"]);
+                Assert.Equal(0L, w.Counts["budget_pass3"]);
+                Assert.Equal(1L, w.Counts["budget_pass3_rejected"]);
+                Assert.Equal(w.BudgetPass1Coarsening, w.AlphaCoarsening);
+            }
+            Assert.Equal(1L, stopped.Counts["budget_pass3_stopped"]);
+            Assert.Equal(0L, counted.Counts["budget_pass3_stopped"]);
+            Assert.Equal(Hash(stopped), Hash(counted));
+        }
+
+        // one instance computed again with other tolerances: no key of an earlier compute survives
+        [Fact]
+        public void Reuse_AcrossTolerances_LeavesNoStaleKeys()
+        {
+            DMesh3 m = Ball();
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
+            Assert.True(off.Compute());
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = off.Result.TriangleCount * 40 / 100, TwoPassBudget = true };
+            string[] hashes = new string[4]; long[] p3 = new long[4];
+            double[] tolerances = { 0.7, 0.5, 0.7, 0.85 };
+            for (int i = 0; i < 4; ++i) {
+                w.BudgetPassTolerance = tolerances[i];
+                Assert.True(w.Compute(), w.Error);
+                hashes[i] = Hash(w);
+                p3[i] = w.Counts.TryGetValue("budget_pass3", out long v) ? v : -1;
+            }
+            Assert.Equal(hashes[0], hashes[2]);
+            Assert.Equal(p3[0], p3[2]);
+            // (0.85 is accepted at pass 2 or in a retry, never with a key of the rejected 0.5 compute)
+            Assert.False(w.Counts.ContainsKey("budget_pass3_rejected"));
+            Assert.False(w.Counts.ContainsKey("budget_pass3_stopped"));
         }
 
         // the requested alpha and offset are used untouched (not offset1 * alpha2 / alpha1): several pairs, UsedAlpha, UsedOffset and the result equal the unbudgeted wrap
