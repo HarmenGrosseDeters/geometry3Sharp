@@ -640,7 +640,7 @@ namespace LigniteDesktop
         /// Moves ONLY the mobile Trichterwagen (hopper car) along its fixed straight Strossenband and updates the
         /// articulated Beladegeraet bridge endpoints. The Strossenband itself never drags behind the excavator.
         /// </summary>
-        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw, string excavatorId = null)
+        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw, string excavatorId = null, bool disconnectSteepBridge = false)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault();
             if (string.IsNullOrEmpty(key) || !FaceBenchByExcavatorId.TryGetValue(key, out var faceBench)) return;
@@ -658,7 +658,13 @@ namespace LigniteDesktop
                 if (store != null) hopper.ElevationM = store.SampleHeight(hopperPt.X, hopperPt.Y);
             }
 
-            bool connected = Vector2.Distance(excPos, hopperPt) <= 140f;
+            float bridgeDist = Vector2.Distance(excPos, hopperPt);
+            bool connected = bridgeDist <= 140f;
+            if (connected && disconnectSteepBridge && store != null && bridgeDist >= 1f) {
+                double dz = Math.Abs(store.SampleHeight(excPos.X, excPos.Y) - store.SampleHeight(hopperPt.X, hopperPt.Y));
+                double tanLim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.85) * Math.PI / 180.0);
+                if (dz / bridgeDist > tanLim) connected = false;
+            }
             LoaderBridgeConnectedById[key] = connected;
             if (LoaderBridgeByExcavatorId.TryGetValue(key, out var bridge) && bridge.Points.Count >= 2) {
                 bridge.Points[0] = connected ? excPos : hopperPt;
