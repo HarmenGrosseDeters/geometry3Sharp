@@ -717,6 +717,30 @@ reads it from the trace (`StripCapacity`), else the model.
 - **Weak points named now:** `DumpRoomM3` is an estimate (5 m grid, fill to the median planum, no repose shape); the selftest canary keeps the
   model path (its samples carry no measured room).
 
+### 9.13i result: pass, and the real stall behind it (2026-12-17, UI 72 h, seeds 1 and 2)
+
+`no-shift-progress` is gone on both seeds; volume is identical to 9.13h (1,134,315 / 1,155,423 m3) and the cut list (`cuts.csv`) is identical
+on seed 1, so the planned move never fired and the rule only corrects the judgement. Canary `--old-strip-capacity` gives the same cut list
+and still raises the warning (2x). Kill clause not hit: whenever Absetzer_2 stalled, 520-620k loose m3 of room were still along its bench.
+Note: these runs include the master merge (c5059a5), which moved Absetzer_2 to a 330 m bench (planum 207 m above the floor). It changes
+no cut, but adds `buffer-full` (3-4 warnings, Absetzer_2, also in the canary), so it is a merge effect, not this rule.
+What the warning hid: Absetzer_2 stalls 4.9 h (17,790 s), half its frames are `no-room-here`, and it stays at 40 m of its 330 m bench for
+72 h. Cause (code reading, `SpreaderAgent.Step`): R4 keeps the stand while the ground under the tip point is below the target, but the dump
+itself (`DumpTerrace`, repose-capped terrace around the tip) is refused; the spreader slews back over an arc that takes nothing.
+
+### 9.13j R4 judged by the dumps: pre-registration (2026-12-17, before any 72 h measurement)
+
+Rule (`SpreaderAgent.ArcRoomFromDumps`, default on, recorder `--arc-room-by-height`): at a slew reversal the half arc had room when at least
+one dump on it placed half its load; only when no dump was tried on the arc (waiting for a batch) does the ground under the tip decide.
+Unit test `SlewingBlocks_ArcWhoseDumpsFail_MovesOn`.
+- **Pass:** Absetzer_2 stalled time at least 50 % lower on seed 1 (17,790 s) and it advances along its bench; total volume not below 9.13i
+  by more than 0.5 % on either seed; total spreader travel reported (expected up: travel is the cost of moving on); no new anomaly class
+  against the canary; overhang 0, fall-backs 0.
+- **Canary:** `--arc-room-by-height` reproduces the 9.13i seed 1 cut list exactly.
+- **Kill / re-check:** Absetzer_2 stall not lower by 25 %, or any spreader travelling more than 1 km in 72 h (stand hopping instead of blocks).
+- **Weak points named now:** "half the load" is the existing refusal threshold, not a cited practice; whether `DumpTerrace` refuses
+  rightly (repose shape) is not checked here.
+
 ### 9.13h result: pass on volume, one clause missed (spreader shift detector), 2026-12-17, UI 72 h, seeds 1 and 2
 
 Base changed before measuring: 9.13g was removed (kill), so B runs on the 9.13d code (commit 55154d4 on the throttle branch) and is
