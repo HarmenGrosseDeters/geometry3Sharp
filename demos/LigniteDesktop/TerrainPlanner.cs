@@ -391,6 +391,18 @@ namespace LigniteDesktop
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
                 for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
             }
+            // two pinned heights (stand levels, joints) that are further apart than the clamp allows leave the clamp passes no solution: the sequential clamp then puts the whole drop into the one
+            // step next to the first pin; the unpinned vertices between the pins take the uniform slope instead (the smallest maximum grade the pins allow)
+            for (int a = 0; a < n; ) {
+                if (!pinned[a]) { ++a; continue; }
+                int b = a + 1; while (b < n && !pinned[b]) ++b;
+                if (b < n && b > a + 1) {
+                    double len = 0.0; var arc = new double[b - a + 1];
+                    for (int i = a + 1; i <= b; ++i) { len += Vector2.Distance(dense[i], dense[i - 1]); arc[i - a] = len; }
+                    if (len > 1e-6 && Math.Abs(z[b] - z[a]) > tan * len) for (int i = a + 1; i < b; ++i) z[i] = z[a] + (z[b] - z[a]) * arc[i - a] / len;
+                }
+                a = b;
+            }
             return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0, beltOwn: line);
         }
 
