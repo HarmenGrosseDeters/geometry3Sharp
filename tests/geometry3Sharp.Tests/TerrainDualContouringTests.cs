@@ -31,6 +31,146 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        // a jittered point cloud (3 m spacing, the cloud of a LiDAR ground scan) over rolling hills with benches: 15 m steps whose faces are 4 m wide (75 degrees)
+        static List<Vector3d> BenchedCloud(int seed, double w, double spacing)
+        {
+            var rnd = new Random(seed);
+            var pts = new List<Vector3d>();
+            for (double x = -w / 2; x <= w / 2; x += spacing)
+                for (double y = -w / 2; y <= w / 2; y += spacing) {
+                    double px = x + (rnd.NextDouble() - 0.5) * spacing * 0.9, py = y + (rnd.NextDouble() - 0.5) * spacing * 0.9;
+                    double z = 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23);
+                    double r = Math.Sqrt((px - 60) * (px - 60) + (py + 40) * (py + 40)), b = Math.Floor(r / 40), f = r / 40 - b;
+                    z -= 15 * b + (f > 0.9 ? 15 * (f - 0.9) / 0.1 : 0);
+                    pts.Add(new Vector3d(px, py, z));
+                }
+            return pts;
+        }
+
+        // #2974: the last step dropped the smaller triangle of each overlapping pair and left its area uncovered (hole in the footprint, not reported)
+        [Fact]
+        public void BenchedPointCloud_LeavesNoHolesInTheFootprint()
+        {
+            double w = 500, sp = 3;
+            var pts = BenchedCloud(4, w, sp);
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 256 };
+            Assert.True(t.Compute());
+            var tree = new DMeshAABBTree3(t.Result, true);
+            int miss = 0, total = 0;
+            for (double x = -w / 2 + 1.5 * sp; x <= w / 2 - 1.5 * sp; x += 2)
+                for (double y = -w / 2 + 1.5 * sp; y <= w / 2 - 1.5 * sp; y += 2) {
+                    ++total;
+                    if (tree.FindNearestHitTriangle(new Ray3d(new Vector3d(x, y, 1e4), new Vector3d(0, 0, -1))) == DMesh3.InvalidID) ++miss;
+                }
+            Assert.Equal(0, miss);
+            Assert.Equal(0, t.RemovedTriangles);
+            Assert.True(t.SmoothedLeaves > 0);                     // the folds were found and the cells smoothed, not dropped
+            Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
+        }
+
+        // flat noisy clouds with 10 % missing returns: folds that need a second round of smoothing (spacing 2 m) and a smoothed vertex that stays in its cell (spacing 3 m)
+        [Theory]
+        [InlineData(2.0)]
+        [InlineData(3.0)]
+        public void NoisyPointCloud_FoldsAreSmoothedNotDropped(double sp)
+        {
+            var rnd = new Random(2 * 7);
+            var pts = new List<Vector3d>();
+            for (double x = -150; x <= 150; x += sp)
+                for (double y = -150; y <= 150; y += sp) {
+                    double px = x + (rnd.NextDouble() - 0.5) * sp * 0.9, py = y + (rnd.NextDouble() - 0.5) * sp * 0.9;
+                    if (rnd.NextDouble() < 0.1) continue;
+                    pts.Add(new Vector3d(px, py, 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23) + 0.15 * (rnd.NextDouble() - 0.5)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            Assert.Equal(0, t.RemovedTriangles);
+            Assert.Empty(TerrainVolumeDifference.XYOverlapPairs(t.Result));
+        }
+
+        // the fold smoothing depends on the cloud only through the grid: the 2^k frames give the same mesh bit for bit, mapped back
+        [Fact]
+        public void BenchedPointCloud_Pow2Frames_BitIdentical()
+        {
+            var pts = BenchedCloud(4, 200, 3);
+            var t0 = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 128 };
+            Assert.True(t0.Compute());
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                var moved = new List<Vector3d>();
+                foreach (Vector3d p in pts) moved.Add(sim.Apply(p));
+                var t = new TerrainDualContouring(moved) { Tolerance = 0.05 * sim.Scale, GridResolution = 128 };
+                Assert.True(t.Compute(), sim.Name);
+                Assert.True(t0.SmoothedLeaves > 0);
+                Assert.Equal(t0.SmoothedLeaves, t.SmoothedLeaves);
+                Assert.Equal(t0.RemovedTriangles, t.RemovedTriangles);
+                Assert.Equal("", Invariance.Difference(t0.Result, Invariance.MappedBack(t.Result, sim)));
+            }
+        }
+
+        static List<Vector3d> NoisyCloud(double sp)
+        {
+            var rnd = new Random(2 * 7);
+            var pts = new List<Vector3d>();
+            for (double x = -150; x <= 150; x += sp)
+                for (double y = -150; y <= 150; y += sp) {
+                    double px = x + (rnd.NextDouble() - 0.5) * sp * 0.9, py = y + (rnd.NextDouble() - 0.5) * sp * 0.9;
+                    if (rnd.NextDouble() < 0.1) continue;
+                    pts.Add(new Vector3d(px, py, 8 * Math.Sin(px / 90) * Math.Cos(py / 130) + 3 * Math.Sin(px / 17 + py / 23) + 0.15 * (rnd.NextDouble() - 0.5)));
+                }
+            return pts;
+        }
+
+        // reuse (the smoothing keeps state) and repeated runs (vertices are filled by a parallel loop): the same mesh each time
+        [Fact]
+        public void FoldSmoothing_ReuseAndRepeatedRuns_Identical()
+        {
+            var pts = NoisyCloud(3.0);
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            DMesh3 first = new DMesh3(t.Result);
+            int smoothed = t.SmoothedLeaves;
+            for (int k = 0; k < 3; ++k) {
+                Assert.True(t.Compute());
+                Assert.Equal(smoothed, t.SmoothedLeaves);
+                Assert.Equal("", Invariance.Difference(first, t.Result));
+                var fresh = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+                Assert.True(fresh.Compute());
+                Assert.Equal("", Invariance.Difference(first, fresh.Result));
+            }
+        }
+
+        // serial (as given, backwards, two permutations) equals parallel on a cloud with folds
+        [Fact]
+        public void FoldSmoothing_SerialAndPermutedOrder_EqualParallel()
+        {
+            var pts = NoisyCloud(3.0);
+            var par = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(par.Compute());
+            Assert.True(par.SmoothedLeaves > 0);
+            foreach (int order in new[] { 0, -1, 7, 12345 }) {
+                gParallel.SerialOnThisThread = true; gParallel.SerialOrderOnThisThread = order;
+                try {
+                    var ser = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+                    Assert.True(ser.Compute());
+                    Assert.Equal(par.SmoothedLeaves, ser.SmoothedLeaves);
+                    Assert.Equal("", Invariance.Difference(par.Result, ser.Result));
+                } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            }
+        }
+
+        // a smoothed vertex is the mean of its cell's samples, so it lies inside its cell (a shifted vertex would not)
+        [Fact]
+        public void SmoothedVertices_StayInsideTheirCell()
+        {
+            var t = new TerrainDualContouring(NoisyCloud(3.0)) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.True(t.SmoothedLeaves > 0);
+            Assert.True(t.SmoothedVerticesInsideCells());
+        }
+
         static DMesh3 Soup(DMesh3 m)
         {
             DMesh3 soup = new DMesh3();

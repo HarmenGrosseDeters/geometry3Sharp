@@ -90,6 +90,8 @@ namespace gs
         public int SplitLeaves;
         /// <summary> triangles dropped because they overlapped others in XY (finest cells, boundary of point clouds) </summary>
         public int RemovedTriangles;
+        /// <summary> finest cells whose vertex moved to the mean of their samples because the triangles around it overlapped a neighbour's in XY (#2974) </summary>
+        public int SmoothedLeaves;
 
 
         public TerrainDualContouring(DMesh3 mesh)
@@ -122,6 +124,8 @@ namespace gs
             BoundaryFallbacks = 0;
             SplitLeaves = 0;
             RemovedTriangles = 0;
+            SmoothedLeaves = 0;
+            smoothLeaves.Clear();
             // (in finally: build_mesh sets Result before the last cancel checks and before an empty result is
             // known, and an exception from SampleF or CancelF is a failure too)
             bool success = false;
@@ -219,6 +223,28 @@ namespace gs
                 balance();
                 build_mesh();
             }
+            // left: overlaps between finest cells (steep faces: the QEF vertices of neighbouring cells can lie so that the
+            // quad of a corner folds over its neighbour). Dropping a triangle leaves its area uncovered (#2974), so the
+            // vertices of those cells first move to the mean of their samples (the cell's centre at the height of the fitted
+            // plane, which cannot fold with its neighbours' ones); only what still overlaps is dropped below
+            SmoothedLeaves = 0;
+            smoothLeaves.Clear();
+            for (int round = 0; round < 4 && RemoveOverlaps && CancelF() == false; ++round) {
+                var fold = new HashSet<int>();
+                foreach (Index2i pair in TerrainVolumeDifference.XYOverlapPairs(Result))
+                    foreach (int tid in new[] { pair.a, pair.b }) {
+                        Index3i tv = Result.GetTriangle(tid);
+                        for (int k = 0; k < 3; ++k) {
+                            int li = vertexLeaf[tv[k]];
+                            if (leaves[li].Level == 0 && segs[cid(leaves[li].I, leaves[li].J)] == null) fold.Add(li);
+                        }
+                    }
+                int before = smoothLeaves.Count;
+                smoothLeaves.UnionWith(fold);
+                if (smoothLeaves.Count == before) break;
+                build_mesh();
+            }
+            SmoothedLeaves = smoothLeaves.Count;
             // left: finest cells, at the outer boundary of a point cloud (vertices of neighbouring boundary
             // cells on the same edge of the bounds): the smaller triangle of each pair is dropped
             RemovedTriangles = 0;
@@ -822,6 +848,28 @@ namespace gs
 
 
         int[] vertexLeaf;       // leaf of each vertex of Result
+        readonly HashSet<int> smoothLeaves = new HashSet<int>();
+
+        // the mean of the cell's samples (inside the cell: they are the samples of that cell; it cannot fold with its neighbours' vertices)
+        Vector3d smooth_vertex(Leaf leaf)
+        {
+            Qef q = qef[cid(leaf.I, leaf.J)];
+            return q.mass / Math.Max(1, q.n);
+        }
+
+        // test hook: every smoothed vertex of the last Compute lies in the XY square of its cell
+        internal bool SmoothedVerticesInsideCells()
+        {
+            if (Result == null || vertexLeaf == null) return false;
+            foreach (int vid in Result.VertexIndices()) {
+                int li = vertexLeaf[vid];
+                if (leaves[li].Level != 0 || smoothLeaves.Contains(li) == false) continue;
+                Vector3d p = Result.GetVertex(vid) - origin;
+                double x = p.x / cell - leaves[li].I, y = p.y / cell - leaves[li].J;
+                if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
+            }
+            return true;
+        }
 
         void build_mesh()
         {
@@ -830,7 +878,7 @@ namespace gs
             Vector3d[] pos = new Vector3d[leaves.Count];
             gParallel.ForEach(Interval1i.Range(leaves.Count), (li) => {
                 if (leaves[li].Alive)
-                    pos[li] = leaf_vertex(leaves[li]);
+                    pos[li] = (leaves[li].Level == 0 && smoothLeaves.Contains(li)) ? smooth_vertex(leaves[li]) : leaf_vertex(leaves[li]);
             });
             for (int li = 0; li < leaves.Count; ++li)
                 leafVertex[li] = leaves[li].Alive ? mesh.AppendVertex(pos[li]) : -1;

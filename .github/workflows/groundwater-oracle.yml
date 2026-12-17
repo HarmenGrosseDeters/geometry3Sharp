@@ -40,6 +40,8 @@ jobs:
           python-version: "3.12"
       - run: pip install flopy numpy
       - name: "Get MODFLOW 6 (hosts api.github.com and github.com release assets)"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # flopy reads it: unauthenticated API calls from runners hit the 403 rate limit (run 49846205189)
         run: |
           mkdir -p "$RUNNER_TEMP/mf/bin"
           REL="${MF6_RELEASE:-${{ inputs.release }}}"

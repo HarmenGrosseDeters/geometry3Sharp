@@ -1016,7 +1016,7 @@ namespace geometry3Sharp.Tests
 
             // Validate() must allocate 0 bytes on valid inputs (on master before PR 1, parcels 10k allocated ~2.3 MiB of strings).
             var builder = new ConstrainedDelaunayMesh2.Builder(parcels, true, default);
-            long validateBytes = Allocations.Least(3, () => builder.Validate());
+            long validateBytes = Allocations.Worst(3, () => builder.Validate());
             Assert.Equal(0L, validateBytes);
 
             // Compute() allocation ceilings (on master before PR 1: coastline 10k = 11.6 MiB, parcels 9941 = 17.6 MiB).
