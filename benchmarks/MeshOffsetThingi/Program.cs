@@ -123,6 +123,7 @@ static class Program
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
             if (p == "" && st == MeshOffset.Status.GridTooLarge) LipschitzProbe(input, signedDistance, row);
+            if (p == "" && st == MeshOffset.Status.GridTooLarge) CoarserProbe(input, signedDistance, row);
             if (op.SuggestedCellSize > 0) row[p + "suggested_cell_over_used"] = op.SuggestedCellSize / op.UsedCellSize;
             if (p == "" && st == MeshOffset.Status.NotResolved && signedDistance < 0) { MultiCrossingProbe(input, op.UsedCellSize, -signedDistance, row); RetryAtSuggested(input, signedDistance, op.SuggestedCellSize, row); }
         } else {
@@ -153,6 +154,37 @@ static class Program
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+    // PR 3047 check (#2624): the cases that are GridTooLarge at the requested cell are computed once more with AllowCoarserCell on (cc_* fields). The row's own status above is the
+    // canary: the plain run of the same case without the option, in the same process, must (and does) stay GridTooLarge. A tilted cube with a stored node limit is the
+    // procedural canary of the option (plain GridTooLarge, option on Success at cell 0.2).
+    static void CoarserProbe(DMesh3 input, double signedDistance, Dictionary<string, object> row)
+    {
+        try {
+            var gen = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, 1.5 * Vector3d.One) }; gen.Generate();
+            DMesh3 cube = gen.MakeDMesh(); MeshTransforms.Rotate(cube, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 53));
+            var c0 = new MeshOffset(new DMesh3(cube), -0.4) { MaxGridNodes = 1, MaxStoredNodes = 20000 }; c0.Compute();
+            var c1 = new MeshOffset(new DMesh3(cube), -0.4) { MaxGridNodes = 1, MaxStoredNodes = 20000, AllowCoarserCell = true }; c1.Compute();
+            row["cc_canary_plain_status"] = c0.ResultStatus.ToString(); row["cc_canary_on_status"] = c1.ResultStatus.ToString(); row["cc_canary_on_used"] = c1.CoarserCellUsed;
+            row["cc_canary_on_tris"] = c1.Result?.TriangleCount ?? 0;
+            var sw = Stopwatch.StartNew();
+            var op = new MeshOffset(new DMesh3(input), signedDistance) { AllowCoarserCell = true };
+            op.Compute();
+            row["cc_ms"] = sw.ElapsedMilliseconds; row["cc_status"] = op.ResultStatus.ToString(); row["cc_tried"] = op.CoarserCellTried; row["cc_used"] = op.CoarserCellUsed;
+            row["cc_coarser_status"] = op.CoarserCellStatus.ToString(); row["cc_cell"] = op.UsedCellSize;
+            if (op.ResultStatus == MeshOffset.Status.Success && op.Result != null) {
+                DMesh3 res = op.Result; double dd = Math.Abs(signedDistance);
+                bool closed = res.IsClosed(), finite = AllFinite(res);
+                row["cc_tris"] = res.TriangleCount; row["cc_closed"] = closed; row["cc_finite"] = finite; row["cc_self_free"] = op.SelfIntersectionFree;
+                row["cc_band_certified"] = op.BandCertified; row["cc_dev_over_d"] = op.BandDeviation / dd; row["cc_unc"] = op.UncertifiedTriangles;
+                row["cc_nonmanifold"] = op.NonManifoldTriangles; row["cc_degenerate"] = CountDegenerate(res);
+                string nc = !closed || !finite ? "not-closed-or-finite" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+                row["cc_not_clean"] = string.IsNullOrEmpty(nc) ? "" : Head(nc);
+                Vector3d rc = res.GetBounds().Center, ic = input.GetBounds().Center;
+                row["cc_volume_ratio"] = MeshMeasurements.VolumeArea(res, res.TriangleIndices(), (v) => res.GetVertex(v) - rc).x / MeshMeasurements.VolumeArea(input, input.TriangleIndices(), (v) => input.GetVertex(v) - ic).x;
+            }
+        } catch (Exception e) { row["cc_error"] = e.GetType().Name + ": " + Head(e.Message); }
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
