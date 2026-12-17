@@ -325,7 +325,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task DownloadVerifiedCc0Async_CachesValidHash_AndRejectsMismatch()
+        public void DownloadVerifiedCc0Async_CachesValidHash_AndRejectsMismatch() => SyncAsync.Run(DownloadVerifiedCc0Async_CachesValidHash_AndRejectsMismatchAsync);   // (#2752: no test method returns a Task)
+
+        async Task DownloadVerifiedCc0Async_CachesValidHash_AndRejectsMismatchAsync()
         {
             var v = new List<Vector3>(); var ix = new List<uint>();
             AppendBoxYUp(v, ix, Vector3.Zero, new Vector3(2, 1, 1));
