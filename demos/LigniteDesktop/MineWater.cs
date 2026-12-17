@@ -1622,11 +1622,24 @@ namespace LigniteDesktop
         public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
     }
 
+    /// <summary> Test-only hooks of the P2 elasto-plastic solver (docs/design/GEOTECH_ORACLES.md section 26.3); all default off: with the defaults the solver is unchanged. Not thread safe, set and reset around one call. </summary>
+    internal static class SolverTestHooks
+    {
+        /// <summary> Position to prescribed displacement; null result = free node. Prescribed nodes lose all three dofs and their elastic stress is the initial stress. </summary>
+        public static Func<Vector3d, Vector3d?> Prescribed;
+        /// <summary> Upper clamp of the Poisson ratio (the solver uses 0.45 by default). </summary>
+        public static double PoissonMax = 0.45;
+        /// <summary> Receives the nodal positions (vertices, then edge midpoints) and the displacement vector (3 per node) after a single trial. </summary>
+        public static Action<IReadOnlyList<Vector3d>, double[]> DisplacementSink;
+        public static void Reset() { Prescribed = null; PoissonMax = 0.45; DisplacementSink = null; }
+    }
+
     /// <summary>
     /// 3D slope stability (Hovland, Simplified Janbu without empirical f0 correction, Simplified Bishop on 3D columns with DIN 1054 / EC7 GEO-3 utilization,
     /// plus 3D P1 tetrahedral FEM strength reduction via g3.SparseCholesky) coupled with 3D Darcy groundwater pore pressures.
     /// NON-CERTIFIED for mining authority submission.
     /// </summary>
+
     public static class SlopeStability3D
     {
         public static double PartialSafetyFactor(DesignSituation sit) => sit switch {
@@ -2385,6 +2398,20 @@ namespace LigniteDesktop
             return (refused, refused || lastConvergedIterations > 0.75 * capOfThatTrial);
         }
 
+        /// <summary> B-bar strain-displacement block (6 x 3, rows xx yy zz xy yz zx with engineering shear) of one node at one Gauss point: the standard block with its volumetric part replaced by the
+        /// element average (<paramref name="mm"/> = mean of the node's shape-function gradient over the Gauss points). Tests: docs/design/GEOTECH_ORACLES.md section 18. </summary>
+        internal static void VolumetricAverageB(Vector3d d, Vector3d mm, double[] B, double theta = 1.0)
+        {
+            if (theta != 1.0) mm = d + (mm - d) * theta;   // blend: theta = 1 full average, theta = 0 the standard block
+            double dx = (mm.x - d.x) / 3.0, dy = (mm.y - d.y) / 3.0, dz = (mm.z - d.z) / 3.0;
+            B[0] = d.x + dx; B[1] = dy; B[2] = dz;
+            B[3] = dx; B[4] = d.y + dy; B[5] = dz;
+            B[6] = dx; B[7] = dy; B[8] = d.z + dz;
+            B[9] = d.y; B[10] = d.x; B[11] = 0.0;
+            B[12] = 0.0; B[13] = d.z; B[14] = d.y;
+            B[15] = d.z; B[16] = 0.0; B[17] = d.x;
+        }
+
         /// <summary>
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
@@ -2392,13 +2419,15 @@ namespace LigniteDesktop
         /// (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the elastic displacement), (b) the stall rule
         /// when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with <paramref name="capRaiseFactor"/> times the cap. The result is refused
         /// (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap, and flagged <c>IterationLimited</c> above 75 %: a cap must not
-        /// lower the factor silently. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
+        /// lower the factor silently. <paramref name="volumetricAverage"/> (docs section 18, default off) replaces the volumetric strain of each element by its average over the 4 Gauss points in the stiffness, the strain and the internal force (B-bar, Hughes 1980); it is the locking test, not a default. <paramref name="nodalVolumetric"/> (docs section 26, default off) is the mixed u-p form with a continuous linear (vertex) pressure p (Taylor-Hood P2/P1): the mean-stress increment at the Gauss points is the interpolation of the vertex field p with (integral N_i N_j / K) p_j = integral N_i div du (stiffness-weighted L2 projection, consistent mass), the deviatoric part is standard; in the internal force the mean stress is replaced by the same weighted projection of the Gauss-point mean stress. The elastic matrix (dev part standard, volumetric part the lumped vertex energy with the harmonic-mean bulk modulus, times 3.125) is only the iteration matrix, the fixed point is defined by the strain and force operators. The behaviour before section 14 is <c>(..., stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>, except that cap-ended trials are now refused.
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4, double singleTrialFactor = 0.0, Action<string> trace = null, bool tensionCutoff = false, bool volumetricAverage = false, double volumetricWeight = 1.0, bool nodalVolumetric = false)
         {
-            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
+            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = nodalVolumetric ? "elasto-plastic-p2-vol-nodal" : volumetricAverage ? "elasto-plastic-p2-vol-avg" : "elasto-plastic-p2" };
+            if (nodalVolumetric && volumetricAverage) { res.Error = "nodalVolumetric and volumetricAverage exclude each other."; return res; }
+            if (volumetricAverage && nodalPorePressureKPa != null) { res.Error = "volumetricAverage does not support pore pressure yet."; return res; }
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
             var sw = Stopwatch.StartNew();
             int nt = mesh.Tets.Count;
@@ -2424,11 +2453,14 @@ namespace LigniteDesktop
             }
             double tolX = Math.Max(1e-9, (x1 - x0) * 0.02), tolY = Math.Max(1e-9, (y1 - y0) * 0.02), tolZ = Math.Max(1e-9, (zMax - z0) * 0.04);
             var freeMap = new int[ndof]; int freeCount = 0;
+            var hookPrescribed = SolverTestHooks.Prescribed; double[] prescVal = hookPrescribed != null ? new double[ndof] : null;
+            int[] identityMap = null; if (prescVal != null) { identityMap = new int[ndof]; for (int d = 0; d < ndof; ++d) identityMap[d] = d; }
             for (int i = 0; i < nn; ++i) {
                 Vector3d v = pos[i];
                 bool fx = v.z <= z0 + tolZ || v.x <= x0 + tolX || v.x >= x1 - tolX;
                 bool fy = v.z <= z0 + tolZ || v.y <= y0 + tolY || v.y >= y1 - tolY;
                 bool fz = v.z <= z0 + tolZ;
+                if (hookPrescribed != null) { var pv = hookPrescribed(v); fx = fy = fz = pv.HasValue; if (pv.HasValue) { prescVal[3 * i] = pv.Value.x; prescVal[3 * i + 1] = pv.Value.y; prescVal[3 * i + 2] = pv.Value.z; } }
                 freeMap[3 * i] = fx ? -1 : freeCount++; freeMap[3 * i + 1] = fy ? -1 : freeCount++; freeMap[3 * i + 2] = fz ? -1 : freeCount++;
             }
             if (freeCount == 0) { res.Error = "No free DOFs after boundary constraints."; return res; }
@@ -2464,7 +2496,7 @@ namespace LigniteDesktop
                 if (!ok) { res.DegenerateTetCount++; continue; }
                 vol[c] = Math.Abs(v6);
                 var props = c < tetProps.Count ? tetProps[c] : LayerPropsForClass(1);
-                double nu = Math.Clamp(props.PoissonRatio, 0.1, 0.45), E = props.YoungsKPa;
+                double nu = Math.Clamp(props.PoissonRatio, 0.1, SolverTestHooks.PoissonMax), E = props.YoungsKPa;
                 mu[c] = E / (2.0 * (1.0 + nu)); lam[c] = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
                 cohe[c] = props.CohesionKPa; tanPhi[c] = Math.Tan(props.FrictionDeg * Math.PI / 180.0);
                 for (int g = 0; g < 4; ++g) {
@@ -2479,6 +2511,20 @@ namespace LigniteDesktop
                     }
                 }
             }
+            var mAvg = volumetricAverage ? new Vector3d[nt * 10] : null;   // element-average gradient of every shape function (the volumetric part of B-bar)
+            if (volumetricAverage)
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a = 0; a < 10; ++a) { Vector3d s = Vector3d.Zero; for (int g = 0; g < 4; ++g) s += dN[c * 40 + g * 10 + a]; mAvg[c * 10 + a] = s * 0.25; } }
+            void BBar(Vector3d d, Vector3d mm, double[] B) => VolumetricAverageB(d, mm, B, volumetricWeight);
+            double[] mV = null, kbV = null, qV = null, wV = null, wRaw = null, pSol = null, sbar = null, sigEff = null; SparseCholesky mChol = null;
+            if (nodalVolumetric) {
+                int nv = mesh.Vertices.Count; mV = new double[nv]; kbV = new double[nv]; qV = new double[nv]; wV = new double[nv]; wRaw = new double[nv]; pSol = new double[nv]; sbar = new double[nt * 4]; sigEff = new double[nt * 24];
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; mV[v] += 0.25 * vol[c]; kbV[v] += 0.25 * vol[c] / (lam[c] + 2.0 * mu[c] / 3.0); } }
+                for (int v = 0; v < nv; ++v) if (mV[v] > 0.0) kbV[v] = mV[v] / kbV[v];   // harmonic mean of the bulk modulus over the patch
+                // consistent P1 mass matrix of the vertex field (the L2 projection onto continuous P1 reproduces linear fields exactly, the lumped one does not)
+                mChol = new SparseCholesky(nv);
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a2 = 0; a2 < 4; ++a2) for (int b2 = a2; b2 < 4; ++b2) mChol.Add(conn[10 * c + a2], conn[10 * c + b2], vol[c] / ((lam[c] + 2.0 * mu[c] / 3.0) * (a2 == b2 ? 10.0 : 20.0))); }
+                if (!mChol.Factorize()) { res.FactorizationFailed = true; res.Error = "vertex mass matrix factorization failed"; return res; }
+            }
             double rhsNorm = 0.0;
             for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsNorm += rhsFull[d] * rhsFull[d];
             rhsNorm = Math.Sqrt(rhsNorm);
@@ -2490,11 +2536,24 @@ namespace LigniteDesktop
                     for (int b = a; b < 10; ++b) {
                         double[] blk = new double[9];
                         for (int g = 0; g < 4; ++g) {
+                            if (volumetricAverage) {
+                                var Ba = new double[18]; var Bb = new double[18];
+                                BBar(dN[c * 40 + g * 10 + a], mAvg[c * 10 + a], Ba); BBar(dN[c * 40 + g * 10 + b], mAvg[c * 10 + b], Bb);
+                                double w2 = 0.25 * vol[c], l2 = lam[c], m2 = mu[c];
+                                for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) {
+                                    double s = 0.0;
+                                    // D: normal block lam + 2 mu on the diagonal, shear mu
+                                    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j) s += Ba[3 * i + p] * (l2 + (i == j ? 2.0 * m2 : 0.0)) * Bb[3 * j + q];
+                                    for (int i = 3; i < 6; ++i) s += Ba[3 * i + p] * m2 * Bb[3 * i + q];
+                                    blk[3 * p + q] += w2 * s;
+                                }
+                                continue;
+                            }
                             Vector3d da = dN[c * 40 + g * 10 + a], db = dN[c * 40 + g * 10 + b]; double dot = da.Dot(db), wg = 0.25 * vol[c];
                             for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) {
                                 double gap = p == 0 ? da.x : p == 1 ? da.y : da.z, gbq = q == 0 ? db.x : q == 1 ? db.y : db.z;
                                 double gaq = q == 0 ? da.x : q == 1 ? da.y : da.z, gbp = p == 0 ? db.x : p == 1 ? db.y : db.z;
-                                blk[3 * p + q] += wg * (lam[c] * gap * gbq + mu[c] * (gaq * gbp + (p == q ? dot : 0.0)));
+                                blk[3 * p + q] += wg * ((nodalVolumetric ? -2.0 * mu[c] / 3.0 : lam[c]) * gap * gbq + mu[c] * (gaq * gbp + (p == q ? dot : 0.0)));
                             }
                         }
                         for (int p = 0; p < 3; ++p) for (int q = (a == b) ? p : 0; q < 3; ++q) {
@@ -2503,6 +2562,28 @@ namespace LigniteDesktop
                             chol.Add(d1, d2, blk[3 * p + q]);
                         }
                     }
+            }
+            if (nodalVolumetric) {   // lumped vertex volumetric energy: sum_i kb_i m_i (G_i u)^2 / 2, G_i u = w_i
+                int nv = mesh.Vertices.Count; var adj = new List<(int c, int k)>[nv];
+                for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int k = 0; k < 4; ++k) { int v = conn[10 * c + k]; (adj[v] ??= new List<(int, int)>()).Add((c, k)); } }
+                var row = new Dictionary<int, double>();
+                for (int v = 0; v < nv; ++v) {
+                    if (adj[v] == null || mV[v] <= 0.0) continue;
+                    row.Clear();
+                    foreach (var (c, k) in adj[v])
+                        for (int g = 0; g < 4; ++g) {
+                            double wgk = 0.25 * vol[c] * gl[g, k] / mV[v];
+                            for (int a2 = 0; a2 < 10; ++a2) {
+                                Vector3d d = dN[c * 40 + g * 10 + a2]; int node = conn[10 * c + a2];
+                                int f0 = freeMap[3 * node], f1 = freeMap[3 * node + 1], f2 = freeMap[3 * node + 2];
+                                if (f0 >= 0) row[f0] = (row.TryGetValue(f0, out double r0) ? r0 : 0.0) + wgk * d.x;
+                                if (f1 >= 0) row[f1] = (row.TryGetValue(f1, out double r1) ? r1 : 0.0) + wgk * d.y;
+                                if (f2 >= 0) row[f2] = (row.TryGetValue(f2, out double r2) ? r2 : 0.0) + wgk * d.z;
+                            }
+                        }
+                    var keys = row.Keys.ToArray(); double coef = 3.125 * kbV[v] * mV[v];   // iteration matrix only: the stiffness-weighted consistent projection lies between 1 and 5 times the lumped one (harmonic-mean bulk modulus), so the Richardson spectrum of the volumetric part is [0.32, 1.6] for any material contrast (docs 26.2)
+                    for (int u1 = 0; u1 < keys.Length; ++u1) for (int u2 = u1; u2 < keys.Length; ++u2) chol.Add(keys[u1], keys[u2], coef * row[keys[u1]] * row[keys[u2]]);
+                }
             }
             if (!chol.Factorize()) { res.FactorizationFailed = true; res.Error = "FEM SSR Cholesky factorization failed (singular stiffness or degenerate elements)."; res.StrengthReductionFactor = double.NaN; return res; }
 
@@ -2517,9 +2598,84 @@ namespace LigniteDesktop
                 double sEl = 0.0; var sHist = new List<double>();   // criterion B (docs section 14), only used when failureDisplacementFactor > 0
                 var alpha = new double[nt]; var kk = new double[nt];
                 for (int c = 0; c < nt; ++c) { double tp = tanPhi[c] / F, den = Math.Sqrt(9.0 + 12.0 * tp * tp); alpha[c] = tp / den; kk[c] = 3.0 * (cohe[c] / F) / den; }
+                int StressPass(int[] fm, double[] inc, int it) {
+                    if (nodalVolumetric) {
+                        Array.Clear(wRaw, 0, wRaw.Length);
+                        for (int c = 0; c < nt; ++c) {
+                            if (vol[c] <= 0.0) continue;
+                            for (int g = 0; g < 4; ++g) {
+                                double dv = 0.0;
+                                for (int a2 = 0; a2 < 10; ++a2) {
+                                    Vector3d d = dN[c * 40 + g * 10 + a2]; int node = conn[10 * c + a2];
+                                    int f0 = fm[3 * node], f1 = fm[3 * node + 1], f2 = fm[3 * node + 2];
+                                    dv += (f0 >= 0 ? d.x * inc[f0] : 0.0) + (f1 >= 0 ? d.y * inc[f1] : 0.0) + (f2 >= 0 ? d.z * inc[f2] : 0.0);
+                                }
+                                for (int k = 0; k < 4; ++k) wRaw[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * dv;
+                            }
+                        }
+                        mChol.Solve(wRaw, wV);
+                    }
+                    int yieldedNow = 0;
+                    System.Threading.Tasks.Parallel.For(0, nt, c => {
+                        if (vol[c] <= 0.0) return;
+                        int yLocal = 0;
+                        for (int g = 0; g < 4; ++g) {
+                            int o = (c * 4 + g) * 6;
+                            double exx = 0, eyy = 0, ezz = 0, gxy = 0, gyz = 0, gzx = 0;
+                            for (int a = 0; a < 10; ++a) {
+                                Vector3d d = dN[c * 40 + g * 10 + a]; int node = conn[10 * c + a];
+                                int fx = fm[3 * node], fy = fm[3 * node + 1], fz = fm[3 * node + 2];
+                                double ux = fx >= 0 ? inc[fx] : 0.0, uy = fy >= 0 ? inc[fy] : 0.0, uz = fz >= 0 ? inc[fz] : 0.0;
+                                if (volumetricAverage) {
+                                    var Bs = new double[18]; BBar(d, mAvg[c * 10 + a], Bs);
+                                    exx += Bs[0] * ux + Bs[1] * uy + Bs[2] * uz; eyy += Bs[3] * ux + Bs[4] * uy + Bs[5] * uz; ezz += Bs[6] * ux + Bs[7] * uy + Bs[8] * uz;
+                                    gxy += Bs[9] * ux + Bs[10] * uy; gyz += Bs[13] * uy + Bs[14] * uz; gzx += Bs[15] * ux + Bs[17] * uz;
+                                    continue;
+                                }
+                                exx += d.x * ux; eyy += d.y * uy; ezz += d.z * uz;
+                                gxy += d.y * ux + d.x * uy; gyz += d.z * uy + d.y * uz; gzx += d.x * uz + d.z * ux;
+                            }
+                            double tr = exx + eyy + ezz;
+                            if (nodalVolumetric) {
+                                double trT = 0.0; for (int k = 0; k < 4; ++k) trT += gl[g, k] * wV[conn[10 * c + k]];
+                                double tr3 = tr / 3.0;   // trT is the mean-stress increment itself (the stiffness-weighted projection of div du), not a strain
+                                sig[o] += trT + 2.0 * mu[c] * (exx - tr3); sig[o + 1] += trT + 2.0 * mu[c] * (eyy - tr3); sig[o + 2] += trT + 2.0 * mu[c] * (ezz - tr3);
+                            } else { sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz; }
+                            sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
+                            if (tensionCutoff) ClipTensionToZero(sig, o);
+                            double p = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0;
+                            double s0 = sig[o] - p, s1 = sig[o + 1] - p, s2 = sig[o + 2] - p, s3 = sig[o + 3], s4 = sig[o + 4], s5 = sig[o + 5];
+                            double q = Math.Sqrt(Math.Max(0.0, 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + s3 * s3 + s4 * s4 + s5 * s5));
+                            double target = kk[c] - 3.0 * alpha[c] * p;
+                            if (q > target) {
+                                ++yLocal;
+                                if (target < 0.0 && alpha[c] > 0.0 && trace != null) System.Threading.Interlocked.Increment(ref apexCount);
+                                if (target < 0.0 && alpha[c] > 0.0 && !ExperimentNoApexClamp) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
+                                else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
+                            }
+                        }
+                        if (yLocal > 0 && trace != null && (it == 50 || it == 100)) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded it {it} tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2} apexReturnsSoFar {apexCount}"); }
+                        if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
+                    });
+                    return yieldedNow;
+                }
+                if (prescVal != null) {   // test hook (docs 26.3): the prescribed boundary displacement is applied first and its elastic stress is the initial stress
+                    Array.Copy(prescVal, disp, ndof);
+                    StressPass(identityMap, prescVal, 0);
+                }
+                double refNorm = rhsNorm;
                 for (int it = 1; it <= capNow; ++it) {
                     iters = it;
                     Array.Clear(fInt, 0, ndof);
+                    var sf = sig;
+                    if (nodalVolumetric) {
+                        Array.Clear(qV, 0, qV.Length);
+                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0; for (int k = 0; k < 4; ++k) qV[conn[10 * c + k]] += 0.25 * vol[c] * gl[g, k] * sm0 / (lam[c] + 2.0 * mu[c] / 3.0); } }
+                        mChol.Solve(qV, pSol);
+                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { double sb = 0.0; for (int k = 0; k < 4; ++k) sb += gl[g, k] * pSol[conn[10 * c + k]]; sbar[c * 4 + g] = sb; } }
+                        for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int g = 0; g < 4; ++g) { int o = (c * 4 + g) * 6; double sm0 = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0, sb = sbar[c * 4 + g]; sigEff[o] = sig[o] - sm0 + sb; sigEff[o + 1] = sig[o + 1] - sm0 + sb; sigEff[o + 2] = sig[o + 2] - sm0 + sb; sigEff[o + 3] = sig[o + 3]; sigEff[o + 4] = sig[o + 4]; sigEff[o + 5] = sig[o + 5]; } }
+                        sf = sigEff;
+                    }
                     System.Threading.Tasks.Parallel.For(0, nt, c => {
                         if (vol[c] <= 0.0) return;
                         int eo = c * 30; Array.Clear(elemF, eo, 30);
@@ -2527,9 +2683,14 @@ namespace LigniteDesktop
                             int o = (c * 4 + g) * 6; double wg = 0.25 * vol[c];
                             for (int a = 0; a < 10; ++a) {
                                 Vector3d d = dN[c * 40 + g * 10 + a];
-                                elemF[eo + 3 * a] += wg * (sig[o] * d.x + sig[o + 3] * d.y + sig[o + 5] * d.z);
-                                elemF[eo + 3 * a + 1] += wg * (sig[o + 3] * d.x + sig[o + 1] * d.y + sig[o + 4] * d.z);
-                                elemF[eo + 3 * a + 2] += wg * (sig[o + 5] * d.x + sig[o + 4] * d.y + sig[o + 2] * d.z);
+                                if (volumetricAverage) {
+                                    var Bv = new double[18]; BBar(d, mAvg[c * 10 + a], Bv);
+                                    for (int p = 0; p < 3; ++p) { double s = 0.0; for (int i = 0; i < 6; ++i) s += Bv[3 * i + p] * sig[o + i]; elemF[eo + 3 * a + p] += wg * s; }
+                                    continue;
+                                }
+                                elemF[eo + 3 * a] += wg * (sf[o] * d.x + sf[o + 3] * d.y + sf[o + 5] * d.z);
+                                elemF[eo + 3 * a + 1] += wg * (sf[o + 3] * d.x + sf[o + 1] * d.y + sf[o + 4] * d.z);
+                                elemF[eo + 3 * a + 2] += wg * (sf[o + 5] * d.x + sf[o + 4] * d.y + sf[o + 2] * d.z);
                             }
                         }
                     });
@@ -2542,7 +2703,8 @@ namespace LigniteDesktop
                     if (trace != null && (it <= 5 || it % 50 == 0)) { double smT = 0.0; for (int i3 = 0; i3 < nn; ++i3) smT = Math.Max(smT, disp[3 * i3] * disp[3 * i3] + disp[3 * i3 + 1] * disp[3 * i3 + 1] + disp[3 * i3 + 2] * disp[3 * i3 + 2]); trace($"F {F:F3} it {it} rn/rhs {Math.Sqrt(rn) / Math.Max(rhsNorm, 1e-12):E3} maxDisp {Math.Sqrt(smT):E3} yielded {yielded}"); }
                     if (stallRule && it > 200 && it % 100 == 0) { if (rn > 0.94 * rnMark) return false; }
                     if (stallRule && (it == 100 || (it > 200 && it % 100 == 0))) rnMark = rn;
-                    if (it > 1 && Math.Sqrt(rn) <= residualTol * Math.Max(rhsNorm, 1e-12)) {
+                    if (it == 1 && prescVal != null && rhsNorm < 1e-12) refNorm = Math.Sqrt(rn);   // hook: no load, the residual of the prescribed field is the reference
+                    if (it > 1 && Math.Sqrt(rn) <= residualTol * Math.Max(refNorm, 1e-12)) {
                         double md = 0.0;
                         for (int i = 0; i < nn; ++i) md = Math.Max(md, disp[3 * i] * disp[3 * i] + disp[3 * i + 1] * disp[3 * i + 1] + disp[3 * i + 2] * disp[3 * i + 2]);
                         maxDisp = Math.Sqrt(md);
@@ -2567,39 +2729,7 @@ namespace LigniteDesktop
                             }
                         }
                     }
-                    int yieldedNow = 0;
-                    System.Threading.Tasks.Parallel.For(0, nt, c => {
-                        if (vol[c] <= 0.0) return;
-                        int yLocal = 0;
-                        for (int g = 0; g < 4; ++g) {
-                            int o = (c * 4 + g) * 6;
-                            double exx = 0, eyy = 0, ezz = 0, gxy = 0, gyz = 0, gzx = 0;
-                            for (int a = 0; a < 10; ++a) {
-                                Vector3d d = dN[c * 40 + g * 10 + a]; int node = conn[10 * c + a];
-                                int fx = freeMap[3 * node], fy = freeMap[3 * node + 1], fz = freeMap[3 * node + 2];
-                                double ux = fx >= 0 ? dFree[fx] : 0.0, uy = fy >= 0 ? dFree[fy] : 0.0, uz = fz >= 0 ? dFree[fz] : 0.0;
-                                exx += d.x * ux; eyy += d.y * uy; ezz += d.z * uz;
-                                gxy += d.y * ux + d.x * uy; gyz += d.z * uy + d.y * uz; gzx += d.x * uz + d.z * ux;
-                            }
-                            double tr = exx + eyy + ezz;
-                            sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz;
-                            sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
-                            if (tensionCutoff) ClipTensionToZero(sig, o);
-                            double p = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0;
-                            double s0 = sig[o] - p, s1 = sig[o + 1] - p, s2 = sig[o + 2] - p, s3 = sig[o + 3], s4 = sig[o + 4], s5 = sig[o + 5];
-                            double q = Math.Sqrt(Math.Max(0.0, 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + s3 * s3 + s4 * s4 + s5 * s5));
-                            double target = kk[c] - 3.0 * alpha[c] * p;
-                            if (q > target) {
-                                ++yLocal;
-                                if (target < 0.0 && alpha[c] > 0.0 && trace != null) System.Threading.Interlocked.Increment(ref apexCount);
-                                if (target < 0.0 && alpha[c] > 0.0 && !ExperimentNoApexClamp) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
-                                else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
-                            }
-                        }
-                        if (yLocal > 0 && trace != null && (it == 50 || it == 100)) { var p0 = mesh.Vertices[conn[10 * c]]; var p1 = mesh.Vertices[conn[10 * c + 1]]; var p2 = mesh.Vertices[conn[10 * c + 2]]; var p3 = mesh.Vertices[conn[10 * c + 3]]; trace($"yielded it {it} tet {c}: centroid ({(p0.x + p1.x + p2.x + p3.x) / 4:F2}, {(p0.y + p1.y + p2.y + p3.y) / 4:F2}, {(p0.z + p1.z + p2.z + p3.z) / 4:F2}) points {yLocal} vol {vol[c]:E2} apexReturnsSoFar {apexCount}"); }
-                        if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
-                    });
-                    yielded = yieldedNow;
+                    yielded = StressPass(freeMap, dFree, it);
                 }
                 capHit = true;
                 return false;
@@ -2620,6 +2750,7 @@ namespace LigniteDesktop
 
             if (singleTrialFactor > 0.0) {   // diagnostic (docs section 21): one trial at a given factor, nothing else
                 bool okS = Trial(singleTrialFactor, out int itS, out int yS, out double dS);
+                SolverTestHooks.DisplacementSink?.Invoke(pos, disp);
                 res.StrengthReductionFactor = singleTrialFactor; res.Iterations = itS; res.YieldedTets = yS; res.MaxDisplacementM = dS; res.Converged = okS; res.Ok = okS; res.SolveMs = sw.Elapsed.TotalMilliseconds;
                 if (!okS) res.Error = $"single trial at F = {singleTrialFactor} did not converge (iterations {itS}, cap-ended {capHit})";
                 return res;

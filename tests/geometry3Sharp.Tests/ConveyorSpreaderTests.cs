@@ -177,6 +177,176 @@ namespace geometry3Sharp.Tests
             Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
         }
 
+        static (AutoExcavatorUnit unit, ConveyorNetwork net, DgmTileStore store) ThrottleScene(bool throttle)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts) { ThrottleToBelt = throttle };
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            return (unit, net, store);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AutoExcavator_Throttle_FollowsWhatTheFaceBeltTakes(bool throttle)
+        {
+            // R2 (concept doc 9.10/9.11): the face belt's buffer is 75 % full and the belt takes nothing off (the network is not stepped): the throttled
+            // excavator learns the take-off rate (zero) and stops before the interlock has to stop it
+            var (unit, net, store) = ThrottleScene(throttle);
+            var face = net.ResolveFaceSegment("e");
+            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 300; ++i) unit.Step(1f, 0.05f, store, net, touched);   // five time constants: the take-off estimate starts at the belt's rated flow
+            // a throttle of zero is a stop by the belt: booked as blocked, although the interlock (buffer full) has not fired yet
+            // (it learns that within its time constant, so a belt that stops at once still fills the buffer: the stop comes no later than the interlock's)
+            if (throttle) { Assert.Equal(0.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream && unit.BlockedSeconds > 0.0); Assert.True(face.QueueBankM3 <= face.BufferBankM3 + unit.MaxStripBankM3 + 1e-9, $"{face.QueueBankM3}"); }
+            else { Assert.Equal(1.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream); }
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_StartsFromTheBeltsRatedFlow()
+        {
+            // before it has measured anything, the throttle assumes the face belt takes its rated flow (a fresh machine at a busy belt does not stop dead)
+            var (unit, net, store) = ThrottleScene(true);
+            var face = net.ResolveFaceSegment("e");
+            face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
+            unit.Step(1f, 0.05f, store, net, new HashSet<int>());
+            double capBankPerHour = unit.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor;   // performance factor 1 in this scene
+            Assert.Equal(Math.Min(1.0, face.CapacityBankM3PerHour * 0.5 / capBankPerHour), unit.LastThrottle, 9);   // room factor 0.5 at 75 % fill
+
+            // R2b: material on the wheel reaches the belt at the throttled dig rate (and no new strip is cut meanwhile)
+            net.EnqueueCut(new double[] { 0.0, 100.0, 0.0, 0.0, 0.0 }, "e", metered: true);
+            double q0 = face.QueueBankM3, dug0 = unit.ExcavatedBankM3;
+            unit.Step(1f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3);
+            Assert.Equal(unit.LastThrottle * capBankPerHour / 3600.0, face.QueueBankM3 - q0, 9);
+        }
+
+        [Fact]
+        public void AutoExcavator_WheelFeed_KeepsTheHopperWithinItsVolume_AndCostsNothingOnAFreeBelt()
+        {
+            // R2b: this scene's strips reach ~150 m3; with a 100 m3 hopper a strip dropped at once overfills it, the wheel feed never does; on a belt
+            // that keeps up the feed digs as much as before (throttle off in both, so only the feed differs)
+            (double dug, double peak) Run(bool feed, double buffer)
+            {
+                var (unit, net, store) = ThrottleScene(false);
+                unit.WheelFeed = feed;
+                var face = net.ResolveFaceSegment("e");
+                face.BufferBankM3 = buffer;
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
+                Assert.Equal(unit.ExcavatedBankM3, net.TotalEnqueuedBankM3, 6);   // every cut is booked when it is cut
+                return (unit.ExcavatedBankM3, face.PeakQueueBankM3);
+            }
+            var small = Run(true, 100.0);
+            Assert.True(small.peak <= 100.0 + 1e-9, $"peak {small.peak}");
+            Assert.True(Run(false, 100.0).peak > 100.0 + 20.0);
+            double on = Run(true, ConveyorSegment.DefaultBufferBankM3).dug, off = Run(false, ConveyorSegment.DefaultBufferBankM3).dug;
+            Assert.True(off > 0.0);
+            Assert.InRange(on / off, 0.97, 1.03);
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_CostsNothingWhileTheBeltKeepsUp()
+        {
+            double Dig(bool throttle)
+            {
+                var (unit, net, store) = ThrottleScene(throttle);
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
+                return unit.ExcavatedBankM3;
+            }
+            double free = Dig(false), thr = Dig(true);
+            Assert.True(free > 0.0);
+            Assert.InRange(thr / free, 0.98, 1.02);
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_DigsAtTheRateASlowBeltTakes_WithoutStopping()
+        {
+            // the face belt takes 2,000 bank m3/h, a quarter of what the excavator can dig: the throttled excavator settles at the belt's rate with the
+            // queue near the band, its estimate of the take-off rate matches the belt, and the interlock never has to stop it; without the throttle it
+            // runs into the interlock again and again. 10 s steps put a cut into most steps, so an estimate that forgot this machine's own cuts would read
+            // low
+            (double dug, double blocked, double fill, double drainEst) Run(bool throttle)
+            {
+                var (unit, net, store) = ThrottleScene(throttle);
+                var face = net.ResolveFaceSegment("e");
+                face.CapacityBankM3PerHour = 2000.0;
+                face.BufferBankM3 = 1000.0;   // this scene's strips grow to ~150 m3, over half the default 250 m3 buffer: one strip past the band would fill it
+                var touched = new HashSet<int>();
+                double fillSum = 0.0, drainSum = 0.0, dugHalf = 0.0; int fillN = 0;
+                const float dt = 10f;
+                for (int i = 0; i < (int)(3600 / dt); ++i) {
+                    unit.Step(dt, 0.05f, store, net, touched); net.Step(dt, _ => null);
+                    if (i == (int)(1800 / dt) - 1) dugHalf = unit.ExcavatedBankM3;
+                    if (i >= (int)(1800 / dt)) { fillSum += face.QueueBankM3 / face.BufferBankM3; drainSum += unit.FaceDrainEstimateBankM3PerHour; ++fillN; }
+                }
+                return (unit.ExcavatedBankM3 - dugHalf, unit.BlockedSeconds, fillSum / fillN, drainSum / fillN);
+            }
+            var thr = Run(true);
+            string msg = $"dug {thr.dug:F0} blocked {thr.blocked:F0} fill {thr.fill:F2} mean drain estimate {thr.drainEst:F0}";
+            Assert.True(thr.blocked == 0.0, msg);
+            Assert.True(thr.dug is >= 900.0 and <= 1100.0, msg);   // the second half hour at the belt's 2,000 m3/h
+            Assert.True(thr.fill is >= 0.45 and <= 0.75, msg);   // mean fill of the second half hour: at the band plus up to a strip
+            Assert.True(thr.drainEst is >= 1990.0 and <= 2010.0, msg);   // mean over the second half hour (1,955 with the mutant)
+            var free = Run(false); Assert.True(free.blocked > 600.0, $"no throttle: dug {free.dug:F0} blocked {free.blocked:F0} fill {free.fill:F2}");
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AutoExcavator_Throttle_LearnsWhatAHeldBeltTakes_AndAssumesTheRatedFlowOnAFreeOne(bool held)
+        {
+            // free: the face belt runs at 8,000 m3/h, more than the machine digs; the estimate stays at the rated flow (learning what the belt took would
+            // learn the machine's own rate and throttle it down). Held: every stage after the face belt takes only 2,000 m3/h, so the face belt's head is
+            // held and the estimate learns what really moves (2,029 m3/h; forgetting this machine's own cuts gives 2,007, too close to tell apart: that
+            // hand mutant survives)
+            var (unit, net, store) = ThrottleScene(true);
+            var face = net.ResolveFaceSegment("e");
+            if (held) foreach (var seg in net.Segments) if (seg != face) seg.CapacityBankM3PerHour = 2000.0;
+            var touched = new HashSet<int>();
+            double estSum = 0.0, dugHalf = 0.0; int n = 0;
+            const float dt = 10f;
+            for (int i = 0; i < 720; ++i) {
+                unit.Step(dt, 0.05f, store, net, touched); net.Step(dt, _ => null);
+                if (i == 359) dugHalf = unit.ExcavatedBankM3;
+                if (i >= 360) { estSum += unit.FaceDrainEstimateBankM3PerHour; ++n; }
+            }
+            double est = estSum / n, dug = unit.ExcavatedBankM3 - dugHalf;
+            string msg = $"mean estimate {est:F0} m3/h, dug {dug:F0} m3 in the second hour, blocked {unit.BlockedSeconds:F0} s";
+            if (!held) Assert.True(Math.Abs(est - face.CapacityBankM3PerHour) < 1e-6, msg);
+            else Assert.True(est is >= 1500.0 and <= 2500.0, msg);
+        }
+
+        [Fact]
+        public void AutoExcavator_Throttle_StopsDiggingWhenTheBeltTakesNothing()
+        {
+            // a face buffer so large that the interlock never fires, 75 % full, and every stage after the face belt takes nothing: the face belt fills,
+            // its head is held, and only the throttle can stop the excavator
+            double Dig(bool throttle)
+            {
+                var (unit, net, store) = ThrottleScene(throttle);
+                var face = net.ResolveFaceSegment("e");
+                face.BufferBankM3 = 1e7;
+                face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75e7 });   // above the band, so the throttle is in play
+                foreach (var seg in net.Segments) if (seg != face) seg.CapacityBankM3PerHour = 0.0;
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 1500; ++i) { unit.Step(2f, 0.05f, store, net, touched); net.Step(2.0, _ => null); }
+                return unit.ExcavatedBankM3;
+            }
+            double free = Dig(false), thr = Dig(true);
+            Assert.True(free > 0.0);
+            Assert.True(thr < 0.5 * free, $"{thr} vs {free}");
+        }
+
         [Fact]
         public void Belt_DeliversNoMoreThanItsCapacity_AndKeepsAllMaterial()
         {
@@ -192,6 +362,135 @@ namespace geometry3Sharp.Tests
             Assert.True(net.CoalDeliveredBankM3 <= cap * 1.0001, $"{net.CoalDeliveredBankM3}");
             Assert.True(net.CoalDeliveredBankM3 > 0.5 * cap);
             Assert.Equal(3.0 * cap, net.CoalDeliveredBankM3 + net.CoalInTransitBankM3, 3);
+        }
+
+        [Fact]
+        public void WheelFeed_HoldsACutUntilReleased_AtTheRateAsked_AndKeepsTheBooks()
+        {
+            // R2b (concept doc 9.11): a metered cut waits on the wheel, counted as enqueued and in transit; release moves at most what is asked,
+            // splits packets, keeps classes and never fills the face buffer past its volume; a topology rebuild keeps the wheel's material (not discarded)
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dump, new Vector2(850f, 120f));
+            var face = net.FaceSegment;
+            net.EnqueueCut(new double[] { 0.0, 300.0, 0.0, 100.0, 0.0 }, "exc0", metered: true);
+            Assert.Equal(400.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(400.0, net.TotalEnqueuedBankM3, 9);
+            Assert.Equal(0.0, face.QueueBankM3, 9);
+            Assert.Equal(300.0, net.OverburdenInTransitBankM3, 9);
+            Assert.Equal(100.0, net.CoalInTransitBankM3, 9);
+
+            Assert.Equal(120.0, net.ReleaseWheelFeed("exc0", 120.0), 9);   // splits the first packet
+            Assert.Equal(120.0, face.QueueBankM3, 9);
+            Assert.Equal(280.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(400.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+
+            Assert.Equal(130.0, net.ReleaseWheelFeed("exc0", 1e9), 9);   // no more than the 250 m3 buffer has room for
+            Assert.True(face.IsBufferFull);
+            Assert.Equal(0.0, net.ReleaseWheelFeed("exc0", 50.0), 9);   // full buffer: the wheel stands
+            Assert.Equal(150.0, net.WheelFeedBankM3("exc0"), 9);
+
+            double discardedBefore = net.DiscardedOnRebuildBankM3;
+            net.BuildTopology(store, new Vector2(700f, 750f), dump, new Vector2(850f, 120f));
+            Assert.Equal(250.0, net.DiscardedOnRebuildBankM3 - discardedBefore, 9);   // the old face queue, not the wheel
+            Assert.Equal(150.0, net.WheelFeedBankM3("exc0"), 9);
+            Assert.Equal(150.0, net.ReleaseWheelFeed("exc0", 1e9), 9);
+            Assert.Equal(100.0, net.FaceSegment.Queue.Where(q => q.MaterialClass == 3).Sum(q => q.BankVolumeM3), 9);
+            Assert.Equal(0.0, net.WheelFeedBankM3(), 9);
+        }
+
+        [Fact]
+        public void WheelFeed_Rate_IsTheDigRateTimesThrottle()
+        {
+            // review of PR 2952: the wheel delivers dig rate x throttle x effective seconds per step (a doubled rate was killed only by a throttle test)
+            double cap = 10_000.0 / 3600.0;   // Bagger 288 class, bank m3/s
+            Assert.Equal(10_000.0, AutoExcavatorUnit.WheelFeedWantBankM3(1.0, cap, 3600.0), 6);
+            Assert.Equal(2_500.0, AutoExcavatorUnit.WheelFeedWantBankM3(0.5, cap, 1800.0), 6);
+            Assert.Equal(0.0, AutoExcavatorUnit.WheelFeedWantBankM3(1.0, cap, -5.0), 12);   // a stopped step delivers nothing
+            Assert.True(double.IsPositiveInfinity(AutoExcavatorUnit.WheelFeedWantBankM3(1.0, double.PositiveInfinity, 1.0)));
+        }
+
+        [Fact]
+        public void WheelFeed_OfAnExcavatorRemovedByARebuild_IsDroppedAndBooked()
+        {
+            // review of PR 2952: a rebuild without an excavator would leave its wheel feed counted in transit for ever; it is dropped like the belts
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreaders = new[] { ("sp0", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) }) };
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)), ("exc1", new Vector2(900f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            net.EnqueueCut(new double[] { 0.0, 300.0, 0.0, 0.0, 0.0 }, "exc0", metered: true);
+            net.EnqueueCut(new double[] { 0.0, 200.0, 0.0, 80.0, 0.0 }, "exc1", metered: true);
+            Assert.Equal(580.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+            double discardedBefore = net.DiscardedOnRebuildBankM3;
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            Assert.Equal(0.0, net.WheelFeedBankM3("exc1"), 9);
+            Assert.Equal(300.0, net.WheelFeedBankM3("exc0"), 9);   // the kept excavator keeps its wheel
+            Assert.Equal(280.0, net.DiscardedOnRebuildBankM3 - discardedBefore, 9);
+            Assert.Equal(300.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+            Assert.Equal(net.TotalEnqueuedBankM3, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3 + net.DiscardedOnRebuildBankM3 - discardedBefore, 9);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Spreader_SlewingBlocks_StaysOnItsStandWhileTheArcHasRoom(bool blocks)
+        {
+            // R4 (concept doc 9.13): a deep void around the stand and a light feed (one hour holds far less than the void): with slewing blocks the
+            // spreader slews back and forth over the void and does not move; with the old rule it advances 7.5 m after every half slew
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent { AdvanceOnlyWhenArcFull = blocks };
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            double d0 = spreader.BswDistanceM;
+            for (int i = 0; i < 1800; ++i) {
+                if (i % 60 == 0) spreader.ReceiveOverburden(1, 30.0);   // 900 bank m3 in the hour
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            }
+            double moved = Math.Abs(spreader.BswDistanceM - d0);
+            Assert.True(spreader.PlacedLooseM3 > 0.0, $"placed {spreader.PlacedLooseM3} moved {moved} kept {spreader.StandsKept} state {spreader.State} pending {spreader.PendingBankM3}");
+            if (blocks) { Assert.True(moved < 1e-6, $"moved {moved}"); Assert.True(spreader.StandsKept >= 2); }
+            else { Assert.True(moved > 7.0, $"moved {moved}"); Assert.Equal(0, spreader.StandsKept); }
+        }
+
+        [Fact]
+        public void Spreader_SlewingBlocks_MovesOnOnceItHasFilledTheBlock()
+        {
+            // a small void around the first discharge point and a full feed: the spreader first keeps its stand while it fills the void, and moves on
+            // once a whole half slew finds no more room (the room seen in an earlier arc does not keep it there)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 35.0, 20.0, 40.0, 2.0, out double voidM3);   // deep dumping fills to 12 m below the bench (z 28)
+            double d0 = spreader.BswDistanceM;
+            for (int i = 0; i < 7200; ++i) {
+                if (i % 450 == 0) spreader.ReceiveOverburden(1, 2000.0);
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            }
+            Assert.True(spreader.StandsKept >= 1, $"kept {spreader.StandsKept}");
+            Assert.True(Math.Abs(spreader.BswDistanceM - d0) > 7.0, $"moved {Math.Abs(spreader.BswDistanceM - d0)} kept {spreader.StandsKept} void {voidM3:F0} placed {spreader.PlacedLooseM3:F0}");
+        }
+
+        [Fact]
+        public void Spreader_SlewingBlocks_MovesOnWhenTheArcIsFull()
+        {
+            // no void (the flat ground is already at the target level): no room anywhere in the arc, so the spreader advances like before
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            double d0 = spreader.BswDistanceM;
+            spreader.ReceiveOverburden(1, 50.0);
+            for (int i = 0; i < 900; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            Assert.Equal(0, spreader.StandsKept);
+            Assert.True(Math.Abs(spreader.BswDistanceM - d0) > 7.0, $"{spreader.BswDistanceM} vs {d0}");
         }
 
         [Fact]
@@ -2712,6 +3011,55 @@ namespace geometry3Sharp.Tests
             // without the ramp the same box is closed
             var closed = MineTestTerrain.FromFunction(2, (x, y) => (x >= 700 && x <= 1300 && y >= 700 && y <= 1300) ? floorZ : topZ);
             Assert.Null(TerrainPlanner.Plan(closed, from, to, 5f, out _));
+        }
+
+        [Fact]
+        public void MeanFaceHeight_KnownAnswer_SlopeAndFlatTop()
+        {
+            // ground rising 10 % along +x in front of stations facing +x: the face above a working level of 100 m is 0.1 k at k = 10..100 m, mean 5.5 m;
+            // on a flat top at the working level it is 0 (doc 9.13h: Bagger_2's raised stand had 0.6 m, the others 16.5 and 10.6 m)
+            var slope = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.1 * Math.Max(0.0, x - 500.0));
+            var flat = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var stations = new List<Station>();
+            for (int i = 0; i < 5; ++i) stations.Add(new Station { Pivot = new Vector2(500f, 400f + 40f * i), Axis = 0f });
+            Assert.Equal(5.5, AutoMineCoordinator.MeanFaceHeightM(slope, stations, 100.0), 1);
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 100.0), 6);
+            // ground below the working level counts as no face, not as a negative one
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
+        }
+
+        [Fact]
+        public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
+        {
+            // a 400 m dump bench at z 100 beside a pit 100 m deep (lignite 72 h runs, doc 9.13i: Absetzer_2 dumps into a pit 139 m below its planum and
+            // its bench holds ~1.37M loose m3, while the 25 m x 60 m model strip is 630k): the planned move must wait for the measured room
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y < 960.0 ? 0.0 : 100.0);
+            var line = new List<Vector2> { new Vector2(300f, 1000f), new Vector2(700f, 1000f) };
+            double measured = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: false);
+            double model = 400.0 * 25.0 * 60.0;
+            Assert.True(measured > 2.0 * model, $"measured {measured:F0} vs model {model:F0}");
+            Assert.Equal(measured, AutoMineCoordinator.ShiftCapacityLooseM3(true, measured, model));
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(false, measured, model));   // --old-strip-capacity
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, double.NaN, model));   // not measured yet
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, 0.0, model));   // a bench with no room keeps the model strip
+        }
+
+        [Fact]
+        public void TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe()
+        {
+            // a level bench floor (z 70) with a 30 m face rising 3 m beside the crawler line (lignite 72 h runs: a 22 m station step at the face toe
+            // found no route and the excavator waited 20 h for a 41,000 m3 access road): the straight line is level, so it is the route
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : 70.0);
+            var from = new Vector2(500f, 1001f);
+            var to = new Vector2(522f, 1001f);
+            var route = TerrainPlanner.Plan(store, from, to, 3.18f, out string status, wide: false);
+            Assert.NotNull(route);
+            Assert.True(TerrainPlanner.PathLength(route) <= 23.0, $"route {TerrainPlanner.PathLength(route):F1} m for a 22 m step ({status})");
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, route) <= 3.18 + TerrainPlanner.GradeToleranceDeg, status);
+            // the straight line is taken only when it keeps the limit: a 2 m step on the same line still refuses it
+            var stepped = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : (x > 511.0 ? 72.0 : 70.0));
+            var r2 = TerrainPlanner.Plan(stepped, from, to, 3.18f, out _, wide: false);
+            Assert.True(r2 == null || TerrainPlanner.MaxGradeDeg(stepped, r2) <= 3.18 + TerrainPlanner.GradeToleranceDeg);
         }
 
         [Fact]
