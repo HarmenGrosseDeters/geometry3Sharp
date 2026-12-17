@@ -12,6 +12,7 @@ namespace g3
     public partial class MeshRoundingRepair
     {
         internal bool SignMeasureOnly = System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_MEASURE") == "1";
+        internal long SignSlack = long.Parse(System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_SLACK") ?? "0");
         internal bool SignPotential = false;
         internal Func<int, ExactPoint3> ExactPointF = null;
         internal long SignChecks, SignVetoes, SignOldTotal, SignNewTotal;
@@ -145,7 +146,7 @@ namespace g3
                 }
             } finally { movedV = sv; movedV2 = sv2; movedMany = sm; }
             SignOldTotal += sOld; SignNewTotal += sNew;
-            if (sNew > sOld) { ++SignVetoes; return !SignMeasureOnly; }
+            if (sNew - sOld > SignSlack) { ++SignVetoes; return !SignMeasureOnly; }
             return false;
         }
     }
