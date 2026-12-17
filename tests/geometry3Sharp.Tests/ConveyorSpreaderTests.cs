@@ -3882,6 +3882,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ACandidateStandTheBeltsCannotReach_IsRefusedByTheHardCheck_WithTheTrueLimit()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1560f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1560f, 1000f), 5f);
+            var belts = new[] { a };
+            Assert.True(NetworkPlan.Plan(st, belts, NetworkPlan.HardSlope).Feasible);
+            double zHigh = st.SampleHeight(1620f, 1000f), zLow = st.SampleHeight(1560f, 1000f);
+            double free = 60.0 - 2 * (5.0 + DgmTileStore.StandPinMarginM);
+            Assert.True(Math.Abs(zHigh - zLow) > free * NetworkPlan.HardSlope + 1.0, "the test terrain must be too steep for the grading's own slope");
+            var far = new[] { (new Vector2(1620f, 1000f), 5.0 + DgmTileStore.StandPinMarginM, zHigh) };
+            Assert.False(NetworkPlan.Plan(st, belts, NetworkPlan.HardSlope, far).Feasible);
+            Assert.True(NetworkPlan.HardSlope > NetworkPlan.PlannedSlope);   // the hard check uses the true limit, not the planning margin
+            // a refused stand is counted (never silent)
+            st.NoteStandRefusal("Bagger_9"); st.NoteStandRefusal("Bagger_9");
+            Assert.Equal(2, st.StandRefusals); Assert.Equal(2, st.StandRefusalsByMachine["Bagger_9"]);
+        }
+
+        [Fact]
         public void AStandOnTheBelt_PinsTheProfileToTheStandLevel()
         {
             var st = MineTestTerrain.TerracedPit(1);

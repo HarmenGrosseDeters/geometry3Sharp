@@ -420,6 +420,11 @@ namespace LigniteDesktop
         /// <summary> how often a belt could not be graded to its plan any more (the ground had outgrown the plan) and was graded from the ground instead, by belt: never silent, reported in the run summary; the network then plans again </summary>
         public int PlanFallbacks { get; private set; }
         public readonly Dictionary<string, int> PlanFallbacksByBelt = new Dictionary<string, int>();
+        /// <summary> set by the belt network: can the belts reach a stand at this centre within the belt grade (hard check with the true limit)? Null = no network, nothing is refused </summary>
+        public Func<Vector2, double, bool> StandReachable { get; set; }
+        public int StandRefusals { get; private set; }
+        public readonly Dictionary<string, int> StandRefusalsByMachine = new Dictionary<string, int>();
+        internal void NoteStandRefusal(string machine) { ++StandRefusals; string n = machine ?? "?"; StandRefusalsByMachine.TryGetValue(n, out int c); StandRefusalsByMachine[n] = c + 1; }
         internal void NotePlanFallback(IReadOnlyList<Vector2> line)
         {
             ++PlanFallbacks;

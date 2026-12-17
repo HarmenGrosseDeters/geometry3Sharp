@@ -115,6 +115,8 @@ namespace LigniteDesktop
         public double LastRegradeAfterM { get; private set; }
         /// <summary> Stations skipped because no route within the grade limit could be found or built. </summary>
         public int BlockedStations { get; private set; }
+        /// <summary> stations refused because the belt network could not be planned to reach them within the belt grade (counted, never silent) </summary>
+        public int StandRefusals { get; private set; }
         public string BlockedReason { get; private set; } = "";
         /// <summary> Length (m) and number of access roads built, and the route of the current travel (null while standing). </summary>
         public int AccessRoadsBuilt { get; private set; }
@@ -1052,6 +1054,11 @@ namespace LigniteDesktop
         {
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
             double standR = Spec?.StandRadiusM ?? 26.0;
+            // the belt network must be able to reach this stand within the belt grade (hard feasibility with the true limit): else the station is refused, counted per machine, and the planner takes another
+            if (store.StandReachable != null && !store.StandReachable(st.Pivot, standR + (Spec?.Width ?? 46.0) * 0.0)) {
+                ++StandRefusals; store.NoteStandRefusal(Id);
+                return SkipStation($"Belt network cannot reach station {StationIndex + 1}/{Stations.Count} within the belt grade");
+            }
             double dist = Vector2.Distance(Pos, st.Pivot);
             List<Vector2> route = null;
             double earthM3 = 0.0;
@@ -1114,10 +1121,15 @@ namespace LigniteDesktop
                 }
                 return true;
             }
-            // no route within the limit: skip this station, never drive across the terrain
+            return SkipStation($"No route within {limit:F0}° to station {StationIndex + 1}/{Stations.Count}");
+        }
+
+        /// <summary> no route (or no belt connection) to this station: skip it, never drive across the terrain; the next station in the walking direction, no slice advance, nothing was cut here </summary>
+        bool SkipStation(string reason)
+        {
             ++BlockedStations;
             ++_consecutiveBlocked;
-            BlockedReason = $"No route within {limit:F0}° to station {StationIndex + 1}/{Stations.Count}";
+            BlockedReason = reason;
             if (_consecutiveBlocked >= Math.Max(1, Stations.Count - 1)) {
                 Phase = ExcavatorPhase.Blocked;
                 return false;

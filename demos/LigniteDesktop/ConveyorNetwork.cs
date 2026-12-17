@@ -579,6 +579,15 @@ namespace LigniteDesktop
             RegisterProtectedBelts(store);
         }
 
+        /// <summary> hard feasibility: can the ground belts be planned within the grading's own slope (80 % of the limit) with a stand at <paramref name="c"/> pinned to the ground there? </summary>
+        bool StandIsReachable(DgmTileStore store, Vector2 c, double standR)
+        {
+            var belts = new List<(string, IReadOnlyList<Vector2>)>();
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
+            var r = NetworkPlan.Plan(store, belts, NetworkPlan.HardSlope, new[] { (c, standR + DgmTileStore.StandPinMarginM, (double)store.SampleHeight(c.X, c.Y)) });
+            return r.Feasible;
+        }
+
         /// <summary> The height plan of the ground belts, made on the ground before the first belt was graded (shadow: nothing is graded from it yet), null without a terrain </summary>
         public NetworkPlan.Result HeightPlan { get; private set; }
         int _fallbacksSeen;
@@ -591,6 +600,7 @@ namespace LigniteDesktop
             var belts = new List<(string, IReadOnlyList<Vector2>)>();
             foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
             HeightPlan = NetworkPlan.Plan(store, belts);
+            store.StandReachable = store.UseNetworkPlan ? (Func<Vector2, double, bool>)((c, r) => StandIsReachable(store, c, r)) : null;
             store.ClearBeltPlans();
             if (store.UseNetworkPlan && HeightPlan.Feasible) foreach (var kv in HeightPlan.Profiles) store.SetBeltPlan(kv.Key, kv.Value.pts, kv.Value.z);
         }

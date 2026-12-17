@@ -1616,8 +1616,20 @@ namespace LigniteDesktop
         public const double JointDevM = 3.0;
         public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
 
-        public static Result Plan(DgmTileStore s, IReadOnlyList<(string name, IReadOnlyList<Vector2> line)> belts)
+        /// <summary> the steepest slope the grading itself can keep (80 % of the belt limit, the clamp of GradeBeltLine): the hard feasibility of a plan </summary>
+        public static double HardSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * 0.8 * Math.PI / 180.0);
+
+        /// <param name="slope">slope bound of every belt edge (default <see cref="PlannedSlope"/>, the planning margin)</param>
+        /// <param name="extraStands">stands that are not registered in the store yet (centre, pin radius, level): a candidate stand is tested before the machine goes there</param>
+        public static Result Plan(DgmTileStore s, IReadOnlyList<(string name, IReadOnlyList<Vector2> line)> belts, double? slope = null, IReadOnlyList<(Vector2 c, double r, double z)> extraStands = null)
         {
+            double edgeSlope = slope ?? PlannedSlope;
+            bool StandLevel(Vector2 p, out double z)
+            {
+                if (s.StandLevelAt(p.X, p.Y, out z)) return true;
+                if (extraStands != null) foreach (var e in extraStands) if (Vector2.DistanceSquared(p, e.c) <= e.r * e.r) { z = e.z; return true; }
+                z = 0.0; return false;
+            }
             var res = new Result();
             // vertex ids: 0 = root; belt ends within JoinM share one vertex
             var gr = new List<double> { 0.0 };
@@ -1641,7 +1653,7 @@ namespace LigniteDesktop
                     if (i == 0) v = EndVertex(line[0]); else if (i == pts.Count - 1) v = EndVertex(line[line.Count - 1]);
                     else { gr.Add(s.SampleHeight(pts[i].X, pts[i].Y)); v = gr.Count - 1; }
                     vs.Add(v);
-                    if (s.StandLevelAt(pts[i].X, pts[i].Y, out double sz)) { pinnedV.Add(v); cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
+                    if (StandLevel(pts[i], out double sz)) { pinnedV.Add(v); cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
                 }
                 lineVerts.Add((line, pts, vs)); lineNames.Add(name);
             }
@@ -1721,7 +1733,7 @@ namespace LigniteDesktop
                     items.Sort((x, y) => x.arc.CompareTo(y.arc));
                     cp = items.Select(x => x.pt).ToList(); cv = items.Select(x => x.v).ToList(); chains[k] = (cp, cv, nm);
                 }
-                for (int i = 1; i < cp.Count; ++i) { chainEdges.Add((cv[i - 1], cv[i], Vector2.Distance(cp[i - 1], cp[i]))); cons.Add(NetworkHeights.Constraint.Grade(cv[i - 1], cv[i], PlannedSlope, Math.Max(Vector2.Distance(cp[i - 1], cp[i]), 0.5))); names.Add($"belt {nm}"); }
+                for (int i = 1; i < cp.Count; ++i) { chainEdges.Add((cv[i - 1], cv[i], Vector2.Distance(cp[i - 1], cp[i]))); cons.Add(NetworkHeights.Constraint.Grade(cv[i - 1], cv[i], edgeSlope, Math.Max(Vector2.Distance(cp[i - 1], cp[i]), 0.5))); names.Add($"belt {nm}"); }
             }
             res.Vertices = gr.Count; res.Constraints = cons.Count;
             var sol = NetworkHeights.Solve(gr, cons);
