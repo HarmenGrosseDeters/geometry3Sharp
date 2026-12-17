@@ -445,6 +445,13 @@ static class Program
             var b = new MeshOffset(new DMesh3(cube), -0.4) { BandTolerance = 0.036, RelativeCellSize = 0.125 }; b.Compute();
             row["rp_canary_plain_cert"] = a.BandCertified; row["rp_canary_plain_tris"] = a.Result?.TriangleCount ?? 0; row["rp_canary_half_cert"] = b.BandCertified; row["rp_canary_half_tris"] = b.Result?.TriangleCount ?? 0;
         }
+        // check 2: how far the resolve moves vertices (own run with diagnostics; the plain base run stays as in check 1)
+        try {
+            var o2 = new MeshOffset(new DMesh3(input), signedDistance) { ProbeDiagnostics = true };
+            if (op.BandTolerance > 0) o2.BandTolerance = op.BandTolerance;
+            o2.Compute();
+            if (o2.ProbeLastDc != null) { row["rp_resolve_moved"] = o2.ProbeResolveMoved; row["rp_resolve_maxmove_over_d"] = o2.ProbeResolveMaxMove / dd; row["rp_resolve_found2"] = o2.ProbeLastDc.SelfIntersectionsFound; row["rp_diag_dev_over_d"] = o2.BandDeviation / dd; row["rp_diag_unc"] = o2.UncertifiedTriangles; }
+        } catch (Exception e) { row["rp_resolve_error"] = e.GetType().Name; }
         run("base", (o) => { }, 0);
         run("i1", (o) => o.ProbeQefMargin = 0.001, 0);
         run("i2", (o) => o.ProbeNoAreaFloor = true, 0);

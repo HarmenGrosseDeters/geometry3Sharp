@@ -812,7 +812,7 @@ namespace g3
             }
             if (qefPositions != null) {
                 for (int v = 0; v < qefPositions.Length; ++v)
-                    if (Mesh.IsVertex(v) && Mesh.GetVertex(v) != qefPositions[v]) Diagnostics.ResolveMovedVertices++;
+                    if (Mesh.IsVertex(v) && Mesh.GetVertex(v) != qefPositions[v]) { Diagnostics.ResolveMovedVertices++; Diagnostics.ResolveMaxMove = Math.Max(Diagnostics.ResolveMaxMove, Mesh.GetVertex(v).Distance(qefPositions[v])); }
             }
 
             // safety net: closed results must have positive volume (relative to the center: results with
@@ -845,6 +845,7 @@ namespace g3
             public int[] Concave = new int[5];     // uniform single-patch quads by number of concave vertices
             public int OnPlane;                    // of those, quads with an exactly coplanar envelope test
             public int Vertices, MultiPatchVertices, VerticesNotStrictlyInCell, ResolveMovedVertices;
+            public double ResolveMaxMove;          // probe (#2623 check 2): largest distance a vertex moved in the resolve
             // class of the polygon a triangle comes from (by its sorted vertex ids): 1 uniform single-patch quad,
             // triangle inside the envelope; 2 the same, outside it (wrong diagonal or two concave vertices);
             // 3 multi-patch; 4 transition; 5 degenerate quad
