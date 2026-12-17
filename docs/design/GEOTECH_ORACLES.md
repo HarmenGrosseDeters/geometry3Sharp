@@ -47,9 +47,8 @@ criterion (non-convergence of an elasto-plastic solve) is a model change and an 
 
 `tools/groundwater_oracle/` holds a FloPy script that builds the O1/O2-like confined radial case and a two-layer case with one pumping well in
 MODFLOW 6 (USGS, public domain), reads the heads, and compares them with a JSON export from our solver
-(`G3_GW_EXPORT_DIR`, written by `GroundwaterOracleExport`). The workflow that downloads MODFLOW (`flopy.utils.get_modflow`) and runs it is a new CI
-workflow and is owner-only: the draft is `tools/groundwater_oracle/modflow-oracle.workflow.draft.yml` (outside `.github/workflows`, so it does not run).
-Case C1 is steady, confined, square domain with a central well and constant-head rim, MODFLOW cell centres on our mesh nodes; the draft script has not been run (the MODFLOW download is blocked in the cloud session). MODFLOW runs on GitHub runners only, as a black box, and no MODFLOW source is read or ported.
+(`G3_GW_EXPORT_DIR`, written by `GroundwaterOracleExport`). The workflow that downloads MODFLOW (`flopy.utils.get_modflow`) and runs it is `.github/workflows/groundwater-oracle.yml` (manual dispatch, `ref` input; approved by the owner 2026-12-15). It logs the commit, the MODFLOW release, the `mf6` SHA-256 and version, and runs a 1D linear-head canary before the comparison; the release and checksum are pinned after the first run has logged them.
+Case C1 is steady, confined, square domain with a central well and constant-head rim, MODFLOW cell centres on our mesh nodes; the script has not been run yet (the MODFLOW download is blocked in the cloud session). MODFLOW runs on GitHub runners only, as a black box, and no MODFLOW source is read or ported.
 
 ## 4. Round 2 pre-registration (written before the new solver was run)
 

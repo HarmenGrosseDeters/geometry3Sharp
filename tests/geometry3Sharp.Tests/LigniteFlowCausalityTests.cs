@@ -24,7 +24,9 @@ namespace geometry3Sharp.Tests
             return (store, net, spreader);
         }
 
+        // Slow: 3.7 s alone (40000 belt steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void BlockedSpreader_StopsTheFeed_QueuesStayBounded_AndNothingIsLost()
         {
             var (store, net, spreader) = Chain();
@@ -269,6 +271,10 @@ namespace geometry3Sharp.Tests
             return coord.BuildAndStart(store, net, 2, 1, opts);
         }
 
+        // the exact dig of the pit costs about 0.05 s a step and is done in the first hour; the books and the queue bound are the same from the first strips on
+        // (6 min = 36 steps here: spoil delivered and placed, over 934 m3 from step 30 on and 1549 m3 at most up to 6 h), the 6 h of the earlier version only added idle steps (#1928)
+        const double PitRunHours = 0.1;
+
         static (double queuedPeak, double over, double minedBank, MassBalanceReport rep, int blockedExc) Run(FlowModelOptions flow, double hours)
         {
             var store = PitStore();
@@ -292,13 +298,13 @@ namespace geometry3Sharp.Tests
             return (peakQueued, over, store.ExcavatedM3, rep, coord.Excavators.Count(e => e.BlockedSeconds > 0));
         }
 
-        // Slow: 6.7 s alone (the whole dig-and-convey simulation with the interlock on, #1928)
+        // Slow: two pit runs of 6 simulated minutes, about 6 s alone (the exact dig costs about 0.05 s a step, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Interlock_BoundsTheQueues_AndTheBooksClose()
         {
-            var causal = Run(new FlowModelOptions { UseAvailability = false }, 6.0);
-            var legacy = Run(FlowModelOptions.Nameplate, 6.0);
+            var causal = Run(new FlowModelOptions { UseAvailability = false }, PitRunHours);
+            var legacy = Run(FlowModelOptions.Nameplate, PitRunHours);
             Assert.True(causal.minedBank > 0 && legacy.minedBank > 0);
             Assert.True(legacy.rep.Closes());   // the old mode conserves too; it is just unbounded (see the canary)
             Assert.True(causal.over < 3000.0, "causal queue over buffer " + causal.over);   // one strip of the wheel at most
@@ -308,7 +314,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.MinedBankM3, r.CoalDeliveredBankM3 + r.SpreaderDumpedBankM3 + r.BufferedBankM3 + r.RemovedWithoutBeltBankM3 + r.DiscardedOnRebuildBankM3 + r.MinedUnbookedBankM3, 3);
         }
 
+        // Slow: 8.7 s alone (two simulated hours of the exact dig in steps of a minute, the assay is called only at the wheel on a real cut, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void CoalAssay_IsSampledAtTheWheel_OnARealCutOfTheAutoMine()
         {
             // the geological horizon is put 305 m above the ground, so the pit floor (120 m lower) lies 425 m below it: in the lignite seam of the layer table (class 3, 409-445 m)
@@ -322,8 +330,8 @@ namespace geometry3Sharp.Tests
             double rIn = MiningPlan.ClearanceRadius(coord.Excavators[0].Options);
             Assert.True(rIn > 10.0);
             var calls = new List<(double x, double y, double z, double nearestStand)>();
-            for (int i = 0; i < 720; ++i)
-                coord.Step(10.0f, 0.05f, store, net, out _, (x, y, z) => {
+            for (int i = 0; i < 120; ++i)   // 2 h in steps of a minute
+                coord.Step(60.0f, 0.05f, store, net, out _, (x, y, z) => {
                     double d = coord.Excavators.Min(e => Math.Sqrt((e.Pos.X - x) * (e.Pos.X - x) + (e.Pos.Y - y) * (e.Pos.Y - y)));
                     calls.Add((x, y, z, d));
                     return (10.0, 5.0, 0.3);
@@ -332,7 +340,9 @@ namespace geometry3Sharp.Tests
             Assert.All(calls, c => Assert.True(c.nearestStand >= 0.9 * rIn, $"sampled {c.nearestStand} m from the nearest machine (clearance {rIn})"));
         }
 
+        // Slow: 5.2 s alone (six simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Excavators_StopWhenTheSpreadersCannotTakeMaterial_SoTheMinedVolumeStaysBounded()
         {
             var store = PitStore(floorZ: 60.0);   // a 20 m face inside the reach, so every excavator digs and then blocks (planned blocks skip a 120 m face)
@@ -341,8 +351,8 @@ namespace geometry3Sharp.Tests
             Assert.True(Start(coord, store, net) != null && coord.IsActive);
             foreach (var (_, _, agent, _) in coord.Spreaders) agent.BufferBankM3 = 0.0;   // the spreaders accept nothing: the whole chain is dead-ended
             double over = 0;
-            for (int i = 0; i < 2160; ++i) {   // 6 h
-                coord.Step(10.0f, 0.05f, store, net, out _);
+            for (int i = 0; i < 360; ++i) {   // 6 h in steps of a minute
+                coord.Step(60.0f, 0.05f, store, net, out _);
                 foreach (var s in net.Segments) over = Math.Max(over, s.QueueBankM3 - s.BufferBankM3);
             }
             Assert.All(coord.Excavators, e => Assert.True(e.IsBlockedDownstream));
@@ -359,13 +369,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Spoil_IsNeverLost_OnAPitRun()
         {
-            var r = Run(new FlowModelOptions { UseAvailability = false }, 6.0).rep;
+            var r = Run(new FlowModelOptions { UseAvailability = false }, PitRunHours).rep;
             Assert.True(r.DumpPlacedLooseM3 > 0);
             Assert.True(Math.Abs(r.DumpDeviationLooseM3) <= 0.02 * r.DumpRequestedLooseM3 + 50.0, "deviation " + r.DumpDeviationLooseM3 + " of " + r.DumpRequestedLooseM3);
             Assert.True(Math.Abs(r.TerrainSpoilRequestedLooseM3 - r.TerrainSpoilLooseM3) <= 0.02 * r.TerrainSpoilRequestedLooseM3 + 50.0);
         }
 
+        // Slow: 4 s alone (two runs of 120 steps of the exact dig) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ExcavatorThatIsDown_DigsNothing_AndIsDeterministic()
         {
             double Mined(out double downH)
@@ -374,15 +386,15 @@ namespace geometry3Sharp.Tests
                 var net = new ConveyorNetwork();
                 var coord = new AutoMineCoordinator { Flow = new FlowModelOptions { ExcavatorMtbfHours = 0.2, ExcavatorMttrHours = 1e6, UseAvailability = true } };
                 Assert.True(Start(coord, store, net) != null);
-                double atOneHour = 0;
-                for (int i = 0; i < 720; ++i) {
-                    coord.Step(10.0f, 0.05f, store, net, out _);
-                    if (i == 359) atOneHour = store.ExcavatedM3;
+                double atHalfHour = 0;
+                for (int i = 0; i < 120; ++i) {     // 1 h in steps of 30 s: the machines (mean time between failures 12 min) are down at 30 min
+                    coord.Step(30.0f, 0.05f, store, net, out _);
+                    if (i == 59) atHalfHour = store.ExcavatedM3;
                 }
                 Assert.All(coord.Excavators, e => Assert.True(e.IsDown));
                 downH = coord.Excavators.Sum(e => e.DownSeconds) / 3600.0;
-                Assert.Equal(atOneHour, store.ExcavatedM3, 9);   // after the failure nothing is cut: stopped machines do not dig
-                return atOneHour;
+                Assert.Equal(atHalfHour, store.ExcavatedM3, 9);   // after the failure nothing is cut: stopped machines do not dig
+                return atHalfHour;
             }
             double a = Mined(out double d1);
             double b = Mined(out double d2);

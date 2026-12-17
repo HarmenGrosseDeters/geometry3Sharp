@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md (owner 2026-11-17): SafeRounding's effort budget grows with the initial
-    /// defects, MaxPairTests times min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth) (defaults: min(max(5M, 100 D), 20M)). Measured on the abc-chained
+    /// defects, MaxPairTests times min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth) (defaults: min(max(5M, 250 D), 20M); the scale was 50000 until #2763). Measured on the abc-chained
     /// unions and intersections of a model with its 1-ulp copy, which reached the fixed 5M: they need 64 to 83 pair tests per
     /// defect and finish clean. The same law at a small scale (3000 pair tests, a scale of 100 defects) runs here on two nearly
     /// coincident spheres (318 initial defects, an effort of 7113 to finish; 19076 pair tests before #2380 (b2), when the budget counted every box neighbour and a budget of 8000 was used here), so that the tests are fast: the growth 3.18 is
@@ -51,8 +51,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5000000L, MeshRoundingRepair.pair_budget(5000000, double.NaN, 4, 150000));
             Assert.Equal(0L, MeshRoundingRepair.pair_budget(0, 50000, 4, 150000));                    // "stop at once" stays
             Assert.Equal(long.MaxValue, MeshRoundingRepair.pair_budget(long.MaxValue / 2, 1, 1e9, 10));
-            Assert.Equal(50000.0, new MeshRoundingRepair(new DMesh3()).PairTestsDefectScale);
-            Assert.Equal(50000.0, new ExactMeshBoolean(new DMesh3(), new DMesh3(), Ops.Union).RoundingPairTestsDefectScale);
+            // #2763: with the default scale 20000 a repair with 26582 defects (the real model that needed 5.13M tests) gets 6.65M, and 5M up to 20000 defects
+            Assert.Equal(5000000L, MeshRoundingRepair.pair_budget(5000000, 20000, 4, 20000));
+            Assert.Equal(6645500L, MeshRoundingRepair.pair_budget(5000000, 20000, 4, 26582));
+            Assert.Equal(20000000L, MeshRoundingRepair.pair_budget(5000000, 20000, 4, 80000));
+            Assert.Equal(20000.0, new MeshRoundingRepair(new DMesh3()).PairTestsDefectScale);
+            Assert.Equal(20000.0, new ExactMeshBoolean(new DMesh3(), new DMesh3(), Ops.Union).RoundingPairTestsDefectScale);
             Assert.Equal(4.0, new MeshRoundingRepair(new DMesh3()).PairTestsMaxGrowth);
             Assert.Equal(4.0, new ExactMeshBoolean(new DMesh3(), new DMesh3(), Ops.Union).RoundingPairTestsMaxGrowth);
         }

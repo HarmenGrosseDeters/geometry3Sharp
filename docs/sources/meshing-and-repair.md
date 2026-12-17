@@ -16,6 +16,7 @@ K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature F
 |---|---|
 | ARAP surface energy and local/global iterations | O. Sorkine, M. Alexa, *As-Rigid-As-Possible Surface Modeling*, SGP 2007, [DOI](https://doi.org/10.2312/SGP/SGP07/109-116); implemented from the paper. The existing library `SparseCholesky`, `FastQuaternionSVD` and exact orientation predicates are reused. Negative cotangent sums are clamped to zero as an explicit weighting variant; [CGAL's surface deformation manual](https://doc.cgal.org/latest/Surface_mesh_deformation/index.html) describes this remedy (documentation only; no CGAL code read). No libigl source was read or ported. |
 | Anderson acceleration of the local/global fixed-point iteration, energy safeguard | H. F. Walker, P. Ni, *Anderson Acceleration for Fixed-Point Iterations*, SIAM J. Numer. Anal. 49(5), 2011, [doi:10.1137/10078356X](https://doi.org/10.1137/10078356X); Y. Peng, B. Deng, J. Zhang, F. Geng, W. Qin, L. Liu, *Anderson Acceleration for Geometry Optimization and Physics Simulation*, ACM TOG 37(4), 2018, [doi:10.1145/3197517.3201290](https://doi.org/10.1145/3197517.3201290); implemented from the papers (no code read). |
+| Preconditioned L-BFGS step on the ARAP energy (`ArapMeshDeformer.Settings.QuasiNewtonHistory`, opt-in) | J. Nocedal, *Updating Quasi-Newton Matrices with Limited Storage*, Math. Comp. 35(151), 1980, [doi:10.1090/S0025-5718-1980-0572855-7](https://doi.org/10.1090/S0025-5718-1980-0572855-7) (two-loop recursion); Y. Zhu, R. Bridson, D. M. Kaufman, *Blended Cured Quasi-Newton for Distortion Optimization*, ACM TOG 37(4), 2018, [arXiv:1705.00039](https://arxiv.org/abs/1705.00039) (the Sobolev-preconditioned L-BFGS idea; their blending and per-element Hessians are not implemented); implemented from the papers (no code read). |
 | Rigid initialization of `ArapMeshDeformer` per connected component from its handles (`#2683`, `#2655`): the best proper rotation and centroids of the handle positions by the SVD of the covariance (the existing `FastQuaternionSVD`), harmonic interpolation of the offset to the free vertices | W. Kabsch, *A solution for the best rotation to relate two sets of vectors*, Acta Cryst. A32, 922-923 (1976); W. Kabsch, *A discussion of the solution for the best rotation to relate two sets of vectors*, Acta Cryst. A34, 827-828 (1978) (the `det = +1` reflection correction); implemented from the paper (no code read; no GPL code read); the per-component use and the interpolation are own design |
 
 ## Biharmonic displacement deformation (`BiharmonicMeshDeformer`)
@@ -154,7 +155,7 @@ Papers only.
 ## Tetrahedral meshing (`MeshTetrahedralization`, `Delaunay3.RefinementSupport`, `docs/design/TET_MESHING.md`)
 
 Papers only: TetGen (AGPL), fTetWild / TetWild (MPL), the CDT of Diazzi et al. (GPL / LGPL), CGAL (GPL) are not to be read or ported.
-fTetWild is run as a black box only (`.github/workflows/tet-compare.yml`; README build steps and `--help`, no source read).
+fTetWild is run as a black box only (`.github/workflows/tet-compare.yml` and, as a second reference beside MeshFix, `.github/workflows/repair-fidelity-thingi.yml` with the input `ftetwild`; MPL-2.0, owner OK 2026-12-16, #2900; README build steps and `--help`, no source read).
 
 | Implemented (stage 1) | Source |
 |---|---|
@@ -539,6 +540,15 @@ Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/P
 | Splitting long triangles into boxes: conservative ESC slab-clipped sub-boxes (`OutlierBoxPartition.SplitTriangleBox`, #2359 Stage 1); Stich et al. spatial splits held | M. Ernst, G. Greiner, *Early Split Clipping for Bounding Volume Hierarchies*, IEEE RT 2007, 73-78; M. Stich, H. Friedrich, A. Dietrich, *Spatial Splits in Bounding Volume Hierarchies*, HPG 2009, 7-13 (abstracts only) |
 | Output-sensitive box intersection, the lowest-corner rule of duplicate avoidance (held) | A. Zomorodian, H. Edelsbrunner, *Fast software for box intersections*, IJCGA 12(1-2):143-172, 2002 (abstract; no library code read) |
 | The exact sweep on the sphere around the hub (held; the predicate degrees in the GX brainstorm of #2230) | J.-D. Boissonnat, F. P. Preparata, *Robust plane sweep for intersecting segments*, SIAM J. Comput. 29(5):1401-1421, 2000; I. J. Balaban, *An optimal algorithm for finding segments intersections*, SoCG 1995, 211-219 (records and abstracts only) |
+
+## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
+
+| Part | Source |
+|---|---|
+| Incremental Delaunay tetrahedralization of the reference (cavity of cells whose circumsphere contains the point, refill by the cavity boundary) | A. Bowyer, *Computing Dirichlet tessellations*, Comput. J. 24(2):162-166, 1981; D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, Comput. J. 24(2):167-172, 1981 |
+| Walk to the start cell (`Dt3.StartCell`) | O. Devillers, S. Pion, M. Teillaud, *Walking in a triangulation*, Int. J. Found. Comput. Sci. 13(2):181-199, 2002 |
+| Exact predicates (BigInteger Orient and InSphere, no library predicate) | J. R. Shewchuk, *Adaptive precision floating-point arithmetic and fast robust geometric predicates*, DCG 18(3):305-363, 1997 (the definitions only); the code is the library's own BigInteger arithmetic |
+| Segment recovery by Gabriel test and splitting, facet recovery by cavities, the CDT theorem and edge protection | H. Si, K. Gaertner, *Meshing piecewise linear complexes by constrained Delaunay tetrahedralizations*, IMR 14, 2005 (design note [TET_CDT_DESIGN.md](../design/TET_CDT_DESIGN.md); read through the design note, not yet in full); J. R. Shewchuk, *Updating and constructing constrained Delaunay and constrained regular triangulations by flips*, SoCG 2003 (listed, not yet read); J. R. Shewchuk, M. Brown, *Fast segment insertion and incremental construction of constrained Delaunay triangulations* (2D, read in full; its 3D part assumes edge-protected input); Diazzi, Panozzo, Vaxman, Attene, *Constrained Delaunay tetrahedrization: a robust and practical approach*, TOG 2023 (read in full). No GPL code (TetGen is run only as a black-box binary on runners) |
 
 ## Robust medial axis and skeleton pruning (research track 3, stopped spike)
 

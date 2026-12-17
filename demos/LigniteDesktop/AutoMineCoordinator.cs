@@ -1707,7 +1707,7 @@ namespace LigniteDesktop
                     Vector2 segDir = line[1] - line[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
-                    bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
+                    bool dumpRight = ChooseBenchDumpSide(store, line, ChooseLevelDumpSide(store, mid, rightSide, recult), recult, out _);   // I2b at the choice
                     if (LevelSpreaderTrack) line = TrimDumpLineToTrack(store, line, dumpRight);
                     chosenDumps.Add((line, recult, dumpRight));
                 }
@@ -1953,8 +1953,9 @@ namespace LigniteDesktop
                         Vector2 segDir = line[1] - line[0];
                         Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                         bool right = ChooseLevelDumpSide(store, 0.5f * (line[0] + line[1]), rightSide, recult);
-                        if (LevelSpreaderTrack) line = TrimDumpLineToTrack(store, line, right);   // the room is measured over the stretch the spreader can travel
-                        return (line, right, DumpRoomM3(store, line, right, recult));
+                        right = ChooseBenchDumpSide(store, line, right, recult, out double room);   // I2b at the choice
+                        if (LevelSpreaderTrack) { line = TrimDumpLineToTrack(store, line, right); room = DumpRoomM3(store, line, right, recult); }   // the room is measured over the stretch the spreader can travel
+                        return (line, right, room);
                     });
                     List<Vector2> straightLine = choice.line;
                     bool dumpRight = choice.dumpRight;
@@ -2602,6 +2603,18 @@ namespace LigniteDesktop
                 }
             }
             return room;
+        }
+
+        /// <summary>
+        /// The dump side of a bench (invariant I2b at the choice): the preferred side unless its bridge from the BSW rail to the crawler stand would climb more than the belt grade somewhere along the bench and the other side's does not.
+        /// <paramref name="roomM3"/> is the dump room of the chosen side; it is 0 when no side fits, so a bench that fits is preferred over one that does not.
+        /// </summary>
+        internal static bool ChooseBenchDumpSide(DgmTileStore store, IReadOnlyList<Vector2> line, bool preferredRight, bool recult, out double roomM3)
+        {
+            bool right = BridgeFittingSide(store, line, preferredRight);
+            roomM3 = DumpRoomM3(store, line, right, recult);
+            if (MaxBridgeInclineTan(store, line, right) > BridgeTanLimit) roomM3 = 0;
+            return right;
         }
 
         /// <summary> the incline limit of a machine bridge (invariant I2b): belt grade plus tolerance </summary>

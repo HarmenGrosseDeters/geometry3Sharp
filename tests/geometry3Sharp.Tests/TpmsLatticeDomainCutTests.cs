@@ -104,6 +104,48 @@ namespace geometry3Sharp.Tests
                      && rb.Max.x >= db.Max.x - margin && rb.Max.y >= db.Max.y - margin && rb.Max.z >= db.Max.z - margin, "the result spans the domain");
         }
 
+        // an L-shaped prism (a reflex edge: the distance is not smooth there), the arms 0.6 wide, 2 long, 0.7 high, tilted; outside it the distance is the smaller one of the two boxes
+        static DMesh3 LPrism(Matrix3d rot, Vector3d shift)
+        {
+            double[][] poly = { new[] { 0.0, 0 }, new[] { 2.0, 0 }, new[] { 2.0, 0.6 }, new[] { 0.6, 0.6 }, new[] { 0.6, 2.0 }, new[] { 0.0, 2.0 } };
+            var m = new DMesh3();
+            for (int z = 0; z < 2; ++z)
+                foreach (var q in poly) m.AppendVertex(rot * new Vector3d(q[0], q[1], z * 0.7) + shift);
+            int[][] cap = { new[] { 0, 1, 2 }, new[] { 0, 2, 3 }, new[] { 0, 3, 4 }, new[] { 0, 4, 5 } };
+            foreach (var t in cap) { m.AppendTriangle(t[0], t[2], t[1]); m.AppendTriangle(6 + t[0], 6 + t[1], 6 + t[2]); }
+            for (int e = 0; e < 6; ++e) {
+                int a = e, b = (e + 1) % 6;
+                m.AppendTriangle(a, b, 6 + b); m.AppendTriangle(a, 6 + b, 6 + a);
+            }
+            return m;
+        }
+
+        // the proven bound of a vertex outside the domain (#2658): the clip max(lattice, d) is 1-Lipschitz, so a vertex on a grid edge with node values f_a < 0 < f_b
+        // (D = f_b - f_a <= h) has F(x) <= min(t (h - D), (1 - t) (h + D)) <= (h^2 - D^2) / (2h) <= h / 2, hence d(x) <= h / 2 (plus the two Snap of the sliver guard)
+        [Theory]
+        [InlineData("Skeletal")]
+        [InlineData("Sheet")]
+        public void ReflexEdgeDomain_CutIsWithinHalfACube(string mode)
+        {
+            var shift = new Vector3d(0.31, 0.17, 0.23);
+            DMesh3 dom = LPrism(Tilt, shift);
+            Assert.True(Invariance.Volume(dom) > 0, "the domain is oriented outward");
+            Matrix3d inv = Tilt.Transpose();
+            Func<double, double, double, Vector3d, double> box = (x1, y1, z1, q) => {
+                var d = new Vector3d(Math.Max(Math.Max(-q.x, q.x - x1), 0), Math.Max(Math.Max(-q.y, q.y - y1), 0), Math.Max(Math.Max(-q.z, q.z - z1), 0));
+                return d.Length;
+            };
+            Func<Vector3d, double> outside = p => { Vector3d q = inv * (p - shift); return Math.Min(box(2, 0.6, 0.7, q), box(0.6, 2, 0.7, q)); };
+            TpmsLattice t = Make(mode, dom);
+            t.Compute();
+            Assert.True(t.Status == TpmsStatus.Ok, t.Status + ": " + t.Message);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(t.Mesh));
+            Assert.True(Invariance.AllFinite(t.Mesh));
+            Assert.True(t.Mesh.IsClosed());
+            double over = Overshoot(t.Mesh, outside);
+            Assert.True(over <= (0.5 + 2.0 / 256) * Cube, mode + ": the cut is " + over / Cube + " cubes outside the domain");
+        }
+
         [Theory]
         [InlineData("Skeletal", true)]
         [InlineData("Skeletal", false)]
