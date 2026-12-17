@@ -13,6 +13,8 @@ namespace g3
     {
         internal bool SignMeasureOnly = System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_MEASURE") == "1";
         internal long SignSlack = long.Parse(System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_SLACK") ?? "0");
+        internal double SignRandomRate = double.Parse(System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_RANDOM") ?? "-1", System.Globalization.CultureInfo.InvariantCulture);
+        readonly System.Random signRng = new System.Random(int.Parse(System.Environment.GetEnvironmentVariable("BOOLCMP_SIGN_SEED") ?? "1"));
         internal bool SignPotential = false;
         internal Func<int, ExactPoint3> ExactPointF = null;
         internal long SignChecks, SignVetoes, SignOldTotal, SignNewTotal;
@@ -146,7 +148,7 @@ namespace g3
                 }
             } finally { movedV = sv; movedV2 = sv2; movedMany = sm; }
             SignOldTotal += sOld; SignNewTotal += sNew;
-            if (sNew - sOld > SignSlack) { ++SignVetoes; return !SignMeasureOnly; }
+            if (SignRandomRate >= 0 ? signRng.NextDouble() < SignRandomRate : sNew - sOld > SignSlack) { ++SignVetoes; return !SignMeasureOnly; }
             return false;
         }
     }
