@@ -1365,15 +1365,15 @@ namespace LigniteDesktop
             return new[] { (true, x0 + 0.5), (true, x1 + 0.5), (false, y0 + 0.5), (false, y1 + 0.5) };
         }
 
+        /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
+        static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
+
         /// <summary>
         /// The rounding repair of a chunk result with its seam vertices fixed (two stages: seam edges locked, kept only if no seam face changed; else every edge at a seam vertex locked), then the clean check. Returns "" if clean, else why:
         /// clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (the repair's exact check; touching at
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
-        static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
-
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
