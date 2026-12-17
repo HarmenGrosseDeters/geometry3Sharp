@@ -94,6 +94,63 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, cyc);
         }
 
+        // delta review of #2929 (mutants T x1000, TA, TR): the tolerance is 16 units in the last place of magA + magR, not 1000 times that and not one side's products only
+        static double Ulp16 = 16 * 1.1102230246251565e-16;
+
+        // down-facing xy area and its product magnitude, as the library forms them (a test-side copy: a mismatch shows as a failed precondition below)
+        static void Down(Triangle3d t, out double area, out double mag)
+        {
+            double p = (t.V1.x - t.V0.x) * (t.V2.y - t.V0.y), q = (t.V1.y - t.V0.y) * (t.V2.x - t.V0.x);
+            area = -0.5 * (p - q); mag = 0.5 * (Math.Abs(p) + Math.Abs(q));
+        }
+
+        [Fact]
+        public void NearTheThreshold_AGrowthOfOneE13AtTheOrigin_IsRefused_AGrowthBelowTheRoundingIsNot()
+        {
+            // unit quad at the origin, one corner pulled out by 1e-13 of the width: added down area grows by about 5e-14, the tolerance is about 7e-15 (a tolerance 1000 times as large passes it)
+            var A = new Vector3d(0, 0, 0); var B = new Vector3d(0, 1, 0); var C = new Vector3d(1, 1, 0); var D = new Vector3d(1, 0, 0);
+            var rem = new[] { new Triangle3d(A, B, C), new Triangle3d(A, C, D) };
+            double ar = 0, mr = 0, aa = 0, ma = 0;
+            foreach (var t in rem) { Down(t, out double x, out double y); ar += x; mr += y; }
+            var C2 = new Vector3d(1 + 1e-13, 1, 0);
+            var add = new[] { new Triangle3d(A, B, D), new Triangle3d(B, C2, D) };
+            foreach (var t in add) { Down(t, out double x, out double y); aa += x; ma += y; }
+            Assert.InRange(aa - ar, 2e-14, 1e-13);              // precondition: the growth is real
+            Assert.True(aa - ar > Ulp16 * (ma + mr));            // above the tolerance
+            Assert.True(aa - ar < 1000 * Ulp16 * (ma + mr));     // below a tolerance 1000 times as large (the mutant)
+            Assert.True(Folds(add, rem));
+            // a growth of 1e-16 of the width (below the rounding of the sums) is not a fold
+            var C3 = new Vector3d(1 + 2.220446049250313e-16, 1, 0);
+            Assert.False(Folds(new[] { new Triangle3d(A, B, D), new Triangle3d(B, C3, D) }, rem));
+        }
+
+        [Fact]
+        public void AnAsymmetricSliver_TheToleranceCountsTheProductsOfBothSides()
+        {
+            // a long thin down-facing sliver (area 1e-4 made of products of 5e7: its computed area has an error of about 1e-8) next to a small, compact triangle
+            var sliver = Tri(0, 0, 0, 1e4, 5e3, 0, 1e4, 5e3 - 2e-8, 0);
+            Down(sliver, out double sa, out double sm);
+            Assert.True(sa > 0 && sm > 1e7);
+            double tolBig = Ulp16 * sm;
+            // (1) the removed side is the sliver, the added one a compact triangle of slightly more area (within the sliver's rounding): not a fold; a tolerance from the added side only would refuse it
+            double s1 = Math.Sqrt(2 * (sa + 0.5 * tolBig));
+            var small1 = Tri(0, 0, 0, 0, s1, 0, s1, 0, 0);
+            Down(small1, out double a1, out double m1);
+            Assert.True(a1 - sa > Ulp16 * m1 * 10);              // precondition: the added side's own tolerance would refuse
+            Assert.True(a1 - sa < Ulp16 * (m1 + sm));            // within the two sides' tolerance
+            Assert.False(Folds(new[] { small1 }, new[] { sliver }));
+            // (2) the added side is the sliver, the removed one the compact triangle: the same, with the roles swapped (a tolerance from the removed side only would refuse it)
+            double s2 = Math.Sqrt(2 * (sa - 0.5 * tolBig));
+            var small2 = Tri(0, 0, 0, 0, s2, 0, s2, 0, 0);
+            Down(small2, out double a2, out double m2);
+            Assert.True(sa - a2 > Ulp16 * m2 * 10);
+            Assert.True(sa - a2 < Ulp16 * (m2 + sm));
+            Assert.False(Folds(new[] { sliver }, new[] { small2 }));
+            // a real growth well above both is still a fold
+            double s3 = Math.Sqrt(2 * (sa + 100 * tolBig));
+            Assert.True(Folds(new[] { Tri(0, 0, 0, 0, s3, 0, s3, 0, 0) }, new[] { sliver }));
+        }
+
         [Fact]
         public void UpFacingAdded_IsNotAFold()
         {
@@ -179,6 +236,8 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        // the fixture seed is 0 (Make(..., 0, 0, 200)), not 1 as before the F1 fix: with seed 1 the three refusals the old comparison made were rounding noise (a - r = 2e-17 on an area of 0.09);
+        // seed 0 has six real refusals, which the tolerance keeps
         [Fact]
         public void OnTheOneCapFixture_TheOptionRefusesSixEdits_AMoveElsewhereIsMade_AndReuseCountsFromZero()
         {

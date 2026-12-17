@@ -4939,6 +4939,7 @@ namespace g3
         // keeps a sliver that was already down-facing from excusing a large new overhang. The areas are doubles: the added area has to exceed the removed one by
         // more than the rounding error of both (16 units in the last place of the sum of the products they are made of), so a retriangulation that keeps the
         // down-facing area (a flip of a flat bottom, at any coordinates) is not refused for the rounding of its two sums
+        // (16 units is a rigorous bound of the rounding of the sums for up to about 12 down-facing triangles per side; a larger star can give a false refusal, never a missed fold)
         internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
         {
             double a = DownArea(added, out bool anyAdded, out double magA);
