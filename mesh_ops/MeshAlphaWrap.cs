@@ -660,30 +660,50 @@ namespace gs
             double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * (double)steiner1 / n1);
             int savedMax = MaxSteinerPoints;
             int cap = capD >= savedMax ? savedMax : Math.Max(1, (int)capD);
-            bool ok2;
-            long n2;
-            try {
-                MaxSteinerPoints = cap;
-                forcedCoarsening = k2;
-                ok2 = compute_with_retry();
-                n2 = Result != null ? Result.TriangleCount : 0;
-            } finally {
-                MaxSteinerPoints = savedMax;
-                forcedCoarsening = 0;
-            }
-            if (Status == WrapStatus.Cancelled)
-                return false;
-            bool stopped = Status == WrapStatus.PointLimitReached;
-            if (ok2 && Status == WrapStatus.Success && n2 <= BudgetPassTolerance * budget) {
-                Counts["budget_pass1_triangles"] = n1;
-                Counts["budget_pass2"] = 1;
-                return true;
+            // the second pass at k2; where it is stopped or finishes above the tolerance, one retry at the geometric mean of k1 and k2 (the law
+            // 1 / alpha^2 underestimates the size where gaps and slots open, which happens over a coarsening above about 3: #2430, run 50096355704)
+            double k3 = Math.Sqrt(k1 * k2);
+            bool stopped = false, retryRejected = false;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                double k = attempt == 0 ? k2 : k3;
+                if (attempt == 1 && !(k3 / k2 > 1.05))
+                    break;
+                bool okp;
+                long np;
+                try {
+                    MaxSteinerPoints = cap;
+                    forcedCoarsening = k;
+                    okp = compute_with_retry();
+                    np = Result != null ? Result.TriangleCount : 0;
+                } finally {
+                    MaxSteinerPoints = savedMax;
+                    forcedCoarsening = 0;
+                }
+                if (Status == WrapStatus.Cancelled)
+                    return false;
+                bool stoppedNow = Status == WrapStatus.PointLimitReached;
+                if (attempt == 0) stopped = stoppedNow;
+                if (okp && Status == WrapStatus.Success && np <= BudgetPassTolerance * budget) {
+                    Counts["budget_pass1_triangles"] = n1;
+                    Counts["budget_pass2"] = attempt == 0 ? 1 : 0;
+                    if (attempt == 0) {
+                        Counts.Remove("budget_pass3");
+                    } else {
+                        Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+                        Counts["budget_pass3"] = 1;
+                    }
+                    return true;
+                }
+                if (attempt == 1)
+                    retryRejected = true;
             }
             // rejected: the first wrap again (deterministic; its internal state is what the callers of the wrap read)
             bool ok1 = compute_with_retry();
             Counts["budget_pass1_triangles"] = n1;
             Counts["budget_pass2"] = 0;
             Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+            Counts["budget_pass3"] = 0;
+            if (retryRejected) Counts["budget_pass3_rejected"] = 1;
             return ok1;
         }
 

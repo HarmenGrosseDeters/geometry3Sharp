@@ -97,9 +97,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(one.AlphaCoarsening, w.AlphaCoarsening);
         }
 
-        // a second pass that finishes above the tolerance (the point stop is not reached) is rejected by its count
+        // a second pass that finishes above the tolerance is rejected, and one retry runs at the geometric mean of the pilot's and the predicted coarsening (#2430)
         [Fact]
-        public void SecondPassAboveTheTolerance_IsRejectedByItsCount()
+        public void RejectedSecondPass_IsRetriedAtTheGeometricMean()
         {
             DMesh3 m = Flat();
             Sizes(m, out int real, out _, out _);
@@ -107,7 +107,31 @@ namespace geometry3Sharp.Tests
             var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.9 };
             Assert.True(w.Compute(), w.Error);
             Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(1L, w.Counts["budget_pass3"]);
+            Assert.False(w.Counts.ContainsKey("budget_pass3_rejected"));
+            // (k2: the law's prediction from the pilot's count)
+            double k1 = w.BudgetPass1Coarsening;
+            double k2 = Math.Max(1.0, k1 * Math.Sqrt(w.Counts["budget_pass1_triangles"] / (double)real));
+            Assert.Equal(Math.Sqrt(k1 * k2), w.AlphaCoarsening, 12);
+            Assert.True(w.AlphaCoarsening > k2 && w.AlphaCoarsening < k1);
+            Assert.True(w.Result.TriangleCount <= 0.9 * real && w.Result.TriangleCount > one.Result.TriangleCount);
+            Assert.NotEqual(Hash(one), Hash(w));
+        }
+
+        // a retry that also finishes above the tolerance keeps the pilot
+        [Fact]
+        public void RejectedRetry_KeepsTheFirstWrap()
+        {
+            DMesh3 m = Flat();
+            Sizes(m, out int real, out _, out _);
+            MeshAlphaWrap one = Wrap(m, real, false);
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.7 };
+            Assert.True(w.Compute(), w.Error);
+            Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(0L, w.Counts["budget_pass3"]);
+            Assert.Equal(1L, w.Counts["budget_pass3_rejected"]);
             Assert.Equal(Hash(one), Hash(w));
+            Assert.Equal(one.AlphaCoarsening, w.AlphaCoarsening);
         }
 
         [Fact]
