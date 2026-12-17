@@ -146,7 +146,8 @@ static class Program
             if (!op.BandCertified) defects.Add("band-uncertified");
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
-                if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                bool rfOnly = res.TriangleCount > 1000000;   // (probe: the diagnostics and depth recomputes ran out of memory at 3.6M+ triangles)
+                if (p == "" && !op.BandCertified && !rfOnly) BandDiagnostics(input, op, signedDistance, row);
                 if (p == "" && !op.BandCertified) RefineProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
@@ -159,9 +160,11 @@ static class Program
     // #2623 step 2 probe: the same case with RefineUncertified (one refinement of the cells around the uncertified triangles; the tolerance stays that of the requested cell)
     static void RefineProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
     {
+        bool rfDeep = op.Result == null || op.Result.TriangleCount <= 1000000;
         var sw = Stopwatch.StartNew();
         var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true };
-        bool ok = o.Compute();
+        bool ok;
+        try { ok = o.Compute(); } catch (Exception ex) { row["rf_error"] = ex.GetType().Name; row["rf_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20); return; }
         row["rf_ms"] = sw.ElapsedMilliseconds; row["rf_status"] = o.ResultStatus.ToString();
         row["rf_flagged"] = o.RefineFlaggedCells; row["rf_refined"] = o.RefinedCells; row["rf_rounds"] = o.RefineRounds; row["rf_reject"] = o.RefineRejectReason;
         if (ok && o.Result != null) {
@@ -169,7 +172,8 @@ static class Program
             row["rf_unc"] = o.UncertifiedTriangles; row["rf_free"] = o.SelfIntersectionFree;
             row["rf_notclean"] = Head(MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
-        if (!(ok && o.BandCertified)) {
+        row["rf_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20);
+        if (!(ok && o.BandCertified) && rfDeep) {
             // is the bound the certificate's floor (split depth) or the surface? the same plain case with deeper band splits
             foreach (int depth in new[] { 9, 12 }) {
                 var sw2 = Stopwatch.StartNew();
