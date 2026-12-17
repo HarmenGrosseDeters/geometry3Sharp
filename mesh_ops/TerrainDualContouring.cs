@@ -93,7 +93,7 @@ namespace gs
         /// <summary>
         /// Interior data gaps (#2974): finest cells with no sample (no input point or surface within reach, see the guide) that are not connected to the
         /// outside of the grid through other such cells, so the footprint has a hole there. The result has no triangles over them unless the point
-        /// fit bridged them (the rule is in docs/guides/terrain.md). GapCells counts the cells, GapArea is their area (XY units squared), Gaps the
+        /// fit bridged them (the rule is in docs/guides/terrain-and-pointclouds.md). GapCells counts the cells, GapArea is their area (XY units squared), Gaps the
         /// bounding boxes (world XY) of their 4-connected components, largest first.
         /// </summary>
         public int GapCells;

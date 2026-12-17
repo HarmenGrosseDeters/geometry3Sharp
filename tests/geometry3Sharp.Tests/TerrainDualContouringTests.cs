@@ -166,6 +166,78 @@ namespace geometry3Sharp.Tests
             Assert.True(t.GapCells < 700);                           // the corners outside the disc (about 5000 cells) are not gaps
         }
 
+        // a no-data notch cut into an edge of the cloud (data on both sides and below it) is outside, not an interior gap: it is reached only through the
+        // border seeds of its own side
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void NotchAtAnEdge_IsNoGap(int side)
+        {
+            var rnd = new Random(11);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    double u = (side == 0 || side == 1) ? px : py, v = (side == 0) ? py : (side == 1) ? -py : (side == 2) ? px : -px;
+                    if (Math.Abs(u) < 30 && v > 50) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.Equal(0, t.GapCells);
+            Assert.Empty(t.Gaps);
+        }
+
+        // two separated voids: GapCells is the sum over the gaps (not the last one)
+        [Fact]
+        public void TwoVoids_GapCellsIsTheSum()
+        {
+            var rnd = new Random(6);
+            var pts = new List<Vector3d>();
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    if (Math.Abs(px + 50) < 13 && Math.Abs(py) < 13) continue;
+                    if (Math.Abs(px - 50) < 13 && Math.Abs(py) < 13) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var t = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(t.Compute());
+            Assert.Equal(2, t.Gaps.Count);
+            double cell = Math.Sqrt(t.GapArea / t.GapCells);
+            double boxCells = t.Gaps[0].Width * t.Gaps[0].Height / (cell * cell);
+            Assert.True(t.GapCells > 1.5 * 0.8 * boxCells);
+        }
+
+        // the report in the 2^k frames: the same cells, boxes (mapped back) and area (scaled by s^2)
+        [Fact]
+        public void GapReport_Pow2Frames_Identical()
+        {
+            var pts = new List<Vector3d>();
+            var rnd = new Random(3);
+            for (double x = -100; x <= 100; x += 1)
+                for (double y = -100; y <= 100; y += 1) {
+                    double px = x + (rnd.NextDouble() - 0.5) * 0.9, py = y + (rnd.NextDouble() - 0.5) * 0.9;
+                    if (Math.Abs(px) < 12.5 && Math.Abs(py) < 12.5) continue;
+                    pts.Add(new Vector3d(px, py, 3 * Math.Sin(px / 30) + 2 * Math.Cos(py / 25)));
+                }
+            var a = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(a.Compute());
+            Assert.True(a.GapCells > 0);
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                var moved = new List<Vector3d>();
+                foreach (Vector3d p in pts) moved.Add(sim.Apply(p));
+                var b = new TerrainDualContouring(moved) { Tolerance = 0.05 * sim.Scale, GridResolution = 200 };
+                Assert.True(b.Compute(), sim.Name);
+                Assert.Equal(a.GapCells, b.GapCells);
+                Assert.Equal(a.Gaps.Count, b.Gaps.Count);
+                Assert.Equal(a.GapArea * sim.Scale * sim.Scale, b.GapArea);
+            }
+        }
+
         // no void: nothing reported (the outer boundary of a cloud is not a gap)
         [Fact]
         public void CompleteCloud_ReportsNoGap()
