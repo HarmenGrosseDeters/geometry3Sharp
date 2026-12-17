@@ -101,7 +101,7 @@ static class Program
                     MeshRobustRepair.ProbeLostPart = null; MeshRobustRepair.ProbeLostCalls.Clear();
                     bool okk = rp.Apply();
                     string k = "lp" + kk.ToString(CultureInfo.InvariantCulture) + "_";
-                    row[k + "ok"] = okk; row[k + "reason"] = Head(rp.ResultReason); row[k + "lost"] = MeshRobustRepair.ProbeLostPart; row[k + "calls"] = string.Join(" | ", MeshRobustRepair.ProbeLostCalls); row[k + "fallback"] = rp.FallbackReason; row[k + "exactreason"] = rp.ExactResolveReason;
+                    row[k + "ok"] = okk; row[k + "reason"] = Head(rp.ResultReason); row[k + "lost"] = MeshRobustRepair.ProbeLostPart; row[k + "calls"] = string.Join(" | ", MeshRobustRepair.ProbeLostCalls); row[k + "fallback"] = rp.FallbackReason; row[k + "cluster_count"] = rp.ClusterCount; row[k + "cluster_stop"] = rp.ClusterStop.ToString(); row[k + "attempt1"] = string.Join(";", rp.PhaseMilliseconds.Keys.Where(x => x.StartsWith("attempt1_") || x == "clusters" || x == "fallback_check")); row[k + "exactreason"] = rp.ExactResolveReason;
                     row[k + "path"] = rp.ResultPath.ToString(); row[k + "tris_out"] = rp.Mesh?.TriangleCount ?? 0;
                     row[k + "phases"] = string.Join(";", rp.PhaseMilliseconds.Select(kv => kv.Key + "=" + kv.Value));
                     row[k + "thin_removed"] = rp.ThinComponentsRemoved; row[k + "used_input"] = rp.UsedInput;
