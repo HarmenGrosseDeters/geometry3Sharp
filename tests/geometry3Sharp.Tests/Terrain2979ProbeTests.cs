@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using g3;
 using gs;
+using LigniteDesktop;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -18,6 +19,7 @@ namespace geometry3Sharp.Tests
 
         internal static DMesh3 TerrainBlock(double L, double cell = 25.0, double zBottom = -50.0)
         {
+            if (Environment.GetEnvironmentVariable("G3_2979_GEN") == "real") return PitSolids.TerrainBlock((x, y) => 120 + 8 * Math.Sin(x / 300.0) * Math.Cos(y / 410.0), 0, 0, L, L, cell, zBottom);
             int n = (int)Math.Round(L / cell);
             var m = new DMesh3();
             int[,] vid = new int[n + 1, n + 1];
@@ -118,7 +120,7 @@ namespace geometry3Sharp.Tests
             if (!string.IsNullOrEmpty(vr)) MiteredOffsetHooks.SetProbeVariant(int.Parse(vr));
             var log = new List<string>();
             MiteredOffsetHooks.SetRepairLog(l => log.Add(l));
-            var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000 };
+            var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, RepairRetryOrders = int.Parse(Environment.GetEnvironmentVariable("G3_2979_RETRY") ?? "0") };
             var sw = Stopwatch.StartNew();
             bool ok = op.Compute();
             MiteredOffsetHooks.SetRepairLog(null); MiteredOffsetHooks.SetProbeBoundFactor(1); MiteredOffsetHooks.SetProbeVariant(0);
