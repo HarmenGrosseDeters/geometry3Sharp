@@ -229,6 +229,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // serial (as given, backwards, two permutations) equals parallel on a cloud with folds
+        [Fact]
+        public void FoldSmoothing_SerialAndPermutedOrder_EqualParallel()
+        {
+            var pts = NoisyCloud(3.0);
+            var par = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+            Assert.True(par.Compute());
+            Assert.True(par.SmoothedLeaves > 0);
+            foreach (int order in new[] { 0, -1, 7, 12345 }) {
+                gParallel.SerialOnThisThread = true; gParallel.SerialOrderOnThisThread = order;
+                try {
+                    var ser = new TerrainDualContouring(pts) { Tolerance = 0.05, GridResolution = 200 };
+                    Assert.True(ser.Compute());
+                    Assert.Equal(par.SmoothedLeaves, ser.SmoothedLeaves);
+                    Assert.Equal("", Invariance.Difference(par.Result, ser.Result));
+                } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            }
+        }
+
         // a smoothed vertex is the mean of its cell's samples, so it lies inside its cell (a shifted vertex would not)
         [Fact]
         public void SmoothedVertices_StayInsideTheirCell()
