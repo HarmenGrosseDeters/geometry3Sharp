@@ -11,11 +11,13 @@ Status: implemented in `demos/LigniteDesktop` (Windows only for the UI; the load
 
 ## Data and cost
 
-- DOP tiles are 1 km, JPEG 2000, about 33 MB each. Only the reduced-resolution level 5 (1250 px, 0.8 m) is decoded (about 1.7 s a tile), resampled to 1024², and kept as a 3 MB gzip file in `%LOCALAPPDATA%/G3Lignite/nrw_dop`. The first run of a 6 x 6 km block downloads about 1.2 GB once; the JPEG 2000 files are not kept.
+- DOP tiles are 1 km, JPEG 2000, about 33 MB each. Only a reduced resolution (3 halvings below the original; the level count is read from the codestream header, 8 in the checked tile, so 1250 px, 0.8 m) is decoded; a tile whose decode is outside 600 to 3000 px is refused (about 1.7 s a tile), resampled to 1024², and kept as a 3 MB gzip file in `%LOCALAPPDATA%/G3Lignite/nrw_dop`. The first run of a 6 x 6 km block downloads about 1.2 GB once; the JPEG 2000 files are not kept.
 - At most 8 x 8 tiles (centred) get a photo: 4 MB per tile on the GPU plus mips (about 350 MB at the cap, 190 MB for the 6 km block). Outside the window, and for tiles that fail, the procedural colours stay.
 - The CC0 maps are looked up by keyword through the ambientCG API at first use (the first popular result with a 1K JPG zip), cached with a source note, and reused offline. A slot that cannot be fetched keeps the procedural colour.
 
 ## Limits (open)
+
+- Failed tiles are retried after a day (marker file). Uploads and JPEG decoding of the materials run on the UI thread (one hitch when the data arrives, not per frame). Loading another terrain source (GeoTIFF, Copernicus) drops the photo; only the NRW download path reloads it. The downloads cannot be cancelled and follow redirects.
 
 - The photo has its own shadows and was taken at another date than the DGM; at steep faces the two can disagree by a few metres.
 - Tile seams are clamped to texel centres (no blending between tiles).

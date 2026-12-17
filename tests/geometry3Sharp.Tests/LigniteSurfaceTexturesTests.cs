@@ -182,5 +182,89 @@ namespace geometry3Sharp.Tests
             Assert.All(set.Jpeg, j => Assert.Null(j));
             Assert.All(set.Sources, s => Assert.Equal("", s));
         }
+
+        // a JP2 file: some boxes, then SOC, SIZ (length 8 here), a COM segment, COD with the given number of levels
+        static byte[] FakeCodestream(int levels, bool falseMarkerBeforeSoc = true)
+        {
+            var l = new List<byte>();
+            if (falseMarkerBeforeSoc) l.AddRange(new byte[] { 0, 0, 0, 12, 0x6A, 0x50, 0xFF, 0x52, 0x00, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99 });   // an FF52 inside a box must not count
+            l.AddRange(new byte[] { 0xFF, 0x4F, 0xFF, 0x51, 0x00, 0x08, 1, 2, 3, 4, 5, 6 });
+            l.AddRange(new byte[] { 0xFF, 0x64, 0x00, 0x05, 1, 2, 3 });
+            l.AddRange(new byte[] { 0xFF, 0x52, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x01, 0x00, (byte)levels, 4, 4, 0, 0 });
+            return l.ToArray();
+        }
+
+        [Theory]
+        [InlineData(8)]
+        [InlineData(5)]
+        [InlineData(0)]
+        public void Jp2DecompositionLevels_ReadsTheCodMarkerOfTheCodestream(int levels)
+        {
+            Assert.Equal(levels, OrthophotoStore.Jp2DecompositionLevels(FakeCodestream(levels)));
+            Assert.Equal(levels, OrthophotoStore.Jp2DecompositionLevels(FakeCodestream(levels, false)));
+        }
+
+        [Fact]
+        public void Jp2DecompositionLevels_RefusesGarbage()
+        {
+            Assert.Equal(-1, OrthophotoStore.Jp2DecompositionLevels(null));
+            Assert.Equal(-1, OrthophotoStore.Jp2DecompositionLevels(new byte[] { 1, 2, 3 }));
+            Assert.Equal(-1, OrthophotoStore.Jp2DecompositionLevels(new byte[] { 0xFF, 0x4F, 0xFF, 0x51, 0x00, 0x08, 1, 2, 3, 4, 5, 6, 0xFF, 0x90, 0, 10 }));   // header ends at SOT, no COD
+            var big = FakeCodestream(8, false); big[big.Length - 5] = 200;
+            Assert.Equal(-1, OrthophotoStore.Jp2DecompositionLevels(big));
+        }
+
+        [Fact]
+        public async Task LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNames()
+        {
+            // 10 x 10 km block: the window is 8 x 8 starting at tile (1, 1), so slot 0 is the tile at (e0 + 1, n0 + 1) and slot 9 at (e0 + 2, n0 + 2)
+            var log = new List<string>();
+            var tiles = Enumerable.Range(0, 10).SelectMany(x => Enumerable.Range(0, 10).Select(y => (320 + x, 5640 + y, ""))).ToArray();
+            OrthoMosaic m = await OrthophotoStore.LoadAsync(320000, 5640000, 10, 10, _dir, FakeDecode, FakeDownload(log, tiles));
+            Assert.Equal((1, 1, 8, 8), (m.Tx0, m.Ty0, m.Nx, m.Ny));
+            Assert.Equal(64, m.ValidTiles);
+            Assert.Equal((byte)(321 % 256), m.Tiles[0][0]); Assert.Equal((byte)(5641 % 256), m.Tiles[0][1]);
+            Assert.Equal((byte)(322 % 256), m.Tiles[9][0]); Assert.Equal((byte)(5642 % 256), m.Tiles[9][1]);
+            Assert.Equal((byte)(328 % 256), m.Tiles[63][0]); Assert.Equal((byte)(5648 % 256), m.Tiles[63][1]);
+        }
+
+        [Fact]
+        public async Task LoadAsync_RefusesACorruptCacheTile_AndRemembersFailuresForADay()
+        {
+            var log = new List<string>();
+            var dl = FakeDownload(log, (324, 5642, ""), (325, 5642, "BAD"));
+            await OrthophotoStore.LoadAsync(324000, 5642000, 2, 1, _dir, FakeDecode, dl);
+            string good = OrthophotoStore.CachePath(_dir, 324, 5642), bad = OrthophotoStore.CachePath(_dir, 325, 5642);
+            Assert.True(File.Exists(good)); Assert.False(File.Exists(bad)); Assert.True(File.Exists(bad + ".fail"));
+            Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+
+            // the failed tile is not fetched again within a day; a truncated cache file is dropped and fetched again
+            var log2 = new List<string>();
+            File.WriteAllBytes(good, File.ReadAllBytes(good).Take(40).ToArray());
+            OrthoMosaic m = await OrthophotoStore.LoadAsync(324000, 5642000, 2, 1, _dir, FakeDecode, FakeDownload(log2, (324, 5642, ""), (325, 5642, "BAD")));
+            Assert.DoesNotContain(log2, u => u.Contains("_325_5642_"));
+            Assert.Contains(log2, u => u.Contains("_324_5642_"));
+            Assert.Equal(1, m.ValidTiles);
+
+            // after a day the failed tile is tried again
+            File.SetLastWriteTimeUtc(bad + ".fail", DateTime.UtcNow - OrthophotoStore.RetryAfterFailure - TimeSpan.FromMinutes(1));
+            var log3 = new List<string>();
+            await OrthophotoStore.LoadAsync(324000, 5642000, 2, 1, _dir, FakeDecode, FakeDownload(log3, (324, 5642, ""), (325, 5642, "BAD")));
+            Assert.Contains(log3, u => u.Contains("_325_5642_"));
+        }
+
+        [Fact]
+        public async Task LoadAsync_RefusesACacheTileOfTheWrongSize()
+        {
+            Directory.CreateDirectory(_dir);
+            string path = OrthophotoStore.CachePath(_dir, 324, 5642);
+            using (var fs = File.Create(path))
+            using (var gz = new GZipStream(fs, CompressionLevel.Fastest))
+                gz.Write(new byte[OrthophotoStore.TexSize * OrthophotoStore.TexSize * 4 + 1], 0, OrthophotoStore.TexSize * OrthophotoStore.TexSize * 4 + 1);   // one byte too many
+            var log = new List<string>();
+            OrthoMosaic m = await OrthophotoStore.LoadAsync(324000, 5642000, 1, 1, _dir, FakeDecode, FakeDownload(log, (324, 5642, "")));
+            Assert.Equal(1, m.ValidTiles);
+            Assert.Contains(log, u => u.Contains("_324_5642_"));   // dropped and fetched again
+        }
     }
 }

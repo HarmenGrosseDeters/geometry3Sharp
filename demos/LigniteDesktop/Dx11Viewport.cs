@@ -1241,6 +1241,13 @@ float4 PSMain(PSIn i) : SV_TARGET
             else if (name == "excavator") FocusExcavator();
         }
 
+        /// <summary> always a Texture2DArray view, also for one slice (the shader declares an array) </summary>
+        static ShaderResourceViewDescription ArrayViewDesc(int slices, int mips) => new ShaderResourceViewDescription {
+            Format = Format.R8G8B8A8_UNorm,
+            ViewDimension = ShaderResourceViewDimension.Texture2DArray,
+            Texture2DArray = new Texture2DArrayShaderResourceView { MostDetailedMip = 0, MipLevels = (uint)mips, FirstArraySlice = 0, ArraySize = (uint)slices }
+        };
+
         static int MipCount(int size) { int n = 1; while (size > 1) { size >>= 1; ++n; } return n; }
 
         void EnsureTexSampler()
@@ -1274,7 +1281,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _orthoTex = _device.CreateTexture2D(desc);
             for (int i = 0; i < m.Tiles.Length; ++i)
                 _ctx.UpdateSubresource(m.Tiles[i].AsSpan(), _orthoTex, (uint)(i * mips), (uint)(m.TexSize * 4), 0);
-            _orthoSRV = _device.CreateShaderResourceView(_orthoTex);
+            _orthoSRV = _device.CreateShaderResourceView(_orthoTex, ArrayViewDesc(m.Tiles.Length, mips));
             _ctx.GenerateMips(_orthoSRV);
             _orthoMeta = new Vector4(m.Tx0, m.Ty0, m.Nx, m.Ny);
         }
@@ -1324,7 +1331,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _matTex = _device.CreateTexture2D(desc);
             for (int i = 0; i < layers; ++i)
                 _ctx.UpdateSubresource((pixels[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(MatTexSize * 4), 0);
-            _matSRV = _device.CreateShaderResourceView(_matTex);
+            _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
             _ctx.GenerateMips(_matSRV);
         }
 

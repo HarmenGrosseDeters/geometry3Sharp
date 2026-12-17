@@ -10,11 +10,15 @@ namespace LigniteDesktop
         {
             width = height = 0; rgb = null;
             try {
+                int levels = OrthophotoStore.Jp2DecompositionLevels(data);
+                if (levels < OrthophotoStore.Jp2Halvings) return false;
                 var pl = new ParameterList(J2kImage.GetDefaultDecoderParameterList(null));
-                pl["res"] = OrthophotoStore.Jp2ResolutionLevel.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                // "res" counts up from the smallest image; the original resolution is res = levels
+                pl["res"] = (levels - OrthophotoStore.Jp2Halvings).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 var img = J2kImage.FromBytes(data, pl);
                 if (img.NumberOfComponents < 3) return false;
                 width = img.Width; height = img.Height;
+                if (width < OrthophotoStore.Jp2MinEdge || width > OrthophotoStore.Jp2MaxEdge || height < OrthophotoStore.Jp2MinEdge || height > OrthophotoStore.Jp2MaxEdge) return false;
                 int[] r = img.GetComponent(0), g = img.GetComponent(1), b = img.GetComponent(2);
                 rgb = new byte[width * height * 3];
                 for (int i = 0; i < width * height; ++i) {

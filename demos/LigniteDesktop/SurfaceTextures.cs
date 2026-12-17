@@ -35,8 +35,40 @@ namespace LigniteDesktop
         public const int MaxTilesPerSide = 8;
         public const string IndexUrl = "https://www.opengeodata.nrw.de/produkte/geobasis/lusat/akt/dop/dop_jp2_f10/index.json";
         public const string TileUrlBase = "https://www.opengeodata.nrw.de/produkte/geobasis/lusat/akt/dop/dop_jp2_f10/";
-        /// <summary> the decoded JPEG 2000 resolution level (5 = 1250 px per km tile, about 0.8 m per pixel; each level halves it) </summary>
-        public const int Jp2ResolutionLevel = 5;
+        /// <summary> how many halvings of the 10 cm resolution are decoded: 3 = 1250 px per km tile, about 0.8 m per pixel </summary>
+        public const int Jp2Halvings = 3;
+        /// <summary> a decoded tile outside this edge length is refused (a full 10 cm decode is 100 Mpx) </summary>
+        public const int Jp2MinEdge = 600, Jp2MaxEdge = 3000;
+
+        /// <summary>
+        /// number of wavelet decomposition levels in the main header of a JPEG 2000 codestream (COD marker 0xFF52), or -1.
+        /// The decoder option "res" counts from the smallest image (0) up to this number (the original), so the level to decode is levels - halvings.
+        /// </summary>
+        public static int Jp2DecompositionLevels(byte[] data)
+        {
+            if (data == null) return -1;
+            // codestream start: SOC (FF4F) directly followed by SIZ (FF51); a JP2 file wraps it in boxes
+            int p = -1;
+            int scan = Math.Min(data.Length - 4, 1 << 16);
+            for (int i = 0; i < scan; ++i)
+                if (data[i] == 0xFF && data[i + 1] == 0x4F && data[i + 2] == 0xFF && data[i + 3] == 0x51) { p = i + 2; break; }
+            if (p < 0) return -1;
+            // walk the main header segments (marker, length incl. the length field) up to COD
+            while (p + 4 <= data.Length) {
+                if (data[p] != 0xFF) return -1;
+                int marker = data[p + 1];
+                if (marker == 0x90 || marker == 0x93) return -1;   // SOT / SOD: the main header ended without COD
+                int len = (data[p + 2] << 8) | data[p + 3];
+                if (marker == 0x52) {
+                    if (len < 12 || p + 10 > data.Length) return -1;
+                    int levels = data[p + 2 + 7];   // Lcod(2) Scod(1) progression(1) layers(2) mct(1), then the level count
+                    return levels <= 32 ? levels : -1;
+                }
+                if (len < 2) return -1;
+                p += 2 + len;
+            }
+            return -1;
+        }
 
         public static string DefaultCacheDir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_dop");
@@ -66,6 +98,14 @@ namespace LigniteDesktop
         }
 
         public static string CachePath(string cacheDir, int e, int n) => Path.Combine(cacheDir, $"dop_{e}_{n}_v1_{TexSize}.g3dop");
+        /// <summary> a tile that failed to download or decode is not tried again for this long (the marker file is the cache path + ".fail") </summary>
+        public static readonly TimeSpan RetryAfterFailure = TimeSpan.FromHours(24);
+
+        static bool RecentlyFailed(string path)
+        {
+            try { return File.Exists(path + ".fail") && DateTime.UtcNow - File.GetLastWriteTimeUtc(path + ".fail") < RetryAfterFailure; }
+            catch (Exception) { return false; }
+        }
 
         /// <summary> bilinear resample of an 8-bit RGB image to TexSize^2 RGBA (alpha 255); pixel centres map onto pixel centres </summary>
         public static byte[] ToTile(byte[] rgb, int w, int h)
@@ -94,11 +134,13 @@ namespace LigniteDesktop
 
         static void SaveTile(string path, byte[] rgba)
         {
-            string tmp = path + ".tmp";
-            using (var fs = File.Create(tmp))
-            using (var gz = new GZipStream(fs, CompressionLevel.Fastest))
-                gz.Write(rgba, 0, rgba.Length);
-            File.Move(tmp, path, true);
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";   // unique: two app instances never share a temp file
+            try {
+                using (var fs = File.Create(tmp))
+                using (var gz = new GZipStream(fs, CompressionLevel.Fastest))
+                    gz.Write(rgba, 0, rgba.Length);
+                File.Move(tmp, path, true);
+            } finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { } }
         }
 
         static byte[] TryLoadTile(string path)
@@ -110,7 +152,8 @@ namespace LigniteDesktop
                 using var gz = new GZipStream(fs, CompressionMode.Decompress);
                 int got = 0, r;
                 while (got < buf.Length && (r = gz.Read(buf, got, buf.Length - got)) > 0) got += r;
-                return got == buf.Length ? buf : null;
+                if (got != buf.Length || gz.ReadByte() != -1) return null;   // reading to the end checks the gzip CRC and refuses a wrong size
+                return buf;
             } catch (Exception) { return null; }
         }
 
@@ -152,7 +195,7 @@ namespace LigniteDesktop
                         try {
                             string path = CachePath(cacheDir, e, n);
                             byte[] tile = TryLoadTile(path);
-                            if (tile == null) {
+                            if (tile == null && !RecentlyFailed(path)) {
                                 string name;
                                 await indexLock.WaitAsync();
                                 try { name = (await GetIndex()).TryGetValue((e, n), out string nm) ? nm : null; } finally { indexLock.Release(); }
@@ -165,7 +208,10 @@ namespace LigniteDesktop
                                     }
                                 }
                             }
-                            if (tile == null) tile = new byte[TexSize * TexSize * 4];   // alpha 0: no photo
+                            if (tile == null) {
+                                try { File.WriteAllText(path + ".fail", DateTime.UtcNow.ToString("o")); } catch (Exception) { }
+                                tile = new byte[TexSize * TexSize * 4];   // alpha 0: no photo
+                            }
                             mosaic.Tiles[slot] = tile;
                             if (tile[3] != 0) Interlocked.Increment(ref mosaic.ValidTiles);
                             int cur = Interlocked.Increment(ref done);
@@ -273,7 +319,9 @@ namespace LigniteDesktop
                         byte[] color = zip == null ? null : ExtractColor(zip);
                         if (color == null) continue;
                         string src = $"ambientCG {pick.Value.id} ({Licence}), https://ambientcg.com/a/{pick.Value.id}";
-                        await File.WriteAllBytesAsync(jpgPath, color);
+                        string tmp = jpgPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        await File.WriteAllBytesAsync(tmp, color);
+                        File.Move(tmp, jpgPath, true);                 // the source note goes last: a jpg without it is not trusted
                         await File.WriteAllTextAsync(srcPath, src);
                         set.Jpeg[i] = color; set.Sources[i] = src;
                         break;
