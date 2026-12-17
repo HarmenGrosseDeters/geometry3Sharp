@@ -393,6 +393,7 @@ namespace MedialAxisPruningSpike
                             if (vName == variants[0].Name) {
                                 firstPts[method] = pts;
                             } else if (vName == variants[1].Name) {
+                                // Stores A -> B (primaryVar -> refVar) in haus_ref_to_var_diag and B -> A in haus_var_to_ref_diag.
                                 if (firstPts.TryGetValue(method, out var rp))
                                     drift = MedialPruningRunner.ComputeMedialDriftMetrics(rp, pts, diag);
                             } else if (vName == "iso1x") {
@@ -453,13 +454,13 @@ namespace MedialAxisPruningSpike
             return (timeoutCount > 0 || !canaryGateValid) ? 1 : 0;
         }
 
-        public static int SummarizeGsoCsv(string csvPath, string summaryMdPath, bool canaryGateValid)
+        public static int SummarizeGsoCsv(string csvPath, string summaryMdPath, bool? canaryGateValid)
             => SummarizeR4Csv(csvPath, summaryMdPath, canaryGateValid, isGsoScans: true);
 
-        public static int SummarizeThingiR4AbCsv(string csvPath, string summaryMdPath, bool canaryGateValid)
+        public static int SummarizeThingiR4AbCsv(string csvPath, string summaryMdPath, bool? canaryGateValid)
             => SummarizeR4Csv(csvPath, summaryMdPath, canaryGateValid, isGsoScans: false);
 
-        static int SummarizeR4Csv(string csvPath, string summaryMdPath, bool canaryGateValid, bool isGsoScans)
+        static int SummarizeR4Csv(string csvPath, string summaryMdPath, bool? canaryGateValid, bool isGsoScans)
         {
             if (!File.Exists(csvPath)) {
                 Console.Error.WriteLine($"CSV file not found: {csvPath}");
@@ -476,16 +477,19 @@ namespace MedialAxisPruningSpike
             var seenIds = new HashSet<string>(StringComparer.Ordinal);
             int timeoutCount = 0;
 
+            int lineNum = 0;
             foreach (string line in File.ReadLines(csvPath)) {
+                lineNum++;
                 if (string.IsNullOrWhiteSpace(line) || line.StartsWith("model_id,", StringComparison.Ordinal))
                     continue;
                 string[] p = line.Split(',');
-                if (p.Length < 49) continue;
+                if (p.Length != 49)
+                    throw new InvalidDataException($"Malformed CSV row at line {lineNum}: expected 49 columns, found {p.Length}.");
 
                 string id = p[0];
                 string vName = p[1];
                 if (!Enum.TryParse<PruningMethod>(p[27], out var method))
-                    continue;
+                    throw new InvalidDataException($"Unknown PruningMethod '{p[27]}' at line {lineNum}.");
 
                 if (seenIds.Add(id)) orderedIds.Add(id);
 
@@ -563,7 +567,10 @@ namespace MedialAxisPruningSpike
                 ? $"# GSO Real Physical Scans ({nTotal} Models) — Round 4 Evaluation Summary"
                 : $"# Thingi50 Round 4 A/B & Coverage-Guard Regression ({nTotal} Models) Summary");
             sb.AppendLine();
-            sb.AppendLine($"- **Canary gate:** `{(canaryGateValid ? "VALID" : "INVALID")}`");
+            string canaryLabel = canaryGateValid == true
+                ? "VALID"
+                : canaryGateValid == false ? "INVALID" : "NOT TESTED (pass --canaries-sb)";
+            sb.AppendLine($"- **Canary gate:** `{canaryLabel}`");
 
             var primMetas = ids.Select(id => metaByVar[(id, primaryVar)]).ToList();
             var isoIds = ids.Where(id => metaByVar.ContainsKey((id, "iso1x")) && metaByVar.ContainsKey((id, "iso2x"))).ToArray();
@@ -879,7 +886,7 @@ namespace MedialAxisPruningSpike
                 File.WriteAllText(summaryMdPath, reportText, new UTF8Encoding(false));
                 Console.WriteLine($"\nWrote summary to {summaryMdPath}");
             }
-            return (timeoutCount > 0 || !canaryGateValid) ? 1 : 0;
+            return (timeoutCount > 0 || canaryGateValid == false) ? 1 : 0;
         }
     }
 }

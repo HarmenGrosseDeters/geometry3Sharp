@@ -99,8 +99,22 @@ namespace MedialAxisPruningSpike
                     exitCode |= 1;
             }
 
-            int skip = int.TryParse(ArgVal("--skip"), NumberStyles.Integer, ci, out int sk) ? Math.Max(0, sk) : 0;
-            int limit = int.TryParse(ArgVal("--limit"), NumberStyles.Integer, ci, out int lm) ? lm : 50;
+            string skipArg = ArgVal("--skip");
+            int skip = 0;
+            if (skipArg != null) {
+                if (!int.TryParse(skipArg, NumberStyles.Integer, ci, out skip) || skip < 0) {
+                    Console.Error.WriteLine($"Invalid --skip value: {skipArg}");
+                    return 1;
+                }
+            }
+            string limitArg = ArgVal("--limit");
+            int limit = 50;
+            if (limitArg != null) {
+                if (!int.TryParse(limitArg, NumberStyles.Integer, ci, out limit) || limit < 0) {
+                    Console.Error.WriteLine($"Invalid --limit value: {limitArg}");
+                    return 1;
+                }
+            }
             string csvPath = ArgVal("--csv");
             string summaryMdPath = ArgVal("--summary-md");
             bool append = args.Contains("--append");
@@ -119,9 +133,9 @@ namespace MedialAxisPruningSpike
             if (summarizeSbCsvPath != null)
                 exitCode |= SummarizeThingiCsv(summarizeSbCsvPath, summaryMdPath, canarySbGateValid, useShrinkingBall: true);
             if (summarizeGsoSbCsvPath != null)
-                exitCode |= ShrinkingBallRunner.SummarizeGsoCsv(summarizeGsoSbCsvPath, summaryMdPath, canarySbGateValid);
+                exitCode |= ShrinkingBallRunner.SummarizeGsoCsv(summarizeGsoSbCsvPath, summaryMdPath, runCanariesSb ? (bool?)canarySbGateValid : null);
             if (summarizeThingiR4AbCsvPath != null)
-                exitCode |= ShrinkingBallRunner.SummarizeThingiR4AbCsv(summarizeThingiR4AbCsvPath, summaryMdPath, canarySbGateValid);
+                exitCode |= ShrinkingBallRunner.SummarizeThingiR4AbCsv(summarizeThingiR4AbCsvPath, summaryMdPath, runCanariesSb ? (bool?)canarySbGateValid : null);
             return exitCode;
         }
 
@@ -309,6 +323,50 @@ namespace MedialAxisPruningSpike
                         Fail($"{c.Name} [{f.Name}]: branches={res.Branches} (exp={c.ExpectedBranches}), Betti=({res.Betti0},{res.Betti1},{res.Betti2}), pow2BitOk={pow2BitOk}, Chmf={100 * drift.SymChamferOverDiag:F2}%, 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag:F2}%");
                     Console.WriteLine($"    {f.Name,-25} B={res.Branches,2} L={res.Leaves,2} Betti=({res.Betti0},{res.Betti1},{res.Betti2}) Chmf={100 * drift.SymChamferOverDiag,5:F2}% 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag,5:F2}% {(isTieStub && res.Branches != refRes.Branches ? "TIE-SENSITIVE PASS" : (ok ? "PASS" : "FAIL"))}");
                 }
+            }
+
+            // 5. Polygonal (>=4-gon) Voronoi face guard regression test (VertexIds[3] must not be ignored).
+            {
+                bool Run4GonCase(double v3X, double maxGap, double maxCov)
+                {
+                    var nodes4 = new List<MedialNode> {
+                        new MedialNode { Id = 0, Center = new Vector3d(0.00, 0.00, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 1, Center = new Vector3d(0.01, 0.00, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 2, Center = new Vector3d(0.01, 0.01, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 },
+                        new MedialNode { Id = 3, Center = new Vector3d(v3X,  0.01, 0.0), Radius = 0.05, TetVolume = 1e-6, FootprintArea = 1.0 }
+                    };
+                    var edges4 = new List<MedialEdge> {
+                        new MedialEdge { A = 0, B = 1, Length = 0.01 },
+                        new MedialEdge { A = 1, B = 2, Length = 0.01 },
+                        new MedialEdge { A = 2, B = 3, Length = Math.Abs(v3X - 0.01) },
+                        new MedialEdge { A = 3, B = 0, Length = Math.Sqrt(v3X * v3X + 0.0001) }
+                    };
+                    var faces4 = new List<MedialFace> {
+                        new MedialFace { Id = 0, EdgeIds = new[] { 0, 1, 2, 3 }, VertexIds = new[] { 0, 1, 2, 3 } }
+                    };
+                    var vA = new[] { true, true, true, true };
+                    var eA = new[] { true, true, true, true };
+                    var fA = new[] { true };
+                    var vE = new[] { new HashSet<int> { 0, 3 }, new HashSet<int> { 0, 1 }, new HashSet<int> { 1, 2 }, new HashSet<int> { 2, 3 } };
+                    var vF = new[] { new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 } };
+                    var eF = new[] { new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 }, new HashSet<int> { 0 } };
+                    var sPos = new[] { new Vector3d(v3X, 0.01, 0.04) };
+                    var sArea = new[] { 1.0 };
+                    MedialPruningRunner.Prune2ComplexByCarriedFlow(
+                        nodes4, edges4, faces4, vA, eA, fA, vE, vF, eF,
+                        tauDepth: 1.0, useBallClip: false, accumulate: true, disableCycleGuard: false,
+                        useLegacyLune: false, maxCovDrop: maxCov, samplePosNorm: sPos, sampleAreasNorm: sArea,
+                        deltaNorm: 0.01, maxGapReach: maxGap);
+                    return fA[0];
+                }
+                bool gapBlocks = Run4GonCase(v3X: 0.50, maxGap: 0.05, maxCov: -1.0);
+                bool gapAllows = !Run4GonCase(v3X: 0.00, maxGap: 0.05, maxCov: -1.0);
+                bool covBlocks = Run4GonCase(v3X: 0.50, maxGap: -1.0, maxCov: 0.05);
+                bool covAllows = !Run4GonCase(v3X: 0.50, maxGap: -1.0, maxCov: 1.00);
+                bool ok4 = gapBlocks && gapAllows && covBlocks && covAllows;
+                if (!ok4)
+                    Fail($"4-gon guard failed: gapBlocks={gapBlocks}, gapAllows={gapAllows}, covBlocks={covBlocks}, covAllows={covAllows}");
+                Console.WriteLine($"  [4-gon guard]      polygonal Voronoi guards                     {(ok4 ? "PASS" : "FAIL")}");
             }
 
             Console.WriteLine($"Self-test result: {(failures == 0 ? "ALL PASSED" : $"{failures} FAILED")}\n");
@@ -614,7 +672,7 @@ namespace MedialAxisPruningSpike
             }
 
             Console.WriteLine(allGateValid
-                ? "\nCANARY GATE: VALID (all structural & thin-wall known-gain canaries preserve Betti, match expected branches/coverage & GT bounds across clean/iso1x/iso2x/noisy/scan_wave)"
+                ? "\nCANARY GATE: VALID (structural canaries preserve Betti/bounds across clean/iso1x/iso2x/noisy/scan_wave; thin-wall canary across clean/iso1x/iso2x)"
                 : $"\nCANARY GATE: INVALID ({gateFailures.Count} failure(s)):\n  - " + string.Join("\n  - ", gateFailures));
             Console.WriteLine();
             return allGateValid;

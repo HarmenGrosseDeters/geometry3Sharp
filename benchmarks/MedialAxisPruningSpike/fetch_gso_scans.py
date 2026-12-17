@@ -11,7 +11,9 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -21,6 +23,26 @@ MODEL_ZIP_URL = "https://fuel.gazebosim.org/1.0/GoogleResearch/models/{name}/tip
 USER_AGENT = "geometry3Sharp-benchmark"
 MAX_ZIP_BYTES = 50 * 1024 * 1024
 MAX_OBJ_BYTES = 50 * 1024 * 1024
+_SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+class _PermanentDownloadError(RuntimeError):
+    pass
+
+
+def validate_model_name(name: object) -> str:
+    if not isinstance(name, str) or not _SAFE_NAME_RE.match(name) or ".." in name:
+        raise ValueError(f"Unsafe or malformed GSO model name: {name!r}")
+    return name
+
+
+def safe_mesh_path(mesh_dir: Path, name: object) -> Path:
+    safe_name = validate_model_name(name)
+    resolved_dir = mesh_dir.resolve()
+    dest = (resolved_dir / f"{safe_name}.obj").resolve()
+    if dest.parent != resolved_dir:
+        raise ValueError(f"Resolved GSO mesh path escapes target directory: {safe_name!r}")
+    return dest
 
 
 def fetch_bytes(url: str, max_bytes: int) -> bytes:
@@ -32,8 +54,16 @@ def fetch_bytes(url: str, max_bytes: int) -> bytes:
                 while chunk := resp.read(1 << 16):
                     buf.extend(chunk)
                     if len(buf) > max_bytes:
-                        raise RuntimeError(f"Download exceeded {max_bytes} bytes: {url}")
+                        raise _PermanentDownloadError(f"Download exceeded {max_bytes} bytes: {url}")
                 return bytes(buf)
+        except _PermanentDownloadError:
+            raise
+        except urllib.error.HTTPError as ex:
+            if 400 <= ex.code < 500 and ex.code != 429:
+                raise
+            if attempt == 4:
+                raise
+            time.sleep(2 ** attempt * 1.5)
         except Exception:
             if attempt == 4:
                 raise
@@ -51,8 +81,8 @@ def list_catalog_names() -> list[str]:
             break
         for entry in data:
             name = entry.get("name")
-            if name:
-                names.append(name)
+            if name is not None:
+                names.append(validate_model_name(name))
         if len(data) < 100:
             break
         page += 1
@@ -106,7 +136,12 @@ def main() -> int:
             rows = list(csv.DictReader(fh))
         if (
             len(rows) == args.count
-            and all((mesh_dir / f"{r['model_id']}.obj").exists() and (mesh_dir / f"{r['model_id']}.obj").stat().st_size > 0 for r in rows)
+            and all(
+                args.min_faces <= int(r["obj_faces"]) <= args.max_faces
+                and (p := safe_mesh_path(mesh_dir, r["model_id"])).exists()
+                and p.stat().st_size > 0
+                for r in rows
+            )
         ):
             print(f"Reusing existing {len(rows)} GSO scans in {mesh_dir}")
             return 0
@@ -137,7 +172,7 @@ def main() -> int:
         if not (args.min_faces <= faces <= args.max_faces):
             continue
 
-        dest = mesh_dir / f"{name}.obj"
+        dest = safe_mesh_path(mesh_dir, name)
         tmp = dest.with_suffix(".obj.part")
         tmp.write_bytes(obj_bytes)
         os.replace(tmp, dest)
