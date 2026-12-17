@@ -248,6 +248,19 @@ namespace geometry3Sharp.Tests
                 string key = string.Join(" vs ", desc);
                 tally[key] = tally.TryGetValue(key, out int cnt) ? cnt + 1 : 1;
                 if (shown++ < 3) o.WriteLine($"pair {shown}: {key} at {R.GetVertex(R.GetTriangle(kv.Value[0]).a)}");
+                if (shown <= 12) {
+                    // per side: signed distance of the three vertices of the operand triangle under the result triangle to the plane of the pair's first result triangle, in units of 1e-16 * |coordinate| scale
+                    var rt0 = R.GetTriangle(kv.Value[0]); Vector3d p0 = R.GetVertex(rt0.a); var nn = n1; nn.Normalize();
+                    var sb = new System.Text.StringBuilder("   plane deviations (1e-16 units) of operand triangles: ");
+                    foreach (int rt in kv.Value) {
+                        var tr = R.GetTriangle(rt); var cc = (R.GetVertex(tr.a) + R.GetVertex(tr.b) + R.GetVertex(tr.c)) / 3.0;
+                        int at = tree.FindNearestTriangle(cc, out double dsq2); var atr = A.GetTriangle(at);
+                        sb.Append("[");
+                        foreach (int vi in new[] { atr.a, atr.b, atr.c }) sb.Append(((A.GetVertex(vi) - p0).Dot(nn) / 1e-16).ToString("G3")).Append(' ');
+                        sb.Append("] ");
+                    }
+                    o.WriteLine(sb.ToString());
+                }
             }
             // result triangles that lie on an operand triangle (centroid within 1e-9 of it), by the kind of that operand triangle and by orientation (+ same, - opposite)
             var onA = new Dictionary<string, int>(); var smallOnA = new Dictionary<string, int>();
