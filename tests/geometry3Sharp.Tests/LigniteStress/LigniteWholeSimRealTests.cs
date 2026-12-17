@@ -85,6 +85,10 @@ namespace geometry3Sharp.Tests.LigniteStress
         [Trait("Category", "Nightly")] // a shift that is not a multiple of the 80 m planning lattice: the planner must not start its lattices at the canvas corner
         public void ShiftedRealTerrain_OffTheLattice_GivesTheSameCuts() => Shifted(1000, 2000, false);
 
+        [RealDataFact]
+        [Trait("Category", "Nightly")] // fresh shift, not used to set the volume bound of the judge (pre-registered on #3000)
+        public void ShiftedRealTerrain_FreshShift_GivesTheSameCuts() => Shifted(2123, 457, false);
+
         void Shifted(int ox, int oy, bool withCanary)
         {
             double hours = double.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_HOURS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double hh) ? hh : 1.0;
@@ -112,8 +116,11 @@ namespace geometry3Sharp.Tests.LigniteStress
                 for (int i = Math.Max(0, k - 4); i < Math.Min(rb.cuts.Count, k + 3); ++i) _out.WriteLine($"B[{i}] ({rb.cuts[i].Px - ox:F1},{rb.cuts[i].Py - oy:F1}) ax {rb.cuts[i].Axis:F3} rIn {rb.cuts[i].RIn:F1} rOut {rb.cuts[i].ROut:F1} fl {rb.cuts[i].FloorZ:F2} booked {rb.cuts[i].BookedM3:F1}"); }
             foreach (var c in onlyB.Take(4)) _out.WriteLine($"only in B: ({c.Px - ox:F2},{c.Py - oy:F2}) axis {c.Axis:F4} rOut {c.ROut:F2} floor {c.FloorZ:F3}");
             _out.WriteLine($"cut volumes: sum exact A {ra.cuts.Sum(c => c.ExactRemovedM3):F1} B {rb.cuts.Sum(c => c.ExactRemovedM3):F1}; booked A {ra.cuts.Sum(c => c.BookedM3):F1} B {rb.cuts.Sum(c => c.BookedM3):F1}; only-in-A exact {onlyA.Sum(c => c.ExactRemovedM3):F1}, only-in-B {onlyB.Sum(c => c.ExactRemovedM3):F1}; refused A {ra.cuts.Count(c => c.Refused)} B {rb.cuts.Count(c => c.Refused)}");
+            if (ra.cuts.Count == rb.cuts.Count)
+                foreach (var i in Enumerable.Range(0, ra.cuts.Count).Where(i => Math.Abs(ra.cuts[i].Px + ox - rb.cuts[i].Px) < 0.1 && Math.Abs(ra.cuts[i].Py + oy - rb.cuts[i].Py) < 0.1 && Math.Abs(ra.cuts[i].Axis - rb.cuts[i].Axis) < 2e-3).OrderByDescending(i => Math.Abs(ra.cuts[i].BookedM3 - rb.cuts[i].BookedM3)).Take(5))
+                    _out.WriteLine($"diag cut {i}: A ({ra.cuts[i].Px:F1},{ra.cuts[i].Py:F1}) ax {ra.cuts[i].Axis:F3} rOut {ra.cuts[i].ROut:F1} fl {ra.cuts[i].FloorZ:F3}/{rb.cuts[i].FloorZ:F3} booked {ra.cuts[i].BookedM3:F2} vs {rb.cuts[i].BookedM3:F2} exact {ra.cuts[i].ExactRemovedM3:F2} vs {rb.cuts[i].ExactRemovedM3:F2} analytic {ra.cuts[i].AnalyticSweepM3:F2} vs {rb.cuts[i].AnalyticSweepM3:F2}");
             string verdict = Judge(ra.cuts, rb.cuts, ra.excavated, rb.excavated, ox, oy);
-            _out.WriteLine($"{hours} h: cuts A {ra.cuts.Count} B {rb.cuts.Count}; excavated A {ra.excavated:F1} B {rb.excavated:F1} m3; coal A {ra.coal:F1} B {rb.coal:F1}, overburden A {ra.overburden:F1} B {rb.overburden:F1} m3; verdict: {verdict ?? "equal"}");
+            _out.WriteLine($"{hours} h: cuts A {ra.cuts.Count} B {rb.cuts.Count}; excavated A {ra.excavated:F1} B {rb.excavated:F1} m3; coal A {ra.coal:F1} B {rb.coal:F1}, overburden A {ra.overburden:F1} B {rb.overburden:F1} m3; verdict: {verdict ?? "equal"}; residual {LastResidual:E2}");
             Assert.True(ra.excavated > 1000.0, "the run mines nothing: the test would compare air");
             Assert.Null(verdict);
             if (!withCanary) return;
@@ -129,6 +136,7 @@ namespace geometry3Sharp.Tests.LigniteStress
         /// <summary>Cuts are the same multiset up to float32 drift; cuts that exist on one side only must be the last
         /// cut at their stand (a machine is one slewing step further or behind when the hour ends, when float32 travel time differs) and must explain the
         /// whole volume difference. Returns null when equal, else the reason.</summary>
+        internal static double LastResidual;
         internal static string Judge(List<DigCutRecord> a, List<DigCutRecord> b, double exA, double exB, double ox, double oy)
         {
             var (ua, ub) = MatchCuts(a, b, ox, oy, out var onlyA, out var onlyB);
@@ -141,6 +149,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             double rest = Math.Abs((exA - exB) - explained) / Math.Max(1.0, exA);
             // the matched cuts book the same volume up to the float32 drift of their cutters (up to 1 cm, 240 cuts): measured 2.1e-4 of the total in the first
             // run (calibrated on that run, not derived: disclosed on #3000); the bound is five times that. Position and angle matching (10 cm) is the sharper check.
+            LastResidual = rest;
             return rest < 1e-3 ? null : $"volume difference not explained by the unpartnered cuts (relative {rest:E2})";
         }
 
