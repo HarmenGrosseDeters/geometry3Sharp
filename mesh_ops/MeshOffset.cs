@@ -228,6 +228,8 @@ namespace gs
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
         internal int RefineFineCells;
+        /// <summary> (probe) the uncertified triangles of the kept result (ids in Result) </summary>
+        public List<int> LastBadTriangles = new List<int>();
 
         public bool Compute()
         {
@@ -594,7 +596,7 @@ namespace gs
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
-                phase("refine");
+                LastBadTriangles = badTriangles ?? new List<int>(); phase("refine");
             }
 
             if (recentred) {

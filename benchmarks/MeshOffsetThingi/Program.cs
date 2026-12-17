@@ -173,6 +173,24 @@ static class Program
             row["rf_notclean"] = Head(MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
         row["rf_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20);
+        if (ok && o.Result != null && !o.BandCertified && o.LastBadTriangles.Count > 0 && o.LastBadTriangles.Count <= 12) {
+            // the true error on the uncertified triangles (sampled), against their bound: is the certificate loose there or the surface really off?
+            var tr = new DMeshAABBTree3(input, autoBuild: true);
+            double dd = Math.Abs(signedDistance), maxTrue = 0, maxArea = 0;
+            var rnd = new Random(1);
+            foreach (int tid in o.LastBadTriangles) {
+                Triangle3d T = new Triangle3d(); o.Result.GetTriVertices(tid, ref T.V0, ref T.V1, ref T.V2);
+                maxArea = Math.Max(maxArea, T.Area);
+                for (int k = 0; k < 3000; ++k) {
+                    double a = rnd.NextDouble(), b = rnd.NextDouble(); if (a + b > 1) { a = 1 - a; b = 1 - b; }
+                    Vector3d q = T.V0 + a * (T.V1 - T.V0) + b * (T.V2 - T.V0);
+                    tr.FindNearestTriangle(q, out double dsq);
+                    double sd = Math.Sqrt(dsq) * (tr.IsInside(q) ? -1 : 1);
+                    maxTrue = Math.Max(maxTrue, Math.Abs(sd - signedDistance) / dd);
+                }
+            }
+            row["rb_n"] = o.LastBadTriangles.Count; row["rb_true_max_over_d"] = maxTrue; row["rb_max_area_over_cell2"] = maxArea / (o.UsedCellSize * o.UsedCellSize);
+        }
         if (!(ok && o.BandCertified) && rfDeep) {
             // is the bound the certificate's floor (split depth) or the surface? the same plain case with deeper band splits
             foreach (int depth in new[] { 9, 12 }) {
