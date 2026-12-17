@@ -993,7 +993,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fresh.PairTestsMaxGrowth, robust.RoundingPairTestsMaxGrowth);
             Assert.Equal(fresh.PairTestsDefectScale, imprint.RoundingPairTestsDefectScale);
             Assert.Equal(fresh.PairTestsMaxGrowth, imprint.RoundingPairTestsMaxGrowth);
-            Assert.Equal(50000.0, imprint.RoundingPairTestsDefectScale);
+            Assert.Equal(20000.0, imprint.RoundingPairTestsDefectScale);
             Assert.Equal(4.0, imprint.RoundingPairTestsMaxGrowth);
         }
 

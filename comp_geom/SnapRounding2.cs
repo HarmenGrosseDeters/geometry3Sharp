@@ -81,29 +81,101 @@ namespace g3
         readonly long bucket;                // side of the spatial buckets, in pixels
         List<List<(long, long)>> chains;
 
-        SnapRounding2(ConstrainedMesh2Input input, double tolerance, System.Threading.CancellationToken cancel, int decimalPlaces)
+        // Per-instance test switch and diagnostic work counters for #2880 (never affect output when false).
+        internal bool DisableFastAddCrossingsForTests;
+        internal long WorkCrossingBoxTests;
+        internal long WorkCrossingSharedEndpointSkipped;
+        internal long WorkCtorPixelFastHits;
+
+        internal static void DecomposeLong(double v, out long m, out int e)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v))
+                throw new ArgumentException("ExactPoint3.Decompose: value is not finite");
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            bool neg = bits < 0;
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0)
+                exp = 1;
+            else
+                man |= 1L << 52;
+            if (man == 0) {
+                m = 0; e = 0;
+                return;
+            }
+            e = exp - 1075;
+            while ((man & 1L) == 0) {
+                man >>= 1; ++e;
+            }
+            m = neg ? -man : man;
+        }
+
+        long PixelOfInput(double v, BigInteger twiceUnits)
+        {
+            if (!DisableFastAddCrossingsForTests) {
+                // Guard strictly below 2^40 so |floor(v / w + 0.5)| < 2^40; values near/beyond 2^40 fall back
+                // to exact PixelOf(twiceUnits, 1) which enforces the exact 2^40 ArgumentException boundary.
+                const double SafePixelRatio = 1099511627774.0; // (1L << 40) - 2
+                double ratio = v / w;
+                if (!double.IsNaN(ratio) && !double.IsInfinity(ratio) && Math.Abs(ratio) < SafePixelRatio) {
+                    long k = grid.Pixel(v);
+                    if (k > -(1L << 40) && k < (1L << 40)) {
+                        ++WorkCtorPixelFastHits;
+                        return k;
+                    }
+                }
+            }
+            return PixelOf(twiceUnits, BigInteger.One);
+        }
+
+        SnapRounding2(ConstrainedMesh2Input input, double tolerance, System.Threading.CancellationToken cancel, int decimalPlaces, bool disableFastAddCrossings = false)
         {
             this.input = input; this.cancel = cancel;
             w = tolerance;
             this.decimalPlaces = decimalPlaces;
+            DisableFastAddCrossingsForTests = disableFastAddCrossings;
             grid = new SnapGrid(w, decimalPlaces);
             int n = input.Points.Count;
             // the common exponent of all coordinates and the pixel width
-            var mant = new BigInteger[2 * n + 1];
             var exps = new int[2 * n + 1];
             emin = int.MaxValue;
-            for (int i = 0; i <= 2 * n; ++i) {
-                double v = i == 2 * n ? w : (i % 2 == 0 ? input.Points[i / 2].x : input.Points[i / 2].y);
-                ExactPoint3.Decompose(v, out mant[i], out exps[i]);
-                if (!mant[i].IsZero) emin = Math.Min(emin, exps[i]);
-            }
-            int e0 = emin;
-            BigInteger Units(int i) => mant[i].IsZero ? BigInteger.Zero : mant[i] << (exps[i] - e0);
-            W = Units(2 * n);
             X = new BigInteger[n]; Y = new BigInteger[n]; KX = new long[n]; KY = new long[n];
-            for (int i = 0; i < n; ++i) {
-                X[i] = 2 * Units(2 * i); Y[i] = 2 * Units(2 * i + 1);
-                KX[i] = PixelOf(X[i], BigInteger.One); KY[i] = PixelOf(Y[i], BigInteger.One);
+            if (DisableFastAddCrossingsForTests) {
+                var bmant = new BigInteger[2 * n + 1];
+                for (int i = 0; i <= 2 * n; ++i) {
+                    double v = i == 2 * n ? w : (i % 2 == 0 ? input.Points[i / 2].x : input.Points[i / 2].y);
+                    ExactPoint3.Decompose(v, out bmant[i], out exps[i]);
+                    if (!bmant[i].IsZero) emin = Math.Min(emin, exps[i]);
+                }
+                int e0 = emin;
+                BigInteger Units(int i) => bmant[i].IsZero ? BigInteger.Zero : bmant[i] << (exps[i] - e0);
+                W = Units(2 * n);
+                for (int i = 0; i < n; ++i) {
+                    X[i] = 2 * Units(2 * i); Y[i] = 2 * Units(2 * i + 1);
+                    KX[i] = PixelOf(X[i], BigInteger.One); KY[i] = PixelOf(Y[i], BigInteger.One);
+                }
+            } else {
+                var mant = new long[2 * n + 1];
+                for (int i = 0; i < n; ++i) {
+                    var p = input.Points[i];
+                    DecomposeLong(p.x, out mant[2 * i], out exps[2 * i]);
+                    if (mant[2 * i] != 0) emin = Math.Min(emin, exps[2 * i]);
+                    DecomposeLong(p.y, out mant[2 * i + 1], out exps[2 * i + 1]);
+                    if (mant[2 * i + 1] != 0) emin = Math.Min(emin, exps[2 * i + 1]);
+                }
+                DecomposeLong(w, out mant[2 * n], out exps[2 * n]);
+                if (mant[2 * n] != 0) emin = Math.Min(emin, exps[2 * n]);
+                int e0 = emin;
+                W = mant[2 * n] == 0 ? BigInteger.Zero : new BigInteger(mant[2 * n]) << (exps[2 * n] - e0);
+                for (int i = 0; i < n; ++i) {
+                    var p = input.Points[i];
+                    long mx = mant[2 * i], my = mant[2 * i + 1];
+                    BigInteger xi = mx == 0 ? BigInteger.Zero : new BigInteger(mx) << (exps[2 * i] - e0 + 1);
+                    BigInteger yi = my == 0 ? BigInteger.Zero : new BigInteger(my) << (exps[2 * i + 1] - e0 + 1);
+                    X[i] = xi; Y[i] = yi;
+                    KX[i] = PixelOfInput(p.x, xi);
+                    KY[i] = PixelOfInput(p.y, yi);
+                }
             }
             void Route(int a, int b)
             {
@@ -150,6 +222,23 @@ namespace g3
         {
             if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
             var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces);
+            s.Compute();
+            return s;
+        }
+
+        internal static SnapRounding2 ApplyWithCrossingOptions(ConstrainedMesh2Input input, double tolerance, bool disableFastAddCrossings, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int decimalPlaces = -1)
+        {
+            if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
+            var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces, disableFastAddCrossings);
+            s.Compute();
+            return s;
+        }
+
+        internal static SnapRounding2 ApplyForTests(ConstrainedMesh2Input input, double tolerance, System.Threading.CancellationToken cancel, out SnapRounding2 instance, bool disableFastAddCrossings = false, int decimalPlaces = -1)
+        {
+            if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
+            var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces, disableFastAddCrossings);
+            instance = s;
             s.Compute();
             return s;
         }
@@ -572,6 +661,10 @@ namespace g3
         void TestCrossingPair(int i, int j)
         {
             var (a, b) = routed[i]; var (c, d) = routed[j];
+            if (!DisableFastAddCrossingsForTests && (a == c || a == d || b == c || b == d)) {
+                ++WorkCrossingSharedEndpointSkipped;
+                return;
+            }
             var pa = input.Points[a]; var pb = input.Points[b]; var pc = input.Points[c]; var pd = input.Points[d];
             int o1 = OrientFilter(pa, pb, pc); if (o1 == 0) o1 = Orient(X[a], Y[a], X[b], Y[b], X[c], Y[c]);
             int o2 = OrientFilter(pa, pb, pd); if (o2 == 0) o2 = Orient(X[a], Y[a], X[b], Y[b], X[d], Y[d]);
@@ -592,11 +685,173 @@ namespace g3
             ++Crossings;
         }
 
+        struct SegBox
+        {
+            public double MinX, MaxX, MinY, MaxY;
+            public int SegId;
+        }
+
+        struct SegBvhNode
+        {
+            public double MinX, MaxX, MinY, MaxY;
+            public int Start, Count, Left, Right, MaxSegId;
+        }
+
+        static void MergeSortBoxes(SegBox[] boxes, SegBox[] tmp, bool byX, int lo, int hi)
+        {
+            if (hi - lo <= 16) {
+                for (int i = lo + 1; i < hi; ++i) {
+                    var v = boxes[i];
+                    double kv = byX ? (0.5 * v.MinX + 0.5 * v.MaxX) : (0.5 * v.MinY + 0.5 * v.MaxY);
+                    int j = i - 1;
+                    while (j >= lo) {
+                        double kj = byX ? (0.5 * boxes[j].MinX + 0.5 * boxes[j].MaxX) : (0.5 * boxes[j].MinY + 0.5 * boxes[j].MaxY);
+                        if (kj < kv || (kj == kv && boxes[j].SegId <= v.SegId)) break;
+                        boxes[j + 1] = boxes[j];
+                        --j;
+                    }
+                    boxes[j + 1] = v;
+                }
+                return;
+            }
+            int mid = lo + ((hi - lo) >> 1);
+            MergeSortBoxes(boxes, tmp, byX, lo, mid);
+            MergeSortBoxes(boxes, tmp, byX, mid, hi);
+            int a = lo, b = mid, dst = lo;
+            while (a < mid && b < hi) {
+                double ka = byX ? (0.5 * boxes[a].MinX + 0.5 * boxes[a].MaxX) : (0.5 * boxes[a].MinY + 0.5 * boxes[a].MaxY);
+                double kb = byX ? (0.5 * boxes[b].MinX + 0.5 * boxes[b].MaxX) : (0.5 * boxes[b].MinY + 0.5 * boxes[b].MaxY);
+                if (ka < kb || (ka == kb && boxes[a].SegId <= boxes[b].SegId)) tmp[dst++] = boxes[a++];
+                else tmp[dst++] = boxes[b++];
+            }
+            while (a < mid) tmp[dst++] = boxes[a++];
+            while (b < hi) tmp[dst++] = boxes[b++];
+            for (int i = lo; i < hi; ++i) boxes[i] = tmp[i];
+        }
+
+        static int PartitionBoxes(SegBox[] boxes, bool byX, double pivot, int lo, int hi)
+        {
+            int l = lo, r = hi - 1;
+            if (byX) {
+                while (l <= r) {
+                    if (0.5 * boxes[l].MinX + 0.5 * boxes[l].MaxX < pivot) ++l;
+                    else { var t = boxes[l]; boxes[l] = boxes[r]; boxes[r] = t; --r; }
+                }
+            } else {
+                while (l <= r) {
+                    if (0.5 * boxes[l].MinY + 0.5 * boxes[l].MaxY < pivot) ++l;
+                    else { var t = boxes[l]; boxes[l] = boxes[r]; boxes[r] = t; --r; }
+                }
+            }
+            return l;
+        }
+
+        static int BuildSegBvhNode(SegBox[] boxes, SegBvhNode[] nodes, ref int nodeCount, ref SegBox[] sortTmp, int lo, int hi, int depth)
+        {
+            int id = nodeCount++;
+            ref readonly var b0 = ref boxes[lo];
+            double bMinX = b0.MinX, bMaxX = b0.MaxX, bMinY = b0.MinY, bMaxY = b0.MaxY;
+            double cMinX = 0.5 * bMinX + 0.5 * bMaxX, cMaxX = cMinX;
+            double cMinY = 0.5 * bMinY + 0.5 * bMaxY, cMaxY = cMinY;
+            int maxSeg = b0.SegId;
+            for (int k = lo + 1; k < hi; ++k) {
+                ref readonly var b = ref boxes[k];
+                if (b.SegId > maxSeg) maxSeg = b.SegId;
+                if (b.MinX < bMinX) bMinX = b.MinX;
+                if (b.MaxX > bMaxX) bMaxX = b.MaxX;
+                if (b.MinY < bMinY) bMinY = b.MinY;
+                if (b.MaxY > bMaxY) bMaxY = b.MaxY;
+                double cx = 0.5 * b.MinX + 0.5 * b.MaxX;
+                double cy = 0.5 * b.MinY + 0.5 * b.MaxY;
+                if (cx < cMinX) cMinX = cx; else if (cx > cMaxX) cMaxX = cx;
+                if (cy < cMinY) cMinY = cy; else if (cy > cMaxY) cMaxY = cy;
+            }
+            int len = hi - lo;
+            if (len <= 8) {
+                nodes[id] = new SegBvhNode {
+                    MinX = bMinX, MaxX = bMaxX, MinY = bMinY, MaxY = bMaxY,
+                    Start = lo, Count = len, Left = -1, Right = -1, MaxSegId = maxSeg
+                };
+                return id;
+            }
+            // Half-scaled spans avoid overflow when finite coordinates lie near +/-1e308 with opposite signs.
+            double spanX = 0.5 * cMaxX - 0.5 * cMinX;
+            double spanY = 0.5 * cMaxY - 0.5 * cMinY;
+            bool splitX = spanX >= spanY;
+            int mid;
+            if (depth >= 48) {
+                if (sortTmp == null) sortTmp = new SegBox[boxes.Length];
+                MergeSortBoxes(boxes, sortTmp, splitX, lo, hi);
+                mid = lo + (len >> 1);
+            } else {
+                double pivot = splitX ? (0.5 * cMinX + 0.5 * cMaxX) : (0.5 * cMinY + 0.5 * cMaxY);
+                mid = PartitionBoxes(boxes, splitX, pivot, lo, hi);
+                if (mid == lo || mid == hi) {
+                    double altPivot = splitX ? (0.5 * cMinY + 0.5 * cMaxY) : (0.5 * cMinX + 0.5 * cMaxX);
+                    mid = PartitionBoxes(boxes, !splitX, altPivot, lo, hi);
+                    if (mid == lo || mid == hi) mid = lo + (len >> 1);
+                }
+            }
+            int left = BuildSegBvhNode(boxes, nodes, ref nodeCount, ref sortTmp, lo, mid, depth + 1);
+            int right = BuildSegBvhNode(boxes, nodes, ref nodeCount, ref sortTmp, mid, hi, depth + 1);
+            nodes[id] = new SegBvhNode {
+                MinX = bMinX, MaxX = bMaxX, MinY = bMinY, MaxY = bMaxY,
+                Start = lo, Count = 0, Left = left, Right = right, MaxSegId = maxSeg
+            };
+            return id;
+        }
+
         /// <summary> the pixels of the proper crossings of the input constraints (touching ends are input points, already hot) </summary>
         void AddCrossings()
         {
             int m = routed.Count;
             if (m > 64) {
+                if (!DisableFastAddCrossingsForTests) {
+                    var boxes = new SegBox[m];
+                    for (int i = 0; i < m; ++i) {
+                        var (a, b) = routed[i];
+                        var pa = input.Points[a]; var pb = input.Points[b];
+                        boxes[i] = new SegBox {
+                            MinX = Math.Min(pa.x, pb.x), MaxX = Math.Max(pa.x, pb.x),
+                            MinY = Math.Min(pa.y, pb.y), MaxY = Math.Max(pa.y, pb.y),
+                            SegId = i
+                        };
+                    }
+                    var nodes = new SegBvhNode[2 * m];
+                    int nodeCount = 0;
+                    SegBox[] sortTmp = null;
+                    BuildSegBvhNode(boxes, nodes, ref nodeCount, ref sortTmp, 0, m, 0);
+                    var stack = new int[128];
+                    for (int q = 0; q < m; ++q) {
+                        if ((q & 63) == 0) cancel.ThrowIfCancellationRequested();
+                        ref readonly var qb = ref boxes[q];
+                        int i = qb.SegId;
+                        if (nodes[0].MaxSegId <= i) continue;
+                        double lx = qb.MinX, hx = qb.MaxX, ly = qb.MinY, hy = qb.MaxY;
+                        int top = 0;
+                        stack[top++] = 0;
+                        while (top > 0) {
+                            ref readonly var node = ref nodes[stack[--top]];
+                            if (node.MaxSegId <= i || node.MaxX < lx || node.MinX > hx || node.MaxY < ly || node.MinY > hy)
+                                continue;
+                            if (node.Count > 0) {
+                                int end = node.Start + node.Count;
+                                for (int k = node.Start; k < end; ++k) {
+                                    ref readonly var cb = ref boxes[k];
+                                    int j = cb.SegId;
+                                    if (j <= i) continue;
+                                    ++WorkCrossingBoxTests;
+                                    if (cb.MaxX < lx || cb.MinX > hx || cb.MaxY < ly || cb.MinY > hy) continue;
+                                    TestCrossingPair(i, j);
+                                }
+                            } else {
+                                stack[top++] = node.Right;
+                                stack[top++] = node.Left;
+                            }
+                        }
+                    }
+                    return;
+                }
                 // Sweep along the axis with shorter typical segment span (Y for mostly horizontal bundles, X otherwise).
                 var minX = new double[m]; var maxX = new double[m]; var minY = new double[m]; var maxY = new double[m];
                 var order = new int[m];
@@ -623,6 +878,7 @@ namespace g3
                     for (int v = u + 1; v < m; ++v) {
                         int j = order[v];
                         if (sweepLo[j] > hiS) break;
+                        ++WorkCrossingBoxTests;
                         if (otherHi[j] < loO || otherLo[j] > hiO) continue;
                         TestCrossingPair(i, j);
                     }

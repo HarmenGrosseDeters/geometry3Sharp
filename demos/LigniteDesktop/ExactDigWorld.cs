@@ -222,6 +222,14 @@ namespace LigniteDesktop
             return new Chunk { Mesh = m, Hash = hashCells(x0, x1, y0, y1), MaxZ = MaxZOf(m), TileGen = ChunkTileGen(cx, cy) };
         }
 
+        /// <summary> chunk solid of a plan surface: the column of chunk (cx, cy) built like a ground chunk from <paramref name="planCellHeight"/> (sample column to height), for the survey reconciliation (<see cref="SurveyReconciliation"/>) </summary>
+        internal DMesh3 BuildPlanChunkMesh(int cx, int cy, Func<int, int, double> planCellHeight) => BuildCore(cx, cy, planCellHeight, (a, b, c, d) => 0UL).Mesh;
+
+        /// <summary> sample column range of chunk (cx, cy), inclusive, and the number of chunks along both axes </summary>
+        internal void ChunkRange(int cx, int cy, out int x0, out int x1, out int y0, out int y1) => Range(cx, cy, out x0, out x1, out y0, out y1);
+        internal int ChunksX => (MaxSampleX + ChunkCells - 1) / ChunkCells;
+        internal int ChunksY => (MaxSampleY + ChunkCells - 1) / ChunkCells;
+
         /// <summary> chunks rebuilt from the grid because the grid changed under them or under a neighbour (see <see cref="Get"/>), since the world was made </summary>
         public long ResyncedChunks { get; private set; }
 
@@ -339,14 +347,57 @@ namespace LigniteDesktop
         public static double OverhangArea(DMesh3 m, double zBottom)
         {
             double down = 0;
+            List<int> downTris = null;
             foreach (int t in m.TriangleIndices()) {
                 Index3i tri = m.GetTriangle(t);
                 Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
                 if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
                 double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (cr < 0) down -= 0.5 * cr;
+                if (cr < 0) {
+                    down -= 0.5 * cr;
+                    (downTris ??= new List<int>()).Add(t);
+                }
             }
-            return down;
+            return WithoutCracks(m, zBottom, downTris, down);
+        }
+
+        // (a cut floor that lies on ground cut at the same height before leaves coplanar cracks: down-facing sheets, a micro-metre above or below an up-facing face
+        // of the same result, 3.7e-4 m2 in 13 triangles on the Hambach block, none of them a roof; #2904. Only a total above the tolerance is looked at again;
+        // downTris are the triangles of m that make up the total)
+        static double WithoutCracks(DMesh3 m, double zBottom, List<int> downTris, double total)
+        {
+            if (total <= OverhangToleranceM2)
+                return total;
+            double net = 0;
+            foreach (int t in downTris) {
+                Index3i tri = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
+                double area = -0.5 * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+                if (HasUpFaceWithin(m, zBottom, (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3, CoplanarGapM) == false)
+                    net += area;
+            }
+            return net;
+        }
+
+        /// <summary> a down-facing face this close (m, vertical) above or below an up-facing one counts as a crack of the surface, not a roof (far above the rounding of exact points, far below any real gap) </summary>
+        public const double CoplanarGapM = 1e-4;
+
+        // (an up-facing triangle (not the flat bottom) whose plane lies within gap of z at (x, y) and whose plan view contains (x, y))
+        static bool HasUpFaceWithin(DMesh3 m, double zBottom, double x, double y, double z, double gap)
+        {
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tri = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
+                if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
+                if (Math.Min(a.z, Math.Min(b.z, c.z)) - gap > z || Math.Max(a.z, Math.Max(b.z, c.z)) + gap < z) continue;
+                double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                if (cr <= 0) continue;
+                double w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / cr, w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / cr, w2 = 1 - w0 - w1;
+                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                if (Math.Abs(w0 * a.z + w1 * b.z + w2 * c.z - z) <= gap)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -364,14 +415,18 @@ namespace LigniteDesktop
                 if ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0) old.Add(Canonical(a, b, c));
             }
             double down = 0;
+            List<int> downTris = null;
             foreach (int t in result.TriangleIndices()) {
                 Index3i tri = result.GetTriangle(t);
                 Vector3d a = result.GetVertex(tri.a), b = result.GetVertex(tri.b), c = result.GetVertex(tri.c);
                 if (a.z == zBottom && b.z == zBottom && c.z == zBottom) continue;
                 double cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-                if (cr < 0 && !old.Contains(Canonical(a, b, c))) down -= 0.5 * cr;
+                if (cr < 0 && !old.Contains(Canonical(a, b, c))) {
+                    down -= 0.5 * cr;
+                    (downTris ??= new List<int>()).Add(t);
+                }
             }
-            return down;
+            return WithoutCracks(result, zBottom, downTris, down);
         }
 
         // the rotation of (a, b, c) that starts at the lexicographically smallest vertex (keeps the orientation)
@@ -1318,6 +1373,14 @@ namespace LigniteDesktop
             return new[] { (true, x0 + 0.5), (true, x1 + 0.5), (false, y0 + 0.5), (false, y1 + 0.5) };
         }
 
+        /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
+        static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
+
+        /// <summary> the repair's result may add at most <see cref="OverhangToleranceM2"/> of overhang in either stage; G3_DIG_NOFOLDGUARD switches the test off for an A/B run </summary>
+        // (the repair refuses single edits that fold the surface, #2904: G3_DIG_NOFOLDREJECT=1 switches it off for an A/B run)
+        static readonly bool FoldReject = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDREJECT") == null;
+        static readonly bool StageFoldGuard = Environment.GetEnvironmentVariable("G3_DIG_NOFOLDGUARD") == null;
+
         /// <summary>
         /// The rounding repair of a chunk result with its seam vertices fixed (two stages: seam edges locked, kept only if no seam face changed; else every edge at a seam vertex locked), then the clean check. Returns "" if clean, else why:
         /// clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (the repair's exact check; touching at
@@ -1325,6 +1388,20 @@ namespace LigniteDesktop
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        {
+            // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
+            if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
+                var copy = new DMesh3(res, false, MeshComponents.None);
+                string other = RepairAndCheckCore(copy, onSeam, planes, zBottom, !DegenerateSeamRepair, out _, out _, out _, out _);
+                string main = RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+                if ((other.Length == 0) != (main.Length == 0))
+                    Console.WriteLine($"SHADOW differs: options {(DegenerateSeamRepair ? "on" : "off")} '{main}' vs {(DegenerateSeamRepair ? "off" : "on")} '{other}'");
+                return main;
+            }
+            return RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+        }
+
+        static string RepairAndCheckCore(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, bool degenerate, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             var t0 = Stopwatch.StartNew();
             SnapNearSeam(res, onSeam);
@@ -1339,7 +1416,8 @@ namespace LigniteDesktop
             var repair = new MeshRoundingRepair(res) {
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
-                LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b)
+                LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
+                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -1356,14 +1434,36 @@ namespace LigniteDesktop
                 repair = new MeshRoundingRepair(res) {
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
-                    LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                    LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
                 };
                 repair.Apply();
+                // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
+                if (degenerate) {
+                    bool same = true;
+                    for (int i = 0; same && i < planes.Length; i++) {
+                        var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                        same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
+                    }
+                    if (!same) {
+                        res.Copy(before, false, false, false);
+                        repair = new MeshRoundingRepair(res) {
+                            SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                            FixedVertexF = OnSeam,
+                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                            RejectFoldingEdits = FoldReject
+                        };
+                        repair.Apply();
+                    }
+                }
             }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
             }
+            // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
+            // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
+            bool foldAdded = StageFoldGuard && OverhangArea(res, zBottom) > foldBefore + OverhangToleranceM2;
             repairMs = t0.Elapsed.TotalMilliseconds;
             edits = repair.Collapses + repair.Flips + repair.Moves + repair.Zips;
             crossings = repair.InitialIntersections;
@@ -1371,6 +1471,7 @@ namespace LigniteDesktop
             tiny = repair.RemainingDegenerate > 0;
             defects &= ~MeshRobustRepair.Defects.DegenerateTriangles;
             return defects != MeshRobustRepair.Defects.None ? MeshRobustRepair.DescribeDefects(defects)
+                : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
         }

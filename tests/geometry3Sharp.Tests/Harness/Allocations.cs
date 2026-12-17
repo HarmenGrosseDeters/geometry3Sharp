@@ -4,23 +4,23 @@ using System;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// What a warmed call allocates on this thread. The runtime can allocate there itself while it optimizes the code (a test failed with
-    /// 5456 bytes on one CI run, and passed on the next), so this takes the least of a few runs of at least 1000 calls: code that allocates
-    /// at least once in that many does so in each of them.
+    /// What a warmed call allocates on this thread: <paramref name="calls"/> warm-up calls, then three windows of at least 1000 calls
+    /// on their own (<see cref="AllocationProbe"/>; the test project runs without the quick JIT, so no tier-up allocates on the thread).
+    /// <see cref="Worst"/> is the bytes of the worst window: code that is allocation-free must show 0 in EVERY window.
+    /// <see cref="Least"/> is the bytes of the best window: code that allocates at least once per call shows bytes in every window.
     /// </summary>
     internal static class Allocations
     {
-        internal static long Least(int calls, Action hot)
+        internal static long Worst(int calls, Action hot) => Windows(calls, hot).Max;
+
+        internal static long Least(int calls, Action hot) => Windows(calls, hot).Min;
+
+        static (long Min, long Max) Windows(int calls, Action hot)
         {
-            for (int i = 0; i < calls; ++i) hot();
             int window = Math.Max(calls, 1000);
-            long least = long.MaxValue;
-            for (int attempt = 0; attempt < 5 && least != 0; ++attempt) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                for (int i = 0; i < window; ++i) hot();
-                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-            return least;
+            Action pass = () => { for (int i = 0; i < window; ++i) hot(); };
+            for (int i = 0; i < calls; ++i) hot();
+            return AllocationProbe.Measure(pass, 0);
         }
     }
 }

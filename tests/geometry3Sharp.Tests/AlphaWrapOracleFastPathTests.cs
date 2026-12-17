@@ -915,9 +915,9 @@ namespace geometry3Sharp.Tests
             int utmChecked = 0, exactChecked = 0;
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 moved = Invariance.Transformed(input, sim);
-                var gw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
-                var uw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, DisableFastEntryBandGuardForTests = true, CountOracleStatsForTests = true };
-                var ew = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, ForceExactOracleForTests = true };
+                var gw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 1, CountOracleStatsForTests = true };
+                var uw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 1, DisableFastEntryBandGuardForTests = true, CountOracleStatsForTests = true };
+                var ew = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 1, ForceExactOracleForTests = true };
                 Assert.True(gw.Compute(), sim.Name);
                 Assert.True(uw.Compute(), sim.Name);
                 Assert.True(ew.Compute(), sim.Name);
@@ -947,7 +947,7 @@ namespace geometry3Sharp.Tests
 
             // 3. Reuse and parallel determinism on rotated, scale 1e-3, utm
             DMesh3 utmMesh = Invariance.Transformed(input, Similarity.RotatedUtmMillimetre);
-            var reuseWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
+            var reuseWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 1, CountOracleStatsForTests = true };
             Assert.True(reuseWrap.Compute());
             string h1 = HashMesh(reuseWrap.Result);
             Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
@@ -955,7 +955,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(h1, HashMesh(reuseWrap.Result));
             Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
 
-            var parWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 4, CountOracleStatsForTests = true };
+            var parWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, CenterInput = false, MaxThreads = 4, CountOracleStatsForTests = true };
             Assert.True(parWrap.Compute());
             Assert.Equal(h1, HashMesh(parWrap.Result));
             Assert.Equal(0, parWrap.OracleForTests.FastEntryCalls);
@@ -970,8 +970,8 @@ namespace geometry3Sharp.Tests
             // 1. Regression case from #2496: PassageWrap angled part (14,432 tris) in rotated, scale 1e-3, utm
             DMesh3 part = Invariance.Transformed(PassageWrapTests.Part("angled"), Similarity.RotatedUtmMillimetre);
             double alpha = 2.432e-3, offset = alpha / 30.0;
-            var guarded = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, MaxThreads = 1, CountOracleStatsForTests = true };
-            var exact = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, MaxThreads = 1, ForceExactOracleForTests = true };
+            var guarded = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, CenterInput = false, MaxThreads = 1, CountOracleStatsForTests = true };
+            var exact = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, CenterInput = false, MaxThreads = 1, ForceExactOracleForTests = true };
             Assert.True(guarded.Compute());
             Assert.True(exact.Compute());
             Assert.True(guarded.Result.IsClosed());

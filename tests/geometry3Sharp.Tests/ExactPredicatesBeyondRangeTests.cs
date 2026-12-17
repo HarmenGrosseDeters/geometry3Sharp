@@ -76,24 +76,30 @@ namespace geometry3Sharp.Tests
             // run: the least over the runs is 0 only if none of them does. The assertion is unchanged (0 bytes).
             int first = run();      // (compiles the path)
             first = run();
-            long least = long.MaxValue;
+            long worst = 0, least = long.MaxValue;
             long[] bytesPerRun = new long[MeasuredRuns];
             int attempts = 0, gc0 = GC.CollectionCount(0), gc2 = GC.CollectionCount(2);
 #if NET6_0_OR_GREATER
             long jitAll = System.Runtime.JitInfo.GetCompiledMethodCount(false);
 #endif
-            while (attempts < MeasuredRuns && least != 0) {
+            while (attempts < MeasuredRuns) {
                 Array.Clear(perCall, 0, perCall.Length);
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 int again = run();
                 long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(first, again);
                 bytesPerRun[attempts++] = allocated;
+                worst = Math.Max(worst, allocated);
                 least = Math.Min(least, allocated);
             }
-            if (least != 0) {
+#if NET
+            long judged = worst;        // every measured run must allocate nothing (the test project has no quick JIT, so no tier-up allocates on the thread, #2953)
+#else
+            long judged = least;        // .NET Framework: the counter moves in allocation quanta, so the least of the runs
+#endif
+            if (judged != 0) {
                 var sb = new System.Text.StringBuilder();
-                sb.Append($"every one of {attempts} measured runs allocated (thread {Environment.CurrentManagedThreadId}): ")
+                sb.Append($"a measured run allocated (thread {Environment.CurrentManagedThreadId}): ")
                   .Append(string.Join(", ", bytesPerRun.Take(attempts))).Append(" bytes; GC counts gen0/gen2 +")
                   .Append(GC.CollectionCount(0) - gc0).Append("/+").Append(GC.CollectionCount(2) - gc2);
 #if NET6_0_OR_GREATER
@@ -106,7 +112,7 @@ namespace geometry3Sharp.Tests
                     if (perCall[i] != 0) sb.Append(i).Append(": ").Append(perCall[i]).Append(", ");
                 Assert.Fail(sb.ToString());
             }
-            Assert.Equal(0, least);
+            Assert.Equal(0, judged);
         }
 
         const int MeasuredRuns = 5;

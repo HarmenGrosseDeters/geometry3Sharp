@@ -37,6 +37,8 @@ namespace TetCdtReference
             var res = new Result { Points = dt.Points.ToList(), Cells = dt.Cells.Select(c => (int[])c.Clone()).ToList() };
             for (int t = 0; t < tris.Count; t++)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("cavity stage");
+                Recovery.StageCounter = t;
                 var f = Facets.MakeFacet(pts, tris[t]);
                 LastWhy = ""; if (!RecoverFacet(res, f, pts)) { res.Failed.Add(t); res.FailReasons.Add(LastWhy); }
             }
@@ -54,7 +56,7 @@ namespace TetCdtReference
             var m = new HashSet<int>(mem); var sum = (BigInteger.Zero, BigInteger.One);
             foreach (var k in faces)
                 if (m.Contains(k.Item1) && m.Contains(k.Item2) && m.Contains(k.Item3))
-                { var d = Facets.AreaOf(P[k.Item1], P[k.Item2], P[k.Item3], a, b, c); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
+                { var d = Facets.AreaOf(P[k.Item1], P[k.Item2], P[k.Item3], a, b, c); sum = AddFrac(sum, d); }
             return Cmp(sum, Facets.AreaOf(a, b, c, a, b, c)) == 0;
         }
 
@@ -318,6 +320,7 @@ namespace TetCdtReference
         public static List<string> Verify(IList<Pt> inputPts, IList<(int a, int b, int c)> tris, IList<List<int>> chains, Result r)
         {
             var bad = new List<string>(); var P = r.Points;
+            if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("verification");
             foreach (var cell in r.Cells) if (Pt.Orient(P[cell[0]], P[cell[1]], P[cell[2]], P[cell[3]]) <= 0) { bad.Add("a cell is not positive"); break; }
             var far = Volume(P, new[] { new[] { 0, 1, 2, 3 } }.Where(cl => Pt.Orient(P[0], P[1], P[2], P[3]) > 0));
             if (Pt.Orient(P[0], P[1], P[2], P[3]) < 0) far = Volume(P, new[] { new[] { 0, 2, 1, 3 } });
@@ -330,14 +333,16 @@ namespace TetCdtReference
             var edges = new HashSet<(int, int)>();
             foreach (var cell in r.Cells) for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) edges.Add(cell[i] < cell[j] ? (cell[i], cell[j]) : (cell[j], cell[i]));
             foreach (var ch in chains) for (int k = 0; k + 1 < ch.Count; k++) { int u = ch[k] + 4, v = ch[k + 1] + 4; if (!edges.Contains(u < v ? (u, v) : (v, u))) bad.Add("a sub-segment is not an edge"); }
+            var fs = FaceSet(r.Cells);   // once for all triangles (the cells do not change)
             for (int t = 0; t < tris.Count; t++)
             {
+                if ((t & 7) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("verification");
+                Recovery.StageCounter = t;
                 var f = Facets.MakeFacet(inputPts, tris[t]);
                 var q = P; Pt a = q[f.A + 4], b = q[f.B + 4], cc = q[f.C + 4];
-                var fs = FaceSet(r.Cells);
                 var mem = Enumerable.Range(4, q.Count - 4).Where(i => Facets.Locate(q, a, b, cc, f.E, q[i]) > 0).ToHashSet();
                 var sum = (BigInteger.Zero, BigInteger.One);
-                foreach (var k in fs) if (mem.Contains(k.Item1) && mem.Contains(k.Item2) && mem.Contains(k.Item3)) { var d = Facets.AreaOf(q[k.Item1], q[k.Item2], q[k.Item3], a, b, cc); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
+                foreach (var k in fs) if (mem.Contains(k.Item1) && mem.Contains(k.Item2) && mem.Contains(k.Item3)) { var d = Facets.AreaOf(q[k.Item1], q[k.Item2], q[k.Item3], a, b, cc); sum = AddFrac(sum, d); }
                 var tot = Facets.AreaOf(a, b, cc, a, b, cc);
                 if (Cmp(sum, tot) != 0) bad.Add("triangle " + t + " is not covered by faces");
             }
@@ -374,9 +379,17 @@ namespace TetCdtReference
             foreach (var c in cells)
             {
                 var (n, d) = Delta(P[c[3]], P[c[0]], P[c[1]], P[c[2]]);   // 6 * volume as a fraction (sign of Orient)
-                sum = (sum.Item1 * d + n * sum.Item2, sum.Item2 * d);
+                sum = AddFrac(sum, (n, d));
             }
             return sum;
+        }
+        /// <summary>Exact sum of two fractions, reduced: unreduced sums over tens of thousands of cells made the denominators grow in bit length with every cell, so the sum (and the verification) costs quadratic time.</summary>
+        public static (BigInteger, BigInteger) AddFracForTest((BigInteger, BigInteger) a, (BigInteger, BigInteger) b) { return AddFrac(a, b); }
+        static (BigInteger, BigInteger) AddFrac((BigInteger, BigInteger) a, (BigInteger, BigInteger) b)
+        {
+            var n = a.Item1 * b.Item2 + b.Item1 * a.Item2; var d = a.Item2 * b.Item2;
+            var g = BigInteger.GreatestCommonDivisor(n, d); if (g.IsZero || g.IsOne) return (n, d);
+            return (n / g, d / g);
         }
         static int Cmp((BigInteger, BigInteger) x, (BigInteger, BigInteger) y) { return (x.Item1 * y.Item2).CompareTo(y.Item1 * x.Item2); }
 
