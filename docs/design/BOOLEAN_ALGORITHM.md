@@ -6,6 +6,8 @@ rules that matter, and what is known to go wrong. It does not replace the code. 
 `PhaseMilliseconds` where one exists. Claims that come from a design note and that were not re-checked are marked
 (unverified). Issue numbers refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
+Maintenance: every line that starts with **Names** lists code names in backticks. `python3 tools/check_docs.py` fails when a plain name is not a word in the library sources, or when `Type.Member` has no declared `Type` whose files contain `Member`. A renamed function therefore breaks the docs check; update this text then. Line numbers are deliberately absent.
+
 Conventions. A point is a rational triple. Input coordinates are doubles, hence exact dyadic rationals. `n_T = (b-a) x (c-a)`
 is the normal of triangle `T = (a,b,c)`; its front is the side `n_T` points to. `sgn` is -1, 0 or +1.
 
@@ -258,7 +260,7 @@ Optimisations that must not change the result: box trees and self-join paths, th
 for built-in Difference and Intersection with a closed first mesh; the unpartnered-open-region cull of #2409 R1, applied in
 P3), parallel loops, the proxy path for big coplanar planes.
 
-**Names**: `ExactMeshArrangement.Compute`, `find_intersections`, `find_intersections_linear`, `cull`, `separated`, `touch_only`, `meets_only_at_shared`, `intersect`, `plane_points_min_max`, `apart_on_the_line`, `intersect_coplanar`, `clip_into`, `ExactTriangleIntersection.IntersectsBeyondShared`, `TriangleTriangleFilter`, `ExactMeshArrangement.PreDecideCoplanar`, `LinearCoplanarPairs`, `RegionClipping`, `ExactMeshArrangementRegions.build_regions`, `flat_edge`.
+**Names**: `ExactMeshArrangement.Compute`, `find_intersections`, `find_intersections_linear`, `cull`, `separated`, `touch_only`, `meets_only_at_shared`, `intersect`, `plane_points_min_max`, `apart_on_the_line`, `intersect_coplanar`, `clip_into`, `ExactTriangleIntersection.IntersectsBeyondShared`, `TriangleTriangleFilter`, `ExactMeshArrangement.PreDecideCoplanar`, `LinearCoplanarPairs`, `RegionClipping`, `ExactMeshArrangement.build_regions`, `flat_edge`.
 
 **Known failure modes**
 
@@ -318,7 +320,7 @@ coplanar pair of its own mesh was processed (a real overlap). Ghosts are removed
 cut at its inner edges; this makes pieces of a coplanar cluster not follow the input triangles, so P5 must use regions as
 stack members, not triangles. Without `RegionClipping`, P5 uses triangles.
 
-**Names**: `ExactMeshArrangement.merge_points`, `merge_cluster`, `Canonical`, `prepare_triangle`, `prepare_touched`, `test_segment_crossing`, `is_ghost_segment`, `ghost_points`, `endpoint_budget_lower_bound`, `predict_pieces`, `PostIntersectionCullOpen`, `MaxPieces`, `EnableEarlyPieceBudgetCheck`, `MergedPoints`, `ExactMeshArrangementRegions.build_regions`, `RegionOf`.
+**Names**: `ExactMeshArrangement.merge_points`, `merge_cluster`, `Canonical`, `prepare_triangle`, `prepare_touched`, `test_segment_crossing`, `is_ghost_segment`, `ghost_points`, `endpoint_budget_lower_bound`, `predict_pieces`, `PostIntersectionCullOpen`, `MaxPieces`, `EnableEarlyPieceBudgetCheck`, `MergedPoints`, `ExactMeshArrangement.build_regions`, `RegionOf`.
 
 **Known failure modes**
 
@@ -627,7 +629,35 @@ Sign conventions to check first when a reimplementation disagrees: `orient3d` po
 
 ---
 
-## 10. OPEN items
+## 10. Tests and oracles: which check guards which guarantee
+
+Type: **asserts** = the test asserts the guarantee against an independent value or oracle; **differential** = it compares two
+paths or two runs of the library; **path** = it exercises the path and asserts only validity. The types come from the
+review of the tests' asserts for PR #2982 (and a read of `ExactBooleanInputOrderTests`); a row that says "not verified"
+was not read.
+
+| Guarantee | Test or oracle | Type | Gap |
+|---|---|---|---|
+| Orientation and nesting of inputs | `ExactBooleanOrientationTests`, `...OrientationNestingTests`, `...OrientationRefuseTests`, `...InputPreparationTests` | not verified | read the asserts before relying on this row |
+| Pair search (self-join, hubs, path choice) | `ExactBooleanPairSearchTests`, `...HubStarPairSearchTests`, `ExactMeshArrangementPathChoiceTests` | differential (paths against each other) | no independent oracle for the set of intersecting pairs |
+| The proper case decided by signs alone | `TriTriPrefilterTests` | named by the review as the guard; asserts not read | |
+| Coplanar regions | `ExactMeshArrangementRegionTests` and variants, `ExactBooleanCoplanarGroupTieTests`, `ExactBooleanFlushTouchTests` | not verified | near-coplanar on real relief: no procedural repro yet (#2978) |
+| Classification (winding, cell graph) | `ExactBooleanCellGraph*Tests`, `ExactBooleanRadialOrderTests`, `ExactBooleanLimbSignsTests`, `ExactBooleanOpenInput*Tests` | differential (cell graph against the per-piece path) | the independent oracle is `Harness/BooleanOracle.cs`; open real models are checked by runner runs only |
+| The result is the exact solid | test-only `Harness/BooleanCertificate*.cs` (recomputes the claim from the inputs; several times the boolean's cost) | asserts | fuzz and corpus subsets only; `ConvexPolytopeOracle` serves the offset tests, not the boolean |
+| Input-order independence | `ExactBooleanInputOrderTests` | asserts (the result is bit-identical under renumbering since #1464) | only a direct `MeshRoundingRepair` depends on the numbering |
+| Rounding repair bound | `MeshRoundingRepairTestsDriftReference`, `ExactBooleanContactCountTests` | asserts | the real-data local minima (#1047, #2978) |
+| Volume change and scale disparity | `ExactBooleanRoundingVolumeChangeTests`, `ExactBooleanScaleDisparityTests` | not verified | the review found that these do not assert the bound |
+| Contacts and false contacts | `ExactBooleanContactCountTests`, `ExactBooleanInputContactsTests`, `ExactBooleanRoundingContactsTests` | not verified | |
+| Vertex split at 32,766 triangles | `ExactBooleanVertexCopyTests`, `ExactBooleanVertexLimitTests` | asserts | guards the assembly, which has no other row |
+| 2^k frame invariance | `Harness/Invariance.cs` over `Similarity.All()` in new-operation tests | differential (frames against each other) | non-2^k frames differ by design |
+| Determinism and reuse | `ExactBooleanDeterminismTests`, `ExactBooleanReuseTests` | differential | |
+| Properties and fuzz | `ExactBooleanPropertyTests.CsCheck.cs`, `...FamiliesPropertyTests.CsCheck.cs`, `ExactBooleanFuzzTests`, `ExactBooleanMetamorphicTests` | not verified (the fuzz compares against the certificate) | contact chains of 5 or more steps only procedurally |
+| Real data | runner workflows on Thingi10K and ABC (`thingi-pairs`, `abc-chained`, `boolean-trace`), the survey replay (#2978) | asserts (clean check, volume identities) | every real-data failure above was found there, none by a unit test |
+
+The names come from the file list of `tests/geometry3Sharp.Tests` and its `Harness` folder. "Not verified" means the asserts of
+that file were not read; an empty gap column means none was found, not that none exists.
+
+## 11. OPEN items
 
 - OPEN: exact semantics of open inputs (generalized winding evaluated per piece in floating point; the evaluation point inside a piece) and of sheets (`label_sheets`): read from comments only.
 - OPEN: which post-lever measurement of #2409 is current (312 s and 16.6 s in the roadmap, 397 s and 31.9 s in a comment); why lever 5 was dropped; the status of levers 6 to 8.
