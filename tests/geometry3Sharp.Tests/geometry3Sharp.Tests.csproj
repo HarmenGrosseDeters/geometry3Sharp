@@ -23,6 +23,7 @@
        and the test code are compiled optimized at the first call and never tier up, so a measured call allocates only what the code does. -->
   <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
     <TieredCompilationQuickJit>false</TieredCompilationQuickJit>
+    <TieredCompilation>false</TieredCompilation>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">

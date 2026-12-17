@@ -26,15 +26,29 @@ namespace geometry3Sharp.Tests
         {
             for (int k = 0; k < warmUp; ++k) call();
             long min = long.MaxValue, max = 0;
+            // PROBE (#2953): what else the runtime did during each measured call, recorded without allocating, printed only when a call allocated
+            var rec = new Record[measured];
             for (int k = 0; k < measured; ++k) {
+                long jit0 = System.Runtime.JitInfo.GetCompiledMethodCount(true), jitAll0 = System.Runtime.JitInfo.GetCompiledMethodCount(false);
+                long total0 = GC.GetTotalAllocatedBytes(false);
+                int gc0 = GC.CollectionCount(0);
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 call();
                 long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                rec[k] = new Record {
+                    Thread = bytes, Global = GC.GetTotalAllocatedBytes(false) - total0, JitThread = System.Runtime.JitInfo.GetCompiledMethodCount(true) - jit0,
+                    JitAll = System.Runtime.JitInfo.GetCompiledMethodCount(false) - jitAll0, Gen0 = GC.CollectionCount(0) - gc0,
+                };
                 min = Math.Min(min, bytes);
                 max = Math.Max(max, bytes);
             }
+            if (max > 0)
+                for (int k = 0; k < measured; ++k)
+                    Console.Error.WriteLine($"ALLOCPROBE thread {Environment.CurrentManagedThreadId} tieredSwitch {(AppContext.TryGetSwitch("System.Runtime.TieredCompilation", out bool tc) ? tc.ToString() : "unset")} call {k}: thread {rec[k].Thread} B, all threads {rec[k].Global} B, methods JIT-compiled on this thread {rec[k].JitThread} (all threads {rec[k].JitAll}), gen0 GCs {rec[k].Gen0}");
             return (min, max);
         }
+
+        struct Record { public long Thread, Global, JitThread, JitAll; public int Gen0; }
     }
 }
 #endif
