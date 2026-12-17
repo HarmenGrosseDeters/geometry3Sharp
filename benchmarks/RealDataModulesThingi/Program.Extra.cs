@@ -124,6 +124,27 @@ static partial class Program
         }
         row[pre + "tris"] = n; row[pre + "low01"] = low; row[pre + "low01_crease"] = lowCrease; row[pre + "low001"] = low2; row[pre + "crease_tris"] = anyCrease;
     }
+    // DEGEN_PROBE=1 (TEMPORARY): births of degenerate triangles per stage and pass of the unguarded recipe, 15 passes, the first degenerate triangle's position
+    static void DegenOnce(DMesh3 input, double diag, double target)
+    {
+        DMesh3 m = new DMesh3(input);
+        var r = new DegenRemesher(m, diag);
+        r.SmoothSpeedT = 0.5;
+        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+        r.SetTargetEdgeLength(target);
+        for (int k = 1; k <= 15; ++k) { r.Pass = k; r.BasicRemeshPass(); }
+        foreach (var kv in r.Births) row["degen_" + kv.Key] = kv.Value;
+        int n = 0; int firstT = -1;
+        foreach (int t in m.TriangleIndices()) if (m.GetTriArea(t) < r.Limit) { n++; if (firstT < 0) firstT = t; }
+        row["degen_final"] = n;
+        if (firstT >= 0) {
+            Index3i tr = m.GetTriangle(firstT);
+            Vector3d a = m.GetVertex(tr.a), b = m.GetVertex(tr.b), c = m.GetVertex(tr.c);
+            row["degen_first_edges_over_target"] = new[] { a.Distance(b) / target, b.Distance(c) / target, c.Distance(a) / target };
+            row["degen_first_boundary_or_crease_nbrs"] = m.GetTriNeighbourTris(firstT).array.Count(x => x < 0);
+        }
+    }
     static bool canaryDone;
     static void RemeshCanary()
     {
@@ -155,6 +176,7 @@ static partial class Program
         double target = Math.Max(MeanEdge(mesh), diag / 120);
         row["target_over_diag"] = target / diag;
         QualityWhere(mesh, "input_qw_");
+        if (mesh.TriangleCount <= 70000) DegenOnce(mesh, diag, MeanEdge(mesh) > 0 ? Math.Max(MeanEdge(mesh), diag / 120) : diag / 120);
         row["crease_share"] = CreaseShare(mesh, 30.0);     // (stratum key: share of triangles with an edge whose dihedral angle exceeds 30 degrees)
         var topoIn = MeshTopologySummary.Compute(mesh);
         foreach (int w in new[] { 0, 3 }) RemeshOnce(mesh, 2 * target, w, out bool _t, out GuardedRemeshStatus _s, out long _g);      // (warm-up, as in the remesh module)
