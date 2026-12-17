@@ -169,6 +169,16 @@ static class Program
             row["rf_unc"] = o.UncertifiedTriangles; row["rf_free"] = o.SelfIntersectionFree;
             row["rf_notclean"] = Head(MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
+        if (!(ok && o.BandCertified)) {
+            // is the bound the certificate's floor (split depth) or the surface? the same plain case with deeper band splits
+            foreach (int depth in new[] { 9, 12 }) {
+                var sw2 = Stopwatch.StartNew();
+                var q = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, MaxBandSplitDepth = depth };
+                bool okq = q.Compute();
+                row["dp" + depth + "_ms"] = sw2.ElapsedMilliseconds;
+                if (okq && q.Result != null) { row["dp" + depth + "_dev_over_d"] = q.BandDeviation / Math.Abs(signedDistance); row["dp" + depth + "_unc"] = q.UncertifiedTriangles; row["dp" + depth + "_cert"] = q.BandCertified; }
+            }
+        }
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
