@@ -999,6 +999,8 @@ namespace gs
 
         /// <summary> PROBE (never merge) </summary>
         public static string ProbeLostPart;
+        /// <summary> PROBE (never merge): every lost_part call </summary>
+        public static System.Collections.Generic.List<string> ProbeLostCalls = new System.Collections.Generic.List<string>();
         bool apply_reported_inner()
         {
             end_phase("pre_input");
@@ -2389,7 +2391,9 @@ namespace gs
             LostPartCallsRun++;
             input_solid(input);
             var resultSolid = unoriented_solid(res);
-            return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            bool lostRes = MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            ProbeLostCalls.Add((new System.Diagnostics.StackTrace().GetFrame(1)?.GetMethod()?.Name ?? "?") + " in=" + input.TriangleCount + " res=" + res.TriangleCount + " lost=" + lostRes + " sameAsUsed=" + (res == Mesh));
+            return lostRes;
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not

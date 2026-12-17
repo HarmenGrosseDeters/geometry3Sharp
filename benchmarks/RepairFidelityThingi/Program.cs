@@ -96,12 +96,12 @@ static class Program
             string mid = row["id"].ToString();
             if (mid == "170991") {
                 // lost-part probe: the default alpha and a 4x finer one
-                foreach (double kk in new[] { 1.0, 0.25 }) {
+                foreach (double kk in new[] { 1.0 }) {
                     var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
-                    MeshRobustRepair.ProbeLostPart = null;
+                    MeshRobustRepair.ProbeLostPart = null; MeshRobustRepair.ProbeLostCalls.Clear();
                     bool okk = rp.Apply();
                     string k = "lp" + kk.ToString(CultureInfo.InvariantCulture) + "_";
-                    row[k + "ok"] = okk; row[k + "reason"] = Head(rp.ResultReason); row[k + "lost"] = MeshRobustRepair.ProbeLostPart;
+                    row[k + "ok"] = okk; row[k + "reason"] = Head(rp.ResultReason); row[k + "lost"] = MeshRobustRepair.ProbeLostPart; row[k + "calls"] = string.Join(" | ", MeshRobustRepair.ProbeLostCalls); row[k + "fallback"] = rp.FallbackReason; row[k + "exactreason"] = rp.ExactResolveReason;
                     row[k + "path"] = rp.ResultPath.ToString(); row[k + "tris_out"] = rp.Mesh?.TriangleCount ?? 0;
                     row[k + "phases"] = string.Join(";", rp.PhaseMilliseconds.Select(kv => kv.Key + "=" + kv.Value));
                     row[k + "thin_removed"] = rp.ThinComponentsRemoved; row[k + "used_input"] = rp.UsedInput;
