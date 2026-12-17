@@ -3664,6 +3664,20 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 4; ++k) Assert.InRange(with.Z[2 + 2 * k + 1] - with.Z[2 + 2 * k], -S * 4.0 - Eps, S * 4.0 + Eps);
         }
 
+        /// <summary> Ground that zigzags more than the grade allows between neighbours: the clamp into the feasible range is not jointly feasible, the raised and the lowered point are, and the answer is their average (symmetric, not biased up or down) </summary>
+        [Fact]
+        public void ZigzagGround_GivesTheBalancedFeasibleProfile()
+        {
+            double a = 1.7;   // within the cone of the pin (S * 10 = 1.76 m per edge), but 3.4 m between neighbours
+            var g = new double[] { 0.0, 0.0, a, -a, a, -a };
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 5, 10.0)); cons.Add(NetworkHeights.Constraint.Pin(1, 0.0));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            foreach (var k in cons) if (k.V != 0) Assert.InRange(r.Z[k.U] - r.Z[k.V], k.Lo - Eps, k.Hi + Eps);
+            Assert.Equal(-r.Z[2], r.Z[3], 9);   // antisymmetric: neither raised nor lowered preferentially
+            Assert.True(Math.Abs(r.Z[2]) < 1.2 && Math.Abs(r.Z[2]) > 0.5, $"z2 {r.Z[2]:F2}");
+        }
+
         [Fact]
         public void TheSolution_DoesNotDependOnConstraintOrder_AndIsTranslationAndScaleInvariant()
         {
