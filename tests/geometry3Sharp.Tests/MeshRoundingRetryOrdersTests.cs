@@ -7,7 +7,6 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     // #2641: RoundingRetryOrders / MeshRoundingRepair.OrderVariant. The option is off by default and then changes nothing; every order variant is a correct repair
-    [Collection("RetryCounters")]
     public class MeshRoundingRetryOrdersTests
     {
         static DMesh3 Cube(double h, double x0 = 0)
@@ -263,6 +262,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AcceptedRetry_ChangesTheVolumeByAtMostItsDriftBound()
         {
+            int checkedCases = 0;
             for (int k = 0; k < 8; ++k) {
                 var raw = Union(k, 0, firstPasses: 0); raw.StrictRounding = false; Assert.True(raw.Compute());   // the exact union, rounded but not repaired
                 var on = Union(k, 3); if (!on.Compute()) continue;
@@ -270,7 +270,9 @@ namespace geometry3Sharp.Tests
                 var va0 = MeshMeasurements.VolumeArea(raw.Result, raw.Result.TriangleIndices(), raw.Result.GetVertex);
                 var va1 = MeshMeasurements.VolumeArea(on.Result, on.Result.TriangleIndices(), on.Result.GetVertex);
                 Assert.True(Math.Abs(va1.x - va0.x) <= on.Rounding.MaxLength * va0.y * 1.01 + 1e-15, "k=" + k + " dV=" + (va1.x - va0.x));
+                ++checkedCases;
             }
+            Assert.True(checkedCases >= 1, "no accepted retry in the family");
         }
 
         [Fact]
@@ -359,44 +361,39 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshMiteredOffset_PassesTheOptionToEveryBoolean()
         {
-            // a concave L (two cubes, unioned) offset outward and inward, and its open version (one face removed) double-sided: these reach the union, difference and self-union sites
+            // a concave L (two cubes, unioned) offset outward and inward, its open version (one face removed) double-sided, a closed input that overlaps itself (the self-union
+            // site), an inside-out one, the exposed-sliver input (non-positive-polyhedron fallback) and a piece budget the pre-check cannot meet (the other Outward fallback)
             var l = new ExactMeshBoolean(Cube(1.0), Cube(1.0, 1.5), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
             Assert.True(l.Compute());
             var open = new DMesh3(l.Result); open.RemoveTriangle(open.TriangleIndices().First());
-            var overlap = Cube(1.0); new MeshEditor(overlap).AppendMesh(Cube(0.8, 0.7));      // a closed input that overlaps itself: the self-union site
-            var inside = Cube(1.0); inside.ReverseOrientation();                              // not a positive polyhedron: the outward fallback sites
+            var overlap = Cube(1.0); new MeshEditor(overlap).AppendMesh(Cube(0.8, 0.7));
+            var inside = Cube(1.0); inside.ReverseOrientation();
             int total = 0;
             foreach (var input in new[] { new DMesh3(l.Result), overlap, Cube(1.0), inside })
                 foreach (var mode in new[] { MeshMiteredOffset.OffsetModes.Outward, MeshMiteredOffset.OffsetModes.Inward, MeshMiteredOffset.OffsetModes.DoubleSided })
                     foreach (double d in new[] { 0.05, 0.3, 0.45 }) {
-                        ExactMeshBoolean.ComputesForTests = 0; ExactMeshBoolean.ComputesWithoutRetryForTests = 0;
-                        var o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = mode, Distance = d, Mesh = mode == MeshMiteredOffset.OffsetModes.DoubleSided ? new DMesh3(open) : new DMesh3(input) };
+                        var seen = new System.Collections.Generic.List<ExactMeshBoolean>();
+                        var o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = mode, Distance = d, Mesh = mode == MeshMiteredOffset.OffsetModes.DoubleSided ? new DMesh3(open) : new DMesh3(input), BooleanCreatedHook = seen.Add };
                         o.Compute();
-                        total += ExactMeshBoolean.ComputesForTests;
-                        Assert.Equal(0, ExactMeshBoolean.ComputesWithoutRetryForTests);
+                        foreach (var b in seen) { if (b.SafeRounding) Assert.True(b.RoundingRetryOrders == 2, mode + " d" + d + " tri" + input.TriangleCount + " retry" + b.RoundingRetryOrders); ++total; }
                     }
-            // the two Outward fallback sites: a piece budget the pre-check cannot meet (it falls back to the two-mesh union, which runs and may fail on the budget too),
-            // and an input with an exposed 2-ulp sliver (the non-positive-polyhedron fallback)
             {
-                // the folded input: the non-positive-polyhedron fallback (one boolean, with the option)
-                ExactMeshBoolean.ComputesForTests = 0; ExactMeshBoolean.ComputesWithoutRetryForTests = 0; ExactMeshBoolean.ComputesWithRetryForTests = 0;
-                var o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.25, MiterLimit = 1.5, Mesh = Folded() };
+                var seen = new System.Collections.Generic.List<ExactMeshBoolean>();
+                var o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.25, MiterLimit = 1.5, Mesh = Folded(), BooleanCreatedHook = seen.Add };
                 o.Compute();
                 Assert.True(o.NonPositivePolyhedronFallback);
-                Assert.Equal(0, ExactMeshBoolean.ComputesWithoutRetryForTests);
-                Assert.True(ExactMeshBoolean.ComputesWithRetryForTests >= 1);
-                // a piece budget the pre-check cannot meet: it falls back to the two-mesh union (the job then fails on the budget; later fallbacks outside this class are not judged here)
-                ExactMeshBoolean.ComputesForTests = 0; ExactMeshBoolean.ComputesWithoutRetryForTests = 0; ExactMeshBoolean.ComputesWithRetryForTests = 0;
-                o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 1.5, MaxPieces = 3, Mesh = Cube(1.0) };
+                Assert.Contains(seen, b => b.SafeRounding && b.RoundingRetryOrders == 2);
+                Assert.DoesNotContain(seen, b => b.SafeRounding && b.RoundingRetryOrders != 2);
+                seen = new System.Collections.Generic.List<ExactMeshBoolean>();
+                o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 1.5, MaxPieces = 3, Mesh = Cube(1.0), BooleanCreatedHook = seen.Add };
                 o.Compute();
                 Assert.True(o.OutwardPreCheckFellBack);
-                Assert.True(ExactMeshBoolean.ComputesWithRetryForTests >= 1);
+                Assert.Contains(seen, b => b.SafeRounding && b.RoundingRetryOrders == 2);
+                Assert.DoesNotContain(seen, b => b.SafeRounding && b.RoundingRetryOrders != 2);
                 total += 2;
             }
-            Assert.True(total >= 3, "too few booleans ran to check the pass-through: " + total);
+            Assert.True(total >= 8, "too few booleans ran to check the pass-through: " + total);
         }
     }
 
-    [CollectionDefinition("RetryCounters", DisableParallelization = true)]
-    public class RetryCountersCollection { }
 }

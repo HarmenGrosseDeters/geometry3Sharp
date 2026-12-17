@@ -579,8 +579,6 @@ namespace g3
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
-        // test counters (static, only meaningful in a test that runs alone): Compute() calls, and those with SafeRounding that had the retry off
-        internal static int ComputesForTests, ComputesWithoutRetryForTests, ComputesWithRetryForTests;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1107,9 +1105,6 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             RetryRunsForTests = 0;
-            ++ComputesForTests;
-            if (SafeRounding)
-                ++(RoundingRetryOrders == 0 ? ref ComputesWithoutRetryForTests : ref ComputesWithRetryForTests);
             Rounding = null;
             roundingAcceptedThin = false;
             AcceptedRemovedVolume = 0;
