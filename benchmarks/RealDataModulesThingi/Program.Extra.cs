@@ -157,7 +157,7 @@ static partial class Program
                         if (el < best) { best = el; bestMesh = m; bt = (long[])RdProf.T.Clone(); bn = (long[])RdProf.N.Clone(); }
                     }
                     row[pre + name + "_ms"] = (long)(best * 1000.0 / Stopwatch.Frequency); row[pre + name + "_us"] = (long)(best * 1e6 / Stopwatch.Frequency);
-                    string[] sl = { "grid", "quad", "queue", "dequeue", "collapse", "neigh", "eq", "op", "qu", "flip", "si", "mesh", "reproject", "total", "", "", "", "", "", "sisetup", "siquery", "sicand", "simatch", "sisep", "sifilter", "sihit", "sinew" };
+                    string[] sl = { "grid", "quad", "queue", "dequeue", "collapse", "neigh", "eq", "op", "qu", "flip", "si", "mesh", "reproject", "total", "", "", "", "", "", "sisetup", "siquery", "sicand", "simatch", "sisep", "sifilter", "sihit", "sinew", "qcomp", "qsort", "qins", "qpre" };
                     for (int k = 0; k < sl.Length; ++k) { if (sl[k] == "") continue; row[pre + name + "_p_" + sl[k] + "_us"] = (long)(bt[k] * 1e6 / Stopwatch.Frequency); row[pre + name + "_n_" + sl[k]] = bn[k]; }
                     row[pre + name + "_n_done"] = bn[RdProf.Done]; row[pre + name + "_n_ign"] = bn[RdProf.Ign];
                     if (name == "red" || name == "redsafe") ReduceJudge(input, bestMesh, diag, pre + name + "_");

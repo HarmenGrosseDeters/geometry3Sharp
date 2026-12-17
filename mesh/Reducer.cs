@@ -31,7 +31,7 @@ namespace g3
 	/// <summary> TEMPORARY (#2229 profile, not for master): phase ticks of the Reducer </summary>
 	public static class RdProf {
 		public static bool On; public static long[] T = new long[32]; public static long[] N = new long[32];
-		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16, SiSetup=19, SiQuery=20, SiCand=21, SiMatch=22, SiSep=23, SiFilter=24, SiHit=25, SiNew=26;
+		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16, SiSetup=19, SiQuery=20, SiCand=21, SiMatch=22, SiSep=23, SiFilter=24, SiHit=25, SiNew=26, QComp=27, QSort=28, QIns=29, QPre=30;
 		public static long spinNs = 0; public static bool OldGridUpdate = false, NoCandCache = false; public static int Ablate = 0;     // 1: candidate callback returns at once, 2: no filter call, 4: no grid query
 		public static void Reset() { System.Array.Clear(T,0,T.Length); System.Array.Clear(N,0,N.Length); }
 		public static long Now() { return On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; }
@@ -2600,6 +2600,7 @@ namespace g3
 			int NE = mesh.EdgeCount;
             int MaxEID = mesh.MaxEdgeID;
 
+            long qt = RdProf.Now();
             EdgeQuadrics = new QEdge[MaxEID];
             EdgeQueue = new IndexPriorityQueue(MaxEID);
             double[] errors = new double[MaxEID];
@@ -2617,16 +2618,19 @@ namespace g3
                 }
             });
 
+            RdProf.Add(RdProf.QComp, qt); qt = RdProf.Now();
             PriorityScale = priority_scale_for(errors);
             float[] edgeErrors = new float[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
                 edgeErrors[i] = priority(errors[i]);
+            RdProf.Add(RdProf.QPre, qt); qt = RdProf.Now();
 
             // sorted pq insert is faster, so sort edge errors array and index map
             int[] indices = new int[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
                 indices[i] = i;
             Array.Sort(edgeErrors, indices);
+            RdProf.Add(RdProf.QSort, qt); qt = RdProf.Now();
 
             // now do inserts
             for ( int i = 0; i < edgeErrors.Length; ++i ) {
@@ -2636,6 +2640,7 @@ namespace g3
                     EdgeQueue.Insert(edge.eid, edgeErrors[i]);
                 }
             }
+            RdProf.Add(RdProf.QIns, qt);
 
             /* 
             // previous code that does unsorted insert. This is marginally slower, but
