@@ -161,7 +161,7 @@ static class Program
     static void FallbackProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
     {
         var sw = Stopwatch.StartNew();
-        var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true, FallbackToFinerCell = true };
+        var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true, FallbackToFinerCell = true, MaxStoredNodes = 25000000 };
         if (bandTolOverD > 0) o.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         bool ok;
         try { ok = o.Compute(); } catch (Exception ex) { row["fb_error"] = ex.GetType().Name; row["fb_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20); return; }
