@@ -136,7 +136,7 @@ static class Program
             row[p + "uncertified_tris"] = op.UncertifiedTriangles;
             bool closed = res.IsClosed();
             bool finite = AllFinite(res);
-            string notClean = !closed || !finite ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+            string notClean = !closed || !finite ? "" : (res.TriangleCount > 3000000 ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true));   // (probe: the self-intersection check of 3M+ triangles runs the runner out of memory)
             row[p + "degenerate_tris"] = CountDegenerate(res);
             var defects = new List<string>();
             if (!closed) defects.Add("not-closed");
@@ -146,13 +146,33 @@ static class Program
             if (!op.BandCertified) defects.Add("band-uncertified");
             if (defects.Count > 0) {
                 verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
-                if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified && res.TriangleCount <= 1000000) BandDiagnostics(input, op, signedDistance, row);
+                if (p == "" && !op.BandCertified) FallbackProbe(input, op, signedDistance, row);
             }
             else verdict = "ok";
         }
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+
+    // #2623: RefineUncertified and FallbackToFinerCell together on the same case (the tolerance stays that of the requested cell)
+    static void FallbackProbe(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        var o = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize, RefineUncertified = true, FallbackToFinerCell = true };
+        if (bandTolOverD > 0) o.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
+        bool ok;
+        try { ok = o.Compute(); } catch (Exception ex) { row["fb_error"] = ex.GetType().Name; row["fb_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20); return; }
+        row["fb_ms"] = sw.ElapsedMilliseconds; row["fb_status"] = o.ResultStatus.ToString(); row["fb_peak_ws_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1 << 20);
+        row["fb_tried"] = o.FinerCellTried; row["fb_finer_status"] = o.FinerCellStatus.ToString(); row["fb_used"] = o.FinerCellUsed;
+        row["fb_refined_cells"] = o.RefinedCells; row["fb_rounds"] = o.RefineRounds;
+        if (ok && o.Result != null) {
+            row["fb_certified"] = o.BandCertified; row["fb_dev_over_d"] = o.BandDeviation / Math.Abs(signedDistance); row["fb_tris"] = o.Result.TriangleCount; row["fb_unc"] = o.UncertifiedTriangles;
+            row["fb_free"] = o.SelfIntersectionFree; row["fb_cell"] = o.UsedCellSize;
+            row["fb_notclean"] = o.Result.TriangleCount > 3000000 ? "(not checked)" : Head(MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+        }
     }
 
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
