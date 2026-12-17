@@ -3,11 +3,11 @@
 Audience: a geometry programmer who does not know the code. This text explains the phases R0 to R9 of `MeshRobustRepair.Apply()`,
 including the alpha wrap (`MeshAlphaWrap`) in which the pipeline ends, names what each phase takes and gives, the rules that
 matter, and what is known to go wrong. It does not replace the code or the guide
-([repair-and-wrapping.md](../guides/repair-and-wrapping.md)). Format and intent follow the boolean algorithm note (BOOLEAN_ALGORITHM.md, PR 3033). Phases are named as in the keys of `PhaseMilliseconds` where one exists. Claims that
+([repair-and-wrapping.md](../guides/repair-and-wrapping.md)). Format and intent follow the boolean algorithm note (`BOOLEAN_ALGORITHM.md`, PR 3033, not on master when this text was written, so it is not linked). Phases are named as in the keys of `PhaseMilliseconds` where one exists. Claims that
 come from a design note or an issue and that were not re-checked against the code are marked (unverified). Issue numbers
 refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
-Reviewed by a cross-model read (GX, comment on PR 3037); its findings are folded in. Conventions. `D` is the bounding box diagonal of the input, `alpha` and `offset` are the wrap parameters (`UsedAlpha`,
+Status: draft for review; docs-only, no tests (the numbers come from the runs and issue comments named in place). Evidence tags: a run id or issue comment id names a measurement that was read there; "code" means read in the source at the head of master (909d3057); "(unverified)" means taken from a note and not re-read. Reviewed by a cross-model read (GX, comment on PR 3037); its findings are folded in. Conventions. `D` is the bounding box diagonal of the input, `alpha` and `offset` are the wrap parameters (`UsedAlpha`,
 `UsedOffset`), a "solid" is the region where the winding number of a mesh is above one half, "clean" is
 `NotCleanReason(mesh, CheckSelfIntersections) == ""`: closed, manifold, no triangle below the degenerate area threshold (`1e-12 D^2`), no bowtie, consistent orientation, no inside-out component,
 no self-intersection (`NotCleanReason` checks these seven defects: empty, not closed, bowties, degenerate triangles, inconsistent orientation, inside-out components, self-intersections). The working frame is the input scaled by a power of two (`frameScale`), so the pipeline is bit for bit
@@ -67,7 +67,7 @@ R7 (the final checks) and R2 (the cluster split, section 8) are cross-cutting; t
 | Quantity | Value |
 |---|---|
 | Clean results (run 49889522395, 2026-12-16, #2430 comment 7789021753) | 4449 clean, 24 failed, 2 load-failed, 1 timeout |
-| Models that end on the alpha wrap path | 11 (census 2026-12-17, #3019 comment); 2 of them are refused (170991, 85538) |
+| Models that end on the alpha wrap path | 11 (census 2026-12-17, #3019 comment 7817600253 and the alpha scan run 50135007385); 2 of them are refused (170991, 85538) |
 | Fallbacks of the pass-through of clean parts | 34 of 4476, all end clean, 1.9 % of Apply time (#2432, closed) |
 | Distance of the result to a closed input (two runs, two denominators, #2602) | median 5.6e-6 D on 3187 closed models (run 48810325797); above 1e-3 D on 38 of 3103 models, 21 of them Solidify (run 49606366519) |
 | Against MeshFix (#2900, run 49691300534, 300 models up to 100k triangles) | median 1.1 s vs 0.19 s, clean 299/300 vs 217/300, total time 569 s vs 1401 s (ours 2.46x faster in total); nothing measured above 100k |
@@ -196,7 +196,7 @@ repair(mesh):
 - In: the repaired (or raw) mesh and the oriented reference. Out: a mesh resolved by the exact boolean (an `ExactMeshBoolean` union of the mesh with an empty one, `AllowOpenMeshes = true`, `PrecomputedSelfPairs` of at most `ExactResolveMaxPairs` = 200000, up to `ExactResolveRounds` = 4 rounds), rounded with `SafeRounding` and cleaned (`MeshPostRepairCleanup`, `collapse_slivers`, `SeparateTouchingVertices`). Phase keys: `exact.orient`, `exact.closed`, `exact.gate`, `exact.resolve`, `exact.check`, `exact.volume`.
 - Tried in up to four forms, in this order: on the repaired mesh (skipped if R3 was clean but its volume differed); again oriented by the input if the failure was volume or lost part and that orientation differs at all; on the input itself; once more with the cleanups relative to the largest component (`largestScale`) where far-apart parts make the global degenerate-area threshold engulf real triangles.
 
-**Invariants**: the exact arrangement is the input's surface cut at all self-intersections (BOOLEAN_ALGORITHM.md); the rounding is local and verified (`MeshRoundingRepair`); a resolve is accepted only if it is clean and passes `volume_check`; a change of genus is recorded (`TopologyChanged`, `GenusBefore`, `GenusAfter`) but rejected only with `RejectTopologyChange` (default false). If the result is clean except for the global degenerate-area threshold on far-apart parts, it is returned with `ResultReason = ScaleDisparity` (`scaleOnly`) and R5 and R6 are skipped.
+**Invariants**: the exact arrangement is the input's surface cut at all self-intersections (the boolean algorithm note, PR 3033); the rounding is local and verified (`MeshRoundingRepair`); a resolve is accepted only if it is clean and passes `volume_check`; a change of genus is recorded (`TopologyChanged`, `GenusBefore`, `GenusAfter`) but rejected only with `RejectTopologyChange` (default false). If the result is clean except for the global degenerate-area threshold on far-apart parts, it is returned with `ResultReason = ScaleDisparity` (`scaleOnly`) and R5 and R6 are skipped.
 
 **Algorithm**
 
@@ -304,7 +304,9 @@ carve():
     else: label[c] = Outside; push the gates of c's Inside neighbours                    # carving
 ```
 
-The default implementation runs in **rounds** (`RoundWindow` = 256, the window is `max(1, min(RoundWindow, queue / RoundQueueDivisor))` with `RoundQueueDivisor` = 64; `RoundWindow` = 0 selects the serial loop; [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md)): pop up to `W` gates in heap order, evaluate them in parallel against the state at the start of the round, keep in heap order every gate whose read set misses the write sets of the kept ones, apply the kept gates (ids assigned serially, writes parallel), push the new gates in heap order. The result is the same for every thread count; the serial loop (`carve_serial`) is the same algorithm with `W = 1`. Only the serial loop, the pinch refinement and the quality refinement insert through `insert_steiner`; the round insertions go through the batch insert (relevant to probes: a trace of `insert_steiner` does not see the main carving).
+The default implementation runs in **rounds** (`RoundWindow` = 256, the window is `max(1, min(RoundWindow, queue / RoundQueueDivisor))` with `RoundQueueDivisor` = 64; `RoundWindow` = 0 selects the serial loop; [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md)): pop up to `W` gates in heap order, evaluate them in parallel against the state at the start of the round, keep in heap order every gate whose read set misses the write sets of the kept ones, apply the kept gates (ids assigned serially, writes parallel), push the new gates in heap order.
+
+The result is the same for every thread count; the serial loop (`carve_serial`) is the same algorithm with `W = 1`. Only the serial loop, the pinch refinement and the quality refinement insert through `insert_steiner`; the round insertions go through the batch insert (relevant to probes: a trace of `insert_steiner` does not see the main carving).
 
 **Invariants**: a Steiner point lies on the offset surface (rule 1: the first entry of the dual edge into the offset volume, found analytically by `AlphaWrapOracle.FirstEntry` over vertex spheres, edge cylinders and face slabs with BVH pruning; a 60-step bisection only if the edge starts inside the offset; rule 2 on the segment to the projection); with `PullPinchPoints` (default on) pinch points may lie in `[Offset, 2 Offset]`; every insertion is rejected if it is closer than `1e-9 alpha` to a vertex or outside the box; rejected rule-1 points make the offset not guaranteed (`rejected_rule1 > 0` fails the result check).
 
@@ -345,7 +347,7 @@ TwoPassBudget (opt-in, WrapTwoPassBudget; design [ALPHA_WRAP_BUDGET_CORRECTION.m
   accept at N <= g B and Success; else retry at k3 = sqrt(k1) sqrt(k2); if that is rejected too, keep the pilot (recomputed, deterministic)
 ```
 
-Measured on 11 open AlphaWrap-path models and a canary (budgets 50k-400k): bit-identical to unbudgeted wherever the size fits, no accepted wrap above 1.3 B, far-area share never worse than one pass, time median 1.4x of one pass (max 3.8x); the retry rescued 6 of 7 stopped or rejected cells. Default off; a default is an owner decision, not made.
+Measured on 11 open AlphaWrap-path models and a canary (budgets 50k-400k; runs 50096355704 for D2, 50108345630 and 50125071153 for the retry): bit-identical to unbudgeted wherever the size fits, no accepted wrap above 1.3 B, far-area share never worse than one pass, time median 1.4x of one pass (max 3.8x); the retry rescued 6 of 7 stopped or rejected cells. Default off; a default is an owner decision, not made.
 
 ### 6.8 Simplification, features, guards
 
@@ -370,7 +372,7 @@ else:
 
 - **Size depends on alpha in a jumpy way (#3027).** A one-ulp change of alpha at coarsening about 3 changed the raw wrap size 1.4 to 2.2 times (101952, 163739 at 50k); 9 one-ulp cells give 8 distinct sizes (28,064 to 63,570) for 101952 and two states (about 40.2k and 18.5k) for 163739. The wrap is deterministic and its input hash is identical for both alphas. The earlier reading "the first Steiner insertion differs, so the state is wrong from the start" was a probe artefact: the trace saw only the pinch refinement (see 6.4). Cause not understood; the divergence is between setup and the end of the main carving (`cells` 208961 vs 208324 at 101952).
 - **Translation dependence (#2965, #2751).** Steiner points are doubles, so near-ties of the refinement depend on absolute coordinates; `CenterInput` (default on) removes this for translates by a lattice multiple. The recheck on master (#2965 comment 7798284929, `CenterInput` on) moved the 2.4x bimodal jump instead of removing it (10 random translations of a 250 m block: 6 in mode A about 28k, 4 in mode B about 68k), and the 1 km pit block dropped from 51.5 s to 32.6 s, still above 20 s. The alpha axis has the same flavour as the translation axis, but no canonical frame exists for a parameter (idea below).
-- **Time (#2226, #2430).** The wrap and its simplification take 9-29 s on 1094-3213 triangle inputs; up to 82 s in the alpha-wrap pipelines (40118, 860049 regressed 45 to 72 s).
+- **Time (#2226, #2430).** The wrap and its simplification take 9-29 s on 1094-3213 triangle inputs (#2430 issue text, not re-measured here); up to 82 s in the alpha-wrap pipelines (40118, 860049 regressed 45 to 72 s; figures from the #2226 issue text, not re-measured).
 - **Refusals (#3019).** 170991 (32 closed + 731 open parts as counted in #3019, D about 262) ends refused with "scale disparity: a part of the input is lost" at every budget and at alpha factors 1 to 0.25; the only `lost_part` call of the whole `Apply()` is the final check on the 40100-triangle wrap result and it returns lost. 85538 is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share above 0.335, so that refusal is correct (documented limit).
 - A wrap with holes wider than `alpha` lets the ball in; short loops are filled first, long rims are wrapped on both sides.
 
@@ -386,13 +388,13 @@ else:
 
 ## 7. R7 The final checks
 
-**Contract**: after `apply_core`, `apply_checked_whole_once` runs `lost_part(lostPartInput, Mesh)`; `apply_reported_inner` then runs `FirstLost(parts, Mesh)` (only on success), the nesting check and, if asked, the lost-area report. A failing check turns `Apply()` into false and keeps the result in `Mesh`.
+**Contract**: after `apply_core`, `apply_checked_whole_once` runs `lost_part(lostPartInput, Mesh)`; `apply_reported_inner` then runs `FirstLost(parts, Mesh)` (only on success), the nesting check and, if asked, the lost-area report. `lost_part` is skipped a second time when `apply_core` already verified it on the same input and result (`ApplyCacheSkippedSecondLostPart`). A failing check turns `Apply()` into false and keeps the result in `Mesh`.
 
 | Check | Where | Rule | `ResultReason` |
 |---|---|---|---|
 | `lost_part` (winding solids) | `apply_checked_whole_once`, also inside R3 and R4 candidates | a closed part of the input of at least `MinComponentDiagonal` of the largest component has no covering in the result's solid, judged relative to the largest component | `LostFarPart` (components far apart) |
 | `FirstLost(parts)` (separable parts) | `apply_reported_inner` | no result triangle within 0.25 of the part's diagonal of any sampled vertex of the part | `LostFarOpenPart`, `LostFarPart`, `LostSeparatePart` |
-| Nesting | `apply_reported_inner` | outward shell inside outward and readings differ by more than half | `NestingAmbiguous` |
+| Nesting | `apply_reported_inner` | only if `MinVolumeIoU > 0` and an outward shell lies inside another (`nestedOutward > 0`): the readings differ by more than half | `NestingAmbiguous` |
 | Lost area (opt-in) | `MeasureLostArea` | reports, never changes the result | none |
 
 Two different lost-part checks exist and they have different semantics (winding solid versus sampled parts); a diagnostic on one says nothing about the other.
