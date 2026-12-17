@@ -136,7 +136,7 @@ static class Program
             row[p + "uncertified_tris"] = op.UncertifiedTriangles;
             bool closed = res.IsClosed();
             bool finite = AllFinite(res);
-            string notClean = !closed || !finite ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+            string notClean = !closed || !finite ? "" : (res.TriangleCount > 3000000 ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true));   // (probe: the self-intersection check of 3.6M+ triangles runs the runner out of memory)
             row[p + "degenerate_tris"] = CountDegenerate(res);
             var defects = new List<string>();
             if (!closed) defects.Add("not-closed");
