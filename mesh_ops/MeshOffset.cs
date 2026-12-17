@@ -230,6 +230,7 @@ namespace gs
         internal int RefineFineCells;
         /// <summary> (probe) the uncertified triangles of the kept result (ids in Result) </summary>
         public List<int> LastBadTriangles = new List<int>();
+        public List<Vector3i> LastRegion; public Vector3d LastOrigin; public double LastH;
 
         public bool Compute()
         {
@@ -713,7 +714,7 @@ namespace gs
             double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad);
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
             dev = dev2; unc = unc2;
-            RefineRejectReason = ""; priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
+            RefineRejectReason = ""; priorRegion = region; LastRegion = region; LastOrigin = origin; LastH = h; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
             return second;
         }
 

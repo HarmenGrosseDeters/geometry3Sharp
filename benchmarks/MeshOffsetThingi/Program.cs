@@ -189,6 +189,43 @@ static class Program
                     maxTrue = Math.Max(maxTrue, Math.Abs(sd - signedDistance) / dd);
                 }
             }
+            // where is the worst point: its cell, whether that cell is in the refined region and how many of its 26 neighbours are, the sign of the error, the feature of the input nearest to it
+            {
+                Vector3d wp = default(Vector3d); double wErr = 0, wSigned = 0; int wTid = -1;
+                var rnd2 = new Random(1);
+                foreach (int tid in o.LastBadTriangles) {
+                    Triangle3d T2 = new Triangle3d(); o.Result.GetTriVertices(tid, ref T2.V0, ref T2.V1, ref T2.V2);
+                    for (int k = 0; k < 3000; ++k) {
+                        double a2 = rnd2.NextDouble(), b2 = rnd2.NextDouble(); if (a2 + b2 > 1) { a2 = 1 - a2; b2 = 1 - b2; }
+                        Vector3d q = T2.V0 + a2 * (T2.V1 - T2.V0) + b2 * (T2.V2 - T2.V0);
+                        tr.FindNearestTriangle(q, out double dsq2);
+                        double sd = Math.Sqrt(dsq2) * (tr.IsInside(q) ? -1 : 1);
+                        double e = Math.Abs(sd - signedDistance) / dd;
+                        if (e > wErr) { wErr = e; wp = q; wSigned = (sd - signedDistance) / dd; wTid = tid; }
+                    }
+                }
+                row["rb_worst_signed_err"] = wSigned;
+                if (o.LastRegion != null && o.LastH > 0) {
+                    int ci = (int)Math.Floor((wp.x - o.LastOrigin.x) / o.LastH), cj = (int)Math.Floor((wp.y - o.LastOrigin.y) / o.LastH), cl = (int)Math.Floor((wp.z - o.LastOrigin.z) / o.LastH);
+                    var set = new HashSet<(int, int, int)>(); foreach (var c in o.LastRegion) set.Add((c.x, c.y, c.z));
+                    int nb = 0; for (int dl = -1; dl <= 1; ++dl) for (int dj = -1; dj <= 1; ++dj) for (int di = -1; di <= 1; ++di) if ((di | dj | dl) != 0 && set.Contains((ci + di, cj + dj, cl + dl))) nb++;
+                    row["rb_worst_in_region"] = set.Contains((ci, cj, cl)); row["rb_worst_region_neighbours"] = nb;
+                    row["rb_worst_cellfrac"] = new[] { Math.Round((wp.x - o.LastOrigin.x) / o.LastH - ci, 2), Math.Round((wp.y - o.LastOrigin.y) / o.LastH - cj, 2), Math.Round((wp.z - o.LastOrigin.z) / o.LastH - cl, 2) };
+                }
+                int nt = tr.FindNearestTriangle(wp, out double dsq3);
+                var it = input.GetTriangle(nt); Triangle3d IT = new Triangle3d(); input.GetTriVertices(nt, ref IT.V0, ref IT.V1, ref IT.V2);
+                var dist = new DistPoint3Triangle3(wp, IT); dist.GetSquared();
+                Vector3d bc = dist.TriangleBaryCoords; int zeros = (bc.x < 1e-6 ? 1 : 0) + (bc.y < 1e-6 ? 1 : 0) + (bc.z < 1e-6 ? 1 : 0);
+                row["rb_worst_feature"] = zeros == 2 ? "vertex" : zeros == 1 ? "edge" : "face";
+                double minv = Math.Min(IT.V0.Distance(wp), Math.Min(IT.V1.Distance(wp), IT.V2.Distance(wp)));
+                row["rb_worst_dist_to_tri_vertex_over_d"] = minv / dd;
+                // a global half cell with the same tolerance (is it the cell size?)
+                var sw3 = Stopwatch.StartNew();
+                var g2 = new MeshOffset(new DMesh3(input), signedDistance) { RelativeCellSize = op.RelativeCellSize * 0.5, BandTolerance = 0.5 * op.UsedCellSize };
+                bool okg = g2.Compute();
+                row["rb_g2_ms"] = sw3.ElapsedMilliseconds;
+                if (okg && g2.Result != null) { row["rb_g2_dev_over_d"] = g2.BandDeviation / dd; row["rb_g2_cert"] = g2.BandCertified; row["rb_g2_unc"] = g2.UncertifiedTriangles; }
+            }
             row["rb_n"] = o.LastBadTriangles.Count; row["rb_true_max_over_d"] = maxTrue; row["rb_max_area_over_cell2"] = maxArea / (o.UsedCellSize * o.UsedCellSize);
         }
         if (!(ok && o.BandCertified) && rfDeep) {
