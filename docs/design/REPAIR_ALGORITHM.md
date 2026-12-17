@@ -429,6 +429,25 @@ Two different lost-part checks exist and they have different semantics (winding 
 | #2889 needle flips | R3 | gentler flip rule, numbers first |
 | #2427, #2429, #2430, #2431, #2359, #2226, #2221 | all | the 20 s rule: each rung has a slow tail; no common cause |
 
-## 11. References
+## 11. Decisions, parked and dropped ideas across the pipeline
+
+Source: `HANDOVER.md` on the data branch `runs/coordinator` and the issue comments named; each entry is a record of what was decided, not a re-check of the code.
+
+| Item | Phase | Decision |
+|---|---|---|
+| Patch-wise snap rounding (#2543 draft, #2427 comment 7603552451) | R3 exact | parked by the owner 2026-12-11 (option A); the 4 models still self-intersecting at the rounding stop do not justify it; revisit only on a real corpus case |
+| Rounding fast-fail gate (#2427 comment 7597852961) | R3 exact | parked 2026-12-10: the best signal catches 17 of 30 doomed models and saves 1.5-1.9 % of corpus repair time |
+| Open-input occupied-space IoU acceptance (#2909) | R7 checks | killed 2026-12-16; probe draft never merged |
+| `UseLocalizedReplay` default on (#2504) | R4 solidify, R5 simplify | owner 2026-12-09; made the S3 lever of #2226 (`si_grid` rejection) moot (0 runs on 40118 and 860049), dropped 2026-12-10 |
+| `KeepLocalAboveMaxFraction` (#2429) | R4 | kept opt-in |
+| `VolumeSampleCells` for open meshes and `OrientedCopy` caching (#2427, #2431) | R0, checks | stopped: both under 10 % of wall time |
+| Parallel `apply_clusters` (#2142) | R2 | closed on the owner's decision 2026-12-10: the full repair is 1.4-3.0 s after #2425 |
+| Size exception for 90151 (#2874), rounding budget scale 20000 (#2923) | R3 | owner 2026-12-15 and 2026-12-16 |
+| `CenterInput` contract "identical up to one ulp after the move back" (#2897, #2905) | R5 wrap | owner 2026-12-17 |
+| AlphaWrap equivalent mutant "insert does not mark N" (#2518) | R5 wrap | accepted by the owner 2026-12-10 (0 differences over 2.67M gates on 150 inputs) |
+| MeshFix (GPL) and fTetWild (MPL-2.0) as references | evaluation | black box on runners only; never read the code |
+| Wrap cap for cluster wraps (59323) | R2, R5 | approved 2026-12-10: stop a cluster wrap past the counted work bound |
+
+## 12. References
 
 Portaneri, Rouxel-Labbé, Hemmer, Cohen-Steiner, Alliez, *Alpha Wrapping with an Offset*, SIGGRAPH 2022. Internal: [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md), [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md), [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md), [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md), [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md), [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md), [ROBUST_REPAIR_SCALE_FREE.md](ROBUST_REPAIR_SCALE_FREE.md), [PASSAGE_WRAP.md](PASSAGE_WRAP.md).
