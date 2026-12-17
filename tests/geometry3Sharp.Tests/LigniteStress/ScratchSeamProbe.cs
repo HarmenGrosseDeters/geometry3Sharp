@@ -15,12 +15,15 @@ namespace geometry3Sharp.Tests
             var cnt = new System.Collections.Generic.Dictionary<string, int>();
             foreach (ulong seed in new ulong[] { 20261001, 20261002, 20261003, 20261217, 20261218, 20261219 }) {
                 var w = LigniteCutFuzzTests.World();
+                int idx = -1;
                 foreach (var c in LigniteCutFuzz.Sequence(CutClass.Seam, seed, 24, w)) {
+                    ++idx;
                     var verdict = LigniteCutOracle.Run(w.Store, w.FA.Apply(c));
                     var r = verdict.Record;
                     string k = r == null ? "norecord" : r.Refused ? "refused" : !r.FellBack ? "exact" : (r.Reason.StartsWith("seam mismatch") ? "seam mismatch" : r.Reason.Contains("crossing pairs") ? "crossing pairs after the rounding" : "other: " + r.Reason);
                     if (r != null && r.FellBack) k += $" (crossings={r.RoundingCrossings}, edits={r.RepairEdits})";
                     cnt[k] = cnt.TryGetValue(k, out int n) ? n + 1 : 1;
+                    if (r != null && r.FellBack) _out.WriteLine($"cutline: seed={seed} index={idx} kind={(r.Reason.StartsWith("seam mismatch") ? "seam-mismatch" : "crossing-pairs")} crossings={r.RoundingCrossings} edits={r.RepairEdits} seamMismatches={r.SeamMismatches} reason='{r.Reason}' cut={c}");
                 }
             }
             foreach (var kv in cnt) _out.WriteLine("sweep: " + kv.Value + " x " + kv.Key);
