@@ -113,6 +113,7 @@ static class Program
             // offset relative to the diagonal, and whether the result is the simplified wrap
             if (repair.AlphaWrap != null) {
                 row["wrap_tris_raw"] = repair.AlphaWrapTriangles;
+                row["wrap_estimated_tris"] = repair.AlphaWrap.EstimatedTriangles;   // (probe #2430: the size estimate the budget is judged on, next to the real raw count)
                 row["wrap_alpha_rel"] = repair.AlphaWrap.UsedAlpha / diag;
                 row["wrap_offset_rel"] = repair.AlphaWrap.UsedOffset / diag;
                 row["wrap_simplified"] = repair.AlphaWrapSimplified;
