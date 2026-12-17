@@ -121,7 +121,7 @@ compute_once():
 
 **Decisions and dropped ideas**
 
-- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, 21 vs 29 without a budget stop; canonical did not reduce them). Corpus A/B [run] (run 49410707886): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s to 22.6 s `BudgetExceeded` under #2828.
+- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, 21 vs 29 without a budget stop; canonical did not reduce them). Corpus A/B [run] (run 49410707886, PR 2828 body): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s (file order) to a `BudgetExceeded` refusal after about 20 s (canonical order, PR 2828).
 - Dropped: a shift by the box midpoint without the exactness test (it rounded the input into folds at UTM coordinates, #2214).
 
 ---
@@ -293,8 +293,8 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 
 **Failure modes**
 
-- The repair is chaotic in its edit order; the leftover is 1 to 5 degenerate triangles at distance `d` at convex or flat input edges ([run] 22 of 22 refusals analysed, #2363 comment 7725700669). A bound factor above 1 on the drift bound rescued 4 to 5 of 14 refusals but created 1 to 4 new ones at 1.01 to 1.1 and none at 1.5 (not monotone, [run] #2641 comment 7783461052): the repair is not a function of the bound alone.
-- The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7795004681; not a mesh hash); library control, retry on (run 49976069007) against off (50017544890), #2641 comment 7807338616: non-budget flips 24 to 11, non-budget refusals 88 to 62, 26 control refusals became successes, none the other way; one rescued case took 2.34 times the time (waived). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
+- The repair is chaotic in its edit order; the leftover is 1 to 5 degenerate triangles at distance `d` at convex or flat input edges ([run] #2363 comment 7725700669: all 7 cases analysed end in that leftover; none of the 22 refusals involved the fast path). A bound factor above 1 on the drift bound rescued 4 to 5 of 14 refusals but created 1 to 4 new ones at 1.01 to 1.1 and none at 1.5 (not monotone, [run] #2641 comment 7783461052): the repair is not a function of the bound alone.
+- The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7795004681; not a mesh hash); library control, retry on (run 49976069007) against off (50017544890), #2641 comment 7807338616: non-budget flips 24 to 11, non-budget refusals 88 to 62, 26 control refusals became successes, none the other way; one rescued case took 2.34 times the time (waived by the owner; #2641 comments 7800995619, 7803040630). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
 - Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.9 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
 
 **Decisions and dropped ideas**
@@ -392,7 +392,7 @@ else:            record point ids before unscaling; unscale; check for new false
 
 | Problem | Phase | What the document shows |
 |---|---|---|
-| #2979 terrain block refused (7920 triangles; 3024 triangles) | P2 and P4 | At 7920 triangles one degenerate triangle is left (P4), rescued by the retry at 56 s ([run] #2979 comment 7816624651). At 3024 triangles the exact union keeps a double-sided membrane on wedge, prism and corner faces (P2); the retry cannot reach it because P4 ends clean and P5 refuses. The membrane lies on an interior terrain grid line, not on a wall; the wall faces are exact (0 ulp) in the failing and the succeeding block. Why it forms is not understood (#2979 comments 7818622864, 7820852425, 7820908067). |
+| #2979 terrain block refused (7920 and 3024 triangles) | P2 and P4 | 7920: one degenerate triangle is left (P4), rescued by the retry at 56 s ([run] 7816624651). 3024: the exact union keeps a double-sided membrane on wedge, prism and corner faces (P2); P4 ends clean, so the retry cannot act, and P5 refuses. It lies on an interior grid line; the wall faces are exact. Cause not understood (#2979 comments 7818622864, 7820852425, 7820908067). |
 | #2640 result vertex below `0.9 d` (closed 2026-12-17, folded into #2363) | P2, checked in P5 | A P2 defect, not a rounding case: the same vertices appear with `SafeRounding` off, and with the per-plane rule off. In the provenance run only wedge triangles met at the `0 d` vertex and no corner polyhedron triangle was emitted. The classes known from P2: caps that differ in triangulation (#2579, fixed for collinear creases), clip planes that cut one wedge's cap only. |
 | #2641 retry as default | P4 | The retry only acts on a refusal, so it cannot change a success; a default flip needs a mesh hash of the successes on a runner corpus (the earlier check compared triangle counts), the oracle on rescued results and a memory measurement (the pre-repair copy is kept for every boolean). |
 
@@ -414,4 +414,4 @@ What writing the document changed in my view: the three problems sit in differen
 
 ## 11. Maintenance
 
-A change to a phase's contract, to a constant named here or to an owner decision updates this file in the same PR (the daily docs-freshness check reads it). A new failure class gets a row in section 9 with its phase. Numbers tagged [run] are dated by their source and are not refreshed unless re-measured.
+A change to a phase's contract, to a constant named here or to an owner decision updates this file in the same PR (`tools/check_docs.py` guards only the index entry; nothing checks the claims). A new failure class gets a row in section 9 with its phase. Numbers tagged [run] are dated by their source and are not refreshed unless re-measured.
