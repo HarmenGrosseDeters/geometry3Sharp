@@ -3511,23 +3511,26 @@ namespace geometry3Sharp.Tests
         static DgmTileStore PlateauStore() => MineTestTerrain.FromFunction(2, (x, y) => x < 330 ? 114.0 : x > 380 ? 100.0 : 114.0 - 14.0 * (x - 330) / 50.0);
 
         /// <summary>
-        /// A belt that leaves a level stand 14 m above the ground and meets another belt 58 m away at the ground height cannot hold the 80 % clamp between those two pinned heights: the whole
-        /// drop used to land in the one step next to the stand (20.6 deg on the Hambach terrain). The unpinned vertices take the uniform slope instead.
+        /// A belt that leaves a level stand 14 m above the ground and meets another belt 75 m away at the ground height cannot hold the 80 % clamp between those two pinned heights: the whole
+        /// drop used to land in the one step next to the stand (20.6 deg on the Hambach terrain). The unpinned vertices take the uniform slope instead (14.8 deg here, 19.7 deg without).
         /// </summary>
         [Fact]
         public void BeltBetweenTwoPinnedHeights_ThatTheClampCannotJoin_TakesTheUniformSlope()
         {
             var store = PlateauStore();
             store.SetStandDisc("Bagger_1", new Vector2(320f, 1000f), 5.0);
-            var a = Line(320f, 1000f, 400f, 1000f);
-            var b = Line(400f, 1000f, 400f, 1400f);   // b starts where a ends: the joint at (400, 1000), on the flat at 100 m
+            var a = Line(320f, 1000f, 395f, 1000f);
+            var b = Line(395f, 1000f, 395f, 1400f);   // b starts where a ends: the joint at (395, 1000), on the flat at 100 m
             store.ProtectLine(a, "A"); store.ProtectLine(b, "B");
             TerrainPlanner.GradeBeltLine(store, a);
             double g = TerrainPlanner.MaxGradeDeg(store, a);
             Assert.True(g <= Limit, $"belt between the stand and the joint is at {g:F1} deg (limit {Limit:F1})");
         }
 
-        /// <summary> Two belts that end at one node on a hillside leave the same height at that node (no step in the profile), and both stay within the limit. </summary>
+        /// <summary>
+        /// Two belts that end at one node on a hillside: the node keeps the height the belt graded first left there when the second belt is graded (no step, no second height), both belts run level
+        /// through the 7 m pad, and both stay within the limit.
+        /// </summary>
         [Fact]
         public void BeltsMeetingAtANode_ShareOneHeight_AndStayWithinTheLimit()
         {
@@ -3536,12 +3539,12 @@ namespace geometry3Sharp.Tests
             var b = Line(900f, 1000f, 900f, 1400f);
             store.ProtectLine(a, "A"); store.ProtectLine(b, "B");
             TerrainPlanner.GradeBeltLine(store, a);
+            double nodeAfterA = store.SampleHeight(900.0, 1000.0);
             TerrainPlanner.GradeBeltLine(store, b);
-            double za = store.SampleHeight(900.0, 1000.0), zb = store.SampleHeight(900.0, 1000.0);
-            Assert.Equal(za, zb, 6);
-            // the first 6 m of both belts run level through the shared pad: the heights along each belt near the node differ by less than the grade over the metres
-            double zA = store.SampleHeight(894.0, 1000.0), zB = store.SampleHeight(900.0, 1006.0);
-            Assert.True(Math.Abs(zA - za) < 1.0 && Math.Abs(zB - za) < 1.0, $"pad: {zA:F2} / {zB:F2} against the node at {za:F2}");
+            Assert.Equal(nodeAfterA, store.SampleHeight(900.0, 1000.0), 3);   // grading B did not move the node: one height
+            // the first 6 m of both belts run level through the shared pad (the grade over 6 m would be 0.3 m at the limit, the hillside itself rises 1.8 m)
+            Assert.True(Math.Abs(store.SampleHeight(894.0, 1000.0) - nodeAfterA) < 0.3, "belt A pad");
+            Assert.True(Math.Abs(store.SampleHeight(900.0, 1006.0) - nodeAfterA) < 0.3, "belt B pad");
             Assert.True(TerrainPlanner.MaxGradeDeg(store, a) <= Limit, "belt A " + TerrainPlanner.MaxGradeDeg(store, a));
             Assert.True(TerrainPlanner.MaxGradeDeg(store, b) <= Limit, "belt B " + TerrainPlanner.MaxGradeDeg(store, b));
             Assert.Null(store.FirstUnrepairedLine());

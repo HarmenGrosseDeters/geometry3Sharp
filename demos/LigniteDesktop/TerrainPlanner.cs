@@ -349,11 +349,6 @@ namespace LigniteDesktop
         /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16). </summary>
         public const double BeltMaxGradeDeg = 16.0;
 
-        /// <summary>
-        /// Lays a belt line on a planum: a grade profile is fitted to the ground along <paramref name="line"/> (every 15 m, forward and backward clamped to 80 % of
-        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
-        /// Returns the tile indices that changed (the caller reports them to the viewport).
-        /// </summary>
         static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
         /// <summary> the point at arc length <paramref name="arc"/> back from the last point of the polyline; false if the polyline is not longer than that </summary>
         static bool PointAtArcFromEnd(List<Vector2> pts, double arc, out Vector2 p)
@@ -368,6 +363,11 @@ namespace LigniteDesktop
             return false;
         }
 
+        /// <summary>
+        /// Lays a belt line on a planum: a grade profile is fitted to the ground along <paramref name="line"/> (every 15 m, forward and backward clamped to 80 % of
+        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
+        /// Returns the tile indices that changed (the caller reports them to the viewport).
+        /// </summary>
         public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
@@ -380,12 +380,12 @@ namespace LigniteDesktop
             var z = new List<double>(n);
             var pinned = new List<bool>(n);
             for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
-            // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the first one graded fixes it) and run level through the 6 m pad that both corridors
+            // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors
             // share, so the two profiles join without a step; the pad ends 7 m from the joint, where the grade limit takes over
             const double JointPadM = 7.0;
             bool jStart = s.IsProtectedJoint(line, dense[0]), jEnd = s.IsProtectedJoint(line, dense[n - 1]);
-            if (jEnd && n >= 2) { double zj = s.JointZ(dense[n - 1], z[n - 1]); z[n - 1] = zj; pinned[n - 1] = true; if (PointAtArcFromEnd(dense, JointPadM, out Vector2 pe)) { dense.Insert(n - 1, pe); z.Insert(n - 1, zj); pinned.Insert(n - 1, true); } }
-            if (jStart && dense.Count >= 2) { double zj = s.JointZ(dense[0], z[0]); z[0] = zj; pinned[0] = true; if (PointAtArcFromEnd(Reversed(dense), JointPadM, out Vector2 ps)) { dense.Insert(1, ps); z.Insert(1, zj); pinned.Insert(1, true); } }
+            if (jEnd && n >= 2) { double zj = z[n - 1]; pinned[n - 1] = true; if (PointAtArcFromEnd(dense, JointPadM, out Vector2 pe)) { dense.Insert(n - 1, pe); z.Insert(n - 1, zj); pinned.Insert(n - 1, true); } }
+            if (jStart && dense.Count >= 2) { double zj = z[0]; pinned[0] = true; if (PointAtArcFromEnd(Reversed(dense), JointPadM, out Vector2 ps)) { dense.Insert(1, ps); z.Insert(1, zj); pinned.Insert(1, true); } }
             n = dense.Count;
             for (int pass = 0; pass < 2; ++pass) {
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
@@ -403,7 +403,7 @@ namespace LigniteDesktop
                 }
                 a = b;
             }
-            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0, beltOwn: line);
+            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
         }
 
         /// <summary>

@@ -576,7 +576,6 @@ namespace LigniteDesktop
             }            RegisterProtectedBelts(store);
         }
 
-        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
         /// <summary>
         /// A belt leaves its node towards its destination: leading route points that lie behind the node (the route search sometimes starts with a spur back over the incoming belt)
         /// are dropped, so two belts that meet at a node never run side by side with overlapping corridors (I2 at the joint: the first 25 m of such a spur made a 25 deg step).
@@ -597,6 +596,7 @@ namespace LigniteDesktop
         public static bool IsGroundBelt(ConveyorSegment seg)
             => seg.From != seg.To && seg.Points != null && seg.Points.Count >= 2 && !seg.Name.StartsWith("Beladegeraet") && !seg.Name.StartsWith("BSW ->");
 
+        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
         public void RegisterProtectedBelts(DgmTileStore store)
         {
             if (store == null) return;
