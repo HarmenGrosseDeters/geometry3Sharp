@@ -1064,9 +1064,10 @@ namespace LigniteDesktop
                 int y = (int)(kv.Key / 1_000_003L), x = (int)(kv.Key % 1_000_003L);
                 if (otherBelts != null && InKeepOut(otherBelts, x + 0.5, y + 0.5, BeltCorridorM)) {
                     // (at a joint of this belt the pad around the joint belongs to both belts, which take the same height there: no skipping within 9 m of it)
-                    bool atJoint = false;
-                    foreach (var jp in jointPts) if ((jp.X - x - 0.5f) * (jp.X - x - 0.5f) + (jp.Y - y - 0.5f) * (jp.Y - y - 0.5f) < 81f) { atJoint = true; break; }
-                    if (!atJoint) continue;
+                    // (the skip applies only around a joint, within 30 m: where belts merely cross, the later grading overwrites the earlier centreline and the repair restores it, as before)
+                    bool atJoint = false, nearJoint = false;
+                    foreach (var jp in jointPts) { float dd = (jp.X - x - 0.5f) * (jp.X - x - 0.5f) + (jp.Y - y - 0.5f) * (jp.Y - y - 0.5f); if (dd < 81f) atJoint = true; if (dd < 900f) nearJoint = true; }
+                    if (!atJoint && nearJoint) continue;
                 }
                 double d = Math.Sqrt(kv.Value.d2), zc = kv.Value.z;
                 int ty = y / TileSize, tx = x / TileSize;
