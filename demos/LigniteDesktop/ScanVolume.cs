@@ -282,4 +282,98 @@ namespace LigniteDesktop
             return max;
         }
     }
+
+    /// <summary>
+    /// The scan-to-surface check of the demo (button and MCP tool <c>scan_surface</c>): a drone scan of the current ground is simulated in real UTM coordinates
+    /// (the demo's store frame plus its UTM origin), or a thinned real laser scan (tools/lidar_ground_points.py) is read, and the surface paths of
+    /// <see cref="ScanVolume"/> are run on it and compared with an independent volume of the ground. Every row is a measurement, a failed path is a row with its status.
+    /// </summary>
+    public static class ScanSurvey
+    {
+        public sealed class Row
+        {
+            public string Path = "";
+            public string Status = "";
+            public int Triangles;
+            public double Seconds, VolumeM3, VolumeVsReference, RawP99M;
+            public string Note = "";
+        }
+
+        public sealed class Report
+        {
+            public double EastingOfWindow, NorthingOfWindow, SizeM, CellM, DatumZ, ReferenceVolumeM3, GridVolumeM3, GapAreaM2;
+            public int Points;
+            public string Source = "";
+            public List<Row> Rows = new List<Row>();
+        }
+
+        /// <summary> the largest window in cells: the wrap takes about 30 s for 660,000 points (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md) </summary>
+        public const int MaxCells = 250000;
+
+        /// <summary>
+        /// Simulated scan of <paramref name="ground"/> (height function in the store frame) in a window of the store, put into UTM by adding the origin; or, with
+        /// <paramref name="scan"/>, the given points (UTM) in the window (x0, y0 in UTM). <paramref name="reference"/> is the independent volume of the ground above the datum.
+        /// </summary>
+        public static Report Run(Func<double, double, double> ground, double originE, double originN, double x0, double y0, double size, double cell,
+            double noiseM, int seed, List<Vector3d> scan, string[] paths, Func<bool> cancel = null)
+        {
+            var w = new ScanVolume.Window(scan == null ? x0 + originE : x0, scan == null ? y0 + originN : y0, size, cell);
+            if (w.N * (long)w.N > MaxCells) throw new ArgumentException("the window has more than " + MaxCells + " cells: use a larger cell or a smaller window");
+            var rep = new Report { EastingOfWindow = w.X0, NorthingOfWindow = w.Y0, SizeM = size, CellM = cell, Source = scan == null ? "simulated drone scan" : "laser scan file" };
+            List<Vector3d> pts = scan;
+            double reference = double.NaN;
+            if (pts == null) {
+                Func<double, double, double> utm = (x, y) => ground(x - originE, y - originN);
+                pts = ScanVolume.SimulateScan(utm, w, noiseM, seed);
+            }
+            rep.Points = pts.Count;
+            double zmin = double.MaxValue;
+            foreach (Vector3d p in pts) zmin = Math.Min(zmin, p.z);
+            if (ground != null && scan == null) { double zm2 = double.MaxValue; for (double x = 0; x < size; x += cell) for (double y = 0; y < size; y += cell) zm2 = Math.Min(zm2, ground(w.X0 + x - originE, w.Y0 + y - originN)); zmin = Math.Min(zmin, zm2); }
+            rep.DatumZ = Math.Floor(zmin) - 10;
+            if (ground != null && scan == null) {
+                // independent reference: the ground function itself on a 1 m lattice (the scan sees it only at one point per cell)
+                double sum = 0; long cnt = 0;
+                for (double x = 0.5; x < size; x += 1.0) for (double y = 0.5; y < size; y += 1.0) { sum += ground(w.X0 + x - originE, w.Y0 + y - originN) - rep.DatumZ; cnt++; }
+                reference = sum / cnt * size * size;
+            }
+            ScanVolume.CellHeights(pts, w, out double[,] cz);
+            double grid = 0;
+            for (int i = 0; i < w.N; i++) for (int j = 0; j < w.N; j++) grid += (cz[i, j] - rep.DatumZ) * cell * cell;
+            rep.GridVolumeM3 = grid;
+            rep.ReferenceVolumeM3 = double.IsNaN(reference) ? grid : reference;
+            foreach (string path in paths) {
+                var row = new Row { Path = path };
+                try {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    DMesh3 mesh = null;
+                    if (path == "wrap") {
+                        var r = ScanVolume.WrapVolume(pts, w, rep.DatumZ, cancel: cancel);
+                        row.Status = r.Ok ? "ok" : r.Status + (string.IsNullOrEmpty(r.NotClean) ? "" : ": " + r.NotClean);
+                        row.Triangles = r.Mesh?.TriangleCount ?? 0; row.VolumeM3 = r.Volume; rep.GapAreaM2 = r.GapAreaM2;
+                        row.Note = "solid with datum base and walls; the offset makes it slightly high";
+                    } else {
+                        HeightGrid g = ScanVolume.CellGrid(cz, w);
+                        if (path == "greedy") mesh = ScanVolume.GreedyTin(g, 0.2);
+                        else if (path == "gridtin") mesh = ScanVolume.GridTin(g, 0.2);
+                        else if (path == "dual") { mesh = ScanVolume.DualContour(pts, w, 0.15, out double gap); rep.GapAreaM2 = gap; }
+                        else { row.Status = "unknown path"; rep.Rows.Add(row); continue; }
+                        row.Status = mesh == null ? "failed" : "ok";
+                        if (mesh != null) {
+                            row.Triangles = mesh.TriangleCount;
+                            row.VolumeM3 = ScanVolume.HeightFieldVolume(mesh, rep.DatumZ, out double foot, out int flipped);
+                            if (flipped > 0) row.Status = "flipped triangles: " + flipped;
+                            row.VolumeM3 *= (size * size) / foot;      // the TINs end half a cell inside the window: the mean height over the covered area times the window area
+                            row.RawP99M = ScanVolume.RawP99(mesh, pts, w);
+                            row.Note = path == "dual" ? "straight from the points; gaps filled" : "on the cell-mean grid, error bound 0.2 m against the grid nodes";
+                        }
+                    }
+                    sw.Stop(); row.Seconds = sw.Elapsed.TotalSeconds;
+                    row.VolumeVsReference = row.VolumeM3 / rep.ReferenceVolumeM3 - 1.0;
+                } catch (Exception ex) { row.Status = "exception: " + ex.Message; }
+                rep.Rows.Add(row);
+            }
+            return rep;
+        }
+    }
 }

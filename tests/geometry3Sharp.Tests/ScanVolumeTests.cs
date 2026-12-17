@@ -204,6 +204,41 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ScanSurvey_SimulatedScanOfTheGround_InUtm_GivesCleanRowsNearTheIndependentVolume()
+        {
+            Func<double, double, double> ground = (x, y) => 60 + 10 * Math.Sin(x / 21.0) * Math.Cos(y / 29.0) + 0.05 * x - (x > 100 && x < 160 && y > 80 && y < 140 ? 12 : 0);   // store frame: a rolling field with a stepped pit
+            var rep = ScanSurvey.Run(ground, E0, N0, 20, 20, 192, 3, 0.05, 11, null, new[] { "wrap", "greedy", "gridtin", "dual", "bogus" });
+            Assert.Equal(E0 + 20, rep.EastingOfWindow);
+            Assert.NotEqual(rep.GridVolumeM3, rep.ReferenceVolumeM3);      // the reference is the ground function on a 1 m lattice, not the grid of the scan points
+            Assert.True(Math.Abs(rep.GridVolumeM3 / rep.ReferenceVolumeM3 - 1) < 0.01);
+            Assert.Equal(5, rep.Rows.Count);
+            foreach (var row in rep.Rows.Where(r => r.Path != "bogus")) {
+                Assert.Equal("ok", row.Status);
+                Assert.True(row.Triangles > 0 && row.Seconds < 20, row.Path);
+                Assert.True(Math.Abs(row.VolumeVsReference) < 0.02, $"{row.Path}: {row.VolumeVsReference:P2} off the independent volume");
+            }
+            Assert.Equal("unknown path", rep.Rows[4].Status);
+            Assert.True(rep.Rows[3].RawP99M > 0 && rep.Rows[1].RawP99M > 0 && rep.Rows[3].RawP99M < 3, "the vertical error against the points is reported");
+        }
+
+        [Fact]
+        public void ScanSurvey_RefusesAWindowWithTooManyCells()
+        {
+            Assert.Throws<ArgumentException>(() => ScanSurvey.Run((x, y) => 0, E0, N0, 0, 0, 2000, 2, 0, 1, null, new[] { "wrap" }));
+        }
+
+        [Fact]
+        public void ScanSurvey_OnTheDemoStore_ScansTheCarvedPit()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var rep = ScanSurvey.Run((x, y) => store.SampleHeight(x, y), store.OriginEasting, store.OriginNorthing, 384, 384, 256, 4, 0.05, 1, null, new[] { "wrap", "dual" });
+            Assert.All(rep.Rows, r => Assert.Equal("ok", r.Status));
+            Assert.All(rep.Rows, r => Assert.True(Math.Abs(r.VolumeVsReference) < 0.02, $"{r.Path}: {r.VolumeVsReference:P2}"));
+            Assert.True(rep.ReferenceVolumeM3 > 0);
+        }
+
+        [Fact]
         public void HeightFieldPaths_GiveTheSameMeshInTheUtmFrameAndAfterATranslation()
         {
             var w = new ScanVolume.Window(E0, N0, 128, 4);

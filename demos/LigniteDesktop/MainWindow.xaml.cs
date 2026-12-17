@@ -1643,6 +1643,9 @@ namespace LigniteDesktop
             if (name == "compare_plans") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
             }
+            if (name == "scan_surface") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteScanMcpToolAsync(args));
+            }
             if (name == "reconcile_survey") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
             }
