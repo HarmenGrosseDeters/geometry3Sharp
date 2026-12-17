@@ -233,6 +233,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_THREADING_ARCHITECTURE.md](LIGNITE_THREADING_ARCHITECTURE.md) | Lignite desktop threading: 60 Hz Ego kinematics on copy-on-write terrain snapshots, background route planning with fixed-order commit, sim-thread perf census and the slow-job fixes it found |
 | [LIGNITE_EGO_AND_MODELS_NOTES.md](LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop Ego Mode controller, cab/chase cameras, in-house GLB 2.0 reader & 4-tier split, external model licence audit & Mint.gg kill-rule evaluation, and parametric procedural spreader upgrade |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
+| [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
 
 ---
 

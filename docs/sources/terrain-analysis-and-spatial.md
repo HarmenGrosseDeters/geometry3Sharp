@@ -357,3 +357,19 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 |---|---|
 | GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
 | Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>, retrieved 2026-12-16, archived at <https://web.archive.org/web/20261216191541/https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |
+
+---
+
+## Lignite demo surface textures, LiDAR, OSM & NRW groundwater calibration
+
+Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are downloaded at run time into `%LocalAppData%\G3Lignite\`.
+
+| Part | Source |
+|---|---|
+| Aerial photos of untouched ground: NRW digital orthophotos (DOP, JPEG 2000, 10 cm) | Geobasis NRW / Bezirksregierung Köln, OpenGeodata.NRW, licence *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`); downsampled (~1 m/texel) into app-data cache |
+| JPEG 2000 decoding at reduced resolution | CoreJ2K 2.4.2 (NuGet, port of JJ2000, BSD-style licence); demo project only, not the library |
+| Material colour maps for strata, dug and dumped ground | ambientCG (<https://ambientcg.com>), CC0 1.0; asset id stored next to cached file (`G3Lignite/materials/<slot>_source.txt`) |
+| Triplanar mapping with a second, larger scale against repetition | Ben Golus, *Normal Mapping for a Triplanar Shader*, 2017; implemented in the demo HLSL |
+| NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
+| Public NRW groundwater monitoring stations and 2020–2029 water levels (OpenHygrisC) | LANUV / LANUK NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
+| Hambach quarry outer boundary polygon (relation 2606647) | OpenStreetMap contributors via Overpass API, ODbL 1.0 (<https://www.openstreetmap.org/copyright>); cached at run time |

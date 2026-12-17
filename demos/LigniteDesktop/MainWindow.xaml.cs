@@ -179,7 +179,9 @@ namespace LigniteDesktop
             _loading = true;
             LoadNrwBtn.IsEnabled = false;
             try {
-                InstallStore(await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg))));
+                var loaded = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
+                InstallStore(loaded);
+                _ = LoadSurfaceTexturesAsync(loaded);
             } catch (Exception ex) {
                 Say("Fehler: " + ex.Message);
             } finally {
@@ -1631,6 +1633,7 @@ namespace LigniteDesktop
             if (!_init) return;
             Viewport.EnableTerrainShadowsAndAo = TerrainAoShadowCheck?.IsChecked != false;
             Viewport.ShowExactCutAtlas = CutAtlasCheck?.IsChecked != false;
+            Viewport.TexturesEnabled = TexturesCheck?.IsChecked != false;
         }
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
