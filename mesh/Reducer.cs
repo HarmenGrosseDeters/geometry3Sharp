@@ -32,7 +32,7 @@ namespace g3
 	public static class RdProf {
 		public static bool On; public static long[] T = new long[32]; public static long[] N = new long[32];
 		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16, SiSetup=19, SiQuery=20, SiCand=21, SiMatch=22, SiSep=23, SiFilter=24, SiHit=25, SiNew=26;
-		public static long spinNs = 0; public static int Ablate = 0;     // 1: candidate callback returns at once, 2: no filter call, 4: no grid query
+		public static long spinNs = 0; public static bool OldGridUpdate = false, NoCandCache = false; public static int Ablate = 0;     // 1: candidate callback returns at once, 2: no filter call, 4: no grid query
 		public static void Reset() { System.Array.Clear(T,0,T.Length); System.Array.Clear(N,0,N.Length); }
 		public static long Now() { return On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; }
 		public static void Add(int slot, long t0) { if (On) { T[slot] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; N[slot]++; } }
@@ -1935,7 +1935,7 @@ namespace g3
             // (triangles with a coordinate that is not finite are not checked: the exact tests need finite input)
             int gv = triangleGrid.VersionOf(tc);
             if (tc >= candVersion.Length) { int n = Math.Max(mesh.MaxTriangleID, tc + 1); Array.Resize(ref candVersion, n); Array.Resize(ref candState, n); }
-            if (localSiVerts != null || candVersion[tc] != gv || candState[tc] == 0) {      // (a local grid is not kept current for every move: no cache there)
+            if (RdProf.NoCandCache || localSiVerts != null || candVersion[tc] != gv || candState[tc] == 0) {      // (a local grid is not kept current for every move: no cache there)
                 candState[tc] = (byte)((is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) ? 2 : 1);
                 candVersion[tc] = gv;
             }
@@ -2021,10 +2021,20 @@ namespace g3
         // after a collapse: the triangles of the old one-rings (in gridRingTris) are gone or changed
         protected void update_triangle_grid(int vKeep)
         {
+            // (the two removed triangles leave the grid; the ones that stay keep their id, so their entry is updated in place when its cells do not change, which is
+            // most of them: no dictionary or list work. Same set of triangles and boxes as removing and inserting all of them)
+            if (RdProf.OldGridUpdate) {
+                foreach (int tid in gridRingTris)
+                    triangleGrid.Remove(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(vKeep))
+                    triangleGrid.Insert(tid, tri_box(tid));
+                return;
+            }
             foreach (int tid in gridRingTris)
-                triangleGrid.Remove(tid);
+                if (mesh.IsTriangle(tid) == false)
+                    triangleGrid.Remove(tid);
             foreach (int tid in mesh.VtxTrianglesFast(vKeep))
-                triangleGrid.Insert(tid, tri_box(tid));
+                triangleGrid.Update(tid, tri_box(tid));
         }
 
         void update_triangle_grid_local(int vKeep, int vKeep2)

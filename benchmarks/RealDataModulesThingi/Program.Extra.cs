@@ -141,19 +141,19 @@ static partial class Program
                 row[pre + "mo_ms_whole"] = sw.ElapsedMilliseconds;
                 ReduceJudge(input, moMesh, diag, pre + "mo_");
                 // our Reducer at the size meshoptimizer reached (same size, same input)
-                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true), ("redmid", false), ("redsafe_clean", true), ("redsafe_nocb", true), ("redsafe_nofilter", true), ("redsafe_noquery", true) }) {
+                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true), ("redmid", false), ("redsafe_clean", true), ("redsafe_oldgrid", true), ("redsafe_oldall", true) }) {
                     // TEMPORARY (#2229 profile): 3 repeats, the repeat with the least total time keeps its phase split; "redmid" = quadric optimum off (midpoint), an upper bound for the optimum solve
                     long best = long.MaxValue; DMesh3 bestMesh = null; long[] bt = null, bn = null;
                     for (int rep = 0; rep < 3; ++rep) {
                         DMesh3 m = new DMesh3(input);
                         RdProf.Reset(); RdProf.On = !name.StartsWith("redsafe_") && Environment.GetEnvironmentVariable("RDPROF_OFF") == null;
-                        RdProf.Ablate = name == "redsafe_nocb" ? 1 : name == "redsafe_nofilter" ? 2 : name == "redsafe_noquery" ? 4 : 0;
+                        RdProf.OldGridUpdate = name == "redsafe_oldgrid" || name == "redsafe_oldall"; RdProf.NoCandCache = name == "redsafe_oldall";
                         long t0 = Stopwatch.GetTimestamp();
                         var red = new Reducer(m) { PreventSelfIntersections = safe };
                         if (name == "redmid") red.MinimizeQuadricPositionError = false;
                         red.ReduceToTriangleCount(Math.Max(4, reached));
                         long el = Stopwatch.GetTimestamp() - t0;
-                        RdProf.On = false; RdProf.Ablate = 0;
+                        RdProf.On = false; RdProf.OldGridUpdate = false; RdProf.NoCandCache = false;
                         if (el < best) { best = el; bestMesh = m; bt = (long[])RdProf.T.Clone(); bn = (long[])RdProf.N.Clone(); }
                     }
                     row[pre + name + "_ms"] = (long)(best * 1000.0 / Stopwatch.Frequency); row[pre + name + "_us"] = (long)(best * 1e6 / Stopwatch.Frequency);
@@ -161,7 +161,7 @@ static partial class Program
                     for (int k = 0; k < sl.Length; ++k) { if (sl[k] == "") continue; row[pre + name + "_p_" + sl[k] + "_us"] = (long)(bt[k] * 1e6 / Stopwatch.Frequency); row[pre + name + "_n_" + sl[k]] = bn[k]; }
                     row[pre + name + "_n_done"] = bn[RdProf.Done]; row[pre + name + "_n_ign"] = bn[RdProf.Ign];
                     if (name == "red" || name == "redsafe") ReduceJudge(input, bestMesh, diag, pre + name + "_");
-                    else if (name == "redsafe_clean") row[pre + name + "_tris"] = bestMesh.TriangleCount;
+                    else { row[pre + name + "_tris"] = bestMesh.TriangleCount; row[pre + name + "_hash"] = MeshHash(bestMesh); }
                 }
             }
             // canary (known gain): a procedural sphere, the Reducer with an added 400 ns of spin per queue update; the neighbour-update phase must grow by (updates x 400 ns)
@@ -186,6 +186,17 @@ static partial class Program
     }
 
     static Vector3d _va, _vb, _vc;
+    // order-independent hash of the triangles (vertex positions by bits) of a mesh: equal for bit-identical results
+    static string MeshHash(DMesh3 m)
+    {
+        ulong h = 0;
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tr = m.GetTriangle(t); ulong th = 1469598103934665603UL;
+            foreach (int v in new[] { tr.a, tr.b, tr.c }) { Vector3d p = m.GetVertex(v); foreach (double d in new[] { p.x, p.y, p.z }) { th ^= (ulong)BitConverter.DoubleToInt64Bits(d); th *= 1099511628211UL; } }
+            h += th * 0x9E3779B97F4A7C15UL;
+        }
+        return h.ToString("x") + "_" + m.TriangleCount;
+    }
     static void ReduceJudge(DMesh3 input, DMesh3 res, double diag, string pre)
     {
         res = Compact(res);
