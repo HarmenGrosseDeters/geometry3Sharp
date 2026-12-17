@@ -40,7 +40,7 @@
     "approved_in": "#594"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.cs",
     "text": "wm = threshold_generalized(front_generalized_winding(i, m, stack));",
     "after": [
       "} else {",
@@ -50,7 +50,7 @@
     "approved_in": "#883"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.Winding.cs",
     "text": "throw new InvalidOperationException(\"ExactMeshBoolean: no fast-winding tree was built for open mesh \" + mesh);",
     "after": [
       "if (tree == null)",
