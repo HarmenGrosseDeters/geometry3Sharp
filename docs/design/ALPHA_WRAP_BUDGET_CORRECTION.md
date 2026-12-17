@@ -32,6 +32,10 @@ An independent Opus review of the first draft (the `f = 0.5` gate, option D) ret
 
 Why D2 and not A or B: A stops a refinement without knowing the work left and restarts several times; B's pilot is a full extra wrap with the same law failure; C is rejected by the census. D2 uses the cheap, over-coarse first pass as the pilot and caps the correction.
 
+## 4b. As built (PR 3015)
+
+Deviations from section 4, found in the implementation and the Opus review: (1) pass 1 is not stored whole; where pass 2 is rejected the first wrap is computed again (it is deterministic), so the callers read the internal state of that wrap, at the price of one more pilot wrap; (2) k2 snaps to 1 where the requested alpha is predicted within the tolerance, `N1 * k1^2 <= g * B`, not `<= B` (the law is approximate: a first test missed by 0.8 percent); (3) the point stop of pass 2 is `1.25 * g * B * (Steiner points per triangle of pass 1)`, a safety stop, and the acceptance on the count decides near it; `Counts["budget_pass2_stopped"]` reports it.
+
 ## 5. Interactions
 
 - `MaxAlphaCoarsening` applies to pass 1 as today; pass 2 is never coarser than pass 1.

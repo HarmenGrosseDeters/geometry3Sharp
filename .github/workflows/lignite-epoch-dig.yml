@@ -60,10 +60,12 @@ jobs:
       - name: Fetch the 2025 rasters (not committed, not uploaded)
         run: |
           # pinned to the versions the downloader was tested with (a failed install is loud, never a silent drift)
-          python3 -m pip install --quiet numpy==2.5.3 laspy==2.7.0 lazrs==0.9.0 tifffile==2026.12.12 imagecodecs==2026.11.11
-          { echo "python $(python3 --version)"; python3 -m pip list 2>/dev/null | grep -i -E '^(numpy|laspy|lazrs|tifffile|imagecodecs) '; } | tee -a "$GITHUB_STEP_SUMMARY"
+          # a venv: python3 -I (isolated) ignores the user site, where a plain pip install of the runner's python puts the packages
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.5.3 laspy==2.7.0 lazrs==0.9.0 tifffile==2026.12.12 imagecodecs==2026.11.11
+          { echo "python $("$RUNNER_TEMP/venv/bin/python" --version)"; "$RUNNER_TEMP/venv/bin/python" -m pip list 2>/dev/null | grep -i -E '^(numpy|laspy|lazrs|tifffile|imagecodecs) '; } | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/epochs"
-          python3 -I demos/LigniteDesktop/tools/epoch_rasters.py --out "$RUNNER_TEMP/epochs" --east0 321 --north0 5639 --km 6 --products bdom2025
+          "$RUNNER_TEMP/venv/bin/python" -I demos/LigniteDesktop/tools/epoch_rasters.py --out "$RUNNER_TEMP/epochs" --east0 321 --north0 5639 --km 6 --products bdom2025
       - name: Epoch dig on the real terrain
         shell: bash
         env:
