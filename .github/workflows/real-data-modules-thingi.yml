@@ -86,7 +86,7 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 8   # (owner 2026-12-16: one run must not take the whole runner pool; was 20)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
