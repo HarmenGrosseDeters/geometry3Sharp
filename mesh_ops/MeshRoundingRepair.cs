@@ -209,7 +209,7 @@ namespace g3
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
         /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
-        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is a double heuristic that only refuses (it never commits an edit). The decision is per edit; the rest of the repair continues, so a fold-free
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is in doubles and only refuses (it never commits an edit): the added down-facing area has to exceed the removed one by more than the rounding error of both sums, so a retriangulation that keeps the area is not refused. The decision is per edit; the rest of the repair continues, so a fold-free
         /// result costs no cut. Default false: output as before, bit for bit.
         /// </summary>
         public bool RejectFoldingEdits = false;
@@ -4917,29 +4917,35 @@ namespace g3
             return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
         }
 
-        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles)
-        static double DownArea(Triangle3d[] ts, out bool any)
+        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles); mag is the sum of the absolute products it was made from
+        // (the scale of the rounding error of the area, which cancels in a thin triangle)
+        static double DownArea(Triangle3d[] ts, out bool any, out double mag)
         {
             any = false;
+            mag = 0;
             double sum = 0;
             for (int i = 0; i < ts.Length; ++i) {
                 if (IsDownFacing(ref ts[i]) == false)
                     continue;
                 any = true;
-                sum -= 0.5 * ((ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y) - (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x));
+                double p = (ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y), q = (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x);
+                sum -= 0.5 * (p - q);
+                mag += 0.5 * (Math.Abs(p) + Math.Abs(q));
             }
             return sum;
         }
 
         // an edit adds down-facing area (RejectFoldingEdits): the added triangles have a down-facing one and more down-facing xy area than the removed ones, which
-        // keeps a sliver that was already down-facing from excusing a large new overhang
+        // keeps a sliver that was already down-facing from excusing a large new overhang. The areas are doubles: the added area has to exceed the removed one by
+        // more than the rounding error of both (16 units in the last place of the sum of the products they are made of), so a retriangulation that keeps the
+        // down-facing area (a flip of a flat bottom, at any coordinates) is not refused for the rounding of its two sums
         internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
         {
-            double a = DownArea(added, out bool anyAdded);
+            double a = DownArea(added, out bool anyAdded, out double magA);
             if (anyAdded == false)
                 return false;
-            double r = DownArea(removed, out bool anyRemoved);
-            return anyRemoved == false || a > r;
+            double r = DownArea(removed, out bool anyRemoved, out double magR);
+            return anyRemoved == false || a > r + 16 * 1.1102230246251565e-16 * (magA + magR);
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
