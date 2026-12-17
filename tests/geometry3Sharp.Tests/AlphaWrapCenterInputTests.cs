@@ -424,7 +424,11 @@ namespace geometry3Sharp.Tests
             var d2 = new Vector3d(0.4453871940548014, 0.7215400323407826, -0.166927226395584);
             var d = new Vector3d(d2.x, d2.y, -0.16692722639558402);
             Assert.True(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, d2));
-            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d, a, b, c, d));
+            // the exact signs themselves (a mutant that decides by a double determinant, in whichever reference point form, gets one of them wrong or zero); the first line pins the fixture
+            int sd = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z), sd2 = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d2.x, d2.y, d2.z);
+            Assert.NotEqual(sd, sd2);
+            Assert.Equal(-1, sd); Assert.Equal(0, sd2);
+            Assert.False(MeshAlphaWrap.OrientationChanged(a, b, c, d2, a, b, c, d2));
         }
 
         [Fact]
