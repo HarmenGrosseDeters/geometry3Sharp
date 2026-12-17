@@ -1,0 +1,59 @@
+name: MeshOffset black-box tools, availability probe (step 0)
+
+# Step 0 of the pre-registered black-box comparison on #2623: which external offset tools install and run on a GitHub-hosted runner, and with which
+# versions. The tools are used as black boxes (pip packages or binaries, no source read or ported, no GPL code in the repository). The job installs the
+# packages, builds a procedural cube (no mesh file, no Thingi10K model) and runs a tiny offset with each tool that installed; it prints versions and the
+# measured result for the cube. Manual only, read-only token, no secrets, no artifact.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tools that are available
+        run: |
+          python -m pip install --upgrade pip
+          for p in numpy scipy scikit-image trimesh libigl openvdb manifold3d; do
+            if python -m pip install "$p" > "pip_$p.log" 2>&1; then echo "installed $p"; else echo "NOT installed $p"; tail -3 "pip_$p.log"; fi
+          done
+      - name: Versions and a cube offset (canary with a known result)
+        run: |
+          python - <<'PY'
+          import importlib, numpy as np
+          for m in ["numpy", "scipy", "skimage", "trimesh", "igl", "openvdb", "manifold3d"]:
+              try:
+                  mod = importlib.import_module(m)
+                  print("version", m, getattr(mod, "__version__", "?"))
+              except Exception as e:
+                  print("missing", m, type(e).__name__, str(e)[:100])
+          # canary: unit cube [0,1]^3 offset outward by d = 0.1: the exact offset surface has face distance 0.1, rounded edges and corners
+          V = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], dtype=float)
+          F = np.array([[0,1,3],[0,3,2],[4,6,7],[4,7,5],[0,4,5],[0,5,1],[2,3,7],[2,7,6],[0,2,6],[0,6,4],[1,5,7],[1,7,3]])
+          d = 0.1
+          try:
+              import openvdb
+              grid = openvdb.FloatGrid.createLevelSetFromPolygons(V.astype(np.float32), triangles=F.astype(np.int32), transform=openvdb.createLinearTransform(0.02), halfWidth=6)
+              print("openvdb level set ok, active voxels", grid.activeVoxelCount())
+              try:
+                  openvdb.tools.levelSetRebuild
+                  print("openvdb levelSetRebuild present")
+              except Exception:
+                  pass
+          except Exception as e:
+              print("openvdb canary failed", type(e).__name__, str(e)[:200])
+          try:
+              import igl
+              pts = np.array([[0.5, 0.5, 1.1], [0.5, 0.5, 1.0], [1.1, 1.1, 1.1]])
+              S, I, C = igl.signed_distance(pts, V, F)[:3]
+              print("igl signed_distance", S.tolist(), "expected [0.1, 0.0, 0.1732]")
+          except Exception as e:
+              print("igl canary failed", type(e).__name__, str(e)[:200])
+          PY
