@@ -128,7 +128,7 @@ namespace geometry3Sharp.Tests
                     var pos = new Dictionary<int, Vector3d>(); foreach (int v in r.Mesh.VertexIndices()) pos[v] = r.Mesh.GetVertex(v); prev = pos;
                 }
                 stepMs.Sort(); its.Sort();
-                Assert.Equal(0, bad); Assert.True(its[20] <= 100, $"warm-started drag step needs {its[20]} iterations (measured 39)");
+                Assert.Equal(0, bad); Assert.True(its[20] <= 55, $"warm-started drag step needs {its[20]} iterations (measured 39; a cold start needs 67)");
                 Console.WriteLine($"LAND warm-started drag, 40 steps of 0.5 m: median {stepMs[20]:F0} ms (min {stepMs[0]:F0}, max {stepMs[39]:F0}), median {its[20]} iterations, {bad} steps not Success or not clean");
             }
             // the same drag with a budget of 5 iterations per step (the usual interactive use): time and distance of the final pose from the converged pose
