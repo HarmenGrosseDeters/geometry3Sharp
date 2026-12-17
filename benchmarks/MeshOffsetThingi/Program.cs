@@ -452,6 +452,27 @@ static class Program
             o2.Compute();
             if (o2.ProbeLastDc != null) { row["rp_resolve_moved"] = o2.ProbeResolveMoved; row["rp_resolve_maxmove_over_d"] = o2.ProbeResolveMaxMove / dd; row["rp_resolve_found2"] = o2.ProbeLastDc.SelfIntersectionsFound; row["rp_diag_dev_over_d"] = o2.BandDeviation / dd; row["rp_diag_unc"] = o2.UncertifiedTriangles; }
         } catch (Exception e) { row["rp_resolve_error"] = e.GetType().Name; }
+        // check 3 (#2623): knife-edge test. The result vertices are moved by a random vector of length 0.001 d (5 fixed seeds) and the band is certified again
+        // (MeshOffset.CertifyBand, same tolerance and split depth). Seed 0 is the unperturbed identity control (compared with the base row).
+        if (op.BandDeviation <= 0.145 * dd && op.Result != null && op.Result.TriangleCount <= 300000) {
+            double tol3 = op.BandTolerance > 0 ? op.BandTolerance : 0.5 * op.UsedCellSize;
+            for (int seed = 0; seed <= 5; ++seed) {
+                try {
+                    DMesh3 m = new DMesh3(op.Result);
+                    if (seed > 0) {
+                        var rnd = new Random(1000 + seed);
+                        foreach (int v in m.VertexIndices()) {
+                            Vector3d dir; double l;
+                            do { dir = new Vector3d(rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1, rnd.NextDouble() * 2 - 1); l = dir.Length; } while (l > 1 || l < 1e-6);
+                            m.SetVertex(v, m.GetVertex(v) + (0.001 * dd / l) * dir);
+                        }
+                    }
+                    double dev3; int unc3;
+                    bool ok3 = MeshOffset.CertifyBand(input, m, signedDistance, tol3, out dev3, out unc3, op.MaxBandSplitDepth);
+                    row["pt" + seed + "_dev_over_d"] = dev3 / dd; row["pt" + seed + "_unc"] = unc3; row["pt" + seed + "_ok"] = ok3;
+                } catch (Exception e) { row["pt" + seed + "_error"] = e.GetType().Name; }
+            }
+        }
         run("base", (o) => { }, 0);
         run("i1", (o) => o.ProbeQefMargin = 0.001, 0);
         run("i2", (o) => o.ProbeNoAreaFloor = true, 0);
