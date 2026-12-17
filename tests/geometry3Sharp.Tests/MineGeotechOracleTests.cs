@@ -1698,13 +1698,44 @@ namespace geometry3Sharp.Tests.LockingStudy
             double expected = gamma * (42.0 / M(Elo) + 8.0 / M(Ehi));   // integral of (H - z) over [0, 6] is 42, over [6, 10] is 8
             Console.WriteLine($"S26 layered {mode} contrast {contrast}: top settlement {r.MaxDisplacementM:E4} expected {expected:E4} ratio {r.MaxDisplacementM / expected:F4} it {r.Iterations}");
             Assert.InRange(r.MaxDisplacementM / expected, 0.98, 1.02);
+            Assert.True(r.Iterations <= (mode == "mix" ? 60 : 10), $"iteration bound (review 3e50ffe3: an arithmetic instead of harmonic mean of the bulk modulus gives 77 iterations at contrast 10): {r.Iterations}");
+        }
+
+        // Review 3e50ffe3 (mutant X4: strain-side projection removed survived every test): phi > 0 mixed run on a small slope. With phi = 0 the strain-side projection has no effect (docs 26.7), so this case is the only one that sees it. Reference pins are regression values of this implementation, not an oracle.
+        static (double f, int it, bool ok) RunPhi(string mode, double scale)
+        {
+            var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(10.0, 30.0, 1.0, 5.0, 8.0, 4, 8);
+            if (scale != 1.0) for (int i = 0; i < mesh.Vertices.Count; ++i) mesh.Vertices[i] = mesh.Vertices[i] * scale;
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0 / scale, 5.0, 15.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 4000, 1e-3, 0.01, false, 50.0, 4, volumetricAverage: mode == "avg", nodalVolumetric: mode == "mix");
+            return (r.StrengthReductionFactor, r.Iterations, r.Ok);
+        }
+
+        [Fact]
+        public void Section26_PhiPositive_MixedElement_ConvergesNearTheStandardOne_AndIsDeterministic()
+        {
+            var std = RunPhi("std", 1.0); var mix = RunPhi("mix", 1.0); var mix2 = RunPhi("mix", 1.0);
+            Console.WriteLine($"S26 phi15 std F {std.f:R} ({std.it} it) mix F {mix.f:R} ({mix.it} it)");
+            Assert.True(std.ok && mix.ok);
+            Assert.Equal(mix.f, mix2.f);                  // repeated run: bit-identical
+            Assert.Equal(mix.it, mix2.it);
+            Assert.InRange(mix.f / std.f, 0.9, 1.1);      // coarse mesh: same physics within 10 %
+            Assert.InRange(mix.f, 0.83, 0.85);            // regression pin of this implementation (0.83984375 at head 3e50ffe3 + tests; bisection steps are 0.01), not an oracle: kills a perturbed strain-side projection
+        }
+
+        [Fact]
+        public void Section26_PhiPositive_MixedElement_IsInvariantUnderPowerOfTwoScaling()
+        {
+            var a = RunPhi("mix", 1.0); var b = RunPhi("mix", 2.0); var c = RunPhi("mix", 0.5);   // lengths x2^k with gamma / 2^k keeps every stress and the factor
+            Console.WriteLine($"S26 phi15 scaling: F {a.f:R} (x1) {b.f:R} (x2) {c.f:R} (x0.5)");
+            Assert.Equal(a.f, b.f);
+            Assert.Equal(a.f, c.f);
         }
 
         // Section 26.3 (registered before the hook existed): the locking canary with an exact divergence-free cubic field prescribed on the whole box surface. Predictions P1-P3 are judged in the docs, the test prints and checks convergence.
-        [Trait("Category", "Nightly")]
         [Theory]
         [InlineData(4)]
-        [InlineData(8)]
+        [InlineData(8, Skip = "12 s: run by hand with the Skip removed (review 3e50ffe3: only the 4-cell case, 0.4 s, is part of the quick tier)")]
         public void Section26_LockingCanary_ExactDivergenceFreeCubicField(int cells)
         {
             const double c0 = 1e-3;
