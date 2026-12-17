@@ -50,17 +50,52 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, bad);
         }
 
-        // Finding (issue 3000 part 2): a cutter side face exactly in a chunk seam plane. Characterisation: today the exact path falls back to the grid; when the finding is fixed this
-        // test fails and the assertion flips (and the known-fall-back allowance in Sequence_KeepsEveryInvariant goes).
+        static LigniteCut SeamFaceCut(LignitePatchWorld w, double offset)
+        {
+            double v = 22 * 16 + 0.5 + offset;
+            return w.FA.Apply(new LigniteCut("seam-face", 20 * 16 + 0.75, v, Math.PI / 2, Math.PI / 2, Math.PI / 2, 3, 20, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, v) - 4, 10, 1.0));
+        }
+
+        // #3003 defect 1 (owner decision 2026-12-17): a cutter face exactly in a chunk seam plane leaves a one-sided wall (the chunk that is not cut keeps its wall, which now faces the
+        // void). The seam comparison accepts it when the larger side's wall is unchanged by the cut, the smaller side's vertices lie in it and the cutter has a face in that plane.
         [Fact]
-        public void Finding_CutterFaceOnSeamPlane_FallsBackToTheGrid()
+        public void CutterFaceOnSeamPlane_IsExact_AndAgreesWithTheIndependentDifference()
+        {
+            var w0 = World(); var before = w0.Store;
+            var s = before.Clone(); s.DigMode = DigMode.ExactBoolean;
+            var cs = SeamFaceCut(w0, 0.0);
+            s.Carve(cs.Px, cs.Py, cs.Axis, cs.Lo, cs.Hi, cs.RIn, cs.ROut, cs.FloorZ, cs.Window, cs.TanB, out _);
+            var rec = s.DigLog[^1];
+            Assert.False(rec.FellBack, rec.Reason);
+            Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
+            Assert.True(s.EnsureExactWorld().OneSidedWallPairs >= 3, "the cut leaves one-sided walls on the seam planes");
+            Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+            var verdict = LigniteCutOracle.Run(World().Store, SeamFaceCut(World(), 0.0));
+            Assert.True(verdict.Ok, verdict.ToString());
+        }
+
+        // switching the rule off gives back the old behaviour (the fall-back), so the test above sees the rule and nothing else
+        [Fact]
+        public void CutterFaceOnSeamPlane_FallsBackWithoutTheRule()
+        {
+            ExactDigWorld.AcceptOneSidedSeamWall = false;
+            try {
+                var w = World();
+                var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, 0.0));
+                Assert.True(verdict.Record.FellBack);
+                Assert.Contains("seam mismatch", verdict.Record.Reason);
+            } finally { ExactDigWorld.AcceptOneSidedSeamWall = true; }
+        }
+
+        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        [Theory]
+        [InlineData(-1e-12)]
+        [InlineData(-1e-9)]
+        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
         {
             var w = World();
-            double v = 22 * 16 + 0.5;
-            var c = w.FA.Apply(new LigniteCut("seam-face", 20 * 16 + 0.75, v, Math.PI / 2, Math.PI / 2, Math.PI / 2, 3, 20, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, v) - 4, 10, 1.0));
-            var verdict = LigniteCutOracle.Run(w.Store, c);
-            Assert.NotNull(verdict.Record);
-            Assert.True(verdict.Record.FellBack, "the finding appears fixed: " + verdict);
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
+            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
             Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 

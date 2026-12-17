@@ -1438,8 +1438,8 @@ namespace LigniteDesktop
         /// difference is a crack or an overlap in the ground. A vertex of a non-seam face that only touches the plane (a cutter edge lying on it whose solid side is
         /// in one chunk only) is no seam vertex: the other chunk has no material there.
         /// </summary>
-        /// <summary> EXPERIMENT (draft, #3003): accept a seam pair whose faces differ only by a one-sided wall (see <see cref="SeamsAgreeWorld"/>). Default off. </summary>
-        public static bool AcceptOneSidedSeamWall = false;
+        /// <summary> Accept a seam pair whose faces differ only by a one-sided wall (see <see cref="SeamsAgreeWorld"/>). Default on (owner decision 2026-12-17, #3003); false restores the strict comparison (A/B runs, tests). </summary>
+        public static bool AcceptOneSidedSeamWall = true;
 
         public static bool SeamsAgree(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail) => SeamsAgreeStrict(a, b, xAxis, v, out detail);
 
