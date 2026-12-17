@@ -12,9 +12,9 @@ namespace geometry3Sharp.Tests
     public class AlphaWrapCenterInputTests
     {
         // a sphere and a box on it, on a grid of 2^-20 so that translations by multiples of 2^10 add no rounding to the input
-        static DMesh3 Model(double scale = 1.0)
+        static DMesh3 Model(double scale = 1.0, int edgeVertices = 8)
         {
-            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 40.0 * scale, EdgeVertices = 8 }.Generate().MakeDMesh();
+            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 40.0 * scale, EdgeVertices = edgeVertices }.Generate().MakeDMesh();
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(36 * scale, 0, 0), new Vector3d(16 * scale, 16 * scale, 16 * scale)) }.Generate().MakeDMesh();
             MeshEditor.Append(input, box);
             double g = scale * Math.Pow(2, -20);
@@ -101,6 +101,52 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(inexact > 0, "non-vacuous: some vertex has an inexact sum");
             Assert.Equal(0, inexactInputPoints);
+        }
+
+        // the real-data one-ulp differences (#2965 follow-up, run 49926621328: Wrap(P) against Wrap(C) + T, both with the library default): where the input is not near the origin its own lattice
+        // shift S_C is not zero, so the benchmark's C result is moved back twice, fl(fl(c + S_C) + T), and the P result once, fl(c + S_C + T): a double rounding, which differs from the single one
+        // only when the first rounding lands on a tie of the second (about 1 in 2^11 coordinates). c is the result in the centred frame (CenterInput false on the exactly moved input)
+        [Theory]
+        [InlineData(300.0, 70.0, -90.0)]
+        [InlineData(-210.0, 130.0, 95.0)]
+        public void OneUlpDifferences_AreTheDoubleRoundingOfTheMoveBackAtTies(double cx, double cy, double cz)
+        {
+            DMesh3 m = Moved(Model(1.0, 30), new Vector3d(cx, cy, cz));
+            var T = new Vector3d(350208.0, 5650432.0, 1024.0);
+            DMesh3 pIn = Moved(m, T);
+            var wC = new MeshAlphaWrap(m) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
+            var wP = new MeshAlphaWrap(pIn) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1 };
+            Vector3d sC = wC.plan_centering(), sP = wP.plan_centering();
+            Assert.True(sC.x != 0 || sC.y != 0 || sC.z != 0, "C must have a lattice shift of its own");
+            Assert.True(wC.Compute()); Assert.True(wP.Compute());
+            DMesh3 rC = wC.Result, rP = wP.Result;
+            // the centred frame: the input moved by S_C exactly, wrapped without centering
+            var cIn = new DMesh3(m, false);
+            foreach (int v in cIn.VertexIndices()) cIn.SetVertex(v, cIn.GetVertex(v) - sC);
+            var wc = new MeshAlphaWrap(cIn) { RelativeAlpha = 150, RelativeOffset = 600, MaxThreads = 1, CenterInput = false };
+            Assert.True(wc.Compute());
+            DMesh3 c = wc.Result;
+            Assert.Equal(c.MaxVertexID, rC.MaxVertexID); Assert.Equal(c.MaxVertexID, rP.MaxVertexID);
+            int differing = 0, predicted = 0, coords = 0;
+            foreach (int v in c.VertexIndices()) {
+                Vector3d cv = c.GetVertex(v), pw = rP.GetVertex(v), cw = rC.GetVertex(v);
+                bool diff = false, pred = false;
+                for (int k = 0; k < 3; ++k) {
+                    double single = cv[k] + (sC[k] + (sP[k] - sC[k]));            // S_P = S_C + T when the lattice shifts are translation consistent
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(sC[k] + T[k]), BitConverter.DoubleToInt64Bits(sP[k]));
+                    double once = cv[k] + sP[k], twice = (cv[k] + sC[k]) + T[k];
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(once), BitConverter.DoubleToInt64Bits(pw[k]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(cw[k]), BitConverter.DoubleToInt64Bits(cv[k] + sC[k]));
+                    ++coords;
+                    if (BitConverter.DoubleToInt64Bits(twice) != BitConverter.DoubleToInt64Bits(pw[k])) pred = true;
+                    if (BitConverter.DoubleToInt64Bits(cw[k] + T[k]) != BitConverter.DoubleToInt64Bits(pw[k])) diff = true;
+                    _ = single;
+                }
+                if (diff) ++differing; if (pred) ++predicted;
+                Assert.Equal(pred, diff);   // the observed difference at a vertex is exactly the double rounding's
+            }
+            Assert.True(coords > 20000, "coords " + coords);
+            Assert.True(differing > 0, $"non-vacuous: {differing} of {c.VertexCount} vertices differ ({coords} coordinates)");
         }
 
         // without centering the same translates give other wraps (the reason of the option; kills a CenterInput that does nothing)
