@@ -49,6 +49,7 @@ namespace geometry3Sharp.Tests
         /// Apply() adds the call). Work that no phase times is missing in EVERY run; a stall of the runner or a pause between two phases (46 ms
         /// on a loaded net48 leg, #2668, after the untimed warm-up run) is in one run only. So a run that misses is repeated up to
         /// <paramref name="extraRuns"/> times with a fresh instance; the check passes when one run adds up, and fails with all gaps otherwise.
+        /// Rule (owner 2026-12-17, same principle as the allocation checks' least-of-5): the LEAST gap of up to 3 runs (the first plus 2 repeats) must be inside the tolerance <c>Count + 2</c>; the tolerance is unchanged.
         /// </summary>
         internal static void AssertPhasesAddUp(MeshRobustRepair first, long total, Func<MeshRobustRepair> again, int extraRuns = 2)
         {
