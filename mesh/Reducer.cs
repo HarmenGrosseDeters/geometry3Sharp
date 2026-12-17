@@ -30,8 +30,8 @@ namespace g3
     /// </summary>
 	/// <summary> TEMPORARY (#2229 profile, not for master): phase ticks of the Reducer </summary>
 	public static class RdProf {
-		public static bool On; public static long[] T = new long[24]; public static long[] N = new long[24];
-		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16;
+		public static bool On; public static long[] T = new long[32]; public static long[] N = new long[32];
+		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16, SiSetup=19, SiQuery=20, SiCand=21, SiMatch=22, SiSep=23, SiFilter=24, SiHit=25, SiNew=26;
 		public static long spinNs = 0;
 		public static void Reset() { System.Array.Clear(T,0,T.Length); System.Array.Clear(N,0,N.Length); }
 		public static long Now() { return On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; }
@@ -1815,6 +1815,7 @@ namespace g3
         {
             if (SelfIntersectionUnionQuery == false && a2 < 0)
                 return collapse_creates_intersection_per_triangle(a, b, vKeep, newPos);
+            long sS = RdProf.Now();
             gridRingTris.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
             foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
@@ -1852,8 +1853,7 @@ namespace g3
                         return true;
                 }
             }
-            if (newTris.Count == 0)
-                return false;
+            if (newTris.Count == 0) { RdProf.Add(RdProf.SiSetup, sS); return false; }
             // against the rest: one grid query with the union of the new triangles' boxes, then for each candidate
             // the new triangles whose query would have returned it (TriangleHashGrid.QueryMatches, the grid's own
             // test against the stored box). These are exactly the pairs
@@ -1874,7 +1874,10 @@ namespace g3
                 ensure_local_si_covers(ref union);
             siHit = false;
             if (siCandidate == null) siCandidate = si_candidate;
+            RdProf.Add(RdProf.SiSetup, sS); sS = RdProf.Now();
+            if (RdProf.On) RdProf.N[RdProf.SiNew] += newTris.Count;
             triangleGrid.Query(union, siCandidate);
+            RdProf.Add(RdProf.SiQuery, sS);
             return siHit;
         }
 
@@ -1914,26 +1917,32 @@ namespace g3
         {
             // (the query has tested the closed boxes. AxisAlignedBox3d.Intersects, which is open, must not
             // be used here: flat boxes of triangles in one axis plane never overlap by it)
-            if (siHit || gridRingTris.Contains(tc) || mesh.IsTriangle(tc) == false) return;
+            long cS = RdProf.Now(); if (RdProf.On) RdProf.N[RdProf.SiCand]++;
+            if (siHit || gridRingTris.Contains(tc) || mesh.IsTriangle(tc) == false) { RdProf.Add(RdProf.SiCand, cS); return; }
             Index3i ic = mesh.GetTriangle(tc);
             Triangle3d C = new Triangle3d(mesh.GetVertex(ic.a), mesh.GetVertex(ic.b), mesh.GetVertex(ic.c));
             // (triangles with a coordinate that is not finite are not checked: the exact tests need finite input)
-            if (is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) return;
+            if (is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) { RdProf.Add(RdProf.SiCand, cS); return; }
             ic = pair_ids(ic);
             for (int i = 0; i < siNewTris.Count && siHit == false; ++i) {
                 if (triangleGrid.QueryMatches(tc, ref gridNewBoxes[i]) == false)
                     continue;
+                if (RdProf.On) RdProf.N[RdProf.SiMatch]++;
                 // candidates without a shared vertex: first the edge lines of the new triangle, kept for this collapse
                 // (most such candidates are separated by them: long slivers of reduced plates, docs/research/
                 // TRI_TRI_CANDIDATE_PAIRS_2026-11.md); then the filter and the exact test
                 Index3i ia = siNewIds[i];
                 if (ia.a != ic.a && ia.a != ic.b && ia.a != ic.c && ia.b != ic.a && ia.b != ic.b && ia.b != ic.c
-                    && ia.c != ic.a && ia.c != ic.b && ia.c != ic.c && gridNewEdges[i].Separates(ref C))
-                    continue;
+                    && ia.c != ic.a && ia.c != ic.b && ia.c != ic.c && gridNewEdges[i].Separates(ref C)) {
+                    if (RdProf.On) RdProf.N[RdProf.SiSep]++;
+                    continue; }
                 Triangle3d A = siNewTris[i];
-                if (TriangleTriangleFilter.IntersectsBeyondSharedNeighbours(ia, ref A, ic, ref C))
-                    siHit = true;
+                long fT = RdProf.Now();
+                bool fHit = TriangleTriangleFilter.IntersectsBeyondSharedNeighbours(ia, ref A, ic, ref C);
+                RdProf.Add(RdProf.SiFilter, fT);
+                if (fHit) { siHit = true; if (RdProf.On) RdProf.N[RdProf.SiHit]++; }
             }
+            RdProf.Add(RdProf.SiCand, cS);
         }
 
         // (tests) the check with one grid query per new triangle, as before the union query: the same answer
