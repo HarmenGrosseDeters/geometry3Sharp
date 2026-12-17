@@ -3683,9 +3683,11 @@ namespace geometry3Sharp.Tests
         public void TypedJoints_EqualDropAndClearance_AreHonoured()
         {
             // 1 = pinned head at 100; 2 = tail whose ground is 100: the drop must be 1.5..3 m, so the tail goes down to 98.5
-            var g = new double[] { 0, 100, 100, 100, 100, 100, 100 };
+            var g = new double[] { 0, 100, 100, 100, 100, 100, 100, 104, 100, 100, 90 };
             var cons = new List<NetworkHeights.Constraint> {
                 NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Drop(1, 2, 1.5, 3.0),
+                // 7 pinned at 104 and one node with 8 (ground 100): 8 must take 104; 9 pinned at 100 drops onto 10 whose ground is 10 m lower: at most 3 m, so 97
+                NetworkHeights.Constraint.Pin(7, 104.0), NetworkHeights.Constraint.Equal(7, 8), NetworkHeights.Constraint.Pin(9, 100.0), NetworkHeights.Constraint.Drop(9, 10, 1.5, 3.0),
                 // 3 = upper belt at a crossing with 4 = lower belt, both pinned at their ground heights 100 and 100 by other constraints: clearance 5 is infeasible with both pinned, feasible with only the lower pinned
                 NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0),
                 // 5 and 6 are one node: equal heights although their grounds differ
@@ -3697,6 +3699,8 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Z[3] - r.Z[4] >= 5.0 - Eps, $"clearance {r.Z[3] - r.Z[4]:F3}");
             Assert.Equal(100.0, r.Z[4], 9);
             Assert.Equal(r.Z[5], r.Z[6], 9);
+            Assert.Equal(104.0, r.Z[8], 9);
+            Assert.Equal(97.0, r.Z[10], 7);
             Assert.InRange(r.Z[5], 100.0 - Eps, 104.0 + Eps);
             // an upper belt whose ground is far above the lower belt stays where it is: the clearance is a minimum, not an exact distance
             var far = NetworkHeights.Solve(new double[] { 0, 120.0, 100.0 }, new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(2, 100.0), NetworkHeights.Constraint.Clearance(1, 2, 5.0) });
