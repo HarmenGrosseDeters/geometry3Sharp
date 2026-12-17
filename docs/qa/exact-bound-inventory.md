@@ -73,10 +73,10 @@ rule; **S** speed or strategy only.
 
 | Bound | file:line | Claim | Coverage | Mutant killed by |
 |---|---|---|---|---|
-| front_side / plane_side / plane_side_abs / orient3d_filtered (EB-1..5), F | `ExactMeshBoolean.cs:4237-4289`, `:5137-5168` | 1e-14 mag and Shewchuk-form bounds | EBA-derived (plane_side_abs margin 1 + 2u: nothing to spare) | EBA anchor and derivation |
-| widened, negative_volume (EB-6, EB-7), D | `ExactMeshBoolean.cs:1332`, `:1824` | enclosures | EBA-derived (F1 fixed #1347) | EBA |
-| Conversions, norm, boundary_bound, far_term, piece_diameter, carry_length (RC-1..8) | `ExactPoint3.cs:106`, `ExactMeshBoolean.cs:2716-3406`, `:5226` | rounding factors | EBA-derived / checked (F4 fixed #1350) | EBA |
-| Antipodal sum `tol = 16 (ea + eb + 1e-15 + dir)`, `4 tol / hypot`; 20 attempts then 0.5, D, T | `ExactMeshBoolean.cs:5187-5243` | the winding of open input is decided outside the tolerance band | Design doc only ("taken generously"); tests `ExactBooleanOpenInputTestsAntipodal` | **#1587**: a piece within ~1e-8 of an open edge is read as outside, silently (section 6) |
+| front_side / plane_side / plane_side_abs / orient3d_filtered (EB-1..5), F | `ExactMeshBoolean*.cs` | 1e-14 mag and Shewchuk-form bounds | EBA-derived (plane_side_abs margin 1 + 2u: nothing to spare) | EBA anchor and derivation |
+| widened, negative_volume (EB-6, EB-7), D | `ExactMeshBoolean*.cs` | enclosures | EBA-derived (F1 fixed #1347) | EBA |
+| Conversions, norm, boundary_bound, far_term, piece_diameter, carry_length (RC-1..8) | `ExactPoint3.cs:106`, `ExactMeshBoolean*.cs` | rounding factors | EBA-derived / checked (F4 fixed #1350) | EBA |
+| Antipodal sum `tol = 16 (ea + eb + 1e-15 + dir)`, `4 tol / hypot`; 20 attempts then 0.5, D, T | `ExactMeshBoolean*.cs` | the winding of open input is decided outside the tolerance band | Design doc only ("taken generously"); tests `ExactBooleanOpenInputTestsAntipodal` | **#1587**: a piece within ~1e-8 of an open edge is read as outside, silently (section 6) |
 | BoundaryTree, L2 carry, projection prefilters | `ExactMeshBoolean.cs` (antipodal_tree_value, carry_bound, pierce_prefilter) | analytic remainder and rounding pads | read (EBA section 5); tests | not known |
 | Arrangement plane_value, orient2d_approx, order_key, merge_points, incircle_approx, along_approx, BoxGrid2 pad (AR-4..14), F | `ExactMeshArrangement.cs:809-2846` | approximate predicates with exact fallback | EBA-derived | EBA |
 | planes_approx, segment_point (quotients), segment_hits slack 1e-9, F | `ExactMeshArrangement.cs` | quotient error bounds | read only (division is outside `fpbound.py`) | not known |
@@ -139,7 +139,7 @@ rule; **S** speed or strategy only.
 | ExactTriangulation2 legalize `++guard < 10000` | `ExactTriangulation2.cs:152-169` | silent: the stack is cleared, the result may not be Delaunay | tests |
 | ExactTriangulation2 constraint and flip limits | `ExactTriangulation2.cs:318-321`, `:421-424` | throws | tests |
 | ExactPlanarSimplify link walk, ear clip, work queue | `ExactPlanarSimplify.cs:262-267`, `:424`, `:477-520` | null / false (no simplification) | structural |
-| ExactMeshBoolean ray winding 200 attempts | `ExactMeshBoolean.cs:4712`, `:4802` | throws | tests |
+| ExactMeshBoolean ray winding 200 attempts | `ExactMeshBoolean*.cs` | throws | tests |
 | ExactMeshArrangement MaxPieces, MaxPlaneCandidates 8 | `ExactMeshArrangement.cs:1255`, `:1373`, `:2196-2217` | Budget status; equal planes left unmerged (handled as distinct) | tests |
 | ExactMeshGeodesicDistance MaxWindows | `ExactMeshGeodesicDistance.cs:44`, `:368` | WindowLimit status | tests |
 | DMeshAABBTree midpoint split (outside the scope, for completeness) | `spatial/DMeshAABBTree.cs` | - | Z3 `split_termination.py` |

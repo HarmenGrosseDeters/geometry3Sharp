@@ -82,7 +82,7 @@ removed). That loss is by design (owner decision 2026-11-16) and is not a separa
 
    Either way the component removed is the whole result.
 4. Nothing is left to be degenerate or to intersect, so `RoundingClean` is true and `Compute()` returns Success with
-   0 triangles (`ExactMeshBoolean.cs:707`).
+   0 triangles (`ExactMeshBoolean*.cs`).
 
 Both tests use the largest component as the scale reference (`sizeAreaC`, `maxLengthC`, `MeshRoundingRepair.cs:810`).
 In the nested family that is the very component that gets removed, so the result is empty. Its thickness is about 64
