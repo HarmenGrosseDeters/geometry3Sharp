@@ -124,7 +124,7 @@ namespace geometry3Sharp.Tests
             Assert.All(lim.Dump, d => Assert.True(d.VolumeBankM3 <= 2e7 + 1e-6));
         }
 
-        [Fact]
+        [Fact, Trait("Category", "Slow")] // Slow (about 5.5 s): two 200-year runs with the Darcy shore section, the only way to see the storage effect on the fill year
         public void Aquifer_StoresTheExchange_MoreStorageMeansMoreLossAndALaterFill()
         {
             var basin = Reference();

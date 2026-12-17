@@ -118,6 +118,7 @@ namespace TetCdtReference
             if (pts.Any(q => !q.W.IsOne)) throw new ArgumentException("integer input points only");
             foreach (var t in tris)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > Recovery.Deadline) throw new DeadlineExceeded("PLC check");
                 var f = MakeFacet(pts, t);
                 Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
                 BigInteger nx = f.E.X - a.X, ny = f.E.Y - a.Y, nz = f.E.Z - a.Z;

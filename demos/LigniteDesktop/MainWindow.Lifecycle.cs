@@ -50,7 +50,7 @@ namespace LigniteDesktop
                 UpdateLifecycleUi(_lastLifecycleReport);
             }
             if (showLake && _lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0) {
-                int yr = Math.Clamp((int)Math.Round(PitLakeYearSlider?.Value ?? 20.0), 0, _lastLifecycleReport.LakeSteps.Count);
+                int yr = Math.Clamp((int)Math.Round(PitLakeYearSlider?.Value ?? 40.0), 0, _lastLifecycleReport.LakeSteps.Count);
                 double levelZ = yr == 0
                     ? _lastLifecycleReport.PitFloorZ
                     : _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ;
@@ -78,7 +78,7 @@ namespace LigniteDesktop
             if (args["showSubsidence"] != null && ShowSubsidenceCheck != null)
                 ShowSubsidenceCheck.IsChecked = args["showSubsidence"].GetValue<bool>();
             RefreshLifecycleOverlays();
-            int yr = (int)Math.Round(PitLakeYearSlider?.Value ?? 20.0);
+            int yr = (int)Math.Round(PitLakeYearSlider?.Value ?? 40.0);
             double lakeZ = (_lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0 && yr > 0)
                 ? _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ
                 : (_lastLifecycleReport?.PitFloorZ ?? _store.ZRef);

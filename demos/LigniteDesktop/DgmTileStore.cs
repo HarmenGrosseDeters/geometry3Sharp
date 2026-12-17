@@ -100,9 +100,15 @@ namespace LigniteDesktop
         /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
         public double GeologyHorizonShiftM { get; set; }
 
+        /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
+        public double GeologyAnchorX { get; set; } = double.NaN;
+        /// <summary> see <see cref="GeologyAnchorX"/> </summary>
+        public double GeologyAnchorY { get; set; } = double.NaN;
+
         double LocalHorizonZRefUnshifted(double x, double y)
         {
-            double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
+            double cx = double.IsNaN(GeologyAnchorX) ? WidthMetres * 0.5 : GeologyAnchorX;
+            double cy = double.IsNaN(GeologyAnchorY) ? HeightMetres * 0.5 : GeologyAnchorY;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
@@ -140,7 +146,7 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
@@ -436,6 +442,23 @@ namespace LigniteDesktop
                 if (line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit)
                     return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
             return null;
+        }
+        /// <summary> I2 at registration: belts are graded one after the other before they are registered, so once all lines are registered every one is repaired to a fixed point (the repair the edits run) </summary>
+        public void RepairAllProtectedLines()
+        {
+            if (Tiles == null || _protectedLines.Count == 0) return;
+            var all = new HashSet<int>();
+            for (int i = 0; i < Tiles.Length; ++i) if (Tiles[i] != null) all.Add(i);
+            EnforceProtectedLines(all, "RegisterProtectedBelts");
+        }
+        /// <summary> True if another protected belt line starts or ends within 1.5 m of <paramref name="p"/>: a joint, where both belts must share one height (I2) </summary>
+        public bool IsProtectedJoint(IReadOnlyList<Vector2> line, Vector2 p)
+        {
+            foreach (var l in _protectedLines) {
+                if (ReferenceEquals(l, line) || l.Count < 2) continue;
+                if (Vector2.DistanceSquared(l[0], p) < 2.25f || Vector2.DistanceSquared(l[l.Count - 1], p) < 2.25f) return true;
+            }
+            return false;
         }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
         readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
@@ -888,6 +911,7 @@ namespace LigniteDesktop
             var actDist = new List<double>(nx * ny / 2);
             double zMinLocal = capZ;
             double zMinBoundary = capZ;
+            double[] keepCur = null;   // ground height of the keep-out cells in the box (NaN elsewhere): the heap must fall away to them at the repose angle
             // keep-out: spoil is never dumped onto a belt corridor (invariant I2 at the point of change); what does not fit elsewhere goes back to the caller as unplaced volume
             var keepOut = ProtectedSegmentsNear(x0 - BeltKeepOutM, y0 - BeltKeepOutM, x1 + BeltKeepOutM, y1 + BeltKeepOutM);
             for (int y = y0; y <= y1; ++y) {
@@ -904,7 +928,11 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
                     if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
                     if (cur >= capZ) continue;
-                    if (keepOut != null && InKeepOut(keepOut, x + 0.5, y + 0.5)) continue;
+                    if (keepOut != null && InKeepOut(keepOut, x + 0.5, y + 0.5)) {
+                        if (keepCur == null) { keepCur = new double[nx * ny]; Array.Fill(keepCur, double.NaN); }
+                        keepCur[(y - y0) * nx + (x - x0)] = cur;
+                        continue;
+                    }
                     if (cur < zMinLocal) zMinLocal = cur;
                     actX.Add(x);
                     actY.Add(y);
@@ -913,6 +941,31 @@ namespace LigniteDesktop
                 }
             }
             if (actCur.Count == 0) return new List<int>();
+
+            // I10 for made ground at a keep-out: no spoil on a belt corridor, so the heap ends at its edge. Its envelope may not exceed what falls to the ground of the
+            // keep-out cells at the repose angle (a chamfer distance transform, its distances overestimated by at most ~8 %, so the slope stays below the repose angle)
+            double[] ceil = null;
+            if (keepCur != null) {
+                ceil = new double[nx * ny];
+                for (int i = 0; i < ceil.Length; ++i) ceil[i] = double.IsNaN(keepCur[i]) ? double.PositiveInfinity : keepCur[i];
+                double ca = tanR / 1.09, cb = ca * Math.Sqrt(2.0);
+                for (int y = 0; y < ny; ++y)
+                    for (int x = 0; x < nx; ++x) {
+                        int i = y * nx + x; double v = ceil[i];
+                        if (x > 0) v = Math.Min(v, ceil[i - 1] + ca);
+                        if (y > 0) { v = Math.Min(v, ceil[i - nx] + ca); if (x > 0) v = Math.Min(v, ceil[i - nx - 1] + cb); if (x < nx - 1) v = Math.Min(v, ceil[i - nx + 1] + cb); }
+                        ceil[i] = v;
+                    }
+                for (int y = ny - 1; y >= 0; --y)
+                    for (int x = nx - 1; x >= 0; --x) {
+                        int i = y * nx + x; double v = ceil[i];
+                        if (x < nx - 1) v = Math.Min(v, ceil[i + 1] + ca);
+                        if (y < ny - 1) { v = Math.Min(v, ceil[i + nx] + ca); if (x < nx - 1) v = Math.Min(v, ceil[i + nx + 1] + cb); if (x > 0) v = Math.Min(v, ceil[i + nx - 1] + cb); }
+                        ceil[i] = v;
+                    }
+            }
+            var actCeil = new double[actCur.Count];
+            for (int k = 0; k < actCeil.Length; ++k) actCeil[k] = ceil == null ? double.PositiveInfinity : ceil[(actY[k] - y0) * nx + (actX[k] - x0)];
 
             double pCone = Math.Max(0.0, capZ - zMinLocal);
             // Zero-cliff invariant: at d = rMax, env(rMax) = zMinLocal + pMax - rMax * tanR <= zMinBoundary so no boundary cell ever forms a vertical drop
@@ -928,6 +981,7 @@ namespace LigniteDesktop
                 for (int k = 0; k < count; ++k) {
                     double env = baseCrown - actDist[k] * tanR;
                     if (env > capZ) env = capZ;
+                    if (env > actCeil[k]) env = actCeil[k];
                     double gain = env - actCur[k];
                     if (gain > 0.0) sum += gain;
                 }
@@ -952,6 +1006,7 @@ namespace LigniteDesktop
             for (int k = 0; k < count; ++k) {
                 double env = finalCrown - actDist[k] * tanR;
                 if (env > capZ) env = capZ;
+                if (env > actCeil[k]) env = actCeil[k];
                 double cur = actCur[k];
                 if (env <= cur) continue;
                 int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);
