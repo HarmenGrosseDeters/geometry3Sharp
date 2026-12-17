@@ -107,6 +107,16 @@ namespace LigniteDesktop
         /// </summary>
         public bool AdvanceOnlyWhenArcFull { get; set; } = true;
         bool _arcHadRoom;
+        /// <summary>
+        /// R4 judged by the dumps (concept doc 9.13j): the half arc had room when a dump on it placed at least half its load; only when no dump was tried on
+        /// the arc (waiting for a batch) does the ground under the tip decide. False: the ground under the tip alone decides (before 9.13j), which keeps a
+        /// spreader on a stand whose dumps fail because the tip point is still low while the terrace around it is full.
+        /// </summary>
+        public bool ArcRoomFromDumps { get; set; } = true;
+        int _arcDumpTries, _arcDumpsPlaced;
+        /// <summary> R4 advance decision at a slew reversal: true keeps the stand. </summary>
+        internal static bool ArcKeepsStand(bool fromDumps, int tries, int placed, bool tipHadRoom)
+            => fromDumps && tries > 0 ? placed > 0 : tipHadRoom;
         /// <summary> slew reversals at which the spreader stayed on its stand because the arc still had room (R4) </summary>
         public int StandsKept { get; private set; }
 
@@ -592,9 +602,9 @@ namespace LigniteDesktop
                     if (BoomSlew >= SlewHalfArcRad || BoomSlew <= -SlewHalfArcRad) {
                         BoomSlew = BoomSlew > 0 ? SlewHalfArcRad : -SlewHalfArcRad;
                         SlewDirection = BoomSlew > 0 ? -1 : 1;
-                        if (AdvanceOnlyWhenArcFull && _arcHadRoom) StandsKept++;   // R4: the block around this stand still has room: slew back over it
+                        if (AdvanceOnlyWhenArcFull && ArcKeepsStand(ArcRoomFromDumps, _arcDumpTries, _arcDumpsPlaced, _arcHadRoom)) StandsKept++;   // R4: the block around this stand still has room: slew back over it
                         else ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
-                        _arcHadRoom = false;
+                        _arcHadRoom = false; _arcDumpTries = 0; _arcDumpsPlaced = 0;
                     }
                 }
             }
@@ -637,6 +647,7 @@ namespace LigniteDesktop
                 DumpedBankM3 += dumpBank - returnedBank;
                 DumpedLooseM3 += looseVol - returnedLoose;
                 _passDumpedBankM3 += dumpBank - returnedBank;
+                if (!flushAll) { ++_arcDumpTries; if (placedLoose >= 0.5 * looseVol) ++_arcDumpsPlaced; }
                 if (!flushAll && placedLoose < 0.5 * looseVol) {
                     _lastFailedTip = tip;
                     _failedCooldownS = 600.0;
