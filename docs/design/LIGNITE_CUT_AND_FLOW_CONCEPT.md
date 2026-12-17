@@ -679,3 +679,23 @@ Measured with the UI 72 h `--trace` run, seeds 1 and 2 (base = 9.13d):
 - **Kill / re-check:** Bagger_3's move to station 16 (seed 1) still waits more than 4 h.
 - **Weak point named now:** the fill under the pad lands on the pit floor that a later slice may cut again (double handling); the booked
   track volume is reported.
+
+### 9.13h High + deep cut from a flat top: pre-registration (2026-12-17, owner choice B, before any 72 h measurement)
+
+Cause (face census at start, seed 1, recorder `--face-census`): H1 (`CutBlockPlan.RaiseToReachableBench`) climbs until the cut fits the
+reach. For Bagger_2's 35 m face (5 m above the 30 m window) that point is the flat top: 0.2-1.3 m of ground above the working level within
+120 m, 57 bank m3 per metre of bench, against 1,650 (Bagger_1) and 1,063 (Bagger_3); without the raise it would have 509. Over 72 h
+Bagger_2 dug 101,242 / 108,048 m3 (9.13d), a third of its time travelling.
+Owner choice B (2026-12-17 07:45): a stand on top of a face taller than the reach digs high and deep. Real practice: a bucket-wheel working
+block spans above and below the machine's bench level (Wikipedia, bucket-wheel excavator); no public deep-cut figure found.
+Rule (`AutoMineCoordinator.DeepCutFromFlatTop`, default on, recorder `--no-deep-top`): a stand H1 raised (at least one step) whose mean face
+height in front of its stations (`MeanFaceHeightM`, 10-100 m along each swing axis, above the working level) is below 0.25 of the high
+window (ASSUMED) gets `CutKind.HighDeep` with a deep window of 10.8 m (ASSUMED: one slice, half the wheel diameter). At start on seed 1 this
+flags Bagger_2 only (0.6 m; Bagger_1 16.5 m, Bagger_3 10.6 m). Unit test `MeanFaceHeight_KnownAnswer_SlopeAndFlatTop`.
+Measured with the UI 72 h `--trace` run, seeds 1 and 2, on top of 9.13g:
+- **Pass:** Bagger_2 digs at least twice its 9.13d volume on both seeds; total volume at least 5 % above the 9.13g run of the same seed;
+  overhang columns 0; fall-backs 0; no new anomaly class.
+- **Canary:** `--no-deep-top` reproduces the 9.13g seed 1 run exactly.
+- **Kill / re-check:** Bagger_2 below 1.5 times its 9.13d volume on either seed.
+- **Weak points named now:** the deep figure and the flat-top fraction are assumed; the deep slice lowers the top of the face and moves
+  the face edge back, which the lower bench's excavator (here none) would see; travel per m3 is reported.
