@@ -481,7 +481,7 @@ namespace geometry3Sharp.Tests.Spatial
             // Keep runner work off the measured thread; retain a strict zero-byte assertion.
             var worker = new Thread(() => {
                 try {
-                    allocated = Allocations.Least(100, query);
+                    allocated = Allocations.Worst(100, query);
                 } catch (Exception error) {
                     failure = error;
                 }
@@ -545,7 +545,7 @@ namespace geometry3Sharp.Tests.Spatial
             var query = Box(10, 10, 3, 3);
             var distance = new ArrayDistance { Values = Enumerable.Repeat(100.0, tree.Count).ToArray() };
             var visitor = new CountingVisitor { Query = query };
-            Assert.Equal(0, Allocations.Least(100, () => {
+            Assert.Equal(0, Allocations.Worst(100, () => {
                 tree.QueryRectangle(query, results);
                 tree.QuerySegment(query.Min, query.Max, results);
                 tree.FindNearest(query.Min);

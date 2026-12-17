@@ -6,6 +6,7 @@
 // Defects (class -> value): status_differs, clean_differs (value 1: P not clean while C is, 2: the other way), hausdorff_gt_8ulp (value: hd_ulps).
 // The environment variable ALPHAFRAME_OFFSET_SCALE (default 1) scales the offset; 0 is the canary (P == C: Hausdorff exactly 0, everything equal).
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using g3;
 using gs;
@@ -115,6 +116,63 @@ static partial class Program
             foreach (int v in re.VertexIndices()) re.SetVertex(v, re.GetVertex(v) - sh + T);
             row[key + "_hd_over_alpha"] = dist(rc, re) / alphaU;
             row[key + "_tris"] = re.TriangleCount;
+        }
+        // (the exact-shift sweep, #2751: the sweep above adds 2^e in doubles, which rounds every coordinate that has finer bits, so it mixes the size of the translation with input rounding.
+        // Here the model is snapped to a grid of 2^-28 first (coordinates below 2^8, so every sum with a shift up to 2^6, and with the multiples of 1024 of T below 2^23, is exact): the
+        // shifts are exact translations and the only thing that changes is the position. Keys "ex_..." in units of alpha, the result compared in the global frame.)
+        {
+            const double grid = 1.0 / (1 << 28);
+            var G = new DMesh3(C, true);
+            foreach (int v in G.VertexIndices()) { Vector3d q = G.GetVertex(v); G.SetVertex(v, new Vector3d(Math.Round(q.x / grid) * grid, Math.Round(q.y / grid) * grid, Math.Round(q.z / grid) * grid)); }
+            var wg = new MeshAlphaWrap(G);
+            bool okg = wg.Compute();
+            row["ex_ok"] = okg;
+            if (okg && wg.Result != null) {
+                DMesh3 rg = wg.Result;
+                row["ex_tris"] = rg.TriangleCount;
+                var shifts = new List<(string key, Vector3d sh)>();
+                for (int e = -12; e <= 6; e += 2) { double m = Math.Pow(2, e); shifts.Add(("ex_e" + (e < 0 ? "m" : "p") + Math.Abs(e), new Vector3d(m, m, m))); }
+                shifts.Add(("ex_utm", T));
+                int nf = 0;
+                foreach (var (key, sh) in shifts) {
+                    var Ge = new DMesh3(G, true);
+                    foreach (int v in Ge.VertexIndices()) Ge.SetVertex(v, Ge.GetVertex(v) + sh);
+                    // (the exactness is checked, not assumed)
+                    foreach (int v in Ge.VertexIndices()) { Vector3d a = Ge.GetVertex(v) - sh, b = G.GetVertex(v); if (a.x != b.x || a.y != b.y || a.z != b.z) { ++nf; break; } }
+                    var we = new MeshAlphaWrap(Ge);
+                    bool oke = we.Compute();
+                    if (!oke || we.Result == null || we.Status != wg.Status) { row[key + "_failed"] = true; continue; }
+                    DMesh3 re = we.Result;
+                    foreach (int v in re.VertexIndices()) re.SetVertex(v, re.GetVertex(v) - sh);
+                    row[key + "_hd_over_alpha"] = dist(rg, re) / alphaU;
+                    row[key + "_tris"] = re.TriangleCount;
+                }
+                // (the prototype of an internal centering, #2751: the same two inputs, G and G + T, each moved by the multiple of a power-of-two lattice (>= the diagonal) nearest to its bounding box centre before
+                // the wrap and moved back after; where T is a multiple of the lattice both wraps then see the same bits and must give the same result: "ctr_hd_over_alpha" 0 predicted for every model)
+                {
+                    double diagG = G.GetBounds().DiagonalLength;
+                    double lat = Math.Pow(2, Math.Ceiling(Math.Log(Math.Max(diagG, 1e-300), 2)));
+                    Func<DMesh3, Vector3d, DMesh3> wrapCentered = (src, shift) => {
+                        var Q = new DMesh3(src, true);
+                        Vector3d c = Q.GetBounds().Center;
+                        Vector3d L = new Vector3d(Math.Round(c.x / lat) * lat, Math.Round(c.y / lat) * lat, Math.Round(c.z / lat) * lat);
+                        foreach (int v in Q.VertexIndices()) Q.SetVertex(v, Q.GetVertex(v) - L);
+                        var wq = new MeshAlphaWrap(Q);
+                        if (!wq.Compute() || wq.Result == null) return null;
+                        DMesh3 rq = wq.Result;
+                        foreach (int v in rq.VertexIndices()) rq.SetVertex(v, rq.GetVertex(v) + (L - shift));
+                        return rq;
+                    };
+                    var Gt = new DMesh3(G, true);
+                    foreach (int v in Gt.VertexIndices()) Gt.SetVertex(v, Gt.GetVertex(v) + T);
+                    DMesh3 r0 = wrapCentered(G, Vector3d.Zero), r1 = wrapCentered(Gt, T);
+                    row["ctr_lattice"] = lat;
+                    if (r0 == null || r1 == null) row["ctr_failed"] = true;
+                    else { row["ctr_hd_over_alpha"] = dist(r0, r1) / alphaU; row["ctr_tris_equal"] = r0.TriangleCount == r1.TriangleCount; }
+                }
+                row["ex_shift_not_exact"] = nf;
+                if (nf > 0) Defect("ex_shift_not_exact", nf);
+            }
         }
         {
             var Cp = new DMesh3(C, true);

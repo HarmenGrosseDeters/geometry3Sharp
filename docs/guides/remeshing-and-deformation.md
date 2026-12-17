@@ -46,6 +46,8 @@ for (int i = 0; i < 50; ++i) {
 }
 ```
 
+A fixed count of 15 passes is a good start for a target near the input's edge length (`g3cli remesh` default): on 86 Thingi10K models, 15 passes left 1146 triangles below quality 0.01 against 1445 after 10, and 20 or 30 passes left 1154 (#2664, `docs/perf/REMESHER_DEFAULT_QUALITY.md`).
+
 ### Safeguards & Sizing Options
 
 - **Feature preservation:** `MeshConstraintUtil.PreserveBoundaryAndFeatures` locks boundary edges, sharp crease edges, and bowtie vertices. Call `MeshConstraintUtil.PinSharpVertices` afterward to pin sharp apices (such as cone tips) by angle deficit.
@@ -243,6 +245,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 `Options.EnergyTolerance` (default 1e-6; 0 turns it off and gives the strict motion test alone) is an energy-based stop, together with `MaxIterations` (default 200): the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With the defaults (tolerance 1e-6, `MaxIterations = 200`) a solve reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the former default of 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
 
+`Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On 56 slow-tail motions (32 Thingi10K models where the default was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6; a lower bound, the default did not reach it on 27 of 56 within 2000 iterations); on easy motions the result is equal and the time was up to 1.22 times at the 90th percentile. Thingi10K only, no drag or warm start measured. [Details](../design/ARAP_DEFORMATION.md).
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)
@@ -251,3 +255,9 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Input / mutability:** Modifies `DMesh3` in place, removing the positive half-space (`planeNormal` side) and returning `CutLoops` and `CutSpans`.
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` with `SimpleHoleFiller` (one triangle for a 3-vertex loop, else a fan around a new centroid vertex); open `CutSpans` are not filled.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
+
+---
+
+## End-to-End Showcase
+
+- [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.

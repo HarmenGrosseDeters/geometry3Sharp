@@ -118,7 +118,7 @@ namespace LigniteDesktop
                     baseline.Water = new PlanWater();
                 }
                 if (PlanComparisonText != null) PlanComparisonText.Text = $"Comparing '{baseline.Name}' vs '{current.Name}'...";
-                var storeCopy = _store.Clone();
+                var storeCopy = CloneLiveStore();
                 var rep = await Task.Run(() => PlanComparator.Compare(storeCopy, baseline, current));
                 UpdateComparisonUi(rep);
                 Say($"{rep.Disclaimer}: {rep.Summary}");
@@ -164,7 +164,7 @@ namespace LigniteDesktop
                     planA.Name = "baseline_unpumped";
                     planA.Water = new PlanWater();
                 }
-                var copy = _store.Clone();
+                var copy = CloneLiveStore();
                 var rep = await Task.Run(() => PlanComparator.Compare(copy, planA, planB));
                 UpdateComparisonUi(rep);
                 return new McpToolResult { Text = JsonSerializer.Serialize(new {
@@ -213,7 +213,7 @@ namespace LigniteDesktop
                         if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                         MinePlan p = args["plan"] is JsonObject po ? MinePlan.FromJson(po.ToJsonString()) : _plans.Load(args["name"]?.GetValue<string>() ?? "");
                         if (args["steps"] != null) p.Simulation.Steps = Math.Clamp(args["steps"].GetValue<int>(), 1, 43200);
-                        var copy = _store.Clone();   // on the UI thread: the live terrain is not changed by the run
+                        var copy = CloneLiveStore();   // cloned under AcquireExclusive so live terrain & ExactWorld are consistent
                         var m = await Task.Run(() => PlanEvaluator.EvaluateInPlace(copy, p));
                         if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) {
                             _water = p.Water;
