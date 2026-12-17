@@ -60,7 +60,15 @@ namespace LigniteDesktop
         double _passTravelStartM; int _passStations;
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
         public ExcavatorPhase Phase { get; private set; } = ExcavatorPhase.Positioning;
-        public bool IsCuttingNow => Phase == ExcavatorPhase.Cutting && _activeCuttingContact;
+        /// <summary> Whether this unit is currently driven by the Auto planner or by the manual ego controller. </summary>
+        public ControlMode ControlMode { get; internal set; } = ControlMode.Auto;
+        /// <summary> Crawler metres driven while in <see cref="ControlMode.Manual"/> (tracked apart from Auto pass stats). </summary>
+        public double ManualTravelM { get; internal set; }
+        /// <summary> Bank m3 excavated while in <see cref="ControlMode.Manual"/> (tracked apart from Auto pass stats). </summary>
+        public double ManualExcavatedBankM3 { get; internal set; }
+        /// <summary> Most recent refusal reason reported by <see cref="ManualExcavatorController"/> (empty when not blocked). </summary>
+        public string LastManualRefusalReason { get; internal set; } = "";
+        public bool IsCuttingNow => (Phase == ExcavatorPhase.Cutting || ControlMode == ControlMode.Manual) && _activeCuttingContact;
         public int TerraceIndex { get; private set; }
         public int TerraceCount { get; private set; } = 1;
         public double ActiveTerraceFloorZ { get; private set; }
@@ -143,8 +151,10 @@ namespace LigniteDesktop
         public bool IsBlockedDownstream { get; private set; }
         /// <summary> true while the machine is stopped (failure or maintenance) </summary>
         public bool IsDown => Timeline != null ? CurrentDowntime != DowntimeReason.None : Availability != null && !Availability.IsUp;
-        /// <summary> Human-readable operating status: reports Down during breakdowns/maintenance and Blocked on belt interlock instead of the last Phase. </summary>
-        public string StatusLabel => IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
+        /// <summary> Human-readable operating status: reports Manual in ego mode, Down during breakdowns/maintenance, and Blocked on belt interlock. </summary>
+        public string StatusLabel => ControlMode == ControlMode.Manual ? "Manual" : IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
+        internal bool InterlocksEnabled => _interlocks;
+        internal bool HasDigBudget => _digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3);
         public double BlockedSeconds { get; private set; }
         /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
         public bool ThrottleToBelt { get; set; } = true;
@@ -731,6 +741,7 @@ namespace LigniteDesktop
         /// </summary>
         internal bool WillAttemptCutThisStep(float simDt, ConveyorNetwork net)
         {
+            if (ControlMode == ControlMode.Manual) return false;
             if (Stations.Count == 0 || Phase != ExcavatorPhase.Cutting || !_terracesInitialized || _cooldown > 0f) return false;
             if (Timeline != null) {
                 if (Timeline.ReasonAt(_simClock) != DowntimeReason.None) return false;
@@ -1022,6 +1033,262 @@ namespace LigniteDesktop
             double cross = TerrainPlanner.CrossSlopeDegAt(store, newPos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
             if (cross > crossLim + tol) { why = $"cross slope {cross:F2} deg (limit {crossLim:F2})"; return false; }
             return true;
+        }
+
+        /// <summary>
+        /// Checks <see cref="RecentTravel"/> against <paramref name="newPos"/> over [0.5 * baseline, baseline] so
+        /// <see cref="MineInvariants.CrawlerGradeOnTheGround"/> cannot be violated by a manual move.
+        /// </summary>
+        internal bool RecentTravelStepAllowed(DgmTileStore store, Vector2 newPos, float stepLen, out string why)
+        {
+            why = "";
+            if (store == null || _recentTravel.Count == 0) return true;
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18;
+            double tol = TerrainPlanner.GradeToleranceDeg;
+            double baseline = TerrainPlanner.GradeBaselineM;
+            double arcNew = _arc + stepLen;
+            double zNew = store.SampleHeight(newPos.X, newPos.Y);
+            for (int i = 0; i < _recentTravel.Count; ++i) {
+                double ds = arcNew - _recentTravel[i].arc;
+                if (ds < baseline * 0.5 || ds > baseline + 1e-9) continue;
+                double zOld = store.SampleHeight(_recentTravel[i].pos.X, _recentTravel[i].pos.Y);
+                double g = Math.Atan(Math.Abs(zNew - zOld) / ds) * 180.0 / Math.PI;
+                if (g > lim + tol) {
+                    why = $"recent-travel grade {g:F2} deg over {ds:F1} m (limit {lim:F2})";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal void AdvanceManualClock(float simDt, DgmTileStore store, bool ignoreBreakdowns, out double effSeconds, out bool isDown)
+        {
+            _simSeconds += simDt;
+            double clock0 = _simClock;
+            _simClock += Math.Max(0.0, simDt);
+            if (Timeline != null) {
+                var used = Timeline.Account(clock0, _simClock);
+                TimeUse.Add(used);
+                effSeconds = ignoreBreakdowns ? Math.Max(0.0, simDt) : used.EffectiveSeconds;
+                isDown = !ignoreBreakdowns && used.EffectiveSeconds <= 0.0 && simDt > 0f;
+            } else {
+                effSeconds = Math.Max(0.0, simDt);
+                bool availUp = Availability == null || simDt <= 0f || Availability.Advance(simDt);
+                isDown = !ignoreBreakdowns && !availUp;
+            }
+            _stepEffectiveSeconds = effSeconds;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+            if (!_terracesInitialized) {
+                double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+                StationReachTopZ = Z + high;
+                ActiveTerraceFloorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
+                ActiveTerraceTopZ = StationReachTopZ;
+            }
+        }
+
+        internal void NoteManualRefusedTravel() => ++RefusedTravelSteps;
+
+        internal void ApplyManualTravel(DgmTileStore store, Vector2 candPos, float candYaw, float dYaw, float stepLen, Vector2 heading)
+        {
+            store.ClearStandDisc(Id);
+            Yaw = candYaw;
+            BoomSlew = Wrap(BoomSlew - dYaw);
+            Pos = candPos;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+            StationReachTopZ = Z + high;
+            NoteTravel(stepLen);
+            ManualTravelM += stepLen;
+            double cross = TerrainPlanner.CrossSlopeDegAt(store, Pos, new Vector2(-heading.Y, heading.X), Spec?.Width ?? 46.0);
+            if (cross > MaxCrossSlopeDeg) MaxCrossSlopeDeg = cross;
+            TravelCrossHistM[Math.Min(HistBins - 1, (int)(cross / 0.5))] += stepLen;
+        }
+
+        internal void ApplyManualInPlaceTurn(float candYaw, float dYaw)
+        {
+            Yaw = candYaw;
+            BoomSlew = Wrap(BoomSlew - dYaw);
+        }
+
+        internal void ApplyManualBoomPitch(float pitchRad, double floorZ)
+        {
+            BoomPitch = pitchRad;
+            ActiveTerraceFloorZ = floorZ;
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+            StationReachTopZ = Z + high;
+            ActiveTerraceTopZ = Math.Max(StationReachTopZ, floorZ + 1.0);
+        }
+
+        internal void ApplyManualBoomSlew(float slewRad)
+        {
+            BoomSlew = slewRad;
+            _cutFrontSlew = slewRad;
+            _stripStartSlew = slewRad;
+        }
+
+        internal void SetManualCuttingState(bool activeContact, bool blockedDownstream)
+        {
+            _activeCuttingContact = activeContact;
+            IsBlockedDownstream = blockedDownstream;
+        }
+
+        internal void SpinManualWheel(float realDt, float simDt, bool cutting)
+        {
+            if (cutting)
+                WheelSpin -= MathF.Min(realDt * 7.5f, MathF.Max(realDt * 1.1f, simDt * 0.35f));
+            else
+                WheelSpin -= MathF.Min(realDt * 1.2f, MathF.Max(realDt * 0.25f, simDt * 0.08f));
+        }
+
+        internal void ReplenishManualDigBudget(double capBankPerSec, double effSeconds, float simDt)
+        {
+            _lastCapBankPerSec = capBankPerSec;
+            if (!double.IsInfinity(capBankPerSec)) {
+                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, effSeconds), maxReserve);
+            } else {
+                _digBudgetBankM3 = double.PositiveInfinity;
+            }
+        }
+
+        internal void NoteManualBeltBlocked(float simDt, double effSeconds, double capBankPerSec)
+        {
+            if (Timeline == null || effSeconds > 0.0) BlockedSeconds += simDt;
+            if (!double.IsInfinity(capBankPerSec))
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
+        }
+
+        /// <summary>
+        /// Ensures manual cut geometry (<see cref="ActiveTerraceFloorZ"/>, <see cref="StationReachTopZ"/>,
+        /// <see cref="ActiveTerraceTopZ"/>) is synced from live <see cref="Z"/> and <see cref="BoomPitch"/> when
+        /// taking over a unit before Auto Mode has initialized terraces (e.g. during Positioning or Bandruecken).
+        /// </summary>
+        internal void EnsureManualGeometryInitialized()
+        {
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : Math.Max(_opts.HighWindow, 1.0);
+            double liveReachTop = Z + high;
+            if (StationReachTopZ <= Z + 0.5 || ActiveTerraceTopZ <= ActiveTerraceFloorZ + 0.5) {
+                double floorZ = ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, BoomPitch);
+                ActiveTerraceFloorZ = floorZ;
+                StationReachTopZ = liveReachTop;
+                ActiveTerraceTopZ = Math.Max(liveReachTop, floorZ + 1.0);
+            }
+        }
+
+        internal void ComputeManualStripGeometry(DgmTileStore store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB)
+        {
+            EnsureManualGeometryInitialized();
+            double maxDeep = Math.Max(_opts.DeepWindow, 10.0);
+            floorZ = Math.Max(ActiveTerraceFloorZ, Z - maxDeep);
+            double liveReachTop = Z + (_opts.Kind == CutKind.Deep ? 0.0 : Math.Max(_opts.HighWindow, 1.0));
+            window = Math.Max(1.0, Math.Max(Math.Max(StationReachTopZ, ActiveTerraceTopZ), liveReachTop) - floorZ);
+            rIn = MiningPlan.ClearanceRadius(_opts);
+            double rOut = MiningPlan.OuterRadius(_opts);
+            tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+            if (store.DigMode == DigMode.ExactBoolean)
+                tanB = Math.Min(tanB, store.FaceLimitTan(Pos.X, Pos.Y, floorZ, window));
+            double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
+            double stationFloorZ = Z - deepWin;
+            rTerraceOut = tanB > 0.05
+                ? rOut + Math.Clamp((floorZ - stationFloorZ) / tanB, 0.0, MaxTerraceBatterOffsetM)
+                : rOut;
+            // Below-stand deep cut: only the bucket wheel engages below the stand planum (not the boom truss back to rIn),
+            // preventing physically impossible 58 m radial trenches and preserving nameplate capacity (I5) on step 1.
+            if (floorZ < Z - 0.1)
+                rIn = Math.Max(rIn, rTerraceOut - Math.Max(8.0, (Spec?.Wheel ?? 21.6) * 0.5));
+        }
+
+        internal void RecordManualCut(double removed, double capBankPerSec, bool hasMaterial)
+        {
+            if (hasMaterial && removed > 0.05) {
+                _activeCuttingContact = true;
+                _lastStripVol = removed;
+                if (!double.IsInfinity(_digBudgetBankM3))
+                    _digBudgetBankM3 -= removed;
+                ExcavatedBankM3 += removed;
+                ManualExcavatedBankM3 += removed;
+                if (removed > MaxStripBankM3) MaxStripBankM3 = removed;
+            } else {
+                _lastStripVol = 0.0;
+                if (!double.IsInfinity(capBankPerSec))
+                    _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
+            }
+        }
+
+        /// <summary>
+        /// Releases this unit from <see cref="ControlMode.Manual"/> back to <see cref="ControlMode.Auto"/> without teleporting.
+        /// Selects the nearest station reachable under the crawler grade limit (I1) and switches to <see cref="ExcavatorPhase.Advancing"/>;
+        /// if no station can be reached (e.g., isolated by a cliff), enters <see cref="ExcavatorPhase.Blocked"/> with pose unchanged.
+        /// </summary>
+        internal bool ResumeAutoFromCurrentPose(DgmTileStore store, HashSet<int> touchedTiles)
+        {
+            ControlMode = ControlMode.Auto;
+            LastManualRefusalReason = "";
+            IsBlockedDownstream = false;
+            _activeCuttingContact = false;
+            _route = null;
+            _terracesInitialized = false;
+            _consecutiveBlocked = 0;
+
+            if (store == null || Stations.Count == 0) {
+                Phase = ExcavatorPhase.Blocked;
+                BlockedReason = "No stations available after manual release.";
+                return false;
+            }
+
+            double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
+            double crossLimit = Spec?.MaxTravelCrossSlopeDeg ?? limit;
+            double tol = TerrainPlanner.GradeToleranceDeg;
+            double width = Spec?.Width ?? 46.0;
+
+            var order = Enumerable.Range(0, Stations.Count)
+                .OrderBy(i => Vector2.DistanceSquared(Pos, Stations[i].Pivot))
+                .ToList();
+
+            // First pass: find nearest station reachable on existing ground within I1 grade and cross-slope limits (zero earthwork).
+            foreach (int idx in order) {
+                var st = Stations[idx];
+                float dist = Vector2.Distance(Pos, st.Pivot);
+                if (dist <= 1.0f) {
+                    StationIndex = idx;
+                    Phase = ExcavatorPhase.Advancing;
+                    BlockedReason = "";
+                    return true;
+                }
+                var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                if (r != null
+                    && TerrainPlanner.MaxGradeDeg(store, r) <= limit + tol
+                    && TerrainPlanner.MaxCrossSlopeDeg(store, r, width) <= crossLimit + tol) {
+                    StationIndex = idx;
+                    Phase = ExcavatorPhase.Advancing;
+                    BlockedReason = "";
+                    return true;
+                }
+            }
+
+            // Second pass: try PlanAdvance (access road / ramp with automatic rollback on failure) on up to 3 nearest stations.
+            var touched = touchedTiles ?? new HashSet<int>();
+            int tried = 0;
+            foreach (int idx in order) {
+                if (tried++ >= 3) break;
+                StationIndex = idx;
+                if (PlanAdvance(store, Stations[idx], touched)) {
+                    Phase = ExcavatorPhase.Advancing;
+                    BlockedReason = "";
+                    return true;
+                }
+                if (Phase == ExcavatorPhase.Bandruecken && _route != null) {
+                    // PlanAdvance designed a valid road/ramp and scheduled dozer cooldown.
+                    BlockedReason = "";
+                    return true;
+                }
+            }
+
+            // Cliff / unreachable case: never teleport — enter Blocked with pose strictly unchanged.
+            _route = null;
+            Phase = ExcavatorPhase.Blocked;
+            BlockedReason = $"No reachable station within {limit:F1} deg grade limit after manual release.";
+            return false;
         }
 
         void NoteTravel(float stepLen)
@@ -1584,6 +1851,52 @@ namespace LigniteDesktop
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
+        /// <summary> Id of the single excavator currently under manual ego control, or null when all units run in Auto Mode. </summary>
+        public string ManualExcavatorId { get; private set; }
+        /// <summary> Current manual control input applied to <see cref="ManualExcavatorId"/> during <see cref="Step"/>. </summary>
+        public ManualControlInput ManualInput { get; set; }
+        /// <summary> Controller instance driving the currently taken-over excavator. </summary>
+        public ManualExcavatorController ManualController { get; } = new ManualExcavatorController();
+        /// <summary> Telemetry returned by the most recent manual step. </summary>
+        public ManualStepResult LastManualStep { get; private set; }
+
+        /// <summary>
+        /// Switches <paramref name="unitId"/> into <see cref="ControlMode.Manual"/> (at most one unit at a time).
+        /// The unit stays in <see cref="Excavators"/> so belts, spreaders, mass balance and invariants continue to see it.
+        /// </summary>
+        public bool TakeOverExcavator(string unitId, DgmTileStore store = null, ConveyorNetwork net = null)
+        {
+            if (string.IsNullOrEmpty(unitId)) return false;
+            var target = Excavators.FirstOrDefault(e => e.Id == unitId);
+            if (target == null) return false;
+            if (ManualExcavatorId == unitId && target.ControlMode == ControlMode.Manual) return true;
+            if (!string.IsNullOrEmpty(ManualExcavatorId))
+                ReleaseExcavator(store, net);
+            target.ControlMode = ControlMode.Manual;
+            target.LastManualRefusalReason = "";
+            if (store != null) target.SyncGround(store);
+            target.EnsureManualGeometryInitialized();
+            ManualController.Attach(target);
+            ManualExcavatorId = target.Id;
+            return true;
+        }
+
+        /// <summary>
+        /// Returns the manually controlled excavator to <see cref="ControlMode.Auto"/> without teleporting.
+        /// Routes to the nearest reachable station under the I1 grade limit, or enters <see cref="ExcavatorPhase.Blocked"/> if none is reachable.
+        /// </summary>
+        public bool ReleaseExcavator(DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles = null)
+        {
+            if (string.IsNullOrEmpty(ManualExcavatorId)) return false;
+            var unit = Excavators.FirstOrDefault(e => e.Id == ManualExcavatorId);
+            ManualExcavatorId = null;
+            ManualInput = default;
+            if (unit == null) return false;
+            bool resumed = unit.ResumeAutoFromCurrentPose(store, touchedTiles);
+            if (store != null && net != null)
+                net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id, disconnectSteepBridge: false);
+            return resumed;
+        }
         /// <summary> per excavator of the last BuildAndStart with planned blocks: how many 10 m steps its bench seed moved uphill to a face that fits the reach (H1), -1 if none fitted </summary>
         public List<int> BenchRaiseSteps { get; } = new List<int>();
         ExactDigWorld _benchGridWorld;
@@ -1637,6 +1950,8 @@ namespace LigniteDesktop
         public void Clear()
         {
             IsActive = false;
+            ManualExcavatorId = null;
+            ManualInput = default;
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
@@ -2259,8 +2574,15 @@ namespace LigniteDesktop
                 foreach (var ex in Excavators) {
                     if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                     if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
-                    ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                    net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                    if (ex.ControlMode == ControlMode.Manual) {
+                        var coordInput = ManualInput;
+                        coordInput.FunSpeedMultiplier = 1f;
+                        LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
+                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
+                    } else {
+                        ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
+                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                    }
                 }
             } else {
                 StepExcavatorsParallelWhenDisjoint(simDt, realDt, store, net, touched, coalAssayFn);
@@ -2380,8 +2702,15 @@ namespace LigniteDesktop
             try {
                 for (int i = 0; i < n; ++i) {
                     var ex = Excavators[i];
-                    ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                    net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                    if (ex.ControlMode == ControlMode.Manual) {
+                        var coordInput = ManualInput;
+                        coordInput.FunSpeedMultiplier = 1f;
+                        LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
+                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
+                    } else {
+                        ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
+                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                    }
                 }
             } finally {
                 store.ExactWorld?.ClearSpeculativeCuts();

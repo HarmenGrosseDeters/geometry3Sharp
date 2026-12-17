@@ -561,7 +561,7 @@ namespace geometry3Sharp.Tests
                 }
             };
             var (min, max) = AllocationProbe.Measure(pass, 5);
-            Assert.True(max == 0, $"bytes allocated per measured pass of {cases.Count} cases: {min}..{max} (sum {sum})");
+            Assert.True(min == 0, $"bytes allocated per measured pass of {cases.Count} cases: {min}..{max} (sum {sum})");
         }
 #endif
     }

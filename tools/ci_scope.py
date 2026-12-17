@@ -83,6 +83,8 @@ SHARED = (
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
     "demos/LigniteDesktop/BooleanHealthLog.cs",   # compiled into the tests (BooleanHealthLogTests)
     "demos/LigniteDesktop/AutoMineCoordinator.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/ManualExcavatorController.cs",   # compiled into the tests (ManualExcavatorTests)
+    "demos/LigniteDesktop/MachineModelLoader.cs",   # compiled into the tests (MachineModelLoaderTests)
     "demos/LigniteDesktop/CopernicusDem.cs",   # compiled into the tests (CopernicusDemTests)
     "demos/LigniteDesktop/ConveyorNetwork.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/DgmGeoTiffImport.cs",   # compiled into the tests (DgmGeoTiffImportTests)
@@ -95,6 +97,7 @@ SHARED = (
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MineTimeModel.cs",   # compiled into the tests (MineTimeModelTests, MinePlanTests, ConveyorSpreaderTests)
     "demos/LigniteDesktop/MinePlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/PitLake.cs",   # compiled into the tests (PitLakeTests)
     "demos/LigniteDesktop/MineWater.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MiningPlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/ScanVolume.cs",   # compiled into the tests (ScanVolumeTests)

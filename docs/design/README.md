@@ -75,6 +75,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
+| [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md) | Raw-size budget of the alpha wrap: correcting the estimate with the real count (draft, #2430) |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
 | [VARIFOLD_CREASE_INPUT.md](VARIFOLD_CREASE_INPUT.md) | Design (opt-in): varifold creases as the input of the sharp-feature pass on unwelded soups, where the dihedral finds none: a point query at the crease points replacing `near_miter`, radius in alphas; built: unwelded, T-junction, duplicated and flipped soups at the ceiling, jittered ones at the oracle (fitted vertex planes), 7-21 % of the wrap |
 | [PASSAGE_WRAP.md](PASSAGE_WRAP.md) | Clearance-certified wrapping (`PassageWrap`) for open bores/channels |
@@ -223,9 +224,12 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_TIME_MODEL_VALIDATION.md](LIGNITE_TIME_MODEL_VALIDATION.md) | Time model of the lignite demo (shifts, maintenance, failures, weather, ramp-up) and its pre-registered validation against published annual totals and a DEM epoch difference |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
+| [MINE_PIT_LAKE.md](MINE_PIT_LAKE.md) | Residual pit lake of the lignite demo: published figures, designed shore (1:5, wave zone 1:25), dump of the shore wedge by spreaders, filling water balance, slope stability along the rising level, pre-registered checks and results (`NOT CERTIFIED`) |
 | [MINE_PIT_OFFSETS.md](MINE_PIT_OFFSETS.md) | Lignite demo: pit and bench design from offsets (faceted pit solid, MiteredOffset crest envelope, MeshOffset buffer zones over OSM footprints), real-data stress of both offsets in UTM, findings (`NOT CERTIFIED`) |
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+| [LIGNITE_STRESS_TEST.md](LIGNITE_STRESS_TEST.md) | Lignite demo stress test: usable terrain epochs of the Hambach block (2022 laser, 2023 and 2025 image matching), adversarial cut fuzz oracles, grid-symmetry frame invariance of the exact dig, findings (#3000) |
 | [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
+| [LIGNITE_EGO_AND_MODELS_NOTES.md](LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop Ego Mode controller, cab/chase cameras, in-house GLB 2.0 reader & 4-tier split, external model licence audit & Mint.gg kill-rule evaluation, and parametric procedural spreader upgrade |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
 
 ---
