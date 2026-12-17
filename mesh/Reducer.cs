@@ -32,7 +32,7 @@ namespace g3
 	public static class RdProf {
 		public static bool On; public static long[] T = new long[32]; public static long[] N = new long[32];
 		public const int Grid=0, Quad=1, Queue=2, Dequeue=3, Collapse=4, Neigh=5, EQ=6, OP=7, QU=8, Flip=9, Si=10, Mesh=11, Reproject=12, Total=13, Iter=14, Done=15, Ign=16, SiSetup=19, SiQuery=20, SiCand=21, SiMatch=22, SiSep=23, SiFilter=24, SiHit=25, SiNew=26;
-		public static long spinNs = 0;
+		public static long spinNs = 0; public static int Ablate = 0;     // 1: candidate callback returns at once, 2: no filter call, 4: no grid query
 		public static void Reset() { System.Array.Clear(T,0,T.Length); System.Array.Clear(N,0,N.Length); }
 		public static long Now() { return On ? System.Diagnostics.Stopwatch.GetTimestamp() : 0; }
 		public static void Add(int slot, long t0) { if (On) { T[slot] += System.Diagnostics.Stopwatch.GetTimestamp() - t0; N[slot]++; } }
@@ -1168,6 +1168,7 @@ namespace g3
 
         protected void ensure_triangle_grid()
         {
+            candVersion = new int[0]; candState = new byte[0];      // (a new grid counts its versions from 0 again)
             if (PreventSelfIntersections == false) {
                 triangleGrid = null;
                 return;
@@ -1817,11 +1818,13 @@ namespace g3
                 return collapse_creates_intersection_per_triangle(a, b, vKeep, newPos);
             long sS = RdProf.Now();
             gridRingTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
+            if (ringMark.Length < mesh.MaxTriangleID) { ringMark = new int[mesh.MaxTriangleID]; ringGen = 0; }
+            ++ringGen;
+            foreach (int tid in mesh.VtxTrianglesFast(a)) { gridRingTris.Add(tid); ringMark[tid] = ringGen; }
+            foreach (int tid in mesh.VtxTrianglesFast(b)) { gridRingTris.Add(tid); ringMark[tid] = ringGen; }
             if (a2 >= 0) {
-                foreach (int tid in mesh.VtxTrianglesFast(a2)) gridRingTris.Add(tid);
-                foreach (int tid in mesh.VtxTrianglesFast(b2)) gridRingTris.Add(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(a2)) { gridRingTris.Add(tid); ringMark[tid] = ringGen; }
+                foreach (int tid in mesh.VtxTrianglesFast(b2)) { gridRingTris.Add(tid); ringMark[tid] = ringGen; }
             }
             // (the lists and the query's callback are kept between collapses: this runs for every collapse)
             List<Index3i> newIds = siNewIds;
@@ -1876,7 +1879,7 @@ namespace g3
             if (siCandidate == null) siCandidate = si_candidate;
             RdProf.Add(RdProf.SiSetup, sS); sS = RdProf.Now();
             if (RdProf.On) RdProf.N[RdProf.SiNew] += newTris.Count;
-            triangleGrid.Query(union, siCandidate);
+            if ((RdProf.Ablate & 4) == 0) triangleGrid.Query(union, siCandidate);
             RdProf.Add(RdProf.SiQuery, sS);
             return siHit;
         }
@@ -1906,6 +1909,13 @@ namespace g3
             return va + vb - 2 * removed > Math.Max(SelfIntersectionValenceLimit, Math.Max(va, vb));
         }
 
+        // per triangle id: the grid version at which candidate_state was computed (finite and not degenerate = 1, else 2); the triangle's geometry only changes
+        // together with its grid entry (every collapse re-inserts the triangles around the kept vertex), so a stored state is current while the version is
+        int[] candVersion = new int[0];
+        byte[] candState = new byte[0];
+        // the one-ring triangles of the collapse under test (gridRingTris as an array of marks)
+        int[] ringMark = new int[0];
+        int ringGen;
         List<Index3i> siNewIds = new List<Index3i>();
         List<Triangle3d> siNewTris = new List<Triangle3d>();
         bool siHit;
@@ -1917,12 +1927,19 @@ namespace g3
         {
             // (the query has tested the closed boxes. AxisAlignedBox3d.Intersects, which is open, must not
             // be used here: flat boxes of triangles in one axis plane never overlap by it)
+            if ((RdProf.Ablate & 1) != 0) return;
             long cS = RdProf.Now(); if (RdProf.On) RdProf.N[RdProf.SiCand]++;
-            if (siHit || gridRingTris.Contains(tc) || mesh.IsTriangle(tc) == false) { RdProf.Add(RdProf.SiCand, cS); return; }
+            if (siHit || (uint)tc < (uint)ringMark.Length && ringMark[tc] == ringGen || mesh.IsTriangle(tc) == false) { RdProf.Add(RdProf.SiCand, cS); return; }
             Index3i ic = mesh.GetTriangle(tc);
             Triangle3d C = new Triangle3d(mesh.GetVertex(ic.a), mesh.GetVertex(ic.b), mesh.GetVertex(ic.c));
             // (triangles with a coordinate that is not finite are not checked: the exact tests need finite input)
-            if (is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) { RdProf.Add(RdProf.SiCand, cS); return; }
+            int gv = triangleGrid.VersionOf(tc);
+            if (tc >= candVersion.Length) { int n = Math.Max(mesh.MaxTriangleID, tc + 1); Array.Resize(ref candVersion, n); Array.Resize(ref candState, n); }
+            if (localSiVerts != null || candVersion[tc] != gv || candState[tc] == 0) {      // (a local grid is not kept current for every move: no cache there)
+                candState[tc] = (byte)((is_finite(ref C) == false || ExactTriangleIntersection.IsDegenerate(ref C)) ? 2 : 1);
+                candVersion[tc] = gv;
+            }
+            if (candState[tc] == 2) { RdProf.Add(RdProf.SiCand, cS); return; }
             ic = pair_ids(ic);
             for (int i = 0; i < siNewTris.Count && siHit == false; ++i) {
                 if (triangleGrid.QueryMatches(tc, ref gridNewBoxes[i]) == false)
@@ -1938,7 +1955,7 @@ namespace g3
                     continue; }
                 Triangle3d A = siNewTris[i];
                 long fT = RdProf.Now();
-                bool fHit = TriangleTriangleFilter.IntersectsBeyondSharedNeighbours(ia, ref A, ic, ref C);
+                bool fHit = (RdProf.Ablate & 2) != 0 ? false : TriangleTriangleFilter.IntersectsBeyondSharedNeighbours(ia, ref A, ic, ref C);
                 RdProf.Add(RdProf.SiFilter, fT);
                 if (fHit) { siHit = true; if (RdProf.On) RdProf.N[RdProf.SiHit]++; }
             }
