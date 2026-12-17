@@ -570,12 +570,17 @@ namespace g3
         /// <summary>
         /// SafeRounding retry (#2641): where the repair ends with a few degenerate triangles (1 to 5), no intersecting pair, no contact and no stop on its
         /// effort limit, it is run again from the same exact result with another edit order (MeshRoundingRepair.OrderVariant 1, 2, 3), at most this many
-        /// times (0 to 3), and the first clean result is taken. Off (0) by default: without it the repair is as before, bit for bit. A retry costs
-        /// up to three more repairs (one per step), on the refusals only. A different order is still deterministic and 2^k scale invariant
+        /// times (0 to 3), and the first clean result is taken. Off (0) by default: without it the repair is as before, bit for bit. With the option on, every
+        /// boolean keeps a copy of the exact result before its repair (memory and copy time, also for the ones that succeed); the retries themselves cost up to
+        /// three more repairs, on the refusals only. An accepted retry moves vertices by at most MaxLength, so the volume differs from the unrepaired result's by
+        /// at most MaxLength times its area. A different order is still deterministic and 2^k scale invariant
         /// </summary>
         public int RoundingRetryOrders = 0;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
+        internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
+        // test counters (static, only meaningful in a test that runs alone): Compute() calls, and those with SafeRounding that had the retry off
+        internal static int ComputesForTests, ComputesWithoutRetryForTests, ComputesWithRetryForTests;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1073,7 +1078,7 @@ namespace g3
                 && r.ScaleDisparity == 0 && r.ScaleNotFinite == false && r.OutsideRange == false;
         }
 
-        static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
+        internal static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
         {
             return new MeshRoundingRepair(mesh) {
                 SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
@@ -1102,6 +1107,9 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             RetryRunsForTests = 0;
+            ++ComputesForTests;
+            if (SafeRounding)
+                ++(RoundingRetryOrders == 0 ? ref ComputesWithoutRetryForTests : ref ComputesWithRetryForTests);
             Rounding = null;
             roundingAcceptedThin = false;
             AcceptedRemovedVolume = 0;
@@ -1482,6 +1490,8 @@ namespace g3
                 };
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
+                if (FirstRepairMaxDisplacementForTests >= 0)
+                    Rounding.MaxDisplacement = FirstRepairMaxDisplacementForTests;
                 Rounding.Apply();
                 for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
                         && retry_eligible(Rounding)
@@ -1493,6 +1503,8 @@ namespace g3
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;
+                    if (RetryMaxDisplacementForTests >= 0)
+                        Rounding.MaxDisplacement = RetryMaxDisplacementForTests;
                     Rounding.Apply();
                     if (Rounding.IsClean == false) {
                         // (not better: the first run's result and diagnosis stay)

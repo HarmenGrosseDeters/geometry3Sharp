@@ -150,7 +150,7 @@ namespace gs
         /// <summary>
         /// the retry of the rounding repair (#2641, ExactMeshBoolean.RoundingRetryOrders): where the repair of the exact boolean ends with 1 to 5
         /// degenerate triangles, it is run again with another edit order, up to this many times (0 to 3). Off (0) by default: the result of every
-        /// input that succeeds stays the same bit for bit, a retry only turns a RoundingNotClean refusal into a result. A retry costs up to three more
+        /// input that succeeds stays the same bit for bit, a retry only turns a RoundingNotClean refusal into a result. With the option on, every boolean keeps a copy of its exact result before the repair; a retry costs up to three more
         /// repairs per boolean, on the refusals only
         /// </summary>
         public int RepairRetryOrders = 0;
