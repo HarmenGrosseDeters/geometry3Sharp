@@ -529,7 +529,7 @@ namespace gs
         /// centre of the input's bounding box before it computes, and moves Result back. The Steiner points are computed in doubles, so their
         /// rounding, and with it the near-tie decisions of the refinement, depend on the absolute coordinates: without centering a model at UTM
         /// coordinates gave another wrap than the same model near the origin (#2751: 86 of 118 Thingi models changed at an offset of 350000 m).
-        /// With it, an input and its translate by a multiple of the lattice give the same result bit for bit (up to the final move back). The move is
+        /// With it, an input and its translate by a multiple of the lattice give the same result bit for bit in the centred frame; moved back to their own frames the results are identical up to one ulp at a few vertices (the move back rounds in each frame: 17 of 93 Thingi10K models, 1 to 3 vertices each, run 49926621328). The move is
         /// done only where the subtraction is exact for every coordinate and the input and the moved input are inside the supported range; otherwise, and for an input whose
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
