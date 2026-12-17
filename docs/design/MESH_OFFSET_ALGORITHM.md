@@ -1,6 +1,6 @@
 # MeshOffset and dual contouring of geometry3Sharp: algorithm
 
-Audience: a geometry programmer who does not know the code. This text explains the phases M0 to M6 of `MeshOffset` (offset and inset of a closed mesh by a Euclidean distance) and the dual contouring stages S1 to S5 it runs inside M3. It names what each phase takes and gives, the rules that matter, and what is known to go wrong. It does not replace the code or the older design notes, which it links. Phases are named as in the keys of `PhaseMilliseconds` where one exists (`inputcheck`, `setup`, `sparse`, `distance`, `signs`, `cells`, `contour`, `band`). Claims taken from a design note or an issue and not re-checked in the code are marked (unverified). "Run" means a measurement quoted in an issue; the numbers are from the Thingi10K workflow `mesh-offset-thingi.yml` (300 models, 0.5, 2 and 5 % of the bounding box diagonal, Outward and Inward) unless said otherwise.
+Audience: a geometry programmer who does not know the code. This text explains the phases M0 to M6 of `MeshOffset` (offset and inset of a closed mesh by a Euclidean distance) and the dual contouring stages S1 to S5 it runs inside M3. It names what each phase takes and gives, the rules that matter, and what is known to go wrong. It does not replace the code or the older design notes, which it links. Phases are named as in the keys of `PhaseMilliseconds` where one exists (`inputcheck`, `setup`, `sparse`, `distance`, `signs`, `cells`, `contour`, `band`). Claims taken from a design note or an issue that could not be re-checked in the code say so in the text; the code claims were checked against master on 2026-12-17. "Run" means a measurement quoted in an issue; the numbers are from the Thingi10K workflow `mesh-offset-thingi.yml` (300 models, 0.5, 2 and 5 % of the bounding box diagonal, Outward and Inward) unless said otherwise.
 
 Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `sd(x)` is the signed distance to the input, positive outside. `u(x) = |sd(x)|`. The field is `F = d - sd`; the result is the surface `F = 0`, and F > 0 is the inside of the offset solid. `h` is the cell, `RelativeCellSize * |d|` (default 1/4) or `CellSize`. `tol` is the band tolerance, `BandTolerance` or half a cell. "Certified" always means `BandDeviation <= BandTolerance`.
 
@@ -169,7 +169,7 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 
 - The kept cells are a superset of the candidate cells (cells with a sign change): `F` is 1-Lipschitz, so a cube of half diagonal `R` around `c` can hold a zero of `F` only if `|u(c) - |d|| <= R` (+ rounding slack `2e`, `e` the error bound of one distance evaluation), and a sign change proves a zero.
 - Node values are those of the dense path, node by node. The candidate cells come in the dense order (z, then y, then x).
-- The stored nodes are about 3.8 times the kept finest cells; the finest level may keep at most `MaxStoredNodes` of them (a level may keep at most a quarter per halving, so a case that cannot fit fails early).
+- The stored nodes are about 3.8 times the kept finest cells; the finest level may keep at most `MaxStoredNodes` of them (a memory guard only: no level may keep more cells than `MaxStoredNodes`, so a case that cannot fit fails early; a tighter per-level rule refused cases that fit).
 
 **Algorithm**
 
@@ -194,7 +194,7 @@ build_sparse_band(tree, d, h, origin, n, cap, limit):
 
 **Decisions and dropped ideas**
 
-- Design note [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md): hierarchical Lipschitz pruning; an octree of the input, a morphological band and a fast marching band were not chosen (unverified: see the note, section 2).
+- Design note [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md): hierarchical Lipschitz pruning. A plain band around the input at distance `d` was not chosen: it must be about 10 cells thick against 1.7 for the surface itself (the note, section 2), which keeps 13 % of the dense box for a unit cube and most of it for thin or hollow parts. The first version of the note never reported `Empty` from the sparse path; the code does where every cell is pruned (`NothingKept`).
 - Separate public `MaxStoredNodes` (owner choice A, 2026-12-13); `MaxGridNodes` only picks dense versus sparse.
 
 ---
@@ -352,9 +352,9 @@ FallbackToFinerCell:
 
 ## 8. Related and shelved
 
-- **TerrainDualContouring** is a separate class on the same contouring code: height fields, fold smoothing (`SmoothedLeaves`, PR 2984) and the report of the area it does not cover (`GapCells`, `GapArea`, `find_gaps()`, PR 2987), issues #2974 (closed) and #2973 (open: a TIN with an error bound against scattered points; the grid paths snap laser-scan points to cell centres, twice the error of dual contouring). Not covered further here (unverified for the details).
+- **TerrainDualContouring** (`mesh_ops/TerrainDualContouring.cs`) is a separate class, not a user of the 3D `DualContouring` of this document: dual contouring of height fields from points or a mesh, with fold smoothing (`SmoothedLeaves`, PR 2984) and the report of the area it does not cover (`GapCells`, `GapArea`, `Gaps`, PR 2987), issues #2974 (closed) and #2973 (open: a TIN with an error bound against scattered points; the grid paths snap laser-scan points to cell centres, twice the error of dual contouring, per the issue). Not covered further here.
 - **Stage A2, topology certificate** (shelved 2026-11-13): proves that the level set inside every cell is one disc; the enclosure proof [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) is reviewed, the probe stayed below the stop rule (best case 94 %, the rotated box inset 0.8 %, sphere inset 34 %); see MESH_OFFSET.md section 11.
-- **Option C, exact Minkowski sum** as a test oracle only, Nightly tier (cost). **Mitered offsets** (Cao et al. 2024) are a separate operation, `MeshMiteredOffset` ([MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md)), not a mode of this one.
+- **Option C, exact Minkowski sum**: decided as a test oracle only, no public API (MESH_OFFSET.md section 9); the offset tests compare against analytic volumes (cube, sphere) and the exact distance oracle of the certificate; I found no Minkowski oracle test (grep, not exhaustive). **Mitered offsets** (Cao et al. 2024) are a separate operation, `MeshMiteredOffset` ([MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md)), not a mode of this one.
 - **Acute edges** (#2191, [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md)): design only, no owner decision; the grid loses an acute tip by about `h / (2 tan theta)`.
 
 ---
@@ -369,4 +369,4 @@ What reading the pipeline as a whole changes, each with the check that decides i
 4. **The certificate and the contouring use different geometry.** M4 certifies triangles, M3 places vertices by QEF at the Hermite points on grid edges: a triangle spanning a crease samples the field at its middle only through the certificate. A cheap check that is not in the code: the share of uncertified triangles whose three vertices are within tolerance of the surface (they are, by the QEF fit) but whose centre is not; if it is near 100 %, a vertex-only post step (insert or move one vertex per such triangle) is a candidate lever, with the same acceptance rules as M5.
 5. **No owner decision is touched by this note.** The tolerance, the defaults and the node limits stay as decided.
 
-Open for the document itself: the sections marked (unverified) should be checked by whoever works on the module next; the cost figures are from 4-core runners.
+Open for the document itself: the cost figures are from 4-core runners; the section 6 shares are copied from issue #2623 comments, not recomputed here.
