@@ -607,9 +607,10 @@ namespace gs
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
                     if (ProbeQefMargin >= 0) dc.QEFCellMargin = ProbeQefMargin;
                     if (ProbeNoAreaFloor) dc.AreaFloor = 0;
-                    if (ProbeDiagnostics) dc.Diagnostics = new DualContouring.DiagnosticCounts();
                     DualContouring.SkipResolveForTests = ProbeSkipResolve;
+                    DualContouring.CollectDiagnostics = ProbeDiagnostics;   // (Generate() resets dc.Diagnostics from this flag: setting the field before it measured nothing, run 50158304939)
                     dc.Generate();
+                    DualContouring.CollectDiagnostics = false;
                     DualContouring.SkipResolveForTests = false;
                     ProbeLastDc = dc;
                     if (dc.Diagnostics != null) { ProbeResolveMaxMove = dc.Diagnostics.ResolveMaxMove; ProbeResolveMoved = dc.Diagnostics.ResolveMovedVertices; }
