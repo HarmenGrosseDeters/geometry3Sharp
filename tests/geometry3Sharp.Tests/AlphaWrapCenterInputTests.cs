@@ -68,6 +68,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(w1.Result, true));
         }
 
+        // provenance of the "identical up to one ulp at a few vertices" of the CenterInput doc (#2965 follow-up): the wrap of the translate is, vertex by vertex and bit for bit, the wrap of the
+        // original plus the translation in one double addition (the wrap itself is identical in the centred frame; the move back rounds c + t to nearest). So the world frames differ exactly where
+        // that sum is inexact, by at most half a unit in the last place of the sum, and only at vertices that are not input points (an input point, moved by the exact subtraction, comes back exactly)
+        [Theory]
+        [InlineData(1024.0, 0.0, 0.0)]
+        [InlineData(350208.0, 5650432.0, 1024.0)]
+        [InlineData(-262144.0, 4194304.0, 2048.0)]
+        public void LatticeTranslate_DiffersFromTheOriginalPlusTheTranslation_ByTheRoundingOfThatOneSumOnly(double tx, double ty, double tz)
+        {
+            DMesh3 m = Model();
+            var t = new Vector3d(tx, ty, tz);
+            var inputPoints = new System.Collections.Generic.HashSet<(long, long, long)>();
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); inputPoints.Add((BitConverter.DoubleToInt64Bits(p.x), BitConverter.DoubleToInt64Bits(p.y), BitConverter.DoubleToInt64Bits(p.z))); }
+            var w0 = Wrap(m); Assert.True(w0.Compute());
+            var w1 = Wrap(Moved(m, t)); Assert.True(w1.Compute());
+            Assert.Equal(Topology(w0.Result), Topology(w1.Result));
+            int inexact = 0, inexactInputPoints = 0;
+            foreach (int v in w0.Result.VertexIndices()) {
+                Vector3d a = w0.Result.GetVertex(v), b = w1.Result.GetVertex(v);
+                bool anyInexact = false;
+                for (int c = 0; c < 3; ++c) {
+                    double sum = a[c] + t[c], bb = sum - a[c], err = (a[c] - (sum - bb)) + (t[c] - bb);   // TwoSum: err is the rounding error of the one addition
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(sum), BitConverter.DoubleToInt64Bits(b[c]));
+                    if (err != 0) anyInexact = true;
+                    Assert.True(Math.Abs(err) <= 0.5 * Math.Abs(Math.BitIncrement(Math.Abs(sum)) - Math.Abs(sum)) + 1e-300);
+                }
+                if (anyInexact) {
+                    ++inexact;
+                    if (inputPoints.Contains((BitConverter.DoubleToInt64Bits(a.x), BitConverter.DoubleToInt64Bits(a.y), BitConverter.DoubleToInt64Bits(a.z)))) ++inexactInputPoints;
+                }
+            }
+            Assert.True(inexact > 0, "non-vacuous: some vertex has an inexact sum");
+            Assert.Equal(0, inexactInputPoints);
+        }
+
         // without centering the same translates give other wraps (the reason of the option; kills a CenterInput that does nothing)
         [Fact]
         public void WithoutCentering_UtmTranslate_ChangesTheWrap()
