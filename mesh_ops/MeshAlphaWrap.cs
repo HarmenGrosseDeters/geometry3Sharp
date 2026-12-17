@@ -26,7 +26,9 @@ namespace gs
     /// outside cells around non-manifold edges and vertices to the inside.
     ///
     /// Guarantees (with the exact predicates of Delaunay3; the result vertices are the triangulation vertices,
-    /// no rounding):
+    /// no rounding; with a moved input, see CenterInput, they hold exactly in the centred frame, and Result is moved back by rounding:
+    /// closed and manifold stay, but the exactly tested parts below (no self-intersection, no contact, the margin, the Hausdorff
+    /// bound of SnapReport) hold up to that rounding):
     ///   - closed, consistently oriented (outwards), 2-manifold, no self-intersections;
     ///   - the input is strictly inside: no outside cell comes closer than 1e-6 * Offset to it (the margin of
     ///     the floating-point distance tests);
@@ -148,6 +150,25 @@ namespace gs
         /// (the estimate is then too high, a coarser wrap than needed, never too low); the thin test needs a consistently oriented surface.
         /// </summary>
         public int MaxEstimatedTriangles = 0;
+        /// <summary>
+        /// Correct the raw-size budget with the real count (false = off, the default; needs MaxEstimatedTriangles; design note
+        /// docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430, #2226). The input-side estimate overshoots the real raw size by 1.35
+        /// to 6.85 times on the open inputs of the Thingi10K corpus, so a wrap that fits the budget is still coarsened. With this on, a wrap
+        /// that MaxEstimatedTriangles coarsened is a pilot: from its real triangle count N1 and its coarsening k1 the factor of the budget is
+        /// k2 = max(1, k1 * sqrt(N1 / MaxEstimatedTriangles)) (the count goes with 1 / alpha^2; 1 where the requested alpha is predicted within BudgetPassTolerance times the budget), and where k2 / k1 is below 0.9 the wrap runs
+        /// again with alpha and offset coarsened by k2 (exactly the requested ones for k2 = 1: bit for bit the unbudgeted wrap). The second
+        /// wrap is accepted only if it finishes with at most BudgetPassTolerance * MaxEstimatedTriangles triangles and without reaching a point
+        /// limit of that size; otherwise the first wrap is computed again and kept (it is deterministic). AlphaCoarsening, UsedAlpha and UsedOffset
+        /// are those of the accepted wrap; Counts["budget_pass1_triangles"], Counts["budget_pass2"] (1 accepted, 0 rejected) report it. The cost
+        /// is up to about the sum of both wraps' times (the second is at most about the budget), and one more first wrap if the second is rejected.
+        /// The law is exact for the bulk only (the rim terms go with 1 / alpha): a rim-heavy wrap may stay somewhat coarser than the budget needs.
+        /// </summary>
+        public bool TwoPassBudget = false;
+        /// <summary> the largest raw triangle count of a second budget pass, as a multiple of MaxEstimatedTriangles (see TwoPassBudget) </summary>
+        public double BudgetPassTolerance = 1.3;
+        double forcedCoarsening;
+        /// <summary> with TwoPassBudget: the coarsening of the first (pilot) wrap, 0 if no pilot was read (the second pass does not run then, or the option is off) </summary>
+        public double BudgetPass1Coarsening { get; private set; }
         /// <summary>
         /// Upper limit of the coarsening that MaxEstimatedTriangles applies (0 or less = no limit, the default; a value below 1 counts as 1,
         /// no coarsening): AlphaCoarsening is at most this, so alpha and offset are at most this many times the requested ones, and the
@@ -489,16 +510,181 @@ namespace gs
                 : System.Threading.Thread.CurrentThread.IsThreadPoolThread ? 1 : Environment.ProcessorCount;
             UsedThreads = threads;
             team = threads > 1 ? new WorkerTeam(threads) : null;
+            // (CenterInput: the wrap runs on the input moved by the lattice multiple nearest to its bounding box centre, and its Result is moved back)
+            DMesh3 meshWorld = Mesh; List<Vector3d> pointsWorld = Points; Func<Vector3d, double> fieldWorld = AlphaField;
+            Vector3d shift = CenterInput ? plan_centering() : Vector3d.Zero;
+            centerShift = shift;
+            bool centered = shift.x != 0 || shift.y != 0 || shift.z != 0;
             try {
+                if (centered) {
+                    if (Mesh != null) {
+                        var moved = new DMesh3(Mesh, false);
+                        foreach (int v in moved.VertexIndices()) moved.SetVertex(v, moved.GetVertex(v) - shift);
+                        Mesh = moved;
+                    }
+                    if (Points != null) {
+                        var movedPoints = new List<Vector3d>(Points.Count);
+                        foreach (Vector3d q in Points) movedPoints.Add(q - shift);
+                        Points = movedPoints;
+                    }
+                    if (fieldWorld != null) { Vector3d sh = shift; AlphaField = (q) => fieldWorld(q + sh); }
+                }
                 SnapReport = null;
+                BudgetPass1Coarsening = 0;
                 bool ok = compute_with_retry();
+                if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
+                    ok = budget_second_pass();
                 if (ok && SnapToInput)
                     ok = snap_to_input();
+                if (centered && Result != null)
+                    foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
                 return ok;
             } finally {
+                Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
                 team?.Dispose();
                 team = null;
             }
+        }
+
+        /// <summary>
+        /// true (default): the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the
+        /// centre of the input's bounding box before it computes, and moves Result back. The Steiner points are computed in doubles, so their
+        /// rounding, and with it the near-tie decisions of the refinement, depend on the absolute coordinates: without centering a model at UTM
+        /// coordinates gave another wrap than the same model near the origin (#2751: 86 of 118 Thingi models changed at an offset of 350000 m).
+        /// With it, an input and its translate by a multiple of the lattice give the same result bit for bit in the centred frame; moved back to their own frames the results are identical up to one ulp at a few vertices (the move back rounds in each frame: 17 of 93 Thingi10K models, 1 to 3 vertices each, run 49926621328). The move is
+        /// done only where the subtraction is exact for every coordinate and the input and the moved input are inside the supported range; otherwise, and for an input whose
+        /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
+        /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
+        /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
+        /// </summary>
+        public bool CenterInput = true;
+        Vector3d centerShift = Vector3d.Zero;
+
+        // the lattice multiple to move by (zero: do not move; see CenterInput)
+        internal Vector3d plan_centering()
+        {
+            Vector3d lo = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
+            double biggest = 0;
+            bool any = false;
+            Func<Vector3d, bool> take = (q) => {
+                for (int c = 0; c < 3; ++c) {
+                    double a = Math.Abs(q[c]);
+                    if (!MathUtil.IsFinite(q[c]) || (a != 0 && a < MinNormal)) return false;
+                    biggest = Math.Max(biggest, a);
+                    lo[c] = Math.Min(lo[c], q[c]); hi[c] = Math.Max(hi[c], q[c]);
+                }
+                any = true;
+                return true;
+            };
+            if (Mesh != null)
+                foreach (int v in Mesh.VertexIndices())
+                    if (!take(Mesh.GetVertex(v))) return Vector3d.Zero;
+            if (Points != null)
+                foreach (Vector3d q in Points)
+                    if (!take(q)) return Vector3d.Zero;
+            if (!any) return Vector3d.Zero;
+            // (an input outside the supported range is refused by setup() on its own coordinates, as before)
+            if (biggest > 0 && (biggest < RangeMin || biggest > RangeMax)) return Vector3d.Zero;
+            double extent = Math.Max(hi.x - lo.x, Math.Max(hi.y - lo.y, hi.z - lo.z));
+            if (extent > 0 && extent < biggest * 9.094947017729282e-13) return Vector3d.Zero;
+            double diagonal = (hi - lo).Length;
+            if (!(diagonal > 0) || double.IsInfinity(diagonal)) return Vector3d.Zero;
+            // (the smallest power of two that is at least the diagonal, from the exponent bits: Math.Log is not exact at powers of two)
+            double lattice = PowerOfTwoAtLeast(diagonal);
+            if (!(lattice >= diagonal)) return Vector3d.Zero;
+            // (the lattice multiple nearest to the centre (lo + hi) / 2, ties up: lo + hi is taken as the exact sum s + e (TwoSum), so a translate by a lattice multiple, which can round
+            // fl(lo + hi) differently at a half lattice, still rounds the same way)
+            Vector3d shift = new Vector3d(LatticeShift(lo.x, hi.x, lattice), LatticeShift(lo.y, hi.y, lattice), LatticeShift(lo.z, hi.z, lattice));
+            if (shift.x == 0 && shift.y == 0 && shift.z == 0) return Vector3d.Zero;
+            if (!shift.IsFinite) return Vector3d.Zero;
+            // (exact subtraction for every coordinate: TwoSum of v and -shift has no error; and no centered coordinate is subnormal)
+            // (and the moved coordinates must pass the range rule of setup() too, outside_range; their extent is that of the input, and their largest magnitude is not above the input's)
+            double mbiggest = 0;
+            Func<Vector3d, bool> exact = (q) => {
+                for (int c = 0; c < 3; ++c) {
+                    double a = q[c], b = -shift[c], sum = a + b, bb = sum - a, err = (a - (sum - bb)) + (b - bb);
+                    if (err != 0 || (sum != 0 && Math.Abs(sum) < MinNormal)) return false;
+                    mbiggest = Math.Max(mbiggest, Math.Abs(sum));
+                }
+                return true;
+            };
+            if (Mesh != null)
+                foreach (int v in Mesh.VertexIndices())
+                    if (!exact(Mesh.GetVertex(v))) return Vector3d.Zero;
+            if (Points != null)
+                foreach (Vector3d q in Points)
+                    if (!exact(q)) return Vector3d.Zero;
+            if (mbiggest > 0 && (mbiggest < RangeMin || mbiggest > RangeMax)) return Vector3d.Zero;
+            return shift;
+        }
+
+        // the multiple of the lattice nearest to (lo + hi) / 2 (exact tie: up); lattice is a power of two
+        internal static double LatticeShift(double lo, double hi, double lattice)
+        {
+            double sum = lo + hi, bb = sum - lo, err = (lo - (sum - bb)) + (hi - bb);
+            double x = sum / (2 * lattice), n = Math.Floor(x), f = x - n;
+            bool up = f > 0.5 || (f == 0.5 && err >= 0);
+            return (up ? n + 1 : n) * lattice;
+        }
+
+        // the smallest power of two that is at least x, exactly from the exponent bits; 0 if x is not a finite normal double or the result is out of [2^-900, 2^1000]
+        internal static double PowerOfTwoAtLeast(double x)
+        {
+            if (!(x >= MinNormal) || double.IsInfinity(x)) return 0;
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int e = (int)((bits >> 52) & 0x7FF) - 1023;
+            int k = (bits & 0xFFFFFFFFFFFFFL) == 0 ? e : e + 1;
+            return k > 1000 || k < -900 ? 0 : BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
+        }
+
+        // TwoPassBudget: the first (coarsened) wrap is the pilot; see the option
+        bool budget_second_pass()
+        {
+            BudgetPass1Coarsening = 0;
+            double k1 = AlphaCoarsening, budget = MaxEstimatedTriangles;
+            if (Status != WrapStatus.Success || Result == null || !(k1 > 1) || double.IsInfinity(k1))
+                return true;
+            long n1 = Result.TriangleCount, steiner1 = Counts.TryGetValue("steiner_points", out long sp) ? sp : 0;
+            if (n1 <= 0)
+                return true;
+            double k2 = Math.Max(1.0, k1 * Math.Sqrt(n1 / budget));
+            // (the law is approximate: where the requested alpha is predicted within the tolerance of the budget, it is tried, and accepted by the same tolerance)
+            if (k1 * Math.Sqrt(n1 / (BudgetPassTolerance * budget)) <= 1.0)
+                k2 = 1.0;
+            Counts["budget_pass1_triangles"] = n1;
+            BudgetPass1Coarsening = k1;
+            if (!(k2 / k1 < 0.9))
+                return true;
+            // the point cap of the second pass: the budget's raw size times the first pass's points per triangle (a safety stop at 1.25 times the tolerance, so the acceptance test on the count, not the stop, decides near it)
+            double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * (double)steiner1 / n1);
+            int savedMax = MaxSteinerPoints;
+            int cap = capD >= savedMax ? savedMax : Math.Max(1, (int)capD);
+            bool ok2;
+            long n2;
+            try {
+                MaxSteinerPoints = cap;
+                forcedCoarsening = k2;
+                ok2 = compute_with_retry();
+                n2 = Result != null ? Result.TriangleCount : 0;
+            } finally {
+                MaxSteinerPoints = savedMax;
+                forcedCoarsening = 0;
+            }
+            if (Status == WrapStatus.Cancelled)
+                return false;
+            bool stopped = Status == WrapStatus.PointLimitReached;
+            if (ok2 && Status == WrapStatus.Success && n2 <= BudgetPassTolerance * budget) {
+                Counts["budget_pass1_triangles"] = n1;
+                Counts["budget_pass2"] = 1;
+                return true;
+            }
+            // rejected: the first wrap again (deterministic; its internal state is what the callers of the wrap read)
+            bool ok1 = compute_with_retry();
+            Counts["budget_pass1_triangles"] = n1;
+            Counts["budget_pass2"] = 0;
+            Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+            return ok1;
         }
 
         bool compute_with_retry()
@@ -778,7 +964,11 @@ namespace gs
             double rim = rimLength > 0 ? rimLength * ratio / alpha : 0;
             EstimatedTriangles = alpha > 0 ? EstimateDensity * effectiveArea / alpha / alpha + bandArea / alpha / alpha + rim : 0;
             EstimatedRimTriangles = alpha > 0 ? bandArea / alpha / alpha + rim : 0;
-            if (MaxEstimatedTriangles > 0 && EstimatedTriangles > MaxEstimatedTriangles) {
+            if (forcedCoarsening > 0) {
+                // (the second pass of TwoPassBudget: the factor is set from the first pass's real count; 1 is the requested alpha and offset untouched)
+                AlphaCoarsening = forcedCoarsening;
+                if (forcedCoarsening != 1) { alpha *= forcedCoarsening; offset *= forcedCoarsening; }
+            } else if (MaxEstimatedTriangles > 0 && EstimatedTriangles > MaxEstimatedTriangles) {
                 // the alpha whose estimate is the budget: the bulk and the band go with 1 / alpha^2 and the rims with 1 / alpha (alpha
                 // and offset are scaled together), P / k^2 + R / k = budget for the factor k on the requested alpha; without a rim
                 // or band term the old sqrt(density * area / budget), bit for bit
@@ -3326,18 +3516,22 @@ namespace gs
         /// <summary>
         /// The inside cells of the last successful Compute() as a tetrahedral mesh (docs/design/TET_MESHING.md, stage 0).
         /// The wrap surface is a union of facets of the triangulation, so the inside cells are a valid tetrahedral mesh of the
-        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding; with SnapToInput the boundary is the wrap
+        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with SnapToInput the boundary is the wrap
         /// before the snap, not the snapped Result). Delaunay, positive
-        /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result.
+        /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result, or if the input was moved
+        /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; seen for near-flat sliver
+        /// tets of symmetric inputs of mm to cm size at UTM coordinates), or if a tet has a coordinate outside the exact predicate's range (0 or 2^-100 to 2^100 in magnitude, eg a model near 2^110): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are
+        /// the rounded ones: the boundary equals Result, and the tets are positive, but the Delaunay property holds in the centred frame only.
         /// </summary>
         public TetMesh3 ExtractTetMesh()
         {
             if (Result == null || Status != WrapStatus.Success || dt == null)
                 return null;
+            bool centered = centerShift.x != 0 || centerShift.y != 0 || centerShift.z != 0;
             var tm = new TetMesh3();
             var map = new Dictionary<int, int>();
             Func<int, int> vid = (v) => {
-                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(dt.GetVertex(v)); map[v] = id; }
+                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(centered ? dt.GetVertex(v) + centerShift : dt.GetVertex(v)); map[v] = id; }
                 return id;
             };
             foreach (int c in dt.CellIndices()) {
@@ -3349,8 +3543,29 @@ namespace gs
                     Index3i f = dt.FacetVertices(c, i);
                     tm.BoundaryTriangles.Add(new Index3i(vid(f.a), vid(f.b), vid(f.c)));
                 }
+                // (a moved input: the move back rounds; a tet whose orientation changes (or degenerates) in the moved frame is not a valid tet there)
+                if (centered && orientation_changed(cv, tm.Tets[tm.Tets.Count - 1], tm.Vertices)) return null;
             }
             return tm;
+        }
+
+        // true if the exact orientation of the tet differs between the frame of the wrap (dt) and the moved back vertices
+        bool orientation_changed(Index4i cell, Index4i tet, List<Vector3d> moved)
+        {
+            return OrientationChanged(dt.GetVertex(cell.a), dt.GetVertex(cell.b), dt.GetVertex(cell.c), dt.GetVertex(cell.d), moved[tet.a], moved[tet.b], moved[tet.c], moved[tet.d]);
+        }
+
+        // true if the exact orientation of the tet (a, b, c, d) differs from that of (a2, b2, c2, d2), the same vertices in another frame
+        internal static bool OrientationChanged(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d a2, Vector3d b2, Vector3d c2, Vector3d d2)
+        {
+            // (the predicate needs every coordinate 0 or in [2^-100, 2^100], Expansion.InRange; the wrap's range rules do not bound the coordinates after the move back (a model near 2^110 can reach this guard), so a tet outside the range is refused as changed and ExtractTetMesh returns null)
+            if (Expansion.InRange(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z) == false)
+                return true;
+            int before = AdaptivePredicates.Orient3d(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z);
+            if (Expansion.InRange(a2.x, a2.y, a2.z, b2.x, b2.y, b2.z, c2.x, c2.y, c2.z, d2.x, d2.y, d2.z) == false)
+                return true;
+            int after = AdaptivePredicates.Orient3d(a2.x, a2.y, a2.z, b2.x, b2.y, b2.z, c2.x, c2.y, c2.z, d2.x, d2.y, d2.z);
+            return before != after;
         }
 
         /// <summary> max-heap of gates (facet i of inside cell c, with the cell's stamp), by facet radius </summary>

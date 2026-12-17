@@ -15,7 +15,8 @@ namespace MedialAxisPruningSpike
         DisableCanonicalSort = 1,
         DisableBallConsolidation = 2,
         DisableSurfaceCrossingGuard = 3,
-        Disable3SimplexCollapse = 4
+        Disable3SimplexCollapse = 4,
+        DisableInwardOrientationFix = 5
     }
 
     /// <summary>
@@ -255,6 +256,35 @@ namespace MedialAxisPruningSpike
                     normMesh.AppendTriangle(tris[i].A, tris[i].B, tris[i].C);
 
                 flipped = MeshWallThickness.InvertedTriangles(normMesh);
+                if (flipped != null && Mutant != ShrinkingBallMutantMode.DisableInwardOrientationFix) {
+                    var orientedTris = new List<(int A, int B, int C)>(tris.Count);
+                    foreach (int tid in normMesh.TriangleIndices()) {
+                        Index3i t = normMesh.GetTriangle(tid);
+                        int a = t.a, b = t.b, c = t.c;
+                        if (tid < flipped.Length && flipped[tid])
+                            (b, c) = (c, b);
+                        if (canonical) {
+                            if (b < a && b < c) (a, b, c) = (b, c, a);
+                            else if (c < a && c < b) (a, b, c) = (c, a, b);
+                        }
+                        orientedTris.Add((a, b, c));
+                    }
+                    if (canonical) {
+                        orientedTris.Sort((u, v) => {
+                            int cmp = u.A.CompareTo(v.A);
+                            if (cmp != 0) return cmp;
+                            cmp = u.B.CompareTo(v.B);
+                            return cmp != 0 ? cmp : u.C.CompareTo(v.C);
+                        });
+                    }
+                    var orientedMesh = new DMesh3(MeshComponents.None);
+                    foreach (int vid in normMesh.VertexIndices())
+                        orientedMesh.AppendVertex(normMesh.GetVertex(vid));
+                    for (int i = 0; i < orientedTris.Count; ++i)
+                        orientedMesh.AppendTriangle(orientedTris[i].A, orientedTris[i].B, orientedTris[i].C);
+                    normMesh = orientedMesh;
+                    flipped = null;
+                }
                 tree = new DMeshAABBTree3(normMesh, true);
                 tree.WindingNumber(Vector3d.Zero); // Initialize fast winding evaluator cleanly before parallel reads.
 
@@ -492,7 +522,7 @@ namespace MedialAxisPruningSpike
                     if (!edgeIncidentTris.TryGetValue(key, out var lst))
                         edgeIncidentTris[key] = lst = new List<int>(2);
                     lst.Add(tid);
-                    if (len >= maxL - 1e-12)
+                    if (len > 0.05 && len >= maxL - 1e-12)
                         longestEdges.Add(key);
                 }
                 foreach (int tid in normMesh.TriangleIndices()) {
@@ -501,6 +531,7 @@ namespace MedialAxisPruningSpike
                     Vector3d a = triV0[tid], b = triV1[tid], c = triV2[tid];
                     double dab = a.Distance(b), dbc = b.Distance(c), dca = c.Distance(a);
                     double maxL = Math.Max(dab, Math.Max(dbc, dca));
+                    if (!(maxL > 0.05)) continue;
                     RegLongestCheck(tv.a, tv.b, dab, maxL, tid);
                     RegLongestCheck(tv.b, tv.c, dbc, maxL, tid);
                     RegLongestCheck(tv.c, tv.a, dca, maxL, tid);
@@ -543,7 +574,8 @@ namespace MedialAxisPruningSpike
 
             int seedCount = seeds.Count;
             if (seedCount == 0) {
-                res.ExtractMs = sw.Elapsed.TotalMilliseconds;
+                res.Stage1BallsMs = sw.Elapsed.TotalMilliseconds;
+                res.ExtractMs = res.Stage1BallsMs;
                 return res;
             }
 
@@ -645,38 +677,46 @@ namespace MedialAxisPruningSpike
                 double r = 0.5 * tInit;
                 Vector3d qBest = p + tInit * dir;
 
+                Vector3d c = Vector3d.Zero;
+                double limitSqr = 0.0;
+                double bestSqr = 0.0;
+                Vector3d q = Vector3d.Zero;
+                int qTri = int.MaxValue;
+                bool found = false;
+                var shrinkTrav = new DMeshAABBTree3.TreeTraversal {
+                    NextBoxF = (box, depth) => BoxDistanceSqr(box, c, boxPad) < bestSqr,
+                    NextTriangleF = (ti) => {
+                        if (!triValid[ti])
+                            return;
+                        var tri = new Triangle3d(triV0[ti], triV1[ti], triV2[ti]);
+                        double dsqr = DistPoint3Triangle3.DistanceSqr(ref c, ref tri, out Vector3d closest, out _);
+                        if (!(dsqr < limitSqr) || dsqr > bestSqr)
+                            return;
+                        Vector3d w = closest - c;
+                        double wl = w.Length;
+                        if (wl > 0.0 && Vector3d.Dot(n, w) > cosSep * wl)
+                            return;
+                        if (dsqr < bestSqr || (dsqr == bestSqr && ti < qTri)) {
+                            bestSqr = dsqr;
+                            q = closest;
+                            qTri = ti;
+                            found = true;
+                        }
+                    }
+                };
+
                 for (int iter = 0; iter < MaxBallIterations; ++iter) {
-                    Vector3d c = p - r * n;
+                    c = p - r * n;
                     double rr = r;
-                    double limitSqr = (r - shrinkTol) * (r - shrinkTol);
+                    limitSqr = (r - shrinkTol) * (r - shrinkTol);
                     if (!(limitSqr > 0.0))
                         break;
-                    double bestSqr = limitSqr;
-                    Vector3d q = Vector3d.Zero;
-                    int qTri = int.MaxValue;
-                    bool found = false;
+                    bestSqr = limitSqr;
+                    q = Vector3d.Zero;
+                    qTri = int.MaxValue;
+                    found = false;
 
-                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
-                        NextBoxF = (box, depth) => BoxDistanceSqr(box, c, boxPad) < bestSqr,
-                        NextTriangleF = (ti) => {
-                            if (!triValid[ti])
-                                return;
-                            var tri = new Triangle3d(triV0[ti], triV1[ti], triV2[ti]);
-                            double dsqr = DistPoint3Triangle3.DistanceSqr(ref c, ref tri, out Vector3d closest, out _);
-                            if (!(dsqr < limitSqr) || dsqr > bestSqr)
-                                return;
-                            Vector3d w = closest - c;
-                            double wl = w.Length;
-                            if (wl > 0.0 && Vector3d.Dot(n, w) > cosSep * wl)
-                                return;
-                            if (dsqr < bestSqr || (dsqr == bestSqr && ti < qTri)) {
-                                bestSqr = dsqr;
-                                q = closest;
-                                qTri = ti;
-                                found = true;
-                            }
-                        }
-                    });
+                    tree.DoTraversal(shrinkTrav);
 
                     if (!found)
                         break;
@@ -718,7 +758,9 @@ namespace MedialAxisPruningSpike
                 Parallel.For(0, seedCount, i => { rawBalls[i] = ComputeSeedBall(i); });
             }
 
+            res.Stage1BallsMs = sw.Elapsed.TotalMilliseconds;
             var collapseSw = Stopwatch.StartNew();
+            var stage2Sw = Stopwatch.StartNew();
 
             // Stage 2: Two-pass remesh-neutral ball consolidation + surface-crossing guard.
             var validOrder = new List<int>(seedCount);
@@ -1222,6 +1264,8 @@ namespace MedialAxisPruningSpike
 
             int repCount = repCenters.Count;
             if (repCount == 0) {
+                res.Stage2ConsolidateMs = stage2Sw.Elapsed.TotalMilliseconds;
+                res.BaseCollapseMs = collapseSw.Elapsed.TotalMilliseconds;
                 res.ExtractMs = sw.Elapsed.TotalMilliseconds;
                 return res;
             }
@@ -1236,6 +1280,9 @@ namespace MedialAxisPruningSpike
                     repCircumradii[k] = ComputeContactCircumradius(repContacts[k], canonical);
                 });
             }
+
+            res.Stage2ConsolidateMs = stage2Sw.Elapsed.TotalMilliseconds;
+            var stage3Sw = Stopwatch.StartNew();
 
             // Stage 3: Build surface-crossing-free Medial 2-Complex (Rule E1 pullback + Rule E2 1.05-Gabriel + 3-cliques).
             var edgeSet = new HashSet<(int A, int B)>(repCount * 4);
@@ -3380,6 +3427,7 @@ namespace MedialAxisPruningSpike
             }
 
             collapseSw.Stop();
+            res.Stage3ComplexMs = stage3Sw.Elapsed.TotalMilliseconds;
             res.BaseCollapseMs = collapseSw.Elapsed.TotalMilliseconds;
             res.Nodes = outNodes;
             res.Edges = outEdges;

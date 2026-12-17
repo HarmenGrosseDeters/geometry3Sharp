@@ -206,6 +206,15 @@ namespace g3
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
+        /// <summary>
+        /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
+        /// of the corners is negative: the normal points below the horizon, z is up) and more down-facing xy area than the triangles it removes
+        /// have, so the edit cannot fold a surface that faced up or stood vertical over onto itself (an overhang, #2904). The facing sign is exact (no tolerance); the comparison of the two areas is in doubles and only refuses (it never commits an edit): the added down-facing area has to exceed the removed one by more than the rounding error of both sums, so a retriangulation that keeps the area is not refused. The decision is per edit; the rest of the repair continues, so a fold-free
+        /// result costs no cut. Default false: output as before, bit for bit.
+        /// </summary>
+        public bool RejectFoldingEdits = false;
+        /// <summary> edits refused under RejectFoldingEdits </summary>
+        public int FoldEditsRejected;
         /// <summary> edges of LockedEdges contracted by Apply </summary>
         public int LockedContractions;
         /// <summary> edges locked by LockedEdgeF or RuleLockedEdges (not LockedEdges) that were contracted by Apply </summary>
@@ -328,18 +337,6 @@ namespace g3
         public double PairTestsPartTriangles = 1000;
         // the effective budget of the last Apply
         long pairBudget;
-        // diagnostic (benchmarks): called at the end of every Apply
-        internal static Action<MeshRoundingRepair> AppliedHook;
-        /// <summary> diagnostic (#2641 retry probe, not for use): 0 = off (bit-identical); bit 1 = bad triangles in descending area order, bit 2 = the other collapse direction first </summary>
-        internal static int ProbeVariant;
-        /// <summary>
-        /// the order in which the repair tries its edits (#2641): 0 = the default; bit 1 = the degenerate triangles from the largest to the
-        /// smallest; bit 2 = the other end of an edge is kept first when it is contracted. Every value gives a correct repair (the same
-        /// exact checks decide), but a different path: a refusal of one order can be clean in another. 0 is bit for bit the order before.
-        /// </summary>
-        public int OrderVariant;
-        // diagnostic (benchmarks): where positive, every Apply starts with this MaxPairTests
-        internal static long ProbeMaxPairTests;
         internal long PairBudget { get { return pairBudget; } }
         /// <summary> the repair stopped at MaxEvaluationsPerDefect or MaxPairTests: from there on no edit is proposed (see SmallestRejectedDrift) </summary>
         public bool EvaluationLimitReached;
@@ -390,6 +387,12 @@ namespace g3
         /// diagonal (docs/design/SAFE_ROUNDING.md section 5). 0 turns it off.
         /// </summary>
         public double UlpFactor = 256;
+        /// <summary>
+        /// the order in which the repair tries its edits (#2641): 0 = the default; bit 1 = the degenerate triangles from the largest to the
+        /// smallest; bit 2 = the other end of an edge is kept first when it is contracted. Every value gives a correct repair (the same
+        /// exact checks decide), but a different path: a refusal of one order can be clean in another. 0 is bit for bit the order before.
+        /// </summary>
+        public int OrderVariant;
         /// <summary>
         /// an absolute tolerance the caller sets (eg 1e-6 for metres in GIS), see UlpFactor; 0 = none. Like the other
         /// terms it also bounds the edges contracted and the thickness of the closed components removed as thin. Unlike
@@ -1007,8 +1010,6 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
-            if (ProbeMaxPairTests > 0)
-                MaxPairTests = ProbeMaxPairTests;
             Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
@@ -1019,7 +1020,6 @@ namespace g3
                 return apply();
             } finally {
                 VolumeAfter = signed_volume(centre);
-                AppliedHook?.Invoke(this);
             }
         }
 
@@ -1095,7 +1095,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
-            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0;
+            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -1457,7 +1457,7 @@ namespace g3
                 HashSet<int> retry = (pass > 0) ? changed : null;
                 changed = new HashSet<int>();
                 // smallest first: their contraction often fixes the larger neighbours too
-                if (((ProbeVariant | OrderVariant) & 1) != 0) bad.Sort((x, y) => area(y).CompareTo(area(x)));
+                if ((OrderVariant & 1) != 0) bad.Sort((x, y) => area(y).CompareTo(area(x)));
                 else bad.Sort((x, y) => area(x).CompareTo(area(y)));
                 foreach (int t in bad) {
                     if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
@@ -4886,6 +4886,11 @@ namespace g3
             recordPairs.Clear();
             lastEvalCached = false;
             rejectedBy = RejectNoGain;
+            if (RejectFoldingEdits && edit_adds_down_facing()) {
+                // (a refused edit returns before diag_note: the diagnostics do not count it; FoldEditsRejected does)
+                FoldEditsRejected++;
+                return false;
+            }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
@@ -4897,6 +4902,58 @@ namespace g3
                 recordAt = meshEdits;
             }
             return accepted;
+        }
+
+        // (RejectFoldingEdits: the added triangles at their proposed corners, the removed ones at their stored corners)
+        bool edit_adds_down_facing()
+        {
+            var add = new Triangle3d[added.Count];
+            for (int i = 0; i < add.Length; ++i)
+                add[i] = triangle(added[i]);
+            var rem = new Triangle3d[removed.Count];
+            for (int i = 0; i < rem.Length; ++i) {
+                Index3i r = Mesh.GetTriangle(removed[i]);
+                rem[i] = new Triangle3d(Mesh.GetVertex(r.a), Mesh.GetVertex(r.b), Mesh.GetVertex(r.c));
+            }
+            return AddsDownFacingTriangle(add, rem);
+        }
+
+        // (strictly down-facing: the exact orientation of the xy projection is clockwise, ie the normal has a negative z; vertical and degenerate triangles are not)
+        static bool IsDownFacing(ref Triangle3d t)
+        {
+            return ExactPredicates.Orient2d(new Vector2d(t.V0.x, t.V0.y), new Vector2d(t.V1.x, t.V1.y), new Vector2d(t.V2.x, t.V2.y)) < 0;
+        }
+
+        // the xy area of the strictly down-facing triangles (sign exact, the area itself in doubles); mag is the sum of the absolute products it was made from
+        // (the scale of the rounding error of the area, which cancels in a thin triangle)
+        static double DownArea(Triangle3d[] ts, out bool any, out double mag)
+        {
+            any = false;
+            mag = 0;
+            double sum = 0;
+            for (int i = 0; i < ts.Length; ++i) {
+                if (IsDownFacing(ref ts[i]) == false)
+                    continue;
+                any = true;
+                double p = (ts[i].V1.x - ts[i].V0.x) * (ts[i].V2.y - ts[i].V0.y), q = (ts[i].V1.y - ts[i].V0.y) * (ts[i].V2.x - ts[i].V0.x);
+                sum -= 0.5 * (p - q);
+                mag += 0.5 * (Math.Abs(p) + Math.Abs(q));
+            }
+            return sum;
+        }
+
+        // an edit adds down-facing area (RejectFoldingEdits): the added triangles have a down-facing one and more down-facing xy area than the removed ones, which
+        // keeps a sliver that was already down-facing from excusing a large new overhang. The areas are doubles: the added area has to exceed the removed one by
+        // more than the rounding error of both (16 units in the last place of the sum of the products they are made of), so a retriangulation that keeps the
+        // down-facing area (a flip of a flat bottom, at any coordinates) is not refused for the rounding of its two sums
+        // (16 units is a rigorous bound of the rounding of the sums for up to about 12 down-facing triangles per side; a larger star may err either way, a false refusal or a growth just above the tolerance passing)
+        internal static bool AddsDownFacingTriangle(Triangle3d[] added, Triangle3d[] removed)
+        {
+            double a = DownArea(added, out bool anyAdded, out double magA);
+            if (anyAdded == false)
+                return false;
+            double r = DownArea(removed, out bool anyRemoved, out double magR);
+            return anyRemoved == false || a > r + 16 * 1.1102230246251565e-16 * (magA + magR);
         }
 
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
@@ -6594,7 +6651,7 @@ namespace g3
                 } else if (fb && fa == false) {
                     if (try_collapse(a, b, pb)) return true;
                 } else {
-                    if (((ProbeVariant | OrderVariant) & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;
+                    if ((OrderVariant & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;
                     if (fa == false && try_collapse(a, b, 0.5 * (pa + pb))) return true;
                 }
             }

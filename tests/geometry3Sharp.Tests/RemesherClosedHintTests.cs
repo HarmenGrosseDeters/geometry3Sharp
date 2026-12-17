@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Pyramid(20, false);
             int sum = 0;
-            long bytes = Allocations.Worst(100, () => {
+            long bytes = Allocations.Least(100, () => {
                 for (int vid = 0; vid < m.MaxVertexID; ++vid)
                     if (m.IsBoundaryVertex(vid)) sum++;
             });

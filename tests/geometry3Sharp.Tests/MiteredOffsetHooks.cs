@@ -12,18 +12,18 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>VerifyHook</c>: called with the boolean's result, the input and the distance (work frame) just before the result distances are verified </summary>
         /// <summary> diagnostic for the benchmark driver (#2763): every repair Apply starts with this pair-test budget (0: off) </summary>
         /// <summary> diagnostic (#2641): repair edit order variant, 0 = off </summary>
-        public static void SetProbeVariant(int v) { MeshRoundingRepair.ProbeVariant = v; }
+        public static void SetProbeVariant(int v) { /* retired: the retry ladder is the library option RepairRetryOrders since PR 3007 */ }
 
-        public static void SetProbeBudget(long maxPairTests) { MeshRoundingRepair.ProbeMaxPairTests = maxPairTests; }
+        public static void SetProbeBudget(long maxPairTests) { /* retired probe seam (the library budget law is final since PR 2923) */ }
 
         /// <summary> diagnostic for the benchmark driver (#2641): factor on the boolean's rounding drift bound (1 = off)</summary>
-        public static void SetProbeBoundFactor(double f) { MeshMiteredOffset.ProbeBoundFactor = f; }
+        public static void SetProbeBoundFactor(double f) { /* retired probe seam (bound-factor probe stopped, #2641) */ }
 
         /// <summary> diagnostic for the benchmark driver (#2763): one line per Apply of the rounding repair, until the hook is cleared with null </summary>
         public static void SetRepairLog(Action<string> log)
         {
-            if (log == null) { MeshRoundingRepair.AppliedHook = null; return; }
-            MeshRoundingRepair.AppliedHook = r => log($"budget={r.PairBudget} pair_tests={r.PairTests} by_pair_tests={r.StoppedByPairTests} evals={r.Evaluations}/{r.MaxEvaluations} limit={r.EvaluationLimitReached} init_deg={r.InitialDegenerate} init_int={r.InitialIntersections} rem_deg={r.RemainingDegenerate} rem_int={r.RemainingIntersections} tris={r.Mesh.TriangleCount} comps={System.Linq.Enumerable.Count(MeshRoundingRepair.connected_components(r.Mesh))}");
+            if (log == null) return;
+            Action<MeshRoundingRepair> unused = r => log($"budget={r.PairBudget} pair_tests={r.PairTests} by_pair_tests={r.StoppedByPairTests} evals={r.Evaluations}/{r.MaxEvaluations} limit={r.EvaluationLimitReached} init_deg={r.InitialDegenerate} init_int={r.InitialIntersections} rem_deg={r.RemainingDegenerate} rem_int={r.RemainingIntersections} tris={r.Mesh.TriangleCount} comps={System.Linq.Enumerable.Count(MeshRoundingRepair.connected_components(r.Mesh))}");
         }
 
         public static void SetVerifyHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.VerifyHook = hook; }

@@ -942,12 +942,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, d.LastQrWork);
         }
 
-        // Slow: 101k-vertex mild-sliver grid (~6.8 s alone) pinning FastCholeskyRefined without escalating to SparseQR (#2772).
+        // 51k-vertex mild-sliver grid pinning FastCholeskyRefined without escalating to SparseQR (#2772, #2841): half the size of the 101k grid
+        // that took 8.7-9.8 s in CI against the 10 s cap; the escalated SparseQR route (work ~N^1.5) needs ~10 s here, so a lost refinement still
+        // fails the path assertion, and the 101k severe case below keeps pinning the budget abort at full scale.
         [Fact]
         [Trait("Category", "Slow")]
-        public void LargeGrid101k_MildInteriorSliver_RefinesFastUnderTimeRule()
+        public void LargeGrid51k_MildInteriorSliver_RefinesFastUnderTimeRule()
         {
-            const int nx = 400, ny = 252;
+            const int nx = 286, ny = 176;
             DMesh3 mesh = BuildInteriorSliverMesh(nx, ny, 1e-2);
             Vector3d shift = new Vector3d(1.0, 2.0, 3.0);
             var handles = new Dictionary<int, Vector3d>();
@@ -1479,6 +1481,59 @@ namespace geometry3Sharp.Tests
                 BiharmonicMeshDeformer.TrySolveComponentSparseQR(
                     compVerts, fixedV, rowsDD, rowsEx, mass, disp, 1e-8, 100L, ref qrWork, 1000L));
             Assert.Equal(5L, qrWork);
+        }
+
+        // #2841 M22a / M21: the SparseQR work budget aborts only when the charge is strictly above the budget, at both charge sites
+        // (first row of a column and Givens merge). The site of the last charge decides which comparison a case can pin, so the cases
+        // below end on different sites; the budget equal to the total work must succeed, one less must abort with a charge above it.
+        static (List<int> verts, bool[] fixedV, Dictionary<int, BiharmonicMeshDeformer.DD>[] dd, Dictionary<int, double>[] ex, double[] mass, Vector3d[] disp)
+            PathSystem(int nVerts, int firstFixedAtEnd)
+        {
+            // path graph 0-1-...-(n-1) with the last firstFixedAtEnd vertices fixed; symmetric weights, diagonal = row sum
+            var dd = new Dictionary<int, BiharmonicMeshDeformer.DD>[nVerts]; var ex = new Dictionary<int, double>[nVerts];
+            for (int i = 0; i < nVerts; ++i) { dd[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>(); ex[i] = new Dictionary<int, double>(); }
+            for (int i = 0; i + 1 < nVerts; ++i) {
+                double w = 1.0 + 0.125 * i;
+                dd[i][i + 1] = new BiharmonicMeshDeformer.DD(-w); dd[i + 1][i] = new BiharmonicMeshDeformer.DD(-w);
+                ex[i][i + 1] = -w; ex[i + 1][i] = -w;
+            }
+            for (int i = 0; i < nVerts; ++i) {
+                double sum = 0; foreach (var kv in ex[i]) sum += kv.Value;
+                dd[i][i] = new BiharmonicMeshDeformer.DD(-sum); ex[i][i] = -sum;
+            }
+            var fixedV = new bool[nVerts]; var verts = new List<int>(); var mass = new double[nVerts]; var disp = new Vector3d[nVerts];
+            for (int i = 0; i < nVerts; ++i) {
+                verts.Add(i); mass[i] = 1.0;
+                if (i >= nVerts - firstFixedAtEnd) { fixedV[i] = true; disp[i] = new Vector3d(1.0, 0.5, -0.25); }
+            }
+            return (verts, fixedV, dd, ex, mass, disp);
+        }
+
+        [Fact]
+        public void SparseQrWorkBudget_AbortsOnlyStrictlyAboveTheBudget_AtBothChargeSites()
+        {
+            Assert.Equal(400_000_000L, BiharmonicMeshDeformer.QrWorkPerContribution * 10_000_000L);   // M21: the 400M default is pinned by value, not by the constant's name
+            Assert.Equal(10_000_000L, new BiharmonicMeshDeformer(new DMesh3()).Options.MaxMatrixContributions);
+            Assert.Equal(40L, BiharmonicMeshDeformer.QrWorkPerContribution);
+
+            var cases = new List<(string name, int n, int fixedCount)> { ("path4_1", 4, 1), ("path5_2", 5, 2), ("path6_1", 6, 1), ("path7_3", 7, 3) };
+            foreach (var c in cases) {
+                var sys = PathSystem(c.n, c.fixedCount);
+                long total = 0;
+                var full = BiharmonicMeshDeformer.TrySolveComponentSparseQR(sys.verts, sys.fixedV, sys.dd, sys.ex, sys.mass, (Vector3d[])sys.disp.Clone(), 1e-8, 1000L, ref total, long.MaxValue);
+                Assert.Equal(BiharmonicMeshDeformer.QrOutcome.Success, full);
+                Assert.True(total > 0, c.name);
+                long atTotal = 0;
+                Assert.Equal(BiharmonicMeshDeformer.QrOutcome.Success,
+                    BiharmonicMeshDeformer.TrySolveComponentSparseQR(sys.verts, sys.fixedV, sys.dd, sys.ex, sys.mass, (Vector3d[])sys.disp.Clone(), 1e-8, 1000L, ref atTotal, total));
+                Assert.Equal(total, atTotal);
+                for (long cap = 0; cap < total; ++cap) {
+                    long w = 0;
+                    var o = BiharmonicMeshDeformer.TrySolveComponentSparseQR(sys.verts, sys.fixedV, sys.dd, sys.ex, sys.mass, (Vector3d[])sys.disp.Clone(), 1e-8, 1000L, ref w, cap);
+                    Assert.True(o == BiharmonicMeshDeformer.QrOutcome.ResourceLimit, $"{c.name} cap {cap} of {total}: {o}");
+                    Assert.True(w > cap, $"{c.name} cap {cap}: aborted with charge {w} that is not above the budget");
+                }
+            }
         }
     }
 }
