@@ -1,0 +1,127 @@
+name: MeshOffset black-box tools, availability probe (step 0)
+
+# Step 0 of the pre-registered black-box comparison on #2623: which external offset tools install and run on a GitHub-hosted runner, with which versions, and
+# whether each installed tool gives the right answer on a procedural canary (unit cube, unit sphere; no mesh file, no Thingi10K model). The tools are used as
+# black boxes (pip packages, no source read, copied or ported, in particular nothing from libigl or any GPL code is read; no GPL code in the repository).
+# A tool that does not install is logged as NOT installed and dropped from the comparison; an installed tool whose canary is wrong, or a missing numpy
+# baseline, fails the job. Manual only (workflow_dispatch needs this file on the default branch), read-only token, no secrets, no artifact.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offset-blackbox-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tools that are available
+        run: |
+          python -m pip --version
+          python -m pip install --upgrade pip
+          python -m pip install numpy scipy      # the baseline: the canary needs it
+          for p in scikit-image libigl openvdb manifold3d; do
+            if python -m pip install "$p" > "pip_$p.log" 2>&1; then echo "installed $p"; else echo "NOT installed $p"; tail -3 "pip_$p.log"; fi
+          done
+      - name: Canary per tool (known results), fails if an installed tool is wrong
+        run: |
+          python - <<'PY'
+          import importlib, sys
+          import numpy as np
+          fails, status = [], {}
+          def ver(name):
+              try:
+                  m = importlib.import_module(name)
+                  return m, getattr(m, "__version__", "?")
+              except Exception as e:
+                  return None, "%s: %s" % (type(e).__name__, str(e)[:80])
+
+          # procedural unit cube [0,1]^3, outward oriented
+          V = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], dtype=float)
+          F = np.array([[0,1,3],[0,3,2],[4,6,7],[4,7,5],[0,4,5],[0,5,1],[2,3,7],[2,7,6],[0,2,6],[0,6,4],[1,5,7],[1,7,3]])
+          # the numpy baseline: volume 1 and area 6 of the cube (divergence theorem and triangle areas)
+          a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+          vol = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+          area = float(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
+          print("numpy baseline cube volume %.12f area %.12f (numpy %s)" % (vol, area, np.__version__))
+          if abs(vol - 1.0) > 1e-12 or abs(area - 6.0) > 1e-12:
+              fails.append("numpy baseline: cube volume/area wrong (%r, %r)" % (vol, area))
+
+          # libigl: signed distance of three points to the cube: 0.1 above a face (outside), 0 on the face, sqrt(3)*0.1 off a corner
+          m, v = ver("igl"); print("version igl", v)
+          if m is None: status["igl"] = "NOT installed"
+          else:
+              P = np.array([[0.5, 0.5, 1.1], [0.5, 0.5, 1.0], [1.1, 1.1, 1.1]])
+              exp = np.array([0.1, 0.0, 0.1 * np.sqrt(3.0)])
+              try:
+                  try: r = m.signed_distance(P, V, F)
+                  except TypeError: r = m.signed_distance(P, V, F, m.SIGNED_DISTANCE_TYPE_PSEUDONORMAL)
+                  S = np.asarray(r[0], dtype=float)
+                  ok = bool(np.allclose(S, exp, atol=1e-6)); status["igl"] = "ok" if ok else "WRONG"
+                  print("igl signed_distance", S.tolist(), "expected", exp.tolist())
+                  if not ok: fails.append("igl canary wrong: %r" % S.tolist())
+              except Exception as e:
+                  status["igl"] = "ERROR"; fails.append("igl canary error: %s %s" % (type(e).__name__, str(e)[:120]))
+
+          # OpenVDB: level set of the cube at voxel 0.02: 0.1 above a face and -0.05 inside near a face, within one voxel
+          m, v = ver("openvdb"); print("version openvdb", v)
+          if m is None: status["openvdb"] = "NOT installed"
+          else:
+              try:
+                  h = 0.02
+                  g = m.FloatGrid.createLevelSetFromPolygons(V.astype(np.float32), triangles=F.astype(np.int32), transform=m.createLinearTransform(h), halfWidth=6)
+                  acc = g.getConstAccessor()
+                  out = acc.getValue((25, 25, 55)); inn = acc.getValue((25, 25, 48))      # world (0.5, 0.5, 1.1) and (0.5, 0.5, 0.96)
+                  print("openvdb level set values", out, inn, "expected 0.1 and -0.04")
+                  ok = abs(out - 0.1) <= h and abs(inn + 0.04) <= h; status["openvdb"] = "ok" if ok else "WRONG"
+                  if not ok: fails.append("openvdb canary wrong: %r %r" % (out, inn))
+              except Exception as e:
+                  status["openvdb"] = "ERROR"; fails.append("openvdb canary error: %s %s" % (type(e).__name__, str(e)[:120]))
+
+          # scikit-image marching cubes: sphere of radius 0.4 from its signed distance on 64^3, mean vertex radius within 0.01
+          m, v = ver("skimage"); print("version skimage", v)
+          if m is None: status["skimage"] = "NOT installed"
+          else:
+              try:
+                  from skimage import measure
+                  n = 64; ax = np.linspace(-0.5, 0.5, n); X, Y, Z = np.meshgrid(ax, ax, ax, indexing="ij")
+                  field = np.sqrt(X**2 + Y**2 + Z**2) - 0.4
+                  verts, faces, _, _ = measure.marching_cubes(field, 0.0, spacing=(ax[1] - ax[0],) * 3)
+                  rad = np.linalg.norm(verts - (verts.min(0) + verts.max(0)) / 2, axis=1).mean()
+                  print("skimage marching cubes mean radius", rad, "expected 0.4")
+                  ok = abs(rad - 0.4) <= 0.01; status["skimage"] = "ok" if ok else "WRONG"
+                  if not ok: fails.append("skimage canary wrong: %r" % rad)
+              except Exception as e:
+                  status["skimage"] = "ERROR"; fails.append("skimage canary error: %s %s" % (type(e).__name__, str(e)[:120]))
+
+          # manifold3d: the volume of a unit cube (the self-intersection checker candidate)
+          m, v = ver("manifold3d"); print("version manifold3d", v)
+          if m is None: status["manifold3d"] = "NOT installed"
+          else:
+              try:
+                  cube = m.Manifold.cube([1.0, 1.0, 1.0])
+                  vv = cube.volume() if callable(getattr(cube, "volume", None)) else cube.volume
+                  print("manifold3d cube volume", vv)
+                  ok = abs(float(vv) - 1.0) <= 1e-9; status["manifold3d"] = "ok" if ok else "WRONG"
+                  if not ok: fails.append("manifold3d canary wrong: %r" % vv)
+              except Exception as e:
+                  status["manifold3d"] = "ERROR"; fails.append("manifold3d canary error: %s %s" % (type(e).__name__, str(e)[:120]))
+
+          print("STATUS", status)
+          if fails:
+              print("FAILED:", *fails, sep="\n  ")
+              sys.exit(1)
+          PY
+      - name: Versions of everything installed
+        if: always()
+        run: |
+          python -m pip --version
+          python -m pip freeze
