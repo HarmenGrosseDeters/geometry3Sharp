@@ -130,6 +130,76 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static void WriteOff(string path, DMesh3 m)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var map = new Dictionary<int, int>(); int n = 0;
+            var sb = new System.Text.StringBuilder();
+            foreach (int v in m.VertexIndices()) map[v] = n++;
+            sb.Append("OFF\n").Append(n).Append(' ').Append(m.TriangleCount).Append(" 0\n");
+            foreach (int v in m.VertexIndices()) { var p = m.GetVertex(v); sb.Append(p.x.ToString("R", ci)).Append(' ').Append(p.y.ToString("R", ci)).Append(' ').Append(p.z.ToString("R", ci)).Append('\n'); }
+            foreach (int t in m.TriangleIndices()) { var tr = m.GetTriangle(t); sb.Append("3 ").Append(map[tr.a]).Append(' ').Append(map[tr.b]).Append(' ').Append(map[tr.c]).Append('\n'); }
+            System.IO.File.WriteAllText(path, sb.ToString());
+        }
+
+        static DMesh3 ReadOff(string path)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            var lines = System.IO.File.ReadAllLines(path);
+            var h = lines[1].Split(' '); int nv = int.Parse(h[0]), nt = int.Parse(h[1]);
+            var m = new DMesh3();
+            for (int i = 0; i < nv; ++i) { var q = lines[2 + i].Split(' '); m.AppendVertex(new Vector3d(double.Parse(q[0], ci), double.Parse(q[1], ci), double.Parse(q[2], ci))); }
+            for (int i = 0; i < nt; ++i) { var q = lines[2 + nv + i].Split(' '); m.AppendTriangle(int.Parse(q[1]), int.Parse(q[2]), int.Parse(q[3])); }
+            return m;
+        }
+
+        // coincident triangle pairs with opposite orientation (zero-thickness fins) in a result
+        static List<string> Membranes(DMesh3 r)
+        {
+            var seen = new Dictionary<string, int>(); var res = new List<string>();
+            foreach (int t in r.TriangleIndices()) {
+                var tr = r.GetTriangle(t);
+                string[] ps = { r.GetVertex(tr.a).ToString(), r.GetVertex(tr.b).ToString(), r.GetVertex(tr.c).ToString() };
+                string[] sorted = (string[])ps.Clone(); Array.Sort(sorted, StringComparer.Ordinal);
+                string key = string.Join("|", sorted);
+                bool fwd = string.CompareOrdinal(ps[0], ps[1]) < 0 == (string.CompareOrdinal(ps[1], ps[2]) < 0) == (string.CompareOrdinal(ps[0], ps[2]) < 0) ? true : true;
+                int orient = (Array.IndexOf(sorted, ps[1]) - Array.IndexOf(sorted, ps[0]) + 3) % 3 == 1 ? 1 : -1;
+                if (seen.TryGetValue(key, out int o0) && o0 != orient) res.Add(key);
+                seen[key] = orient;
+            }
+            return res;
+        }
+
+        // G3_2979_OUT=dir: writes the operands and options of the exact call of the L=900 offset (G3_2979=L) as OFF files, and replays the call without MeshMiteredOffset
+        [Fact]
+        public void DumpExactCall()
+        {
+            string dir = Environment.GetEnvironmentVariable("G3_2979_OUT");
+            if (string.IsNullOrEmpty(dir)) return;
+            double L = double.Parse(Environment.GetEnvironmentVariable("G3_2979") ?? "900", System.Globalization.CultureInfo.InvariantCulture);
+            System.IO.Directory.CreateDirectory(dir);
+            var mesh = TerrainBlock(L); mesh = Environment.GetEnvironmentVariable("G3_2979_GEN") == "real" ? mesh : mesh;
+            var calls = new List<ExactMeshBoolean>();
+            var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, BooleanCreatedHook = b => { if (b.SafeRounding) { calls.Add(b); WriteOff(System.IO.Path.Combine(dir, "call" + calls.Count + "_A.off"), b.MeshA); WriteOff(System.IO.Path.Combine(dir, "call" + calls.Count + "_B.off"), b.MeshB ?? new DMesh3()); } } };
+            WriteOff(System.IO.Path.Combine(dir, "input_terrain_block.off"), mesh);
+            op.Compute();
+            o.WriteLine($"offset: {op.Status}, {op.Error}");
+            for (int i = 0; i < calls.Count; ++i) {
+                var b = calls[i];
+                o.WriteLine($"call{i + 1}: op={b.Operation} A={b.MeshA.TriangleCount} B={(b.MeshB == null ? 0 : b.MeshB.TriangleCount)} SafeRounding={b.SafeRounding} StrictRounding={b.StrictRounding} AcceptThinRemovedThickness={b.AcceptThinRemovedThickness:R} RoundingMaxDisplacement={b.RoundingMaxDisplacement:R} RoundingDegenerateArea={b.RoundingDegenerateArea:R} AllowOpenMeshes={b.AllowOpenMeshes} CountInsideOutCells={b.CountInsideOutCells} MaxPieces={b.MaxPieces} CellGraphMinMeshes={b.CellGraphMinMeshes} CellGraphMinPatches={b.CellGraphMinPatches} status={b.Status}");
+                // replay from the files, without MeshMiteredOffset
+                var a2 = ReadOff(System.IO.Path.Combine(dir, "call" + (i + 1) + "_A.off")); var b2 = ReadOff(System.IO.Path.Combine(dir, "call" + (i + 1) + "_B.off"));
+                var rep = new ExactMeshBoolean(a2, b2, b.Operation) { SafeRounding = b.SafeRounding, StrictRounding = b.StrictRounding, AcceptThinRemovedThickness = b.AcceptThinRemovedThickness, RoundingMaxDisplacement = b.RoundingMaxDisplacement, RoundingDegenerateArea = b.RoundingDegenerateArea, AllowOpenMeshes = b.AllowOpenMeshes, CountInsideOutCells = b.CountInsideOutCells, MaxPieces = b.MaxPieces, CellGraphMinMeshes = b.CellGraphMinMeshes, CellGraphMinPatches = b.CellGraphMinPatches };
+                bool ok = rep.Compute();
+                var mem = ok ? Membranes(rep.Result) : new List<string>();
+                o.WriteLine($"replay{i + 1}: ok={ok} {rep.Status} tris={(rep.Result == null ? -1 : rep.Result.TriangleCount)} coincident opposite triangle pairs in the result: {mem.Count}");
+                var rep2 = new ExactMeshBoolean(a2, b2, b.Operation) { SafeRounding = false, AllowOpenMeshes = b.AllowOpenMeshes, CountInsideOutCells = b.CountInsideOutCells, MaxPieces = b.MaxPieces, CellGraphMinMeshes = b.CellGraphMinMeshes, CellGraphMinPatches = b.CellGraphMinPatches };
+                bool ok2 = rep2.Compute();
+                o.WriteLine($"replay{i + 1} SafeRounding=false: ok={ok2} tris={(rep2.Result == null ? -1 : rep2.Result.TriangleCount)} coincident opposite pairs: {(ok2 ? Membranes(rep2.Result).Count : -1)}");
+                if (ok && mem.Count > 0) System.IO.File.WriteAllLines(System.IO.Path.Combine(dir, "membrane_triangles_call" + (i + 1) + ".txt"), mem);
+            }
+        }
+
         [Fact]
         public void Run()
         {
