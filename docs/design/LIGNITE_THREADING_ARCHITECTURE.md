@@ -1,6 +1,6 @@
 # Lignite Desktop Threading Architecture & Perf Census
 
-> **Branch**: `g9/lignite-threading-architecture` (stacked on PR #2949 `g9/lignite-ego-models`)
+> **Branch**: `claude/lignite-threading-on-3013` (supersedes #2963; stacked on PR #3013 `claude/lignite-ego-models-merged`)
 > **Merge order**: `#2943` -> `#2952` -> `#2949` -> this PR
 > **Status**: Pre-registered design note & census (2026-12-16)
 
