@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NearTheThreshold_AGrowthOfOneE13AtTheOrigin_IsRefused_AGrowthBelowTheRoundingIsNot()
         {
-            // unit quad at the origin, one corner pulled out by 1e-13 of the width: added down area grows by about 5e-14, the tolerance is about 7e-15 (a tolerance 1000 times as large passes it)
+            // unit quad at the origin, one corner pulled out by 1e-13 of the width: added down area grows by about 5e-14, the tolerance is about 3.6e-15 (a tolerance 1000 times as large passes it)
             var A = new Vector3d(0, 0, 0); var B = new Vector3d(0, 1, 0); var C = new Vector3d(1, 1, 0); var D = new Vector3d(1, 0, 0);
             var rem = new[] { new Triangle3d(A, B, C), new Triangle3d(A, C, D) };
             double ar = 0, mr = 0, aa = 0, ma = 0;

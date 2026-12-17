@@ -1361,6 +1361,46 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary>
+        /// Closed solid of layer <paramref name="k"/>: the top grid surface, the base grid surface (reversed) and the four side walls at the window
+        /// border, outward oriented, sharing vertices (a layer without base goes down to <see cref="FloorBelowM"/>). Top and base use the same grid
+        /// diagonals, so the solid is exactly the union of the triangular prisms between them. Where the thickness is zero the two surfaces coincide
+        /// (a pinch-out): those vertices are merged, and a top and base triangle that both collapse onto the same three vertices are dropped together, so the result stays manifold.
+        /// </summary>
+        public DMesh3 BuildLayerSolid(int k)
+        {
+            var l = Layers[k];
+            var top = l.Top; int nx = top.Nx, ny = top.Ny;
+            var mesh = new DMesh3();
+            var vt = new int[nx * ny]; var vb = new int[nx * ny];
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int q = j * nx + i; double x = top.X0 + i * top.Cell, y = top.Y0 + j * top.Cell;
+                    double zt = top.Z[q], zb = l.Base != null ? l.Base.Z[q] : zt - FloorBelowM;
+                    vt[q] = mesh.AppendVertex(new Vector3d(x, y, zt));
+                    vb[q] = zb < zt ? mesh.AppendVertex(new Vector3d(x, y, zb)) : vt[q];
+                }
+            void Tri(int a, int b, int c) { if (a != b && b != c && a != c) mesh.AppendTriangle(a, b, c); }
+            for (int j = 0; j + 1 < ny; ++j)
+                for (int i = 0; i + 1 < nx; ++i) {
+                    int q00 = j * nx + i, q10 = q00 + 1, q01 = q00 + nx, q11 = q01 + 1;
+                    bool P(int q) => vt[q] == vb[q];
+                    if (!(P(q00) && P(q10) && P(q11))) { Tri(vt[q00], vt[q10], vt[q11]); Tri(vb[q00], vb[q11], vb[q10]); }
+                    if (!(P(q00) && P(q11) && P(q01))) { Tri(vt[q00], vt[q11], vt[q01]); Tri(vb[q00], vb[q01], vb[q11]); }
+                }
+            for (int i = 0; i + 1 < nx; ++i) {          // y = min wall (normal -y) and y = max wall (+y)
+                int a = i, b = i + 1, c = (ny - 1) * nx + i, d = c + 1;
+                Tri(vt[a], vb[a], vb[b]); Tri(vt[a], vb[b], vt[b]);
+                Tri(vt[c], vt[d], vb[d]); Tri(vt[c], vb[d], vb[c]);
+            }
+            for (int j = 0; j + 1 < ny; ++j) {          // x = min wall (-x) and x = max wall (+x)
+                int a = j * nx, b = (j + 1) * nx, c = j * nx + nx - 1, d = (j + 1) * nx + nx - 1;
+                Tri(vt[a], vt[b], vb[b]); Tri(vt[a], vb[b], vb[a]);
+                Tri(vt[c], vb[c], vb[d]); Tri(vt[c], vb[d], vt[d]);
+            }
+            return mesh;
+        }
+
         // ---------------------------------------------------------------- mesh import
 
         /// <summary> vertical ray cast of a triangle mesh onto the grid nodes: highest and lowest z per node (NaN where the mesh does not cover the node) </summary>
