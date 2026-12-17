@@ -43,5 +43,6 @@ closed form. It includes the walls and cut faces. Real data (same replay): the l
 prism value over the 203 clean chunks is 1e-3 m3, and the failed chunks are counted at their prism values, so the totals are exact to that
 level (over 41772 m3, under 2488 m3). The volume identity and the single-strip closed form stay.
 
-Hand mutants: 14 applied, all killed except two equivalent ones (swapping the two barycentric weights relabels the vertices, which
-changes no integral over a whole triangle; including downward triangles adds nothing because clipping by a clockwise triangle is empty).
+Hand mutants: 16 applied, all killed except one equivalent (including downward triangles in `UpwardTriangles` adds nothing, because
+clipping by a clockwise triangle is empty). The barycentric weight swap is killed by the tilted-plan test (it is invisible to a flat plan);
+the failed-chunk fallback is pinned by a forced failure.

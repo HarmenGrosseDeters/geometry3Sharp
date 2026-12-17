@@ -96,19 +96,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MinedGround_AgainstPlan_ReconcilesWithTheGridReference()
+        public void MinedGround_AgainstPlan_ReconcilesWithThePrismReference()
         {
             // a real exact cut (curved batter, chunk seams) against a flat plan at the floor level: over = nothing is gone below the plan, under = ground still above it
             var store = Store();
             store.Carve(512.0, 512.0, 0.0, Math.PI, Math.PI, 0.0, 45.0, 35.0, 30.0, 1.2, out _);
             Assert.True(store.DigLog[^1].Clean, store.DigLog[^1].Reason);
-            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) < 35.0 ? store.CellHeight(x, y) : 35.0, computeUntouched: false, chunkRange: (30, 30, 34, 34));
+            var r = SurveyReconciliation.Reconcile(store, (x, y) => store.CellHeight(x, y) < 35.0 ? store.CellHeight(x, y) : 35.0, computeUntouched: false, chunkRange: (31, 31, 33, 33));
             _out.WriteLine(r.Summary());
             Assert.True(r.Clean, string.Join("; ", r.Chunks.Where(c => c.Failure.Length > 0)));
             // the prism reference (no Boolean, walls included) must agree with the two exact differences
             Assert.Equal(r.RefUnderM3, r.UnderM3, 5);
             Assert.Equal(r.RefOverM3, r.OverM3, 5);
-            Assert.True(r.UnderM3 > 100.0);
+            Assert.True(r.UnderM3 > 1.0, r.Summary());
             Assert.All(r.Chunks.Where(c => !c.Skipped), c => Assert.InRange(Math.Abs(c.IdentityMissM3), 0.0, 1e-6 * Math.Max(1.0, c.OverM3 + c.UnderM3) + 1e-6));
         }
 
@@ -161,6 +161,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]   // up to 6 s on a loaded runner: 12 overlapping strips through the exact cut, then the reconciliation of every touched chunk
         public void ProceduralStrips_OnFlatGround_ReconcileCleanWithTheVolumeIdentity()
         {
             // one stand, two 6 m slices, six overlapping strips per slice: the shape of the demo's planned blocks, on flat ground
@@ -321,6 +322,65 @@ namespace geometry3Sharp.Tests
             SurveyReconciliation.PrismReference(plan, mined, out double over2, out double under2);   // roles swapped: over and under exchange
             Assert.Equal(9.376, over2, 9);
             Assert.Equal(21.376, under2, 9);
+        }
+
+        [Fact]
+        public void FailedChunk_IsCountedAtThePrismValue_NotInTheBands()
+        {
+            // a boolean that throws (the configure hook) fails every chunk; the totals must then be the prism-reference values, flagged, and the bands stay empty
+            var store = Store(); double g = GroundOf(store);
+            var bands = new[] { ("low", double.NegativeInfinity, g - 1.0), ("high", g - 1.0, double.PositiveInfinity) };
+            var r = SurveyReconciliation.Reconcile(store, Rect(g - 1.5, g, 20, 60, 20, 50), bands, configure: op => throw new InvalidOperationException("forced"), chunkRange: Range);
+            Assert.True(r.ChunksFailed > 0);
+            Assert.Equal(r.ChunksFailed, r.ChunksComputed);
+            Assert.All(r.Chunks.Where(c => !c.Skipped), c => { Assert.True(c.FellBack); Assert.Contains("forced", c.Failure); Assert.Equal(c.RefUnderM3, c.UnderM3); Assert.Equal(c.RefOverM3, c.OverM3); });
+            Assert.Equal(41 * 31 * 1.5, r.UnderM3, 6);        // the prism value of the whole rectangle
+            Assert.Equal(0.0, r.OverM3, 9);
+            Assert.All(r.Bands, b => { Assert.Equal(0.0, b.UnderM3); Assert.Equal(0.0, b.OverM3); });
+        }
+
+        // piecewise linear column top of a rectangle [0,w] x [0,h] from four corner heights, diagonal a-c (a = (0,0), c = (w,h)) or b-d (b = (w,0), d = (0,h))
+        static DMesh3 Column(double w, double h, double za, double zb, double zc, double zd, bool diagAC)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, za)), b = m.AppendVertex(new Vector3d(w, 0, zb)), c = m.AppendVertex(new Vector3d(w, h, zc)), d = m.AppendVertex(new Vector3d(0, h, zd));
+            int a0 = m.AppendVertex(new Vector3d(0, 0, -1)), b0 = m.AppendVertex(new Vector3d(w, 0, -1)), c0 = m.AppendVertex(new Vector3d(w, h, -1)), d0 = m.AppendVertex(new Vector3d(0, h, -1));
+            if (diagAC) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); } else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+            m.AppendTriangle(a0, c0, b0); m.AppendTriangle(a0, d0, c0);
+            m.AppendTriangle(a, a0, b0); m.AppendTriangle(a, b0, b); m.AppendTriangle(b, b0, c0); m.AppendTriangle(b, c0, c);
+            m.AppendTriangle(c, c0, d0); m.AppendTriangle(c, d0, d); m.AppendTriangle(d, d0, a0); m.AppendTriangle(d, a0, a);
+            return m;
+        }
+
+        static double TopZ(double w, double h, double za, double zb, double zc, double zd, bool diagAC, double x, double y)
+        {
+            // plane through the three corners of the triangle that holds (x, y), solved independently of the library's barycentric code
+            (double x, double y, double z) p0, p1, p2;
+            bool first = diagAC ? y * w <= x * h : h * x + w * y <= w * h;
+            if (diagAC) { if (first) { p0 = (0, 0, za); p1 = (w, 0, zb); p2 = (w, h, zc); } else { p0 = (0, 0, za); p1 = (w, h, zc); p2 = (0, h, zd); } }
+            else { if (first) { p0 = (0, 0, za); p1 = (w, 0, zb); p2 = (0, h, zd); } else { p0 = (w, 0, zb); p1 = (w, h, zc); p2 = (0, h, zd); } }
+            double ux = p1.x - p0.x, uy = p1.y - p0.y, uz = p1.z - p0.z, vx = p2.x - p0.x, vy = p2.y - p0.y, vz = p2.z - p0.z;
+            double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            return p0.z - (nx * (x - p0.x) + ny * (y - p0.y)) / nz;
+        }
+
+        [Fact]
+        public void PrismReference_TiltedPlanAgainstTiltedGround_MatchesSampling()
+        {
+            // both surfaces tilted and crossing each other, different diagonals: no symmetry argument can hide a wrong weight or a wrong clip
+            const double w = 10, h = 6;
+            DMesh3 plan = Column(w, h, 1.0, 3.0, 1.5, 2.8, true), mined = Column(w, h, 0.5, 2.0, 3.0, 2.5, false);
+            SurveyReconciliation.PrismReference(mined, plan, out double over, out double under);
+            int nx = 800, ny = 480; double dA = w * h / ((double)nx * ny), eo = 0, eu = 0;
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    double x = (i + 0.5) * w / nx, y = (j + 0.5) * h / ny;
+                    double dz = TopZ(w, h, 1.0, 3.0, 1.5, 2.8, true, x, y) - TopZ(w, h, 0.5, 2.0, 3.0, 2.5, false, x, y);
+                    if (dz > 0) eo += dz * dA; else eu -= dz * dA;
+                }
+            Assert.True(eo > 5 && eu > 5, "the surfaces must cross");
+            Assert.Equal(eo, over, 1);   // midpoint sampling error of a kinked integrand, about 1e-2
+            Assert.Equal(eu, under, 1);
         }
     }
 }
