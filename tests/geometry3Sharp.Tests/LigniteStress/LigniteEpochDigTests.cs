@@ -73,11 +73,11 @@ namespace geometry3Sharp.Tests
         }
 
         // the real epoch pair: E0 = DGM1 2022 (exact-dig world), E2 = bDOM50 2025 resampled to 1 m by tools/epoch_rasters.py. The verdict of issue 3000 part 1 comes from this run on a runner.
-        [Fact]
+        [RealDataFact]
         public void Real_Hambach_EpochDig_2022_To_2025()
         {
             string dir = Environment.GetEnvironmentVariable("G3_EPOCH_DIR");
-            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1" || string.IsNullOrEmpty(dir)) return;
+            Assert.False(string.IsNullOrEmpty(dir), "G3_EPOCH_DIR is not set (tools/epoch_rasters.py writes the rasters)");
             int km = 6, e0 = 324 - km / 2, n0 = 5642 - km / 2;
             var store = DgmTileStore.DownloadHambach1mAsync(km).GetAwaiter().GetResult();
             store.DigMode = DigMode.ExactBoolean;

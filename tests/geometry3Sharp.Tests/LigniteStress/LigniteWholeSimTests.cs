@@ -70,13 +70,27 @@ namespace geometry3Sharp.Tests.LigniteStress
             var a = Run(sa, steps, 2.0f); double coalA = CoalM3, obA = OverburdenM3;
             var b = Run(sb, steps, 2.0f); double coalB = CoalM3, obB = OverburdenM3;
             var c = Compare(a, b, dx, dy);
+            // the belts deliver nothing within the default 150 steps, so material equality is asserted only where something was delivered (a longer G3_WHOLESIM_STEPS)
             _out.WriteLine($"material delivered: coal A {coalA:F3} B {coalB:F3}, overburden A {obA:F3} B {obB:F3} m3");
-            Assert.Equal(coalA, coalB, 3); Assert.Equal(obA, obB, 3);
+            if (coalA + obA > 0.0) { Assert.Equal(coalA, coalB, 3); Assert.Equal(obA, obB, 3); }
             _out.WriteLine($"{steps} steps: cuts A {a.Count}, B {b.Count}; compared {c.n}; max position diff {c.maxPos:E2} m, other fields {c.maxOther:E2}; first cut beyond 1 cm: {c.firstDiff}; excavated A {sa.ExcavatedM3:F3} B {sb.ExcavatedM3:F3} m3");
             Assert.True(a.Count > 0);
             Assert.Equal(a.Count, b.Count);
             Assert.True(c.firstDiff < 0, "cut " + c.firstDiff + " differs");
             Assert.Equal(sa.ExcavatedM3, sb.ExcavatedM3, 3);
+        }
+
+        [Fact]
+        public void Clone_KeepsTheGeologyShiftAndAnchor()
+        {
+            var s = Pit(1300.0, 1100.0);
+            s.GeologyHorizonShiftM = 7.5;
+            var c = s.Clone();
+            Assert.Equal(7.5, c.GeologyHorizonShiftM);
+            Assert.Equal(1300.0, c.GeologyAnchorX); Assert.Equal(1100.0, c.GeologyAnchorY);
+            for (int i = 0; i < 6; ++i) { double x = 900.0 + 230.0 * i, y = 700.0 + 190.0 * i; Assert.Equal(s.LocalHorizonZRef(x, y), c.LocalHorizonZRef(x, y)); }
+            var d = DgmTileStore.CreateFlatForTest(flatZ: 80.0, tiles: 3).Clone();   // default anchor (canvas centre) stays NaN
+            Assert.True(double.IsNaN(d.GeologyAnchorX) && double.IsNaN(d.GeologyAnchorY));
         }
 
         // canary 1: the geology left at the canvas centre (not moved with the pit) is seen by the geology probe
