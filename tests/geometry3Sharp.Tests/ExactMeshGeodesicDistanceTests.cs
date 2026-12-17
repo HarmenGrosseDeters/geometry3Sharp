@@ -1616,6 +1616,656 @@ namespace geometry3Sharp.Tests
             Assert.False(ExactMeshGeodesicDistance.CannotDominate(0.0, sa, 0.8, sb, -2.0, 2.0));
         }
 
+        // ------------------------------------------------------------------ C2c (SideIndex BVH) & C3 (Vertex Heap + Dedup) tests
+
+        static string HashBoundsHex(double[] lower, double[] upper)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create()) {
+                int n = lower.Length;
+                byte[] buf = new byte[n * 16];
+                for (int i = 0; i < n; ++i) {
+                    Buffer.BlockCopy(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(lower[i])), 0, buf, i * 8, 8);
+                    Buffer.BlockCopy(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(upper[i])), 0, buf, n * 8 + i * 8, 8);
+                }
+                return BitConverter.ToString(sha.ComputeHash(buf)).Replace("-", "");
+            }
+        }
+
+        static DMesh3 ScalePow2(DMesh3 src, int k)
+        {
+            var m = new DMesh3(src);
+            if (k == 0) return m;
+            double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, src.GetVertex(v) * f);
+            return m;
+        }
+
+        static DMesh3 MakeStackedSliverSaddle(int nx, int ny, int nSliverRows, double dySliver, double dxTiny, double zCurve)
+        {
+            var m = new DMesh3();
+            double yCur = 0;
+            for (int iy = 0; iy < ny; ++iy) {
+                for (int ix = 0; ix < nx; ++ix) {
+                    double x = ix * 0.5 + (iy < nSliverRows && (iy & 1) == 1 ? 0.25 + dxTiny : 0.0);
+                    double y = yCur;
+                    double z = zCurve * (Math.Sin(1.3 * x) + Math.Cos(0.9 * y)) + 0.02 * (x * x - y * y);
+                    m.AppendVertex(new Vector3d(x, y, z));
+                }
+                yCur += (iy < nSliverRows) ? dySliver : 0.6;
+            }
+            for (int iy = 0; iy < ny - 1; ++iy) {
+                for (int ix = 0; ix < nx - 1; ++ix) {
+                    int a = iy * nx + ix, b = a + 1, c = a + nx, d = c + 1;
+                    if (((ix + iy) & 1) == 1) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                    else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
+                }
+            }
+            return m;
+        }
+
+        static DMesh3 MakeSlottedBridge(int nx, int ny, int holeX0, int holeX1, int holeY0, int holeY1, Func<double, double, double> zFn)
+        {
+            var m = new DMesh3();
+            for (int iy = 0; iy < ny; ++iy)
+                for (int ix = 0; ix < nx; ++ix)
+                    m.AppendVertex(new Vector3d(ix, iy, zFn(ix, iy)));
+            for (int iy = 0; iy < ny - 1; ++iy) {
+                for (int ix = 0; ix < nx - 1; ++ix) {
+                    if (ix >= holeX0 && ix < holeX1 && iy >= holeY0 && iy < holeY1) continue;
+                    int a = iy * nx + ix, b = a + 1, c = a + nx, d = c + 1;
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(b, d, c);
+                }
+            }
+            return new DMesh3(m, true);
+        }
+
+        static void AssertBitEqualBounds(DMesh3 mesh, ExactMeshGeodesicDistance a, ExactMeshGeodesicDistance b, double scaleFactor = 1.0)
+        {
+            Assert.Equal(a.Status, b.Status);
+            Assert.Equal(a.Windows, b.Windows);
+            Assert.Equal(a.Iterations, b.Iterations);
+            Assert.Equal(a.Emissions, b.Emissions);
+            Assert.Equal(a.Merges, b.Merges);
+            Assert.Equal(a.DedupSubsumedW, b.DedupSubsumedW);
+            Assert.Equal(a.DedupSupersededB, b.DedupSupersededB);
+            Assert.Equal(a.DedupTrimmedB, b.DedupTrimmedB);
+            Assert.Equal(a.DedupRetiredPending, b.DedupRetiredPending);
+            foreach (int v in mesh.VertexIndices()) {
+                double al = scaleFactor == 1.0 || double.IsNaN(a.Lower[v]) ? a.Lower[v] : a.Lower[v] * scaleFactor;
+                double au = scaleFactor == 1.0 || double.IsNaN(a.Upper[v]) ? a.Upper[v] : a.Upper[v] * scaleFactor;
+                Assert.Equal(BitConverter.DoubleToInt64Bits(al), BitConverter.DoubleToInt64Bits(b.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(au), BitConverter.DoubleToInt64Bits(b.Upper[v]));
+            }
+        }
+
+        static void AssertPolyhedralEnclosed(DMesh3 mesh, ExactMeshGeodesicDistance g, int src)
+        {
+            var poly = new PolyhedralGeodesicDistance(mesh);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, poly.Compute(new[] { src }));
+            double diag = mesh.CachedBounds.DiagonalLength;
+            double tol = 1e-6 * diag;
+            foreach (int v in mesh.VertexIndices()) {
+                if (double.IsNaN(poly.Distance[v])) {
+                    Assert.True(double.IsNaN(g.Lower[v]) && double.IsNaN(g.Upper[v]), $"vertex {v}: expected NaN for unreachable vertex");
+                    continue;
+                }
+                Assert.False(double.IsNaN(g.Lower[v]) || double.IsInfinity(g.Lower[v]), $"vertex {v}: invalid Lower {g.Lower[v]}");
+                Assert.False(double.IsNaN(g.Upper[v]) || double.IsInfinity(g.Upper[v]), $"vertex {v}: invalid Upper {g.Upper[v]}");
+                Assert.True(g.Lower[v] <= g.Upper[v], $"vertex {v}: Lower > Upper ({g.Lower[v]:R} > {g.Upper[v]:R})");
+                Assert.True(g.Lower[v] <= poly.Distance[v] + tol, $"vertex {v}: Lower {g.Lower[v]:R} > Poly {poly.Distance[v]:R}");
+                Assert.True(g.Upper[v] >= poly.Distance[v] - tol, $"vertex {v}: Upper {g.Upper[v]:R} < Poly {poly.Distance[v]:R}");
+            }
+        }
+
+        [Fact]
+        public void ValidateControlsA1_BitIdenticalBvhVsLinear_Pow2_AndReuse()
+        {
+            foreach (var (mesh, srcA, srcB) in new[] {
+                (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.0, false), 40, 12),
+                (Grid(0, 0, 20, 20, 21, 21, (x, y) => 0.4 * Math.Sin(0.4 * x) * Math.Cos(0.3 * y) + 0.1 * x, false), 0, 21 * 10 + 10),
+                (Grid(-10, -10, 10, 10, 21, 21, (x, y) => 0.05 * (x * x - y * y), false), 220, 40),
+                (ThinStripSaddleMesh(), 3 * 21 + 10, 3 * 21 + 2),
+            }) {
+                var gBvh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+                var gLin = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, DisableBvhForTests = true };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { srcA }));
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { srcA }));
+                AssertBitEqualBounds(mesh, gBvh, gLin);
+                AssertPolyhedralEnclosed(mesh, gBvh, srcA);
+
+                foreach (int k in new[] { -10, 10 }) {
+                    DMesh3 mk = ScalePow2(mesh, k);
+                    var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 300_000 };
+                    Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { srcA }));
+                    double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+                    AssertBitEqualBounds(mesh, gBvh, gk, f);
+                }
+
+                // Instance reuse matches a fresh instance bit-for-bit
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { srcB }));
+                var gFresh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gFresh.Compute(new[] { srcB }));
+                AssertBitEqualBounds(mesh, gBvh, gFresh);
+            }
+        }
+
+        [Fact]
+        public void ValidateControlB_StackedSliver_DeduplicatesAndMatchesPow2AndLinear()
+        {
+            DMesh3 m = MakeStackedSliverSaddle(9, 11, 7, 1e-6, 0.01, 0.5);
+            int src = 4; // legacy placement: the dedup rules fire on this mesh only there (see MatchesMasterPinnedHash_AndLargeBvhIsExercised)
+            var gBvh = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000, UsePlaceVec = false };
+            var gLin = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000, DisableBvhForTests = true, UsePlaceVec = false };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
+            AssertBitEqualBounds(m, gBvh, gLin);
+            Assert.True(gBvh.DedupSubsumedW + gBvh.DedupSupersededB + gBvh.DedupRetiredPending > 0);
+            Assert.True(gBvh.DedupRetiredPending > 0);
+            Assert.True(gBvh.Windows > 0 && gBvh.Windows == gLin.Windows);
+            AssertPolyhedralEnclosed(m, gBvh, src);
+
+            foreach (int k in new[] { -10, 10 }) {
+                DMesh3 mk = ScalePow2(m, k);
+                var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 300_000, UsePlaceVec = false };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
+                double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+                AssertBitEqualBounds(m, gBvh, gk, f);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void StackedSliver_UnderSimilarities_IsInvariant(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 m0 = MakeStackedSliverSaddle(9, 11, 7, 1e-6, 0.01, 0.5);
+            const int src = 4;
+            var g0 = Run(m0, src);
+            var g = Run(Invariance.Transformed(m0, sim), src);
+            if (sim.IsExact) {
+                AssertBitEqualBounds(m0, g0, g, sim.Scale);
+            } else {
+                double res = sim.Resolution(5) * 1e3;
+                foreach (int v in m0.VertexIndices()) {
+                    Assert.True(g.Lower[v] / sim.Scale <= g0.Upper[v] + res && g0.Lower[v] <= g.Upper[v] / sim.Scale + res, $"{name}: vertex {v}");
+                }
+            }
+        }
+
+        [Fact]
+        public void ValidateControlC_CanarySlottedBridges_MatchLinearAndPow2()
+        {
+            foreach (var (mesh, src, minSub) in new[] {
+                (MakeSlottedBridge(17, 13, 5, 12, 4, 9, (x, y) => 4.0 * Math.Exp(-0.18 * ((x - 8.5) * (x - 8.5) + (y - 10.5) * (y - 10.5)))), 6 * 17 + 2, 1L),
+                (MakeSlottedBridge(15, 11, 4, 10, 3, 7, (x, y) => (y >= 7 ? 2.0 * Math.Sin(0.6 * (x - 4)) : 0.0) + 0.1 * x), 5 * 15 + 1, 2L),
+            }) {
+                var gBvh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+                var gLin = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, DisableBvhForTests = true };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
+                AssertBitEqualBounds(mesh, gBvh, gLin);
+                Assert.True(gBvh.DedupSubsumedW >= minSub);
+                AssertPolyhedralEnclosed(mesh, gBvh, src);
+
+                foreach (int k in new[] { -10, 10 }) {
+                    DMesh3 mk = ScalePow2(mesh, k);
+                    var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 300_000 };
+                    Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
+                    double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+                    AssertBitEqualBounds(mesh, gBvh, gk, f);
+                }
+            }
+
+            // Dyadic slotted bridge (no libm transcendental calls) for deterministic cross-platform coverage of Rule 3a
+            DMesh3 dyadic = MakeSlottedBridge(17, 13, 5, 12, 4, 9, (x, y) => 0.125 * ((x - 8) * (x - 8) - (y - 6) * (y - 6)) + (y >= 9 ? 2.0 : 0.0));
+            var gdBvh = new ExactMeshGeodesicDistance(dyadic) { MaxWindows = 300_000 };
+            var gdLin = new ExactMeshGeodesicDistance(dyadic) { MaxWindows = 300_000, DisableBvhForTests = true };
+            int gdSrc = 6 * 17 + 2;
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gdBvh.Compute(new[] { gdSrc }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gdLin.Compute(new[] { gdSrc }));
+            AssertBitEqualBounds(dyadic, gdBvh, gdLin);
+            AssertPolyhedralEnclosed(dyadic, gdBvh, gdSrc);
+        }
+
+        [Fact]
+        public void DiskContains_IdenticalCenterAndBounds_KillsM2()
+        {
+            Assert.True(ExactMeshGeodesicDistance.DiskContains(1.23456789, -2.3456789, 1e-16, 1.23456789, -2.3456789, 1e-16));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(1.0, 2.0, double.NaN, 1.0, 2.0, 0.0));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(1.0, 2.0, 0.0, 1.0, 2.0, double.NaN));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(1.0, 2.0, 0.5, 1.0, 2.0, 0.500001));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(0.0, 0.0, 1.0, 1.5, 0.0, 0.1));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(0.0, 0.0, 1.0, 0.0, -1.5, 0.1));
+            Assert.True(ExactMeshGeodesicDistance.DiskContains(0.0, 0.0, 1.0, 0.3, 0.4, 0.4999));
+            Assert.False(ExactMeshGeodesicDistance.DiskContains(0.0, 0.0, 1.0, 0.6, 0.8, 0.01));
+        }
+
+        [Fact]
+        public void Rule3a_InteriorOverlap_DoesNotSplitSegment_KillsM3()
+        {
+            var segs = new List<(double l, double r)> { (0.0, 1.0) };
+            bool changed = ExactMeshGeodesicDistance.ApplyRule3aSegmentFilter(
+                segs, 0.25, 0.75, fullInnerOk: true, wI0: 1.0, wI1: 0.0, bI0: 1.0, bI1: 0.0, innerSubOk: false);
+            Assert.False(changed);
+            Assert.Single(segs);
+            Assert.Equal((0.0, 1.0), segs[0]);
+
+            var multi = new List<(double l, double r)> { (0.1, 0.3), (0.4, 0.6), (0.8, 1.0) };
+            Assert.True(ExactMeshGeodesicDistance.ApplyRule3aSegmentFilter(
+                multi, 0.35, 0.65, fullInnerOk: true, wI0: 1.0, wI1: 0.0, bI0: 1.0, bI1: 0.0, innerSubOk: false));
+            Assert.Equal(2, multi.Count);
+            Assert.Equal((0.1, 0.3), multi[0]);
+            Assert.Equal((0.8, 1.0), multi[1]);
+        }
+
+        [Fact]
+        public void Rule3a_And_Rule3b_Guards_KillM4AndM5()
+        {
+            // M4 / M4b guards on Rule3aCanSubsume
+            Assert.False(ExactMeshGeodesicDistance.Rule3aCanSubsume(
+                bSigLo: 5.1, bSigHi: 10.0, bCx: 1.0, bCy: -2.0, bR: 0.5,
+                wSigLo: 5.0, wSigHi: 10.0, wCx: 1.0, wCy: -2.0, wR: 0.5,
+                wHasInner: false, bHasInner: false, out _, out _)); // bSigLo > wSigLo must not subsume
+            Assert.True(ExactMeshGeodesicDistance.Rule3aCanSubsume(
+                bSigLo: 5.0, bSigHi: 9.0, bCx: 1.0, bCy: -2.0, bR: 0.5,
+                wSigLo: 5.0, wSigHi: 10.0, wCx: 1.0, wCy: -2.0, wR: 0.5,
+                wHasInner: true, bHasInner: true, out bool fullOk, out bool subOk));
+            Assert.False(fullOk);   // wSigHi (10.0) > bSigHi (9.0) must not take fullInnerOk
+            Assert.True(subOk);
+            Assert.True(ExactMeshGeodesicDistance.Rule3aCanSubsume(
+                bSigLo: 5.0, bSigHi: 9.0, bCx: 1.0, bCy: -2.0, bR: 0.6,
+                wSigLo: 5.0, wSigHi: 10.0, wCx: 1.0, wCy: -2.0, wR: 0.5,
+                wHasInner: true, bHasInner: true, out _, out bool subBadR));
+            Assert.False(subBadR);  // bR > wR must not take innerSubOk
+            Assert.True(ExactMeshGeodesicDistance.Rule3aCanSubsume(
+                bSigLo: 5.0, bSigHi: 9.0, bCx: 1.0, bCy: -2.0, bR: 0.5,
+                wSigLo: 5.0, wSigHi: 10.0, wCx: 1.0, wCy: -2.0, wR: 0.5,
+                wHasInner: true, bHasInner: false, out _, out bool subNoInner));
+            Assert.False(subNoInner); // !bHasInner must not take innerSubOk
+
+            // M4 guard: inner-partial w is not subsumed unless fullInnerOk or innerSubOk holds
+            var segs = new List<(double l, double r)> { (0.0, 1.0) };
+            Assert.False(ExactMeshGeodesicDistance.ApplyRule3aSegmentFilter(
+                segs, 0.0, 1.0, fullInnerOk: false, wI0: 0.1, wI1: 0.9, bI0: 0.2, bI1: 0.8, innerSubOk: false));
+            Assert.Single(segs);
+
+            Assert.True(ExactMeshGeodesicDistance.ApplyRule3aSegmentFilter(
+                segs, 0.0, 1.0, fullInnerOk: false, wI0: 0.1, wI1: 0.9, bI0: 0.1, bI1: 0.9, innerSubOk: true));
+            Assert.Empty(segs);
+
+            // M5 guards on Rule3bCanSupersede
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.5, 5.1, 10.0, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 1.0, 0.0, true));     // wSigLo > bSigLo
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.5, 4.9, 10.0, 1.0, 0.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 0.2, 0.8, false));    // b has valid inner, w does not
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.5, 4.9, 10.0, 0.3, 0.8,
+                1.0, -2.0, 0.5, 5.0, 10.0, 0.2, 0.8, false));    // w inner doesn't cover b inner
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.6, 4.9, 10.0, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 1.0, 0.0, false));    // !sameDisk with !bDone
+            Assert.True(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.6, 4.9, 10.0, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 1.0, 0.0, true));
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.6, 4.9, 9.9, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 1.0, 0.0, true));     // !sameDisk with bSigHi > wSigHi
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                1.0, -2.0, 0.6, 4.9, 10.0, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 0.2, 0.8, true));     // !sameDisk with b having inner
+            Assert.False(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                2.0, -2.0, 0.6, 4.9, 10.0, 0.0, 1.0,
+                1.0, -2.0, 0.5, 5.0, 10.0, 1.0, 0.0, true));     // !sameDisk with !DiskContains(w, b)
+
+            // M6 / M6b guards on ShouldRetirePendingEmission
+            Assert.True(ExactMeshGeodesicDistance.ShouldRetirePendingEmission(false, false, 0.0, 1.0));
+            Assert.False(ExactMeshGeodesicDistance.ShouldRetirePendingEmission(true, false, 0.0, 1.0));  // Done must remain on side list
+            Assert.False(ExactMeshGeodesicDistance.ShouldRetirePendingEmission(false, true, 0.0, 1.0));  // Merged may carry tighter R/partner
+            Assert.False(ExactMeshGeodesicDistance.ShouldRetirePendingEmission(false, false, 1.0, 1.0)); // Empty
+        }
+
+        [Fact]
+        public void SideIndex_LargeSideBvhAndInfiniteSigHi_MatchesLinearAndKillsM7()
+        {
+            Assert.True(ExactMeshGeodesicDistance.BvhRetainsInfiniteSigHiNearCandidateForTests(1.0));
+
+            DMesh3 m = Grid(0, 0, 4.0, 30 * 1e-4, 11, 31, (x, y) => 0.15 * Math.Sin(3.0 * x) + 0.25 * Math.Sin(2.0 * y / 1e-3), alternate: true);
+            int src = 5;
+            var gBvh = new ExactMeshGeodesicDistance(m) { MaxWindows = 30_000 };
+            var gLin = new ExactMeshGeodesicDistance(m) { MaxWindows = 30_000, DisableBvhForTests = true };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
+            Assert.True(gBvh.BvhRebuilds > 0, "expected SideIndex BVH to build (> 64 windows on one side)");
+            AssertBitEqualBounds(m, gBvh, gLin);
+            AssertPolyhedralEnclosed(m, gBvh, src);
+
+            foreach (int k in new[] { -10, 10 }) {
+                DMesh3 mk = ScalePow2(m, k);
+                var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 30_000 };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
+                double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+                AssertBitEqualBounds(m, gBvh, gk, f);
+            }
+
+            // Reuse check on BVH-rebuilding instance
+            var gFresh = new ExactMeshGeodesicDistance(m) { MaxWindows = 30_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gFresh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+            Assert.True(gBvh.BvhRebuilds > 0);
+            AssertBitEqualBounds(m, gFresh, gBvh);
+        }
+    
+
+        // Pinned master results (hashes and counts re-derived from master 903c404 with the default placement; the legacy-placement pins of base 280a90455, the linear-scan implementation, are asserted in the test below). Meshes without libm calls only, so the
+        // hashes hold on every platform. The pinned Windows counts are master's too: master and this code agree on them here
+        // (they may differ where C3 deduplicates windows, see ValidateControlB).
+        public static IEnumerable<object[]> MasterPins()
+        {
+            yield return new object[] { "A1a", 224, "C61F9F247E2825170EC7095F3E336A08A0458A9286552BA031D6D8D83C430024", 0 };
+            yield return new object[] { "A1c", 6996, "ADAEB6A287CC565CDF2805FFF5A5DD3D92CDFA7E0C4D9C8763EF2DA1A6BDB8AC", 0 };
+            yield return new object[] { "A1d", 1518, "E252D4A240360DDD68CC1219820AD6F2C9F44624436F4FBD40FACCC92C785BD5", 0 };
+            yield return new object[] { "C3", 1555, "C5AC74295EC08AB356AEE3E5FB42F5747471CA65EF3A76B8826615B99E909169", 0 };
+            yield return new object[] { "L1", 57870, "C0824BA039166383A59A871BE1435925B8F5E01D987BED0E511EA04D7586BB06", 0 };
+            yield return new object[] { "L2", 80563, "727C3810D458052603922F8F93841BA2387B0C25D31D740FEC5078132A9956C0", 1 };
+            yield return new object[] { "L3", 11563, "2D21D9FACAA44F9FA10909D82052CF0D263AF3BC0C710D90BC843C514B7EDD83", 0 };
+            yield return new object[] { "S1", 2065, "37D40D80A58042A6977057F1CF3629B1E7C217EAAF9E3988387D908A77BAECE0", 0 };
+            yield return new object[] { "MG1", 151998, "15C37B0E5FBAD67A7F511EE3805F4A27A94ED5A8109A5DA7F1848250E0E4CCC5", 1 };
+            yield return new object[] { "MG2", 92217, "EC4ED1BD93E5611785B93043E776CE85D05764849BA3158D2F0581CC49BB5CF6", 0 };
+            yield return new object[] { "L4", 30062, "AB537ED44312ADC0BB9B372D418362D3F1D9D2CD8EB51DB2FFD549346D07A2BF", 0 };
+        }
+
+        static DMesh3 MakeStackedSliverPoly(int nx, int ny, int nSliverRows, double dySliver, double dxTiny, double zCurve)
+        {
+            var m = new DMesh3();
+            double yCur = 0;
+            for (int iy = 0; iy < ny; ++iy) {
+                for (int ix = 0; ix < nx; ++ix) {
+                    double x = ix * 0.5 + (iy < nSliverRows && (iy & 1) == 1 ? 0.25 + dxTiny : 0.0);
+                    double y = yCur;
+                    double z = zCurve * (0.5 * (x - 2) * (x - 2) - 0.4 * (y - 3) * (y - 3) + 0.1 * x * y) + 0.02 * (x * x - y * y);
+                    m.AppendVertex(new Vector3d(x, y, z));
+                }
+                yCur += (iy < nSliverRows) ? dySliver : 0.6;
+            }
+            for (int iy = 0; iy < ny - 1; ++iy)
+                for (int ix = 0; ix < nx - 1; ++ix) {
+                    int a = iy * nx + ix, b = a + 1, c = a + nx, d = c + 1;
+                    if (((ix + iy) & 1) == 1) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                    else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
+                }
+            return m;
+        }
+
+
+        static (DMesh3 mesh, int src) PinMesh(string name)
+        {
+            switch (name) {
+                case "A1a": return (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.0, false), 40);
+                case "A1c": return (Grid(-10, -10, 10, 10, 21, 21, (x, y) => 0.05 * (x * x - y * y), false), 220);
+                case "A1d": return (ThinStripSaddleMesh(), 3 * 21 + 10);
+                case "C3": return (MakeSlottedBridge(17, 13, 5, 12, 4, 9, (x, y) => 0.125 * ((x - 8) * (x - 8) - (y - 6) * (y - 6)) + (y >= 9 ? 2.0 : 0.0)), 6 * 17 + 2);
+                case "L1": return (Grid(-10, -10, 10, 10, 41, 41, (x, y) => 0.05 * (x * x - y * y), false), 41 * 20 + 20);
+                case "L2": return (Grid(-10, -10, 10, 10, 41, 41, (x, y) => 0.05 * (x * x - y * y), true), 41 * 5 + 7);
+                case "L3": return (MakeSlottedBridge(33, 25, 8, 25, 7, 18, (x, y) => 0.0625 * ((x - 16) * (x - 16) - (y - 12) * (y - 12)) + (y >= 18 ? 3.0 : 0.0)), 12 * 33 + 3);
+                case "L4": return (Grid(-1, -0.2, 1, 0.2, 81, 9, (x, y) => 0.3 * (x * x - 25.0 * y * y), true), 4 * 81 + 40);
+                case "S1": return (MakeStackedSliverPoly(15, 11, 7, 1e-6, 0.01, 0.5), 4);
+                case "MG1": return (Grid(-10, -10, 10, 10, 51, 51, (x, y) => 0.05 * x * y, true), 2583);
+                case "MG2": return (Grid(-10, -10, 10, 10, 51, 51, (x, y) => 0.2 * x * y, true), 1300);
+            }
+            throw new ArgumentException(name);
+        }
+
+        /// <summary>
+        /// End-to-end identity with master: bounds hash pinned from master (not only BVH vs linear, which shares C3), window
+        /// counts equal to master's except S1 (dedup). L2 and MG1 build a large side BVH; S1 retires pending emissions and
+        /// fires Rule 3a and 3b; MG1/MG2 merge windows. Kills dropping DiskContains (M1). The BVH pruning mutants are killed by the
+        /// BvhQuery_ / BvhNodes_ tests, not by these hashes.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(MasterPins))]
+        public void MatchesMasterPinnedHash_AndLargeBvhIsExercised(string name, int windows, string hash, int minRebuilds)
+        {
+            var (mesh, src) = PinMesh(name);
+            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
+            Assert.Equal(hash, HashBoundsHex(g.Lower, g.Upper));
+            Assert.Equal(windows, g.Windows);
+            Assert.True(g.BvhRebuilds >= minRebuilds, $"BvhRebuilds {g.BvhRebuilds}");
+            if (name == "S1" || name == "MG2") {
+                // The dedup rules fire on these meshes only with the law-of-cosines placement (UsePlaceVec = false): the vector
+                // projection places the windows so that nothing is retired or subsumed there (windows and bounds equal master's).
+                // The legacy run keeps pending retirement, Rule 3a and Rule 3b covered end to end.
+                var gl = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gl.Compute(new[] { src }));
+                // Bounds equal master's pre-PlaceVec pins (base 280a90455; master 903c404 with UsePlaceVec = false gives the same): the
+                // evidence that retirement, Rule 3a and Rule 3b keep master's result.
+                Assert.Equal(name == "S1" ? "67E5DF6E5A1A907CD939FDBE7E573F6EF0BC55060542D38A5654219D1EF1712B"
+                                          : "A95B7F26E8D603AFB23B9E34AC2870FB26EA41613CE1FF5D3F56DCB81D49AC8E", HashBoundsHex(gl.Lower, gl.Upper));
+                if (name == "S1") Assert.True(gl.DedupRetiredPending > 0 && gl.DedupSupersededB > 0 && gl.DedupTrimmedB > 0 && gl.DedupSubsumedW > 0);
+                else Assert.True(gl.DedupSubsumedW > 0 && gl.Merges > 0);
+            }
+            if (name == "MG1") Assert.True(g.Merges > 0, "merges expected");
+            AssertPolyhedralEnclosed(mesh, g, src);
+            // pow2 scaling gives the same bits (scaled back)
+            var gk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
+            AssertBitEqualBounds(mesh, g, gk, 1024.0);
+        }
+
+        [Fact]
+        public void LargeBvh_BvhVsLinear_BitIdentical()
+        {
+            var (mesh, src) = PinMesh("L2");
+            var gBvh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            var gLin = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, DisableBvhForTests = true };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
+            Assert.True(gBvh.BvhRebuilds > 0 && gLin.BvhRebuilds == 0);
+            AssertBitEqualBounds(mesh, gBvh, gLin);
+        }
+
+        static double[][] BvhRows(int n, Func<int, double[]> f) { var r = new double[n][]; for (int i = 0; i < n; ++i) r[i] = f(i); return r; }
+
+        static int[] BvhHitsActs(long[] hits, int index) => hits.Where(h => (int)(h >> 4) == index).Select(h => (int)(h & 15)).ToArray();
+
+        /// <summary>
+        /// The BVH must hand ProcessHits every window the linear scan would act on. 70 windows of one origin side, a query of
+        /// another origin: where the query is much nearer (inner intervals overlapping an end), each indexed window is a cut
+        /// candidate (act 4); where it is much farther, each is a domination candidate (act 2). Kills canCutB = false and the
+        /// bound mutants of the node-level pruning that no mesh-level output shows.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_ReturnsCutAndDominationCandidates_OfLargeSide()
+        {
+            double[][] Rows(double sig) => BvhRows(70, i => new double[] { 2, sig, sig, 0.5 + 0.001 * i, -1.0, 0.0, 0.0, 1.0, 0.2, 0.8, 0 });
+            double[] Q(double sig) => new double[] { 3, sig, sig, 0.5, -1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0 };
+
+            var near = ExactMeshGeodesicDistance.HitsForTests(Rows(50.0), Q(1.0), 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            Assert.Equal(70, near.Length);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(near, i).Any(a => (a & 4) != 0), $"window {i}: no cut candidate");
+
+            var far = ExactMeshGeodesicDistance.HitsForTests(Rows(1.0), Q(50.0), 0.0, 1.0, true, out nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(far, i).Any(a => (a & 2) != 0), $"window {i}: no domination candidate");
+
+            // equal distances: neither can be certified as dominated, so both the domination and the cut candidate stay (act 6)
+            var tie = ExactMeshGeodesicDistance.HitsForTests(Rows(5.0), Q(5.0), 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.All(BvhHitsActs(tie, i), a => Assert.Equal(6, a));
+        }
+
+        /// <summary>
+        /// Same-origin candidates (Rule 3a) with a query disk of exactly the radius of the largest indexed disk must reach the
+        /// leaves: the prune is "w.R > MaxR", not "&gt;=". Kills the equal-radius duplicate prune.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_EqualRadiusSameOriginDuplicate_IsACandidate()
+        {
+            var rows = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 });
+            var q = new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 1) != 0), $"window {i}: not a Rule 3a candidate");
+            // the reverse (Rule 3b) candidate: query SigLo equal to the largest indexed SigLo must not be pruned (">" not ">=")
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 8) != 0), $"window {i}: not a Rule 3b candidate");
+            // origin numbers above 31 share no bit with their low halves: the mask is 64 bits wide
+            var far = BvhRows(70, i => new double[] { 40, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 });
+            var qf = new double[] { 40, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hf = ExactMeshGeodesicDistance.HitsForTests(far, qf, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hf, i).Any(a => (a & 1) != 0), $"origin 40, window {i}");
+            var other = ExactMeshGeodesicDistance.HitsForTests(far, new double[] { 8, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.DoesNotContain(BvhHitsActs(other, i), a => (a & 9) != 0);
+        }
+
+        /// <summary>
+        /// A window ending within the tolerance below the query segment still counts (leaf filter: O1 >= segL - tol), so the node
+        /// bound must use the same tolerance. Kills dropping tol from the node-level overlap prune.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_KeepsWindowsEndingWithinToleranceBelowTheSegment()
+        {
+            var rows = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 0.5 - 5e-13, 1.0, 0.0, 0 });
+            var q = new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.5, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.5, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.NotEmpty(BvhHitsActs(hits, i));
+        }
+
+        /// <summary>
+        /// The candidates come in window-index order, the order of the linear scan (merge and split results depend on it),
+        /// although the BVH stores them permuted. Kills removing the sort.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_HitsAreInWindowIndexOrder_LikeTheLinearScan()
+        {
+            var rows = BvhRows(90, i => new double[] { 2, 1.0, 1.0, 0.5 + ((i * 37) % 90) * 0.001, -1.0 + ((i * 11) % 7) * 0.01, 0.0, 0.0, 1.0, 0.2, 0.8, 0 });
+            var q = new double[] { 3, 1.0, 1.0, 0.5, -1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0 };
+            var bvh = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            var lin = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, false, out int linNodes);
+            Assert.True(nodes > 0 && linNodes == 0);
+            Assert.Equal(lin.Select(h => (int)(h >> 4)).ToArray(), bvh.Select(h => (int)(h >> 4)).ToArray());
+            var order = bvh.Select(h => (int)(h >> 4)).ToArray();
+            Assert.Equal(order.OrderBy(x => x).ToArray(), order);
+        }
+
+        /// <summary>
+        /// After every window the stored BVH nodes equal the nodes recomputed from the windows (merges and cuts refresh their
+        /// leaf): a stale bound would drop a needed candidate. Runs where merges happen on a large side BVH. Kills dropping the leaf refresh.
+        /// </summary>
+        [Theory]
+        [InlineData("L2")]
+        [InlineData("MG1")]
+        public void BvhNodes_StayConsistent_WhileWindowsMergeAndAreCut(string name)
+        {
+            var (mesh, src) = PinMesh(name);
+            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, ValidateBvhForTests = true };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
+            Assert.True(g.BvhRebuilds > 0);
+            if (name == "MG1") Assert.True(g.Merges > 0, "the refresh after a merge must run");
+        }
+
+
+        /// <summary>
+        /// Soundness of the node-level pruning against an item-level oracle. Oracle: the acts the same window gets from an index
+        /// of 70 identical copies of itself (every node bound is then tight for it, so the query predicates are the exact
+        /// per-window ones). In a mixed random index of 90 windows the BVH must return at least those act bits for each window
+        /// (it may return more: bounds are conservative). Kills dropped radii (canDominateW, canCutB). It runs the same QueryBvh/ComputeLeaf code, so it cannot see a fault that all copies of a window share (infinite SigHi, R = 1e-13 guards).
+        /// </summary>
+        [Fact]
+        public void BvhQuery_NeverDropsAnActBit_OfTheItemLevelOracle()
+        {
+            var rnd = new Random(20261213);
+            double U(double a, double b) => a + (b - a) * rnd.NextDouble();
+            double[] RandRow(int origin)
+            {
+                double o0 = U(0, 0.6), o1 = o0 + U(0.1, 0.4);
+                bool inner = rnd.Next(3) > 0;
+                double i0 = inner ? U(o0, o1 - 0.05) : 1.0, i1 = inner ? U(i0 + 0.02, o1) : 0.0;
+                double sigLo = U(0.5, 3.0);
+                double sigHi = rnd.Next(8) == 0 ? double.PositiveInfinity : sigLo + U(0.0, 1.0);
+                if (rnd.Next(4) == 0) { sigLo = Math.Round(sigLo, 1); sigHi = double.IsInfinity(sigHi) ? sigHi : sigLo + 0.5; }
+                double r = rnd.Next(3) == 0 ? 0.0 : U(0.0, 0.3);
+                if (rnd.Next(5) == 0) r = 1e-13;
+                return new double[] { origin, sigLo, sigHi, U(-1, 1), -U(0.5, 2.0), r, o0, o1, i0, i1, 0 };
+            }
+            int checkedBits = 0;
+            for (int round = 0; round < 6; ++round) {
+                var rows = new double[90][];
+                for (int i = 0; i < rows.Length; ++i) rows[i] = RandRow(new[] { 7, 40, 45, 101, 40 }[rnd.Next(5)]);
+                for (int qi = 0; qi < 12; ++qi) {
+                    var q = RandRow(new[] { 7, 40, 101 }[rnd.Next(3)]);
+                    if (qi % 3 == 0) { var src = rows[rnd.Next(rows.Length)]; q = (double[])src.Clone(); q[1] -= qi % 2 * 1e-13; }
+                    var full = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+                    Assert.True(nodes > 0);
+                    for (int i = 0; i < 65; ++i) {   // windows 0..64 are indexed in the BVH
+                        var copies = BvhRows(70, _ => rows[i]);
+                        var oracle = ExactMeshGeodesicDistance.HitsForTests(copies, q, 0.0, 1.0, true, out int on);
+                        Assert.True(on > 0);
+                        int want = 0; foreach (int a in BvhHitsActs(oracle, 0)) want |= a;
+                        int got = 0; foreach (int a in BvhHitsActs(full, i)) got |= a;
+                        Assert.True((want & ~got) == 0, $"round {round} q {qi} window {i}: oracle act {want}, BVH act {got}");
+                        checkedBits += want;
+                    }
+                }
+            }
+            Assert.True(checkedBits > 0);
+        }
+
+        [Fact]
+        public void Rule3bCanSupersede_EqualSigLo_SameDisk_Supersedes()
+        {
+            // same disk, equal SigLo, no inner interval on b: w covers b exactly (the "<=" in wSigLo <= bSigLo)
+            Assert.True(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0,
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0, false));
+            // different disk: equal SigLo and SigHi, w contains b
+            Assert.True(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                0.5, -1.0, 0.5, 2.0, 3.0, 1.0, 0.0,
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0, true));
+        }
+
+        /// <summary>
+        /// Same-origin candidates found through the node summaries that need the disk radius or the near-sigma band: a query centre
+        /// inside the indexed disk (the centre box is grown by R), and a vertex window within 5e-13 of an indexed one in SigLo (the
+        /// merge band is 1e-12 relative). Kills dropping R from the box and narrowing the band.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_DiskInteriorCentre_AndNearSigmaBand_AreCandidates()
+        {
+            var disks = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.5, 0.0, 1.0, 1.0, 0.0, 0 });
+            var inside = ExactMeshGeodesicDistance.HitsForTests(disks, new double[] { 1, 1.0, 2.0, 0.4, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(inside, i).Any(a => (a & 1) != 0), $"disk window {i}");
+
+            var pts = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 });
+            var near = ExactMeshGeodesicDistance.HitsForTests(pts, new double[] { 1, 1.0 - 5e-13, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(near, i).Any(a => (a & 1) != 0), $"vertex window {i}");
+        }
+
+        /// <summary>
+        /// Random mixed windows (inner intervals, infinite SigHi, tiny radii, spread SigHi): every node, inner ones included, equals its
+        /// recomputation from the raw windows. Kills a MergeNode that takes a bound from one child only (InMinSigHi, MaxSigLo, near bands).
+        /// </summary>
+        [Fact]
+        public void BvhNodes_OfRandomMixedWindows_EqualTheirRecomputation()
+        {
+            var rnd = new Random(7);
+            double U(double a, double b) => a + (b - a) * rnd.NextDouble();
+            for (int round = 0; round < 20; ++round) {
+                var rows = BvhRows(60 + rnd.Next(80), i => {
+                    double o0 = U(0, 0.6), o1 = o0 + U(0.1, 0.4);
+                    bool inner = rnd.Next(3) > 0;
+                    double i0 = inner ? U(o0, o1 - 0.05) : 1.0, i1 = inner ? U(i0 + 0.02, o1) : 0.0;
+                    double sl = U(0.5, 3.0);
+                    return new double[] { new[] { 7, 40, 101 }[rnd.Next(3)], sl, rnd.Next(8) == 0 ? double.PositiveInfinity : sl + U(0.0, 1.0), U(-1, 1), -U(0.5, 2.0), rnd.Next(3) == 0 ? 0.0 : U(0.0, 0.3), o0, o1, i0, i1, 0 };
+                });
+                Assert.True(ExactMeshGeodesicDistance.BvhConsistentForTests(rows), $"round {round}");
+            }
+        }
+
         // ------------------------------------------------------------------ PlaceVec (vector projection) vs the law of cosines
 
         public static IEnumerable<object[]> PlaceVecMeshes()

@@ -173,7 +173,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a then vanishes, its position stays.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -201,7 +201,7 @@ namespace g3
         /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
         /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
-        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (the edge b-x is locked by the same rule). Default false: output as before, bit for bit.
+        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
@@ -302,16 +302,30 @@ namespace g3
         /// <summary>
         /// the budget grows with the work (RC4a, owner 2026-11-17): the effective budget is MaxPairTests times
         /// min(max(1, D / PairTestsDefectScale), PairTestsMaxGrowth), D the initial defects (intersecting pairs, degenerate
-        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 100 D), 20M). A repair that finished within
+        /// triangles, contacts the rounding made). With the defaults: min(max(5M, 250 D), 20M) (the scale was 50000, 100 D, until #2763: owner 2026-12-16, measured on real models that needed 1.03 to 1.6 times the budget they had). A repair that finished within
         /// MaxPairTests is unchanged, bit for bit (the budget is only compared with the count). Measured on the abc-chained
         /// cases that reached 5M: unions and intersections of a model with its 1-ulp copy needed 64 to 83 pair tests per
         /// defect and at most 12.7M to finish clean (docs/research/BOOLEAN_TRIAGE_2026-11.md, RC4a). The ceiling bounds the time
         /// where more pair tests buy nothing: unlimited, a difference that ends empty and clean at any budget took 112M pair
         /// tests and 60 s. 0 or less: no growth
         /// </summary>
-        public double PairTestsDefectScale = 50000;
+        public double PairTestsDefectScale = 20000;
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
+        /// <summary>
+        /// the budget counts per part (#2763, owner 2026-12-15): the defects at the start are grouped by the connected component of the mesh they lie in (a
+        /// pair of triangles joins the components of both, a false contact does not), and each group gets the budget its own defects would give alone (MaxPairTests grown by
+        /// PairTestsDefectScale) in proportion to its triangles (PairTestsPartTriangles). The effective budget is the sum over the groups, at most this many (the ones that add most), at most MaxPairTests times PairTestsMaxGrowth (the old ceiling, 20M; MaxPairTests where the growth is off), at least the budget of all defects as one group. The budget is one pool, larger with the parts: two disjoint prisms that each needed 36 to 49 % of the budget alone (their efforts add up, and more: 0.85 to 1.86 times the sum) ran out of it together. Parts that touch only at a vertex are separate parts. One group (any mesh in one piece, or one part
+        /// holding all defects): the budget as before, bit for bit. 1 or less: one budget for the mesh, as before #2763
+        /// </summary>
+        public int PairTestsMaxParts = 8;
+        /// <summary>
+        /// the triangles at which a group has its full budget (PairTestsMaxParts): a group with fewer triangles adds that share of the budget its defects would give,
+        /// so specks of debris do not raise the budget of the real work (Opus review of #2763: seven one-triangle specks gave 8 times the budget). The weight is the
+        /// size and not the defects: the effort of an evaluation follows the mesh, and prism pairs whose defects sit almost all in one prism needed the budget of both
+        /// (2 of 87, #2763). The result is never below the budget of all defects as one group. 0: every group counts in full
+        /// </summary>
+        public double PairTestsPartTriangles = 1000;
         // the effective budget of the last Apply
         long pairBudget;
         internal long PairBudget { get { return pairBudget; } }
@@ -1303,7 +1317,7 @@ namespace g3
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
-            pairBudget = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, pairs.Count + bad.Count + InitialFalseContacts);
+            pairBudget = part_pair_budget(pairs, bad);
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
@@ -3313,6 +3327,107 @@ namespace g3
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
             scanUnits = 0;
+        }
+
+        // #2763: the budget of the defects at the start, per part (PairTestsMaxParts): the defects grouped by connected component, the sum of
+        // pair_budget over the (at most PairTestsMaxParts) groups that add most, at most MaxPairTests times PairTestsMaxGrowth. One group: pair_budget of all
+        long part_pair_budget(List<Index2i> pairs, List<int> bad)
+        {
+            long all = pairs.Count + bad.Count + InitialFalseContacts;
+            long whole = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, all);
+            if (PairTestsMaxParts <= 1 || all == 0 || MaxPairTests <= 0)
+                return whole;
+            int n = Mesh.MaxTriangleID;
+            var comp = new int[n];
+            for (int i0 = 0; i0 < n; ++i0)
+                comp[i0] = -1;
+            int nc = 0;
+            foreach (List<int> c in connected_components(Mesh)) {
+                foreach (int t in c)
+                    comp[t] = nc;
+                ++nc;
+            }
+            if (nc <= 1)
+                return whole;
+            var parent = new int[nc];
+            for (int i = 0; i < nc; ++i)
+                parent[i] = i;
+            int find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            // (the smaller root wins: the group is named by its smallest component)
+            void join(int a, int b) { a = find(a); b = find(b); if (a < b) parent[b] = a; else if (b < a) parent[a] = b; }
+            int of_tri(int t) { return t >= 0 && t < n ? comp[t] : -1; }
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a), b = of_tri(pr.b);
+                if (a >= 0 && b >= 0)
+                    join(a, b);
+            }
+            // (a false contact does not join parts: the sheets it touches are separate work, each with its own defects; it is a defect of every part it touches. Joining them lost 2 of 87 prism pairs, #2763)
+            List<List<int>> contactComps = null;
+            if (InitialFalseContacts > 0 && atPosition != null) {
+                contactComps = new List<List<int>>();
+                foreach (List<int> g in false_contacts()) {
+                    var cs = new List<int>();
+                    foreach (int v in g) {
+                        foreach (int tt in Mesh.VtxTrianglesItr(v)) {
+                            int a = of_tri(tt);
+                            if (a >= 0 && cs.Contains(a) == false)
+                                cs.Add(a);
+                        }
+                    }
+                    if (cs.Count > 0)
+                        contactComps.Add(cs);
+                }
+            }
+            var counts = new long[nc];
+            foreach (Index2i pr in pairs) {
+                int a = of_tri(pr.a);
+                if (a >= 0) ++counts[find(a)];
+            }
+            foreach (int t in bad) {
+                int a = of_tri(t);
+                if (a >= 0) ++counts[find(a)];
+            }
+            // (a contact is a defect of every part it touches: which vertex lists first does not matter)
+            if (contactComps != null) {
+                foreach (List<int> cs in contactComps) {
+                    var seen = new List<int>();
+                    foreach (int a in cs) {
+                        int r = find(a);
+                        if (seen.Contains(r) == false) {
+                            seen.Add(r);
+                            ++counts[r];
+                        }
+                    }
+                }
+            }
+            var tris = new long[nc];
+            for (int t = 0; t < n; ++t)
+                if (comp[t] >= 0) ++tris[find(comp[t])];
+            var roots = new List<int>();
+            for (int i = 0; i < nc; ++i)
+                if (counts[i] > 0)
+                    roots.Add(i);
+            if (roots.Count <= 1)
+                return whole;
+            // (a group with few triangles adds only its share: debris far from the real defects must not raise the budget; the groups are ranked by what
+            // they add, so the cap takes the largest contributions and the sum does not depend on how the parts are numbered)
+            var add = new double[nc];
+            foreach (int r in roots) {
+                double share = PairTestsPartTriangles > 0 ? Math.Min(1.0, tris[r] / PairTestsPartTriangles) : 1.0;
+                add[r] = (double)pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, counts[r]) * share;
+            }
+            roots.Sort((x, y) => add[y] != add[x] ? add[y].CompareTo(add[x]) : x.CompareTo(y));
+            decimal sum = 0;
+            for (int i = 0; i < roots.Count && i < PairTestsMaxParts; ++i)
+                sum += (decimal)add[roots[i]];
+            // (never below the budget of all defects in one, and never above the most one group can reach, as pair_budget grows it: MaxPairTests times
+            // PairTestsMaxGrowth, or MaxPairTests where the growth is off (scale or growth not usable). The most that a repair that cannot finish
+            // spends in all stays as before, #2763)
+            double mult = PairTestsDefectScale > 0 && PairTestsDefectScale < 9.2e18 && PairTestsMaxGrowth > 1 ? PairTestsMaxGrowth : 1.0;
+            double reach = (double)MaxPairTests * mult;
+            decimal ceiling = reach >= 7e28 || double.IsNaN(reach) ? 7e28m : (decimal)reach;
+            sum = Math.Min(sum, ceiling);
+            return (long)Math.Min(Math.Max(sum, whole), long.MaxValue);
         }
 
         // MaxPairTests times min(max(1, defects / scale), maxGrowth), at most long.MaxValue; MaxPairTests where scale is not
@@ -5396,6 +5511,17 @@ namespace g3
                     if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }
                 }
             }
+            // (the pair that goes with a removes the edges of its triangles at b too: b-x, b-y and x-y; a locked one stays, as every edit keeps them)
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int t in existingDead) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k) {
+                        long key = LockedKey(tv[k], tv[(k + 1) % 3]);
+                        if ((LockedEdges != null && LockedEdges.Contains(key)) || (RuleLockedEdges != null && RuleLockedEdges.Contains(key)))
+                            return false;
+                    }
+                }
+            }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
                 if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
@@ -5466,11 +5592,6 @@ namespace g3
             return true;
         }
 
-        static bool same_set(Index3i x, Index3i y)
-        {
-            return (x.a == y.a || x.a == y.b || x.a == y.c) && (x.b == y.a || x.b == y.b || x.b == y.c) && (x.c == y.a || x.c == y.b || x.c == y.c);
-        }
-
         internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
 
         // contract edge (a, b): b is kept, at position p
@@ -5478,7 +5599,7 @@ namespace g3
         bool try_collapse(int a, int b, Vector3d p)
         {
             int eid = Mesh.FindEdge(a, b);
-            // (the merge first; where it refuses, the plain contraction below gets its turn, so the option never does worse than the default)
+            // (the merge first; where it refuses, the plain contraction below gets its turn, so, edit by edit, the option does no worse than the default; the final counts are not guaranteed to be better)
             if (AllowZeroVolumePocketRemoval && eid >= 0 && stopped == false && IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b))
                 return true;
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)

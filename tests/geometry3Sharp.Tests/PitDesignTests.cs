@@ -93,7 +93,9 @@ namespace geometry3Sharp.Tests
             Assert.True(design.BermWidthM >= design.P.Spec.MinBerm);
         }
 
+        // Slow: 3.7 s alone (several pit designs) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Design_RefusesWhatTheMachineCannotWorkOrTheBeltCannotClimb()
         {
             Assert.Contains(Make(tweak: p => p.BermWidthM = 50).Issues, i => i.Contains("below the working minimum"));
@@ -265,7 +267,9 @@ namespace geometry3Sharp.Tests
             Assert.All(model.Blocks, k => Assert.True(k.VolumeBankM3 > 0));
         }
 
+        // Slow: 5.2 s alone (the pit design three times, in three frames) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Volumes_AreInvariantUnderTranslationAndRotation()
         {
             const double cell = 10;

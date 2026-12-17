@@ -168,7 +168,6 @@ namespace geometry3Sharp.Tests
         public void WhereTheMergeRefuses_ThePlainContractionStillRuns()
         {
             DMesh3 off = SplitCorner(), on = SplitCorner();
-            foreach (var m in new[] { off, on }) { }
             var ro = new MeshRoundingRepair(off) { RemoveTinyComponents = false, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(0, 3) } }; ro.Apply();
             var rn = new MeshRoundingRepair(on) { RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(0, 3) } }; rn.Apply();
             Assert.Equal(0, rn.ZeroLengthEdgesMerged);
@@ -197,7 +196,161 @@ namespace geometry3Sharp.Tests
                 var r = Repair(m, true);
                 Assert.Equal(1, r.ZeroLengthEdgesMerged);
                 Assert.Equal(0, r.RemainingIntersections);
+                // (G7: the clean flag reads the position index at the end of Apply; a twin that stayed in it is a false contact)
+                Assert.Equal(0, r.RemainingFalseContacts);
             } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+        }
+
+        // C4: a pillow whose twin b is also a vertex of a tetrahedron: the link of b stays one cycle (the tetrahedron's), so only the added.Count guard keeps the merge from deleting the pillow
+        [Fact]
+        public void PillowSharingTheTwinWithATetrahedron_IsNotDeleted()
+        {
+            var m = new DMesh3();
+            Vector3d[] pt = { new Vector3d(0, 0, 0), new Vector3d(0, 0, 0), new Vector3d(-2, 1, 0), new Vector3d(2, 1, 0), new Vector3d(-1, 2, 0.5), new Vector3d(1, 2, 0.25),
+                new Vector3d(1, 0, 3), new Vector3d(0, 1, 3), new Vector3d(0, -1, 3) };
+            foreach (var q in pt) m.AppendVertex(q);
+            // pillow on a = 0, b = 1, p = 2, q = 3, x = 4, y = 5 (as in the closed-component test); the tetrahedron on b = 1 and 6, 7, 8
+            int[][] t = { new[]{0,2,4}, new[]{0,4,5}, new[]{0,5,3}, new[]{1,3,5}, new[]{1,5,4}, new[]{1,4,2}, new[]{0,3,1}, new[]{1,2,0},
+                new[]{1,7,6}, new[]{1,6,8}, new[]{1,8,7}, new[]{6,7,8} };
+            foreach (var tr in t) Assert.True(m.AppendTriangle(tr[0], tr[1], tr[2]) >= 0);
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                var r = Repair(m, true);
+                Assert.Equal(0, r.ZeroLengthEdgesMerged);
+                Assert.Equal(12, m.TriangleCount);
+            } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+        }
+
+        // G7: with distinct exact points at the twins' position (PointIdF) the repair keeps a position index; the vanished twin must leave it
+        [Fact]
+        public void WithPointIds_TheVanishedTwinLeavesThePositionIndex()
+        {
+            DMesh3 m = Pocket(1);
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, PointIdF = v => v, FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+                r.Apply();
+                Assert.Equal(1, r.ZeroLengthEdgesMerged);
+                Assert.Equal(0, r.RemainingIntersections);
+            } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+        }
+
+        [Fact]
+        public void WithPointIds_TheVanishedTwinLeavesThePositionIndex_NoCheckMode()
+        {
+            DMesh3 m = Pocket(1);
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, PointIdF = v => v, FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r.RemainingFalseContacts);
+            Assert.True(r.IsClean);
+        }
+
+        // the vertex that only the fold used is removed with it and `RemoveTinyComponents` can run after a merge
+        [Fact]
+        public void WithRemoveTinyComponentsOn_AMergeStillWorks()
+        {
+            DMesh3 m = Pocket(1);
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+        }
+
+        // a tiny component goes after a merge (the mutant that drops `touched.Add(b)` is killed by AMergeAlone_LetsRemoveTinyComponentsRun below, not by this test)
+        [Fact]
+        public void AfterAMerge_TinyComponentsAreRemoved()
+        {
+            DMesh3 m = Pocket(1);
+            // a tiny closed tetrahedron far from the patch
+            int b0 = m.AppendVertex(new Vector3d(50, 0, 0)), b1 = m.AppendVertex(new Vector3d(50 + 1e-9, 0, 0)), b2 = m.AppendVertex(new Vector3d(50, 1e-9, 0)), b3 = m.AppendVertex(new Vector3d(50, 0, 1e-9));
+            m.AppendTriangle(b0, b2, b1); m.AppendTriangle(b0, b1, b3); m.AppendTriangle(b1, b2, b3); m.AppendTriangle(b0, b3, b2);
+            var r = new MeshRoundingRepair(m) { FixedVertexF = v => v < 9, LockedEdgeF = (a, b) => a < 9 && b < 9, AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(6, m.TriangleCount);   // the pocket patch after the merge (10 - 4); the tiny tetrahedron is gone
+        }
+
+        static DMesh3 ClosedTinyPocket(double scale, double cx)
+        {
+            DMesh3 m = Pocket(1);
+            // close the open patch with a cone over its boundary loop(s): a closed component
+            var loops = new MeshBoundaryLoops(m);
+            foreach (var loop in loops) {
+                Vector3d c = Vector3d.Zero; foreach (int v in loop.Vertices) c += m.GetVertex(v); c /= loop.VertexCount;
+                c += new Vector3d(0, 0, -1.5);
+                int ap = m.AppendVertex(c);
+                for (int i = 0; i < loop.VertexCount; ++i) {
+                    int v0 = loop.Vertices[i], v1 = loop.Vertices[(i + 1) % loop.VertexCount];
+                    if (m.AppendTriangle(v1, v0, ap) < 0) m.AppendTriangle(v0, v1, ap);
+                }
+            }
+            foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, m.GetVertex(v) * scale + new Vector3d(cx, 0, 0));
+            return m;
+        }
+
+        // B4 (delta review of c2c2da9b): the merge counts as a touch of b. With nothing else touched, no bad triangle and no pair left, that touch is what lets
+        // RemoveTinyComponents run: on this closed component of size about 2^-46 at x = 50 the run finds the component numerically thin (ScaleDisparity 1, not clean);
+        // without the touch it never runs and the result reads clean. Kills the mutant that drops `touched.Add(b)` of the merge
+        [Fact]
+        public void AMergeAlone_LetsRemoveTinyComponentsRun()
+        {
+            DMesh3 m = ClosedTinyPocket(Math.Pow(2, -46), 50);
+            var r = new MeshRoundingRepair(m) { AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(1, r.ScaleDisparity);
+            Assert.False(r.IsClean);
+            // the same without RemoveTinyComponents: the merge alone reads clean
+            DMesh3 m2 = ClosedTinyPocket(Math.Pow(2, -46), 50);
+            var r2 = new MeshRoundingRepair(m2) { AllowZeroVolumePocketRemoval = true, RemoveTinyComponents = false };
+            r2.Apply();
+            Assert.Equal(1, r2.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r2.ScaleDisparity);
+            Assert.True(r2.IsClean);
+        }
+
+        // F1 of the exact delta review: the pair that goes with the merge removes the edges x-y, b-x, b-y of its triangles; a locked one refuses the merge (both sets)
+        [Theory]
+        [InlineData(4, 8, false)] [InlineData(3, 8, false)] [InlineData(7, 8, false)]
+        [InlineData(4, 8, true)] [InlineData(3, 8, true)] [InlineData(7, 8, true)]
+        public void LockedEdgeOfTheRemovedPair_StaysRefused(int x, int y, bool rule)
+        {
+            DMesh3 m = Pocket(1);
+            var keys = new HashSet<long> { MeshRoundingRepair.LockedKey(x, y) };
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            if (rule) r.RuleLockedEdges = keys; else r.LockedEdges = keys;
+            r.Apply();
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(10, m.TriangleCount);
+            Assert.True(m.FindEdge(x, y) != DMesh3.InvalidID);
+        }
+
+        // F2: the zero-length edge a-b itself locked (kills the mutant that lets it through)
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void LockedZeroLengthEdgeItself_StaysRefused(bool rule)
+        {
+            DMesh3 m = Pocket(1);
+            var keys = new HashSet<long> { MeshRoundingRepair.LockedKey(3, 7) };
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            if (rule) r.RuleLockedEdges = keys; else r.LockedEdges = keys;
+            r.Apply();
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(10, m.TriangleCount);
+        }
+
+        // G7b: the vertex that only the removed fold used (8) leaves the position index too; a separate tetrahedron with a corner at its position would read as a false contact
+        [Fact]
+        public void WithPointIds_TheFoldOnlyVertexLeavesThePositionIndex_NoCheckMode()
+        {
+            DMesh3 m = Pocket(1);
+            int c0 = m.AppendVertex(new Vector3d(0.5, -2, 0.375)), c1 = m.AppendVertex(new Vector3d(0.5, -3, 0.375)), c2 = m.AppendVertex(new Vector3d(1.5, -3, 0.375)), c3 = m.AppendVertex(new Vector3d(0.5, -3, 1.375));
+            m.AppendTriangle(c0, c2, c1); m.AppendTriangle(c0, c1, c3); m.AppendTriangle(c1, c2, c3); m.AppendTriangle(c0, c3, c2);
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, PointIdF = v => v, FixedHard = true, FixedVertexF = v => true, LockedEdgeF = (a, b) => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            r.Apply();
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(0, r.RemainingFalseContacts);
         }
 
         [Fact]
@@ -205,6 +358,16 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Pocket(1);
             var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true, LockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(3, 0), MeshRoundingRepair.LockedKey(7, 4) } };
+            r.Apply();
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+        }
+
+        [Fact]
+        public void RuleLockedEdgeAtTheVanishingVertex_StaysRefused()
+        {
+            DMesh3 m = Pocket(1);
+            var r = new MeshRoundingRepair(m) { FixedHard = true, FixedVertexF = v => true, RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = true };
+            r.RuleLockedEdges = new HashSet<long> { MeshRoundingRepair.LockedKey(3, 0), MeshRoundingRepair.LockedKey(7, 4) };
             r.Apply();
             Assert.Equal(0, r.ZeroLengthEdgesMerged);
         }

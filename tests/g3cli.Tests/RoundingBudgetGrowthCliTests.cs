@@ -30,7 +30,7 @@ namespace g3cli.Tests
             var s = Spheres("bool");
             var (exit, r) = Run("boolean", s[0], s[1], m.Path_("o0.stl"), "--op", "union");
             Assert.Equal(0, exit);
-            Assert.Equal(50000.0, D(r["boolean"]["rounding_defect_scale"]));          // the defaults, unchanged
+            Assert.Equal(20000.0, D(r["boolean"]["rounding_defect_scale"]));          // the defaults, unchanged
             Assert.Equal(4.0, D(r["boolean"]["rounding_max_growth"]));
             Assert.True(B(r["boolean"]["rounding_clean"]));
 
@@ -61,7 +61,7 @@ namespace g3cli.Tests
         {
             var (exit, r) = Run("repair", m.Overlapping, m.Path_("r0.obj"), "--compact");
             Assert.Equal(0, exit);
-            Assert.Equal(50000.0, D(r["robust_options"]["rounding_defect_scale"]));
+            Assert.Equal(20000.0, D(r["robust_options"]["rounding_defect_scale"]));
             Assert.Equal(4.0, D(r["robust_options"]["rounding_max_growth"]));
             (exit, r) = Run("repair", m.Overlapping, m.Path_("r1.obj"), "--compact", "--rounding-defect-scale", "123", "--rounding-max-growth", "3");
             Assert.Equal(0, exit);

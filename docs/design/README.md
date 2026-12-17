@@ -35,6 +35,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
+| [BOOLEAN_ALGORITHM_DOSSIER.md](BOOLEAN_ALGORITHM_DOSSIER.md) | Exact boolean algorithm dossier (pilot of the format): pipeline, per-stage contracts, where exactness ends, decisions, real-data limits, test-to-guarantee map with gaps |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
 | [EXACT_CHAINING_SPIKE.md](EXACT_CHAINING_SPIKE.md) | Chaining Booleans in exact coordinates (#2153 item 9): root causes of #1805 / #2145 / #2178 / #2148, bits and predicate cost along the 65-step S2 chain, options; no-go for a materialized exact form now |
@@ -163,6 +164,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
 | [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md) | Design note: the tip loss of `MeshOffset` closings at acute convex edges (#2191), four options, refinement inside the sparse band, recommendation |
+| [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md) | Design note: band-uncertified `MeshOffset` results at creases (#2623, #2191): mechanism, four options (refine flagged cells, guarded vertex projection, finer cell, keep), pre-registered measurement plan |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
@@ -213,12 +215,15 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
+| [LIGNITE_CUT_AND_FLOW_CONCEPT.md](LIGNITE_CUT_AND_FLOW_CONCEPT.md) | Concept for the owner: undercuts and full belts in the lignite demo prevented by construction (planned cut blocks with a column cutter, flow-rate network with backpressure, dump plan with reserved room); three options, prior art, pre-registered checks (`NON-CERTIFIED`) |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
+| [MINE_DIGITAL_TWIN.md](MINE_DIGITAL_TWIN.md) | Lignite demo contracts toward a digital twin: invariants T1 to T8, workable ground (planner contract, stand planum, access roads), material flow, time model, import interfaces; non-certified |
 | [GEOTECH_ORACLES.md](GEOTECH_ORACLES.md) | Pre-registered oracles (Thiem, Theis, infinite slope, phi=0 circle, vertical cut, MODFLOW black box plan) for the lignite demo groundwater and slope solvers; non-certified |
 | [LIGNITE_TIME_MODEL_VALIDATION.md](LIGNITE_TIME_MODEL_VALIDATION.md) | Time model of the lignite demo (shifts, maintenance, failures, weather, ramp-up) and its pre-registered validation against published annual totals and a DEM epoch difference |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+| [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
 
 ---
 
@@ -226,4 +231,5 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [SHOWCASE_LIGHTWEIGHT_PART.md](SHOWCASE_LIGHTWEIGHT_PART.md) | Mechanical lightweight bracket showcase: parametric `ExactMesh` CSG, `MeshMiteredOffset` + `TpmsLattice` Gyroid infill, `MeshTetrahedralization` + `Msh41`, `QuadRemesher` (`PreserveCreases`) + `PolyMeshIO`, and `Reducer` LOD certified with `MeshHausdorffDistance` and `MeshEnvelope` |
 | [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |

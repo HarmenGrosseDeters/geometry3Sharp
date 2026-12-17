@@ -3,7 +3,9 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
+//     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
+//     --reactive: per-strip pullback instead of the planned cut blocks; --bottom-up: terraces bottom-to-top also without --ui
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -12,6 +14,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using G3Demos.Demos;
 using LigniteDesktop;
@@ -22,7 +25,8 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
+        if (args[0] == "selftest") return SelfTest.Run();
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -31,11 +35,28 @@ static class Program
         Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
         if (!Canary()) return 1;
 
-        var store = DgmTileStore.DownloadHambach1mAsync(6, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
+        // --ui: as the demo's Auto Mode runs with its defaults (same flags as PR 2901): the 10 km region the UI loads and the render loop's step (frame time
+        // 1/60 s x time scale 40, cut into sub-steps of at most 6 s), terraces bottom-to-top unless --top-down
+        bool ui = Array.IndexOf(args, "--ui") >= 0;
+        bool hourly = Array.IndexOf(args, "--hourly") >= 0;
+        bool parallelCuts = Array.IndexOf(args, "--serial") < 0;
+        int km = int.Parse(Opt("--km", ui ? "10" : "6"), Inv);
+        var store = DgmTileStore.DownloadHambach1mAsync(km, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
+        var proc = Process.GetCurrentProcess();
+        TimeSpan cpuBefore = proc.TotalProcessorTime;
+        // --trace: per-machine time series every --trace-min simulated minutes (default 10), cut events, and the anomaly report (LigniteTrace.cs, AnomalyDetectors.cs)
+        bool traceOn = Array.IndexOf(args, "--trace") >= 0;
+        var trace = new Trace { IntervalS = double.Parse(Opt("--trace-min", "10"), Inv) * 60 };
+        double simT = 0;
+        if (traceOn) store.DigLogged += r => {
+            var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
+            trace.Cuts.Add(new CutEvent { T = simT, Seq = r.Seq, Px = r.Px, Py = r.Py, Refused = r.Refused, FellBack = r.FellBack, Reason = r.Reason, FinCells = fc, FinSamples = fs, ExactM3 = r.ExactRemovedM3 });
+        };
         var sw = Stopwatch.StartNew();
+        long parallelBatches = 0, parallelMultiCutBatches = 0, parallelSteps = 0, overlapFallbacks = 0;
         if (args[0] == "replay") {
             var lines = File.ReadAllLines(args[1]);
             string[] hdr = lines[0].Split(',');
@@ -45,42 +66,144 @@ static class Program
                 double G(string k) => double.Parse(f[Array.IndexOf(hdr, k)], Inv);
                 store.Carve(G("px"), G("py"), G("axis"), G("lo"), G("hi"), G("rin"), G("rout"), G("floor"), G("window"), G("tanb"), out _);
             }
+            string fp = Opt("--finprobe", null);   // x,y,r: list the fin cells (z, the four neighbours 4 m away) after the replayed cuts
+            if (fp != null) {
+                var q = fp.Split(',').Select(v => double.Parse(v, Inv)).ToArray();
+                LigniteTrace.DumpFins(store, q[0], q[1], q[2]);
+            }
         } else if (args[0] == "record") {
             double hours = double.Parse(Opt("--hours", "6"), Inv);
+            var spec = ExcavatorSpec.Presets[Math.Clamp(int.Parse(Opt("--spec", "0"), Inv), 0, ExcavatorSpec.Presets.Length - 1)];   // the UI's excavator combo (0 = Bagger 288)
+            bool topDown = ui ? Array.IndexOf(args, "--top-down") >= 0 : Array.IndexOf(args, "--bottom-up") < 0;   // UI: bottom-to-top unless --top-down; old recorder: top-down
             var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, FaceRight = true, Slices = 1, Pendel = true, SweepTotalDeg = 80, CutDepth = 6,
-                HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288 };   // UI defaults
-            var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
-            Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
-            int steps = (int)(hours * 3600 / 6.0);
-            for (int i = 0; i < steps; ++i) {
-                coord.Step(6f, 0f, store, net, out _);
-                if ((i + 1) % 14400 == 0)   // every 24 simulated hours
-                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) * 6.0 / 3600:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                HighWindow = (float)Math.Min(30, spec.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = int.Parse(Opt("--terraces", "0"), Inv), TopDown = topDown, BothDirections = true, Spec = spec,
+                PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
+            int nExc = int.Parse(Opt("--excavators", "3"), Inv);
+            int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
+            var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts };
+            coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // the flow model's seed (breakdowns, weather): a second seed shows whether a result depends on one random draw
+            Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
+            Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
+            Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
+            // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
+            float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
+            float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
+            int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
+            int perHour = Math.Max(1, (int)Math.Round(3600.0 / stepDt));
+            int steps = (int)Math.Round(hours * perHour);
+            int printEvery = hourly ? perHour : perHour * 24;
+            int traceEvery = Math.Max(1, (int)Math.Round(trace.IntervalS / stepDt));
+            if (traceOn) {
+                var fb = coord.Excavators.Select(e => LigniteTrace.Fins(store, e.Pos.X, e.Pos.Y, 90)).ToList();
+                trace.FinBaseline = (double)fb.Sum(f => f.cells) / Math.Max(1, fb.Sum(f => f.samples));
+                Console.WriteLine($"trace every {trace.IntervalS / 60:F0} min; fin control rate on the untouched terrain {100 * trace.FinBaseline:F3} %");
+                LigniteTrace.Snapshot(trace, 0, coord, store, net, true);
             }
+            for (int i = 0; i < steps; ++i) {
+                simT = (i + 1) * (double)stepDt;
+                for (int s = 0; s < subSteps; ++s)
+                    coord.Step(stepDt / subSteps, 0f, store, net, out _);
+                if (traceOn && (i + 1) % traceEvery == 0) LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
+                if (hourly && Array.IndexOf(args, "--machines") >= 0 && (i + 1) % perHour == 0) {   // spreaders and excavators, once per simulated hour
+                    double hr = (i + 1) / (double)perHour;
+                    foreach (var sp in coord.Spreaders)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                    foreach (var e in coord.Excavators)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                }
+                if ((i + 1) % (12 * perHour) == 0) {   // invariants (I1-I10) as a state check, twice a day
+                    var viol = MineInvariants.Check(coord, store, net, (i + 1) / (double)perHour);
+                    Console.WriteLine(viol.Count == 0 ? "  INVARIANTS: all hold" : "  INVARIANTS VIOLATED: " + string.Join("; ", viol));
+                    Console.WriteLine("  stand ranges / shortfalls / refused steps: " + string.Join(" | ", coord.Excavators.Select(u => $"{u.Id} {u.MaxStandRangeM:F2} m / {u.FaceAdvanceShortfalls} / {u.RefusedTravelSteps}")));
+                }
+                if ((i + 1) % printEvery == 0 || i == steps - 1) {
+                    double simH = (i + 1) * stepDt / 3600.0;
+                    if (traceOn) {
+                        foreach (var (sid, _, sp, _) in coord.Spreaders)
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {sid} {sp.Mode}: buffer {sp.PendingBankM3:F0}/{sp.BufferBankM3:F0} m3, placed {sp.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sid)}, z {sp.Z:F1} m"));
+                        foreach (var ex in coord.Excavators)
+                            Console.WriteLine(FormattableString.Invariant($"  {simH,5:F0} h {ex.Id}->{ex.AssignedSpreaderId} {ex.Phase}: station {ex.StationIndex + 1}/{ex.Stations.Count}, stand z {ex.Z:F1}, slice {ex.TerraceIndex + 1}/{ex.TerraceCount} floor {ex.ActiveTerraceFloorZ:F1}, blocked {ex.BlockedSeconds / 3600:F2} h, dug {ex.ExcavatedBankM3:F0} m3"));
+                    }
+                    Console.WriteLine(FormattableString.Invariant($"  {simH:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, pulled back {store.PulledBackStrips}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                }
+            }
+            parallelBatches = coord.ParallelCutBatches;
+            parallelMultiCutBatches = coord.ParallelMultiCutBatches;
+            parallelSteps = coord.ParallelPreparedExcavatorSteps;
+            overlapFallbacks = coord.SerialOverlapFallbacks;
             var list = new StringBuilder("px,py,axis,lo,hi,rin,rout,floor,window,tanb\n");
             foreach (var r in all)
                 list.Append(string.Join(",", new[] { r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter }.Select(v => v.ToString("R", Inv)))).Append('\n');
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
+            if (traceOn) {
+                LigniteTrace.Write(trace, outDir, hours, Commit());
+                var an = AnomalyDetectors.Run(trace);
+                Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
+            }
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
+            Console.WriteLine(FormattableString.Invariant($"planned blocks {opts.PlannedBlocks}: excavated {store.ExcavatedM3:F0} m3, terraces skipped at plan time {coord.Excavators.Sum(e => e.UnreachableTerraces)}, bench raise steps [{string.Join(", ", coord.BenchRaiseSteps)}]"));
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
+        double cpuSec = (proc.TotalProcessorTime - cpuBefore).TotalSeconds;
+        double avgCores = wall > 1e-6 ? cpuSec / wall : 0.0;
+        double cpuPct = 100.0 * avgCores / Math.Max(1, Environment.ProcessorCount);
         Report(all, outDir, wall);
+        string terrainHash = MinePlan.TerrainRefOf(store).Id;
+        string cutLogHash = ComputeDeterministicCutLogHash(all);
+        string cutsCsvHash = File.Exists(Path.Combine(outDir, "cuts.csv")) ? Sha256Hex(File.ReadAllBytes(Path.Combine(outDir, "cuts.csv"))) : "-";
         // the no-overhang invariant as a state check over every chunk the run built (independent of the cut-time check that refuses)
         int overhangColumns = store.ExactWorld?.WorldOverhangColumns() ?? 0;
-        string tail = FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n");
+        // the repair folds the cut-time check leaves out (it judges only the roof a cut adds): logged so these defects stay visible
+        var folds = store.ExactWorld?.WorldFolds() ?? (0, 0, 0.0, 0.0);
+        string foldLine = FormattableString.Invariant($"downward folds in the world: {folds.triangles} triangles in {folds.chunks} chunks, plan area {folds.totalM2:G3} m2, largest triangle {folds.maxTriangleM2:G3} m2; old fold area inside cut chunks (not judged): sum {all.Sum(r => r.OldFoldAreaM2):G3} m2, max per cut {(all.Count > 0 ? all.Max(r => r.OldFoldAreaM2) : 0):G3} m2\n");
+        string tail = string.Concat(
+            FormattableString.Invariant($"mode={(parallelCuts ? "parallel" : "serial")}  wall={wall:F2} s  cpu={cpuSec:F2} s  avg_cores={avgCores:F2}/{Environment.ProcessorCount} ({cpuPct:F1}%)\n"),
+            FormattableString.Invariant($"parallel_batches={parallelBatches}  parallel_multicut_batches={parallelMultiCutBatches}  parallel_exc_steps={parallelSteps}  overlap_fallbacks={overlapFallbacks}  exact_chunks={store.ExactWorld?.ChunkCount ?? 0}  exact_tris={store.ExactWorld?.TotalTriangles ?? 0}\n"),
+            $"terrain_sha256={terrainHash}\n",
+            $"cutlog_sha256={cutLogHash}\n",
+            $"cutscsv_sha256={cutsCsvHash}\n",
+            FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n"),
+            foldLine);
         File.AppendAllText(Path.Combine(outDir, "summary.md"), tail);
         Console.Write(tail);
         return store.FallbackCuts != 0 ? 3 : overhangColumns != 0 ? 4 : 0;
     }
 
+    static string Sha256Hex(byte[] data)
+    {
+        using var sha = SHA256.Create();
+        return Convert.ToHexString(sha.ComputeHash(data)).ToLowerInvariant();
+    }
+
+    static string ComputeDeterministicCutLogHash(List<DigCutRecord> log)
+    {
+        var sb = new StringBuilder();
+        foreach (var r in log) {
+            sb.Append(FormattableString.Invariant($"{r.Seq}|{(int)r.RequestedMode}|{(int)r.UsedMode}|{r.FellBack}|{r.Refused}|{r.Reason}|{r.ChunksCut}|{r.ChunksChanged}|{r.TrisBefore}|{r.TrisAfter}|{r.CutterTriangles}|{r.FootprintColumns}|{r.CandidatePairs}|{r.IntersectingPairs}|"));
+            sb.Append(FormattableString.Invariant($"{BitConverter.DoubleToInt64Bits(r.ExactRemovedM3)}|{BitConverter.DoubleToInt64Bits(r.BookedM3)}|{BitConverter.DoubleToInt64Bits(r.AnalyticSweepM3)}|{BitConverter.DoubleToInt64Bits(r.GridRemovedM3)}|"));
+            sb.Append(FormattableString.Invariant($"{BitConverter.DoubleToInt64Bits(r.OverhangAreaM2)}|{BitConverter.DoubleToInt64Bits(r.RepairFoldAreaM2)}|"));
+            sb.Append(FormattableString.Invariant($"{r.OverhangCells}|{r.SeamMismatches}|{r.ChunksWithTinyTriangles}|{r.ChunksResynced}|{r.RepairEdits}|{r.RoundingCrossings}|{r.SeamSplits}|{r.SeamSnaps}|{r.EmptyShells}|"));
+            sb.Append(FormattableString.Invariant($"{BitConverter.DoubleToInt64Bits(r.Px)}|{BitConverter.DoubleToInt64Bits(r.Py)}|{BitConverter.DoubleToInt64Bits(r.Axis)}|{BitConverter.DoubleToInt64Bits(r.Lo)}|{BitConverter.DoubleToInt64Bits(r.Hi)}|"));
+            sb.Append(FormattableString.Invariant($"{BitConverter.DoubleToInt64Bits(r.RIn)}|{BitConverter.DoubleToInt64Bits(r.ROut)}|{BitConverter.DoubleToInt64Bits(r.FloorZ)}|{BitConverter.DoubleToInt64Bits(r.Window)}|{BitConverter.DoubleToInt64Bits(r.TanBatter)}\n"));
+        }
+        return Sha256Hex(Encoding.UTF8.GetBytes(sb.ToString()));
+    }
+
+    /// <summary> the build that produced a run: the full SHA of HEAD, "-dirty" when the working tree differs from it, and the branch; runs of different builds must never look alike in a log </summary>
     static string Commit()
     {
         string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
-        if (!string.IsNullOrEmpty(sha)) return sha;
-        try {
-            var p = Process.Start(new ProcessStartInfo("git", "rev-parse HEAD") { RedirectStandardOutput = true, UseShellExecute = false });
-            string s = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return s;
-        } catch (Exception) { return "unknown"; }
+        string Git(string args) {
+            try {
+                var p = Process.Start(new ProcessStartInfo("git", args) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false });
+                string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return p.ExitCode == 0 ? o : null;
+            } catch (Exception) { return null; }
+        }
+        string head = string.IsNullOrEmpty(sha) ? Git("rev-parse HEAD") : sha;
+        if (head == null) return "unknown";
+        string status = Git("status --porcelain --untracked-files=no");
+        string branch = Git("rev-parse --abbrev-ref HEAD");
+        return head + (string.IsNullOrEmpty(status) ? "" : "-dirty") + (branch != null && branch != "HEAD" ? " (" + branch + ")" : "");
     }
 
     /// <summary> flat ground at 50 m, a 2 rad sector of the ring 0.5..30 m with a 45 deg batter to 40 m, floor 30 m: exact volume against the analytic sweep </summary>
@@ -100,9 +223,9 @@ static class Program
     static void Report(List<DigCutRecord> log, string outDir, double wall)
     {
         var keys = log.SelectMany(r => r.Phases.Keys).Distinct().OrderBy(k => k).ToList();
-        var csv = new StringBuilder("seq,used,fellback,refused,overhang_m2,repair_fold_m2,reason,chunks,changed,ms,tris_before,tris_after,cutter_tris,footprint,candidate_pairs,intersecting_pairs,exact_m3,booked_m3,analytic_m3,grid_m3,overhang_cells,seam_mismatches,tiny_chunks,resynced,repair_edits,rounding_crossings," + string.Join(",", keys) + "\n");
+        var csv = new StringBuilder("seq,used,fellback,refused,overhang_m2,repair_fold_m2,old_fold_m2,reason,chunks,changed,ms,tris_before,tris_after,cutter_tris,footprint,candidate_pairs,intersecting_pairs,exact_m3,booked_m3,analytic_m3,grid_m3,overhang_cells,seam_mismatches,tiny_chunks,resynced,repair_edits,rounding_crossings," + string.Join(",", keys) + "\n");
         foreach (var r in log)
-            csv.Append(FormattableString.Invariant($"{r.Seq},{r.UsedMode},{r.FellBack},{r.Refused},{r.OverhangAreaM2:F4},{r.RepairFoldAreaM2:G3},\"{r.Reason.Replace('"', '\'')}\",{r.ChunksCut},{r.ChunksChanged},{r.Ms:F2},{r.TrisBefore},{r.TrisAfter},{r.CutterTriangles},{r.FootprintColumns},{r.CandidatePairs},{r.IntersectingPairs},{r.ExactRemovedM3:F3},{r.BookedM3:F3},{r.AnalyticSweepM3:F3},{r.GridRemovedM3:F3},{r.OverhangCells},{r.SeamMismatches},{r.ChunksWithTinyTriangles},{r.ChunksResynced},{r.RepairEdits},{r.RoundingCrossings},"))
+            csv.Append(FormattableString.Invariant($"{r.Seq},{r.UsedMode},{r.FellBack},{r.Refused},{r.OverhangAreaM2:F4},{r.RepairFoldAreaM2:G3},{r.OldFoldAreaM2:G3},\"{r.Reason.Replace('"', '\'')}\",{r.ChunksCut},{r.ChunksChanged},{r.Ms:F2},{r.TrisBefore},{r.TrisAfter},{r.CutterTriangles},{r.FootprintColumns},{r.CandidatePairs},{r.IntersectingPairs},{r.ExactRemovedM3:F3},{r.BookedM3:F3},{r.AnalyticSweepM3:F3},{r.GridRemovedM3:F3},{r.OverhangCells},{r.SeamMismatches},{r.ChunksWithTinyTriangles},{r.ChunksResynced},{r.RepairEdits},{r.RoundingCrossings},"))
                .Append(string.Join(",", keys.Select(k => r.Phases.TryGetValue(k, out double v) ? v.ToString("F2", Inv) : "0"))).Append('\n');
         File.WriteAllText(Path.Combine(outDir, "cuts-result.csv"), csv.ToString());
 
