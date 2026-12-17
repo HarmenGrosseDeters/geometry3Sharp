@@ -86,6 +86,7 @@ static class Profile
             if (args[i] == "--ops") ops = args[++i].Split(',').ToList();
             else if (args[i] == "--repeat") repeat = int.Parse(args[++i]);
             else if (args[i] == "--exact") exact = true;
+            else if (args[i] == "--census-selftest") return CensusSelfTest.Run();
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
@@ -120,6 +121,7 @@ static class Profile
                 warmedBoolean = true;
             }
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
+            DMesh3[] censusInputs = new DMesh3[0];
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
                 int n = int.Parse(c.Substring(c.IndexOf(':') + 1));
@@ -146,6 +148,7 @@ static class Profile
                     Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
                     continue;
                 }
+                censusInputs = new[] { a, b };
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -175,7 +178,7 @@ static class Profile
                     TimeSpan pause0 = NetCompat.GcPause();
                     long alloc0 = NetCompat.AllocatedBytes();
                     var boolean = run.Value();
-                    boolean.ComputeExactVertices = exact;
+                    boolean.ComputeExactVertices = exact || Environment.GetEnvironmentVariable("BOOLCMP_CENSUS") == "1";
                     boolean.SafeRounding = safe;
                     boolean.CountFootprint = footprintCounts;
                     if (ab != null)
@@ -210,6 +213,8 @@ static class Profile
                         PrintRepairDiag(c, run.Key, ab == null ? null : (sd == 0 ? "A" : "B"), boolean.Rounding, repairDiag > 1);
                     if (repairDiag > 1 && r == 0)
                         PrintStuckPairs(c, run.Key, boolean.Rounding);
+                    if (r == 0 && Environment.GetEnvironmentVariable("BOOLCMP_CENSUS") == "1")
+                        Census.Print(c, run.Key, boolean, censusInputs);
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
