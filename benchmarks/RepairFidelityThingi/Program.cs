@@ -34,6 +34,7 @@ using gs;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    const int ProbeWrapBudget = 0;
 
     static int Main(string[] args)
     {
@@ -90,7 +91,8 @@ static class Program
             return 0;
         }
         try {
-            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapMaxEstimatedTriangles = ProbeWrapBudget };   // (probe #2430 R7: the budget is a constant per commit)
+            row["probe_wrap_budget"] = ProbeWrapBudget;
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
