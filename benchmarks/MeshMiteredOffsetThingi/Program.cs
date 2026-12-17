@@ -52,13 +52,16 @@ static class Program
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
-        bool canonical = perm >= 50;
-        int shuffleSeed = perm >= 80 ? 0 : canonical ? perm - 50 : perm;
+        bool canonical = perm >= 50;  // (70..76 too)
+        int shuffleSeed = perm >= 70 ? 0 : canonical ? perm - 50 : perm;
         // perm 80..84 (#2641 probe): canonical order in the original frame with the rounding drift bound times 1.01, 1.02, 1.05, 1.1, 1.5
         if (perm >= 80 && perm <= 84) { double bf = new[] { 1.01, 1.02, 1.05, 1.1, 1.5 }[perm - 80]; MiteredOffsetHooks.SetProbeBoundFactor(bf); row["bound_factor"] = bf; }
         if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
         double diag = mesh.CachedBounds.DiagonalLength;          // (of the input as it is in the file, also where the frame is changed below)
         if (perm >= 90) mesh = Framed(mesh, perm - 90);
+        // perm 70..76 (#2641): canonical order with RepairRetryOrders = 3, in the original frame (70) or in frame 0..5 (71..76)
+        int retryOrders = perm >= 70 && perm <= 76 ? 3 : 0;
+        if (perm >= 71 && perm <= 76) mesh = Framed(mesh, perm - 71);
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
@@ -66,7 +69,7 @@ static class Program
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
-                SafeRounding = true, SimplifyFlatRegions = true
+                SafeRounding = true, SimplifyFlatRegions = true, RepairRetryOrders = retryOrders
             };
             MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
@@ -125,7 +128,7 @@ static class Program
                     row["budget_probe"] = probes;
                 }
                 // #2641 retry probe: a RoundingNotClean refusal without a budget stop is run again with the repair edit order variants 1, 2, 3 (same input, same order)
-                if ((op.Error ?? "").Contains("RoundingNotClean") && !repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
+                if (retryOrders == 0 && (op.Error ?? "").Contains("RoundingNotClean") && !repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
                     var tries = new List<string>();
                     foreach (int vr in new[] { 1, 2, 3 }) {
                         var sw3 = Stopwatch.StartNew();

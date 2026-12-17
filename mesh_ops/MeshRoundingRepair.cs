@@ -332,6 +332,12 @@ namespace g3
         internal static Action<MeshRoundingRepair> AppliedHook;
         /// <summary> diagnostic (#2641 retry probe, not for use): 0 = off (bit-identical); bit 1 = bad triangles in descending area order, bit 2 = the other collapse direction first </summary>
         internal static int ProbeVariant;
+        /// <summary>
+        /// the order in which the repair tries its edits (#2641): 0 = the default; bit 1 = the degenerate triangles from the largest to the
+        /// smallest; bit 2 = the other end of an edge is kept first when it is contracted. Every value gives a correct repair (the same
+        /// exact checks decide), but a different path: a refusal of one order can be clean in another. 0 is bit for bit the order before.
+        /// </summary>
+        public int OrderVariant;
         // diagnostic (benchmarks): where positive, every Apply starts with this MaxPairTests
         internal static long ProbeMaxPairTests;
         internal long PairBudget { get { return pairBudget; } }
@@ -1451,7 +1457,7 @@ namespace g3
                 HashSet<int> retry = (pass > 0) ? changed : null;
                 changed = new HashSet<int>();
                 // smallest first: their contraction often fixes the larger neighbours too
-                if ((ProbeVariant & 1) != 0) bad.Sort((x, y) => area(y).CompareTo(area(x)));
+                if (((ProbeVariant | OrderVariant) & 1) != 0) bad.Sort((x, y) => area(y).CompareTo(area(x)));
                 else bad.Sort((x, y) => area(x).CompareTo(area(y)));
                 foreach (int t in bad) {
                     if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
@@ -6588,7 +6594,7 @@ namespace g3
                 } else if (fb && fa == false) {
                     if (try_collapse(a, b, pb)) return true;
                 } else {
-                    if ((ProbeVariant & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;
+                    if (((ProbeVariant | OrderVariant) & 2) != 0 ? (try_collapse(b, a, pa) || try_collapse(a, b, pb)) : (try_collapse(a, b, pb) || try_collapse(b, a, pa))) return true;
                     if (fa == false && try_collapse(a, b, 0.5 * (pa + pb))) return true;
                 }
             }

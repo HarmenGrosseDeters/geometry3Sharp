@@ -146,6 +146,14 @@ namespace gs
         /// cleanliness, and distance bounds.
         /// </summary>
         public bool SimplifyFlatRegions = true;
+
+        /// <summary>
+        /// the retry of the rounding repair (#2641, ExactMeshBoolean.RoundingRetryOrders): where the repair of the exact boolean ends with 1 to 5
+        /// degenerate triangles, it is run again with another edit order, up to this many times (0 to 3). Off (0) by default: the result of every
+        /// input that succeeds stays the same bit for bit, a retry only turns a RoundingNotClean refusal into a result. A retry costs up to one more
+        /// repair per step, on the refusals only
+        /// </summary>
+        public int RepairRetryOrders = 0;
         /// <summary> Optional cancellation token propagated through polyhedron generation and <see cref="ExactMeshBoolean"/>, and checked around world-space rounding repair. </summary>
         public CancellationToken Cancellation = CancellationToken.None;
 
@@ -1368,7 +1376,7 @@ namespace gs
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                        RoundingMaxDisplacement = roundingMaxDisp,
+                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
                         CountInsideOutCells = true,
@@ -1428,7 +1436,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = false,
@@ -1444,7 +1452,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = true,
@@ -1465,7 +1473,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
@@ -1484,7 +1492,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
@@ -1608,7 +1616,7 @@ namespace gs
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
-                RoundingMaxDisplacement = roundingMaxDisp,
+                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
                 Cancellation = Cancellation
