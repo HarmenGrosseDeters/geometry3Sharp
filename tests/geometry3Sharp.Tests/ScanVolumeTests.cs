@@ -192,6 +192,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void DualContour_WithTheFill_CoversAGapAtTheEdgeThatTheContouringAloneLeavesOpen()
+        {
+            var w = new ScanVolume.Window(E0, N0, 128, 4);
+            var scan = ScanVolume.SimulateScan(BenchedPit(w), w, 0.06, 9).Where(p => p.x >= E0 + 24).ToList();   // no points in the 24 m strip along the west edge: the contouring ends where the points end
+            DMesh3 filled = ScanVolume.DualContour(scan, w, 0.15, out double gap);
+            DMesh3 open = ScanVolume.DualContour(scan, w, 0.15, out double gapOpen, fillGaps: false);
+            Assert.Equal(24 * 128, gap, 1e-9); Assert.Equal(gap, gapOpen);
+            Assert.NotNull(ScanVolume.HeightLookup(filled, w)(E0 + 8, N0 + 64));
+            Assert.Null(ScanVolume.HeightLookup(open, w)(E0 + 8, N0 + 64));
+        }
+
+        [Fact]
         public void HeightFieldPaths_GiveTheSameMeshInTheUtmFrameAndAfterATranslation()
         {
             var w = new ScanVolume.Window(E0, N0, 128, 4);
