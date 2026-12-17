@@ -72,11 +72,22 @@ namespace geometry3Sharp.Tests
 
         // a cube and a slightly rotated smaller cube inside it: the exact union rounds into a few degenerate triangles; with the first repair handicapped
         // (MaxPasses 0) they are left, and StrictRounding makes that a RoundingNotClean refusal. k = 1 leaves 5, k = 6 leaves 6 (above the retry's limit of 5)
+        static void Inputs(int k, out DMesh3 a, out DMesh3 b)
+        {
+            a = Cube(1.0); b = Cube(0.9);
+            var rot = Quaterniond.AxisAngleR(new Vector3d(0.3, 0.5, 0.8).Normalized, 1e-7 * (k + 1));
+            foreach (int v in b.VertexIndices()) b.SetVertex(v, rot * b.GetVertex(v) + new Vector3d(0.1 + 1e-9 * k, 0.0, 0.1));
+        }
+
         static ExactMeshBoolean Union(int k, int retries, double scale = 1.0, int firstPasses = 0, int retryPasses = -1, long maxPairTests = 5000000)
         {
-            var a = Cube(1.0 * scale); var b = Cube(0.9 * scale);
-            var rot = Quaterniond.AxisAngleR(new Vector3d(0.3, 0.5, 0.8).Normalized, 1e-7 * (k + 1));
-            foreach (int v in b.VertexIndices()) b.SetVertex(v, rot * b.GetVertex(v) + new Vector3d(0.1 + 1e-9 * k, 0.0, 0.1) * scale);
+            Inputs(k, out var a, out var b);
+            if (scale != 1.0) { foreach (int v in a.VertexIndices()) a.SetVertex(v, a.GetVertex(v) * scale); foreach (int v in b.VertexIndices()) b.SetVertex(v, b.GetVertex(v) * scale); }
+            return UnionOf(a, b, retries, firstPasses, retryPasses, maxPairTests);
+        }
+
+        static ExactMeshBoolean UnionOf(DMesh3 a, DMesh3 b, int retries, int firstPasses = 0, int retryPasses = -1, long maxPairTests = 5000000)
+        {
             return new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
                 SafeRounding = true, StrictRounding = true, RoundingRetryOrders = retries, FirstRepairMaxPassesForTests = firstPasses,
                 RetryMaxPassesForTests = retryPasses, RoundingMaxPairTests = maxPairTests
@@ -149,6 +160,61 @@ namespace geometry3Sharp.Tests
                 var a = one.Result; var b = other.Result;
                 foreach (int v in a.VertexIndices()) Assert.Equal(a.GetVertex(v) * scale, b.GetVertex(v));
             }
+        }
+
+        [Fact]
+        public void Retry_IsInvariantUnderSimilarities()
+        {
+            Inputs(1, out var a0, out var b0);
+            var o0 = UnionOf(a0, b0, 3); Assert.True(o0.Compute());
+            foreach (Similarity s in Similarity.All()) {
+                var other = UnionOf(Invariance.Transformed(a0, s), Invariance.Transformed(b0, s), 3);
+                var off = UnionOf(Invariance.Transformed(a0, s), Invariance.Transformed(b0, s), 0);
+                bool ok = other.Compute(); off.Compute();
+                if (s.IsExact) {
+                    Assert.True(ok, s.ToString());
+                    Assert.Equal("", Invariance.Difference(Invariance.Transformed(o0.Result, s), other.Result));
+                    Assert.Equal(o0.Counts["rounding_retries"], other.Counts["rounding_retries"]);
+                } else {
+                    // other frames: the contract, not the bits. A success is clean and closed; the retry never turns a success of the plain run into a refusal
+                    Assert.True(ok || !off.Status.Equals(ExactMeshBoolean.BooleanStatus.Success), s.ToString());
+                    if (ok) {
+                        Assert.Equal("", MeshRobustRepair.NotCleanReason(other.Result, checkSelfIntersections: true));
+                        Assert.True(other.Result.IsClosed());
+                    }
+                    Assert.Equal(ok && other.Counts.ContainsKey("rounding_retries"), ok && other.Counts.ContainsKey("rounding_retries") && other.Counts["rounding_retries"] >= 1);
+                }
+            }
+        }
+
+        [Fact]
+        public void Eligibility_NeedsOnlyFewDegenerateTrianglesLeft()
+        {
+            MeshRoundingRepair Ok() { return new MeshRoundingRepair(new DMesh3()) { RemainingDegenerate = 3 }; }
+            Assert.True(ExactMeshBoolean.retry_eligible(Ok()));
+            var r = Ok(); r.RemainingIntersections = 1; Assert.False(ExactMeshBoolean.retry_eligible(r));
+            r = Ok(); r.RemainingFalseContacts = 1; Assert.False(ExactMeshBoolean.retry_eligible(r));
+            r = Ok(); r.RemainingDegenerate = 0; Assert.False(ExactMeshBoolean.retry_eligible(r));
+            r = Ok(); r.RemainingDegenerate = 6; Assert.False(ExactMeshBoolean.retry_eligible(r));
+            r = Ok(); r.EvaluationLimitReached = true; Assert.False(ExactMeshBoolean.retry_eligible(r));
+        }
+
+        [Fact]
+        public void OrderVariant2_IsADifferentCollapseDirection()
+        {
+            int different = 0;
+            for (int k = 0; k < 20; ++k) {
+                var r = new DMesh3[2];
+                for (int w = 0; w < 2; ++w) {
+                    var pre = Union(k, 0, firstPasses: 0); pre.StrictRounding = false; pre.Compute();
+                    var m = new DMesh3(pre.Result, false, MeshComponents.None);
+                    new MeshRoundingRepair(m) { OrderVariant = w * 2 }.Apply();
+                    r[w] = m;
+                }
+                if (r[0].TriangleCount != r[1].TriangleCount) ++different;
+                else foreach (int v in r[0].VertexIndices()) if (!r[1].IsVertex(v) || r[0].GetVertex(v) != r[1].GetVertex(v)) { ++different; break; }
+            }
+            Assert.True(different >= 1, "variant 2 behaved like variant 0 everywhere");
         }
 
         [Fact]

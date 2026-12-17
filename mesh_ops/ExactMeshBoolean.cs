@@ -1065,6 +1065,14 @@ namespace g3
         }
 
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
+        // a refusal the retry may try again: only 1 to 5 degenerate triangles are left, nothing intersects, no false contact, the effort limit was not hit
+        internal static bool retry_eligible(MeshRoundingRepair r)
+        {
+            return r.IsClean == false && r.RemainingIntersections == 0 && r.RemainingFalseContacts == 0
+                && r.RemainingDegenerate >= 1 && r.RemainingDegenerate <= 5 && r.EvaluationLimitReached == false
+                && r.ScaleDisparity == 0 && r.ScaleNotFinite == false && r.OutsideRange == false;
+        }
+
         static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
         {
             return new MeshRoundingRepair(mesh) {
@@ -1093,6 +1101,7 @@ namespace g3
             Result = null;
             Error = null;
             Status = BooleanStatus.NotComputed;
+            RetryRunsForTests = 0;
             Rounding = null;
             roundingAcceptedThin = false;
             AcceptedRemovedVolume = 0;
@@ -1475,9 +1484,7 @@ namespace g3
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 Rounding.Apply();
                 for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
-                        && Rounding.IsClean == false && Rounding.RemainingIntersections == 0 && Rounding.RemainingFalseContacts == 0
-                        && Rounding.RemainingDegenerate >= 1 && Rounding.RemainingDegenerate <= 5 && Rounding.EvaluationLimitReached == false
-                        && Rounding.ScaleDisparity == 0 && Rounding.ScaleNotFinite == false && Rounding.OutsideRange == false
+                        && retry_eligible(Rounding)
                         && Cancellation.IsCancellationRequested == false; ++variant) {
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
