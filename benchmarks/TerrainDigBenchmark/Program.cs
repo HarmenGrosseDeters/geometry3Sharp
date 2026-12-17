@@ -80,7 +80,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
-            bool faces = Array.IndexOf(args, "--faces") >= 0;   // single-face angle statistics of the real terrain now and of the demo's cut faces after the run (FaceAngles.cs)
+            bool faces = Array.IndexOf(args, "--faces") >= 0; bool invFirstSeen = false; double invEveryMin = Array.IndexOf(args, "--inv-every") >= 0 ? double.Parse(args[Array.IndexOf(args, "--inv-every") + 1], CultureInfo.InvariantCulture) : 0;   // single-face angle statistics of the real terrain now and of the demo's cut faces after the run (FaceAngles.cs)
             DgmTileStore original = null;
             if (faces) {
                 original = store.Clone();
@@ -106,6 +106,20 @@ static class Program
                 Console.WriteLine($"trace every {trace.IntervalS / 60:F0} min; fin control rate on the untouched terrain {100 * trace.FinBaseline:F3} %");
                 LigniteTrace.Snapshot(trace, 0, coord, store, net, true);
             }
+            if (invEveryMin > 0) {   // --inv-every <minutes>: the invariants at every check of this cadence (0.001 = every step), and once before the first step (start-up states that a 12 h cadence hides)
+                var v00 = MineInvariants.Check(coord, store, net, 0.0001);
+                Console.WriteLine("  INVPRE before any step: " + (v00.Count == 0 ? "all hold" : string.Join("; ", v00)) + $" (stepDt {stepDt}, subSteps {subSteps})");
+                foreach (var sg in net.Segments) {
+                    if (!ConveyorNetwork.IsGroundBelt(sg)) continue;
+                    double gg = TerrainPlanner.MaxGradeDeg(store, sg.Points); if (gg <= 16.8) continue;
+                    { var pp = sg.Points; double dacc = 0; var smp = new List<(double d, double z)>(); for (int k = 1; k < pp.Count; ++k) { double L = System.Numerics.Vector2.Distance(pp[k - 1], pp[k]); for (double t = 0; t < L; t += 1.5) { var q = System.Numerics.Vector2.Lerp(pp[k - 1], pp[k], (float)(t / L)); smp.Add((dacc + t, store.SampleHeight(q.X, q.Y))); } dacc += L; }
+                      { double wd = 0, wg = 0; for (int a = 0; a < smp.Count; ++a) for (int b = a + 1; b < smp.Count; ++b) { double ds = smp[b].d - smp[a].d; if (ds < 3 || ds > 6.01) continue; double g = Math.Atan(Math.Abs(smp[b].z - smp[a].z) / ds) * 180 / Math.PI; if (g > wg) { wg = g; wd = smp[a].d; } }
+                        Console.WriteLine(FormattableString.Invariant($"  INVPRE worst {wg:F1} deg at arc {wd:F0} of {dacc:F0} m: ") + string.Join(" ", smp.Where(q => Math.Abs(q.d - wd) < 20).Where((q, i) => i % 2 == 0).Select(q => $"{q.d:F0}:{q.z:F1}"))); }
+                      Console.WriteLine("  INVPRE profile first 60 m: " + string.Join(" ", smp.Where(q => q.d < 60).Where((q, i) => i % 2 == 0).Select(q => $"{q.d:F0}:{q.z:F1}")));
+                      Console.WriteLine("  INVPRE profile (every 3 m, last 60 m): " + string.Join(" ", smp.Where(q => q.d > dacc - 60).Where((q, i) => i % 2 == 0).Select(q => $"{q.d - dacc:F0}:{q.z:F1}"))); }
+                    Console.WriteLine(FormattableString.Invariant($"  INVPRE belt {sg.Name}: {sg.Points.Count} points, worst {gg:F1} deg, from {sg.From.Position.X:F0},{sg.From.Position.Y:F0} to {sg.To.Position.X:F0},{sg.To.Position.Y:F0}: {string.Join(" ", sg.Points.Take(4).Select(pt => $"({pt.X:F0},{pt.Y:F0})"))}"));
+                }
+            }
             for (int i = 0; i < steps; ++i) {
                 simT = (i + 1) * (double)stepDt;
                 for (int s = 0; s < subSteps; ++s)
@@ -117,6 +131,14 @@ static class Program
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
                     foreach (var e in coord.Excavators)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                }
+                if (invEveryMin > 0 && !invFirstSeen && (i + 1) % Math.Max(1, (int)(perHour * invEveryMin / 60.0)) == 0) {
+                    var v0 = MineInvariants.Check(coord, store, net, (i + 1) / (double)perHour);
+                    if (v0.Count > 0) {
+                        invFirstSeen = true;
+                        Console.WriteLine(FormattableString.Invariant($"  INVFIRST at step {i + 1} ({(i + 1) / (double)perHour:F3} h), cuts so far {all.Count}: {string.Join("; ", v0)}"));
+                        foreach (var kv in store.ProtectedRepairsBySource) Console.WriteLine("  INVFIRST repairs " + kv.Key + " " + kv.Value);
+                    }
                 }
                 if ((i + 1) % (12 * perHour) == 0) {   // invariants (I1-I10) as a state check, twice a day
                     var viol = MineInvariants.Check(coord, store, net, (i + 1) / (double)perHour);

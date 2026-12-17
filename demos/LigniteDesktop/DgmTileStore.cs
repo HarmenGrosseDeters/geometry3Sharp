@@ -437,6 +437,31 @@ namespace LigniteDesktop
                     return (_protectedNames.TryGetValue(line, out var n) ? n : "belt") + $" ({TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)):F1} deg)";
             return null;
         }
+        /// <summary> I2 at registration: belts are graded one after the other before they are registered, so once all lines are registered every one is repaired to a fixed point (the repair the edits run) </summary>
+        public void RepairAllProtectedLines()
+        {
+            if (Tiles == null || _protectedLines.Count == 0) return;
+            var all = new HashSet<int>();
+            for (int i = 0; i < Tiles.Length; ++i) if (Tiles[i] != null) all.Add(i);
+            EnforceProtectedLines(all, "RegisterProtectedBelts");
+        }
+        /// <summary> True if another protected belt line starts or ends within 1.5 m of <paramref name="p"/>: a joint, where both belts must share one height (I2) </summary>
+        public bool IsProtectedJoint(IReadOnlyList<Vector2> line, Vector2 p)
+        {
+            foreach (var l in _protectedLines) {
+                if (ReferenceEquals(l, line) || l.Count < 2) continue;
+                if (Vector2.DistanceSquared(l[0], p) < 2.25f || Vector2.DistanceSquared(l[l.Count - 1], p) < 2.25f) return true;
+            }
+            return false;
+        }
+        readonly Dictionary<(int, int), double> _jointZ = new Dictionary<(int, int), double>();
+        /// <summary> The one height of a belt joint: the first belt graded there fixes it (the ground height at that moment), every belt that meets there takes it (I2) </summary>
+        public double JointZ(Vector2 p, double groundZ)
+        {
+            var key = ((int)Math.Round(p.X / 3.0), (int)Math.Round(p.Y / 3.0));
+            if (!_jointZ.TryGetValue(key, out double z)) { z = groundZ; _jointZ[key] = z; }
+            return z;
+        }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
         readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
         public void ProtectLine(IReadOnlyList<Vector2> line, string name = null)
@@ -812,19 +837,21 @@ namespace LigniteDesktop
 
         /// <summary> half width (m) around a protected belt line where no spoil is dumped: the 6 m corridor of the belt grading plus a margin </summary>
         public const double BeltKeepOutM = 8.0;
-        List<(float ax, float ay, float bx, float by)> ProtectedSegmentsNear(double x0, double y0, double x1, double y1)
+        /// <summary> half width (m) of a graded belt corridor that a later grading of another belt leaves alone (6 m corridor + 0.5 m) </summary>
+        public const double BeltCorridorM = 6.5;
+        List<(float ax, float ay, float bx, float by)> ProtectedSegmentsNear(double x0, double y0, double x1, double y1, IReadOnlyList<Vector2> except = null)
         {
             List<(float, float, float, float)> res = null;
-            foreach (var l in _protectedLines) for (int i = 0; i + 1 < l.Count; ++i) {
+            foreach (var l in _protectedLines) if (!ReferenceEquals(l, except)) for (int i = 0; i + 1 < l.Count; ++i) {
                 Vector2 a = l[i], b = l[i + 1];
                 if (Math.Max(a.X, b.X) < x0 || Math.Min(a.X, b.X) > x1 || Math.Max(a.Y, b.Y) < y0 || Math.Min(a.Y, b.Y) > y1) continue;
                 (res ??= new List<(float, float, float, float)>()).Add((a.X, a.Y, b.X, b.Y));
             }
             return res;
         }
-        static bool InKeepOut(List<(float ax, float ay, float bx, float by)> segs, double px, double py)
+        static bool InKeepOut(List<(float ax, float ay, float bx, float by)> segs, double px, double py, double radiusM = BeltKeepOutM)
         {
-            double r2 = BeltKeepOutM * BeltKeepOutM;
+            double r2 = radiusM * radiusM;
             foreach (var sg in segs) {
                 double dx = sg.bx - sg.ax, dy = sg.by - sg.ay, l2 = dx * dx + dy * dy;
                 double t = l2 > 1e-9 ? Math.Clamp(((px - sg.ax) * dx + (py - sg.ay) * dy) / l2, 0.0, 1.0) : 0.0;
@@ -987,7 +1014,7 @@ namespace LigniteDesktop
         /// The volumes are booked in <see cref="EarthworkCutM3"/> / <see cref="EarthworkFillM3"/>. Returns the touched tile indices.
         /// </summary>
         public List<int> GradeCorridor(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex, double halfWidthM, double tanCut, double tanFill,
-            out double cutM3, out double fillM3, double maxBatterM = 90.0)
+            out double cutM3, out double fillM3, double maxBatterM = 90.0, IReadOnlyList<Vector2> beltOwn = null)
         {
             cutM3 = 0.0; fillM3 = 0.0;
             var touched = new HashSet<int>();
@@ -1023,8 +1050,24 @@ namespace LigniteDesktop
                     }
                 }
             }
+            // I2 at belt joints and crossings: a belt graded after another one leaves the corridor of that belt (centreline +- 6.5 m) as it is, so grading the second belt cannot step the first one
+            // (two belts that meet at a node and run side by side for a stretch used to overwrite each other's centreline, 25 deg at the join)
+            List<(float ax, float ay, float bx, float by)> otherBelts = null;
+            if (beltOwn != null && _protectedLines.Count > 1) {
+                double bx0 = double.MaxValue, by0 = double.MaxValue, bx1 = double.MinValue, by1 = double.MinValue;
+                foreach (var c in centre) { bx0 = Math.Min(bx0, c.X); by0 = Math.Min(by0, c.Y); bx1 = Math.Max(bx1, c.X); by1 = Math.Max(by1, c.Y); }
+                otherBelts = ProtectedSegmentsNear(bx0 - reach - 8, by0 - reach - 8, bx1 + reach + 8, by1 + reach + 8, beltOwn);
+            }
+            var jointPts = new List<Vector2>();
+            if (otherBelts != null) { if (IsProtectedJoint(beltOwn, beltOwn[0])) jointPts.Add(beltOwn[0]); if (IsProtectedJoint(beltOwn, beltOwn[beltOwn.Count - 1])) jointPts.Add(beltOwn[beltOwn.Count - 1]); }
             foreach (var kv in best) {
                 int y = (int)(kv.Key / 1_000_003L), x = (int)(kv.Key % 1_000_003L);
+                if (otherBelts != null && InKeepOut(otherBelts, x + 0.5, y + 0.5, BeltCorridorM)) {
+                    // (at a joint of this belt the pad around the joint belongs to both belts, which take the same height there: no skipping within 9 m of it)
+                    bool atJoint = false;
+                    foreach (var jp in jointPts) if ((jp.X - x - 0.5f) * (jp.X - x - 0.5f) + (jp.Y - y - 0.5f) * (jp.Y - y - 0.5f) < 81f) { atJoint = true; break; }
+                    if (!atJoint) continue;
+                }
                 double d = Math.Sqrt(kv.Value.d2), zc = kv.Value.z;
                 int ty = y / TileSize, tx = x / TileSize;
                 int row = TileSize - 1 - (y - ty * TileSize);
