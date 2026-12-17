@@ -105,6 +105,31 @@ namespace geometry3Sharp.Tests
 
         Vector3d a_, b_, c_;
 
+        // G3_2979_TRIS=L,id,id,..: the input triangles named (vertices, area, neighbour dihedral angles in degrees)
+        [Fact]
+        public void InputTriangles()
+        {
+            string s = Environment.GetEnvironmentVariable("G3_2979_TRIS");
+            if (string.IsNullOrEmpty(s)) return;
+            var parts = s.Split(',');
+            var mesh = TerrainBlock(double.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture));
+            for (int i = 1; i < parts.Length; ++i) {
+                int t = int.Parse(parts[i]);
+                var tri = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                Vector3d n = (b - a).Cross(c - a); double area = 0.5 * n.Length; n.Normalize();
+                o.WriteLine($"TRI {t}: ({a.x:F2},{a.y:F2},{a.z:F2}) ({b.x:F2},{b.y:F2},{b.z:F2}) ({c.x:F2},{c.y:F2},{c.z:F2}) area={area:F1} n=({n.x:F3},{n.y:F3},{n.z:F3})");
+                var nb = mesh.GetTriNeighbourTris(t);
+                for (int e = 0; e < 3; ++e) {
+                    int u = nb[e]; if (u < 0) continue;
+                    var tu = mesh.GetTriangle(u);
+                    Vector3d na = mesh.GetVertex(tu.a), nbv = mesh.GetVertex(tu.b), nc = mesh.GetVertex(tu.c);
+                    Vector3d m = (nbv - na).Cross(nc - na); m.Normalize();
+                    o.WriteLine($"   neighbour {u}: dihedral {Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(m)))) * 180 / Math.PI:F4} deg, vertices ({na.x:F2},{na.y:F2},{na.z:F2}) ({nbv.x:F2},{nbv.y:F2},{nbv.z:F2}) ({nc.x:F2},{nc.y:F2},{nc.z:F2})");
+                }
+            }
+        }
+
         [Fact]
         public void Run()
         {
@@ -112,6 +137,8 @@ namespace geometry3Sharp.Tests
             if (string.IsNullOrEmpty(s)) return;
             double L = double.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
             var mesh = TerrainBlock(L);
+            string rot = Environment.GetEnvironmentVariable("G3_2979_ROT");   // angle in radians about z (and a small tilt): the exactly flat wall becomes flat to rounding only
+            if (!string.IsNullOrEmpty(rot)) { var q = Quaterniond.AxisAngleR(new Vector3d(0.1, 0.05, 1).Normalized, double.Parse(rot, System.Globalization.CultureInfo.InvariantCulture)); foreach (int v in mesh.VertexIndices()) mesh.SetVertex(v, q * mesh.GetVertex(v)); }
             string sh = Environment.GetEnvironmentVariable("G3_2979_SHIFT");
             if (!string.IsNullOrEmpty(sh)) { double sx = double.Parse(sh.Split(',')[0], System.Globalization.CultureInfo.InvariantCulture), sy = double.Parse(sh.Split(',')[1], System.Globalization.CultureInfo.InvariantCulture); foreach (int v in mesh.VertexIndices()) { var p = mesh.GetVertex(v); mesh.SetVertex(v, new Vector3d(p.x + sx, p.y + sy, p.z)); } }
             o.WriteLine($"L={L} tris={mesh.TriangleCount} closed={mesh.IsClosed()} vol={MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x:F1}");
