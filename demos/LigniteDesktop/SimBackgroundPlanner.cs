@@ -24,10 +24,13 @@ namespace LigniteDesktop
             public long GoalXBits { get; init; }
             public long GoalYBits { get; init; }
             public long LimitBits { get; init; }
+            /// <summary> the planner's static switches the route depends on (a change of either makes the prepared route stale) </summary>
+            public long StaticsKey { get; init; }
             public Dictionary<int, long> CorridorTileGens { get; init; }
-            public bool Completed { get; set; }
-            public bool Succeeded { get; set; }
-            public List<Vector2> Route { get; set; }
+            // Completed, Succeeded and Route are written, and read by TryTakeValidRoute, only inside the planner's lock
+            public bool Completed { get; internal set; }
+            public bool Succeeded { get; internal set; }
+            public List<Vector2> Route { get; internal set; }
         }
 
         readonly object _lock = new object();
@@ -49,9 +52,9 @@ namespace LigniteDesktop
         {
             var gens = new Dictionary<int, long>();
             if (store == null || store.Tiles == null || store.TilesX <= 0 || store.TilesY <= 0) return gens;
-            // TerrainPlanner.Plan searches a padded box around start..goal; pad generously by 1.5 * dist + 400 m
-            float dist = Vector2.Distance(start, goal);
-            float pad = MathF.Max(400f, dist * 1.5f);
+            // TerrainPlanner.Plan reads heights in the box around start..goal widened by SearchMarginM (A* grid, Gradient and fine-move samples reach a
+            // few cells beyond it): watch exactly that window plus a safety strip, and no less (a smaller window misses edits the search can see)
+            float pad = TerrainPlanner.SearchMarginM + 64f;
             float ts = DgmTileStore.TileSize;
             int tx0 = Math.Clamp((int)MathF.Floor((MathF.Min(start.X, goal.X) - pad) / ts), 0, store.TilesX - 1);
             int tx1 = Math.Clamp((int)MathF.Floor((MathF.Max(start.X, goal.X) + pad) / ts), 0, store.TilesX - 1);
@@ -64,6 +67,10 @@ namespace LigniteDesktop
                 }
             return gens;
         }
+
+        /// <summary> the static switches of <see cref="TerrainPlanner.Plan"/> that change a route (heights come from the tiles only; belts and protected lines are not read by Plan) </summary>
+        internal static long StaticsKeyNow()
+            => (TerrainPlanner.StraightLineFirst ? 1L : 0L) | (BitConverter.DoubleToInt64Bits(TerrainPlanner.GradeToleranceDeg) << 1);
 
         internal static bool CorridorUnchanged(DgmTileStore liveStore, Dictionary<int, long> capturedGens)
         {
@@ -92,6 +99,7 @@ namespace LigniteDesktop
                     && existing.PosXBits == pxb && existing.PosYBits == pyb
                     && existing.GoalXBits == gxb && existing.GoalYBits == gyb
                     && existing.LimitBits == lb
+                    && existing.StaticsKey == StaticsKeyNow()
                     && CorridorUnchanged(store, existing.CorridorTileGens)) {
                     return;
                 }
@@ -107,6 +115,7 @@ namespace LigniteDesktop
                 GoalXBits = gxb,
                 GoalYBits = gyb,
                 LimitBits = lb,
+                StaticsKey = StaticsKeyNow(),
                 CorridorTileGens = corridor
             };
 
@@ -117,17 +126,22 @@ namespace LigniteDesktop
             Interlocked.Increment(ref _jobsSubmitted);
 
             Task task = Task.Run(() => {
+                List<Vector2> route = null; bool threw = false;
                 try {
-                    var route = TerrainPlanner.Plan(snapshotStore, start, goal, (float)maxGradeDeg, out _, wide: false);
-                    job.Route = route;
-                    job.Succeeded = route != null;
+                    route = TerrainPlanner.Plan(snapshotStore, start, goal, (float)maxGradeDeg, out _, wide: false);
                 } catch {
-                    job.Route = null;
-                    job.Succeeded = false;
-                } finally {
-                    Volatile.Write(ref _lastCompletedSignal, Interlocked.Increment(ref _completedCounter));
-                    job.Completed = true;
+                    threw = true;   // never turned into "no route": the job is dropped and the caller plans serially
                 }
+                lock (_lock) {
+                    if (threw) {
+                        if (_plansByUnit.TryGetValue(excavatorId, out var cur) && ReferenceEquals(cur, job)) _plansByUnit.Remove(excavatorId);
+                    } else {
+                        job.Route = route;
+                        job.Succeeded = route != null;
+                        job.Completed = true;
+                    }
+                }
+                Interlocked.Increment(ref _completedCounter);
             });
 
             lock (_lock) {
@@ -136,7 +150,6 @@ namespace LigniteDesktop
         }
 
         long _completedCounter;
-        long _lastCompletedSignal;
 
         /// <summary>
         /// Attempts to consume a completed, still-valid background route plan for <paramref name="excavatorId"/>.
@@ -171,6 +184,7 @@ namespace LigniteDesktop
             if (job.PosXBits != pxb || job.PosYBits != pyb
                 || job.GoalXBits != gxb || job.GoalYBits != gyb
                 || job.LimitBits != lb
+                || job.StaticsKey != StaticsKeyNow()
                 || !CorridorUnchanged(liveStore, job.CorridorTileGens)) {
                 Interlocked.Increment(ref _jobsRejectedStale);
                 return false;

@@ -103,6 +103,8 @@ namespace LigniteDesktop
         /// </summary>
         /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
         public static bool StraightLineFirst { get; set; } = true;
+        /// <summary> the window (m) around the start-goal box that <see cref="Plan"/> searches (non-wide); the background planner watches the tiles of this window </summary>
+        public const float SearchMarginM = 1500f;
         public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status, bool wide = true)
         {
             status = "";
@@ -119,7 +121,7 @@ namespace LigniteDesktop
                     return straight;
                 }
             }
-            float margin = 1500f;
+            float margin = SearchMarginM;
             for (int attempt = 0; attempt < 2; ++attempt) {
                 // the search keeps a safety factor below the limit: the finer sampling of the contract can see steeper ground between the 8 m cells
                 foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {

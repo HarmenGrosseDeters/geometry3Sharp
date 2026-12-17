@@ -265,7 +265,100 @@ namespace g3.Tests
         }
 
         [Fact]
-        public void ParallelBackgroundCoordinator_FixedCommitOrder_IsBitIdenticalToSerial_KillsM1()
+        public void SimBackgroundPlanner_EditBeyond400mButInsideTheSearchWindow_RejectsTheRoute()
+        {
+            // review of #3016 (1): Plan searches SearchMarginM (1500 m) around the start-goal box, so an edit 750 m away can change the A* result. The old window was
+            // max(400 m, 1.5 x distance) wide (mutant pad = 400 or 0 survived).
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 3, digMode: DigMode.HeightGrid);
+            using var planner = new SimBackgroundPlanner();
+            var start = new Vector2(300f, 300f); var goal = new Vector2(450f, 300f);
+            planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+            planner.WaitAll();
+            store.DumpTerrace(1200, 300, 10.0, 2000.0, 0.7);   // tile (1, 0): outside the old 400 m window, inside the search window
+            Assert.False(planner.TryTakeValidRoute("B", store, start, goal, 3.18, out _));
+            Assert.Equal(1, planner.JobsRejectedStale);
+            // far outside the search window (tile (2, 2), 2000+ m away): the route stays valid
+            planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+            planner.WaitAll();
+            store.DumpTerrace(2500, 2500, 10.0, 2000.0, 0.7);
+            Assert.True(planner.TryTakeValidRoute("B", store, start, goal, 3.18, out var r));
+            Assert.NotNull(r);
+        }
+
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+        public void SimBackgroundPlanner_DifferentStartGoalOrLimit_RejectsTheRoute(int which)
+        {
+            // review of #3016 (5): the bit checks of start, goal and grade limit in TryTakeValidRoute
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            using var planner = new SimBackgroundPlanner();
+            var start = new Vector2(300f, 300f); var goal = new Vector2(450f, 300f);
+            planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+            planner.WaitAll();
+            Vector2 s2 = which == 0 ? new Vector2(300.0001f, 300f) : start, g2 = which == 1 ? new Vector2(450f, 300.0001f) : goal;
+            double lim = which == 2 ? 3.1800000001 : 3.18;
+            if (which == 3) {   // a changed static switch of the planner makes the prepared route stale
+                bool old = TerrainPlanner.StraightLineFirst;
+                try { TerrainPlanner.StraightLineFirst = !old; Assert.False(planner.TryTakeValidRoute("B", store, s2, g2, lim, out _)); }
+                finally { TerrainPlanner.StraightLineFirst = old; }
+            } else
+                Assert.False(planner.TryTakeValidRoute("B", store, s2, g2, lim, out _));
+            Assert.Equal(1, planner.JobsRejectedStale);
+            Assert.Equal(0, planner.JobsCommitted);
+        }
+
+        [Fact]
+        public void SimBackgroundPlanner_ReusedInstance_GivesTheSameRouteTwice()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            using var planner = new SimBackgroundPlanner();
+            var start = new Vector2(300f, 300f); var goal = new Vector2(450f, 300f);
+            List<Vector2> a = null, b = null;
+            for (int k = 0; k < 2; ++k) {
+                planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+                planner.WaitAll();
+                Assert.True(planner.TryTakeValidRoute("B", store, start, goal, 3.18, out var r));
+                if (k == 0) a = r; else b = r;
+            }
+            Assert.Equal(a.Count, b.Count);
+            for (int i = 0; i < a.Count; ++i) Assert.Equal(a[i], b[i]);
+            Assert.Equal(2, planner.JobsCommitted);
+        }
+
+        [Fact]
+        public void EgoKinematicsEngine_TwoEnginesAndAReattach_GiveBitIdenticalPoses()
+        {
+            // review of #3016 (8): determinism and reuse of the Ego step on one terrain (the engine reads a fixed height grid, so the frame-invariance
+            // harness over Similarity.All() does not apply; world translations by whole cells would be the analogue and are not claimed)
+            var store = MakeBenchedTerrain(upperHeightM: 28.0, faceSlopeDeg: 35.0);
+            var snap = store.CaptureHeightSnapshot();
+            long[] Run(EgoKinematicsEngine engine)
+            {
+                var spec = ExcavatorSpec.Bagger288;
+                var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", spec,
+                    new List<Vector2> { new Vector2(500, 420), new Vector2(500, 520) },
+                    new List<Station> { new Station { Pivot = new Vector2(500, 420), TravelHeading = MathF.PI * 0.5f, Axis = MathF.PI * 0.5f, Lo = 0.5f, Hi = 0.5f } },
+                    new MiningOptions { Spec = spec, CutDepth = 6f });
+                unit.SyncGround(store); unit.EnsureManualGeometryInitialized();
+                engine.Attach(unit, 0, snap);
+                var bits = new List<long>();
+                for (int f = 0; f < 300; ++f) {
+                    var pose = engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = f < 150 ? 1f : -0.5f, DriveThrottle = f % 100 < 50 ? 0.5f : 0f, WheelOn = false }, snap);
+                    bits.Add(BitConverter.SingleToInt32Bits(pose.Pos.X)); bits.Add(BitConverter.SingleToInt32Bits(pose.Pos.Y));
+                    bits.Add(BitConverter.SingleToInt32Bits(pose.Yaw)); bits.Add(BitConverter.SingleToInt32Bits(pose.BoomSlew)); bits.Add(BitConverter.SingleToInt32Bits(pose.Z));
+                }
+                return bits.ToArray();
+            }
+            var e1 = new EgoKinematicsEngine();
+            var first = Run(e1);
+            var second = Run(new EgoKinematicsEngine());
+            var reused = Run(e1);   // the same instance attached again
+            Assert.Equal(first, second);
+            Assert.Equal(first, reused);
+        }
+
+        /// <summary> Two coordinators on equal terrain, one serial and one with the parallel cut batches and the background planner, run for <paramref name="steps"/> steps; asserts they are bit-identical and returns the parallel one. Interlocks off so that both excavators keep cutting (with them on, the scenario stops after a handful of cuts and no batch or job ever happens). </summary>
+        static AutoMineCoordinator SerialVersusParallelRun(int steps)
         {
             var opts = new MiningOptions {
                 Method = MiningMethod.FullBlockParallel,
@@ -283,19 +376,19 @@ namespace g3.Tests
             storeSerial.DigMode = DigMode.ExactBoolean;
             var netSerial = new ConveyorNetwork();
             var coordSerial = new AutoMineCoordinator { ParallelExcavatorCuts = false };
-            coordSerial.Flow = new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
+            coordSerial.Flow = new FlowModelOptions { Interlocks = false, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
             coordSerial.BuildAndStart(storeSerial, netSerial, excavatorCount: 2, spreaderCount: 1, baseOpts: opts, excZone: excZone, dumpZone: dumpZone);
 
             var storePar = MakeBenchedTerrain(upperHeightM: 24.0, faceSlopeDeg: 35.0);
             storePar.DigMode = DigMode.ExactBoolean;
             var netPar = new ConveyorNetwork();
             var coordPar = new AutoMineCoordinator { ParallelExcavatorCuts = true };
-            coordPar.Flow = new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
+            coordPar.Flow = new FlowModelOptions { Interlocks = false, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
             coordPar.BuildAndStart(storePar, netPar, excavatorCount: 2, spreaderCount: 1, baseOpts: opts, excZone: excZone, dumpZone: dumpZone);
 
-            for (int step = 0; step < 120; ++step) {
-                coordSerial.Step(3.0f, 0.05f, storeSerial, netSerial, out _);
-                coordPar.Step(3.0f, 0.05f, storePar, netPar, out _);
+            for (int step = 0; step < steps; ++step) {
+                coordSerial.Step(24.0f, 0.05f, storeSerial, netSerial, out _);
+                coordPar.Step(24.0f, 0.05f, storePar, netPar, out _);
             }
             coordPar.BackgroundPlanner.WaitAll();
 
@@ -305,6 +398,14 @@ namespace g3.Tests
             for (int i = 0; i < coordSerial.Excavators.Count; ++i)
                 Assert.Equal(BitConverter.DoubleToInt64Bits(coordSerial.Excavators[i].ExcavatedBankM3),
                     BitConverter.DoubleToInt64Bits(coordPar.Excavators[i].ExcavatedBankM3));
+            return coordPar;
+        }
+
+        [Fact]
+        public void ParallelBackgroundCoordinator_FixedCommitOrder_IsBitIdenticalToSerial_KillsM1()
+        {
+            var c = SerialVersusParallelRun(600);
+            Assert.True(c.ParallelCutBatches > 0, "the parallel cut path must actually have run (a run without a batch proves nothing about the commit order)");
 
             // Prove M1 sensitivity: two overlapping cuts committed in order (0, 1) vs reversed (1, 0) yield different per-machine volumes
             var overlapA = MakeBenchedTerrain(upperHeightM: 24.0, faceSlopeDeg: 35.0);
@@ -316,6 +417,17 @@ namespace g3.Tests
             overlapB.Carve(500, 400, MathF.PI * 0.5, 0.15, 0.15, 50, 88, 0, 24, 0.9, out double b0);
             Assert.NotEqual(BitConverter.DoubleToInt64Bits(a0), BitConverter.DoubleToInt64Bits(b0));
             Assert.NotEqual(BitConverter.DoubleToInt64Bits(a1), BitConverter.DoubleToInt64Bits(b1));
+        }
+
+        [Trait("Category", "Nightly")]   // 66 s: the run is the check (the background jobs only start once an excavator reaches a later station, after about 4000 steps)
+        [Fact]
+        public void ParallelBackgroundCoordinator_UsesBackgroundRoutes_AndStaysBitIdentical()
+        {
+            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. A stale reject inside the run was NOT observed (most prepared routes are replaced by a newer prefetch before the coordinator asks for them), so the stale path is pinned by the unit tests above
+            var c = SerialVersusParallelRun(4500);
+            Assert.True(c.ParallelCutBatches > 0);
+            Assert.True(c.BackgroundPlanner.JobsSubmitted > 0, "the background planner must have been used");
+            Assert.True(c.BackgroundPlanner.JobsCommitted > 0, "at least one background route must have been committed");   // mutant: TryTakeValidRoute discards every route -> fails here
         }
 
         [Fact]

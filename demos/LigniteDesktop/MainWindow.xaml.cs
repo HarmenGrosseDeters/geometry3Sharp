@@ -901,8 +901,9 @@ namespace LigniteDesktop
             if (Viewport.EgoControlActive) {
                 var manualInput = Viewport.BuildManualControlInput(_egoWheelOn, 1f, _egoIgnoreBreakdowns, _egoReallyFunMode);
                 PublishManualInputToWorker(manualInput);
-                if (_egoEngine.IsActive) {
-                    var hSnap = _store.LatestHeightSnapshot ?? _store.CaptureHeightSnapshot();
+                if (_egoEngine.IsActive && _store.LatestHeightSnapshot != null) {
+                    // the sim worker owns the store and publishes the snapshot; the UI thread only reads the latest one (capturing here would race the worker's writes)
+                    var hSnap = _store.LatestHeightSnapshot;
                     var livePose = _egoEngine.StepFrame(realDt, _egoFunSpeedScale, manualInput, hSnap);
                     Viewport.SetLiveEgoPose(livePose, hSnap);
                     Viewport.SetPendingEgoSweeps(_egoEngine.GetPendingOverlaySweeps());
