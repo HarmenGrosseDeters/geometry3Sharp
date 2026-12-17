@@ -12,9 +12,15 @@ namespace MedialAxisPruningSpike
         RawVoronoi,
         LengthPrune0_5x,
         LengthPrune1x,
+        LengthPrune1_5x,
         LengthPrune2x,
+        LengthPrune2_5x,
         LengthPrune3x,
+        LengthPrune3_5x,
+        LengthPrune4x,
+        LengthPrune4_5x,
         LengthPrune5x,
+        LengthPrune6x,
         LengthPrune8x,
         LambdaMA1x,
         LambdaMA2x,
@@ -26,7 +32,9 @@ namespace MedialAxisPruningSpike
         CarriedFlowExcl1x,
         CarriedFlowExcl1_5x,
         CarriedFlowExcl2x,
-        CarriedFlowExclLegacyLune
+        CarriedFlowExclLegacyLune,
+        CarriedFlowGuarded,
+        CarriedFlowGuarded1x
     }
 
     public enum MutantMode
@@ -37,7 +45,8 @@ namespace MedialAxisPruningSpike
         DisableKirchhoffAccumulation = 3,
         DisableBallClip = 4,
         DisableCanonicalSort = 5,
-        DisableBaseCollapse = 6
+        DisableBaseCollapse = 6,
+        DisableCoverageFloorGuard = 7
     }
 
     public sealed class MedialNode
@@ -119,6 +128,9 @@ namespace MedialAxisPruningSpike
         public Vector3d NormShift;
         public double TotalSurfaceArea;
         public double PartitionedFootprintArea;
+        public double Stage1BallsMs;
+        public double Stage2ConsolidateMs;
+        public double Stage3ComplexMs;
         public double BaseCollapseMs;
         public double ExtractMs;
         public bool TimedOut;
@@ -2312,9 +2324,15 @@ namespace MedialAxisPruningSpike
 
             bool needsAdjacency = method == PruningMethod.LengthPrune0_5x
                 || method == PruningMethod.LengthPrune1x
+                || method == PruningMethod.LengthPrune1_5x
                 || method == PruningMethod.LengthPrune2x
+                || method == PruningMethod.LengthPrune2_5x
                 || method == PruningMethod.LengthPrune3x
+                || method == PruningMethod.LengthPrune3_5x
+                || method == PruningMethod.LengthPrune4x
+                || method == PruningMethod.LengthPrune4_5x
                 || method == PruningMethod.LengthPrune5x
+                || method == PruningMethod.LengthPrune6x
                 || method == PruningMethod.LengthPrune8x
                 || method == PruningMethod.CarriedFlowTet
                 || method == PruningMethod.CarriedFlowExcl0_25x
@@ -2322,7 +2340,9 @@ namespace MedialAxisPruningSpike
                 || method == PruningMethod.CarriedFlowExcl1x
                 || method == PruningMethod.CarriedFlowExcl1_5x
                 || method == PruningMethod.CarriedFlowExcl2x
-                || method == PruningMethod.CarriedFlowExclLegacyLune;
+                || method == PruningMethod.CarriedFlowExclLegacyLune
+                || method == PruningMethod.CarriedFlowGuarded
+                || method == PruningMethod.CarriedFlowGuarded1x;
 
             HashSet<int>[] vEdges = null, vFaces = null, eFaces = null;
             if (needsAdjacency) {
@@ -2373,15 +2393,27 @@ namespace MedialAxisPruningSpike
 
                 case PruningMethod.LengthPrune0_5x:
                 case PruningMethod.LengthPrune1x:
+                case PruningMethod.LengthPrune1_5x:
                 case PruningMethod.LengthPrune2x:
+                case PruningMethod.LengthPrune2_5x:
                 case PruningMethod.LengthPrune3x:
+                case PruningMethod.LengthPrune3_5x:
+                case PruningMethod.LengthPrune4x:
+                case PruningMethod.LengthPrune4_5x:
                 case PruningMethod.LengthPrune5x:
+                case PruningMethod.LengthPrune6x:
                 case PruningMethod.LengthPrune8x: {
                     double mult = method == PruningMethod.LengthPrune0_5x ? 0.5
                         : method == PruningMethod.LengthPrune1x ? 1.0
+                        : method == PruningMethod.LengthPrune1_5x ? 1.5
                         : method == PruningMethod.LengthPrune2x ? 2.0
+                        : method == PruningMethod.LengthPrune2_5x ? 2.5
                         : method == PruningMethod.LengthPrune3x ? 3.0
-                        : method == PruningMethod.LengthPrune5x ? 5.0 : 8.0;
+                        : method == PruningMethod.LengthPrune3_5x ? 3.5
+                        : method == PruningMethod.LengthPrune4x ? 4.0
+                        : method == PruningMethod.LengthPrune4_5x ? 4.5
+                        : method == PruningMethod.LengthPrune5x ? 5.0
+                        : method == PruningMethod.LengthPrune6x ? 6.0 : 8.0;
                     Prune2ComplexByLength(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces, mult * deltaNorm);
                     break;
                 }
@@ -2410,18 +2442,25 @@ namespace MedialAxisPruningSpike
                 case PruningMethod.CarriedFlowExcl1x:
                 case PruningMethod.CarriedFlowExcl1_5x:
                 case PruningMethod.CarriedFlowExcl2x:
-                case PruningMethod.CarriedFlowExclLegacyLune: {
+                case PruningMethod.CarriedFlowExclLegacyLune:
+                case PruningMethod.CarriedFlowGuarded:
+                case PruningMethod.CarriedFlowGuarded1x: {
                     bool useBallClip = (method != PruningMethod.CarriedFlowTet) && (Mutant != MutantMode.DisableBallClip);
                     bool useLegacy = method == PruningMethod.CarriedFlowExclLegacyLune;
+                    bool isGuarded = method == PruningMethod.CarriedFlowGuarded || method == PruningMethod.CarriedFlowGuarded1x;
                     double mult = method == PruningMethod.CarriedFlowExcl0_25x ? 0.25
-                        : (method == PruningMethod.CarriedFlowExcl || method == PruningMethod.CarriedFlowTet || method == PruningMethod.CarriedFlowExclLegacyLune) ? 0.5
-                        : method == PruningMethod.CarriedFlowExcl1x ? 1.0
+                        : (method == PruningMethod.CarriedFlowExcl || method == PruningMethod.CarriedFlowTet || method == PruningMethod.CarriedFlowExclLegacyLune || method == PruningMethod.CarriedFlowGuarded) ? 0.5
+                        : (method == PruningMethod.CarriedFlowExcl1x || method == PruningMethod.CarriedFlowGuarded1x) ? 1.0
                         : method == PruningMethod.CarriedFlowExcl1_5x ? 1.5 : 2.0;
-                    double tauDepth = (Mutant == MutantMode.DeskNoteThresholdDelta && method == PruningMethod.CarriedFlowExcl)
+                    double tauDepth = (Mutant == MutantMode.DeskNoteThresholdDelta && (method == PruningMethod.CarriedFlowExcl || method == PruningMethod.CarriedFlowGuarded))
                         ? deltaNorm : mult * deltaNorm;
+                    double maxCovDrop = (isGuarded && Mutant != MutantMode.DisableCoverageFloorGuard) ? 0.05 : -1.0;
+                    double maxGapReach = (isGuarded && Mutant != MutantMode.DisableCoverageFloorGuard) ? 1.5 * deltaNorm : -1.0;
                     Prune2ComplexByCarriedFlow(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces,
                         tauDepth, useBallClip, accumulate: Mutant != MutantMode.DisableKirchhoffAccumulation,
-                        disableCycleGuard: Mutant == MutantMode.DisableCycleGuard, useLegacyLune: useLegacy);
+                        disableCycleGuard: Mutant == MutantMode.DisableCycleGuard, useLegacyLune: useLegacy,
+                        maxCovDrop: maxCovDrop, samplePosNorm: ext.SamplePositionsNorm, sampleAreasNorm: ext.SampleAreasNorm, deltaNorm: deltaNorm,
+                        maxGapReach: maxGapReach);
                     break;
                 }
             }
@@ -2663,20 +2702,182 @@ namespace MedialAxisPruningSpike
             }
         }
 
+        static double DistPointSegment(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d ab = b - a;
+            double len2 = ab.LengthSquared;
+            if (len2 <= 1e-30)
+                return (p - a).Length;
+            double t = Math.Max(0.0, Math.Min(1.0, (p - a).Dot(ab) / len2));
+            return (p - (a + t * ab)).Length;
+        }
+
         static void Prune2ComplexByCarriedFlow(
             List<MedialNode> nodes, List<MedialEdge> edges, List<MedialFace> faces,
             bool[] vAlive, bool[] eAlive, bool[] fAlive,
             HashSet<int>[] vEdges, HashSet<int>[] vFaces, HashSet<int>[] eFaces,
-            double tauDepth, bool useBallClip, bool accumulate, bool disableCycleGuard = false, bool useLegacyLune = false)
+            double tauDepth, bool useBallClip, bool accumulate, bool disableCycleGuard = false, bool useLegacyLune = false,
+            double maxCovDrop = -1.0, Vector3d[] samplePosNorm = null, double[] sampleAreasNorm = null, double deltaNorm = 0.0,
+            double maxGapReach = -1.0)
         {
             int nV = nodes.Count;
             int nE = edges.Count;
             double[] qTet = new double[nV];
             double[] qBall = new double[nV];
             double[] aAcc = new double[nV];
+            double[] reach = new double[nV];
             for (int i = 0; i < nV; ++i) {
                 qTet[i] = nodes[i].TetVolume;
                 aAcc[i] = nodes[i].FootprintArea;
+                reach[i] = nodes[i].Radius;
+            }
+
+            // Optional incremental shadow-coverage-floor guard (2^k bit-identical and deterministic)
+            // paired with monotone ball-containment Hausdorff gap bound (normalized by diag).
+            bool useCovGuard = maxCovDrop >= 0.0 && samplePosNorm != null && sampleAreasNorm != null && samplePosNorm.Length > 0 && nV > 0;
+            bool useGapGuard = maxGapReach >= 0.0 && nV > 0;
+            int[][] ballSites = null;
+            int[] shadowCover = null;
+            bool[] vShadowRemoved = null;
+            double[] sArea = null;
+            double maxAllowedLoss = 0.0;
+            double shadowLoss = 0.0;
+
+            if (useCovGuard) {
+                int step = Math.Max(1, samplePosNorm.Length / 600);
+                int sCount = (samplePosNorm.Length + step - 1) / step;
+                var sPosX = new double[sCount];
+                var sPosY = new double[sCount];
+                var sPosZ = new double[sCount];
+                sArea = new double[sCount];
+                var sOrder = new int[sCount];
+                int si = 0;
+                for (int i = 0; i < samplePosNorm.Length; i += step) {
+                    Vector3d sp = samplePosNorm[i];
+                    sPosX[si] = sp.x;
+                    sPosY[si] = sp.y;
+                    sPosZ[si] = sp.z;
+                    sArea[si] = sampleAreasNorm[i];
+                    sOrder[si] = si;
+                    si++;
+                }
+                Array.Sort(sOrder, (a, b) => {
+                    int c = sPosX[a].CompareTo(sPosX[b]);
+                    return c != 0 ? c : a.CompareTo(b);
+                });
+                var sortedX = new double[sCount];
+                for (int m = 0; m < sCount; ++m)
+                    sortedX[m] = sPosX[sOrder[m]];
+
+                ballSites = new int[nV][];
+                shadowCover = new int[sCount];
+                vShadowRemoved = new bool[nV];
+                var hits = new List<int>(64);
+
+                for (int u = 0; u < nV; ++u) {
+                    Vector3d cu = nodes[u].Center;
+                    double ux = cu.x, uy = cu.y, uz = cu.z;
+                    double rd = nodes[u].Radius + deltaNorm + 1e-9;
+                    double rdSq = rd * rd;
+                    double xMin = ux - rd;
+                    double xMax = ux + rd;
+
+                    int lo = 0, hi = sCount;
+                    while (lo < hi) {
+                        int mid = lo + ((hi - lo) >> 1);
+                        if (sortedX[mid] < xMin) lo = mid + 1;
+                        else hi = mid;
+                    }
+
+                    hits.Clear();
+                    for (int m = lo; m < sCount; ++m) {
+                        if (sortedX[m] > xMax) break;
+                        int k = sOrder[m];
+                        double dy = uy - sPosY[k];
+                        if (dy > rd || dy < -rd) continue;
+                        double dz = uz - sPosZ[k];
+                        if (dz > rd || dz < -rd) continue;
+                        double dx = ux - sPosX[k];
+                        if (dx * dx + dy * dy + dz * dz <= rdSq) {
+                            hits.Add(k);
+                            shadowCover[k]++;
+                        }
+                    }
+                    if (hits.Count > 1) hits.Sort();
+                    ballSites[u] = hits.Count == 0 ? Array.Empty<int>() : hits.ToArray();
+                }
+
+                double initCoveredArea = 0.0;
+                for (int k = 0; k < sCount; ++k) {
+                    if (shadowCover[k] > 0)
+                        initCoveredArea += sArea[k];
+                }
+                if (!(initCoveredArea > 0.0))
+                    useCovGuard = false;
+                else
+                    maxAllowedLoss = maxCovDrop * initCoveredArea;
+            }
+
+            bool TryShadowRemoveOne(int u)
+            {
+                if (!useCovGuard || vShadowRemoved[u])
+                    return true;
+                int[] sites = ballSites[u];
+                double deltaLoss = 0.0;
+                for (int k = 0; k < sites.Length; ++k) {
+                    int s = sites[k];
+                    if (shadowCover[s] == 1)
+                        deltaLoss += sArea[s];
+                }
+                if (shadowLoss + deltaLoss > maxAllowedLoss)
+                    return false;
+                vShadowRemoved[u] = true;
+                for (int k = 0; k < sites.Length; ++k)
+                    shadowCover[sites[k]]--;
+                shadowLoss += deltaLoss;
+                return true;
+            }
+
+            bool TryShadowRemoveSet(int u0, int u1, int u2, int count)
+            {
+                if (!useCovGuard || count == 0)
+                    return true;
+                if (count == 1)
+                    return TryShadowRemoveOne(u0);
+                // Sort up to 3 unique vertex IDs for canonical addition order.
+                if (count == 2 && u0 > u1) (u0, u1) = (u1, u0);
+                else if (count == 3) {
+                    if (u0 > u1) (u0, u1) = (u1, u0);
+                    if (u1 > u2) (u1, u2) = (u2, u1);
+                    if (u0 > u1) (u0, u1) = (u1, u0);
+                }
+                double deltaLoss = 0.0;
+                for (int idx = 0; idx < count; ++idx) {
+                    int u = idx == 0 ? u0 : (idx == 1 ? u1 : u2);
+                    if (vShadowRemoved[u]) continue;
+                    int[] sites = ballSites[u];
+                    for (int k = 0; k < sites.Length; ++k) {
+                        int s = sites[k];
+                        if (--shadowCover[s] == 0)
+                            deltaLoss += sArea[s];
+                    }
+                }
+                if (shadowLoss + deltaLoss > maxAllowedLoss) {
+                    for (int idx = 0; idx < count; ++idx) {
+                        int u = idx == 0 ? u0 : (idx == 1 ? u1 : u2);
+                        if (vShadowRemoved[u]) continue;
+                        int[] sites = ballSites[u];
+                        for (int k = 0; k < sites.Length; ++k)
+                            shadowCover[sites[k]]++;
+                    }
+                    return false;
+                }
+                for (int idx = 0; idx < count; ++idx) {
+                    int u = idx == 0 ? u0 : (idx == 1 ? u1 : u2);
+                    vShadowRemoved[u] = true;
+                }
+                shadowLoss += deltaLoss;
+                return true;
             }
 
             double VertexDepthAgainst(int u, int p, bool allowBallClip, bool blockCosphericalTwin, bool allowZeroAreaLeaf, out double qEffOut)
@@ -2793,10 +2994,24 @@ namespace MedialAxisPruningSpike
                     if (!vAlive[p] || curScore > tauDepth)
                         continue;
 
+                    double candReachP = 0.0;
+                    if (useGapGuard) {
+                        double stepLen = (nodes[u].Center - nodes[p].Center).Length;
+                        candReachP = Math.Max(reach[p], stepLen + reach[u]);
+                        if (candReachP - nodes[p].Radius > maxGapReach)
+                            continue;
+                    }
+
+                    if (!TryShadowRemoveOne(u))
+                        continue;
+
                     vAlive[u] = false;
                     eAlive[eid] = false;
                     vEdges[u].Remove(eid);
                     vEdges[p].Remove(eid);
+
+                    if (useGapGuard)
+                        reach[p] = candReachP;
 
                     if (accumulate) {
                         qTet[p] += qTet[u];
@@ -2824,6 +3039,161 @@ namespace MedialAxisPruningSpike
 
                     MedialEdge e = edges[eid];
                     MedialFace f = faces[fid];
+
+                    // Precompute gap-guard containment checks BEFORE TryShadowRemoveSet mutates shadowCover.
+                    int gapKeepV = -1;
+                    double gapKeepReach = 0.0;
+                    int gapExpAnchor0 = -1, gapExpAnchor1 = -1, gapExpAnchor2 = -1;
+                    double gapExpReach0 = 0.0, gapExpReach1 = 0.0, gapExpReach2 = 0.0;
+                    int oppV = -1;
+                    double oppCandReach = 0.0;
+
+                    if (useGapGuard) {
+                        int fv0 = -1, fv1 = -1, fv2 = -1, fvCnt = 0;
+                        foreach (int x in f.VertexIds) {
+                            if (fvCnt == 0) { fv0 = x; fvCnt = 1; }
+                            else if (fvCnt == 1 && x != fv0) { fv1 = x; fvCnt = 2; }
+                            else if (fvCnt == 2 && x != fv0 && x != fv1) { fv2 = x; fvCnt = 3; }
+                        }
+
+                        static int CompareGeomTie(List<MedialNode> ns, int va, int vb) {
+                            Vector3d ca = ns[va].Center, cb = ns[vb].Center;
+                            int cx = ca.x.CompareTo(cb.x);
+                            if (cx != 0) return cx;
+                            int cy = ca.y.CompareTo(cb.y);
+                            if (cy != 0) return cy;
+                            int cz = ca.z.CompareTo(cb.z);
+                            if (cz != 0) return cz;
+                            return va.CompareTo(vb);
+                        }
+
+                        oppV = (fvCnt >= 1 && fv0 != e.A && fv0 != e.B) ? fv0 :
+                               (fvCnt >= 2 && fv1 != e.A && fv1 != e.B) ? fv1 :
+                               (fvCnt >= 3 && fv2 != e.A && fv2 != e.B) ? fv2 : -1;
+
+                        bool hasExposed = (fvCnt >= 1 && vFaces[fv0].Count == 1) || (fvCnt >= 2 && vFaces[fv1].Count == 1) || (fvCnt >= 3 && vFaces[fv2].Count == 1);
+                        if (hasExposed) {
+                            bool hasSurvFaceV = (fvCnt >= 1 && vFaces[fv0].Count > 1) || (fvCnt >= 2 && vFaces[fv1].Count > 1) || (fvCnt >= 3 && vFaces[fv2].Count > 1);
+                            if (!hasSurvFaceV) {
+                                int bestKeep = -1;
+                                for (int k = 0; k < fvCnt; ++k) {
+                                    int vk = (k == 0) ? fv0 : (k == 1 ? fv1 : fv2);
+                                    if (bestKeep < 0) { bestKeep = vk; continue; }
+                                    bool kHasSpine = vEdges[vk].Count > 2;
+                                    bool bHasSpine = vEdges[bestKeep].Count > 2;
+                                    if (kHasSpine != bHasSpine) {
+                                        if (kHasSpine) bestKeep = vk;
+                                    } else if (nodes[vk].Radius != nodes[bestKeep].Radius) {
+                                        if (nodes[vk].Radius > nodes[bestKeep].Radius) bestKeep = vk;
+                                    } else if (CompareGeomTie(nodes, vk, bestKeep) < 0) {
+                                        bestKeep = vk;
+                                    }
+                                }
+                                if (bestKeep >= 0) {
+                                    gapKeepV = bestKeep;
+                                    gapKeepReach = reach[bestKeep];
+                                    bool rejectIso = false;
+                                    for (int k = 0; k < fvCnt; ++k) {
+                                        int vk = (k == 0) ? fv0 : (k == 1 ? fv1 : fv2);
+                                        if (vk == bestKeep) continue;
+                                        double cand = Math.Max(gapKeepReach, (nodes[vk].Center - nodes[bestKeep].Center).Length + reach[vk]);
+                                        if (cand - nodes[bestKeep].Radius > maxGapReach) { rejectIso = true; break; }
+                                        // Also ensure any leaf edge left after removing eid is itself collapsible in Kind == 0.
+                                        if ((vk == e.A || vk == e.B) && vEdges[vk].Count == 2) {
+                                            int remE = -1;
+                                            foreach (int e2 in vEdges[vk])
+                                                if (e2 != eid) { remE = e2; break; }
+                                            if (remE >= 0) {
+                                                int remV = (edges[remE].A == vk) ? edges[remE].B : edges[remE].A;
+                                                double leafCand = Math.Max(reach[remV], (nodes[vk].Center - nodes[remV].Center).Length + reach[vk]);
+                                                if (leafCand - nodes[remV].Radius > maxGapReach) { rejectIso = true; break; }
+                                            }
+                                        }
+                                        gapKeepReach = cand;
+                                    }
+                                    if (rejectIso)
+                                        continue;
+                                }
+                            } else {
+                                bool rejectExp = false;
+                                for (int k = 0; k < fvCnt; ++k) {
+                                    int vk = (k == 0) ? fv0 : (k == 1 ? fv1 : fv2);
+                                    if (vFaces[vk].Count != 1) continue;
+
+                                    // If vk is oppV with only 2 edges, removing eid leaves a degree-2 1D handle loop.
+                                    if (vk == oppV && vEdges[vk].Count == 2) {
+                                        rejectExp = true;
+                                        break;
+                                    }
+
+                                    // If vk loses its last face and has degree 2 (eid + one remaining edge),
+                                    // Kind == 0 can ONLY collapse vk into that exact remaining neighbor remV.
+                                    if ((vk == e.A || vk == e.B) && vEdges[vk].Count == 2) {
+                                        int remE = -1;
+                                        foreach (int e2 in vEdges[vk])
+                                            if (e2 != eid) { remE = e2; break; }
+                                        if (remE < 0) { rejectExp = true; break; }
+                                        int remV = (edges[remE].A == vk) ? edges[remE].B : edges[remE].A;
+                                        double cand = Math.Max(reach[remV], (nodes[vk].Center - nodes[remV].Center).Length + reach[vk]);
+                                        if (cand - nodes[remV].Radius > maxGapReach) { rejectExp = true; break; }
+                                        if (gapExpAnchor0 < 0) { gapExpAnchor0 = remV; gapExpReach0 = cand; }
+                                        else if (gapExpAnchor1 < 0) { gapExpAnchor1 = remV; gapExpReach1 = cand; }
+                                        else { gapExpAnchor2 = remV; gapExpReach2 = cand; }
+                                        continue;
+                                    }
+
+                                    int bestY = -1;
+                                    double bestGap = double.PositiveInfinity, bestCand = 0.0;
+                                    for (int j = 0; j < fvCnt; ++j) {
+                                        int yj = (j == 0) ? fv0 : (j == 1 ? fv1 : fv2);
+                                        if (yj == vk || vFaces[yj].Count <= 1) continue;
+                                        double cand = Math.Max(reach[yj], (nodes[vk].Center - nodes[yj].Center).Length + reach[vk]);
+                                        double gap = cand - nodes[yj].Radius;
+                                        if (bestY < 0 || gap < bestGap || (gap == bestGap && CompareGeomTie(nodes, yj, bestY) < 0)) {
+                                            bestGap = gap; bestCand = cand; bestY = yj;
+                                        }
+                                    }
+                                    if (bestY < 0 || bestGap > maxGapReach) { rejectExp = true; break; }
+                                    if (gapExpAnchor0 < 0) { gapExpAnchor0 = bestY; gapExpReach0 = bestCand; }
+                                    else if (gapExpAnchor1 < 0) { gapExpAnchor1 = bestY; gapExpReach1 = bestCand; }
+                                    else { gapExpAnchor2 = bestY; gapExpReach2 = bestCand; }
+                                }
+                                if (rejectExp)
+                                    continue;
+                            }
+                        }
+
+                        if (oppV >= 0 && vFaces[oppV].Count > 1) {
+                            double hRetract = DistPointSegment(nodes[oppV].Center, nodes[e.A].Center, nodes[e.B].Center);
+                            double rimReach = Math.Max(reach[e.A], reach[e.B]);
+                            oppCandReach = Math.Max(reach[oppV], rimReach + hRetract);
+                            if (oppCandReach - nodes[oppV].Radius > maxGapReach)
+                                continue;
+                        } else {
+                            oppV = -1;
+                        }
+                    }
+
+                    if (useCovGuard) {
+                        int exp0 = -1, exp1 = -1, exp2 = -1, expCnt = 0;
+                        foreach (int x in f.VertexIds) {
+                            if (vFaces[x].Count == 1 && !vShadowRemoved[x]) {
+                                if (expCnt == 0) { exp0 = x; expCnt = 1; }
+                                else if (expCnt == 1 && x != exp0) { exp1 = x; expCnt = 2; }
+                                else if (expCnt == 2 && x != exp0 && x != exp1) { exp2 = x; expCnt = 3; }
+                            }
+                        }
+                        if (expCnt > 0 && !TryShadowRemoveSet(exp0, exp1, exp2, expCnt))
+                            continue;
+                    }
+
+                    if (useGapGuard) {
+                        if (gapKeepV >= 0) reach[gapKeepV] = Math.Max(reach[gapKeepV], gapKeepReach);
+                        if (gapExpAnchor0 >= 0) reach[gapExpAnchor0] = Math.Max(reach[gapExpAnchor0], gapExpReach0);
+                        if (gapExpAnchor1 >= 0) reach[gapExpAnchor1] = Math.Max(reach[gapExpAnchor1], gapExpReach1);
+                        if (gapExpAnchor2 >= 0) reach[gapExpAnchor2] = Math.Max(reach[gapExpAnchor2], gapExpReach2);
+                        if (oppV >= 0) reach[oppV] = Math.Max(reach[oppV], oppCandReach);
+                    }
 
                     fAlive[fid] = false;
                     eAlive[eid] = false;

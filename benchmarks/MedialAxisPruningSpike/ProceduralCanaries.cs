@@ -18,13 +18,14 @@ namespace MedialAxisPruningSpike
         public int ExpectedLeaves;
         public int ExpectedJunctions;
         public bool IsKnownGainStructural;
+        public bool IsThinWallCanary;
         public Vector3d[] GroundTruthPoints;
         public string Description;
     }
 
     /// <summary>
     /// Procedural watertight closed manifold fixtures matching the Step 2 Z3 rational witnesses
-    /// (#2782) plus analytical known-gain structural canaries (capsule tube, torus, Y-tube) and dense box.
+    /// (#2782) plus analytical known-gain structural and thin-wall canaries and dense box.
     /// Zero committed mesh files.
     /// </summary>
     public static class ProceduralCanaries
@@ -73,6 +74,9 @@ namespace MedialAxisPruningSpike
                 Description = "Unit box 2x2x2 densely tessellated (zero-LFS crease control)"
             });
 
+            // 10. Known-gain thin-walled shell canary (t = 0.67 * delta, r < delta/2; exposes unguarded collapse vs coverage guard).
+            list.Add(BuildThinWalledShellCanary());
+
             foreach (var c in list) {
                 if (!c.Mesh.IsClosed() || c.Mesh.TriangleCount == 0)
                     throw new InvalidOperationException($"Procedural canary {c.Name} is not a closed non-empty mesh.");
@@ -105,6 +109,57 @@ namespace MedialAxisPruningSpike
                 double u = HashUnit(seed ^ (ulong)(vid * 2654435761L));
                 double disp = amp * (2.0 * u - 1.0);
                 copy.SetVertex(vid, v + disp * nv);
+            }
+            return copy;
+        }
+
+        public static DMesh3 AddCorrelatedScanUndulation(DMesh3 input, double amp, ulong seed)
+        {
+            var copy = new DMesh3(input);
+            var nrm = new Vector3d[copy.MaxVertexID];
+            foreach (int tid in copy.TriangleIndices()) {
+                Index3i tv = copy.GetTriangle(tid);
+                Vector3d fn = copy.GetTriNormal(tid);
+                double area = copy.GetTriArea(tid);
+                nrm[tv.a] += area * fn;
+                nrm[tv.b] += area * fn;
+                nrm[tv.c] += area * fn;
+            }
+            AxisAlignedBox3d bounds = copy.CachedBounds;
+            Vector3d cen = bounds.Center;
+            double diag = Math.Max(1e-12, bounds.DiagonalLength);
+
+            // 6 deterministic harmonic spatial modes mimicking correlated scanner surface undulation.
+            const int ModeCount = 6;
+            var kx = new double[ModeCount];
+            var ky = new double[ModeCount];
+            var kz = new double[ModeCount];
+            var phase = new double[ModeCount];
+            for (int m = 0; m < ModeCount; ++m) {
+                double fBase = 2.0 * Math.PI * (6.0 + 2.0 * m);
+                kx[m] = fBase * (2.0 * HashUnit(seed ^ (ulong)(101 + 31 * m)) - 1.0);
+                ky[m] = fBase * (2.0 * HashUnit(seed ^ (ulong)(211 + 37 * m)) - 1.0);
+                kz[m] = fBase * (2.0 * HashUnit(seed ^ (ulong)(307 + 41 * m)) - 1.0);
+                phase[m] = 2.0 * Math.PI * HashUnit(seed ^ (ulong)(409 + 43 * m));
+            }
+
+            var rawDisp = new double[copy.MaxVertexID];
+            double maxAbs = 0.0;
+            foreach (int vid in copy.VertexIndices()) {
+                Vector3d u = (copy.GetVertex(vid) - cen) / diag;
+                double s = 0.0;
+                for (int m = 0; m < ModeCount; ++m)
+                    s += Math.Sin(kx[m] * u.x + ky[m] * u.y + kz[m] * u.z + phase[m]);
+                rawDisp[vid] = s;
+                double a = Math.Abs(s);
+                if (a > maxAbs) maxAbs = a;
+            }
+            double scale = maxAbs > 0.0 ? amp / maxAbs : 0.0;
+            foreach (int vid in copy.VertexIndices()) {
+                Vector3d nv = nrm[vid];
+                if (nv.LengthSquared > 0) nv.Normalize();
+                else continue;
+                copy.SetVertex(vid, copy.GetVertex(vid) + (scale * rawDisp[vid]) * nv);
             }
             return copy;
         }
@@ -497,6 +552,95 @@ namespace MedialAxisPruningSpike
                 ExpectedBetti1 = 0,
                 ExpectedBranches = 1,
                 Description = "Thin C-bracket with 0.0010 exterior air slit (surface-crossing guard probe)"
+            };
+        }
+
+        static ProceduralCanary BuildThinWalledShellCanary()
+        {
+            const double halfX = 2.5, halfY = 0.5, halfZ = 0.017;
+            DMesh3 m = MakeWatertightThinSlab(halfX, halfY, halfZ, nx: 60, ny: 12);
+            double diag = m.CachedBounds.DiagonalLength;
+            var gt = new List<Vector3d>(550);
+            for (int ix = 0; ix <= 48; ++ix) {
+                double x = -(halfX - halfZ) + 2.0 * (halfX - halfZ) * (ix / 48.0);
+                for (int iy = 0; iy <= 10; ++iy) {
+                    double y = -(halfY - halfZ) + 2.0 * (halfY - halfZ) * (iy / 10.0);
+                    gt.Add(new Vector3d(x, y, 0.0));
+                }
+            }
+            return new ProceduralCanary {
+                Name = "canary_thin_walled_shell",
+                Mesh = m,
+                Delta = 0.01 * diag,
+                ExpectedBetti0 = 1,
+                ExpectedBetti1 = 0,
+                ExpectedBranches = 1,
+                ExpectedLeaves = 0,
+                ExpectedJunctions = 0,
+                IsThinWallCanary = true,
+                GroundTruthPoints = gt.ToArray(),
+                Description = "Watertight thin flat plate (5.0 x 1.0 x 0.034; t/delta = 0.67 < 1; Known-gain coverage-floor guard canary)"
+            };
+        }
+
+        static DMesh3 MakeWatertightThinSlab(double halfX, double halfY, double halfZ, int nx, int ny)
+        {
+            var m = new DMesh3(MeshComponents.None);
+            int[,] bot = new int[nx + 1, ny + 1];
+            int[,] top = new int[nx + 1, ny + 1];
+            for (int ix = 0; ix <= nx; ++ix) {
+                double x = -halfX + (2.0 * halfX * ix) / nx;
+                for (int iy = 0; iy <= ny; ++iy) {
+                    double y = -halfY + (2.0 * halfY * iy) / ny;
+                    bot[ix, iy] = m.AppendVertex(new Vector3d(x, y, -halfZ));
+                    top[ix, iy] = m.AppendVertex(new Vector3d(x, y, halfZ));
+                }
+            }
+            for (int ix = 0; ix < nx; ++ix) {
+                for (int iy = 0; iy < ny; ++iy) {
+                    // Top (+Z outward)
+                    m.AppendTriangle(top[ix, iy], top[ix + 1, iy], top[ix + 1, iy + 1]);
+                    m.AppendTriangle(top[ix, iy], top[ix + 1, iy + 1], top[ix, iy + 1]);
+                    // Bottom (-Z outward)
+                    m.AppendTriangle(bot[ix, iy], bot[ix + 1, iy + 1], bot[ix + 1, iy]);
+                    m.AppendTriangle(bot[ix, iy], bot[ix, iy + 1], bot[ix + 1, iy + 1]);
+                }
+            }
+            for (int ix = 0; ix < nx; ++ix) {
+                // Front (-Y outward): +X cross +Z = -Y
+                m.AppendTriangle(bot[ix, 0], bot[ix + 1, 0], top[ix + 1, 0]);
+                m.AppendTriangle(bot[ix, 0], top[ix + 1, 0], top[ix, 0]);
+                // Back (+Y outward)
+                m.AppendTriangle(bot[ix, ny], top[ix + 1, ny], bot[ix + 1, ny]);
+                m.AppendTriangle(bot[ix, ny], top[ix, ny], top[ix + 1, ny]);
+            }
+            for (int iy = 0; iy < ny; ++iy) {
+                // Left (-X outward): +Z cross +Y = -X
+                m.AppendTriangle(bot[0, iy], top[0, iy + 1], bot[0, iy + 1]);
+                m.AppendTriangle(bot[0, iy], top[0, iy], top[0, iy + 1]);
+                // Right (+X outward)
+                m.AppendTriangle(bot[nx, iy], bot[nx, iy + 1], top[nx, iy + 1]);
+                m.AppendTriangle(bot[nx, iy], top[nx, iy + 1], top[nx, iy]);
+            }
+            return m;
+        }
+
+        public static ProceduralCanary BuildInvertedTubeCanary()
+        {
+            ProceduralCanary clean = BuildCleanTubeCanary();
+            DMesh3 inv = new DMesh3(clean.Mesh);
+            inv.ReverseOrientation();
+            return new ProceduralCanary {
+                Name = "mutant_inverted_tube",
+                Mesh = inv,
+                Delta = clean.Delta,
+                ExpectedBetti0 = clean.ExpectedBetti0,
+                ExpectedBetti1 = clean.ExpectedBetti1,
+                ExpectedBranches = clean.ExpectedBranches,
+                ExpectedLeaves = clean.ExpectedLeaves,
+                ExpectedJunctions = clean.ExpectedJunctions,
+                GroundTruthPoints = clean.GroundTruthPoints,
+                Description = "Globally inward-oriented closed capsule tube (negative signed volume; inward-orientation guard probe)"
             };
         }
     }
