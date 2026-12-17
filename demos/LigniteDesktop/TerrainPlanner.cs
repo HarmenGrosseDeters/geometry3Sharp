@@ -1457,4 +1457,109 @@ namespace LigniteDesktop
             return Math.Sqrt(dx * dx + dy * dy);
         }
     }
+
+    /// <summary>
+    /// The heights of a belt network as one problem (design note reports/lignite-network-solve, revision 2): vertices are belt samples, nodes, bridge ends and stand points, the constraints are
+    /// differences <c>Lo &lt;= z[U] - z[V] &lt;= Hi</c> (belt grades, bridges, typed joints, stand ranges, pins against the root vertex 0 whose height is 0). The solution is the average of the least
+    /// and the greatest feasible point around the ground (clamped into the feasible range), so it is feasible, leaves the ground alone where the ground is feasible, does not depend on the order of the
+    /// constraints, and is unique. It is NOT the L1-closest point (that needs a min-cost-flow dual); an infeasible system returns the constraints of one negative cycle (the pins that cannot be joined).
+    /// Pure function: no terrain, no parallelism, fixed iteration order.
+    /// </summary>
+    public static class NetworkHeights
+    {
+        public struct Constraint
+        {
+            public int U, V; public double Lo, Hi;
+            public Constraint(int u, int v, double lo, double hi) { U = u; V = v; Lo = lo; Hi = hi; }
+            /// <summary> |z[u] - z[v]| &lt;= slope * dist (a belt edge) </summary>
+            public static Constraint Grade(int u, int v, double slope, double dist) => new Constraint(u, v, -slope * dist, slope * dist);
+            /// <summary> z[u] fixed to <paramref name="z"/> (against the root vertex 0) </summary>
+            public static Constraint Pin(int u, double z) => new Constraint(u, 0, z, z);
+        }
+
+        public sealed class Result
+        {
+            public bool Feasible;
+            public double[] Z;
+            /// <summary> indices into the constraint list that form a negative cycle (infeasible system), in cycle order </summary>
+            public List<int> Cycle = new List<int>();
+        }
+
+        public static Result Solve(IReadOnlyList<double> ground, IReadOnlyList<Constraint> cons, double tol = 1e-9)
+        {
+            int n = ground.Count;
+            var res = new Result { Z = new double[n] };
+            // shortest-path graph: z[U] <= z[V] + Hi (edge V -> U, weight Hi) and z[V] <= z[U] - Lo (edge U -> V, weight -Lo)
+            var eFrom = new List<int>(); var eTo = new List<int>(); var eW = new List<double>(); var eCon = new List<int>();
+            for (int c = 0; c < cons.Count; ++c) {
+                var k = cons[c];
+                if (!double.IsPositiveInfinity(k.Hi)) { eFrom.Add(k.V); eTo.Add(k.U); eW.Add(k.Hi); eCon.Add(c); }
+                if (!double.IsNegativeInfinity(k.Lo)) { eFrom.Add(k.U); eTo.Add(k.V); eW.Add(-k.Lo); eCon.Add(c); }
+            }
+            int m = eFrom.Count;
+            // feasibility: Bellman-Ford from a virtual source (all distances 0): a relaxation in pass n is a negative cycle
+            var d = new double[n]; var pred = new int[n]; for (int i = 0; i < n; ++i) pred[i] = -1;
+            int last = -1;
+            for (int pass = 0; pass < n + 1; ++pass) {
+                last = -1;
+                for (int e = 0; e < m; ++e) if (d[eFrom[e]] + eW[e] < d[eTo[e]] - tol) { d[eTo[e]] = d[eFrom[e]] + eW[e]; pred[eTo[e]] = e; last = eTo[e]; }
+                if (last < 0) break;
+            }
+            if (last >= 0) {
+                int v = last; for (int i = 0; i < n; ++i) v = eFrom[pred[v]];   // step back n times: v is on the cycle
+                var cyc = new List<int>(); int u = v;
+                do { int e = pred[u]; cyc.Add(eCon[e]); u = eFrom[e]; } while (u != v);
+                cyc.Reverse();
+                res.Cycle = cyc; res.Feasible = false;
+                for (int i = 0; i < n; ++i) res.Z[i] = ground[i];
+                return res;
+            }
+            res.Feasible = true;
+            // feasible range of every vertex with the root at 0: hi = shortest distance from the root, lo = -(shortest distance to the root)
+            var hi = Dist(n, eFrom, eTo, eW, 0, false, tol); var lo = Dist(n, eFrom, eTo, eW, 0, true, tol);
+            var start = new double[n];
+            for (int i = 0; i < n; ++i) {
+                double g = i == 0 ? 0.0 : ground[i];
+                double l = double.IsPositiveInfinity(lo[i]) ? double.NegativeInfinity : -lo[i], h = hi[i];
+                start[i] = Math.Min(Math.Max(g, l), h);
+            }
+            start[0] = 0.0;
+            var up = (double[])start.Clone(); var down = (double[])start.Clone();
+            for (int pass = 0; pass < n + 2; ++pass) {   // least feasible point above start: raise z[U] to z[V] + Lo and z[V] to z[U] - Hi
+                bool ch = false;
+                for (int c = 0; c < cons.Count; ++c) {
+                    var k = cons[c];
+                    if (!double.IsNegativeInfinity(k.Lo) && up[k.U] < up[k.V] + k.Lo - tol) { up[k.U] = up[k.V] + k.Lo; ch = true; }
+                    if (!double.IsPositiveInfinity(k.Hi) && up[k.V] < up[k.U] - k.Hi - tol) { up[k.V] = up[k.U] - k.Hi; ch = true; }
+                }
+                if (!ch) break;
+            }
+            for (int pass = 0; pass < n + 2; ++pass) {   // greatest feasible point below start
+                bool ch = false;
+                for (int c = 0; c < cons.Count; ++c) {
+                    var k = cons[c];
+                    if (!double.IsPositiveInfinity(k.Hi) && down[k.U] > down[k.V] + k.Hi + tol) { down[k.U] = down[k.V] + k.Hi; ch = true; }
+                    if (!double.IsNegativeInfinity(k.Lo) && down[k.V] > down[k.U] - k.Lo + tol) { down[k.V] = down[k.U] - k.Lo; ch = true; }
+                }
+                if (!ch) break;
+            }
+            for (int i = 0; i < n; ++i) res.Z[i] = 0.5 * (up[i] + down[i]);
+            res.Z[0] = 0.0;
+            return res;
+        }
+
+        static double[] Dist(int n, List<int> from, List<int> to, List<double> w, int src, bool reverse, double tol)
+        {
+            var d = new double[n]; for (int i = 0; i < n; ++i) d[i] = double.PositiveInfinity; d[src] = 0.0;
+            for (int pass = 0; pass < n; ++pass) {
+                bool ch = false;
+                for (int e = 0; e < from.Count; ++e) {
+                    int a = reverse ? to[e] : from[e], b = reverse ? from[e] : to[e];
+                    if (d[a] + w[e] < d[b] - tol) { d[b] = d[a] + w[e]; ch = true; }
+                }
+                if (!ch) break;
+            }
+            return d;
+        }
+    }
 }

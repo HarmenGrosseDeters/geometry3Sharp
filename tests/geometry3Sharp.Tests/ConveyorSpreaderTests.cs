@@ -3577,4 +3577,115 @@ namespace geometry3Sharp.Tests
             Assert.Null(MineInvariants.BeltGeometry(net, store));
         }
     }
+
+    /// <summary> The network height solve (pure function): feasibility with a named cycle, ground left alone where feasible, cone around a pin, hubs, side-by-side spurs, order and scale invariance. </summary>
+    public class NetworkHeightsTests
+    {
+        static readonly double S = Math.Tan(10.0 * Math.PI / 180.0);   // planned belt grade
+        const double Eps = 1e-7;
+        static NetworkHeights.Constraint[] Chain(int firstVertex, int count, double spacing)
+        {
+            var c = new List<NetworkHeights.Constraint>();
+            for (int i = 0; i + 1 < count; ++i) c.Add(NetworkHeights.Constraint.Grade(firstVertex + i, firstVertex + i + 1, S, spacing));
+            return c.ToArray();
+        }
+
+        [Fact]
+        public void TwoPinsFurtherApartThanTheGradeAllows_AreInfeasible_AndTheCycleNamesBothPins()
+        {
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 5, 10.0));   // 40 m: at most 7 m of rise
+            cons.Add(NetworkHeights.Constraint.Pin(1, 14.0)); int pinA = cons.Count - 1;
+            cons.Add(NetworkHeights.Constraint.Pin(5, 0.0)); int pinB = cons.Count - 1;
+            var r = NetworkHeights.Solve(new double[6], cons);
+            Assert.False(r.Feasible);
+            Assert.Contains(pinA, r.Cycle); Assert.Contains(pinB, r.Cycle);
+            // 14 m apart over 90 m (15.9 m of rise allowed) is feasible
+            var ok = new List<NetworkHeights.Constraint>(Chain(1, 10, 10.0)); ok.Add(NetworkHeights.Constraint.Pin(1, 14.0)); ok.Add(NetworkHeights.Constraint.Pin(10, 0.0));
+            Assert.True(NetworkHeights.Solve(new double[11], ok).Feasible);
+        }
+
+        [Fact]
+        public void GroundThatIsFeasible_IsLeftAlone_AndAPinMakesAConeAroundIt()
+        {
+            var g = new double[7]; for (int i = 1; i <= 6; ++i) g[i] = 0.1 * 10.0 * i;   // 0.1 m/m, gentler than the grade
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 6, 10.0)); cons.Add(NetworkHeights.Constraint.Pin(1, g[1]));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            for (int i = 1; i <= 6; ++i) Assert.Equal(g[i], r.Z[i], 9);
+            // ground 20 m above the pin all along: the result is the cone min(20, S * distance)
+            var high = new double[7]; for (int i = 1; i <= 6; ++i) high[i] = 20.0;
+            var cone = new List<NetworkHeights.Constraint>(Chain(1, 6, 10.0)); cone.Add(NetworkHeights.Constraint.Pin(1, 0.0));
+            var rc = NetworkHeights.Solve(high, cone);
+            for (int i = 1; i <= 6; ++i) Assert.Equal(Math.Min(20.0, S * 10.0 * (i - 1)), rc.Z[i], 7);
+        }
+
+        /// <summary> Six belts leave one node (vertex 1) over ground that rises or falls from -25 to +25 deg along them: every belt edge is within the grade and the node has one height </summary>
+        [Fact]
+        public void HubOfSixBelts_OnSteepGround_HasOneNodeHeight_AndEveryEdgeWithinTheGrade()
+        {
+            var g = new List<double> { 0.0, 100.0 }; var cons = new List<NetworkHeights.Constraint>();
+            double[] deg = { -25, -15, -5, 5, 15, 25 };
+            int v = 2;
+            foreach (double dg in deg) {
+                int prev = 1;
+                for (int k = 1; k <= 4; ++k) { g.Add(100.0 + Math.Tan(dg * Math.PI / 180.0) * 15.0 * k); cons.Add(NetworkHeights.Constraint.Grade(prev, v, S, 15.0)); prev = v; ++v; }
+            }
+            cons.Add(NetworkHeights.Constraint.Pin(1, 100.0));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            foreach (var k in cons) if (k.V != 0) Assert.InRange(r.Z[k.U] - r.Z[k.V], k.Lo - Eps, k.Hi + Eps);
+            Assert.Equal(100.0, r.Z[1], 9);
+            int end4 = 2 + 3 * 4 + 3, end6 = 2 + 5 * 4 + 3;   // belt 4 (ground +5 deg) is feasible and stays; belt 6 (+25 deg, 28 m of rise in 60 m) must be cut down to the grade
+            Assert.Equal(g[end4], r.Z[end4], 9);
+            Assert.True(g[end6] - r.Z[end6] > 10.0, $"belt 6 end {g[end6]:F1} -> {r.Z[end6]:F1}");
+        }
+
+        /// <summary> Two spurs run side by side 4 m apart over ground that is 3 m higher on one side: with the cross edges their profiles stay within the grade across the offset; without them they would not </summary>
+        [Fact]
+        public void SideBySideSpurs_StayWithinTheCrossGrade_OnlyBecauseOfTheCrossEdges()
+        {
+            var g = new List<double> { 0.0, 100.0 };   // vertex 1 = the node both spurs start from
+            var cons = new List<NetworkHeights.Constraint>(); var cross = new List<NetworkHeights.Constraint>();
+            int a = 1, b = 1;
+            for (int k = 1; k <= 4; ++k) {
+                g.Add(100.0); int va = g.Count - 1; g.Add(103.0); int vb = g.Count - 1;   // spur B's ground is 3 m higher at every sample
+                cons.Add(NetworkHeights.Constraint.Grade(a, va, S, 15.0)); cons.Add(NetworkHeights.Constraint.Grade(b, vb, S, 15.0));
+                cross.Add(NetworkHeights.Constraint.Grade(va, vb, S, 4.0));
+                a = va; b = vb;
+            }
+            cons.Add(NetworkHeights.Constraint.Pin(1, 100.0));
+            var without = NetworkHeights.Solve(g, cons);
+            Assert.True(without.Feasible);
+            double worstWithout = 0; for (int k = 0; k < 4; ++k) worstWithout = Math.Max(worstWithout, Math.Abs(without.Z[2 + 2 * k + 1] - without.Z[2 + 2 * k]));
+            Assert.True(worstWithout > S * 4.0 + 0.5, $"without the cross edges the spurs differ by {worstWithout:F2} m across 4 m");
+            cons.AddRange(cross);
+            var with = NetworkHeights.Solve(g, cons);
+            Assert.True(with.Feasible);
+            for (int k = 0; k < 4; ++k) Assert.InRange(with.Z[2 + 2 * k + 1] - with.Z[2 + 2 * k], -S * 4.0 - Eps, S * 4.0 + Eps);
+        }
+
+        [Fact]
+        public void TheSolution_DoesNotDependOnConstraintOrder_AndIsTranslationAndScaleInvariant()
+        {
+            var g = new List<double> { 0.0, 50.0, 58.0, 49.0, 71.0, 66.0 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Grade(1, 2, S, 15.0), NetworkHeights.Constraint.Grade(2, 3, S, 15.0), NetworkHeights.Constraint.Grade(3, 4, S, 15.0), NetworkHeights.Constraint.Grade(4, 5, S, 15.0),
+                NetworkHeights.Constraint.Pin(1, 50.0), NetworkHeights.Constraint.Pin(5, 58.0) };
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            var rev = new List<NetworkHeights.Constraint>(cons); rev.Reverse();
+            var rr = NetworkHeights.Solve(g, rev);
+            for (int i = 0; i < g.Count; ++i) Assert.Equal(r.Z[i], rr.Z[i], 12);
+            // translation: the ground and the pins 37.5 m higher; the root stays at 0, so only the pins carry the shift
+            var gt = g.Select((x, i) => i == 0 ? 0.0 : x + 37.5).ToList();
+            var ct = cons.Select(k => k.V == 0 && k.Lo == k.Hi ? NetworkHeights.Constraint.Pin(k.U, k.Lo + 37.5) : k).ToList();
+            var rt = NetworkHeights.Solve(gt, ct);
+            for (int i = 1; i < g.Count; ++i) Assert.Equal(r.Z[i] + 37.5, rt.Z[i], 9);
+            // scale by 2 (a power of two): heights, pins and grade bounds all double, the result doubles bit for bit
+            var gs = g.Select(x => 2.0 * x).ToList();
+            var cs = cons.Select(k => new NetworkHeights.Constraint(k.U, k.V, 2.0 * k.Lo, 2.0 * k.Hi)).ToList();
+            var rs = NetworkHeights.Solve(gs, cs);
+            for (int i = 0; i < g.Count; ++i) Assert.Equal(2.0 * r.Z[i], rs.Z[i], 12);
+        }
+    }
 }
