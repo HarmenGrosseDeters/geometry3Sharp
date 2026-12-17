@@ -43,6 +43,7 @@ int main(int argc, char** argv)
         for (size_t i = 0; i + 2 < n; i += 3) o << out[i] << " " << out[i + 1] << " " << out[i + 2] << "\n";
         if (!o) { std::cerr << "write failed\n"; return 3; }
         std::cout << "mo_ms " << std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count() << "\n";
+        std::cout << "mo_us " << std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count() << "\n";
         std::cout << "mo_error " << err << "\n";
         std::cout << "mo_scale " << meshopt_simplifyScale(pos.data(), pos.size() / 3, sizeof(float) * 3) << "\n";
         return 0;

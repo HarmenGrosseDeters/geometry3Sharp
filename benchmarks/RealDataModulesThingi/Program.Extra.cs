@@ -119,6 +119,7 @@ static partial class Program
                 }
                 foreach (string line in outText.Split('\n')) {
                     if (line.StartsWith("mo_ms ")) row[pre + "mo_tool_ms"] = long.Parse(line.Substring(6).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                    if (line.StartsWith("mo_us ")) row[pre + "mo_tool_us"] = long.Parse(line.Substring(6).Trim(), System.Globalization.CultureInfo.InvariantCulture);
                     if (line.StartsWith("mo_error ")) row[pre + "mo_error"] = double.Parse(line.Substring(9).Trim(), System.Globalization.CultureInfo.InvariantCulture);
                     if (line.StartsWith("mo_scale ")) row[pre + "mo_scale"] = double.Parse(line.Substring(9).Trim(), System.Globalization.CultureInfo.InvariantCulture);
                 }
@@ -145,7 +146,7 @@ static partial class Program
                     var swr = Stopwatch.StartNew();
                     var red = new Reducer(m) { PreventSelfIntersections = safe };
                     red.ReduceToTriangleCount(Math.Max(4, reached));
-                    row[pre + name + "_ms"] = swr.ElapsedMilliseconds;
+                    row[pre + name + "_ms"] = swr.ElapsedMilliseconds; row[pre + name + "_us"] = (long)(swr.ElapsedTicks * 1e6 / Stopwatch.Frequency);
                     ReduceJudge(input, m, diag, pre + name + "_");
                 }
             }
@@ -154,12 +155,20 @@ static partial class Program
         }
     }
 
+    static Vector3d _va, _vb, _vc;
     static void ReduceJudge(DMesh3 input, DMesh3 res, double diag, string pre)
     {
         res = Compact(res);
         row[pre + "tris"] = res.TriangleCount;
         string nc = MeshRobustRepair.NotCleanReason(res, true);
         if (nc != "") row[pre + "not_clean"] = Head(nc);
+        { // TEMPORARY (degenerate-triangle diagnosis): area/diag^2 of the smallest triangle, count below 1e-12 and 1e-10, longest edge over diag of the smallest
+          double minA = double.MaxValue, minE = 0; int c12 = 0, c10 = 0;
+          foreach (int t in res.TriangleIndices()) { res.GetTriVertices(t, ref _va, ref _vb, ref _vc);
+            double a = 0.5 * (_vb - _va).Cross(_vc - _va).Length / (diag * diag);
+            if (a < 1e-12) ++c12; if (a < 1e-10) ++c10;
+            if (a < minA) { minA = a; minE = Math.Max((_vb - _va).Length, Math.Max((_vc - _vb).Length, (_va - _vc).Length)) / diag; } }
+          row[pre + "min_area_d2"] = minA; row[pre + "min_area_maxedge_d"] = minE; row[pre + "n_area_lt_1e12"] = c12; row[pre + "n_area_lt_1e10"] = c10; }
         var ch = MeshTopologySummary.Compare(MeshTopologySummary.Compute(input), MeshTopologySummary.Compute(res));
         if (ch != MeshTopologySummary.Changes.None) row[pre + "topology"] = ch.ToString();
         var hd = new MeshHausdorffDistance(input, res) { Tolerance = 0.0005 * diag, CancelF = Deadline(budgetS) };
