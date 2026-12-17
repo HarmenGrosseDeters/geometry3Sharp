@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using LigniteDesktop;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> Issue 3000, part 1. Procedural canaries and the harness checks run everywhere; the real-epoch run needs G3_EPOCH_DIR (see tools/epoch_rasters.py) and G3_REAL_TERRAIN=1. </summary>
+    public class LigniteEpochDigTests
+    {
+        readonly ITestOutputHelper _out;
+        public LigniteEpochDigTests(ITestOutputHelper o) { _out = o; }
+
+        static (LignitePatchWorld, (int, int, int, int)) World()
+        {
+            var w = LignitePatchWorld.Build(1, 128, 288, 288, null);
+            return (w, (288 / 16, 288 / 16, (288 + 128) / 16 - 1, (288 + 128) / 16 - 1));
+        }
+
+        // canary 2 (known result): the target is the first epoch itself: nothing is cut or filled
+        [Trait("Category", "Slow")]   // 64 chunks, three exact Booleans per chunk (reconciliation twice, dug state once); 5 s
+        [Fact]
+        public void Canary_SameEpoch_CutAndFillAreZero()
+        {
+            var (w, range) = World();
+            var r = LigniteEpochDig.Run(w.Store, (x, y) => w.Store.CellHeight(x, y), range);
+            _out.WriteLine(r.ToString());
+            Assert.Equal(0, r.Failed);
+            Assert.True(r.CutM3 <= 1e-9 && r.FillM3 <= 1e-9, r.ToString());
+            Assert.True(r.ShapeMaxM <= 1e-9 && r.ShapeMisses == 0 && r.ShapeChunksFailed == 0, r.ToString());
+        }
+
+        // canary 3 (known result): a rectangle of the target 2 m lower; the volume is analytic (sum of the cell volumes of the cell split), independent of both the Boolean and the prism code
+        [Trait("Category", "Slow")]   // 64 chunks, three exact Booleans per chunk (reconciliation twice, dug state once); 5 s
+        [Fact]
+        public void Canary_LoweredRectangle_VolumeIsAnalytic()
+        {
+            var (w, range) = World();
+            // a rectangle 2 m lower and a diagonal band (x - y = 5 or 6) 1 m lower: the band is not symmetric under the swap of the two diagonal corners of a cell, which a rectangle alone would hide
+            Func<int, int, double> t = (x, y) => (x >= 288 + 30 && x <= 288 + 67 && y >= 288 + 40 && y <= 288 + 85 ? w.Store.CellHeight(x, y) - 2.0 : w.Store.CellHeight(x, y))
+                - (x >= 288 + 75 && x <= 288 + 115 && (x - y == 5 || x - y == 6) ? 1.0 : 0.0);
+            var r = LigniteEpochDig.Run(w.Store, t, range);
+            _out.WriteLine(r.ToString());
+            w.Store.EnsureExactWorld().ChunkRange(range.Item1, range.Item2, out int x0, out _, out int y0, out _);
+            w.Store.EnsureExactWorld().ChunkRange(range.Item3, range.Item4, out _, out int x1, out _, out int y1);
+            double analytic = LigniteEpochDig.AnalyticLoweredVolume(w.Store.CellHeight, t, x0, x1, y0, y1);
+            Assert.Equal(0, r.Failed);
+            Assert.InRange(r.CutM3 / analytic, 1 - 1e-9, 1 + 1e-9);
+            Assert.InRange(r.RefCutM3 / analytic, 1 - 1e-9, 1 + 1e-9);
+            Assert.True(r.FillM3 <= 1e-9);
+            Assert.True(r.ShapeMaxM <= 1e-9, r.ToString());
+            Assert.True(analytic > 2.0 * 37 * 45 * 0.99 + 40, "the lowered rectangle and band must be about 2 m x the area plus the band: " + analytic);
+        }
+
+        // both signs: a smooth difference field (cut and fill, coplanar-ish where it crosses zero), the Boolean and the prism reference agree and the dug state is the minimum of both surfaces
+        [Trait("Category", "Slow")]   // 64 chunks, three exact Booleans per chunk (reconciliation twice, dug state once); 5 s
+        [Fact]
+        public void MixedDifference_BooleanAgreesWithPrismReference_AndShapeIsTheMinimum()
+        {
+            var (w, range) = World();
+            var rng = new StressRng(3);
+            Func<int, int, double> t = (x, y) => w.Store.CellHeight(x, y) + 1.5 * Math.Sin((x - 288) * 0.07) * Math.Cos((y - 288) * 0.05) + 0.02 * (((x * 31 + y * 17) % 7) - 3);
+            var r = LigniteEpochDig.Run(w.Store, t, range);
+            _out.WriteLine(r.ToString());
+            Assert.Equal(0, r.Failed);
+            Assert.True(r.CutM3 > 100 && r.FillM3 > 100);
+            Assert.InRange(r.CutM3 / r.RefCutM3, 1 - 1e-6, 1 + 1e-6);
+            Assert.InRange(r.FillM3 / r.RefFillM3, 1 - 1e-6, 1 + 1e-6);
+            Assert.True(r.ShapeMaxM <= 1e-8 && r.ShapeMisses == 0 && r.ShapeChunksFailed == 0, r.ToString());
+            Assert.InRange(r.GridCutM3 / r.CutM3, 0.5, 2.0);   // a rough control only
+        }
+
+        // the real epoch pair: E0 = DGM1 2022 (exact-dig world), E2 = bDOM50 2025 resampled to 1 m by tools/epoch_rasters.py. The verdict of issue 3000 part 1 comes from this run on a runner.
+        [Fact]
+        public void Real_Hambach_EpochDig_2022_To_2025()
+        {
+            string dir = Environment.GetEnvironmentVariable("G3_EPOCH_DIR");
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1" || string.IsNullOrEmpty(dir)) return;
+            int km = 6, e0 = 324 - km / 2, n0 = 5642 - km / 2;
+            var store = DgmTileStore.DownloadHambach1mAsync(km).GetAwaiter().GetResult();
+            store.DigMode = DigMode.ExactBoolean;
+            var tr = new LigniteEpochDig.TileRasters(dir, "bdom2025", e0, n0, km, km);
+            _out.WriteLine($"E2 tiles loaded: {tr.Loaded} of {km * km}");
+            Assert.True(tr.Loaded > 0, "no target tiles in " + dir);
+            // data noise floor (H1.0): cells where both epochs are valid and E0 is unchanged between DGM1 and E1 are not available here; report the quantiles of E2 - E0 over a flat far corner instead
+            var diffs = new List<double>();
+            for (int y = 100; y < 400; y += 3) for (int x = 100; x < 400; x += 3) { double t = tr[x, y]; if (!double.IsNaN(t)) diffs.Add(t - store.CellHeight(x, y)); }
+            diffs.Sort();
+            if (diffs.Count > 0) _out.WriteLine($"E2 - E0 in the 300 m x 300 m corner window ({diffs.Count} samples): p5 {diffs[diffs.Count / 20]:F2} p50 {diffs[diffs.Count / 2]:F2} p95 {diffs[diffs.Count * 19 / 20]:F2} m");
+            // three windows of 640 m x 640 m, chosen on a 160 m stride by their change: the largest cut, the largest fill, and the quietest window with data (control)
+            double bestCut = -1, bestFill = -1, bestQuiet = double.MaxValue; (int, int) wc = (0, 0), wf = (0, 0), wq = (0, 0);
+            for (int y = 0; y + 640 <= km * 1000; y += 160) for (int x = 0; x + 640 <= km * 1000; x += 160) {
+                double cut = 0, fill = 0; int n = 0;
+                for (int yy = y; yy < y + 640; yy += 32) for (int xx = x; xx < x + 640; xx += 32) { double t = tr[xx, yy]; if (double.IsNaN(t)) continue; double d = store.CellHeight(xx, yy) - t; ++n; if (d > 0) cut += d; else fill -= d; }
+                if (n < 300) continue;
+                if (cut > bestCut) { bestCut = cut; wc = (x, y); }
+                if (fill > bestFill) { bestFill = fill; wf = (x, y); }
+                if (cut + fill < bestQuiet) { bestQuiet = cut + fill; wq = (x, y); }
+            }
+            foreach (var (name, w) in new[] { ("largest cut", wc), ("largest fill", wf), ("quiet control", wq) }) {
+                var range = (w.Item1 / 16, w.Item2 / 16, (w.Item1 + 640) / 16 - 1, (w.Item2 + 640) / 16 - 1);
+                var res = LigniteEpochDig.Run(store, (x, y) => tr[x, y], range);
+                _out.WriteLine($"window '{name}' at sample ({w.Item1}, {w.Item2}), 640 m x 640 m");
+                _out.WriteLine(res.ToString());
+                _out.WriteLine(FormattableString.Invariant($"   per year over 3.1 years (E0 2022-02 to E2 2025-03): cut {res.CutM3 / 3.1 / 1e6:F3} Mio m3/a, fill {res.FillM3 / 3.1 / 1e6:F3} Mio m3/a"));
+                foreach (var f in res.Failures.Take(10)) _out.WriteLine("FAILED " + f);
+                Assert.True(res.Failed <= res.Chunks / 100, $"{name}: {res.Failed} of {res.Chunks} chunks failed");
+                Assert.InRange(res.CutM3 / Math.Max(1.0, res.RefCutM3), 1 - 1e-6, 1 + 1e-6);
+                Assert.InRange(res.FillM3 / Math.Max(1.0, res.RefFillM3), 1 - 1e-6, 1 + 1e-6);
+                Assert.True(res.ShapeMaxM <= 1e-6 && res.ShapeMisses == 0, $"{name}: dug-state top surface off by {res.ShapeMaxM:G3} m, {res.ShapeMisses} misses");
+            }
+        }
+    }
+}
