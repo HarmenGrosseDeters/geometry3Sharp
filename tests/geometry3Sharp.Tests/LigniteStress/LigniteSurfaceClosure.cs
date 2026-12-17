@@ -94,3 +94,35 @@ namespace geometry3Sharp.Tests
         }
     }
 }
+
+namespace geometry3Sharp.Tests
+{
+    using Xunit;
+    using Xunit.Abstractions;
+    public class LigniteSurfaceClosureTests
+    {
+        readonly ITestOutputHelper _out; public LigniteSurfaceClosureTests(ITestOutputHelper o) { _out = o; }
+
+        [Fact]
+        public void PristineWorld_SurfaceIsClosed() => Assert.Null(LigniteSurfaceClosure.Check(LigniteCutFuzzTests.World().Store, (20, 20, 22, 22)));
+
+        // Finding (#3003 follow-up): after one plain exact cut whose cutter crosses chunk seams (no one-sided pair, no fall-back) the glued surface of the cut region has directed edges without a reverse:
+        // the seams agree on their vertex sets (what SeamsAgree demands) but not edge for edge. Characterisation; when the seams are made edge-consistent this test fails and flips.
+        [Theory]
+        [InlineData(CutClass.Seam, 20261001UL, 0, true)]
+        [InlineData(CutClass.Random, 20261217UL, 0, false)]   // controls: cuts away from the seams leave a closed surface
+        [InlineData(CutClass.Random, 20261217UL, 1, false)]
+        public void Finding_PlainExactCut_LeavesUnpairedSeamEdges(CutClass cls, ulong seed, int index, bool open)
+        {
+            var w = LigniteCutFuzzTests.World();
+            var c = LigniteCutFuzz.Sequence(cls, seed, index + 1, w).ElementAt(index);
+            var cs = w.FA.Apply(c);
+            var verdict = LigniteCutOracle.Run(w.Store, cs);
+            Assert.NotNull(verdict.Record);
+            if (verdict.Record.Refused || verdict.Record.FellBack) { _out.WriteLine("cut refused or fell back: not a plain exact cut, skipped"); return; }
+            string r = LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, cs));
+            _out.WriteLine($"{cls} {seed} #{index}: {r ?? "closed"}");
+            if (open) Assert.NotNull(r); else Assert.Null(r);
+        }
+    }
+}
