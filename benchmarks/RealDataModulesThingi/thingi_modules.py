@@ -154,6 +154,7 @@ METRICS = {
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
     "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
     "remesh_ext": [r"(pmp|noguard|budgeted)_hausdorff_over_target", r"pmp_tool_ms", r"(noguard|budgeted)_ms", r"(pmp|noguard|budgeted)_tris", r"(pmp|noguard|budgeted)_quality_(mean|min)"],
+    "reduce_ext": [r"r\d+_(mo|red|redsafe)_hausdorff_over_diag", r"r\d+_mo_tool_ms", r"r\d+_(red|redsafe)_ms", r"r\d+_(mo|red|redsafe)_tris"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
