@@ -148,6 +148,23 @@ namespace geometry3Sharp.Tests
             var log = new List<string>();
             MiteredOffsetHooks.SetRepairLog(l => log.Add(l));
             var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, MaxPieces = 40_000_000, RepairRetryOrders = int.Parse(Environment.GetEnvironmentVariable("G3_2979_RETRY") ?? "0") };
+            if (Environment.GetEnvironmentVariable("G3_2979_DUMP") == "1")
+                MiteredOffsetHooks.SetVerifyHook(op, (res, inp, dw) => {
+                    var tree = new DMeshAABBTree3(inp, true); tree.Build(); Func<Vector3d, double> dsq = p_ => { tree.FindNearestTriangle(p_, out double dd); return dd; };
+                    int shown = 0;
+                    foreach (int vid in res.VertexIndices()) {
+                        var v = res.GetVertex(vid);
+                        double dist = Math.Sqrt(dsq(v) );
+                        if (dist >= 0.9 * dw || shown++ >= 3) continue;
+                        o.WriteLine($"BAD vertex {vid} at {dist / dw:F4} d pos ({v.x:F5},{v.y:F5},{v.z:F5}) (work frame, d={dw:E3})");
+                        foreach (int t in res.VtxTrianglesItr(vid)) {
+                            var tr = res.GetTriangle(t);
+                            Vector3d a = res.GetVertex(tr.a), b = res.GetVertex(tr.b), c = res.GetVertex(tr.c);
+                            Vector3d n = (b - a).Cross(c - a); double ar = 0.5 * n.Length; n.Normalize();
+                            o.WriteLine($"   tri {t}: ({a.x:F5},{a.y:F5},{a.z:F5}) ({b.x:F5},{b.y:F5},{b.z:F5}) ({c.x:F5},{c.y:F5},{c.z:F5}) area={ar:E3} n=({n.x:F3},{n.y:F3},{n.z:F3}) distToInput a/b/c={Math.Sqrt(dsq(a)) / dw:F3}/{Math.Sqrt(dsq(b)) / dw:F3}/{Math.Sqrt(dsq(c)) / dw:F3} d");
+                        }
+                    }
+                });
             var sw = Stopwatch.StartNew();
             bool ok = op.Compute();
             MiteredOffsetHooks.SetRepairLog(null); MiteredOffsetHooks.SetProbeBoundFactor(1); MiteredOffsetHooks.SetProbeVariant(0);
