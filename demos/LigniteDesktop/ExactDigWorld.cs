@@ -1373,6 +1373,9 @@ namespace LigniteDesktop
             return new[] { (true, x0 + 0.5), (true, x1 + 0.5), (false, y0 + 0.5), (false, y1 + 0.5) };
         }
 
+        /// <summary> the repair may flip an exactly zero-area seam triangle and merge coincident twin vertices with their zero-volume fold (#2904, opt-in options of MeshRoundingRepair); G3_DIG_NODEGREPAIR switches it off for an A/B run </summary>
+        static readonly bool DegenerateSeamRepair = Environment.GetEnvironmentVariable("G3_DIG_NODEGREPAIR") == null;
+
         /// <summary>
         /// The rounding repair of a chunk result with its seam vertices fixed (two stages: seam edges locked, kept only if no seam face changed; else every edge at a seam vertex locked), then the clean check. Returns "" if clean, else why:
         /// clean = closed, no bowties, consistently oriented, no inside-out shells, and no crossing left by the rounding (the repair's exact check; touching at
@@ -1380,6 +1383,20 @@ namespace LigniteDesktop
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
         static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        {
+            // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
+            if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
+                var copy = new DMesh3(res, false, MeshComponents.None);
+                string other = RepairAndCheckCore(copy, onSeam, planes, zBottom, !DegenerateSeamRepair, out _, out _, out _, out _);
+                string main = RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+                if ((other.Length == 0) != (main.Length == 0))
+                    Console.WriteLine($"SHADOW differs: options {(DegenerateSeamRepair ? "on" : "off")} '{main}' vs {(DegenerateSeamRepair ? "off" : "on")} '{other}'");
+                return main;
+            }
+            return RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+        }
+
+        static string RepairAndCheckCore(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, bool degenerate, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             var t0 = Stopwatch.StartNew();
             SnapNearSeam(res, onSeam);
@@ -1394,7 +1411,8 @@ namespace LigniteDesktop
             var repair = new MeshRoundingRepair(res) {
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
-                LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b)
+                LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
+                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -1411,9 +1429,27 @@ namespace LigniteDesktop
                 repair = new MeshRoundingRepair(res) {
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
-                    LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                    LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate
                 };
                 repair.Apply();
+                // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
+                if (degenerate) {
+                    bool same = true;
+                    for (int i = 0; same && i < planes.Length; i++) {
+                        var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                        same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
+                    }
+                    if (!same) {
+                        res.Copy(before, false, false, false);
+                        repair = new MeshRoundingRepair(res) {
+                            SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                            FixedVertexF = OnSeam,
+                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b)
+                        };
+                        repair.Apply();
+                    }
+                }
             }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
