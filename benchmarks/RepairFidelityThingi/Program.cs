@@ -34,7 +34,7 @@ using gs;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
-    const int ProbeWrapBudget = 100000;
+    const int ProbeWrapBudget = 200000;
 
     static int Main(string[] args)
     {
