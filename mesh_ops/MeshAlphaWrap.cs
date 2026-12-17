@@ -530,6 +530,7 @@ namespace gs
                     if (fieldWorld != null) { Vector3d sh = shift; AlphaField = (q) => fieldWorld(q + sh); }
                 }
                 SnapReport = null;
+                BudgetPass1Coarsening = 0;
                 bool ok = compute_with_retry();
                 if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
                     ok = budget_second_pass();
@@ -656,9 +657,9 @@ namespace gs
             if (!(k2 / k1 < 0.9))
                 return true;
             // the point cap of the second pass: the budget's raw size times the first pass's points per triangle (a safety stop at 1.25 times the tolerance, so the acceptance test on the count, not the stop, decides near it)
-            double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * Math.Max(1.0, (double)steiner1 / n1));
+            double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * (double)steiner1 / n1);
             int savedMax = MaxSteinerPoints;
-            int cap = capD >= savedMax ? savedMax : (int)capD;
+            int cap = capD >= savedMax ? savedMax : Math.Max(1, (int)capD);
             bool ok2;
             long n2;
             try {
@@ -672,6 +673,7 @@ namespace gs
             }
             if (Status == WrapStatus.Cancelled)
                 return false;
+            bool stopped = Status == WrapStatus.PointLimitReached;
             if (ok2 && Status == WrapStatus.Success && n2 <= BudgetPassTolerance * budget) {
                 Counts["budget_pass1_triangles"] = n1;
                 Counts["budget_pass2"] = 1;
@@ -681,6 +683,7 @@ namespace gs
             bool ok1 = compute_with_retry();
             Counts["budget_pass1_triangles"] = n1;
             Counts["budget_pass2"] = 0;
+            Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
             return ok1;
         }
 

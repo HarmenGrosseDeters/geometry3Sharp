@@ -153,5 +153,95 @@ namespace geometry3Sharp.Tests
             Assert.Equal(first, Hash(serial));
             Assert.Equal(serial.Counts["budget_pass2"], parallel.Counts["budget_pass2"]);
         }
+
+        // the point stop of the second pass: a tolerance of 0.5 ends it at the stop (not by the count), and the first wrap is kept
+        [Fact]
+        public void SecondPassStop_IsReportedAndKeepsTheFirstWrap()
+        {
+            DMesh3 m = Flat();
+            Sizes(m, out int real, out _, out _);
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = real, TwoPassBudget = true, BudgetPassTolerance = 0.5 };
+            Assert.True(w.Compute(), w.Error);
+            Assert.Equal(0L, w.Counts["budget_pass2"]);
+            Assert.Equal(1L, w.Counts["budget_pass2_stopped"]);
+            // (and a pass that is accepted was not stopped: no key, or 0)
+            MeshAlphaWrap ok = Wrap(m, real, true);
+            Assert.False(ok.Counts.ContainsKey("budget_pass2_stopped"));
+        }
+
+        // the requested alpha and offset are used untouched (not offset1 * alpha2 / alpha1): several pairs, UsedAlpha, UsedOffset and the result equal the unbudgeted wrap
+        [Theory]
+        [InlineData(37.0, 300.0)]
+        [InlineData(61.0, 777.0)]
+        [InlineData(50.0, 333.0)]
+        [InlineData(43.0, 432.1)]
+        [InlineData(50.0, 500.0)]
+        public void BudgetAtTheRealSize_UsesTheRequestedAlphaAndOffset(double relAlpha, double relOffset)
+        {
+            DMesh3 m = Flat();
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
+            Assert.True(off.Compute(), off.Error);
+            var two = new MeshAlphaWrap(m) { RelativeAlpha = relAlpha, RelativeOffset = relOffset, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
+            Assert.True(two.Compute(), two.Error);
+            Assert.True(two.Counts.ContainsKey("budget_pass1_triangles"), "the budget must have coarsened the first pass");
+            Assert.Equal(1L, two.Counts["budget_pass2"]);
+            Assert.Equal(off.UsedAlpha, two.UsedAlpha);
+            Assert.Equal(off.UsedOffset, two.UsedOffset);
+            Assert.Equal(Hash(off), Hash(two));
+        }
+
+        // SnapToInput runs once, on the accepted pass
+        [Fact]
+        public void SnapToInput_RunsOnTheAcceptedPassOnly()
+        {
+            DMesh3 m = Flat();
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, SnapToInput = true };
+            Assert.True(off.Compute(), off.Error);
+            var two = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, SnapToInput = true, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
+            Assert.True(two.Compute(), two.Error);
+            Assert.Equal(1L, two.Counts["budget_pass2"]);
+            Assert.Equal(Hash(off), Hash(two));
+            Assert.Equal(off.SnapReport.MovedFully, two.SnapReport.MovedFully);
+        }
+
+        // a predicted gain below 10 % (k2 / k1 = sqrt(N1 / B) in [0.9, 1)) does not start a second pass: a sphere, budget half the real size, the first
+        // pass limited to a coarsening of 1.4 (its count is 0.96 of the budget)
+        [Fact]
+        public void PredictedGainBelowTenPercent_StartsNoSecondPass()
+        {
+            DMesh3 m = Defects.Sphere(Vector3d.Zero, 1);
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500 };
+            Assert.True(off.Compute(), off.Error);
+            int budget = off.Result.TriangleCount / 2;
+            var w = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, MaxEstimatedTriangles = budget, MaxAlphaCoarsening = 1.4, TwoPassBudget = true };
+            Assert.True(w.Compute(), w.Error);
+            Assert.Equal(1.4, w.AlphaCoarsening);
+            double r = Math.Sqrt(w.Counts["budget_pass1_triangles"] / (double)budget);
+            Assert.InRange(r, 0.9, 0.999);
+            Assert.False(w.Counts.ContainsKey("budget_pass2"));
+        }
+
+        // MeshRobustRepair forwards the option to the wrap
+        [Fact]
+        public void RobustRepair_ForwardsTheOption()
+        {
+            const int budget = 4000;
+            MeshRobustRepair Run(bool two)
+            {
+                var r = new MeshRobustRepair(Flat()) { WrapMaxEstimatedTriangles = budget, SolidifyResolution = 16, WrapRelativeAlpha = 50, WrapRelativeOffset = 500, WrapTwoPassBudget = two };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.True(r.UsedAlphaWrap, r.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                return r;
+            }
+            MeshRobustRepair off = Run(false), on = Run(true);
+            Assert.False(off.AlphaWrap.TwoPassBudget);
+            Assert.False(off.AlphaWrap.Counts.ContainsKey("budget_pass2"));
+            Assert.True(on.AlphaWrap.TwoPassBudget);
+            Assert.Equal(1L, on.AlphaWrap.Counts["budget_pass2"]);
+            Assert.Equal(off.AlphaWrapCoarsening, on.AlphaWrap.BudgetPass1Coarsening);
+            Assert.True(on.AlphaWrapCoarsening < off.AlphaWrapCoarsening);
+            Assert.True(on.AlphaWrapTriangles > off.AlphaWrapTriangles);
+        }
     }
 }
