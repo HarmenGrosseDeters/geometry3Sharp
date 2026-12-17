@@ -216,8 +216,15 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours, 3=cut/fill difference to the original DGM, 4=slope angle classes.",
-                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 4 } }, "mode")),
+                Tool("set_view_mode", "Switch DX11 shader view mode (0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours, 3=cut/fill difference to the original DGM, 4=slope angle classes) and/or toggle aerial photo, material textures, aerial-derived materials, and OSM boundary clip.",
+                    Schema(new JsonObject {
+                        ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 4 },
+                        ["texturesEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["orthoPhotoEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["materialsEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["aerialDerivedMaterials"] = new JsonObject { ["type"] = "boolean" },
+                        ["clipToOsm"] = new JsonObject { ["type"] = "boolean" }
+                    })),
                 Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
                         ["preset"] = new JsonObject { ["type"] = "string" },
@@ -303,9 +310,10 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 0 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80), engineered shore backfill (Verkippung), and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showBackfill"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 80, ["default"] = 40 },
                         ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
@@ -326,6 +334,7 @@ namespace LigniteDesktop
                         ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
                         ["useFaultBarrier"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["post2030Rebound"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
@@ -334,7 +343,7 @@ namespace LigniteDesktop
                     ["wellCount"] = new JsonObject { ["type"] = "integer", ["default"] = 20 },
                     ["totalRateM3PerH"] = new JsonObject { ["type"] = "number", ["default"] = 28000 }
                 })),
-                Tool("run_groundwater_sweep", "Run a 7-scenario hydrogeological sensitivity sweep (K_sand, K_clay, Erftsprung fault, shallow infiltration rim, post-2030 pumping) against loaded NRW gauges.", Schema(new JsonObject())),
+                Tool("run_groundwater_sweep", "Run a 7-scenario hydrogeological sensitivity sweep (K_sand, K_clay, Erftsprung fault, shallow infiltration rim, post-2030 pumping) against loaded NRW gauges (NON-CERTIFIED / synthetic demo estimate only).", Schema(new JsonObject())),
                 Tool("evaluate_hydro_economics", "Compute indicative multi-phase pumping energy (GWh/yr), electricity cost band (0.10-0.20 EUR/kWh), Post-2030 transition rebound, and Rhine pipeline lake-filling cost directly from solved 3D stratified Darcy heads. NON-CERTIFIED.",
                     Schema(new JsonObject {
                         ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 },
@@ -348,7 +357,7 @@ namespace LigniteDesktop
                         ["targetLakeZ"] = new JsonObject { ["type"] = "number", ["default"] = 65.0 },
                         ["rhineInflowMm3PerYr"] = new JsonObject { ["type"] = "number", ["default"] = 100.0 },
                         ["totalYears"] = new JsonObject { ["type"] = "number", ["default"] = 40.0 },
-                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["default"] = 8 },
+                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["default"] = 16 },
                         ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 },
                         ["rhineFeeEurPerM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.08 }
                     })),

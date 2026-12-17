@@ -75,7 +75,7 @@ namespace LigniteDesktop
                     c.Count, c.ObservedMinZ, c.ObservedMaxZ, c.RmseM, c.MaeM, c.MeanBiasM, storeyLine);
             } else {
                 GwCalibrationText.Text = string.Format(CultureInfo.InvariantCulture,
-                    "NRW OpenHygrisC loaded: {0} public gauges (obs {1:F1}..{2:F1} m, outer rim med {3:F1} m NHN). Run Solve Darcy 3D or 6-Scenario Sweep to compare.",
+                    "NRW OpenHygrisC loaded: {0} public gauges (obs {1:F1}..{2:F1} m, outer rim med {3:F1} m NHN). Run Solve Darcy 3D or 7-Scenario Sweep to compare.",
                     _nrwGauges.Count, _lastGaugeCalibration.ObservedMinZ, _lastGaugeCalibration.ObservedMaxZ, _lastGaugeCalibration.OuterRimMedianHeadZ);
             }
         }
@@ -85,10 +85,13 @@ namespace LigniteDesktop
             if (_store == null) return null;
             if (LoadNrwGaugesBtn != null) LoadNrwGaugesBtn.IsEnabled = false;
             try {
+                var liveStore = _store;
                 var store = CloneLiveStore();
                 if (store == null) return null;
-                _nrwGauges = await NrwGroundwaterCalibration.LoadGaugesForBlockAsync(
-                    store, progress: msg => Dispatcher.BeginInvoke(() => Say(msg)));
+                var loadedGauges = await NrwGroundwaterCalibration.LoadGaugesForBlockAsync(
+                    store, progress: msg => Dispatcher.BeginInvoke(() => { if (ReferenceEquals(_store, liveStore)) Say(msg); }));
+                if (!ReferenceEquals(_store, liveStore)) return null;
+                _nrwGauges = loadedGauges;
                 UpdateGaugeCalibrationSummary();
                 RefreshOverlay();
                 Say($"Loaded {_nrwGauges.Count} official NRW OpenHygrisC groundwater gauges (dl-de/zero-2.0).");
@@ -130,7 +133,7 @@ namespace LigniteDesktop
             EvaluateWaterLive(updateStatus: false);
             RefreshOverlay();
             double mm3Yr = totalRateM3PerH * 8766.0 / 1e6;
-            Say($"Placed {wells.Count} distributed OSM rim replacement wells ({totalRateM3PerH:N0} m³/h ≈ {mm3Yr:F0} Mm³/yr). Click Solve Darcy 3D or Run 6-Scenario Sweep.");
+            Say($"Placed {wells.Count} distributed OSM rim replacement wells ({totalRateM3PerH:N0} m³/h ≈ {mm3Yr:F0} Mm³/yr). Click Solve Darcy 3D or Run 7-Scenario Sweep.");
             return (wells.Count, totalRateM3PerH);
         }
 
@@ -176,7 +179,7 @@ namespace LigniteDesktop
                 }
                 sb.Append("(Seep & Wells in Mm³/yr; RMSE & Bias in m vs OpenHygrisC gauges; NON-CERTIFIED)");
                 if (GwCalibrationText != null) GwCalibrationText.Text = sb.ToString();
-                Say($"Groundwater 6-scenario sweep complete (best RMSE: {rep.BestScenarioByRmse}).");
+                Say($"Groundwater 7-scenario sweep complete (best RMSE: {rep.BestScenarioByRmse}).");
                 return rep;
             } catch (Exception ex) {
                 if (GwCalibrationText != null) GwCalibrationText.Text = "Sweep error: " + ex.Message;
@@ -493,17 +496,26 @@ namespace LigniteDesktop
             };
             if (dlg.ShowDialog() != true) return;
             try {
+                var fi = new System.IO.FileInfo(dlg.FileName);
+                if (fi.Length > 2 * 1024 * 1024) {
+                    Say("Well CSV import refused: file exceeds 2 MB safety limit.");
+                    return;
+                }
                 string txt = System.IO.File.ReadAllText(dlg.FileName);
-                int count = ImportWellScheduleCsv(txt);
-                Say($"Imported {count} dewatering well(s) from {System.IO.Path.GetFileName(dlg.FileName)}.");
+                int count = ImportWellScheduleCsv(txt, out int truncated, out int skipped);
+                string extra = (truncated > 0 ? $" ({truncated} truncated at 20-well cap)" : "")
+                    + (skipped > 0 ? $" ({skipped} malformed row(s) skipped)" : "");
+                Say($"Imported {count} dewatering well(s) from {System.IO.Path.GetFileName(dlg.FileName)}{extra}.");
             } catch (Exception ex) {
                 Say("Well CSV import error: " + ex.Message);
             }
         }
 
-        int ImportWellScheduleCsv(string csvText)
+        int ImportWellScheduleCsv(string csvText) => ImportWellScheduleCsv(csvText, out _, out _);
+
+        int ImportWellScheduleCsv(string csvText, out int truncated, out int skipped)
         {
-            var (wells, pumps) = NrwGroundwaterCalibration.ImportWellsFromCsv(_store, csvText);
+            var (wells, pumps) = NrwGroundwaterCalibration.ImportWellsFromCsv(_store, csvText, out truncated, out skipped);
             if (wells.Count == 0) return 0;
             var w = EnsureWater();
             using (AcquireSimExclusive()) {
@@ -1412,44 +1424,46 @@ namespace LigniteDesktop
                     if (DarcyMetricsText != null) DarcyMetricsText.Text = $"Solving transient 3D Darcy flow (regional head {regionalHead:F1} m NHN)...";
                     result = await Task.Run(() => DarcyGroundwater.SolveTransientForTerrain(store, w, opts));
                 }
-                _lastTransientResult = result;
-                _lastStratifiedDarcy = stratRes;
-                // Keep _lastDarcyResult synced with the final transient state for downstream couplings & Water Panel pit level
-                _lastDarcyResult = stratRes?.Darcy != null && stratRes.Darcy.Ok
-                    ? stratRes.Darcy
-                    : new DarcyResult {
-                        Mesh = result.Mesh,
-                        HeadM = result.FinalHeadM,
-                        DrawdownM = result.FinalDrawdownM,
-                        PitWaterLevelZ = result.FinalPitWaterLevelZ,
-                        MinPitFloorZ = result.MinPitFloorZ,
-                        FarFieldHeadZ = result.FarFieldHeadZ,
-                        MaxDrawdownM = result.MaxDrawdownM,
-                        TotalSeepageM3PerDay = result.Steps.LastOrDefault()?.TotalSeepageM3PerDay ?? 0.0,
-                        TotalWellSinkM3PerDay = result.TotalWellSinkM3PerDay,
-                        SeepageIterations = result.Steps.Count,
-                        ActiveSeepageCount = result.Steps.LastOrDefault()?.ActiveSeepageCount ?? 0,
-                        Converged = result.Converged,
-                        FactorizationFailed = result.FactorizationFailed,
-                        DegenerateTetCount = result.DegenerateTetCount,
-                        Ok = result.Ok,
-                        Error = result.Error,
-                        TetMs = result.TetMs,
-                        SolveMs = result.SolveMs,
-                        MinDihedralDeg = result.MinDihedralDeg,
-                        MaxDihedralDeg = result.MaxDihedralDeg,
-                        WaterTableSurface = result.WaterTableSurface,
-                        DrawdownMapSurface = result.DrawdownMapSurface,
-                        CustomHeadSampler3D = result.CustomHeadSampler3D
-                    };
-                if (!result.Ok) {
-                    _lastDarcyResult.Diagnostics.AddRange(result.Diagnostics);
-                    UpdateWaterMetricsDisplay(_lastWaterMetrics);
-                    Say($"Transient Darcy failed: {result.Error}");
-                    return result;
+                using (AcquireSimExclusive()) {
+                    _lastTransientResult = result;
+                    _lastStratifiedDarcy = stratRes;
+                    // Keep _lastDarcyResult synced with the final transient state for downstream couplings & Water Panel pit level
+                    _lastDarcyResult = stratRes?.Darcy != null && stratRes.Darcy.Ok
+                        ? stratRes.Darcy
+                        : new DarcyResult {
+                            Mesh = result.Mesh,
+                            HeadM = result.FinalHeadM,
+                            DrawdownM = result.FinalDrawdownM,
+                            PitWaterLevelZ = result.FinalPitWaterLevelZ,
+                            MinPitFloorZ = result.MinPitFloorZ,
+                            FarFieldHeadZ = result.FarFieldHeadZ,
+                            MaxDrawdownM = result.MaxDrawdownM,
+                            TotalSeepageM3PerDay = result.Steps.LastOrDefault()?.TotalSeepageM3PerDay ?? 0.0,
+                            TotalWellSinkM3PerDay = result.TotalWellSinkM3PerDay,
+                            SeepageIterations = result.Steps.Count,
+                            ActiveSeepageCount = result.Steps.LastOrDefault()?.ActiveSeepageCount ?? 0,
+                            Converged = result.Converged,
+                            FactorizationFailed = result.FactorizationFailed,
+                            DegenerateTetCount = result.DegenerateTetCount,
+                            Ok = result.Ok,
+                            Error = result.Error,
+                            TetMs = result.TetMs,
+                            SolveMs = result.SolveMs,
+                            MinDihedralDeg = result.MinDihedralDeg,
+                            MaxDihedralDeg = result.MaxDihedralDeg,
+                            WaterTableSurface = result.WaterTableSurface,
+                            DrawdownMapSurface = result.DrawdownMapSurface,
+                            CustomHeadSampler3D = result.CustomHeadSampler3D
+                        };
+                    if (!result.Ok) {
+                        _lastDarcyResult.Diagnostics.AddRange(result.Diagnostics);
+                        UpdateWaterMetricsDisplay(_lastWaterMetrics);
+                        Say($"Transient Darcy failed: {result.Error}");
+                        return result;
+                    }
+                    _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
+                    _waterContour = contour;
                 }
-                _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
-                _waterContour = contour;
 
                 Viewport.SetWaterTable(result.WaterTableSurface);
                 Viewport.SetDrawdownMap(result.DrawdownMapSurface);

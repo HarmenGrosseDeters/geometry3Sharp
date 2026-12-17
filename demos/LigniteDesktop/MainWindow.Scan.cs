@@ -22,13 +22,29 @@ namespace LigniteDesktop
     {
         public const string IndexUrl = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las/index.json";
         public const string TileUrlBase = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/3dm_l_las/";
-
-        static readonly HttpClient Http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        public const long MaxIndexJsonBytes = 32L * 1024L * 1024L;
+        public const long MaxLazTileBytes = 250L * 1024L * 1024L;
 
         public static string DefaultCacheDir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_lidar");
 
-        public static async Task<(string f64Path, string tileName, double x0, double y0)> DownloadAndThinWindowAsync(
+        public static bool TryExtractSafeTileName(string indexJson, int eKm, int nKm, out string tileName)
+        {
+            tileName = null;
+            if (string.IsNullOrEmpty(indexJson)) return false;
+            var m = Regex.Match(indexJson, $"\"name\"\\s*:\\s*\"(3dm_32_{eKm}_{nKm}_1_nw[A-Za-z0-9_.-]*\\.laz)\"");
+            if (!m.Success) return false;
+            string cand = m.Groups[1].Value;
+            if (string.IsNullOrWhiteSpace(cand)
+                || Path.GetFileName(cand) != cand
+                || cand.Contains("..")
+                || cand.IndexOfAny(new[] { '/', '\\' }) >= 0)
+                return false;
+            tileName = cand;
+            return true;
+        }
+
+        public static async Task<(string f64Path, string tileName, double x0, double y0, double clampedSize)> DownloadAndThinWindowAsync(
             double utmCentreEasting,
             double utmCentreNorthing,
             double sizeM,
@@ -37,6 +53,18 @@ namespace LigniteDesktop
             Action<string> progress = null,
             Func<bool> cancel = null)
         {
+            if (!double.IsFinite(utmCentreEasting) || !double.IsFinite(utmCentreNorthing)
+                || !double.IsFinite(sizeM) || !double.IsFinite(cellM) || cellM <= 0 || sizeM <= 0)
+                throw new ArgumentException("Scan coordinates, sizeM, and cellM must be finite positive numbers.");
+
+            // Validate grid dimensions before downloading any remote LAZ tile
+            double clampedSize = Math.Min(1000.0, Math.Max(cellM * 4.0, Math.Floor(sizeM / cellM) * cellM));
+            int cellsPerSide = (int)Math.Round(clampedSize / cellM);
+            if (cellsPerSide < 2 || Math.Abs(cellsPerSide * cellM - clampedSize) > 1e-6)
+                throw new ArgumentException($"sizeM ({clampedSize}) must be an integer multiple of cellM ({cellM}).");
+            if ((long)cellsPerSide * cellsPerSide > ScanSurvey.MaxCells)
+                throw new ArgumentException($"Requested scan grid ({cellsPerSide}x{cellsPerSide}) exceeds limit ({ScanSurvey.MaxCells}).");
+
             string cacheDir = DefaultCacheDir;
             Directory.CreateDirectory(cacheDir);
 
@@ -44,7 +72,6 @@ namespace LigniteDesktop
             int eKm = (int)Math.Floor(utmCentreEasting / 1000.0);
             int nKm = (int)Math.Floor(utmCentreNorthing / 1000.0);
             double tileMinX = eKm * 1000.0, tileMinY = nKm * 1000.0;
-            double clampedSize = Math.Min(1000.0, Math.Max(cellM * 4.0, Math.Floor(sizeM / cellM) * cellM));
             double x0 = Math.Clamp(Math.Round((utmCentreEasting - clampedSize * 0.5) / cellM) * cellM, tileMinX, tileMinX + 1000.0 - clampedSize);
             double y0 = Math.Clamp(Math.Round((utmCentreNorthing - clampedSize * 0.5) / cellM) * cellM, tileMinY, tileMinY + 1000.0 - clampedSize);
 
@@ -54,46 +81,41 @@ namespace LigniteDesktop
                 progress?.Invoke($"Checking NRW 3dm_l_las index for tile {eKm}_{nKm} ...");
                 string indexCache = Path.Combine(cacheDir, "index.json");
                 string indexJson = null;
-                if (File.Exists(indexCache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(indexCache) < TimeSpan.FromDays(7)) {
+                if (File.Exists(indexCache) && DateTime.UtcNow - File.GetLastWriteTimeUtc(indexCache) < TimeSpan.FromDays(7)
+                    && new FileInfo(indexCache).Length <= MaxIndexJsonBytes) {
                     indexJson = await File.ReadAllTextAsync(indexCache);
                 } else {
                     try {
-                        indexJson = await Http.GetStringAsync(IndexUrl);
-                        await File.WriteAllTextAsync(indexCache, indexJson);
+                        byte[] idxBytes = await NrwGroundwaterCalibration.DownloadBytesSafeAsync(
+                            new Uri(IndexUrl), NrwGroundwaterCalibration.OpenGeodataNrwHosts, MaxIndexJsonBytes, cancel: cancel);
+                        indexJson = System.Text.Encoding.UTF8.GetString(idxBytes);
+                        string tmpIdx = indexCache + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        try {
+                            await File.WriteAllTextAsync(tmpIdx, indexJson);
+                            File.Move(tmpIdx, indexCache, overwrite: true);
+                        } finally {
+                            try { if (File.Exists(tmpIdx)) File.Delete(tmpIdx); } catch { }
+                        }
                     } catch { /* fall back to canonical tileName */ }
                 }
-                if (!string.IsNullOrEmpty(indexJson)) {
-                    var m = Regex.Match(indexJson, $"\"name\"\\s*:\\s*\"(3dm_32_{eKm}_{nKm}_1_nw[^\"]*\\.laz)\"");
-                    if (m.Success) {
-                        tileName = m.Groups[1].Value;
-                        lazPath = Path.Combine(cacheDir, tileName);
-                    }
+                if (TryExtractSafeTileName(indexJson, eKm, nKm, out string matchedTile)) {
+                    tileName = matchedTile;
+                    lazPath = Path.Combine(cacheDir, tileName);
                 }
                 if (cancel?.Invoke() == true) throw new OperationCanceledException("Download cancelled.");
                 if (!File.Exists(lazPath)) {
                     progress?.Invoke($"Downloading NRW 3D laser tile {tileName} (~50 MB) ...");
-                    string tmp = lazPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                    try {
-                        using var resp = await Http.GetAsync(TileUrlBase + tileName, HttpCompletionOption.ResponseHeadersRead);
-                        resp.EnsureSuccessStatusCode();
-                        using (var src = await resp.Content.ReadAsStreamAsync())
-                        using (var dst = File.Create(tmp)) {
-                            var buf = new byte[81920];
-                            int r;
-                            long total = 0;
-                            long? len = resp.Content.Headers.ContentLength;
-                            while ((r = await src.ReadAsync(buf, 0, buf.Length)) > 0) {
-                                if (cancel?.Invoke() == true) throw new OperationCanceledException("Download cancelled.");
-                                await dst.WriteAsync(buf, 0, r);
-                                total += r;
-                                if (len.HasValue && len.Value > 0 && (total % (5 * 1024 * 1024)) < buf.Length)
-                                    progress?.Invoke($"Downloading {tileName}: {total / (1024.0 * 1024.0):F1} / {len.Value / (1024.0 * 1024.0):F1} MB ...");
+                    long lastMb = 0;
+                    await NrwGroundwaterCalibration.DownloadFileSafeAsync(
+                        new Uri(TileUrlBase + tileName), lazPath, NrwGroundwaterCalibration.OpenGeodataNrwHosts, MaxLazTileBytes,
+                        progress: (done, len) => {
+                            long mb = done / (5 * 1024 * 1024);
+                            if (len.HasValue && len.Value > 0 && mb > lastMb) {
+                                lastMb = mb;
+                                progress?.Invoke($"Downloading {tileName}: {done / (1024.0 * 1024.0):F1} / {len.Value / (1024.0 * 1024.0):F1} MB ...");
                             }
-                        }
-                        File.Move(tmp, lazPath, overwrite: true);
-                    } finally {
-                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                    }
+                        },
+                        cancel: cancel);
                 }
             }
 
@@ -123,18 +145,30 @@ namespace LigniteDesktop
                     psi.ArgumentList.Add(cellM.ToString("R", CultureInfo.InvariantCulture));
                     psi.ArgumentList.Add(seed.ToString(CultureInfo.InvariantCulture));
                     using var p = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start python.");
-                    string stdout = await p.StandardOutput.ReadToEndAsync();
-                    string stderr = await p.StandardError.ReadToEndAsync();
-                    await p.WaitForExitAsync();
+                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(3));
+                    var stdoutTask = p.StandardOutput.ReadToEndAsync();
+                    var stderrTask = p.StandardError.ReadToEndAsync();
+                    var exitTask = p.WaitForExitAsync(cts.Token);
+                    while (!exitTask.IsCompleted) {
+                        if (cancel?.Invoke() == true) {
+                            try { p.Kill(entireProcessTree: true); } catch { }
+                            throw new OperationCanceledException("LiDAR extraction cancelled.");
+                        }
+                        await Task.WhenAny(exitTask, Task.Delay(150, cts.Token));
+                    }
+                    await exitTask;
+                    string[] outs = await Task.WhenAll(stdoutTask, stderrTask);
                     if (p.ExitCode != 0 || !File.Exists(tmpF64))
-                        throw new InvalidOperationException($"lidar_ground_points.py failed (exit {p.ExitCode}): {stderr.Trim()} {stdout.Trim()}");
+                        throw new InvalidOperationException($"lidar_ground_points.py failed (exit {p.ExitCode}): {outs[1].Trim()} {outs[0].Trim()}");
                     File.Move(tmpF64, f64Path, overwrite: true);
+                } catch (OperationCanceledException) {
+                    throw;
                 } finally {
                     try { if (File.Exists(tmpF64)) File.Delete(tmpF64); } catch { }
                 }
             }
 
-            return (f64Path, tileName, x0, y0);
+            return (f64Path, tileName, x0, y0, clampedSize);
         }
 
         static string FindLidarScript()
@@ -248,8 +282,12 @@ namespace LigniteDesktop
             if (snapshot == null) return (null, null);
             _scanCancel = false;
             Func<bool> cancel = () => _scanCancel;
-            double cx = centreX ?? snapshot.WidthMetres * 0.5;
-            double cy = centreY ?? snapshot.HeightMetres * 0.5;
+            double cx = centreX.HasValue && double.IsFinite(centreX.Value)
+                ? Math.Clamp(centreX.Value, 0.0, snapshot.WidthMetres)
+                : snapshot.WidthMetres * 0.5;
+            double cy = centreY.HasValue && double.IsFinite(centreY.Value)
+                ? Math.Clamp(centreY.Value, 0.0, snapshot.HeightMetres)
+                : snapshot.HeightMetres * 0.5;
             double utmE = snapshot.OriginEasting + cx;
             double utmN = snapshot.OriginNorthing + cy;
             var dl = await NrwLidarTileDownloader.DownloadAndThinWindowAsync(
@@ -258,7 +296,7 @@ namespace LigniteDesktop
                 cancel);
             var rep = await Task.Run(() => {
                 var pts = ScanVolume.ReadXyzF64(dl.f64Path);
-                return ScanSurvey.Run(null, 0, 0, dl.x0, dl.y0, size, cell, 0, 0, pts, paths, cancel);
+                return ScanSurvey.Run(null, 0, 0, dl.x0, dl.y0, dl.clampedSize, cell, 0, 0, pts, paths, cancel);
             });
             return (rep, dl.tileName);
         }
@@ -312,11 +350,19 @@ namespace LigniteDesktop
             if (_scanRunning) return new McpToolResult { Text = "A scan to surface is already running.", IsError = true };
             _scanRunning = true;
             try {
-                double size = Math.Clamp(args["sizeM"]?.GetValue<double>() ?? 256, 16, 2000), cell = Math.Clamp(args["cellM"]?.GetValue<double>() ?? 4, 0.5, 64);
+                double rawSize = args["sizeM"]?.GetValue<double>() ?? 256;
+                double rawCell = args["cellM"]?.GetValue<double>() ?? 4;
+                if (!double.IsFinite(rawSize) || !double.IsFinite(rawCell))
+                    return new McpToolResult { Text = "sizeM and cellM must be finite numbers.", IsError = true };
+                double size = Math.Clamp(rawSize, 16, 2000), cell = Math.Clamp(rawCell, 0.5, 64);
+                double? reqCx = args["centreX"]?.GetValue<double>();
+                double? reqCy = args["centreY"]?.GetValue<double>();
+                if ((reqCx.HasValue && !double.IsFinite(reqCx.Value)) || (reqCy.HasValue && !double.IsFinite(reqCy.Value)))
+                    return new McpToolResult { Text = "centreX and centreY must be finite numbers.", IsError = true };
                 string[] paths = args["paths"]?.AsArray().Select(n => n.GetValue<string>()).ToArray() ?? new[] { "wrap", "dual", "greedy", "gridtin" };
                 bool nrwLidar = args["nrwLidar"]?.GetValue<bool>() ?? false;
                 if (nrwLidar) {
-                    var (lrep, tileName) = await RunNrwLidarScanAsync(args["centreX"]?.GetValue<double>(), args["centreY"]?.GetValue<double>(), size, cell, args["seed"]?.GetValue<int>() ?? 1, paths);
+                    var (lrep, tileName) = await RunNrwLidarScanAsync(reqCx, reqCy, size, cell, args["seed"]?.GetValue<int>() ?? 1, paths);
                     if (lrep == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     _lastScanReport = lrep;
                     if (ShowScanCheck != null) ShowScanCheck.IsChecked = true;

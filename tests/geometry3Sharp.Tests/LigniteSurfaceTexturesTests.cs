@@ -273,16 +273,21 @@ namespace geometry3Sharp.Tests
         {
             int ts = 256;
             var tile = new byte[ts * ts * 4];
-            // Quadrant colours: bright sand, darker coal, warm spoil, neutral clay (each with deterministic grain)
+            // Quadrant colours:
+            // - Top-left  (x < 128, y < 128 -> north-west): bright sand (195,185,165)
+            // - Top-right (x >= 128, y < 128 -> north-east, deep pit floor z=-160): dark charcoal coal (42,40,38)
+            // - Bot-left  (x < 128, y >= 128 -> south-west): warm spoil (145,125,98)
+            // - Bot-right (x >= 128, y >= 128 -> south-east, shallow z=+40): equally dark reddish shadow (68,36,30)
+            // Both right-hand quadrants are dark, so coal extraction MUST pick top-right via north-up world-Y lookup (kills M7).
             for (int y = 0; y < ts; ++y)
                 for (int x = 0; x < ts; ++x) {
                     int q = (y >= 128 ? 2 : 0) + (x >= 128 ? 1 : 0);
                     int grain = ((x * 37 + y * 17) & 15) - 8;
                     (int r, int g, int b) = q switch {
                         0 => (195 + grain, 185 + grain, 165 + grain), // bright sand
-                        1 => (45 + grain, 42 + grain, 38 + grain),    // dark coal
+                        1 => (42 + grain, 40 + grain, 38 + grain),    // deep north coal (neutral dark)
                         2 => (145 + grain, 125 + grain, 98 + grain),  // warm spoil
-                        _ => (115 + grain, 116 + grain, 114 + grain), // neutral clay
+                        _ => (68 + grain, 36 + grain, 30 + grain),    // shallow south dark reddish patch
                     };
                     int o = (y * ts + x) * 4;
                     tile[o] = (byte)Math.Clamp(r, 0, 255);
@@ -301,13 +306,19 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(AerialMaterialExtractor.OutSize * AerialMaterialExtractor.OutSize * 4, d1.Rgba[i].Length);
                 Assert.Equal(d1.Rgba[i], d2.Rgba[i]); // deterministic across runs
             }
-            // Sand (slot 0) must be markedly brighter than coal (slot 4)
+            // Sand (slot 0) must be markedly brighter than coal (slot 4), and coal must come from the neutral deep north quadrant (not reddish south)
             double MeanLum(byte[] rgba) {
                 double s = 0;
                 for (int i = 0; i < rgba.Length; i += 4) s += 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
                 return s / (rgba.Length / 4);
             }
+            double MeanRedMinusBlue(byte[] rgba) {
+                double s = 0;
+                for (int i = 0; i < rgba.Length; i += 4) s += rgba[i] - rgba[i + 2];
+                return s / (rgba.Length / 4);
+            }
             Assert.True(MeanLum(d1.Rgba[0]) > MeanLum(d1.Rgba[4]) + 60.0);
+            Assert.True(MeanRedMinusBlue(d1.Rgba[4]) < 12.0, $"Coal patch came from wrong Y hemisphere (R-B={MeanRedMinusBlue(d1.Rgba[4]):F1})");
         }
     }
 }

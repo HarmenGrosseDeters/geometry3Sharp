@@ -490,40 +490,45 @@ namespace LigniteDesktop
                 xs.Sort();
                 int row = iy * S;
                 for (int k = 0; k + 1 < xs.Count; k += 2) {
-                    int ix0 = Math.Clamp((int)Math.Floor(xs[k] / widthM * S), 0, S - 1);
-                    int ix1 = Math.Clamp((int)Math.Ceiling(xs[k + 1] / widthM * S), 0, S - 1);
+                    int raw0 = (int)Math.Floor(xs[k] / widthM * S);
+                    int raw1 = (int)Math.Ceiling(xs[k + 1] / widthM * S);
+                    if (raw1 < 0 || raw0 >= S) continue;
+                    int ix0 = Math.Max(0, raw0);
+                    int ix1 = Math.Min(S - 1, raw1);
                     for (int ix = ix0; ix <= ix1; ++ix) inside[row + ix] = true;
                 }
             });
 
-            // Fast exact Euclidean distance transform (Felzenszwalb-Huttenlocher 1D squared distance) for rounded outward margin + soft 1-px edge
-            double cellM = 0.5 * (widthM + heightM) / S;
-            double marginPx = Math.Max(0.0, marginMetres / cellM);
+            // Fast exact metric Euclidean distance transform (Felzenszwalb-Huttenlocher 1D squared distance scaled to metres)
+            // for isotropic rounded outward margin even when widthM != heightM
+            double dxM = widthM / S, dyM = heightM / S;
+            double edgeM = 0.5 * (dxM + dyM);
             var mask = new byte[S * S];
-            if (marginPx < 0.25) {
+            if (marginMetres < 0.25 * edgeM) {
                 for (int i = 0; i < inside.Length; ++i) mask[i] = inside[i] ? (byte)255 : (byte)0;
                 return mask;
             }
 
             const float Inf = 1e12f;
+            float xScale = (float)(dxM / dyM);
             var d1 = new float[S * S];
             var d2 = new float[S * S];
             System.Threading.Tasks.Parallel.For(0, S, y => {
                 int row = y * S;
                 float prev = Inf;
                 for (int x = 0; x < S; ++x) {
-                    prev = inside[row + x] ? 0f : prev + 1f;
+                    prev = inside[row + x] ? 0f : prev + xScale;
                     d1[row + x] = prev * prev;
                 }
                 prev = Inf;
                 for (int x = S - 1; x >= 0; --x) {
-                    prev = inside[row + x] ? 0f : prev + 1f;
+                    prev = inside[row + x] ? 0f : prev + xScale;
                     float sq = prev * prev;
                     if (sq < d1[row + x]) d1[row + x] = sq;
                 }
             });
 
-            // Vertical pass (exact parabola lower envelope per column)
+            // Vertical pass (exact parabola lower envelope per column, in units of dyM)
             System.Threading.Tasks.Parallel.For(0, S, x => {
                 var v = new int[S];
                 var z = new float[S + 1];
@@ -548,10 +553,12 @@ namespace LigniteDesktop
                 }
             });
 
-            float rOut = (float)marginPx;
+            float rOutM = (float)Math.Max(0.0, marginMetres);
+            float dyMf = (float)dyM;
+            float invEdgeM = (float)(1.0 / Math.Max(1e-6, edgeM));
             for (int i = 0; i < mask.Length; ++i) {
-                float dist = MathF.Sqrt(d2[i]);
-                float alpha = Math.Clamp(rOut + 0.5f - dist, 0f, 1f);
+                float distM = MathF.Sqrt(d2[i]) * dyMf;
+                float alpha = Math.Clamp((rOutM + 0.5f * (float)edgeM - distM) * invEdgeM, 0f, 1f);
                 mask[i] = (byte)Math.Round(alpha * 255f);
             }
             return mask;

@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using LigniteDesktop;
 using Xunit;
 
@@ -14,16 +18,23 @@ namespace geometry3Sharp.Tests
         {
             string stations =
                 "sl_nr;messstelle_id;name;e32;n32;gw_stockwerk;grundstueck;gemeinde_id;gemeinde_name;gwhorizont_id;gwhorizont;gwleiter_id;gwleiter;einrichtungsgrund;gwk_lage_auf_id;gwk_lage_id;gwk_monitoring_auf_id;gwk_monitoring_id;messprogramm;turnus_wasserstand;freigabe_wstd;freigabe_chemie;freigabe_lage;wasserstandsmessstelle;guetemessstelle;im_wrrl_messnetz_chemie;im_wrrl_messnetz_wasserstand;messstellenart;wasserart;labor;beobachtung_wasserstand;eigentuemer;betreiber;filterlaenge_cm;sumpfrohrlaenge_cm;ausbaudurchmesser_mm;historischer_ruhe_wsp;einbaulaenge_cm;oberkante_filter_cm;unterkante_filter_cm\n" +
-                "1;0100001;Buir South;325000;5640000;1;;05358;Buir;19;Hauptterrasse;;;;;;;;;;ja;ja;ja;ja;nein;nein;nein;;;;;;Erftverband;;;;;;7200;6800\n" +
-                "2;0100002;Private Masked;325XXX;5640XXX;1;;;;;;;;;;;;;;;ja;;;;;;;;;;;;;;;;;;;\n" +
-                "3;0100003;Not Released;325100;5640100;1;;;;;;;;;;;;;;;nein;;;;;;;;;;;;;;;;;;;\n" +
-                "4;0100004;Outside Box;350000;5640000;1;;;;;;;;;;;;;;;ja;;;;;;;;;;;;;;;;;;;\n";
+                "1;0100001;\"Buir; South\";325000;5640000;1;;05358;Buir;19;Hauptterrasse;;;;;;;;;;ja;ja;ja;ja;nein;nein;nein;;;;;;Erftverband;;;;;;7200;6800\n" +
+                "2;0100002;Private Masked;325XXX;5640XXX;1;;;;;;;;;;;;;;;ja;;ja;;;;;;;;;;;;;;;;;\n" +
+                "3;0100003;Not Released;325100;5640100;1;;;;;;;;;;;;;;;nein;;ja;;;;;;;;;;;;;;;;;\n" +
+                "4;0100004;Outside Box;350000;5640000;1;;;;;;;;;;;;;;;ja;;ja;;;;;;;;;;;;;;;;;\n" +
+                "5;0100005;NaN Coord;NaN;5640000;1;;;;;;;;;;;;;;;ja;;ja;;;;;;;;;;;;;;;;;\n" +
+                "6;0100006;Loc Hidden;325200;5640200;1;;;;;;;;;;;;;;;ja;;nein;;;;;;;;;;;;;;;;;\n";
 
+            // Include valid measurements for every excluded station (0100003..0100006) so each filter gate is actively tested (kills M2 & F3)
             string levels =
                 "sl_nr;messstelle_id;messstelle_sl_nr;datum_messung;abstich_m;hinweis;wasserstd_m;flurabstd_m;mph_m;gok_m;wwj\n" +
                 "10;0100001;1;2021-05-01;12,50;-;68,40;12,00;80,90;80,40;2021\n" +
                 "11;0100001;1;2024-09-15;14,10;-;66,80;13,60;80,90;80,40;2024\n" +
-                "12;0100001;1;2024-10-01;;nicht gemessen;;;80,90;80,40;2024\n";
+                "12;0100001;1;2024-10-01;;nicht gemessen;;;80,90;80,40;2024\n" +
+                "13;0100003;3;2024-09-15;10,00;-;70,00;10,00;80,00;80,00;2024\n" +
+                "14;0100004;4;2024-09-15;10,00;-;70,00;10,00;80,00;80,00;2024\n" +
+                "15;0100005;5;2024-09-15;10,00;-;70,00;10,00;80,00;80,00;2024\n" +
+                "16;0100006;6;2024-09-15;10,00;-;70,00;10,00;80,00;80,00;2024\n";
 
             using var sSt = new MemoryStream(Encoding.UTF8.GetBytes(stations));
             using var sLv = new MemoryStream(Encoding.UTF8.GetBytes(levels));
@@ -31,7 +42,7 @@ namespace geometry3Sharp.Tests
 
             var g = Assert.Single(list);
             Assert.Equal("0100001", g.StationId);
-            Assert.Equal("Buir South", g.Name);
+            Assert.Equal("Buir; South", g.Name);
             Assert.Equal(11000.0, g.LocalX, 6);
             Assert.Equal(8000.0, g.LocalY, 6);
             Assert.Equal("2024-09-15", g.LatestDate);
@@ -39,6 +50,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(72.0, g.FilterTopZ, 4);
             Assert.Equal(68.0, g.FilterBotZ, 4);
             Assert.Equal(70.0, g.FilterMidZ, 4);
+        }
+
+        [Fact]
+        public void ParseOpenHygrisC_ResolvesReorderedHeaderColumnsByName()
+        {
+            string stations =
+                "freigabe_wstd;n32;e32;messstelle_id;name;oberkante_filter_cm;unterkante_filter_cm\n" +
+                "ja;5640000;325000;99001;Reordered Gauge;6500;6100\n";
+            string levels =
+                "wasserstd_m;datum_messung;messstelle_id\n" +
+                "64,25;2025-02-01;99001\n";
+            using var sSt = new MemoryStream(Encoding.UTF8.GetBytes(stations));
+            using var sLv = new MemoryStream(Encoding.UTF8.GetBytes(levels));
+            var list = NrwGroundwaterCalibration.ParseOpenHygrisC(sSt, sLv, 314000, 5632000, 20000, 20000);
+            var g = Assert.Single(list);
+            Assert.Equal("99001", g.StationId);
+            Assert.Equal("Reordered Gauge", g.Name);
+            Assert.Equal(64.25, g.ObservedHeadZ, 4);
+            Assert.Equal(63.0, g.FilterMidZ, 4);
         }
 
         [Fact]
@@ -264,6 +294,25 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.FinalIronMgPerL < 55.0);
             Assert.True(rep.CumulativeSulfateLoadKt > 0.0);
             Assert.True(rep.IndicativeTreatmentCostMEur > 0.0);
+
+            // Discrete mass conservation check with aquifer outflow (kills M5: flipping outflow sign would push finalMass > totalLoad!)
+            double finalMassKt = rep.FinalSulfateMgPerL * fill.Steps[^1].LakeVolumeBillionM3; // (mg/L) * (Bn m3) = kt
+            Assert.True(finalMassKt < rep.CumulativeSulfateLoadKt - 10.0,
+                $"Deep aquifer outflow must export sulfate mass: final={finalMassKt:F1} kt vs load={rep.CumulativeSulfateLoadKt:F1} kt");
+            var noOutflowFill = new CoupledLakeFillingReport { TargetLakeZ = 65.0, RhineInflowMm3PerYr = 100.0 };
+            noOutflowFill.Steps.Add(new LakeFillingStep { Year = 0, LakeVolumeBillionM3 = 1.0, RhineInflowMm3PerYr = 0, DrySeepageMm3PerYr = 0, SubmergedExchangeMm3PerYr = 0 });
+            noOutflowFill.Steps.Add(new LakeFillingStep { Year = 10, LakeVolumeBillionM3 = 2.0, RhineInflowMm3PerYr = 100, DrySeepageMm3PerYr = 0, SubmergedExchangeMm3PerYr = 0 });
+            var closedRep = NrwGroundwaterCalibration.SimulateLakeSulfateTransport(noOutflowFill, rhineSulfateMgPerL: 100.0);
+            double closedMassKt = closedRep.FinalSulfateMgPerL * 2.0;
+            Assert.Equal(closedRep.CumulativeSulfateLoadKt, closedMassKt, 6);
+            // With 50 Mm3/yr outflow at step 2 (year 10..20) starting from 50 mg/L in 2 Bn m3, outflow exports 50 * 50 * 10 / 1000 = 25 kt
+            var outFill = new CoupledLakeFillingReport { TargetLakeZ = 65.0, RhineInflowMm3PerYr = 100.0 };
+            outFill.Steps.Add(new LakeFillingStep { Year = 0, LakeVolumeBillionM3 = 1.0, RhineInflowMm3PerYr = 0, DrySeepageMm3PerYr = 0, SubmergedExchangeMm3PerYr = 0 });
+            outFill.Steps.Add(new LakeFillingStep { Year = 10, LakeVolumeBillionM3 = 2.0, RhineInflowMm3PerYr = 100, DrySeepageMm3PerYr = 0, SubmergedExchangeMm3PerYr = 0 });
+            outFill.Steps.Add(new LakeFillingStep { Year = 20, LakeVolumeBillionM3 = 2.0, RhineInflowMm3PerYr = 0, DrySeepageMm3PerYr = 0, SubmergedExchangeMm3PerYr = -50 });
+            var outRep = NrwGroundwaterCalibration.SimulateLakeSulfateTransport(outFill, rhineSulfateMgPerL: 100.0);
+            double expectedAfterOutKt = 100.0 - 25.0; // 100 kt loaded yr 0..10 (c=50 mg/L in 2 Bn m3), then 25 kt exported yr 10..20
+            Assert.Equal(expectedAfterOutKt, outRep.FinalSulfateMgPerL * 2.0, 4);
         }
 
         [Fact]
@@ -323,6 +372,87 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, hit.Count);
             Assert.Equal("1", hit[0].Stockwerk);
             Assert.Equal("5", hit[1].Stockwerk);
+        }
+
+        sealed class StubHttpHandler : HttpMessageHandler
+        {
+            readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;
+            public StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) => _responder = responder;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+                => Task.FromResult(_responder(request));
+        }
+
+        [Fact]
+        public async Task DownloadBytesSafeAsync_RefusesCrossHostRedirectAndOversizedBody()
+        {
+            // 302 redirect to disallowed host must throw InvalidDataException (F2)
+            using var redirHandler = new StubHttpHandler(_ => {
+                var r = new HttpResponseMessage(HttpStatusCode.Found);
+                r.Headers.Location = new Uri("https://evil.example.com/payload.zip");
+                return r;
+            });
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                NrwGroundwaterCalibration.DownloadBytesSafeAsync(
+                    new Uri("https://www.opengeodata.nrw.de/test.zip"),
+                    NrwGroundwaterCalibration.OpenGeodataNrwHosts,
+                    maxBytes: 1024,
+                    testHandler: redirHandler));
+
+            // Plain HTTP to non-loopback host must throw
+            Assert.Throws<InvalidDataException>(() =>
+                NrwGroundwaterCalibration.ValidateDownloadUri(
+                    new Uri("http://www.opengeodata.nrw.de/test.zip"),
+                    NrwGroundwaterCalibration.OpenGeodataNrwHosts));
+
+            // Oversized streaming body must throw InvalidDataException
+            using var bigHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) {
+                Content = new ByteArrayContent(new byte[2048])
+            });
+            await Assert.ThrowsAsync<InvalidDataException>(() =>
+                NrwGroundwaterCalibration.DownloadBytesSafeAsync(
+                    new Uri("https://www.opengeodata.nrw.de/test.zip"),
+                    NrwGroundwaterCalibration.OpenGeodataNrwHosts,
+                    maxBytes: 1024,
+                    testHandler: bigHandler));
+        }
+
+        [Fact]
+        public void NonFiniteInputsAndClosedBasinHypsometry_AreSafeAndDeterministic()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 100.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 220.0, -200.0, 140.0, 0.8, out _);
+            var water = new PlanWater { PumpEfficiency = 0.70 };
+            water.Wells.Add(new WaterWell { Name = "W1;bad\nname", X = 730, Y = 500, DepthM = 280, ScreenTopM = 140, ScreenBottomM = 270, QM3PerH = 1200, StartDay = -365 });
+            water.Pumps.Add(new WaterPump { Name = "P1", CapacityM3PerH = 1500, WellIndex = 0, Enabled = true });
+
+            // Determinism of SolveStratifiedDarcy across two independent calls (F12)
+            var s1 = NrwGroundwaterCalibration.SolveStratifiedDarcy(store, water, null, nx: 8, ny: 8);
+            var s2 = NrwGroundwaterCalibration.SolveStratifiedDarcy(store, water, null, nx: 8, ny: 8);
+            Assert.True(s1.Darcy.Ok && s2.Darcy.Ok);
+            Assert.Equal(s1.Darcy.TotalSeepageM3PerDay, s2.Darcy.TotalSeepageM3PerDay, 12);
+            Assert.Equal(s1.Darcy.MaxDrawdownM, s2.Darcy.MaxDrawdownM, 12);
+            Assert.Equal(s1.Darcy.HeadM, s2.Darcy.HeadM);
+
+            // SampleDarcyHead3D must return NaN cleanly (never throw IndexOutOfRangeException) on non-finite coordinates (F3)
+            Assert.True(double.IsNaN(NrwGroundwaterCalibration.SampleDarcyHead3D(s1.Darcy, double.NaN, 500.0, 0.0, s1)));
+            Assert.True(double.IsNaN(NrwGroundwaterCalibration.SampleDarcyHead3D(s1.Darcy, 500.0, double.PositiveInfinity, 0.0, s1)));
+
+            // Huge/NaN targetLakeZ must be bounded cleanly without OOM (F3)
+            var fillBig = NrwGroundwaterCalibration.SolveCoupledLakeFillingRebound(
+                store, water, null, targetLakeZ: 1e9, rhineInflowMm3PerYr: double.NaN, totalYears: 10.0, timeSteps: 2, nx: 8, ny: 8);
+            Assert.True(fillBig.Converged);
+            Assert.True(double.IsFinite(fillBig.TargetLakeZ) && fillBig.TargetLakeZ < 100.0);
+
+            // CSV export strips delimiters/newlines and import reports truncation + malformed skips (F11)
+            string exported = NrwGroundwaterCalibration.ExportWellsToCsv(store, water);
+            Assert.DoesNotContain(";", exported);
+            var sb = new StringBuilder("name,local_x,local_y,q_m3_per_h\n");
+            for (int i = 0; i < 23; ++i) sb.AppendLine($"W{i},{100 + i * 10},200,500");
+            sb.AppendLine("BadRow,NaN,200,500");
+            var (impW, _) = NrwGroundwaterCalibration.ImportWellsFromCsv(store, sb.ToString(), out int truncated, out int skipped);
+            Assert.Equal(20, impW.Count);
+            Assert.Equal(3, truncated);
+            Assert.Equal(1, skipped);
         }
     }
 }

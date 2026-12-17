@@ -616,7 +616,9 @@ float4 PSMain(PSIn input) : SV_TARGET
     if (TexMeta.w > 0.5) {
         float2 cUV = input.WorldPos.xy / (TileMeta.xy * TileMeta.z);
         if (cUV.x < 0.0 || cUV.x > 1.0 || cUV.y < 0.0 || cUV.y > 1.0) discard;
-        if (ClipMask.SampleLevel(TexSampler, cUV, 0) < 0.5) discard;
+        // Clamp half-texel inward so Wrap-mode TexSampler never bleeds across opposite domain edges
+        float2 cUVClamped = clamp(cUV, float2(0.5 / 1024.0, 0.5 / 1024.0), float2(1.0 - 0.5 / 1024.0, 1.0 - 0.5 / 1024.0));
+        if (ClipMask.SampleLevel(TexSampler, cUVClamped, 0) < 0.5) discard;
     }
     float3 n = normalize(input.Normal);
     float3 sunDir = normalize(SunDir.xyz);
@@ -1716,6 +1718,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _store = store;
             ClearOrthophoto();
+            ClearClipMask();
             ClearCutAtlasCache();
             UploadHeightArray();
             ExcX = store.WidthMetres * 0.5;

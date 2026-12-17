@@ -286,8 +286,8 @@
                                 <ComboBoxItem Content="Grid TIN (gridtin)" Tag="gridtin" />
                                 <ComboBoxItem Content="Alpha Wrap (wrap)" Tag="wrap" />
                             </ComboBox>
-                            <Button Content="Focus scan" Padding="6,2" Margin="0,0,4,0" Click="FocusScan_Click" />
-                            <Button Content="Clear scan" Padding="6,2" Click="ClearScan_Click" />
+                            <Button x:Name="FocusScanBtn" Content="Focus scan" Padding="6,2" Margin="0,0,4,0" Click="FocusScan_Click" />
+                            <Button x:Name="ClearScanBtn" Content="Clear scan" Padding="6,2" Click="ClearScan_Click" />
                         </WrapPanel>
                         <TextBlock x:Name="ZoneInfoText" TextWrapping="Wrap" Text="Zones: Cut 0 pts · Dump 0 pts (set in Interaction Mode)." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="AutoStatusText" TextWrapping="Wrap" Text="Auto mode ready (once terrain is loaded)." FontSize="12" Foreground="#38BDF8" />

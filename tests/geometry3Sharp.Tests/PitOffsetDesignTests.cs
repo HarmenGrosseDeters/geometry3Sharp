@@ -382,6 +382,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(128 * 128, mask.Length);
             Assert.Equal((byte)255, mask[64 * 128 + 64]); // centre inside
             Assert.Equal((byte)0, mask[0]);               // far corner outside
+
+            // F5: polygon strictly outside [0, widthM] must produce ZERO painted pixels (no clamped border stripe)
+            var outsideRing = new List<IReadOnlyList<(double X, double Y)>> {
+                new[] { (-1000.0, 1000.0), (-200.0, 1000.0), (-200.0, 2000.0), (-1000.0, 2000.0) }
+            };
+            byte[] emptyMask = OsmFootprints.RasterizeClipMask(outsideRing, 4000.0, 4000.0, maskSize: 64, marginMetres: 250.0);
+            Assert.All(emptyMask, v => Assert.Equal((byte)0, v));
+
+            // F5: non-square domain (4000 x 2000 m) must dilate isotropically in metres (equal metric reach in X and Y)
+            var boxRing = new List<IReadOnlyList<(double X, double Y)>> {
+                new[] { (1950.0, 950.0), (2050.0, 950.0), (2050.0, 1050.0), (1950.0, 1050.0) }
+            };
+            byte[] rectMask = OsmFootprints.RasterizeClipMask(boxRing, 4000.0, 2000.0, maskSize: 128, marginMetres: 400.0);
+            int halfY = 64, halfX = 64;
+            int maxDxPx = 0, maxDyPx = 0;
+            for (int x = halfX; x < 128; ++x) if (rectMask[halfY * 128 + x] > 127) maxDxPx = x - halfX;
+            for (int y = halfY; y < 128; ++y) if (rectMask[y * 128 + halfX] > 127) maxDyPx = y - halfY;
+            double reachXM = maxDxPx * (4000.0 / 128.0);
+            double reachYM = maxDyPx * (2000.0 / 128.0);
+            Assert.InRange(Math.Abs(reachXM - reachYM), 0.0, 65.0); // within ~2 cells despite 2:1 aspect ratio
         }
     }
 }

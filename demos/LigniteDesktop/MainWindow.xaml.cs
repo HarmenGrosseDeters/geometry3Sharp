@@ -182,17 +182,19 @@ namespace LigniteDesktop
             await LoadRegionAsync(km);
         }
 
-        async Task LoadRegionAsync(int km)
+        async Task<(bool ok, string error)> LoadRegionAsync(int km)
         {
-            if (_loading || _running) return;
+            if (_loading || _running) return (false, "Busy: terrain loading or simulation is already running.");
             _loading = true;
             LoadNrwBtn.IsEnabled = false;
             try {
                 var loaded = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
                 InstallStore(loaded);
                 _ = LoadSurfaceTexturesAsync(loaded);
+                return (true, null);
             } catch (Exception ex) {
                 Say("Fehler: " + ex.Message);
+                return (false, ex.Message);
             } finally {
                 _loading = false;
                 LoadNrwBtn.IsEnabled = true;
@@ -255,8 +257,15 @@ namespace LigniteDesktop
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
+                _osmHambachRings = null; _nrwGauges = null; _lastGaugeCalibration = null;
+                _lastStratifiedDarcy = null; _lastLakeFillReport = null; _lastScanReport = null;
+                _aerialDerivedMaterials = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
+                Viewport.ShowPitLake = false; Viewport.ShowPitLakeBackfill = false; Viewport.ShowSubsidenceMap = false;
+                Viewport.ShowCertifiedSlope = false; Viewport.ShowScanSurface = false;
+                if (LakeFillScrubPanel != null) LakeFillScrubPanel.Visibility = Visibility.Collapsed;
+                if (ShowScanCheck != null) ShowScanCheck.IsChecked = false;
+                if (GwCalibrationText != null) GwCalibrationText.Text = "";
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
                 _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
@@ -1341,6 +1350,10 @@ namespace LigniteDesktop
             if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
             if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
             if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.Content = UiStrings.Get("TerrainAoShadowCheck");
+            if (TexturesCheck != null) TexturesCheck.Content = UiStrings.Get("TexturesCheck");
+            if (MaterialsCheck != null) MaterialsCheck.Content = UiStrings.Get("MaterialsCheck");
+            if (DeriveMaterialsFromOrthoCheck != null) DeriveMaterialsFromOrthoCheck.Content = UiStrings.Get("DeriveMaterialsFromOrthoCheck");
+            if (ClipOsmCheck != null) ClipOsmCheck.Content = UiStrings.Get("ClipOsmCheck");
             if (CutAtlasCheck != null) CutAtlasCheck.Content = UiStrings.Get("CutAtlasCheck");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
@@ -1359,6 +1372,11 @@ namespace LigniteDesktop
             if (AutoStartBtn != null) AutoStartBtn.Content = UiStrings.Get("AutoStartBtn");
             if (SemiAutoStartBtn != null) SemiAutoStartBtn.Content = UiStrings.Get("SemiAutoStartBtn");
             if (OptimizeCoalBtn != null) OptimizeCoalBtn.Content = UiStrings.Get("OptimizeCoalBtn");
+            if (ScanLidarBtn != null) ScanLidarBtn.Content = UiStrings.Get("ScanLidarBtn");
+            if (ShowScanCheck != null) ShowScanCheck.Content = UiStrings.Get("ShowScanCheck");
+            if (ScanWireCheck != null) ScanWireCheck.Content = UiStrings.Get("ScanWireCheck");
+            if (FocusScanBtn != null) FocusScanBtn.Content = UiStrings.Get("FocusScanBtn");
+            if (ClearScanBtn != null) ClearScanBtn.Content = UiStrings.Get("ClearScanBtn");
             if (AutoStopBtn != null) AutoStopBtn.Content = UiStrings.Get("AutoStopBtn");
             if (ClearZonesBtn != null) ClearZonesBtn.Content = UiStrings.Get("ClearZonesBtn");
             UpdateZoneInfo();
@@ -1442,6 +1460,7 @@ namespace LigniteDesktop
             if (EvaluateLifecycleBtn != null) EvaluateLifecycleBtn.Content = UiStrings.Get("EvalLifecycleBtn");
             if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.Content = UiStrings.Get("EvalCoupledBtn");
             if (ShowPitLakeCheck != null) ShowPitLakeCheck.Content = UiStrings.Get("ShowPitLakeCheck");
+            if (ShowPitLakeBackfillCheck != null) ShowPitLakeBackfillCheck.Content = UiStrings.Get("ShowPitLakeBackfillCheck");
             if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
             if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
             if (MultiStoreyDarcyCheck != null) MultiStoreyDarcyCheck.Content = UiStrings.Get("MultiStoreyDarcyCheck");
@@ -1836,8 +1855,15 @@ namespace LigniteDesktop
             }
             if (name == "import_well_schedule") {
                 string csv = args["csv"]?.GetValue<string>() ?? "";
-                int cnt = await Dispatcher.InvokeAsync(() => ImportWellScheduleCsv(csv));
-                return new McpToolResult { Text = JsonSerializer.Serialize(new { importedWells = cnt }) };
+                if (csv.Length > 2 * 1024 * 1024)
+                    return new McpToolResult { Text = "CSV payload exceeds 2 MB safety limit.", IsError = true };
+                var (loaded, cnt, trunc, skip) = await Dispatcher.InvokeAsync(() => {
+                    if (_store == null) return (false, 0, 0, 0);
+                    int c = ImportWellScheduleCsv(csv, out int tr, out int sk);
+                    return (true, c, tr, sk);
+                });
+                if (!loaded) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(new { importedWells = cnt, truncatedWells = trunc, skippedRows = skip }) };
             }
             if (name == "inspect_nrw_gauge") {
                 string qName = args["name"]?.GetValue<string>();
@@ -1873,10 +1899,11 @@ namespace LigniteDesktop
             if (name == "load_hambach") {
                 int km = args["km"]?.GetValue<int>() ?? 6;
                 if (km != 6 && km != 10 && km != 20) km = 6;
-                await await Dispatcher.InvokeAsync(async () => {
+                var (ok, err) = await await Dispatcher.InvokeAsync(async () => {
                     if (RegionCombo != null) RegionCombo.SelectedIndex = km == 20 ? 2 : km == 10 ? 1 : 0;
-                    await LoadRegionAsync(km);
+                    return await LoadRegionAsync(km);
                 });
+                if (!ok) return new McpToolResult { Text = "Failed to load Hambach region: " + (err ?? "unknown error"), IsError = true };
                 return new McpToolResult { Text = $"Loaded Hambach {km}x{km} km region." };
             }
             if (name == "reconcile_survey") {

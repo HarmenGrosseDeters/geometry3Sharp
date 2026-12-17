@@ -328,36 +328,135 @@ namespace LigniteDesktop
         public const string StationZipUrl = "https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/OpenHygrisC_gw-messstelle_EPSG25832_CSV.zip";
         public const string WaterLevelZipUrl = "https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/OpenHygrisC_gw-wasserstand_2020-2029_EPSG25832_CSV.zip";
 
+        public static readonly string[] OpenGeodataNrwHosts = { "opengeodata.nrw.de" };
+        public const long MaxOpenHygrisZipBytes = 250L * 1024L * 1024L;
+        public const long MaxOpenHygrisUncompressedBytes = 512L * 1024L * 1024L;
+        public const int MaxOpenHygrisLines = 5_000_000;
+
         static readonly HttpClient Http = CreateHttp();
         static HttpClient CreateHttp()
         {
-            var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            var c = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromMinutes(10) };
             c.DefaultRequestHeaders.UserAgent.ParseAdd("geometry3Sharp-LigniteDemo/1.0");
             return c;
         }
 
-        public static string DefaultCacheDir =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_gw");
-
-        static async Task EnsureFileAsync(string url, string destPath, Action<string> progress)
+        public static void ValidateDownloadUri(Uri uri, IReadOnlyCollection<string> allowedHosts, bool allowLoopbackHttp = false)
         {
-            if (File.Exists(destPath) && new FileInfo(destPath).Length > 1000) return;
+            if (uri == null || !uri.IsAbsoluteUri)
+                throw new InvalidDataException("Download URL must be an absolute URI.");
+            bool isHttps = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+            bool isLoopbackHttp = allowLoopbackHttp && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
+            if (!isHttps && !isLoopbackHttp)
+                throw new InvalidDataException($"Refused non-HTTPS download URL scheme '{uri.Scheme}'.");
+            if (isLoopbackHttp) return;
+            if (allowedHosts == null || allowedHosts.Count == 0)
+                throw new InvalidDataException("No allowed download hosts configured.");
+            string host = uri.Host;
+            foreach (string allowed in allowedHosts) {
+                if (string.Equals(host, allowed, StringComparison.OrdinalIgnoreCase)
+                    || host.EndsWith("." + allowed, StringComparison.OrdinalIgnoreCase))
+                    return;
+            }
+            throw new InvalidDataException($"Refused download from disallowed host '{host}'.");
+        }
+
+        static async Task<HttpResponseMessage> SendWithSafeRedirectsAsync(
+            Uri initialUri,
+            IReadOnlyCollection<string> allowedHosts,
+            bool allowLoopbackHttp,
+            HttpMessageHandler testHandler)
+        {
+            ValidateDownloadUri(initialUri, allowedHosts, allowLoopbackHttp);
+            HttpClient client = Http;
+            bool disposeClient = false;
+            if (testHandler != null) {
+                client = new HttpClient(testHandler, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(30) };
+                disposeClient = true;
+            }
+            try {
+                const int maxRedirects = 3;
+                Uri currentUri = initialUri;
+                for (int hop = 0; ; ++hop) {
+                    var resp = await client.GetAsync(currentUri, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                    int code = (int)resp.StatusCode;
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        Uri loc = resp.Headers.Location;
+                        resp.Dispose();
+                        if (loc == null)
+                            throw new InvalidDataException($"Refused HTTP {code} redirect without Location header.");
+                        Uri nextUri = loc.IsAbsoluteUri ? loc : new Uri(currentUri, loc);
+                        ValidateDownloadUri(nextUri, allowedHosts, allowLoopbackHttp);
+                        if (hop >= maxRedirects)
+                            throw new InvalidDataException($"Refused download: exceeded maximum redirect hops ({maxRedirects}).");
+                        currentUri = nextUri;
+                        continue;
+                    }
+                    Uri finalUri = resp.RequestMessage?.RequestUri ?? currentUri;
+                    ValidateDownloadUri(finalUri, allowedHosts, allowLoopbackHttp);
+                    return resp;
+                }
+            } finally {
+                if (disposeClient) client.Dispose();
+            }
+        }
+
+        public static async Task<byte[]> DownloadBytesSafeAsync(
+            Uri url,
+            IReadOnlyCollection<string> allowedHosts,
+            long maxBytes,
+            bool allowLoopbackHttp = false,
+            HttpMessageHandler testHandler = null,
+            Func<bool> cancel = null)
+        {
+            using var resp = await SendWithSafeRedirectsAsync(url, allowedHosts, allowLoopbackHttp, testHandler).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
+                throw new InvalidDataException($"Remote response Content-Length ({resp.Content.Headers.ContentLength.Value:N0}) exceeds cap ({maxBytes:N0}).");
+            using var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buf = new byte[65536];
+            int r; long total = 0;
+            while ((r = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0) {
+                if (cancel?.Invoke() == true) throw new OperationCanceledException("Download cancelled.");
+                total += r;
+                if (total > maxBytes)
+                    throw new InvalidDataException($"Remote response exceeded byte cap ({maxBytes:N0}).");
+                ms.Write(buf, 0, r);
+            }
+            return ms.ToArray();
+        }
+
+        public static async Task DownloadFileSafeAsync(
+            Uri url,
+            string destPath,
+            IReadOnlyCollection<string> allowedHosts,
+            long maxBytes,
+            bool allowLoopbackHttp = false,
+            HttpMessageHandler testHandler = null,
+            Action<long, long?> progress = null,
+            Func<bool> cancel = null)
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
             string tmp = destPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
-                progress?.Invoke($"Downloading {Path.GetFileName(destPath)} (OpenGeodata.NRW, dl-de/zero-2.0) ...");
-                using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                using var resp = await SendWithSafeRedirectsAsync(url, allowedHosts, allowLoopbackHttp, testHandler).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
                 long? totalLen = resp.Content.Headers.ContentLength;
-                using (var src = await resp.Content.ReadAsStreamAsync())
+                if (totalLen.HasValue && totalLen.Value > maxBytes)
+                    throw new InvalidDataException($"Remote file Content-Length ({totalLen.Value:N0}) exceeds cap ({maxBytes:N0}).");
+                using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
                 using (var dst = File.Create(tmp)) {
                     var buf = new byte[131072];
                     int r; long done = 0;
-                    while ((r = await src.ReadAsync(buf, 0, buf.Length)) > 0) {
-                        await dst.WriteAsync(buf, 0, r);
+                    while ((r = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0) {
+                        if (cancel?.Invoke() == true) throw new OperationCanceledException("Download cancelled.");
                         done += r;
-                        if (totalLen.HasValue && totalLen.Value > 0 && (done % (10 * 1024 * 1024)) < buf.Length)
-                            progress?.Invoke($"Downloading {Path.GetFileName(destPath)}: {done / (1024.0 * 1024.0):F0} / {totalLen.Value / (1024.0 * 1024.0):F0} MB ...");
+                        if (done > maxBytes)
+                            throw new InvalidDataException($"Downloaded file exceeded byte cap ({maxBytes:N0}).");
+                        await dst.WriteAsync(buf, 0, r).ConfigureAwait(false);
+                        progress?.Invoke(done, totalLen);
                     }
                 }
                 File.Move(tmp, destPath, true);
@@ -366,12 +465,73 @@ namespace LigniteDesktop
             }
         }
 
+        public static string DefaultCacheDir =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_gw");
+
+        static async Task EnsureFileAsync(string url, string destPath, Action<string> progress)
+        {
+            if (File.Exists(destPath) && new FileInfo(destPath).Length > 1000) return;
+            progress?.Invoke($"Downloading {Path.GetFileName(destPath)} (OpenGeodata.NRW, dl-de/zero-2-0) ...");
+            long lastReportedMb = 0;
+            await DownloadFileSafeAsync(
+                new Uri(url), destPath, OpenGeodataNrwHosts, MaxOpenHygrisZipBytes,
+                progress: (done, totalLen) => {
+                    long mb = done / (10 * 1024 * 1024);
+                    if (totalLen.HasValue && totalLen.Value > 0 && mb > lastReportedMb) {
+                        lastReportedMb = mb;
+                        progress?.Invoke($"Downloading {Path.GetFileName(destPath)}: {done / (1024.0 * 1024.0):F0} / {totalLen.Value / (1024.0 * 1024.0):F0} MB ...");
+                    }
+                }).ConfigureAwait(false);
+        }
+
         static double ParseDeDouble(string s, double fallback = double.NaN)
         {
             if (string.IsNullOrWhiteSpace(s)) return fallback;
             s = s.Trim().Replace(',', '.');
-            return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : fallback;
+            return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : fallback;
         }
+
+        static string[] SplitDelimitedLine(string line, char sep)
+        {
+            if (line.IndexOf('"') < 0) return line.Split(sep);
+            var cols = new List<string>(48);
+            var sb = new StringBuilder(64);
+            bool inQuotes = false;
+            for (int i = 0; i < line.Length; ++i) {
+                char c = line[i];
+                if (c == '"') {
+                    if (inQuotes && i + 1 < line.Length && line[i + 1] == '"') {
+                        sb.Append('"');
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (c == sep && !inQuotes) {
+                    cols.Add(sb.ToString());
+                    sb.Clear();
+                } else {
+                    sb.Append(c);
+                }
+            }
+            cols.Add(sb.ToString());
+            return cols.ToArray();
+        }
+
+        static int FindColumnIndex(string[] header, int fallbackIdx, params string[] names)
+        {
+            if (header != null) {
+                foreach (string nm in names) {
+                    for (int i = 0; i < header.Length; ++i) {
+                        if (string.Equals(header[i].Trim().Trim('"'), nm, StringComparison.OrdinalIgnoreCase))
+                            return i;
+                    }
+                }
+            }
+            return fallbackIdx;
+        }
+
+        static string FieldAt(string[] cols, int idx) =>
+            idx >= 0 && idx < cols.Length ? cols[idx].Trim().Trim('"') : "";
 
         /// <summary>
         /// Parses OpenHygrisC station and water-level CSV streams, keeping public stations inside the given UTM 32N bounding box
@@ -382,32 +542,56 @@ namespace LigniteDesktop
             Stream waterLevelCsvStream,
             double originE, double originN, double widthM, double heightM)
         {
+            if (stationCsvStream == null || !double.IsFinite(originE) || !double.IsFinite(originN)
+                || !double.IsFinite(widthM) || !double.IsFinite(heightM) || widthM <= 0 || heightM <= 0)
+                return new List<NrwGroundwaterGauge>();
+
             var stations = new Dictionary<string, NrwGroundwaterGauge>(StringComparer.Ordinal);
             double eMin = originE, eMax = originE + widthM, nMin = originN, nMax = originN + heightM;
 
             using (var sr = new StreamReader(stationCsvStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true)) {
-                string header = sr.ReadLine();
-                if (header == null) return new List<NrwGroundwaterGauge>();
-                while (!sr.EndOfStream) {
+                string headerLine = sr.ReadLine();
+                if (headerLine == null) return new List<NrwGroundwaterGauge>();
+                string[] hdr = SplitDelimitedLine(headerLine, ';');
+                int cId = FindColumnIndex(hdr, 1, "messstelle_id");
+                int cName = FindColumnIndex(hdr, 2, "name");
+                int cE32 = FindColumnIndex(hdr, 3, "e32");
+                int cN32 = FindColumnIndex(hdr, 4, "n32");
+                int cStw = FindColumnIndex(hdr, 5, "gw_stockwerk");
+                int cHor = FindColumnIndex(hdr, 10, "gwhorizont");
+                int cFreiWstd = FindColumnIndex(hdr, 20, "freigabe_wstd");
+                int cFreiLage = FindColumnIndex(hdr, -1, "freigabe_lage");
+                int cOp = FindColumnIndex(hdr, 32, "betreiber");
+                int cFTop = FindColumnIndex(hdr, 38, "oberkante_filter_cm");
+                int cFBot = FindColumnIndex(hdr, 39, "unterkante_filter_cm");
+                int reqMin = Math.Max(Math.Max(cId, cFreiWstd), Math.Max(cE32, cN32)) + 1;
+
+                int lines = 0;
+                while (!sr.EndOfStream && ++lines <= MaxOpenHygrisLines) {
                     string line = sr.ReadLine();
                     if (string.IsNullOrWhiteSpace(line)) continue;
-                    string[] p = line.Split(';');
-                    if (p.Length < 40) continue;
-                    if (!string.Equals(p[20].Trim(), "ja", StringComparison.OrdinalIgnoreCase)) continue; // freigabe_wstd
-                    if (!double.TryParse(p[3].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double e32)) continue;
-                    if (!double.TryParse(p[4].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double n32)) continue;
+                    string[] p = SplitDelimitedLine(line, ';');
+                    if (p.Length < reqMin) continue;
+                    if (!string.Equals(FieldAt(p, cFreiWstd), "ja", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (cFreiLage >= 0) {
+                        string fl = FieldAt(p, cFreiLage);
+                        if (!string.IsNullOrEmpty(fl) && !string.Equals(fl, "ja", StringComparison.OrdinalIgnoreCase)) continue;
+                    }
+                    double e32 = ParseDeDouble(FieldAt(p, cE32));
+                    double n32 = ParseDeDouble(FieldAt(p, cN32));
+                    if (!double.IsFinite(e32) || !double.IsFinite(n32)) continue;
                     if (e32 < eMin || e32 > eMax || n32 < nMin || n32 > nMax) continue;
 
-                    string id = p[1].Trim();
+                    string id = FieldAt(p, cId);
                     if (string.IsNullOrEmpty(id)) continue;
-                    double fTopCm = ParseDeDouble(p[38]);
-                    double fBotCm = ParseDeDouble(p[39]);
+                    double fTopCm = ParseDeDouble(FieldAt(p, cFTop));
+                    double fBotCm = ParseDeDouble(FieldAt(p, cFBot));
                     stations[id] = new NrwGroundwaterGauge {
                         StationId = id,
-                        Name = p[2].Trim(),
-                        Stockwerk = p[5].Trim(),
-                        Horizon = p[10].Trim().Trim('"'),
-                        Operator = p[32].Trim(),
+                        Name = FieldAt(p, cName),
+                        Stockwerk = FieldAt(p, cStw),
+                        Horizon = FieldAt(p, cHor),
+                        Operator = FieldAt(p, cOp),
                         EastingM = e32,
                         NorthingM = n32,
                         LocalX = e32 - originE,
@@ -423,29 +607,43 @@ namespace LigniteDesktop
             if (stations.Count == 0 || waterLevelCsvStream == null) return new List<NrwGroundwaterGauge>();
 
             using (var sr = new StreamReader(waterLevelCsvStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 131072, leaveOpen: true)) {
-                string header = sr.ReadLine();
-                if (header != null) {
-                    while (!sr.EndOfStream) {
+                string headerLine = sr.ReadLine();
+                if (headerLine != null) {
+                    string[] hdr = SplitDelimitedLine(headerLine, ';');
+                    int cId = FindColumnIndex(hdr, 1, "messstelle_id");
+                    int cDate = FindColumnIndex(hdr, 3, "datum_messung");
+                    int cHead = FindColumnIndex(hdr, 6, "wasserstd_m");
+                    int cFlur = FindColumnIndex(hdr, 7, "flurabstd_m");
+                    int cGok = FindColumnIndex(hdr, 9, "gok_m");
+                    int reqMin = Math.Max(Math.Max(cId, cDate), cHead) + 1;
+                    bool fastCol1 = cId == 1;
+
+                    int lines = 0;
+                    while (!sr.EndOfStream && ++lines <= MaxOpenHygrisLines) {
                         string line = sr.ReadLine();
                         if (string.IsNullOrEmpty(line)) continue;
-                        // Fast pre-check on messstelle_id (column 1) before full Split
-                        int s1 = line.IndexOf(';');
-                        if (s1 < 0) continue;
-                        int s2 = line.IndexOf(';', s1 + 1);
-                        if (s2 < 0) continue;
-                        string id = line.Substring(s1 + 1, s2 - s1 - 1).Trim();
-                        if (!stations.TryGetValue(id, out var g)) continue;
+                        if (fastCol1 && line.IndexOf('"') < 0) {
+                            // Fast pre-check on unquoted messstelle_id (column 1) before full Split
+                            int s1 = line.IndexOf(';');
+                            if (s1 < 0) continue;
+                            int s2 = line.IndexOf(';', s1 + 1);
+                            if (s2 < 0) continue;
+                            string fastId = line.Substring(s1 + 1, s2 - s1 - 1).Trim();
+                            if (!stations.ContainsKey(fastId)) continue;
+                        }
 
-                        string[] p = line.Split(';');
-                        if (p.Length < 10) continue;
-                        string date = p[3].Trim();
-                        double head = ParseDeDouble(p[6]); // wasserstd_m (m NHN)
+                        string[] p = SplitDelimitedLine(line, ';');
+                        if (p.Length < reqMin) continue;
+                        string id = FieldAt(p, cId);
+                        if (!stations.TryGetValue(id, out var g)) continue;
+                        string date = FieldAt(p, cDate);
+                        double head = ParseDeDouble(FieldAt(p, cHead)); // wasserstd_m (m NHN)
                         if (!double.IsFinite(head)) continue;
                         if (string.CompareOrdinal(date, g.LatestDate) >= 0) {
                             g.LatestDate = date;
                             g.ObservedHeadZ = head;
-                            double flur = ParseDeDouble(p[7]);
-                            double gok = ParseDeDouble(p[9]);
+                            double flur = ParseDeDouble(FieldAt(p, cFlur));
+                            double gok = ParseDeDouble(FieldAt(p, cGok));
                             if (double.IsFinite(flur)) g.DepthBelowGroundM = flur;
                             if (double.IsFinite(gok)) g.GroundZ = gok;
                         }
@@ -490,6 +688,8 @@ namespace LigniteDesktop
                 var eSt = zSt.Entries.FirstOrDefault(e => e.FullName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
                 var eLv = zLv.Entries.FirstOrDefault(e => e.FullName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
                 if (eSt == null || eLv == null) return new List<NrwGroundwaterGauge>();
+                if (eSt.Length > MaxOpenHygrisUncompressedBytes || eLv.Length > MaxOpenHygrisUncompressedBytes)
+                    throw new InvalidDataException($"OpenHygrisC CSV entry exceeds uncompressed safety cap ({MaxOpenHygrisUncompressedBytes:N0} bytes).");
                 using var sSt = eSt.Open();
                 using var sLv = eLv.Open();
                 var list = ParseOpenHygrisC(sSt, sLv, store.OriginEasting, store.OriginNorthing, store.WidthMetres, store.HeightMetres);
@@ -549,13 +749,16 @@ namespace LigniteDesktop
         /// <summary> Samples the 3D Darcy head field at (x, y, z): exact vertical column trilinear interpolation when stratified, else sharp IDW^4. </summary>
         public static double SampleDarcyHead3D(DarcyResult darcy, double x, double y, double z, StratifiedDarcyResult stratified = null)
         {
-            if (stratified != null && stratified.Darcy?.HeadM != null && stratified.Darcy.Mesh != null) {
+            if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z))
+                return double.NaN;
+            if (stratified != null && stratified.Darcy?.HeadM != null && stratified.Darcy.Mesh != null
+                && stratified.Nx >= 1 && stratified.Ny >= 1 && stratified.Nz >= 1) {
                 int nx = stratified.Nx, ny = stratified.Ny, nz = stratified.Nz;
                 int sx = nx + 1, sy = ny + 1;
                 double fx = Math.Clamp(x / Math.Max(1.0, stratified.WidthM) * nx, 0.0, nx);
                 double fy = Math.Clamp(y / Math.Max(1.0, stratified.HeightM) * ny, 0.0, ny);
-                int ix0 = Math.Min(nx - 1, (int)Math.Floor(fx)), ix1 = ix0 + 1;
-                int iy0 = Math.Min(ny - 1, (int)Math.Floor(fy)), iy1 = iy0 + 1;
+                int ix0 = Math.Clamp((int)Math.Floor(fx), 0, nx - 1), ix1 = ix0 + 1;
+                int iy0 = Math.Clamp((int)Math.Floor(fy), 0, ny - 1), iy1 = iy0 + 1;
                 double tx = fx - ix0, ty = fy - iy0;
                 var verts = stratified.Darcy.Mesh.Vertices;
                 var heads = stratified.Darcy.HeadM;
@@ -692,6 +895,11 @@ namespace LigniteDesktop
             bool useShallowInfiltrationRim = true)
         {
             var built = BuildStratifiedProblem(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim);
+            return SolveStratifiedDarcyFromBuilt(built);
+        }
+
+        static StratifiedDarcyResult SolveStratifiedDarcyFromBuilt(StratifiedProblemData built)
+        {
             var outRes = built.Result;
             var darcy = outRes.Darcy;
             if (built.Mesh == null) return outRes;
@@ -791,7 +999,7 @@ namespace LigniteDesktop
             // Initial head: for post-2030 rebound, start from the active dewatered steady-state; otherwise start from undisturbed storey heads.
             double[] hInit;
             if (post2030Rebound) {
-                var steady = SolveStratifiedDarcy(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim);
+                var steady = SolveStratifiedDarcyFromBuilt(built);
                 hInit = steady.Darcy.Ok && steady.Darcy.HeadM != null && steady.Darcy.HeadM.Length == n
                     ? (double[])steady.Darcy.HeadM.Clone()
                     : (double[])built.InitialUndisturbedHead.Clone();
@@ -1423,8 +1631,8 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Runs a deterministic 6-scenario hydrogeological sensitivity sweep (varying K_sand, K_clay, Erftsprung fault barrier,
-        /// and pumping rate) against real NRW monitoring gauges.
+        /// Runs a deterministic 7-scenario hydrogeological sensitivity sweep (varying K_sand, K_clay, Erftsprung fault barrier,
+        /// shallow infiltration rim, and pumping rate) against real NRW monitoring gauges.
         /// </summary>
         public static GroundwaterSensitivityReport RunSensitivitySweep(
             DgmTileStore store,
@@ -1520,6 +1728,80 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Priority-floods outward from the deepest central pit cell to identify the closed pit basin and its natural spill saddle,
+        /// so upper benches below the target lake level are included while unrelated low exterior plains are excluded.
+        /// </summary>
+        static (List<double> PitCellZ, double CellAreaM2, double FloorZ, double SpillZ) SampleClosedPitBasinCells(
+            DgmTileStore store, double targetLakeZ, int gridN = 128)
+        {
+            int n = Math.Clamp(gridN, 16, 200);
+            int stride = n + 1;
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var z = new double[stride * stride];
+            var contain = new double[stride * stride];
+            Array.Fill(contain, double.PositiveInfinity);
+
+            int iMin = Math.Max(1, (int)Math.Round(n * 0.15)), iMax = Math.Min(n - 1, (int)Math.Round(n * 0.85));
+            int jMin = Math.Max(1, (int)Math.Round(n * 0.15)), jMax = Math.Min(n - 1, (int)Math.Round(n * 0.85));
+            int seedI = n / 2, seedJ = n / 2;
+            double floorZ = double.PositiveInfinity;
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    double zs = store.SampleHeight(x, y);
+                    z[j * stride + i] = zs;
+                    if (i >= iMin && i <= iMax && j >= jMin && j <= jMax && zs < floorZ) {
+                        floorZ = zs; seedI = i; seedJ = j;
+                    }
+                }
+            }
+
+            var visited = new bool[stride * stride];
+            var pq = new PriorityQueue<int, double>();
+            int seedIdx = seedJ * stride + seedI;
+            visited[seedIdx] = true;
+            pq.Enqueue(seedIdx, z[seedIdx]);
+
+            double waterMark = z[seedIdx];
+            double spillZ = store.ZRef;
+            int[] di = { -1, 1, 0, 0 };
+            int[] dj = { 0, 0, -1, 1 };
+            while (pq.Count > 0) {
+                int cur = pq.Dequeue();
+                int ci = cur % stride, cj = cur / stride;
+                if (z[cur] > waterMark) waterMark = z[cur];
+                contain[cur] = waterMark;
+                if (ci == 0 || ci == n || cj == 0 || cj == n) {
+                    spillZ = waterMark;
+                    break;
+                }
+                for (int d = 0; d < 4; ++d) {
+                    int ni = ci + di[d], nj = cj + dj[d];
+                    if (ni < 0 || ni > n || nj < 0 || nj > n) continue;
+                    int nk = nj * stride + ni;
+                    if (visited[nk]) continue;
+                    visited[nk] = true;
+                    pq.Enqueue(nk, z[nk]);
+                }
+            }
+
+            double capZ = Math.Min(targetLakeZ, spillZ - 0.15);
+            double cellArea = (w / n) * (h / n);
+            var pitCellZ = new List<double>();
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    int k = j * stride + i;
+                    if (contain[k] < capZ && z[k] < capZ) pitCellZ.Add(z[k]);
+                }
+            }
+            return (pitCellZ, cellArea, floorZ, spillZ);
+        }
+
+        static double SanitizeFinite(double value, double fallback, double min, double max) =>
+            double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+
+        /// <summary>
         /// Evaluates indicative hydro-economic pumping energy and multi-phase lifecycle costs (Active -> Post-2030 Transition Rebound
         /// -> Long-Term Erftaue Management + Rhine Pipeline Lake-Filling) directly from solved 3D stratified Darcy heads and pit volume.
         /// NON-CERTIFIED / indicative demo estimate only.
@@ -1537,8 +1819,12 @@ namespace LigniteDesktop
             double pitLakeTargetZ = 65.0)
         {
             water ??= new PlanWater();
-            double eta = Math.Clamp(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.1, 1.0);
-            double price = Math.Clamp(electricityEurPerKWh, 0.01, 2.0);
+            double eta = SanitizeFinite(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.70, 0.1, 1.0);
+            double price = SanitizeFinite(electricityEurPerKWh, 0.14, 0.01, 2.0);
+            rhineFeeEurPerM3 = SanitizeFinite(rhineFeeEurPerM3, 0.08, 0.0, 10.0);
+            erftaueLongTermMm3PerYr = SanitizeFinite(erftaueLongTermMm3PerYr, 90.0, 0.0, 2000.0);
+            erftaueLiftM = SanitizeFinite(erftaueLiftM, 45.0, 0.0, 500.0);
+            pitLakeTargetZ = SanitizeFinite(pitLakeTargetZ, 65.0, -500.0, 500.0);
             var rep = new HydroEconomicReport {
                 PumpEfficiency = eta,
                 ElectricityEurPerKWh = price,
@@ -1612,18 +1898,12 @@ namespace LigniteDesktop
             // Phase 3: Long-Term Erftaue Groundwater Management (post-filling)
             rep.Phases.Add(BuildPhase("3. Long-Term Erftaue Management", erftaueLongTermMm3PerYr, erftaueLiftM, 0.0, 0.0));
 
-            // Pit Lake volume below +65 m NHN inside the excavated pit basin (100 m coarse integration)
+            // Pit Lake volume below target level inside the closed excavated pit basin (priority-flood contained, includes upper benches)
+            var (basinCells, basinCellA, _, basinSpillZ) = SampleClosedPitBasinCells(store, pitLakeTargetZ, gridN: 128);
+            double effTargetZ = Math.Min(pitLakeTargetZ, basinSpillZ - 0.15);
             double volM3 = 0.0;
-            const double stepM = 100.0;
-            double cellA = stepM * stepM;
-            for (double y = stepM * 0.5; y < store.HeightMetres; y += stepM) {
-                for (double x = stepM * 0.5; x < store.WidthMetres; x += stepM) {
-                    double z = store.SampleHeight(x, y);
-                    // Only count excavated pit depression (excludes northern plain sitting naturally at 55-65 m NHN)
-                    if (z < rimRefZ - 45.0 && z < pitLakeTargetZ)
-                        volM3 += (pitLakeTargetZ - z) * cellA;
-                }
-            }
+            for (int i = 0; i < basinCells.Count; ++i)
+                volM3 += Math.Max(0.0, effTargetZ - basinCells[i]) * basinCellA;
             rep.PitLakeVolumeBillionM3 = volM3 / 1e9;
             rep.RhineFillYearsAt100Mm3Yr = rep.PitLakeVolumeBillionM3 * 1000.0 / 100.0;
             rep.RhineWaterFeeTotalMEur = (volM3 * rhineFeeEurPerM3) / 1e6;
@@ -1651,6 +1931,11 @@ namespace LigniteDesktop
             int nx = 22,
             int ny = 22)
         {
+            targetLakeZ = SanitizeFinite(targetLakeZ, 65.0, -400.0, 400.0);
+            rhineInflowMm3PerYr = SanitizeFinite(rhineInflowMm3PerYr, 100.0, 0.0, 2000.0);
+            totalYears = SanitizeFinite(totalYears, 40.0, 1.0, 200.0);
+            electricityEurPerKWh = SanitizeFinite(electricityEurPerKWh, 0.14, 0.01, 2.0);
+            rhineFeeEurPerM3 = SanitizeFinite(rhineFeeEurPerM3, 0.08, 0.0, 10.0);
             var rep = new CoupledLakeFillingReport {
                 TargetLakeZ = targetLakeZ,
                 RhineInflowMm3PerYr = rhineInflowMm3PerYr,
@@ -1661,13 +1946,13 @@ namespace LigniteDesktop
             };
             if (store == null || store.Tiles == null) return rep;
             water ??= new PlanWater();
-            double eta = Math.Clamp(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.1, 1.0);
+            double eta = SanitizeFinite(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.70, 0.1, 1.0);
 
             var swAll = System.Diagnostics.Stopwatch.StartNew();
             var built = BuildStratifiedProblem(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim: true);
             if (built.Mesh == null) return rep;
 
-            var steady = SolveStratifiedDarcy(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim: true);
+            var steady = SolveStratifiedDarcyFromBuilt(built);
             if (!steady.Darcy.Ok || steady.Darcy.HeadM == null) return rep;
 
             double rimRefZ = built.ShallowHead + (water.WaterTableDepthM > 0 ? water.WaterTableDepthM : 12.0);
@@ -1675,21 +1960,15 @@ namespace LigniteDesktop
             int n = built.Mesh.Vertices.Count;
             rep.TetCount = built.Mesh.Tets.Count;
 
-            // 1. Precompute hypsometric curve V(z) and A(z) of the excavated pit basin (minPitZ .. targetLakeZ in 2 m slices)
-            double zMinBasin = Math.Floor(built.MinPitZ);
-            int nSlices = Math.Max(10, (int)Math.Ceiling((targetLakeZ - zMinBasin) / 2.0));
-            double dzSlice = (targetLakeZ - zMinBasin) / nSlices;
+            // 1. Precompute closed-basin hypsometric curve V(z) and A(z) (minPitZ .. effTargetZ, bounded slice count)
+            var (pitCellZ, cellArea, basinFloorZ, basinSpillZ) = SampleClosedPitBasinCells(store, targetLakeZ, gridN: 128);
+            double zMinBasin = Math.Floor(Math.Min(built.MinPitZ, basinFloorZ));
+            double effTargetZ = Math.Clamp(Math.Min(targetLakeZ, basinSpillZ - 0.15), zMinBasin + 1.0, zMinBasin + 2000.0);
+            rep.TargetLakeZ = effTargetZ;
+            int nSlices = Math.Clamp((int)Math.Ceiling((effTargetZ - zMinBasin) / 2.0), 10, 1000);
+            double dzSlice = (effTargetZ - zMinBasin) / nSlices;
             var sliceVol = new double[nSlices + 1];
             var sliceArea = new double[nSlices + 1];
-            double gridStep = Math.Clamp(Math.Min(store.WidthMetres, store.HeightMetres) / 160.0, 20.0, 100.0);
-            double cellArea = gridStep * gridStep;
-            var pitCellZ = new List<double>();
-            for (double y = gridStep * 0.5; y < store.HeightMetres; y += gridStep) {
-                for (double x = gridStep * 0.5; x < store.WidthMetres; x += gridStep) {
-                    double z = store.SampleHeight(x, y);
-                    if (z < rimRefZ - 45.0 && z < targetLakeZ) pitCellZ.Add(z);
-                }
-            }
             for (int k = 0; k <= nSlices; ++k) {
                 double zl = zMinBasin + k * dzSlice;
                 double v = 0.0, a = 0.0;
@@ -1708,7 +1987,7 @@ namespace LigniteDesktop
             (double zLake, double areaM2) LevelForVolume(double volM3)
             {
                 if (volM3 <= 0.0) return (zMinBasin, 0.0);
-                if (volM3 >= totalBasinVolM3) return (targetLakeZ, sliceArea[nSlices]);
+                if (volM3 >= totalBasinVolM3) return (effTargetZ, sliceArea[nSlices]);
                 int lo = 0, hi = nSlices;
                 while (hi - lo > 1) {
                     int mid = (lo + hi) >> 1;
@@ -1785,11 +2064,12 @@ namespace LigniteDesktop
                 }
                 double PoreFn(double x, double y, double z)
                 {
-                    // Excess seepage pore pressure above external lake level (when curLakeZ < z, equals full phreatic head above slip base z;
-                    // when fully submerged in hydrostatic equilibrium h <= curLakeZ, excess seepage head drops to 0 as external lake water stabilizes the face).
+                    // Excess seepage pore pressure above external lake level: when curLakeZ < z, equals full phreatic head above slip base z;
+                    // when submerged (curLakeZ >= z), hydrostatic equilibrium h <= curLakeZ gives 0 excess head while artesian hRaw > curLakeZ still registers.
                     double zt = ZTop(x, y);
                     double hRaw = SampleDarcyHead3D(curStrat.Darcy, x, y, z, curStrat);
-                    double hCap = Math.Min(Math.Max(zt - 1.5, curLakeZ), double.IsFinite(hRaw) ? hRaw : zt - 2.0);
+                    double hVal = double.IsFinite(hRaw) ? hRaw : zt - 2.0;
+                    double hCap = curLakeZ > zt ? hVal : Math.Min(zt - 1.5, hVal);
                     double refZ = Math.Max(z, curLakeZ);
                     return 9.81 * Math.Max(0.0, hCap - refZ);
                 }
@@ -2051,6 +2331,24 @@ namespace LigniteDesktop
             int nx = 22,
             int ny = 22)
         {
+            return RankWellDispatchValueInternal(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, electricityEurPerKWh, nx, ny, out _);
+        }
+
+        static WellDispatchReport RankWellDispatchValueInternal(
+            DgmTileStore store,
+            PlanWater water,
+            IReadOnlyList<NrwGroundwaterGauge> gauges,
+            double kSand,
+            double kClay,
+            double kCoal,
+            bool useFaultBarrier,
+            double electricityEurPerKWh,
+            int nx,
+            int ny,
+            out StratifiedDarcyResult baselineSteady)
+        {
+            baselineSteady = null;
+            electricityEurPerKWh = SanitizeFinite(electricityEurPerKWh, 0.14, 0.01, 2.0);
             var rep = new WellDispatchReport { ElectricityEurPerKWh = electricityEurPerKWh };
             if (store == null || store.Tiles == null || water == null || water.Wells.Count == 0) return rep;
 
@@ -2058,11 +2356,12 @@ namespace LigniteDesktop
             var built = BuildStratifiedProblem(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim: true);
             if (built.Mesh == null) return rep;
 
-            var steady = SolveStratifiedDarcy(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim: true);
+            var steady = SolveStratifiedDarcyFromBuilt(built);
             if (!steady.Darcy.Ok || steady.Darcy.HeadM == null) return rep;
+            baselineSteady = steady;
 
             int n = built.Mesh.Vertices.Count;
-            double eta = Math.Clamp(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.1, 1.0);
+            double eta = SanitizeFinite(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.70, 0.1, 1.0);
             var rows = DarcyGroundwater.AssembleDarcyMatrix(built.Mesh, built.TetK, 0.0, out _);
 
             // Pin the baseline Dirichlet + active seepage nodes and factorize K_free ONCE (< 150 ms)
@@ -2089,11 +2388,23 @@ namespace LigniteDesktop
             }
             if (!chol.Factorize()) return rep;
 
+            // Precompute exact seepage-flux linear functional weights once (replaces O(W * NNZ) full-matrix scans with O(freeCount) dot product)
+            var activeSeepSet = new HashSet<int>(activeSeepVids);
+            var seepFreeWeight = new double[freeCount];
+            for (int r = 0; r < n; ++r) {
+                bool rSeep = activeSeepSet.Contains(r);
+                foreach (var kv in rows[r]) {
+                    int c = kv.Key;
+                    double v = kv.Value;
+                    if (rSeep && freeIdx[c] >= 0) seepFreeWeight[freeIdx[c]] += -v;
+                    if (c != r && activeSeepSet.Contains(c) && freeIdx[r] >= 0) seepFreeWeight[freeIdx[r]] += -v;
+                }
+            }
+
             // Rebuild each individual well's nodal extraction vector and solve K * dh = +q_well_i (exact response to shutting well i off!)
             int sx = built.Sx, sz = built.Sz, nz = built.Nz;
             double wM = store.WidthMetres, hSpan = store.HeightMetres;
             var stencil = new (int dx, int dy, double wt)[] { (0, 0, 0.50), (-1, 0, 0.125), (1, 0, 0.125), (0, -1, 0.125), (0, 1, 0.125) };
-            var activeSeepSet = new HashSet<int>(activeSeepVids);
 
             for (int wi = 0; wi < water.Wells.Count; ++wi) {
                 double qH = MineWater.EffectiveWellRateM3PerH(water, wi);
@@ -2138,20 +2449,9 @@ namespace LigniteDesktop
                 var dhFree = new double[freeCount];
                 chol.Solve(rhs, dhFree);
 
-                // Compute exact extra seepage entering the pit wall when well wi is shut off: dFlux = K * dh at activeSeep nodes
-                var dh = new double[n];
-                for (int i = 0; i < n; ++i) dh[i] = freeIdx[i] >= 0 ? dhFree[freeIdx[i]] : 0.0;
-
+                // Compute exact extra seepage entering the pit wall when well wi is shut off: dFlux = seepFreeWeight · dhFree
                 double extraSeepS = 0.0;
-                for (int r = 0; r < n; ++r) {
-                    bool rSeep = activeSeepSet.Contains(r);
-                    foreach (var kv in rows[r]) {
-                        int c = kv.Key;
-                        double v = kv.Value;
-                        if (rSeep) extraSeepS += -v * dh[c];
-                        if (c != r && activeSeepSet.Contains(c)) extraSeepS += -v * dh[r];
-                    }
-                }
+                for (int fi = 0; fi < freeCount; ++fi) extraSeepS += seepFreeWeight[fi] * dhFree[fi];
                 extraSeepS = Math.Clamp(extraSeepS, 0.0, qS);
                 double extraSeepMm3Yr = extraSeepS * 86400.0 * 365.25 / 1e6;
 
@@ -2163,7 +2463,10 @@ namespace LigniteDesktop
                 double costMEur = eGWh * electricityEurPerKWh;
 
                 double ddLev = 0.0;
-                foreach (var (vid, wt) in weightedHits) ddLev += dh[vid] * (wt / wSum);
+                foreach (var (vid, wt) in weightedHits) {
+                    int fi = freeIdx[vid];
+                    if (fi >= 0) ddLev += dhFree[fi] * (wt / wSum);
+                }
 
                 rep.Wells.Add(new WellDispatchRankRow {
                     WellIndex = wi,
@@ -2182,8 +2485,11 @@ namespace LigniteDesktop
                 });
             }
 
-            // Rank from highest pit-seepage prevention per kWh (Essential 24/7) to lowest (Peak-Curtail / Early-Retire)
-            rep.Wells.Sort((a, b) => b.SeepageM3PerKWh.CompareTo(a.SeepageM3PerKWh));
+            // Rank from highest pit-seepage prevention per kWh (Essential 24/7) to lowest (Peak-Curtail / Early-Retire) with deterministic WellIndex tie-breaker
+            rep.Wells.Sort((a, b) => {
+                int cmp = b.SeepageM3PerKWh.CompareTo(a.SeepageM3PerKWh);
+                return cmp != 0 ? cmp : a.WellIndex.CompareTo(b.WellIndex);
+            });
             int nw = rep.Wells.Count;
             int cutLow = Math.Max(1, (int)Math.Round(nw * 0.20));
             for (int i = 0; i < nw; ++i) {
@@ -2220,14 +2526,16 @@ namespace LigniteDesktop
             int nx = 22,
             int ny = 22)
         {
-            var rep = new OptimalDispatchComparisonReport { CurtailFraction = Math.Clamp(curtailFraction, 0.05, 0.50) };
+            curtailFraction = SanitizeFinite(curtailFraction, 0.20, 0.05, 0.50);
+            electricityEurPerKWh = SanitizeFinite(electricityEurPerKWh, 0.14, 0.01, 2.0);
+            var rep = new OptimalDispatchComparisonReport { CurtailFraction = curtailFraction };
             if (store == null || store.Tiles == null || water == null || water.Wells.Count < 2) return rep;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            double eta = Math.Clamp(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.1, 1.0);
+            double eta = SanitizeFinite(water.PumpEfficiency > 0.05 ? water.PumpEfficiency : 0.70, 0.70, 0.1, 1.0);
 
-            var ranking = RankWellDispatchValue(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, electricityEurPerKWh, nx, ny);
-            if (ranking.Wells.Count < 2) return rep;
+            var ranking = RankWellDispatchValueInternal(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, electricityEurPerKWh, nx, ny, out var beforeStrat);
+            if (ranking.Wells.Count < 2 || beforeStrat == null) return rep;
 
             int nCurtail = Math.Clamp((int)Math.Round(ranking.Wells.Count * rep.CurtailFraction), 1, ranking.Wells.Count - 1);
             var curtailRows = ranking.Wells.Skip(ranking.Wells.Count - nCurtail).ToList();
@@ -2238,8 +2546,6 @@ namespace LigniteDesktop
                 rep.CurtailedWellNames.Add(r.Name);
                 rep.LinearPredictedExtraSeepageMm3PerYr += r.SeepageInterceptedMm3PerYr;
             }
-
-            var beforeStrat = SolveStratifiedDarcy(store, water, gauges, kSand, kClay, kCoal, useFaultBarrier, nx, ny, useShallowInfiltrationRim: true);
             var waterAfter = new PlanWater {
                 WaterTableDepthM = water.WaterTableDepthM,
                 PitMinDepthM = water.PitMinDepthM,
@@ -2326,6 +2632,11 @@ namespace LigniteDesktop
             double submergedInflowSulfateMgPerL = 650.0,
             double euLimitMgPerL = 250.0)
         {
+            rhineSulfateMgPerL = SanitizeFinite(rhineSulfateMgPerL, 60.0, 0.0, 5000.0);
+            spoilSeepSulfateMgPerL = SanitizeFinite(spoilSeepSulfateMgPerL, 1400.0, 0.0, 20000.0);
+            spoilSeepIronMgPerL = SanitizeFinite(spoilSeepIronMgPerL, 55.0, 0.0, 5000.0);
+            submergedInflowSulfateMgPerL = SanitizeFinite(submergedInflowSulfateMgPerL, 650.0, 0.0, 20000.0);
+            euLimitMgPerL = SanitizeFinite(euLimitMgPerL, 250.0, 1.0, 10000.0);
             var rep = new SulfateTransportReport {
                 RhineSulfateMgPerL = rhineSulfateMgPerL,
                 SpoilSeepSulfateMgPerL = spoilSeepSulfateMgPerL,
@@ -2404,6 +2715,7 @@ namespace LigniteDesktop
             double meanTariffEurPerKWh = 0.14,
             double[] customHourlyPrices24 = null)
         {
+            meanTariffEurPerKWh = SanitizeFinite(meanTariffEurPerKWh, 0.14, 0.01, 2.0);
             var rep = new EpexDispatchReport { MeanTariffEurPerKWh = meanTariffEurPerKWh };
             if (ranking == null || ranking.Wells.Count == 0) return rep;
 
@@ -2414,7 +2726,7 @@ namespace LigniteDesktop
                 1.25, 1.62, 1.75, 1.68, 1.42, 1.15, 0.92, 0.74
             };
             var prices = new double[24];
-            if (customHourlyPrices24 != null && customHourlyPrices24.Length == 24) {
+            if (customHourlyPrices24 != null && customHourlyPrices24.Length == 24 && customHourlyPrices24.All(double.IsFinite)) {
                 Array.Copy(customHourlyPrices24, prices, 24);
                 rep.MeanTariffEurPerKWh = prices.Average();
             } else {
@@ -2492,7 +2804,8 @@ namespace LigniteDesktop
                 var p = water.Pumps.FirstOrDefault(pm => pm.WellIndex == i);
                 double cap = p != null ? p.CapacityM3PerH : w.QM3PerH;
                 bool en = p == null || p.Enabled;
-                string safeName = (w.Name ?? $"Well_{i + 1:D2}").Replace(',', '_');
+                string safeName = (w.Name ?? $"Well_{i + 1:D2}")
+                    .Replace(',', '_').Replace(';', '_').Replace('\r', ' ').Replace('\n', ' ').Trim();
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "{0},{1:F1},{2:F1},{3:F1},{4:F1},{5:F1},{6:F1},{7:F1},{8:F1},{9:F1},{10}",
                     safeName, ox + w.X, oy + w.Y, w.X, w.Y, w.DepthM, w.ScreenTopM, w.ScreenBottomM, w.QM3PerH, cap, en ? "1" : "0"));
@@ -2503,6 +2816,15 @@ namespace LigniteDesktop
         /// <summary>Imports a well schedule from CSV (supporting either local_x/local_y or UTM32 easting/northing; capped at PlanWater's 20-well limit).</summary>
         public static (List<WaterWell> Wells, List<WaterPump> Pumps) ImportWellsFromCsv(DgmTileStore store, string csvText)
         {
+            return ImportWellsFromCsv(store, csvText, out _, out _);
+        }
+
+        /// <summary>Imports a well schedule from CSV and reports how many valid rows were truncated by the 20-well limit or skipped as malformed.</summary>
+        public static (List<WaterWell> Wells, List<WaterPump> Pumps) ImportWellsFromCsv(
+            DgmTileStore store, string csvText, out int truncatedCount, out int skippedCount)
+        {
+            truncatedCount = 0;
+            skippedCount = 0;
             var wells = new List<WaterWell>();
             var pumps = new List<WaterPump>();
             if (string.IsNullOrWhiteSpace(csvText)) return (wells, pumps);
@@ -2513,7 +2835,7 @@ namespace LigniteDesktop
             if (lines.Length < 2) return (wells, pumps);
 
             char sep = lines[0].Contains(';') && !lines[0].Contains(',') ? ';' : ',';
-            var hdr = lines[0].Split(sep).Select(h => h.Trim().ToLowerInvariant()).ToArray();
+            var hdr = SplitDelimitedLine(lines[0], sep).Select(h => h.Trim().Trim('"').ToLowerInvariant()).ToArray();
             int Col(params string[] names)
             {
                 foreach (var n in names) {
@@ -2537,19 +2859,20 @@ namespace LigniteDesktop
             static double ParseD(string[] f, int idx, double fb)
             {
                 if (idx < 0 || idx >= f.Length) return fb;
-                return double.TryParse(f[idx].Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : fb;
+                return double.TryParse(f[idx].Trim().Trim('"').Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v) ? v : fb;
             }
 
-            for (int li = 1; li < lines.Length && wells.Count < 20; ++li) {
-                var f = lines[li].Split(sep);
-                if (f.Length < 3) continue;
+            for (int li = 1; li < lines.Length; ++li) {
+                var f = SplitDelimitedLine(lines[li], sep);
+                if (f.Length < 3) { skippedCount++; continue; }
                 double lx = double.NaN, ly = double.NaN;
                 if (iLx >= 0 && iLy >= 0) { lx = ParseD(f, iLx, double.NaN); ly = ParseD(f, iLy, double.NaN); }
                 if ((!double.IsFinite(lx) || !double.IsFinite(ly)) && iEast >= 0 && iNorth >= 0) {
                     lx = ParseD(f, iEast, double.NaN) - ox;
                     ly = ParseD(f, iNorth, double.NaN) - oy;
                 }
-                if (!double.IsFinite(lx) || !double.IsFinite(ly)) continue;
+                if (!double.IsFinite(lx) || !double.IsFinite(ly)) { skippedCount++; continue; }
+                if (wells.Count >= 20) { truncatedCount++; continue; }
                 lx = Math.Clamp(lx, 0.0, Math.Max(1.0, maxX));
                 ly = Math.Clamp(ly, 0.0, Math.Max(1.0, maxY));
 
@@ -2558,8 +2881,8 @@ namespace LigniteDesktop
                 double sBot = Math.Clamp(ParseD(f, iBot, Math.Min(depth - 5.0, 300.0)), sTop + 5.0, depth);
                 double qH = Math.Clamp(ParseD(f, iQ, 1200.0), 0.0, 10000.0);
                 double cap = Math.Max(qH, ParseD(f, iCap, Math.Ceiling(qH * 1.15 / 50.0) * 50.0));
-                bool en = iEn < 0 || iEn >= f.Length || (f[iEn].Trim() != "0" && !f[iEn].Trim().Equals("false", StringComparison.OrdinalIgnoreCase));
-                string name = iName >= 0 && iName < f.Length && !string.IsNullOrWhiteSpace(f[iName]) ? f[iName].Trim() : $"ImpWell_{wells.Count + 1:D2}";
+                bool en = iEn < 0 || iEn >= f.Length || (f[iEn].Trim().Trim('"') != "0" && !f[iEn].Trim().Trim('"').Equals("false", StringComparison.OrdinalIgnoreCase));
+                string name = iName >= 0 && iName < f.Length && !string.IsNullOrWhiteSpace(f[iName]) ? f[iName].Trim().Trim('"') : $"ImpWell_{wells.Count + 1:D2}";
 
                 int wi = wells.Count;
                 wells.Add(new WaterWell { Name = name, X = lx, Y = ly, DepthM = depth, ScreenTopM = sTop, ScreenBottomM = sBot, QM3PerH = qH, StartDay = -365.0 });

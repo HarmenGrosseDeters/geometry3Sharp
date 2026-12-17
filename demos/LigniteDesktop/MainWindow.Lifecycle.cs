@@ -58,7 +58,8 @@ namespace LigniteDesktop
                 double wedgeZ = step?.WedgeLevelZ ?? _lastLifecycleReport.PitFloorZ;
                 double finalZ = _lastLifecycleReport.Lake?.FinalLevelZ ?? _lastLifecycleReport.EquilibriumLakeZ;
                 if (PitLakeYearLabelText != null)
-                    PitLakeYearLabelText.Text = $"Year {yr} · Water {levelZ:F1} m · Backfill {wedgeZ:F1} m NHN ({(step?.WedgeVolumePlacedM3 ?? 0.0) / 1e6:F0} Mm³)";
+                    PitLakeYearLabelText.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiStrings.Get("PitLakeYearDetailFmt"), yr, levelZ, wedgeZ, (step?.WedgeVolumePlacedM3 ?? 0.0) / 1e6);
                 Viewport.SetPitLake(MineLifecycleEvaluator.BuildPitLakeSurface(_store, levelZ, gridN: 160));
                 Viewport.ShowPitLake = true;
                 if (showBackfill) {
