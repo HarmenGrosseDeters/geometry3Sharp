@@ -573,11 +573,12 @@ namespace LigniteDesktop
                     if (!TransferStations.Any(t => Vector2.DistanceSquared(t, pt) < 400f))
                         TransferStations.Add(pt);
                 }
-            }            RegisterProtectedBelts(store);
-            PlanHeights(store);
+            }            store.StandsChanged = () => PlanHeights(store);
+            PlanHeights(store);   // the plan comes from the ground as it is before any belt is graded
+            RegisterProtectedBelts(store);
         }
 
-        /// <summary> The height plan of the ground belts as it was when the topology was built (shadow: nothing is graded from it yet), null without a terrain </summary>
+        /// <summary> The height plan of the ground belts, made on the ground before the first belt was graded (shadow: nothing is graded from it yet), null without a terrain </summary>
         public NetworkPlan.Result HeightPlan { get; private set; }
         void PlanHeights(DgmTileStore store)
         {
@@ -586,6 +587,8 @@ namespace LigniteDesktop
             var belts = new List<(string, IReadOnlyList<Vector2>)>();
             foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
             HeightPlan = NetworkPlan.Plan(store, belts);
+            store.ClearBeltPlans();
+            if (TerrainPlanner.UseNetworkPlan && HeightPlan.Feasible) foreach (var kv in HeightPlan.Profiles) store.SetBeltPlan(kv.Key, kv.Value.z);
         }
 
         /// <summary>

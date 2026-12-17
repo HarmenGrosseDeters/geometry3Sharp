@@ -3818,6 +3818,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ABeltWithAPlan_IsGradedToThePlan_AndRepairedToItNotToTheDamagedGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            bool old = TerrainPlanner.UseNetworkPlan;
+            try {
+                TerrainPlanner.UseNetworkPlan = true;
+                st.SetBeltPlan(a.Item2, z);
+                TerrainPlanner.GradeBeltLine(st, a.Item2);
+                // mid-line samples (away from the 6 m corridor ends) lie at the planned height
+                for (int i = 1; i < pts.Count - 1; ++i) Assert.InRange(st.SampleHeight(pts[i].X, pts[i].Y), z[i] - 0.6, z[i] + 0.6);
+                // the ground is damaged (dug 6 m down at one sample), the repair brings the line back to the plan, not to the damaged ground
+                int k = pts.Count / 2;
+                double before = st.SampleHeight(pts[k].X, pts[k].Y);
+                TerrainPlanner.GradeBeltLine(st, a.Item2);
+                Assert.Equal(before, st.SampleHeight(pts[k].X, pts[k].Y), 1);
+            } finally { TerrainPlanner.UseNetworkPlan = old; }
+        }
+
+        [Fact]
         public void AStandOnTheBelt_PinsTheProfileToTheStandLevel()
         {
             var st = MineTestTerrain.TerracedPit(1);

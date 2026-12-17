@@ -397,8 +397,10 @@ namespace LigniteDesktop
         readonly Dictionary<string, (Vector2 c, double r, double z)> _standDiscs = new Dictionary<string, (Vector2 c, double r, double z)>();
         /// <summary> the machine <paramref name="owner"/> stands level on this disc until it registers another; belt grading leaves the disc alone </summary>
         public const double StandPinMarginM = 17.0;
-        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
-        public void ClearStandDisc(string owner) { if (owner != null) _standDiscs.Remove(owner); }
+        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) { _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); StandsChanged?.Invoke(); } }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
+        public void ClearStandDisc(string owner) { if (owner != null && _standDiscs.Remove(owner)) StandsChanged?.Invoke(); }
+        /// <summary> raised when a stand disc is set or cleared: the belt network plans its heights again (stand levels are pins of the plan) </summary>
+        public Action StandsChanged { get; set; }
         bool InStandDisc(double x, double y) => StandLevelAt(x, y, out _);
         /// <summary> true where a machine stands on a level stand; <paramref name="z"/> is the level of that stand (a belt crossing it runs at this height) </summary>
         public bool StandLevelAt(double x, double y, out double z)
@@ -406,6 +408,14 @@ namespace LigniteDesktop
             foreach (var d in _standDiscs.Values) { double dx = x - d.c.X, dy = y - d.c.Y; if (dx * dx + dy * dy <= d.r * d.r) { z = d.z; return true; } }
             z = 0.0; return false;
         }
+
+        // Planned heights of belt lines (NetworkPlan): a belt that has a plan is graded to it (and repaired to it), not to the ground clamped from where the neighbours left it.
+        sealed class RefEq : IEqualityComparer<IReadOnlyList<Vector2>> { public bool Equals(IReadOnlyList<Vector2> x, IReadOnlyList<Vector2> y) => ReferenceEquals(x, y); public int GetHashCode(IReadOnlyList<Vector2> o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
+        readonly Dictionary<IReadOnlyList<Vector2>, List<double>> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, List<double>>(new RefEq());
+        /// <summary> the heights of the 15 m samples of this belt line as the network plan found them (same resampling as GradeBeltLine) </summary>
+        public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = new List<double>(z); }
+        public void ClearBeltPlans() => _beltPlans.Clear();
+        public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<double> z) { z = null; return line != null && _beltPlans.TryGetValue(line, out z); }
 
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
         bool _enforcing;

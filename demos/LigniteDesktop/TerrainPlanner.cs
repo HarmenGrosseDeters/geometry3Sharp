@@ -368,6 +368,8 @@ namespace LigniteDesktop
         /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
         /// Returns the tile indices that changed (the caller reports them to the viewport).
         /// </summary>
+        /// <summary> belts that have a plan in the store are graded to the plan (the network height solve) </summary>
+        public static bool UseNetworkPlan { get; set; } = false;   // opt-in until the stand-end coupling is solved (design note section 16)
         public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
@@ -380,6 +382,8 @@ namespace LigniteDesktop
             var z = new List<double>(n);
             var pinned = new List<bool>(n);
             for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
+            bool planned = UseNetworkPlan && s.TryGetBeltPlan(line, out List<double> pz) && pz.Count == n;
+            if (planned) { var pzz = s.TryGetBeltPlan(line, out List<double> q) ? q : null; for (int i = 0; i < n; ++i) { z[i] = pzz[i]; pinned[i] = true; } }   // every sample is at its planned height: no clamp
             // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors
             // share, so the two profiles join without a step; the pad ends 7 m from the joint, where the grade limit takes over
             const double JointPadM = 7.0;
