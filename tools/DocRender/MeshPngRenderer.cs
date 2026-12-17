@@ -157,6 +157,31 @@ namespace DocRender
         }
     }
 
+    public sealed class PointLayer : RenderLayer
+    {
+        public IReadOnlyList<Vector3d> Points;
+        public RgbColor Color = RgbColor.Amber;
+        public int Radius = 2;
+        public Func<int, RgbColor?> PointColor;
+
+        public PointLayer(IReadOnlyList<Vector3d> points, RgbColor color, int radius = 2)
+        {
+            Points = points;
+            Color = color;
+            Radius = radius;
+        }
+
+        public override void ExtendBounds(ref AxisAlignedBox3d bounds)
+        {
+            if (Points == null)
+                return;
+            foreach (Vector3d p in Points) {
+                if (p.IsFinite)
+                    bounds.Contain(p);
+            }
+        }
+    }
+
     public sealed class RenderPanel
     {
         public string Title = "";
@@ -587,6 +612,33 @@ namespace DocRender
                         if (line == null || line.Length < 2) continue;
                         for (int k = 0; k + 1 < line.Length; ++k)
                             RasterSegment(line[k], line[k + 1], ll.Color, lineBias, ll.Thickness);
+                    }
+                } else if (layer is PointLayer ptl && ptl.Points != null) {
+                    int rad = Math.Max(0, Math.Min(16, ptl.Radius));
+                    int r2 = rad * rad;
+                    double ptBias = lineBias * 1.2;
+                    for (int pi = 0; pi < ptl.Points.Count; ++pi) {
+                        Vector3d wp = ptl.Points[pi];
+                        if (!wp.IsFinite) continue;
+                        Vector3d sp = Project(wp);
+                        int px = (int)Math.Round(sp.x);
+                        int py = (int)Math.Round(sp.y);
+                        double pz = sp.z - ptBias;
+                        RgbColor col = ptl.PointColor?.Invoke(pi) ?? ptl.Color;
+                        for (int oy = -rad; oy <= rad; ++oy) {
+                            int yy = py + oy;
+                            if (yy < 0 || yy >= vh) continue;
+                            for (int ox = -rad; ox <= rad; ++ox) {
+                                if (ox * ox + oy * oy > r2) continue;
+                                int xx = px + ox;
+                                if (xx < 0 || xx >= vw) continue;
+                                int idx = yy * vw + xx;
+                                if (pz <= zbuf[idx] + segTieEps) {
+                                    zbuf[idx] = pz;
+                                    img.SetPixel(vx + xx, vy + yy, col);
+                                }
+                            }
+                        }
                     }
                 }
             }
