@@ -79,6 +79,9 @@ static class Program
             var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
             trace.Cuts.Add(new CutEvent { T = simT, Seq = r.Seq, Px = r.Px, Py = r.Py, Refused = r.Refused, FellBack = r.FellBack, Reason = r.Reason, FinCells = fc, FinSamples = fs, ExactM3 = r.ExactRemovedM3 });
         };
+        bool perfCensusOn = Array.IndexOf(args, "--perf-census") >= 0;
+        var perfCensus = perfCensusOn ? new SimPerfCensus() : null;
+        SimPerfCensus.Active = perfCensus;
         var sw = Stopwatch.StartNew();
         long parallelBatches = 0, parallelMultiCutBatches = 0, parallelSteps = 0, overlapFallbacks = 0;
         if (args[0] == "replay") {
@@ -223,6 +226,14 @@ static class Program
         double avgCores = wall > 1e-6 ? cpuSec / wall : 0.0;
         double cpuPct = 100.0 * avgCores / Math.Max(1, Environment.ProcessorCount);
         Report(all, outDir, wall);
+        if (perfCensus != null) {
+            SimPerfCensus.Active = null;
+            double censusH = args[0] == "record" ? double.Parse(Opt("--hours", "6"), Inv) : 0.0;
+            string md = perfCensus.FormatMarkdown(censusH, wall);
+            Console.WriteLine();
+            Console.WriteLine(md);
+            File.WriteAllText(Path.Combine(outDir, "perf-census.md"), md);
+        }
         string terrainHash = MinePlan.TerrainRefOf(store).Id;
         string cutLogHash = ComputeDeterministicCutLogHash(all);
         string cutsCsvHash = File.Exists(Path.Combine(outDir, "cuts.csv")) ? Sha256Hex(File.ReadAllBytes(Path.Combine(outDir, "cuts.csv"))) : "-";
