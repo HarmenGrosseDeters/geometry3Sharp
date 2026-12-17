@@ -368,28 +368,12 @@ namespace LigniteDesktop
             return false;
         }
 
-        /// <summary>
-        /// Grades a belt line to its profile. <paramref name="fromIntended"/> (the repair of a registered line) grades to the profile the line was planned with (<see cref="DgmTileStore.TryGetIntendedProfile"/>),
-        /// not to the ground as it is now: a later edit that damaged the ground under the belt must not become the belt's profile.
-        /// </summary>
-        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg, bool fromIntended = false)
+        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
             s.EarthworkTag = "belt";
-            List<Vector2> dense; List<double> z;
-            if (!(fromIntended && s.TryGetIntendedProfile(line, out dense, out z))) {
-                if (!BeltProfile(s, line, maxGradeDeg, out dense, out z)) return new List<int>();
-                s.SetIntendedProfile(line, dense, z);
-            }
-            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0, beltOwn: line);
-        }
-
-        static bool BeltProfile(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, out List<Vector2> denseOut, out List<double> zOut)
-        {
-            denseOut = null; zOut = null;
-            if (s == null || s.Tiles == null || line == null || line.Count < 2) return false;
             var dense = Resample(new List<Vector2>(line), 15f);
-            if (dense.Count < 2) return false;
+            if (dense.Count < 2) return new List<int>();
             if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);
             double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
             int n = dense.Count;
@@ -419,7 +403,7 @@ namespace LigniteDesktop
                 }
                 a = b;
             }
-            denseOut = dense; zOut = z; return true;
+            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0, beltOwn: line);
         }
 
         /// <summary>

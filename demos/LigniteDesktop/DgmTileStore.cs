@@ -454,18 +454,6 @@ namespace LigniteDesktop
             }
             return false;
         }
-        // the profile a registered belt line was graded to (point and height per vertex) with the line as it was then; valid only while the line is unchanged
-        readonly Dictionary<IReadOnlyList<Vector2>, (List<Vector2> line, List<Vector2> pts, List<double> z)> _intended = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<Vector2>, List<double>)>();
-        public void SetIntendedProfile(IReadOnlyList<Vector2> line, List<Vector2> pts, List<double> z) => _intended[line] = (new List<Vector2>(line), new List<Vector2>(pts), new List<double>(z));
-        /// <summary> The profile the line was last planned with, if the line has not moved since (a shifted bench belt has a new profile) </summary>
-        public bool TryGetIntendedProfile(IReadOnlyList<Vector2> line, out List<Vector2> pts, out List<double> z)
-        {
-            pts = null; z = null;
-            if (!_intended.TryGetValue(line, out var e) || e.line.Count != line.Count) return false;
-            for (int i = 0; i < line.Count; ++i) if (e.line[i] != line[i]) return false;
-            pts = new List<Vector2>(e.pts); z = new List<double>(e.z);
-            return true;
-        }
         readonly Dictionary<(int, int), double> _jointZ = new Dictionary<(int, int), double>();
         /// <summary> The one height of a belt joint: the first belt graded there fixes it (the ground height at that moment), every belt that meets there takes it (I2) </summary>
         public double JointZ(Vector2 p, double groundZ)
@@ -532,7 +520,7 @@ namespace LigniteDesktop
                         // one grading pass can leave a steep stretch (corridor and batter limits): repeat until the line is within the limit, so no observable state is above it
                         var changed = new HashSet<int>();
                         for (int pass = 0; pass < 4; ++pass) {
-                            var t = TerrainPlanner.GradeBeltLine(this, line, TerrainPlanner.BeltMaxGradeDeg, fromIntended: pass == 0);
+                            var t = TerrainPlanner.GradeBeltLine(this, line);
                             res.AddRange(t); foreach (int ti in t) changed.Add(ti);
                             if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
                         }
