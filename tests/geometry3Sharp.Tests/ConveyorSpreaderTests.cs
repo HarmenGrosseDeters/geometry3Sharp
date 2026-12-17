@@ -3698,6 +3698,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(100.0, r.Z[4], 9);
             Assert.Equal(r.Z[5], r.Z[6], 9);
             Assert.InRange(r.Z[5], 100.0 - Eps, 104.0 + Eps);
+            // an upper belt whose ground is far above the lower belt stays where it is: the clearance is a minimum, not an exact distance
+            var far = NetworkHeights.Solve(new double[] { 0, 120.0, 100.0 }, new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(2, 100.0), NetworkHeights.Constraint.Clearance(1, 2, 5.0) });
+            Assert.Equal(120.0, far.Z[1], 9);
             // both pinned: the clearance cannot be met, and the cycle names the clearance and the pins
             var both = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(3, 100.0), NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0) };
             var rb = NetworkHeights.Solve(new double[5], both);
@@ -3711,7 +3714,7 @@ namespace geometry3Sharp.Tests
         {
             // 1 = machine pinned at 100; 2 = bridge end on ground 110, bridge within +-6 m of the machine: 106
             // 3 = stand point on ground 90, one-sided interval [0, 4] above the machine: 100
-            // 4 = vertex on ground 100 with a reach bound of 3 m around it, and a pin-free belt edge to 5 pinned at 107: infeasible (needs 7 m of change)
+            // 4 = vertex on ground 100 with a reach bound of 3 m around it, and a pin-free belt edge to 5 pinned at 107: infeasible (needs 5 m of change against a reach of 3 m)
             var g = new double[] { 0, 100, 110, 90, 100, 107 };
             var cons = new List<NetworkHeights.Constraint> {
                 NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Interval(2, 1, -6.0, 6.0), NetworkHeights.Constraint.Interval(3, 1, 0.0, 4.0) };
@@ -3719,7 +3722,7 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Feasible);
             Assert.Equal(106.0, r.Z[2], 7);
             Assert.Equal(100.0, r.Z[3], 7);
-            var reach = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Pin(5, 107.0), NetworkHeights.Constraint.Equal(4, 5) };
+            var reach = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Pin(5, 105.0), NetworkHeights.Constraint.Equal(4, 5) };
             var rr = NetworkHeights.Solve(g, reach);
             Assert.False(rr.Feasible);
             Assert.Contains(0, rr.Cycle);   // the reach bound is part of the cycle

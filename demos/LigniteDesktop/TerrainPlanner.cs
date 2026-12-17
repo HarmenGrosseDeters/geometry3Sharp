@@ -1476,7 +1476,7 @@ namespace LigniteDesktop
             /// <summary> z[u] fixed to <paramref name="z"/> (against the root vertex 0) </summary>
             public static Constraint Pin(int u, double z) => new Constraint(u, 0, z, z);
             /// <summary> one height: a node shared by two belts that continue into each other (typed joint "equal") </summary>
-            public static Constraint Equal(int u, int v) => new Constraint(u, v, 0.0, 0.0);
+            public static Constraint Equal(int u, int v) => new Constraint(u, v, 0.0, 1.0);
             /// <summary> a head discharging onto a tail (typed joint "drop"): z[head] - z[tail] within [min, max] </summary>
             public static Constraint Drop(int head, int tail, double min, double max) => new Constraint(head, tail, min, max);
             /// <summary> a belt crossing over another (typed joint "clearance"): z[upper] - z[lower] at least <paramref name="clearance"/> </summary>
