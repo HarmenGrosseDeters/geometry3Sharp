@@ -1,0 +1,54 @@
+# Near-coplanar results that the rounding cannot clean: root cause and fix plan
+
+Status: **design note, 2026-12-17, before any code** (owner "ja" 2026-12-16: plane-aware snapping as the next big boolean step, gated on the census, this note and an Opus cross-check; no exact-core code before the cross-check). Framed by [BOOLEAN_ALGORITHM_DOSSIER.md](BOOLEAN_ALGORITHM_DOSSIER.md): the problem lives in the rounding stage, after the exactness boundary. Issues: #1047 (stuck rounding clusters), #2978 (survey reconciliation on real relief), #2979 (nearly flat block, refused offset), #2363 (same signature in MiteredOffset).
+
+## 1. The problem in one paragraph
+
+The arrangement and the classification are exact. The result is then rounded to doubles and edited by `MeshRoundingRepair` (SafeRounding). On inputs that are nearly flat or that meet along a plane (a terrain cut by a horizontal slab, a block under a smooth surface) the exact result contains features far below the rounding step: points 1e-9 apart, triangles of 1e-10 m2. The rounding moves such points by up to 1 ulp and the repair by 1e-8 to 1e-7 m. A few pairs of triangles end up crossing or degenerate, and the repair stops in a local minimum. The operation is then refused or reported not clean. Per the owner, a fall-back is itself a defect: the aim is a clean result, not a better refusal message.
+
+## 2. What is measured today
+
+- **#2978 (6 survey operand pairs, local replay on master, 4 of 6 reproduced):** the whole difference is clean in two cases and fails only after the intersection with the axis-aligned z band; two more fail on the whole pair. The failing pairs sit next to a vertex that the repair moved (6e-12 to 2e-7 m) and a sliver of 2e-10 to 2e-9 m2 with constructed points 1e-9 to 6e-8 m apart. The cut planes are not nearly parallel to the ground (slopes 37 to 47 degrees); my first hypothesis was wrong.
+- **#1047 contact measurement:** one stuck component of 42327 closes within 4 ulps (local), another of 4,200 to 4,400 triangles only from 8 ulps; 107554 is local at every tolerance. The cluster-move spike cleared about 1 % (killed in its tested form).
+- **#2979:** the block fails from 7,920 triangles with 1 to 3 degenerate triangles, in a local frame too, and without noise; cause not diagnosed.
+- **Z-plane observation:** the cap planes of #2978 are axis aligned (z = 99, 39), so an exact point on such a plane rounds onto it exactly. A vertex found 5e-12 off the plane was moved there by the repair, not by the rounding. Plane-aware snapping of the rounding alone would not change those cases; plane-constrained repair moves could.
+
+## 3. Candidate causes (classes of the census)
+
+- **A, plane-snappable:** the flipped predicate needs a vertex to leave a source plane of the other triangle. Fix family: choose the doubles of one plane's points together, or constrain repair moves to the source planes.
+- **A', repair-induced plane departure (new, from section 2):** the exact point rounds onto its planes, the repair edit moves it off. Fix family: plane-constrained or exactly checked repair moves. To be added to the census as a sub-split of A before any run.
+- **B, two exact points rounded together or crossed:** the exact result has near-coincident points; no per-point rounding fixes it. Fix family: consistent collapse of a point cluster with an exact check (snap-rounding style), or no sliver generation.
+- **C, no provenance or mixed; D, input already intersects within its own error:** not solvable by rounding.
+
+## 4. Decision table (fixed before the census)
+
+| Result of the census | Design that follows |
+|---|---|
+| A + A' at least 60 % | Plane-aware snapping in rounding and repair: design the exact predicate checks first; Opus cross-check; then code |
+| A + A' 30 to 60 % | Same, only as an extra step for those clusters; B handled separately |
+| A + A' under 30 % | Stop, "cause understood" (class distribution recorded); B-type design becomes the main line: cluster collapse with exact verification |
+| C and D at least 40 % | Report the share as the limit of any rounding fix; the remaining lever is upstream (input conditioning in the caller) |
+
+A comprehensive plan is the same in every row: one exact verification of any edit against the exact arrangement (no new crossings, no sign change of an exact predicate), applied to every move that rounding or repair makes. The census only chooses which move family comes first.
+
+## 5. How the census is done without changing library output
+
+`ExactMeshBoolean.ComputeExactVertices` already returns the exact rational point of every vertex before the repair, so provenance needs no library change: a tool-only run tests, with exact rational arithmetic, which input triangle planes each exact point lies on (P1), computes the distance of the rounded and the repaired position to each of them in ulps (P2), and compares the exact and rounded signs of the predicates of each stuck pair (P3). The instrumented run must give the same hashes and counts as the plain run. Cases: at least 30 clusters from at least 6 sources, chosen by rule (pre-registration on #1047, comment 7785711476). Canary: 42327 difference with its known 24,135 initial intersections. Known-cause cases: a tetrahedron corner on a plane rounded off it (A) and two points that round together (B). The class table goes to a blind review before any reading is relayed.
+
+## 6. Prior art
+
+Fortune 1999 and Milenkovic and Sacks 2019 (snap rounding with guarantees); Devillers, Lazard and Lenhart 2020 and Valque and Lazard 2025 (a general 3D complex cannot be rounded to a fixed grid without worst-case subdivision or topological loss; the heuristic with a certified check); Diazzi et al. 2023 (conversion to floating point without flips, "unsolved, though rare in practice"); in this repo [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md) and [SAFE_ROUNDING.md](SAFE_ROUNDING.md) sections 7 to 9 (most leftovers are local minima of the narrow proposals; the position search and the joint move already exist).
+
+## 7. Weak points
+
+- **The 6 survey pairs and 3 reproduced cases are not a distribution:** open until the census; they point to B or A', not to A. Accepted: the census counts causes, not rates.
+- **Provenance after the repair:** `ResultExactVertices` is taken before the repair, so repair-created vertices have no entry. Open: the census must report them as class C and count them.
+- **The classification of a cluster is my own definition** (the majority of its flipped predicates); clusters with several kinds are reported as mixed, and the blind review checks the rule. Addressed.
+- **Real relief is only the lignite terrain (Hambach DGM).** Thingi10K clusters cover other kinds of input; the census mixes both and reports them separately. Addressed.
+- **A verified edit can still fail to exist** (the move set may contain no clean configuration): then the answer is the Devillers/Lazard limit, and the result is reported as such, not hidden by a tolerance. Accepted.
+
+## 8. Next steps
+
+1. Post the amendment (class A') on #1047 before any run.
+2. Tool-only instrumentation on a branch, one runner dispatch with an explicit `ref`, canary check.
+3. Class table to a blind review; then this note is completed with the chosen design and goes to an Opus cross-check. No exact-core code before that.
