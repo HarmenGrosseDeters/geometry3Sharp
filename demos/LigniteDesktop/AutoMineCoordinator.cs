@@ -96,6 +96,8 @@ namespace LigniteDesktop
         /// <summary> Haul ramps built for level changes, and the hours the machine waited for the dozers to build roads and ramps (volume / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
         public int RampsBuilt { get; private set; }
         public double EarthworkWaitHours { get; private set; }
+        /// <summary> One entry per dozer wait before a station move (sim hours at the start, target station, what was built: road or ramp, its cut + fill m3, the wait in hours, the straight distance to the station): the long-run trace of where excavators stand idle for earthwork. </summary>
+        public List<(double StartH, int Station, string Kind, double EarthM3, double Hours, double DistM)> EarthworkWaitLog { get; } = new();
         public double MaxCrawlerGradeDeg { get; private set; }
         /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
         public double CurrentGradeDeg { get; private set; }
@@ -1397,6 +1399,7 @@ namespace LigniteDesktop
             // invariant (no applied-then-flagged earthwork): each attempt (stand planum + route, access road, ramp) is recorded on its own and taken back, with its books, when it yields no route within the limits;
             // a failed road therefore never stays in the ground beside a ramp that works
             double roadHalfW = Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0);
+            string builtKind = "stand", directFail = "";
             if (dist <= 1.0) {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
@@ -1405,10 +1408,22 @@ namespace LigniteDesktop
             } else {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
                     var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
-                    if (r == null) return (null, 0.0);
+                    if (r == null) {
+                        // diagnosis: ground along the straight line from the stand to the next pivot (max step grade over 10 m, heights at both ends)
+                        double zp = store.SampleHeight(st.Pivot.X, st.Pivot.Y), gmax = 0.0, zmin = double.MaxValue, zmax = double.MinValue;
+                        int nn = Math.Max(2, (int)(dist / 2.0));
+                        for (int q = 0; q <= nn; ++q) {
+                            var a = Vector2.Lerp(Pos, st.Pivot, (float)q / nn); double za = store.SampleHeight(a.X, a.Y);
+                            zmin = Math.Min(zmin, za); zmax = Math.Max(zmax, za);
+                            if (q > 0) { var b = Vector2.Lerp(Pos, st.Pivot, (float)(q - 1) / nn); gmax = Math.Max(gmax, Math.Atan(Math.Abs(za - store.SampleHeight(b.X, b.Y)) / Math.Max(1e-6, dist / nn)) * 180.0 / Math.PI); }
+                        }
+                        directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
+                        return (null, 0.0);
+                    }
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
-                    if (TerrainPlanner.MaxGradeDeg(store, r) > limit + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
-                    if (TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) return (null, 0.0);
+                    double g = TerrainPlanner.MaxGradeDeg(store, r), xs = TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0);
+                    if (g > limit + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"grade {g:F1} deg after the stand planum (limit {limit:F1})"); return (null, 0.0); }
+                    if (xs > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"cross slope {xs:F1} deg (limit {(Spec?.MaxTravelCrossSlopeDeg ?? limit):F1})"); return (null, 0.0); }
                     return (r, 0.0);
                 }, out earthM3);
                 if (route == null) {
@@ -1417,7 +1432,7 @@ namespace LigniteDesktop
                         if (road == null) return (null, 0.0);
                         _pendingTouched.AddRange(road.TouchedTiles);
                         if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++AccessRoadsBuilt;
+                        ++AccessRoadsBuilt; builtKind = "road";
                         return (road.Route, road.CutM3 + road.FillM3);
                     }, out earthM3);
                 }
@@ -1428,7 +1443,7 @@ namespace LigniteDesktop
                         if (ramp == null) return (null, 0.0);
                         _pendingTouched.AddRange(ramp.TouchedTiles);
                         if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
-                        ++RampsBuilt;
+                        ++RampsBuilt; builtKind = "ramp";
                         return (ramp.Route, ramp.CutM3 + ramp.FillM3);
                     }, out earthM3);
                 }
@@ -1447,6 +1462,7 @@ namespace LigniteDesktop
                     // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
                     double hours = earthM3 / Math.Max(1.0, TerrainPlanner.EarthworkRateM3PerHour);
                     EarthworkWaitHours += hours;
+                    EarthworkWaitLog.Add((_simSeconds / 3600.0, StationIndex, builtKind + (directFail.Length > 0 ? " (direct move refused: " + directFail + ")" : ""), earthM3, hours, dist));
                     _cooldown = (float)(hours * 3600.0);
                     Phase = ExcavatorPhase.Bandruecken;
                     return false;
@@ -1792,10 +1808,37 @@ namespace LigniteDesktop
 
         /// <summary> R2: excavators throttle their dig rate to the face belt's buffer fill (AutoExcavatorUnit.ThrottleToBelt) </summary>
         public bool ThrottleExcavatorsToBelt { get; set; } = true;
-        /// <summary> fleet B+C (concept doc 9.12): spreaders and the belts that feed them take the cited spreader class rating (<see cref="CitedRatings"/>); false keeps the legacy 10,000 loose m3/h </summary>
-        public bool CitedSpreaderClass { get; set; }
+        /// <summary> fleet B+C (concept doc 9.12): spreaders and the belts that feed them take the cited spreader class rating (<see cref="CitedRatings"/>); false keeps the legacy 10,000 loose m3/h (owner choice B+C, 2026-12-16) </summary>
+        public bool CitedSpreaderClass { get; set; } = true;
         /// <summary> R2b: excavators deliver each cut at their dig rate (<see cref="AutoExcavatorUnit.WheelFeed"/>) </summary>
         public bool ExcavatorWheelFeed { get; set; } = true;
+        /// <summary> R4: spreaders advance only when the arc they swept had no room (<see cref="SpreaderAgent.AdvanceOnlyWhenArcFull"/>) </summary>
+        public bool SpreaderSlewingBlocks { get; set; } = true;
+        /// <summary> A stand that H1 raised to the top of a face taller than the reach, with almost no ground above its working level (mean face height in front of
+        /// its stations below <see cref="FlatTopFaceFraction"/> of the high window), digs high and deep (<see cref="DeepCutM"/> below its level); default on (doc 9.13h, owner choice B). </summary>
+        public bool DeepCutFromFlatTop { get; set; } = true;
+        /// <summary> Mean face height in front of the stations, as a fraction of the high window, below which a raised stand counts as standing on a flat top (named parameter, ASSUMED). </summary>
+        public double FlatTopFaceFraction { get; set; } = 0.25;
+        /// <summary> Deep-cut depth (m) below the working level of a flat-top stand (named parameter, ASSUMED: one slice, about half the wheel diameter of the Bagger 288 class; public
+        /// sources say the working block spans above and below the bench level but give no figure). </summary>
+        public double DeepCutM { get; set; } = 10.8;
+        /// <summary> Excavators whose stand was judged a flat top and given the deep cut. </summary>
+        public List<string> DeepTopStands { get; } = new List<string>();
+
+        /// <summary> Mean height (m) of the ground above the working level <paramref name="standZ"/> along each station's swing axis, 10 to 100 m in front, over all stations: what a stand can win by high cut. </summary>
+        public static double MeanFaceHeightM(DgmTileStore store, IReadOnlyList<Station> stations, double standZ)
+        {
+            if (store == null || stations == null || stations.Count == 0) return 0.0;
+            double sum = 0.0; int n = 0;
+            foreach (var st in stations) {
+                for (int k = 10; k <= 100; k += 10) {
+                    var q = st.Pivot + k * new Vector2(MathF.Cos(st.Axis), MathF.Sin(st.Axis));
+                    if (q.X < 1f || q.Y < 1f || q.X > store.WidthMetres - 1.0 || q.Y > store.HeightMetres - 1.0) continue;
+                    sum += Math.Max(0.0, store.SampleHeight(q.X, q.Y) - standZ); ++n;
+                }
+            }
+            return n > 0 ? sum / n : 0.0;
+        }
 
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
@@ -2126,6 +2169,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2386,6 +2430,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
@@ -2417,6 +2462,15 @@ namespace LigniteDesktop
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
                 unit.SyncGround(store);
+                if (DeepCutFromFlatTop && opts.PlannedBlocks && opts.Kind == CutKind.High && i < BenchRaiseSteps.Count && BenchRaiseSteps[i] > 0
+                    && MeanFaceHeightM(store, stations, unit.Z) < FlatTopFaceFraction * opts.HighWindow) {
+                    // H1 raised this stand to the top of a face taller than the reach, where almost nothing stands above its working level (doc 9.13h,
+                    // owner choice B 2026-12-17): the stand digs high and deep, the deep slice lowers the top of the face below the machine's level.
+                    // Judged at the machine's working level after it has its ground (the stands along the bench are graded to it); opts is the unit's own.
+                    opts.Kind = CutKind.HighDeep;
+                    opts.DeepWindow = (float)Math.Min(DeepCutM, opts.HighWindow);
+                    DeepTopStands.Add($"Bagger_{i + 1}");
+                }
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 unit.ThrottleToBelt = ThrottleExcavatorsToBelt; unit.WheelFeed = ExcavatorWheelFeed;
                 Excavators.Add(unit);

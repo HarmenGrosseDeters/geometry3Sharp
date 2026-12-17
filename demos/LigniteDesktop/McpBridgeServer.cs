@@ -231,7 +231,7 @@ namespace LigniteDesktop
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
-                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["excZone"] = new JsonObject { ["type"] = "array" },
                         ["dumpZone"] = new JsonObject { ["type"] = "array" }
                     })),
@@ -248,7 +248,7 @@ namespace LigniteDesktop
                 Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
-                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["rollouts"] = new JsonObject { ["type"] = "integer", ["minimum"] = 10, ["maximum"] = 300, ["default"] = 80 },
                         ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
@@ -325,6 +325,8 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
+                Tool("reconcile_survey", "Survey reconciliation: compare the as-mined ground (exact chunk solids) with the planned strips (nominal floors of every applied cut) by two exact Boolean differences per chunk. Returns over-excavation (plan stays, survey gone) and under-excavation (survey above plan) in m3, cumulative and for the period since the previous call, per 6 m bench band, with failures. Needs cuts (run Auto Mode first).",
+                    Schema(new JsonObject())),
                 Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, NON-CERTIFIED / synthetic, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
                     Schema(new JsonObject {
                         ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },

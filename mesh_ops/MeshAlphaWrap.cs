@@ -489,16 +489,103 @@ namespace gs
                 : System.Threading.Thread.CurrentThread.IsThreadPoolThread ? 1 : Environment.ProcessorCount;
             UsedThreads = threads;
             team = threads > 1 ? new WorkerTeam(threads) : null;
+            // (CenterInput: the wrap runs on the input moved by the lattice multiple nearest to its bounding box centre, and its Result is moved back)
+            DMesh3 meshWorld = Mesh; List<Vector3d> pointsWorld = Points; Func<Vector3d, double> fieldWorld = AlphaField;
+            Vector3d shift = CenterInput ? plan_centering() : Vector3d.Zero;
+            centerShift = shift;
+            bool centered = shift.x != 0 || shift.y != 0 || shift.z != 0;
             try {
+                if (centered) {
+                    if (Mesh != null) {
+                        var moved = new DMesh3(Mesh, false);
+                        foreach (int v in moved.VertexIndices()) moved.SetVertex(v, moved.GetVertex(v) - shift);
+                        Mesh = moved;
+                    }
+                    if (Points != null) {
+                        var movedPoints = new List<Vector3d>(Points.Count);
+                        foreach (Vector3d q in Points) movedPoints.Add(q - shift);
+                        Points = movedPoints;
+                    }
+                    if (fieldWorld != null) { Vector3d sh = shift; AlphaField = (q) => fieldWorld(q + sh); }
+                }
                 SnapReport = null;
                 bool ok = compute_with_retry();
                 if (ok && SnapToInput)
                     ok = snap_to_input();
+                if (centered && Result != null)
+                    foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
                 return ok;
             } finally {
+                Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
                 team?.Dispose();
                 team = null;
             }
+        }
+
+        /// <summary>
+        /// true (default): the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the
+        /// centre of the input's bounding box before it computes, and moves Result back. The Steiner points are computed in doubles, so their
+        /// rounding, and with it the near-tie decisions of the refinement, depend on the absolute coordinates: without centering a model at UTM
+        /// coordinates gave another wrap than the same model near the origin (#2751: 86 of 118 Thingi models changed at an offset of 350000 m).
+        /// With it, an input and its translate by a multiple of the lattice give the same result bit for bit (up to the final move back). The move is
+        /// done only where the subtraction is exact for every coordinate and the input is inside the supported range; otherwise, and for an input whose
+        /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
+        /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding: for a tet mesh of an input far from the origin whose tets are
+        /// near the ulp of the coordinates, set CenterInput false (the tets can otherwise be inverted by the rounding). Set false for the coordinates of before.
+        /// </summary>
+        public bool CenterInput = true;
+        Vector3d centerShift = Vector3d.Zero;
+
+        // the lattice multiple to move by (zero: do not move; see CenterInput)
+        Vector3d plan_centering()
+        {
+            Vector3d lo = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
+            double biggest = 0;
+            bool any = false;
+            Func<Vector3d, bool> take = (q) => {
+                for (int c = 0; c < 3; ++c) {
+                    double a = Math.Abs(q[c]);
+                    if (!MathUtil.IsFinite(q[c]) || (a != 0 && a < MinNormal)) return false;
+                    biggest = Math.Max(biggest, a);
+                    lo[c] = Math.Min(lo[c], q[c]); hi[c] = Math.Max(hi[c], q[c]);
+                }
+                any = true;
+                return true;
+            };
+            if (Mesh != null)
+                foreach (int v in Mesh.VertexIndices())
+                    if (!take(Mesh.GetVertex(v))) return Vector3d.Zero;
+            if (Points != null)
+                foreach (Vector3d q in Points)
+                    if (!take(q)) return Vector3d.Zero;
+            if (!any) return Vector3d.Zero;
+            // (an input outside the supported range is refused by setup() on its own coordinates, as before)
+            if (biggest > 0 && (biggest < RangeMin || biggest > RangeMax)) return Vector3d.Zero;
+            double extent = Math.Max(hi.x - lo.x, Math.Max(hi.y - lo.y, hi.z - lo.z));
+            if (extent > 0 && extent < biggest * 9.094947017729282e-13) return Vector3d.Zero;
+            double diagonal = (hi - lo).Length;
+            if (!(diagonal > 0) || double.IsInfinity(diagonal)) return Vector3d.Zero;
+            double lattice = Math.Pow(2, Math.Ceiling(Math.Log(diagonal, 2)));
+            if (lattice < diagonal) lattice *= 2;
+            Vector3d centre = 0.5 * (lo + hi);
+            Vector3d shift = new Vector3d(Math.Round(centre.x / lattice) * lattice, Math.Round(centre.y / lattice) * lattice, Math.Round(centre.z / lattice) * lattice);
+            if (shift.x == 0 && shift.y == 0 && shift.z == 0) return Vector3d.Zero;
+            if (!shift.IsFinite) return Vector3d.Zero;
+            // (exact subtraction for every coordinate: TwoSum of v and -shift has no error; and no centered coordinate is subnormal)
+            Func<Vector3d, bool> exact = (q) => {
+                for (int c = 0; c < 3; ++c) {
+                    double a = q[c], b = -shift[c], sum = a + b, bb = sum - a, err = (a - (sum - bb)) + (b - bb);
+                    if (err != 0 || (sum != 0 && Math.Abs(sum) < MinNormal)) return false;
+                }
+                return true;
+            };
+            if (Mesh != null)
+                foreach (int v in Mesh.VertexIndices())
+                    if (!exact(Mesh.GetVertex(v))) return Vector3d.Zero;
+            if (Points != null)
+                foreach (Vector3d q in Points)
+                    if (!exact(q)) return Vector3d.Zero;
+            return shift;
         }
 
         bool compute_with_retry()
@@ -3337,7 +3424,7 @@ namespace gs
             var tm = new TetMesh3();
             var map = new Dictionary<int, int>();
             Func<int, int> vid = (v) => {
-                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(dt.GetVertex(v)); map[v] = id; }
+                if (!map.TryGetValue(v, out int id)) { id = tm.Vertices.Count; tm.Vertices.Add(dt.GetVertex(v) + centerShift); map[v] = id; }
                 return id;
             };
             foreach (int c in dt.CellIndices()) {

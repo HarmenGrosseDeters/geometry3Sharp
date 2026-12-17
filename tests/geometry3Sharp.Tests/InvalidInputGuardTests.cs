@@ -575,7 +575,7 @@ namespace geometry3Sharp.Tests
             "GapEdgesPerLevel", "UsedCellSize", "RefinedCells", "RefineFactor", "PhaseMilliseconds" };
         static readonly string[] BooleanOutputs = { "NonManifoldTriangles", "WindingEvaluations", "HiddenGapEdges", "HiddenWallEdges", "HiddenSamples",
             "GapEdgesPerLevel", "UsedCellSize", "RefinedCells", "RefineFactor", "PhaseMilliseconds" };
-        static readonly string[] ContouringOutputs = { "FinestCells", "LeafCells", "BoundaryCells", "SkippedTriangles", "BoundaryFallbacks", "SplitLeaves", "RemovedTriangles" };
+        static readonly string[] ContouringOutputs = { "FinestCells", "LeafCells", "BoundaryCells", "SkippedTriangles", "BoundaryFallbacks", "SplitLeaves", "RemovedTriangles", "SmoothedLeaves" };
 
         static void MakeStale(object op, string[] outputs)
         {
