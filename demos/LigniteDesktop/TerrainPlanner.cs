@@ -1572,4 +1572,72 @@ namespace LigniteDesktop
             return d;
         }
     }
+
+    /// <summary>
+    /// The height plan of all ground belts as one <see cref="NetworkHeights"/> problem (design note, revision 2): one vertex per belt sample (every 15 m), belt ends within 1.5 m of each other are ONE vertex
+    /// (one node height), samples inside a level stand are pinned to the stand level, belt edges are within the planned grade tan(limit)/1.5 (the cell raster adds up to 1.5x). Nothing is graded here:
+    /// the plan says which heights every belt should have and, when the pins cannot be joined, which belts and stands form the cycle.
+    /// </summary>
+    public static class NetworkPlan
+    {
+        public sealed class Result
+        {
+            public bool Feasible;
+            /// <summary> per belt line (by reference): its samples and planned heights </summary>
+            public Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> Profiles = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>();
+            /// <summary> names of the constraints of the negative cycle (belt edges by belt name, stand pins by stand), empty if feasible </summary>
+            public List<string> Cycle = new List<string>();
+            public int Vertices, Constraints;
+            /// <summary> steepest planned grade (deg) over all belt edges </summary>
+            public double MaxPlannedGradeDeg;
+        }
+
+        public const double JoinM = 1.5;
+        public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
+
+        public static Result Plan(DgmTileStore s, IReadOnlyList<(string name, IReadOnlyList<Vector2> line)> belts)
+        {
+            var res = new Result();
+            // vertex ids: 0 = root; belt ends within JoinM share one vertex
+            var gr = new List<double> { 0.0 };
+            var cons = new List<NetworkHeights.Constraint>(); var names = new List<string>();
+            var endVerts = new List<(Vector2 p, int v)>();
+            int EndVertex(Vector2 p)
+            {
+                foreach (var e in endVerts) if (Vector2.DistanceSquared(e.p, p) <= JoinM * JoinM) return e.v;
+                gr.Add(s.SampleHeight(p.X, p.Y)); int v = gr.Count - 1; endVerts.Add((p, v)); return v;
+            }
+            var lineVerts = new List<(IReadOnlyList<Vector2> line, List<Vector2> pts, List<int> v)>();
+            foreach (var (name, line) in belts) {
+                if (line == null || line.Count < 2) continue;
+                var pts = TerrainPlanner.Resample(new List<Vector2>(line), 15f);
+                if (pts.Count < 2) continue;
+                if (Vector2.Distance(pts[pts.Count - 1], line[line.Count - 1]) > 0.5f) pts.Add(line[line.Count - 1]);
+                var vs = new List<int>();
+                for (int i = 0; i < pts.Count; ++i) {
+                    int v;
+                    if (i == 0) v = EndVertex(line[0]); else if (i == pts.Count - 1) v = EndVertex(line[line.Count - 1]);
+                    else { gr.Add(s.SampleHeight(pts[i].X, pts[i].Y)); v = gr.Count - 1; }
+                    vs.Add(v);
+                    if (i > 0) { cons.Add(NetworkHeights.Constraint.Grade(vs[i - 1], v, PlannedSlope, Vector2.Distance(pts[i - 1], pts[i]))); names.Add($"belt {name}"); }
+                    if (s.StandLevelAt(pts[i].X, pts[i].Y, out double sz)) { cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
+                }
+                lineVerts.Add((line, pts, vs));
+            }
+            res.Vertices = gr.Count; res.Constraints = cons.Count;
+            var sol = NetworkHeights.Solve(gr, cons);
+            res.Feasible = sol.Feasible;
+            foreach (int c in sol.Cycle) res.Cycle.Add(names[c]);
+            foreach (var (line, pts, vs) in lineVerts) {
+                var z = new List<double>(vs.Count);
+                for (int i = 0; i < vs.Count; ++i) z.Add(sol.Z[vs[i]]);
+                res.Profiles[line] = (pts, z);
+                for (int i = 1; i < pts.Count; ++i) {
+                    double d = Vector2.Distance(pts[i - 1], pts[i]);
+                    if (d > 1e-6) res.MaxPlannedGradeDeg = Math.Max(res.MaxPlannedGradeDeg, Math.Atan(Math.Abs(z[i] - z[i - 1]) / d) * 180.0 / Math.PI);
+                }
+            }
+            return res;
+        }
+    }
 }

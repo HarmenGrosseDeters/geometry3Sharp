@@ -574,6 +574,18 @@ namespace LigniteDesktop
                         TransferStations.Add(pt);
                 }
             }            RegisterProtectedBelts(store);
+            PlanHeights(store);
+        }
+
+        /// <summary> The height plan of the ground belts as it was when the topology was built (shadow: nothing is graded from it yet), null without a terrain </summary>
+        public NetworkPlan.Result HeightPlan { get; private set; }
+        void PlanHeights(DgmTileStore store)
+        {
+            HeightPlan = null;
+            if (store == null || store.Tiles == null) return;
+            var belts = new List<(string, IReadOnlyList<Vector2>)>();
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
+            HeightPlan = NetworkPlan.Plan(store, belts);
         }
 
         /// <summary>
