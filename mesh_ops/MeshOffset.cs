@@ -613,7 +613,7 @@ namespace gs
                     DualContouring.CollectDiagnostics = false;
                     DualContouring.SkipResolveForTests = false;
                     ProbeLastDc = dc;
-                    if (dc.Diagnostics != null) { ProbeResolveMaxMove = dc.Diagnostics.ResolveMaxMove; ProbeResolveMoved = dc.Diagnostics.ResolveMovedVertices; }
+                    if (dc.Diagnostics != null) { ProbeResolveMaxMove = dc.Diagnostics.ResolveMaxMove * sInv; ProbeResolveMoved = dc.Diagnostics.ResolveMovedVertices; }   // (the contouring runs in the 2^k scaled frame: back to input units; the first check 2 run forgot this)
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
                     dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h;
