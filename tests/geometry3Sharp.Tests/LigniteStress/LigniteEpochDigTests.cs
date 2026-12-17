@@ -96,6 +96,30 @@ namespace geometry3Sharp.Tests
                 _out.WriteLine($"H1.0 noise band +-{SurveyNoiseBand95M} m: {100.0 * within / diffs.Count:F1} % of corner-window samples within (published spec: 95 %) -> {(within >= 0.95 * diffs.Count ? "PASS" : "FAIL (data noise above the product spec, e.g. vegetation or machines; reported, not asserted)")}");
             }
             if (diffs.Count > 0) _out.WriteLine($"E2 - E0 in the 300 m x 300 m corner window ({diffs.Count} samples): p5 {diffs[diffs.Count / 20]:F2} p50 {diffs[diffs.Count / 2]:F2} p95 {diffs[diffs.Count * 19 / 20]:F2} m");
+            // addendum of #3000 (pre-registered before this code ran): the same statistic on stable ground only. Mask from E0 alone: DGM1 slope <= 5 degrees, outside the primary pit mask and
+            // its 100 m rim buffer, at least 50 m from the block edge. Share within the band, median, p5, p95 over all such cells (stride 3 m).
+            {
+                var pit = AutoMineCoordinator.BuildPrimaryPitMask(store);
+                var near = new bool[km * 10, km * 10];   // pit or rim buffer on a 100 m grid: a cell is near when any of its corners +- 100 m is in the pit mask
+                for (int j = 0; j < near.GetLength(1); ++j) for (int i = 0; i < near.GetLength(0); ++i) {
+                    for (int oy = -1; oy <= 1 && !near[i, j]; ++oy) for (int ox = -1; ox <= 1; ++ox)
+                        if (pit.ContainsOrNearRim((i + ox + 0.5f) * 100f, (j + oy + 0.5f) * 100f)) { near[i, j] = true; break; }
+                }
+                var st = new List<double>(); int cells = 0;
+                const double MaxSlopeTan = 0.0874886635;   // tan(5 degrees)
+                for (int y = 50; y < km * 1000 - 50; y += 3) for (int x = 50; x < km * 1000 - 50; x += 3) {
+                    if (near[x / 100, y / 100]) continue;
+                    double gx = (store.CellHeight(x + 1, y) - store.CellHeight(x - 1, y)) * 0.5, gy = (store.CellHeight(x, y + 1) - store.CellHeight(x, y - 1)) * 0.5;
+                    if (Math.Sqrt(gx * gx + gy * gy) > MaxSlopeTan) continue;
+                    ++cells; double t = tr[x, y]; if (!double.IsNaN(t)) st.Add(t - store.CellHeight(x, y));
+                }
+                st.Sort();
+                if (st.Count > 0) {
+                    int w = st.Count(d => Math.Abs(d) <= SurveyNoiseBand95M);
+                    double med = st[st.Count / 2];
+                    _out.WriteLine($"stable ground (slope <= 5 deg, outside pit + 100 m, {cells} cells, {st.Count} with E2): within +-{SurveyNoiseBand95M} m {100.0 * w / st.Count:F1} %, median {med:F2} m, p5 {st[st.Count / 20]:F2}, p95 {st[st.Count * 19 / 20]:F2} m -> {(Math.Abs(med) <= 0.15 && w >= 0.95 * st.Count ? "explained by objects on the ground" : Math.Abs(med) > 0.15 ? "SYSTEMATIC OFFSET not explained by vegetation (open data issue)" : "partial")}");
+                }
+            }
             // three windows of 640 m x 640 m, chosen on a 160 m stride by their change: the largest cut, the largest fill, and the quietest window with data (control)
             double bestCut = -1, bestFill = -1, bestQuiet = double.MaxValue; (int, int) wc = (0, 0), wf = (0, 0), wq = (0, 0);
             for (int y = 0; y + 640 <= km * 1000; y += 160) for (int x = 0; x + 640 <= km * 1000; x += 160) {
