@@ -99,6 +99,7 @@ SHARED = (
     "demos/LigniteDesktop/ScanVolume.cs",   # compiled into the tests (ScanVolumeTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/PitDesign.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/PitOffsetDesign.cs",   # compiled into the tests (PitOffsetDesignTests)
     "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
     "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
