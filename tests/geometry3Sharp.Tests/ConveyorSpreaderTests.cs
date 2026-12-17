@@ -3678,6 +3678,59 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(r.Z[2]) < 1.2 && Math.Abs(r.Z[2]) > 0.5, $"z2 {r.Z[2]:F2}");
         }
 
+        /// <summary> typed joints: equal (one node), drop range (head onto tail), clearance (crossing over) </summary>
+        [Fact]
+        public void TypedJoints_EqualDropAndClearance_AreHonoured()
+        {
+            // 1 = pinned head at 100; 2 = tail whose ground is 100: the drop must be 1.5..3 m, so the tail goes down to 98.5
+            var g = new double[] { 0, 100, 100, 100, 100, 100, 100 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Drop(1, 2, 1.5, 3.0),
+                // 3 = upper belt at a crossing with 4 = lower belt, both pinned at their ground heights 100 and 100 by other constraints: clearance 5 is infeasible with both pinned, feasible with only the lower pinned
+                NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0),
+                // 5 and 6 are one node: equal heights although their grounds differ
+                NetworkHeights.Constraint.Equal(5, 6) };
+            var gg = (double[])g.Clone(); gg[6] = 104.0;
+            var r = NetworkHeights.Solve(gg, cons);
+            Assert.True(r.Feasible);
+            Assert.Equal(98.5, r.Z[2], 7);
+            Assert.True(r.Z[3] - r.Z[4] >= 5.0 - Eps, $"clearance {r.Z[3] - r.Z[4]:F3}");
+            Assert.Equal(100.0, r.Z[4], 9);
+            Assert.Equal(r.Z[5], r.Z[6], 9);
+            Assert.InRange(r.Z[5], 100.0 - Eps, 104.0 + Eps);
+            // both pinned: the clearance cannot be met, and the cycle names the clearance and the pins
+            var both = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(3, 100.0), NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0) };
+            var rb = NetworkHeights.Solve(new double[5], both);
+            Assert.False(rb.Feasible);
+            Assert.Contains(2, rb.Cycle);
+        }
+
+        /// <summary> bridge and stand intervals against the machine level (one-sided allowed) and the batter reach bound </summary>
+        [Fact]
+        public void BridgeIntervals_AndBatterReach_BoundTheHeights()
+        {
+            // 1 = machine pinned at 100; 2 = bridge end on ground 110, bridge within +-6 m of the machine: 106
+            // 3 = stand point on ground 90, one-sided interval [0, 4] above the machine: 100
+            // 4 = vertex on ground 100 with a reach bound of 3 m around it, and a pin-free belt edge to 5 pinned at 107: infeasible (needs 7 m of change)
+            var g = new double[] { 0, 100, 110, 90, 100, 107 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Interval(2, 1, -6.0, 6.0), NetworkHeights.Constraint.Interval(3, 1, 0.0, 4.0) };
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            Assert.Equal(106.0, r.Z[2], 7);
+            Assert.Equal(100.0, r.Z[3], 7);
+            var reach = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Pin(5, 107.0), NetworkHeights.Constraint.Equal(4, 5) };
+            var rr = NetworkHeights.Solve(g, reach);
+            Assert.False(rr.Feasible);
+            Assert.Contains(0, rr.Cycle);   // the reach bound is part of the cycle
+            var ok = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Grade(4, 5, S, 15.0) };
+            var g2 = new double[] { 0, 0, 0, 0, 100.0, 110.0 };
+            var ro = NetworkHeights.Solve(g2, ok);
+            Assert.True(ro.Feasible);
+            Assert.InRange(ro.Z[4], 97.0 - Eps, 103.0 + Eps);   // within the reach of the ground
+            Assert.InRange(ro.Z[5] - ro.Z[4], -S * 15.0 - Eps, S * 15.0 + Eps);
+        }
+
         [Fact]
         public void TheSolution_DoesNotDependOnConstraintOrder_AndIsTranslationAndScaleInvariant()
         {

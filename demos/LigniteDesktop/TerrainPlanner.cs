@@ -1475,6 +1475,16 @@ namespace LigniteDesktop
             public static Constraint Grade(int u, int v, double slope, double dist) => new Constraint(u, v, -slope * dist, slope * dist);
             /// <summary> z[u] fixed to <paramref name="z"/> (against the root vertex 0) </summary>
             public static Constraint Pin(int u, double z) => new Constraint(u, 0, z, z);
+            /// <summary> one height: a node shared by two belts that continue into each other (typed joint "equal") </summary>
+            public static Constraint Equal(int u, int v) => new Constraint(u, v, 0.0, 0.0);
+            /// <summary> a head discharging onto a tail (typed joint "drop"): z[head] - z[tail] within [min, max] </summary>
+            public static Constraint Drop(int head, int tail, double min, double max) => new Constraint(head, tail, min, max);
+            /// <summary> a belt crossing over another (typed joint "clearance"): z[upper] - z[lower] at least <paramref name="clearance"/> </summary>
+            public static Constraint Clearance(int upper, int lower, double clearance) => new Constraint(upper, lower, clearance, double.PositiveInfinity);
+            /// <summary> a bridge end or a stand point against the machine level: z[u] - z[machine] within [lo, hi] (one-sided intervals allowed) </summary>
+            public static Constraint Interval(int u, int machine, double lo, double hi) => new Constraint(u, machine, lo, hi);
+            /// <summary> batter reach: the finished height differs from the ground by at most <paramref name="maxDev"/> (the batter has to meet the ground within its reach) </summary>
+            public static Constraint Reach(int u, double ground, double maxDev) => new Constraint(u, 0, ground - maxDev, ground + maxDev);
         }
 
         public sealed class Result
