@@ -1500,6 +1500,8 @@ namespace LigniteDesktop
             public static Constraint Interval(int u, int machine, double lo, double hi) => new Constraint(u, machine, lo, hi);
             /// <summary> batter reach: the finished height differs from the ground by at most <paramref name="maxDev"/> (the batter has to meet the ground within its reach) </summary>
             public static Constraint Reach(int u, double ground, double maxDev) => new Constraint(u, 0, ground - maxDev, ground + maxDev);
+            /// <summary> batter reach with different limits below (a cut) and above (a fill) the ground </summary>
+            public static Constraint Reach(int u, double ground, double maxBelow, double maxAbove) => new Constraint(u, 0, ground - maxBelow, ground + maxAbove);
         }
 
         public sealed class Result
@@ -1614,6 +1616,11 @@ namespace LigniteDesktop
         public const double FreeEndDevM = 1.0;
         /// <summary> how far a node where belts meet may leave the ground (the sequential grading takes the ground at the node; the plan may move it a little to join stands and slopes) </summary>
         public const double JointDevM = 3.0;
+        /// <summary> how far a joint may stand above the ground (a short fill or supports): a stand level on a bench edge above a steep wall needs the next joint to start high </summary>
+        public const double JointRiseM = 10.0;
+        /// <summary> belts closer than this are planned against each other: within the two corridors (12 m) one height, beyond it as far apart as the cut batter of the one allows at the planum of the other </summary>
+        public const float ParallelM = 20f;
+        public const double ParallelTolM = 0.3;
         public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
 
         /// <summary> the steepest slope the grading itself can keep (80 % of the belt limit, the clamp of GradeBeltLine): the hard feasibility of a plan </summary>
@@ -1667,7 +1674,7 @@ namespace LigniteDesktop
             for (int li = 0; li < lineVerts.Count; ++li) {
                 var (line, pts, vs) = lineVerts[li];
                 foreach (int ev in new[] { vs[0], vs[vs.Count - 1] })
-                    if (!vs.Any(pinnedV.Contains) && freeEndsDone.Add(ev)) { cons.Add(NetworkHeights.Constraint.Reach(ev, gr[ev], uses[ev] == 1 ? FreeEndDevM : JointDevM)); names.Add($"{(uses[ev] == 1 ? "free end" : "joint")} of belt {lineNames[li]} at the ground"); }
+                    if (!vs.Any(pinnedV.Contains) && freeEndsDone.Add(ev)) { cons.Add(uses[ev] == 1 ? NetworkHeights.Constraint.Reach(ev, gr[ev], FreeEndDevM) : NetworkHeights.Constraint.Reach(ev, gr[ev], JointDevM, JointRiseM)); names.Add($"{(uses[ev] == 1 ? "free end" : "joint")} of belt {lineNames[li]} at the ground"); }
             }
             for (int li = 0; li < lineVerts.Count; ++li) {
                 var (line, pts, vs) = lineVerts[li]; string nm = lineNames[li];
@@ -1733,6 +1740,47 @@ namespace LigniteDesktop
                     items.Sort((x, y) => x.arc.CompareTo(y.arc));
                     cp = items.Select(x => x.pt).ToList(); cv = items.Select(x => x.v).ToList(); chains[k] = (cp, cv, nm);
                 }
+            }
+            // belts that run side by side (their 6 m corridors overlap) cut the same cells: two heights there make the corridors fight and leave steps.
+            // Every vertex of one belt puts a vertex at its foot on the other belt, and the two are planned at one height (a little apart in proportion to the distance)
+            var coupled = new HashSet<(int, int)>();
+            bool NearEnd(List<Vector2> c, Vector2 q) => Vector2.Distance(q, c[0]) < 8f || Vector2.Distance(q, c[c.Count - 1]) < 8f;
+            for (int a = 0; a < chains.Count; ++a) for (int b = 0; b < chains.Count; ++b) {
+                if (a == b) continue;
+                var (pa, va, _) = chains[a]; var (pb, vb, nb) = chains[b];
+                var ia = new List<(int seg, float t, int v)>(); var pairs = new List<(int au, Vector2 foot, double dist)>();
+                for (int i = 0; i < pa.Count; ++i) {
+                    if (NearEnd(pa, pa[i])) continue;
+                    int bs = -1; float bt = 0f, bd = ParallelM;
+                    for (int j = 1; j < pb.Count; ++j) { Vector2 ab = pb[j] - pb[j - 1]; float l2 = ab.LengthSquared(); if (l2 < 1e-9f) continue; float t = Math.Clamp(Vector2.Dot(pa[i] - pb[j - 1], ab) / l2, 0f, 1f); float d = Vector2.Distance(pa[i], pb[j - 1] + t * ab); if (d < bd) { bd = d; bs = j; bt = t; } }
+                    if (bs < 0) continue;
+                    Vector2 foot = pb[bs - 1] + bt * (pb[bs] - pb[bs - 1]);
+                    if (NearEnd(pb, foot)) continue;
+                    pairs.Add((i, foot, bd)); ia.Add((bs, bt, 0));
+                }
+                if (pairs.Count == 0) continue;
+                var np = new List<Vector2>(); var nv = new List<int>(); np.Add(pb[0]); nv.Add(vb[0]);
+                var foots = new Dictionary<int, int>();   // index into pairs -> vertex id of the foot (or the existing vertex it coincides with)
+                for (int i = 1; i < pb.Count; ++i) {
+                    foreach (int k in Enumerable.Range(0, pairs.Count).Where(k => ia[k].seg == i).OrderBy(k => ia[k].t)) {
+                        Vector2 f = pairs[k].foot;
+                        int existing = -1;
+                        if (Vector2.Distance(f, pb[i - 1]) < 1.5f) existing = vb[i - 1]; else if (Vector2.Distance(f, pb[i]) < 1.5f) existing = vb[i]; else if (np.Count > 0 && Vector2.Distance(f, np[np.Count - 1]) < 1.5f) existing = nv[nv.Count - 1];
+                        if (existing < 0) { gr.Add(s.SampleHeight(f.X, f.Y)); existing = gr.Count - 1; np.Add(f); nv.Add(existing); }
+                        foots[k] = existing;
+                    }
+                    np.Add(pb[i]); nv.Add(vb[i]);
+                }
+                chains[b] = (np, nv, nb);
+                for (int k = 0; k < pairs.Count; ++k) {
+                    int u = va[pairs[k].au], v = foots[k];
+                    if (u == v || !coupled.Add((Math.Min(u, v), Math.Max(u, v)))) continue;
+                    double tol = ParallelTolM + Math.Max(0.0, pairs[k].dist - 12.0) / TerrainPlanner.BeltBatterHperV;
+                    cons.Add(NetworkHeights.Constraint.Interval(u, v, -tol, tol)); names.Add($"belts {chains[a].name} and {nb} run side by side");
+                }
+            }
+            for (int k = 0; k < chains.Count; ++k) {
+                var (cp, cv, nm) = chains[k];
                 for (int i = 1; i < cp.Count; ++i) { chainEdges.Add((cv[i - 1], cv[i], Vector2.Distance(cp[i - 1], cp[i]))); cons.Add(NetworkHeights.Constraint.Grade(cv[i - 1], cv[i], edgeSlope, Math.Max(Vector2.Distance(cp[i - 1], cp[i]), 0.5))); names.Add($"belt {nm}"); }
             }
             res.Vertices = gr.Count; res.Constraints = cons.Count;

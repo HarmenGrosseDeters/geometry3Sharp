@@ -414,8 +414,8 @@ namespace LigniteDesktop
         readonly Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>(new RefEq());
         /// <summary> the points of this belt line (15 m samples, joint pads, crossings) and their heights as the network plan found them </summary>
         public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<Vector2> pts, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = (new List<Vector2>(pts), new List<double>(z)); }
-        /// <summary> belts that have a plan are graded to the plan (the network height solve); opt-in while it is measured (design note section 16) </summary>
-        public bool UseNetworkPlan { get; set; }
+        /// <summary> belts that have a plan are graded to the plan (the network height solve); on by default; the belts of a start-up that the ground cannot hold at the limit need it (design note section 16) </summary>
+        public bool UseNetworkPlan { get; set; } = true;
         public void ClearBeltPlans() => _beltPlans.Clear();
         /// <summary> how often a belt could not be graded to its plan any more (the ground had outgrown the plan) and was graded from the ground instead, by belt: never silent, reported in the run summary; the network then plans again </summary>
         public int PlanFallbacks { get; private set; }

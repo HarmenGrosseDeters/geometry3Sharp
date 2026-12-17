@@ -3606,6 +3606,19 @@ namespace geometry3Sharp.Tests
 
         /// <summary> The same start-up with the network plan on (opt-in): the hub seeds that the sequential grading leaves at 19-24 deg. </summary>
         [Theory]
+        [InlineData(1, -0.30, 0.0)]   // 17 deg ground: the raw rail is above the limit; steeper hills leave no start-up within the limit at all
+        public void TheDumpBenchRail_StartsWithinTheBeltLimit_OnAHillside(int seed, double tiltX, double tiltY)
+        {
+            var store = MineTestTerrain.TerracedPit(seed, tiltX, tiltY);
+            store.UseNetworkPlan = true;
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            coord.BuildAndStart(store, net, 3, 2, LigniteInvariantTests.Opts());
+            foreach (var kv in net.DumpBenchBySpreaderId)
+                Assert.True(TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, $"{kv.Value.Name}: {TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)):F1} deg");
+        }
+
+        [Theory]
         [InlineData(1, 0.12, 0.05)]
         [InlineData(3, -0.10, 0.10)]
         [InlineData(4, 0.16, -0.06)]
@@ -3838,6 +3851,28 @@ namespace geometry3Sharp.Tests
             // the 7 m pad: at the joint each belt holds the joint height at the point 7 m before it
             Assert.Equal(za, pa.z[pa.z.Count - 2], 9); Assert.Equal(zb, pb.z[1], 9); Assert.Equal(zc, pc.z[1], 9);
             Assert.InRange(Vector2.Distance(pa.pts[pa.pts.Count - 2], pa.pts[pa.pts.Count - 1]), 6.9, 7.1);
+        }
+
+        [Fact]
+        public void BeltsRunningSideBySide_ArePlannedAtOneHeight_NotEachOnItsOwnGround()
+        {
+            // two belts 8 m apart (their corridors overlap) over benches that fall across the pair: on its own ground each would sit at another height and the corridors would fight over the cells between
+            var st = MineTestTerrain.TerracedPit(1, 0.0, 0.25);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var b = B("b", (1300f, 1008f), (1640f, 1008f));
+            var r = NetworkPlan.Plan(st, new[] { a, b });
+            Assert.True(r.Feasible, string.Join(";", r.Cycle));
+            var pa = r.Profiles[a.Item2]; var pb = r.Profiles[b.Item2];
+            int paired = 0; double worst = 0.0;
+            for (int i = 0; i < pa.pts.Count; ++i) {
+                if (pa.pts[i].X < 1320f || pa.pts[i].X > 1620f) continue;   // the 8 m of the ends belong to the joint pads
+                for (int j = 0; j < pb.pts.Count; ++j) if (Math.Abs(pb.pts[j].X - pa.pts[i].X) < 1.6f) { ++paired; worst = Math.Max(worst, Math.Abs(pa.z[i] - pb.z[j])); }
+            }
+            Assert.True(paired >= 10, $"paired {paired}");
+            Assert.True(worst <= NetworkPlan.ParallelTolM + 0.05, $"worst height difference between belts 8 m apart: {worst:F2} m");
+            // the ground itself differs across the pair, so the test sees the coupling (not the ground)
+            double gd = 0.0; for (float x = 1330f; x < 1620f; x += 10f) gd = Math.Max(gd, Math.Abs(st.SampleHeight(x, 1000f) - st.SampleHeight(x, 1008f)));
+            Assert.True(gd > 0.8, $"ground difference {gd:F2} m");
         }
 
         [Fact]
