@@ -255,8 +255,8 @@
                     <StackPanel>
                         <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
                         <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
-                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 2" />
-                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 3" />
+                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />
                         <Slider x:Name="VolumeAlphaSlider" Minimum="0" Maximum="35" Value="10" ValueChanged="VolumeAlpha_Changed" />
                         <WrapPanel>

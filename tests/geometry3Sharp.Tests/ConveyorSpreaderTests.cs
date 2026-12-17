@@ -400,6 +400,68 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, net.WheelFeedBankM3(), 9);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Spreader_SlewingBlocks_StaysOnItsStandWhileTheArcHasRoom(bool blocks)
+        {
+            // R4 (concept doc 9.13): a deep void around the stand and a light feed (one hour holds far less than the void): with slewing blocks the
+            // spreader slews back and forth over the void and does not move; with the old rule it advances 7.5 m after every half slew
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent { AdvanceOnlyWhenArcFull = blocks };
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            double d0 = spreader.BswDistanceM;
+            for (int i = 0; i < 1800; ++i) {
+                if (i % 60 == 0) spreader.ReceiveOverburden(1, 30.0);   // 900 bank m3 in the hour
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            }
+            double moved = Math.Abs(spreader.BswDistanceM - d0);
+            Assert.True(spreader.PlacedLooseM3 > 0.0, $"placed {spreader.PlacedLooseM3} moved {moved} kept {spreader.StandsKept} state {spreader.State} pending {spreader.PendingBankM3}");
+            if (blocks) { Assert.True(moved < 1e-6, $"moved {moved}"); Assert.True(spreader.StandsKept >= 2); }
+            else { Assert.True(moved > 7.0, $"moved {moved}"); Assert.Equal(0, spreader.StandsKept); }
+        }
+
+        [Fact]
+        public void Spreader_SlewingBlocks_MovesOnOnceItHasFilledTheBlock()
+        {
+            // a small void around the first discharge point and a full feed: the spreader first keeps its stand while it fills the void, and moves on
+            // once a whole half slew finds no more room (the room seen in an earlier arc does not keep it there)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Vector2 tip0 = spreader.DischargeTip;
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 35.0, 20.0, 40.0, 2.0, out double voidM3);   // deep dumping fills to 12 m below the bench (z 28)
+            double d0 = spreader.BswDistanceM;
+            for (int i = 0; i < 7200; ++i) {
+                if (i % 450 == 0) spreader.ReceiveOverburden(1, 2000.0);
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            }
+            Assert.True(spreader.StandsKept >= 1, $"kept {spreader.StandsKept}");
+            Assert.True(Math.Abs(spreader.BswDistanceM - d0) > 7.0, $"moved {Math.Abs(spreader.BswDistanceM - d0)} kept {spreader.StandsKept} void {voidM3:F0} placed {spreader.PlacedLooseM3:F0}");
+        }
+
+        [Fact]
+        public void Spreader_SlewingBlocks_MovesOnWhenTheArcIsFull()
+        {
+            // no void (the flat ground is already at the target level): no room anywhere in the arc, so the spreader advances like before
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            double d0 = spreader.BswDistanceM;
+            spreader.ReceiveOverburden(1, 50.0);
+            for (int i = 0; i < 900; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+            Assert.Equal(0, spreader.StandsKept);
+            Assert.True(Math.Abs(spreader.BswDistanceM - d0) > 7.0, $"{spreader.BswDistanceM} vs {d0}");
+        }
+
         [Fact]
         public void Spreader_DumpsNoFasterThanItsCapacity()
         {
@@ -2918,6 +2980,39 @@ namespace geometry3Sharp.Tests
             // without the ramp the same box is closed
             var closed = MineTestTerrain.FromFunction(2, (x, y) => (x >= 700 && x <= 1300 && y >= 700 && y <= 1300) ? floorZ : topZ);
             Assert.Null(TerrainPlanner.Plan(closed, from, to, 5f, out _));
+        }
+
+        [Fact]
+        public void MeanFaceHeight_KnownAnswer_SlopeAndFlatTop()
+        {
+            // ground rising 10 % along +x in front of stations facing +x: the face above a working level of 100 m is 0.1 k at k = 10..100 m, mean 5.5 m;
+            // on a flat top at the working level it is 0 (doc 9.13h: Bagger_2's raised stand had 0.6 m, the others 16.5 and 10.6 m)
+            var slope = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.1 * Math.Max(0.0, x - 500.0));
+            var flat = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var stations = new List<Station>();
+            for (int i = 0; i < 5; ++i) stations.Add(new Station { Pivot = new Vector2(500f, 400f + 40f * i), Axis = 0f });
+            Assert.Equal(5.5, AutoMineCoordinator.MeanFaceHeightM(slope, stations, 100.0), 1);
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 100.0), 6);
+            // ground below the working level counts as no face, not as a negative one
+            Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
+        }
+
+        [Fact]
+        public void TerrainPlanner_Plan_DrivesALevelStepAlongAFaceToe()
+        {
+            // a level bench floor (z 70) with a 30 m face rising 3 m beside the crawler line (lignite 72 h runs: a 22 m station step at the face toe
+            // found no route and the excavator waited 20 h for a 41,000 m3 access road): the straight line is level, so it is the route
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : 70.0);
+            var from = new Vector2(500f, 1001f);
+            var to = new Vector2(522f, 1001f);
+            var route = TerrainPlanner.Plan(store, from, to, 3.18f, out string status, wide: false);
+            Assert.NotNull(route);
+            Assert.True(TerrainPlanner.PathLength(route) <= 23.0, $"route {TerrainPlanner.PathLength(route):F1} m for a 22 m step ({status})");
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, route) <= 3.18 + TerrainPlanner.GradeToleranceDeg, status);
+            // the straight line is taken only when it keeps the limit: a 2 m step on the same line still refuses it
+            var stepped = MineTestTerrain.FromFunction(2, (x, y) => y > 1004.0 ? 100.0 : (x > 511.0 ? 72.0 : 70.0));
+            var r2 = TerrainPlanner.Plan(stepped, from, to, 3.18f, out _, wide: false);
+            Assert.True(r2 == null || TerrainPlanner.MaxGradeDeg(stepped, r2) <= 3.18 + TerrainPlanner.GradeToleranceDeg);
         }
 
         [Fact]

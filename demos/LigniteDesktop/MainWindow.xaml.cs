@@ -1893,7 +1893,7 @@ namespace LigniteDesktop
                 case "start_auto_mode": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
-                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     List<Vector2> ParsePoly(JsonNode node)
                     {
                         if (node is not JsonArray arr || arr.Count < 3) return null;
@@ -1959,7 +1959,7 @@ namespace LigniteDesktop
                 case "optimize_mining_plan": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
-                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     int rollouts = Math.Clamp(args["rollouts"]?.GetValue<int>() ?? 80, 10, 300);
                     bool apply = args["apply"]?.GetValue<bool>() ?? true;
                     var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts, _excZone.Count >= 3 ? _excZone : null);

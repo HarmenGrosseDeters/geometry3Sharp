@@ -107,10 +107,33 @@ static class Program
                 HighWindow = (float)Math.Min(30, spec.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = int.Parse(Opt("--terraces", "0"), Inv), TopDown = topDown, BothDirections = true, Spec = spec,
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
-            int nSp = int.Parse(Opt("--spreaders", "2"), Inv);
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0 };   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
-            coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // the flow model's seed (breakdowns, weather): a second seed shows whether a result depends on one random draw
+            int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0 };   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
+            TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
+            if (Array.IndexOf(args, "--face-census") >= 0) {
+                // face census: mean ground height above the stand level along each station's swing axis, 10..120 m into the face, and the bank
+                // volume in front of the stations per metre of bench (strip 0..100 m deep): how much one stand can win
+                foreach (var e in coord.Excavators) {
+                    double zs = e.Z; var sb = new StringBuilder(FormattableString.Invariant($"face census {e.Id} (stand z {zs:F1}, {e.Stations.Count} stations):"));
+                    double vol = 0.0;
+                    for (int k = 10; k <= 120; k += 10) {
+                        double sum = 0.0; int n = 0;
+                        foreach (var st in e.Stations) {
+                            var q = st.Pivot + k * new System.Numerics.Vector2(MathF.Cos(st.Axis), MathF.Sin(st.Axis));
+                            if (q.X < 10 || q.Y < 10 || q.X > store.WidthMetres - 10 || q.Y > store.HeightMetres - 10) continue;
+                            sum += Math.Max(0.0, store.SampleHeight(q.X, q.Y) - zs); ++n;
+                        }
+                        double mh = n > 0 ? sum / n : 0.0;
+                        if (k <= 100) vol += mh * 10.0;
+                        sb.Append(FormattableString.Invariant($" {k} m {mh:F1}"));
+                    }
+                    double spacing = e.Stations.Count > 1 ? System.Numerics.Vector2.Distance(e.Stations[0].Pivot, e.Stations[e.Stations.Count - 1].Pivot) / (e.Stations.Count - 1) : 0.0;
+                    Console.WriteLine(sb.Append(FormattableString.Invariant($"; bank m3 per m of bench (0-100 m) {vol:F0}, station spacing {spacing:F1} m")).ToString());
+                }
+            }
+            Console.WriteLine("deep cut from a flat top: " + (coord.DeepTopStands.Count == 0 ? "none" : string.Join(", ", coord.DeepTopStands)) + "; mean face height in front of the stations: " + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} {AutoMineCoordinator.MeanFaceHeightM(store, e.Stations, e.Z):F1} m"))));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
             Console.WriteLine(FormattableString.Invariant($"setup: region {km} km, spec {spec.Name}, terraces {(topDown ? "top-down" : "bottom-to-top")}, planned blocks {opts.PlannedBlocks}"));
             // --ui matches the demo's frame loop: one coordinator step per frame of --frame-dt s at --time-scale x, split into sub-steps of at most 6 s
@@ -141,6 +164,9 @@ static class Program
                     double hr = (i + 1) / (double)perHour;
                     foreach (var sp in coord.Spreaders)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                    foreach (var e in coord.Excavators)
+                        foreach (var w in e.EarthworkWaitLog.Where(w => w.StartH > hr - 1.0 - 1e-9 && w.StartH <= hr + 1e-9))
+                            Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} earthwork wait from {w.StartH:F2} h to station {w.Station}: {w.Kind} {w.EarthM3:F0} m3 cut+fill, {w.Hours:F2} h, distance {w.DistM:F0} m"));
                     foreach (var e in coord.Excavators)
                         Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
                 }
@@ -177,6 +203,12 @@ static class Program
                 Console.WriteLine(stalls.Census());
                 string thr = FormattableString.Invariant($"throttle {(coord.ThrottleExcavatorsToBelt ? "on" : "off")}: ") + string.Join(", ", coord.Excavators.Select(e => FormattableString.Invariant($"{e.Id} throttled {e.ThrottledSeconds / 3600:F2} h, blocked {e.BlockedSeconds / 3600:F2} h")));
                 Console.WriteLine(thr);
+                foreach (var e in coord.Excavators) {
+                    Console.WriteLine(FormattableString.Invariant($"earthwork waits {e.Id}: {e.EarthworkWaitHours:F2} h in {e.EarthworkWaitLog.Count} moves"));
+                    foreach (var w in e.EarthworkWaitLog.Where(w => w.Hours >= 1.0))
+                        Console.WriteLine(FormattableString.Invariant($"  at {w.StartH:F1} h to station {w.Station}: {w.Kind} {w.EarthM3:F0} m3 cut+fill, wait {w.Hours:F1} h, distance {w.DistM:F0} m"));
+                }
+                Console.WriteLine(FormattableString.Invariant($"slewing blocks {(coord.SpreaderSlewingBlocks ? "on" : "off")}: stands kept ") + string.Join(", ", coord.Spreaders.Select(x => FormattableString.Invariant($"{x.id} {x.agent.StandsKept}"))));
                 string feed = FormattableString.Invariant($"wheel feed {(coord.ExcavatorWheelFeed ? "on" : "off")}: still on the wheels {net.WheelFeedBankM3():F0} bank m3; peak face queue ") + string.Join(", ", coord.Excavators.Select(e => { var f = net.ResolveFaceSegment(e.Id); return FormattableString.Invariant($"{e.Id} {f?.PeakQueueBankM3 ?? 0:F0}/{f?.BufferBankM3 ?? 0:F0}"); }));
                 Console.WriteLine(feed);
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");
