@@ -81,11 +81,16 @@ namespace g3
         readonly long bucket;                // side of the spatial buckets, in pixels
         List<List<(long, long)>> chains;
 
-        // Per-instance test switch and diagnostic work counters for #2880 (never affect output when false).
+        // Per-instance test switches and diagnostic work counters (never affect output when false).
         internal bool DisableFastAddCrossingsForTests;
+        internal bool DisableRouteEndpointFastPathForTests;
         internal long WorkCrossingBoxTests;
+        internal long WorkCrossingBvhNodeVisits;
         internal long WorkCrossingSharedEndpointSkipped;
         internal long WorkCtorPixelFastHits;
+        internal long WorkRouteEndpointFastHits;
+        internal long WorkPixelTreeFallbacks;
+        internal long WorkPixelTreeNodeVisits;
 
         internal static void DecomposeLong(double v, out long m, out int e)
         {
@@ -113,16 +118,14 @@ namespace g3
         long PixelOfInput(double v, BigInteger twiceUnits)
         {
             if (!DisableFastAddCrossingsForTests) {
-                // Guard strictly below 2^40 so |floor(v / w + 0.5)| < 2^40; values near/beyond 2^40 fall back
-                // to exact PixelOf(twiceUnits, 1) which enforces the exact 2^40 ArgumentException boundary.
+                // Guard strictly below 2^40 - 2 (exact binary64): by monotonicity of IEEE-754 division,
+                // |fl(v / w)| < 2^40 - 2 implies |v / w|_exact < 2^40 - 2, so |floor(v / w + 0.5)| < 2^40.
+                // Values at or beyond 2^40 - 2 fall back to exact PixelOf(twiceUnits, 1) for the 2^40 ArgumentException boundary.
                 const double SafePixelRatio = 1099511627774.0; // (1L << 40) - 2
                 double ratio = v / w;
                 if (!double.IsNaN(ratio) && !double.IsInfinity(ratio) && Math.Abs(ratio) < SafePixelRatio) {
-                    long k = grid.Pixel(v);
-                    if (k > -(1L << 40) && k < (1L << 40)) {
-                        ++WorkCtorPixelFastHits;
-                        return k;
-                    }
+                    ++WorkCtorPixelFastHits;
+                    return grid.Pixel(v);
                 }
             }
             return PixelOf(twiceUnits, BigInteger.One);
@@ -239,6 +242,25 @@ namespace g3
             if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
             var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces, disableFastAddCrossings);
             instance = s;
+            s.Compute();
+            return s;
+        }
+
+        internal static SnapRounding2 ApplyWithRouteEndpointOption(ConstrainedMesh2Input input, double tolerance, bool disableRouteEndpointFastPath, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int decimalPlaces = -1)
+        {
+            if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
+            var s = new SnapRounding2(input, tolerance, cancel, decimalPlaces);
+            s.DisableRouteEndpointFastPathForTests = disableRouteEndpointFastPath;
+            s.Compute();
+            return s;
+        }
+
+        internal static SnapRounding2 ApplyWithRouteAndIncrementalOptions(ConstrainedMesh2Input input, double tolerance, bool disableRouteEndpointFastPath, bool disableIncrementalForTests)
+        {
+            if (!(tolerance > 0) || double.IsInfinity(tolerance)) throw new ArgumentException("SnapTolerance must be positive and finite");
+            var s = new SnapRounding2(input, tolerance, default(System.Threading.CancellationToken), -1);
+            s.DisableRouteEndpointFastPathForTests = disableRouteEndpointFastPath;
+            s.DisableIncrementalForTests = disableIncrementalForTests;
             s.Compute();
             return s;
         }
@@ -831,6 +853,7 @@ namespace g3
                         int top = 0;
                         stack[top++] = 0;
                         while (top > 0) {
+                            ++WorkCrossingBvhNodeVisits;
                             ref readonly var node = ref nodes[stack[--top]];
                             if (node.MaxSegId <= i || node.MaxX < lx || node.MinX > hx || node.MaxY < ly || node.MinY > hy)
                                 continue;
@@ -938,14 +961,13 @@ namespace g3
         static bool PixelGreater((long x, long y) a, (long x, long y) b, int axis)
             => axis == 0 ? (a.x > b.x || (a.x == b.x && a.y > b.y)) : (a.y > b.y || (a.y == b.y && a.x > b.x));
 
-        static PixelTree BuildPixelTree((long x, long y)[] pts, (long x, long y)[] tmp = null)
+        static PixelTree BuildPixelTree((long x, long y)[] pts, ref long fallbacks, (long x, long y)[] tmp = null)
         {
             int count = pts.Length;
             if (count == 0) return new PixelTree(pts, new HotNode[0], 0);
             var nodes = new HotNode[Math.Max(1, 2 * count)];
             int nodeCount = 0;
-            if (tmp == null && count > 16) tmp = new (long, long)[count];
-            BuildPixelNode(pts, tmp, nodes, ref nodeCount, 0, count);
+            BuildPixelNode(pts, ref tmp, nodes, ref nodeCount, 0, count, 0, ref fallbacks);
             return new PixelTree(pts, nodes, nodeCount);
         }
 
@@ -956,20 +978,37 @@ namespace g3
             var pts = new (long x, long y)[count];
             int idx = 0;
             foreach (var p in hot.OrderBy(p => p.Item1).ThenBy(p => p.Item2)) pts[idx++] = p;
-            latestFullTree = BuildPixelTree(pts);
+            latestFullTree = BuildPixelTree(pts, ref WorkPixelTreeFallbacks);
         }
 
-        static PixelTree IndexDeltaHot(List<(long, long)> deltaHot)
+        PixelTree IndexDeltaHot(List<(long, long)> deltaHot)
         {
             int count = deltaHot.Count;
             var pts = new (long x, long y)[count];
             for (int i = 0; i < count; ++i) pts[i] = deltaHot[i];
             (long x, long y)[] tmp = count > 1 ? new (long x, long y)[count] : null;
             if (count > 1) MergeSortPixels(pts, tmp, 0, count, 0);
-            return BuildPixelTree(pts, tmp);
+            return BuildPixelTree(pts, ref WorkPixelTreeFallbacks, tmp);
         }
 
-        static int BuildPixelNode((long x, long y)[] pts, (long x, long y)[] tmp, HotNode[] nodes, ref int nodeCount, int lo, int hi)
+        static int PartitionPixels((long x, long y)[] pts, int axis, long pivot, int lo, int hi)
+        {
+            int l = lo, r = hi - 1;
+            if (axis == 0) {
+                while (l <= r) {
+                    if (pts[l].x <= pivot) ++l;
+                    else { var t = pts[l]; pts[l] = pts[r]; pts[r] = t; --r; }
+                }
+            } else {
+                while (l <= r) {
+                    if (pts[l].y <= pivot) ++l;
+                    else { var t = pts[l]; pts[l] = pts[r]; pts[r] = t; --r; }
+                }
+            }
+            return l;
+        }
+
+        static int BuildPixelNode((long x, long y)[] pts, ref (long x, long y)[] tmp, HotNode[] nodes, ref int nodeCount, int lo, int hi, int depth, ref long fallbacks)
         {
             int id = nodeCount++;
             long minX = pts[lo].x, maxX = minX, minY = pts[lo].y, maxY = minY;
@@ -983,11 +1022,26 @@ namespace g3
                 nodes[id] = new HotNode { MinX = minX, MaxX = maxX, MinY = minY, MaxY = maxY, Start = lo, Count = len, Left = -1, Right = -1 };
                 return id;
             }
-            int axis = (maxX - minX) >= (maxY - minY) ? 0 : 1;
-            MergeSortPixels(pts, tmp, lo, hi, axis);
-            int mid = lo + (len >> 1);
-            int left = BuildPixelNode(pts, tmp, nodes, ref nodeCount, lo, mid);
-            int right = BuildPixelNode(pts, tmp, nodes, ref nodeCount, mid, hi);
+            ulong spanX = unchecked((ulong)maxX - (ulong)minX);
+            ulong spanY = unchecked((ulong)maxY - (ulong)minY);
+            int axis = spanX >= spanY ? 0 : 1;
+            int mid;
+            // Fallback to balanced median split at depth 32 bounds max tree depth to 32 + ceil(log2(count/16)) <= 59
+            // (strictly below queryStack.Length == 128) even on exponentially skewed clusters.
+            if (depth >= 32) {
+                ++fallbacks;
+                if (tmp == null) tmp = new (long, long)[pts.Length];
+                MergeSortPixels(pts, tmp, lo, hi, axis);
+                mid = lo + (len >> 1);
+            } else {
+                // Every PixelTree caller (IndexHot, IndexDeltaHot, Restore) supplies distinct (x, y) pixels, so len > 16
+                // guarantees span = max(spanX, spanY) >= 1, whence min <= pivot < max and lo < mid < hi strictly.
+                ulong span = axis == 0 ? spanX : spanY;
+                long pivot = axis == 0 ? unchecked(minX + (long)(span >> 1)) : unchecked(minY + (long)(span >> 1));
+                mid = PartitionPixels(pts, axis, pivot, lo, hi);
+            }
+            int left = BuildPixelNode(pts, ref tmp, nodes, ref nodeCount, lo, mid, depth + 1, ref fallbacks);
+            int right = BuildPixelNode(pts, ref tmp, nodes, ref nodeCount, mid, hi, depth + 1, ref fallbacks);
             nodes[id] = new HotNode { MinX = minX, MaxX = maxX, MinY = minY, MaxY = maxY, Start = lo, Count = 0, Left = left, Right = right };
             return id;
         }
@@ -1011,6 +1065,7 @@ namespace g3
             int top = 0;
             queryStack[top++] = 0;
             while (top > 0) {
+                ++WorkPixelTreeNodeVisits;
                 var node = nodes[queryStack[--top]];
                 if (node.MaxX < lx || node.MinX > hx || node.MaxY < ly || node.MinY > hy) continue;
                 if (useFilter) {
@@ -1109,7 +1164,22 @@ namespace g3
             for (int segIdx = 0; segIdx < routed.Count; ++segIdx) {
                 cancel.ThrowIfCancellationRequested();
                 var (a, b) = routed[segIdx];
-                long lx = Math.Min(KX[a], KX[b]) - 1, hx = Math.Max(KX[a], KX[b]) + 1, ly = Math.Min(KY[a], KY[b]) - 1, hy = Math.Max(KY[a], KY[b]) + 1;
+                var ka = (KX[a], KY[a]);
+                var kb = (KX[b], KY[b]);
+                if (!DisableRouteEndpointFastPathForTests && ka.Equals(kb)) {
+                    // Half-open pixel square P(ka) is convex and disjoint from every P(p) with p != ka, so segment ab
+                    // lies wholly in P(ka) and meets ka and no other half-open pixel in any round.
+                    if (incremental) {
+                        chainChanged[segIdx] = false;
+                        continue;
+                    }
+                    if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
+                    ++WorkRouteEndpointFastHits;
+                    chains.Add(new List<(long, long)>(1) { ka });
+                    chainChanged[segIdx] = true;
+                    continue;
+                }
+                long lx = Math.Min(ka.Item1, kb.Item1) - 1, hx = Math.Max(ka.Item1, kb.Item1) + 1, ly = Math.Min(ka.Item2, kb.Item2) - 1, hy = Math.Max(ka.Item2, kb.Item2) + 1;
                 if (incremental && (queryTree.NodeCount == 0 || hx < qMinX || lx > qMaxX || hy < qMinY || ly > qMaxY)) {
                     chainChanged[segIdx] = false;
                     continue;
@@ -1118,6 +1188,17 @@ namespace g3
                 var hitsEnum = QueryHotTree(in queryTree, pa.x / w, pa.y / w, pb.x / w, pb.y / w, lx, hx, ly, hy);
                 if (incremental && queryHits.Count == 0) {
                     chainChanged[segIdx] = false;
+                    continue;
+                }
+                if (!incremental && !DisableRouteEndpointFastPathForTests && queryHits.Count == 2) {
+                    // Here ka != kb (ka == kb returned above), and every endpoint pixel is hot and returned by QueryHotTree,
+                    // so queryHits == {ka, kb}. Both meet ab; entry(ka) = 0 and exit(kb) = 1. Because pixels are half-open
+                    // [min, max), some coordinate has either ka < kb (pa strictly below closed min of kb => entry(kb) > 0)
+                    // or ka > kb (pb strictly below closed min of ka => exit(ka) < 1). Thus (entry, exit) strictly orders [ka, kb].
+                    if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
+                    ++WorkRouteEndpointFastHits;
+                    chains.Add(new List<(long, long)>(2) { ka, kb });
+                    chainChanged[segIdx] = true;
                     continue;
                 }
 
@@ -1165,7 +1246,8 @@ namespace g3
                         if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
                         metLong.Clear();
                         foreach (var p in hitsEnum) {
-                            if (MeetsContactLong(pxL, pyL, qxL, qyL, dxL, dyL, lxL, hxL, lyL, hyL, wL, p))
+                            if ((!DisableRouteEndpointFastPathForTests && (p.Equals(ka) || p.Equals(kb)))
+                                || MeetsContactLong(pxL, pyL, qxL, qyL, dxL, dyL, lxL, hxL, lyL, hyL, wL, p))
                                 metLong.Add(SpanLong(pxL, pyL, dxL, dyL, absDxL, absDyL, wL, p));
                         }
                     }
@@ -1201,6 +1283,10 @@ namespace g3
                     if (Rounds >= 2) ++WorkReroutedSegmentsR2Plus;
                     metPixels.Clear();
                     foreach (var p in hitsEnum) {
+                        if (!DisableRouteEndpointFastPathForTests && (p.Equals(ka) || p.Equals(kb))) {
+                            metPixels.Add(p);
+                            continue;
+                        }
                         int mf = MeetsFilter(pa, pb, p.Item1, p.Item2, w);
                         bool hit = mf != 0 ? mf > 0 : Meets(pxB, pyB, qxB, qyB, p, false);
                         if (hit) metPixels.Add(p);
@@ -1212,6 +1298,13 @@ namespace g3
                     if (hitCount == 1) chain.Add(metPixels[0]);
                     if (incremental) chains[segIdx] = chain;
                     else { chains.Add(chain); chainChanged[segIdx] = true; }
+                    continue;
+                }
+                if (!incremental && !DisableRouteEndpointFastPathForTests && hitCount == 2) {
+                    // ka != kb (ka == kb returned above) and both ka, kb are in metPixels, so metPixels == {ka, kb} -> [ka, kb].
+                    ++WorkRouteEndpointFastHits;
+                    chains.Add(new List<(long, long)>(2) { ka, kb });
+                    chainChanged[segIdx] = true;
                     continue;
                 }
                 if (hitCount > enLoBuf.Length) {
@@ -1416,7 +1509,8 @@ namespace g3
                 for (int i = 0; i < qCount; ++i) qPts[i] = queryList[i];
                 var qNodes = new HotNode[Math.Max(1, 2 * qCount)];
                 int qNodeCount = 0;
-                BuildPixelNode(qPts, new (long, long)[qCount], qNodes, ref qNodeCount, 0, qCount);
+                (long x, long y)[] qTmp = null;
+                BuildPixelNode(qPts, ref qTmp, qNodes, ref qNodeCount, 0, qCount, 0, ref WorkPixelTreeFallbacks);
                 var blocked = new bool[qCount];
                 int remaining = qCount;
                 long rMinX = qNodes[0].MinX, rMaxX = qNodes[0].MaxX, rMinY = qNodes[0].MinY, rMaxY = qNodes[0].MaxY;

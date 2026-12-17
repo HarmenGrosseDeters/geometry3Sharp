@@ -486,6 +486,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1440L, bvhLarge.WorkCrossingSharedEndpointSkipped);
             double growth = (double)bvhLarge.WorkCrossingBoxTests / Math.Max(1L, bvhSmall.WorkCrossingBoxTests);
             Assert.True(growth < 6.5, $"Expected sub-quadratic 4x-input BVH box-test growth (< 6.5x), got {growth:F2}x ({bvhSmall.WorkCrossingBoxTests} -> {bvhLarge.WorkCrossingBoxTests})");
+            double visitGrowth = (double)bvhLarge.WorkCrossingBvhNodeVisits / Math.Max(1L, bvhSmall.WorkCrossingBvhNodeVisits);
+            Assert.True(bvhSmall.WorkCrossingBvhNodeVisits > 0 && visitGrowth < 6.5,
+                $"Expected sub-quadratic 4x-input BVH node-visit growth (< 6.5x), got {visitGrowth:F2}x ({bvhSmall.WorkCrossingBvhNodeVisits} -> {bvhLarge.WorkCrossingBvhNodeVisits})");
             Assert.True(sweepLarge.WorkCrossingBoxTests > 4 * bvhLarge.WorkCrossingBoxTests,
                 $"Expected 2D BVH to cut box tests by > 4x vs 1D sweep, got BVH={bvhLarge.WorkCrossingBoxTests} vs sweep={sweepLarge.WorkCrossingBoxTests}");
 
@@ -499,6 +502,8 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(coSlow, coFast);
             Assert.True(coFast.WorkCrossingBoxTests < 15 * 361L,
                 $"Expected O(m) box tests on cluster+outlier, got {coFast.WorkCrossingBoxTests}");
+            Assert.True(coFast.WorkCrossingBvhNodeVisits > 0 && coFast.WorkCrossingBvhNodeVisits < 40 * 361L,
+                $"Expected O(m log m) BVH node visits on cluster+outlier, got {coFast.WorkCrossingBvhNodeVisits}");
 
             // 3. Thin strip: 400 short disjoint segments along [0, 1000] x [0, 1]
             var strip = new ConstrainedMesh2Input();
@@ -513,6 +518,8 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(stSlow, stFast);
             Assert.True(stFast.WorkCrossingBoxTests < 10 * 400L,
                 $"Expected O(m) box tests on thin strip, got {stFast.WorkCrossingBoxTests}");
+            Assert.True(stFast.WorkCrossingBvhNodeVisits > 0 && stFast.WorkCrossingBvhNodeVisits < 30 * 400L,
+                $"Expected O(m log m) BVH node visits on thin strip, got {stFast.WorkCrossingBvhNodeVisits}");
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
