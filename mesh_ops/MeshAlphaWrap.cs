@@ -157,10 +157,16 @@ namespace gs
         /// that MaxEstimatedTriangles coarsened is a pilot: from its real triangle count N1 and its coarsening k1 the factor of the budget is
         /// k2 = max(1, k1 * sqrt(N1 / MaxEstimatedTriangles)) (the count goes with 1 / alpha^2; 1 where the requested alpha is predicted within BudgetPassTolerance times the budget), and where k2 / k1 is below 0.9 the wrap runs
         /// again with alpha and offset coarsened by k2 (exactly the requested ones for k2 = 1: bit for bit the unbudgeted wrap). The second
-        /// wrap is accepted only if it finishes with at most BudgetPassTolerance * MaxEstimatedTriangles triangles and without reaching a point
-        /// limit of that size; otherwise the first wrap is computed again and kept (it is deterministic). AlphaCoarsening, UsedAlpha and UsedOffset
-        /// are those of the accepted wrap; Counts["budget_pass1_triangles"], Counts["budget_pass2"] (1 accepted, 0 rejected) report it. The cost
-        /// is up to about the sum of both wraps' times (the second is at most about the budget), and one more first wrap if the second is rejected.
+        /// wrap is accepted only if it finishes with at most BudgetPassTolerance * MaxEstimatedTriangles triangles and without reaching its point
+        /// stop (about 1.25 * BudgetPassTolerance * the budget, in Steiner points of the first wrap's density). If it is stopped or above that,
+        /// one retry runs at the geometric mean sqrt(k1 * k2) of the pilot's and the predicted coarsening (the 1 / alpha^2 law underestimates the
+        /// size over a coarsening above about 3), accepted by the same rule; if that is rejected too, the first wrap is computed again and kept
+        /// (it is deterministic). AlphaCoarsening, UsedAlpha and UsedOffset are those of the accepted wrap. Counts: "budget_pass1_triangles";
+        /// "budget_pass2" (1 the second pass was accepted; 0 it was not, and then read "budget_pass3": 1 the retry was accepted, 0 the first wrap
+        /// is the result); "budget_pass2_stopped" (1 the second pass hit its point stop; set where it was not accepted); "budget_pass3_rejected"
+        /// and "budget_pass3_stopped" (the retry ran and was rejected, and stopped by the point cap). The cost is up to the sum of the wraps'
+        /// times: the pilot, the second pass and the retry (each about the budget, the second and third also limited by the point stop), and
+        /// the pilot again if both are rejected: at most four wraps. BudgetPass1Coarsening is the pilot's factor.
         /// The law is exact for the bulk only (the rim terms go with 1 / alpha): a rim-heavy wrap may stay somewhat coarser than the budget needs.
         /// </summary>
         public bool TwoPassBudget = false;
@@ -660,30 +666,48 @@ namespace gs
             double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * (double)steiner1 / n1);
             int savedMax = MaxSteinerPoints;
             int cap = capD >= savedMax ? savedMax : Math.Max(1, (int)capD);
-            bool ok2;
-            long n2;
-            try {
-                MaxSteinerPoints = cap;
-                forcedCoarsening = k2;
-                ok2 = compute_with_retry();
-                n2 = Result != null ? Result.TriangleCount : 0;
-            } finally {
-                MaxSteinerPoints = savedMax;
-                forcedCoarsening = 0;
-            }
-            if (Status == WrapStatus.Cancelled)
-                return false;
-            bool stopped = Status == WrapStatus.PointLimitReached;
-            if (ok2 && Status == WrapStatus.Success && n2 <= BudgetPassTolerance * budget) {
-                Counts["budget_pass1_triangles"] = n1;
-                Counts["budget_pass2"] = 1;
-                return true;
+            // the second pass at k2; where it is stopped or finishes above the tolerance, one retry at the geometric mean of k1 and k2 (the law
+            // 1 / alpha^2 underestimates the size where gaps and slots open, which happens over a coarsening above about 3: #2430, run 50096355704)
+            double k3 = Math.Sqrt(k1) * Math.Sqrt(k2);
+            bool stopped = false, retryRejected = false, retryStopped = false;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                double k = attempt == 0 ? k2 : k3;
+                bool okp;
+                long np;
+                try {
+                    MaxSteinerPoints = cap;
+                    forcedCoarsening = k;
+                    okp = compute_with_retry();
+                    np = Result != null ? Result.TriangleCount : 0;
+                } finally {
+                    MaxSteinerPoints = savedMax;
+                    forcedCoarsening = 0;
+                }
+                if (Status == WrapStatus.Cancelled)
+                    return false;
+                bool stoppedNow = Status == WrapStatus.PointLimitReached;
+                if (attempt == 0) stopped = stoppedNow; else retryStopped = stoppedNow;
+                if (okp && Status == WrapStatus.Success && np <= BudgetPassTolerance * budget) {
+                    Counts["budget_pass1_triangles"] = n1;
+                    Counts["budget_pass2"] = attempt == 0 ? 1 : 0;
+                    if (attempt == 0) {
+                        Counts.Remove("budget_pass3");
+                    } else {
+                        Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+                        Counts["budget_pass3"] = 1;
+                    }
+                    return true;
+                }
+                if (attempt == 1)
+                    retryRejected = true;
             }
             // rejected: the first wrap again (deterministic; its internal state is what the callers of the wrap read)
             bool ok1 = compute_with_retry();
             Counts["budget_pass1_triangles"] = n1;
             Counts["budget_pass2"] = 0;
             Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+            Counts["budget_pass3"] = 0;
+            if (retryRejected) { Counts["budget_pass3_rejected"] = 1; Counts["budget_pass3_stopped"] = retryStopped ? 1 : 0; }
             return ok1;
         }
 

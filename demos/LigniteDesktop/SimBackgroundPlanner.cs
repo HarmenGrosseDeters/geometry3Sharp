@@ -33,6 +33,9 @@ namespace LigniteDesktop
             public List<Vector2> Route { get; internal set; }
         }
 
+        /// <summary> test hook: replaces the background <see cref="TerrainPlanner.Plan"/> call (default null = the real planner) </summary>
+        internal Func<DgmTileStore, Vector2, Vector2, float, List<Vector2>> PlanOverride;
+
         readonly object _lock = new object();
         readonly Dictionary<string, PreparedRoutePlan> _plansByUnit = new Dictionary<string, PreparedRoutePlan>(StringComparer.Ordinal);
         readonly List<Task> _activeTasks = new List<Task>();
@@ -69,8 +72,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> the static switches of <see cref="TerrainPlanner.Plan"/> that change a route (heights come from the tiles only; belts and protected lines are not read by Plan) </summary>
-        internal static long StaticsKeyNow()
-            => (TerrainPlanner.StraightLineFirst ? 1L : 0L) | (BitConverter.DoubleToInt64Bits(TerrainPlanner.GradeToleranceDeg) << 1);
+        internal static long StaticsKeyNow() => TerrainPlanner.StraightLineFirst ? 1L : 0L;
 
         internal static bool CorridorUnchanged(DgmTileStore liveStore, Dictionary<int, long> capturedGens)
         {
@@ -128,7 +130,8 @@ namespace LigniteDesktop
             Task task = Task.Run(() => {
                 List<Vector2> route = null; bool threw = false;
                 try {
-                    route = TerrainPlanner.Plan(snapshotStore, start, goal, (float)maxGradeDeg, out _, wide: false);
+                    route = PlanOverride != null ? PlanOverride(snapshotStore, start, goal, (float)maxGradeDeg)
+                        : TerrainPlanner.Plan(snapshotStore, start, goal, (float)maxGradeDeg, out _, wide: false);
                 } catch {
                     threw = true;   // never turned into "no route": the job is dropped and the caller plans serially
                 }

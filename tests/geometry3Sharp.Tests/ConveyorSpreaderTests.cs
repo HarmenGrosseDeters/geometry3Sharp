@@ -400,6 +400,37 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, net.WheelFeedBankM3(), 9);
         }
 
+        [Fact]
+        public void WheelFeed_Rate_IsTheDigRateTimesThrottle()
+        {
+            // review of PR 2952: the wheel delivers dig rate x throttle x effective seconds per step (a doubled rate was killed only by a throttle test)
+            double cap = 10_000.0 / 3600.0;   // Bagger 288 class, bank m3/s
+            Assert.Equal(10_000.0, AutoExcavatorUnit.WheelFeedWantBankM3(1.0, cap, 3600.0), 6);
+            Assert.Equal(2_500.0, AutoExcavatorUnit.WheelFeedWantBankM3(0.5, cap, 1800.0), 6);
+            Assert.Equal(0.0, AutoExcavatorUnit.WheelFeedWantBankM3(1.0, cap, -5.0), 12);   // a stopped step delivers nothing
+            Assert.True(double.IsPositiveInfinity(AutoExcavatorUnit.WheelFeedWantBankM3(1.0, double.PositiveInfinity, 1.0)));
+        }
+
+        [Fact]
+        public void WheelFeed_OfAnExcavatorRemovedByARebuild_IsDroppedAndBooked()
+        {
+            // review of PR 2952: a rebuild without an excavator would leave its wheel feed counted in transit for ever; it is dropped like the belts
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreaders = new[] { ("sp0", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) }) };
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)), ("exc1", new Vector2(900f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            net.EnqueueCut(new double[] { 0.0, 300.0, 0.0, 0.0, 0.0 }, "exc0", metered: true);
+            net.EnqueueCut(new double[] { 0.0, 200.0, 0.0, 80.0, 0.0 }, "exc1", metered: true);
+            Assert.Equal(580.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+            double discardedBefore = net.DiscardedOnRebuildBankM3;
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            Assert.Equal(0.0, net.WheelFeedBankM3("exc1"), 9);
+            Assert.Equal(300.0, net.WheelFeedBankM3("exc0"), 9);   // the kept excavator keeps its wheel
+            Assert.Equal(280.0, net.DiscardedOnRebuildBankM3 - discardedBefore, 9);
+            Assert.Equal(300.0, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 9);
+            Assert.Equal(net.TotalEnqueuedBankM3, net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3 + net.DiscardedOnRebuildBankM3 - discardedBefore, 9);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
@@ -2995,6 +3026,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 100.0), 6);
             // ground below the working level counts as no face, not as a negative one
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
+        }
+
+        [Fact]
+        public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
+        {
+            // a 400 m dump bench at z 100 beside a pit 100 m deep (lignite 72 h runs, doc 9.13i: Absetzer_2 dumps into a pit 139 m below its planum and
+            // its bench holds ~1.37M loose m3, while the 25 m x 60 m model strip is 630k): the planned move must wait for the measured room
+            var store = MineTestTerrain.FromFunction(2, (x, y) => y < 960.0 ? 0.0 : 100.0);
+            var line = new List<Vector2> { new Vector2(300f, 1000f), new Vector2(700f, 1000f) };
+            double measured = AutoMineCoordinator.DumpRoomM3(store, line, dumpRight: true, highDump: false);
+            double model = 400.0 * 25.0 * 60.0;
+            Assert.True(measured > 2.0 * model, $"measured {measured:F0} vs model {model:F0}");
+            Assert.Equal(measured, AutoMineCoordinator.ShiftCapacityLooseM3(true, measured, model));
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(false, measured, model));   // --old-strip-capacity
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, double.NaN, model));   // not measured yet
+            Assert.Equal(model, AutoMineCoordinator.ShiftCapacityLooseM3(true, 0.0, model));   // a bench with no room keeps the model strip
         }
 
         [Fact]

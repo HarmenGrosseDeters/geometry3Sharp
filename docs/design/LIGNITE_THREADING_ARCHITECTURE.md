@@ -57,7 +57,7 @@ A 0.25 h sub-scope breakdown (`record --hours 0.25 --ui --perf-census`) isolated
 
 | Mutant | Mutation | Killing Test (`LigniteThreadingArchitectureTests`) |
 |---|---|---|
-| **M1** | Reverse commit order of overlapping/parallel cuts (`N-1..0` instead of `0..N-1`) | `ParallelBackgroundCoordinator_FixedCommitOrder_IsBitIdenticalToSerial_KillsM1` |
+| **M1** | Reverse commit order of overlapping/parallel cuts (`N-1..0` instead of `0..N-1`) | `ParallelBackgroundCoordinator_ParallelCutBatches_AreBitIdenticalToSerial_KillsM1` |
 | **M2** | Skip `CorridorUnchanged` tile-version check before committing a background route plan | `SimBackgroundPlanner_CommitsValidRoute_AndRejectsStaleSnapshot_KillsM2` |
 | **M3** | Omit clearing a settled belt mark when a non-belt terrain edit modifies a tile under the belt | `MaintainBeltGrade_SkipsUnchangedTiles_SettlesUnreducibleBelt_AndClearsMarkOnTileEdit_KillsM3` |
 | **M4** | Omit `FaceLimitTan` cache invalidation when `StableFaceDegFunc` or `GeologyHorizonShiftM` changes | `FaceLimitTan_MemoizesBitExact_AndInvalidatesOnFuncOrGeologyChange_KillsM4` |

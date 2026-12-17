@@ -286,7 +286,7 @@ namespace g3.Tests
         }
 
         [Theory]
-        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)]
         public void SimBackgroundPlanner_DifferentStartGoalOrLimit_RejectsTheRoute(int which)
         {
             // review of #3016 (5): the bit checks of start, goal and grade limit in TryTakeValidRoute
@@ -295,9 +295,11 @@ namespace g3.Tests
             var start = new Vector2(300f, 300f); var goal = new Vector2(450f, 300f);
             planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
             planner.WaitAll();
-            Vector2 s2 = which == 0 ? new Vector2(300.0001f, 300f) : start, g2 = which == 1 ? new Vector2(450f, 300.0001f) : goal;
-            double lim = which == 2 ? 3.1800000001 : 3.18;
-            if (which == 3) {   // a changed static switch of the planner makes the prepared route stale
+            // 0: start.X, 1: start.Y, 2: goal.X, 3: goal.Y, 4: grade limit, 5: a static switch of the planner
+            Vector2 s2 = which == 0 ? new Vector2(300.0001f, 300f) : which == 1 ? new Vector2(300f, 300.0001f) : start;
+            Vector2 g2 = which == 2 ? new Vector2(450.0001f, 300f) : which == 3 ? new Vector2(450f, 300.0001f) : goal;
+            double lim = which == 4 ? 3.1800000001 : 3.18;
+            if (which == 5) {   // a changed static switch of the planner makes the prepared route stale
                 bool old = TerrainPlanner.StraightLineFirst;
                 try { TerrainPlanner.StraightLineFirst = !old; Assert.False(planner.TryTakeValidRoute("B", store, s2, g2, lim, out _)); }
                 finally { TerrainPlanner.StraightLineFirst = old; }
@@ -305,6 +307,27 @@ namespace g3.Tests
                 Assert.False(planner.TryTakeValidRoute("B", store, s2, g2, lim, out _));
             Assert.Equal(1, planner.JobsRejectedStale);
             Assert.Equal(0, planner.JobsCommitted);
+        }
+
+        [Fact]
+        public void SimBackgroundPlanner_ExceptionInThePlan_IsNeverACommittedNoRoute()
+        {
+            // review of #3016 (4): a throwing background Plan must leave no confirmed "no route": the plan entry is gone, nothing is committed, the caller plans serially
+            var store = DgmTileStore.CreateFlatForTest(zMin: -20.0, zMax: 40.0, flatZ: 0.0, tiles: 1, digMode: DigMode.HeightGrid);
+            using var planner = new SimBackgroundPlanner { PlanOverride = (_, _, _, _) => throw new InvalidOperationException("boom") };
+            var start = new Vector2(300f, 300f); var goal = new Vector2(450f, 300f);
+            planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+            planner.WaitAll();
+            Assert.False(planner.TryTakeValidRoute("B", store, start, goal, 3.18, out var r));
+            Assert.Null(r);
+            Assert.Equal(0, planner.JobsCommitted);
+            Assert.Equal(0, planner.JobsRejectedStale);   // the entry is gone, not a rejected stale one
+            // a later prefetch for the same unit plans again (the failed job does not block it)
+            planner.PlanOverride = null;
+            planner.PrefetchRoute("B", 0, store, start, goal, 3.18);
+            planner.WaitAll();
+            Assert.True(planner.TryTakeValidRoute("B", store, start, goal, 3.18, out var ok));
+            Assert.NotNull(ok);
         }
 
         [Fact]
@@ -402,9 +425,9 @@ namespace g3.Tests
         }
 
         [Fact]
-        public void ParallelBackgroundCoordinator_FixedCommitOrder_IsBitIdenticalToSerial_KillsM1()
+        public void ParallelBackgroundCoordinator_ParallelCutBatches_AreBitIdenticalToSerial_KillsM1()
         {
-            var c = SerialVersusParallelRun(600);
+            var c = SerialVersusParallelRun(150);   // proves only the parallel cut batches; no background route job starts this early (the Nightly test below covers those)
             Assert.True(c.ParallelCutBatches > 0, "the parallel cut path must actually have run (a run without a batch proves nothing about the commit order)");
 
             // Prove M1 sensitivity: two overlapping cuts committed in order (0, 1) vs reversed (1, 0) yield different per-machine volumes

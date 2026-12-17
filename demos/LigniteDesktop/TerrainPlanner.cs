@@ -96,15 +96,15 @@ namespace LigniteDesktop
         /// <summary> Tolerance (degrees) above the stated limit that the grade check accepts: the 1.5 m sampling of a bilinear DEM. </summary>
         public const double GradeToleranceDeg = 0.75;
 
+        /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
+        public static bool StraightLineFirst { get; set; } = true;
+        /// <summary> the window (m) around the start-goal box that <see cref="Plan"/> searches (non-wide); the background planner watches the tiles of this window </summary>
+        public const float SearchMarginM = 1500f;
         /// <summary>
         /// Plans a crawler route that keeps <paramref name="maxSlopeDeg"/>: A* on an 8 m grid, then shortening and corner rounding. The finished route is measured
         /// (<see cref="MaxGradeDeg"/>): if the smoothed route exceeds the limit the less smoothed routes are tried, and if none keeps it the result is null. A route that
         /// is returned always keeps the grade stated in its status; there is no fallback that ignores the terrain.
         /// </summary>
-        /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
-        public static bool StraightLineFirst { get; set; } = true;
-        /// <summary> the window (m) around the start-goal box that <see cref="Plan"/> searches (non-wide); the background planner watches the tiles of this window </summary>
-        public const float SearchMarginM = 1500f;
         public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status, bool wide = true)
         {
             status = "";

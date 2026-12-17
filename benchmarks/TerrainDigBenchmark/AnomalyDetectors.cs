@@ -50,9 +50,10 @@ static class AnomalyDetectors
                 // placing more since the last shift than the dump strip along its bench can hold (bench length x 25 m x 60 m loose), with a margin
                 int j = l.FindLastIndex(i, p => p.Shifts != s.Shifts);
                 double placedSince = s.PlacedLoose - (j >= 0 ? l[j + 1].PlacedLoose : l[0].PlacedLoose);
-                double strip = s.BenchLength * DumpStripHeightM * DumpStripWidthM;
+                // the strip room measured along the bench when the sim has it (concept doc 9.13i); else the 25 m x 60 m model strip
+                double strip = !double.IsNaN(s.StripCapacity) && s.StripCapacity > 0.0 ? s.StripCapacity : s.BenchLength * DumpStripHeightM * DumpStripWidthM;
                 if (strip > 0.0 && placedSince > NoShiftStripFactor * strip)
-                    hits.Add(A("no-shift-progress", "critical", s.Id, s.T, s.X, s.Y, $"shift count {s.Shifts} unchanged while {placedSince:F0} m3 loose were placed, more than {NoShiftStripFactor:F2} x the {strip:F0} m3 strip along its {s.BenchLength:F0} m bench"));
+                    hits.Add(A("no-shift-progress", "critical", s.Id, s.T, s.X, s.Y, $"shift count {s.Shifts} unchanged while {placedSince:F0} m3 loose were placed, more than {NoShiftStripFactor:F2} x the {strip:F0} m3 strip room along its {s.BenchLength:F0} m bench"));
             }
         }
         return Dedupe(hits);

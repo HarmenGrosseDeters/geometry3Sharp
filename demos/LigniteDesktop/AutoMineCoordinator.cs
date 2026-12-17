@@ -378,6 +378,10 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> R2b: what the wheel may deliver onto the face belt in a step: dig rate (bank m3/s) x throttle x effective seconds; an unlimited rate delivers all. </summary>
+        internal static double WheelFeedWantBankM3(double throttle, double capBankPerSec, double effectiveSeconds)
+            => double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, effectiveSeconds);
+
         /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
@@ -619,7 +623,7 @@ namespace LigniteDesktop
             // R2b: the wheel delivers what it has cut at its dig rate (times the throttle); while the face buffer is full it stands with the material on it
             bool metered = WheelFeed && _interlocks && net != null;
             if (metered && net.WheelFeedBankM3(Id) > 1e-9) {
-                double want = double.IsInfinity(capBankPerSec) ? double.PositiveInfinity : throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds);
+                double want = WheelFeedWantBankM3(throttle, capBankPerSec, _stepEffectiveSeconds);
                 double moved = net.ReleaseWheelFeed(Id, want);
                 _enqueuedSinceStepBankM3 += moved;
                 // the part of the step the hopper had no room for is a stop (the wheel stands with material on it)
@@ -2670,7 +2674,8 @@ namespace LigniteDesktop
                 using (SimPerfCensus.Measure("SpreaderStep"))
                     agent.Step(simDt, store, bench, out dt);
                 foreach (int t in dt) touched.Add(t);
-                bool planned = agent.PlannedShiftDue(StripCapacityLooseM3(bench.LengthM));
+                if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
+                bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -2690,7 +2695,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers(); agent.MeasuredStripLooseM3 = double.NaN;   // re-measured for the new strip at the next step
                         }
                     } else {
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
@@ -2707,7 +2712,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers(); agent.MeasuredStripLooseM3 = double.NaN;   // re-measured for the new strip at the next step
                         }
                     }
                 }
@@ -2752,6 +2757,11 @@ namespace LigniteDesktop
 
         /// <summary> Dump strip model: the move of the dump bench is planned from the filled volume (the owner's model: 25 m high, 60 m wide, bench long), not left to the moment the spreader is stuck. </summary>
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
+        /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
+        public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
+        internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
+            => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;
         double StripCapacityLooseM3(double benchLengthM) => benchLengthM * DumpStrip.DumpHeightM * DumpStrip.DumpWidthM;
 
         /// <summary>
