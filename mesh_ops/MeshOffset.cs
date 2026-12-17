@@ -264,8 +264,8 @@ namespace gs
             FinerCellTried = true;
             bool okf = o.Compute();
             FinerCellStatus = o.ResultStatus;
-            // (the two guards below are not reachable through the public inputs: a certified Success result is closed and manifold, and a first result that is not self-intersection free
-            // cannot be worse; they stay as the acceptance contract, tests cannot reach them without a hook)
+            // (the two guards below are the acceptance contract; no known input reaches them (a certified Success result is closed and manifold; a finer result that
+            // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
             if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.BandCertified || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;

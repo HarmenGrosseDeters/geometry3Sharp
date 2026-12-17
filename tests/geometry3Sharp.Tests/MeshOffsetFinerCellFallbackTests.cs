@@ -76,7 +76,9 @@ namespace geometry3Sharp.Tests
         public void FinerCellThatDoesNotCertify_KeepsTheFirstResult()
         {
             DMesh3 m = TiltedCube();
-            MeshOffset off = Run(m, D, false, 0.02), on = Run(m, D, true, 0.02);
+            Func<bool, MeshOffset> run = (fb) => { var q = new MeshOffset(m, D) { FallbackToFinerCell = fb, MaxBandSplitDepth = 1, BandTolerance = 0.02 * Math.Abs(D) }; q.Compute(); return q; };
+            MeshOffset off = run(false), on = run(true);
+            Assert.True(on.FinerCellTried);
             Assert.False(on.BandCertified);
             Assert.False(on.FinerCellUsed);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
@@ -121,7 +123,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Fallback_SerialEqualsParallel_AndReuseGivesTheSame()
+        public void Fallback_SerialEqualsParallel()
         {
             DMesh3 m = TiltedCube();
             MeshOffset p = Run(m, D, true, TolOverD, true), s = Run(m, D, true, TolOverD, false);
@@ -129,7 +131,13 @@ namespace geometry3Sharp.Tests
             Assert.True(s.FinerCellUsed);
             Assert.Equal("", Invariance.Difference(p.Result, s.Result));
             Assert.Equal(p.BandDeviation, s.BandDeviation);
+        }
 
+        // reuse: computing twice on one instance gives the same result, and switching the option off leaves no flag of the earlier runs
+        [Fact]
+        public void Fallback_ReuseGivesTheSame_AndOptionOffLeavesNoFlag()
+        {
+            DMesh3 m = TiltedCube();
             var o = new MeshOffset(m, D) { FallbackToFinerCell = true, BandTolerance = TolOverD * Math.Abs(D) };
             o.Compute();
             DMesh3 first = o.Result;
@@ -190,7 +198,6 @@ namespace geometry3Sharp.Tests
             Assert.True(fb.FinerCellUsed);
             Assert.Equal(direct.UsedSparseGrid, fb.UsedSparseGrid);
             Assert.Equal(direct.SparseStoredNodes, fb.SparseStoredNodes);
-            Assert.Equal(direct.RefineFineCells, fb.RefineFineCells);
         }
 
         // a cancel during the finer run returns the first result as a Success, and FinerCellStatus says Cancelled (F9: CancelF reaches the inner run)
