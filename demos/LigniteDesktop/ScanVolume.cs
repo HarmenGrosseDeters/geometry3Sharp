@@ -172,16 +172,18 @@ namespace LigniteDesktop
         }
 
         /// <summary> Greedy insertion TIN (Garland and Heckbert) with vertex removal: every grid node within <paramref name="maxError"/> of the TIN. Null if it fails. </summary>
-        public static DMesh3 GreedyTin(HeightGrid g, double maxError)
+        public static DMesh3 GreedyTin(HeightGrid g, double maxError, Func<bool> cancel = null)
         {
             var t = new TerrainGreedyTIN(g.Z, g.NX, g.NY, g.X0, g.Y0, g.CellSize) { MaxError = maxError, RemoveVertices = true };
+            if (cancel != null) t.CancelF = cancel;
             return t.Compute() ? t.Result : null;
         }
 
         /// <summary> Error-driven constrained Delaunay TIN (<see cref="TerrainGridTin"/>): surface error at most <paramref name="epsilon"/>. Null unless the status is Ok. </summary>
-        public static DMesh3 GridTin(HeightGrid g, double epsilon)
+        public static DMesh3 GridTin(HeightGrid g, double epsilon, Func<bool> cancel = null)
         {
             var t = new TerrainGridTin { Grid = g, Epsilon = epsilon };
+            if (cancel != null) t.CancelF = cancel;
             return t.Compute() && t.Status == TerrainGridTinStatus.Ok ? t.Result : null;
         }
 
@@ -206,12 +208,13 @@ namespace LigniteDesktop
         /// contouring covers only where there are points; with <paramref name="fillGaps"/> (default) the empty cells are filled as for the wrap, and <paramref name="gapAreaM2"/>
         /// says how much area that was (interim until the library reports uncovered area, #2974). Null if it fails.
         /// </summary>
-        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance, out double gapAreaM2, bool fillGaps = true)
+        public static DMesh3 DualContour(List<Vector3d> scan, Window w, double tolerance, out double gapAreaM2, bool fillGaps = true, Func<bool> cancel = null)
         {
             List<Vector3d> input = scan;
             if (fillGaps) input = FillGaps(scan, w, out gapAreaM2);
             else { int e = CellHeights(scan, w, out _); gapAreaM2 = e * w.Cell * w.Cell; }
             var d = new TerrainDualContouring(input) { CellSize = w.Cell, Tolerance = tolerance };
+            if (cancel != null) d.CancelF = cancel;
             return d.Compute() ? d.Result : null;
         }
 
@@ -302,6 +305,9 @@ namespace LigniteDesktop
         public sealed class Report
         {
             public double EastingOfWindow, NorthingOfWindow, SizeM, CellM, DatumZ, ReferenceVolumeM3, GridVolumeM3, GapAreaM2;
+            /// <summary> true when the reference is the grid volume of the scan points themselves (a file has no independent ground): the volume ratios are then consistency checks of the surface paths, not a validation against the ground </summary>
+            public bool ReferenceIsGrid;
+            public bool Cancelled;
             public int Points;
             public string Source = "";
             public List<Row> Rows = new List<Row>();
@@ -341,8 +347,10 @@ namespace LigniteDesktop
             double grid = 0;
             for (int i = 0; i < w.N; i++) for (int j = 0; j < w.N; j++) grid += (cz[i, j] - rep.DatumZ) * cell * cell;
             rep.GridVolumeM3 = grid;
+            rep.ReferenceIsGrid = double.IsNaN(reference);
             rep.ReferenceVolumeM3 = double.IsNaN(reference) ? grid : reference;
             foreach (string path in paths) {
+                if (cancel != null && cancel()) { rep.Cancelled = true; break; }
                 var row = new Row { Path = path };
                 try {
                     var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -354,9 +362,9 @@ namespace LigniteDesktop
                         row.Note = "solid with datum base and walls; the offset makes it slightly high";
                     } else {
                         HeightGrid g = ScanVolume.CellGrid(cz, w);
-                        if (path == "greedy") mesh = ScanVolume.GreedyTin(g, 0.2);
-                        else if (path == "gridtin") mesh = ScanVolume.GridTin(g, 0.2);
-                        else if (path == "dual") { mesh = ScanVolume.DualContour(pts, w, 0.15, out double gap); rep.GapAreaM2 = gap; }
+                        if (path == "greedy") mesh = ScanVolume.GreedyTin(g, 0.2, cancel);
+                        else if (path == "gridtin") mesh = ScanVolume.GridTin(g, 0.2, cancel);
+                        else if (path == "dual") { mesh = ScanVolume.DualContour(pts, w, 0.15, out double gap, true, cancel); rep.GapAreaM2 = gap; }
                         else { row.Status = "unknown path"; rep.Rows.Add(row); continue; }
                         row.Status = mesh == null ? "failed" : "ok";
                         if (mesh != null) {
@@ -369,6 +377,7 @@ namespace LigniteDesktop
                         }
                     }
                     sw.Stop(); row.Seconds = sw.Elapsed.TotalSeconds;
+                    if (cancel != null && cancel()) { rep.Cancelled = true; row.Status = "cancelled"; rep.Rows.Add(row); break; }
                     row.VolumeVsReference = row.VolumeM3 / rep.ReferenceVolumeM3 - 1.0;
                 } catch (Exception ex) { row.Status = "exception: " + ex.Message; }
                 rep.Rows.Add(row);

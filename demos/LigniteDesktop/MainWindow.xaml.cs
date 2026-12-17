@@ -1123,6 +1123,7 @@ namespace LigniteDesktop
 
         void AutoStop_Click(object sender, RoutedEventArgs e)
         {
+            _scanCancel = true;
             using (AcquireSimExclusive()) {
                 _auto.Stop();
                 if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
@@ -1872,6 +1873,7 @@ namespace LigniteDesktop
                 }
 
                 case "stop_simulation": {
+                    _scanCancel = true;
                     _auto.Stop();
                     Stop_Click(this, new RoutedEventArgs());
                     RefreshOverlay();
