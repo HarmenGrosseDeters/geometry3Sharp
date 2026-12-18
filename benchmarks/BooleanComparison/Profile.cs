@@ -216,6 +216,8 @@ static class Profile
                         PrintStuckPairs(c, run.Key, boolean.Rounding);
                     if (r == 0 && Environment.GetEnvironmentVariable("BOOLCMP_CENSUS") == "1")
                         Census.Print(c, run.Key + (ab == null ? "" : (sd == 0 ? "-A" : "-B")), boolean, censusInputs);
+                    if (r == 0 && ok)
+                        P1Dump.Write(Environment.GetEnvironmentVariable("BOOLCMP_P1_DUMP"), c, run.Key + (ab == null ? "" : (sd == 0 ? "-A" : "-B")) + (boolean.SafeRounding ? "-safe" : "-raw"), boolean);
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
