@@ -153,6 +153,34 @@ namespace geometry3Sharp.Tests.LigniteStress
             }
         }
 
+        [RealDataFact]
+        [Trait("Category", "Nightly")] // real terrain; measurement: sizes of the cuts, old trace against the crest line (#3000)
+        public void CutBlocks_SizeDistribution_OldTraceAgainstCrestLine()
+        {
+            var src = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+            var spec = G3Demos.Demos.ExcavatorSpec.Presets[0];
+            _out.WriteLine($"SPEC {spec.Name}: wheel {spec.Wheel} m, reach {spec.Reach} m, max bench {spec.MaxBench:F1} m, width {spec.Width} m, capacity {spec.CapacityLooseM3PerHour} loose m3/h; run options: sweep 80 deg, cut depth 6 m, high window {Math.Min(30, spec.MaxBench):F0} m, deep window 8 m");
+            foreach (var (name, radius, snap) in new[] { ("old trace + snap", 0.0, true), ("crest line R=100", 100.0, false) }) {
+                var s = Layout(src, 10, 10, 0, 0, src.ZRef); s.PlanningOriginX = 0; s.PlanningOriginY = 0; s.PlanningSmoothTraceRadiusM = radius; s.PlanningSnapSeeds = snap;
+                var r = Run(s, 1.0);
+                double Pct(IEnumerable<double> v, double p) { var l = v.OrderBy(q => q).ToList(); return l.Count == 0 ? double.NaN : l[Math.Min(l.Count - 1, (int)(p * l.Count))]; }
+                string Row(string what, IEnumerable<double> v) => $"  {what}: min {Pct(v, 0):F1} p10 {Pct(v, 0.1):F1} median {Pct(v, 0.5):F1} p90 {Pct(v, 0.9):F1} max {Pct(v, 0.9999):F1}";
+                var c = r.cuts.Where(q => !q.Refused).ToList();
+                var stands = c.GroupBy(q => ((long)Math.Round(q.Px), (long)Math.Round(q.Py))).ToList();
+                _out.WriteLine($"CUTS {name}: {c.Count} cuts, {stands.Count} stands, excavated {r.excavated:F0} m3, mean {c.Average(q => q.BookedM3):F0} m3 per cut, {r.excavated / Math.Max(1, stands.Count):F0} m3 per stand");
+                _out.WriteLine(Row("arc (deg)", c.Select(q => (q.Lo + q.Hi) * 180.0 / Math.PI)));
+                _out.WriteLine(Row("radial depth ROut-RIn (m)", c.Select(q => q.ROut - q.RIn)));
+                _out.WriteLine(Row("outer radius (m)", c.Select(q => q.ROut)));
+                _out.WriteLine(Row("window height (m)", c.Select(q => q.Window)));
+                _out.WriteLine(Row("booked m3 per cut", c.Select(q => q.BookedM3)));
+                _out.WriteLine(Row("cuts per stand", stands.Select(g => (double)g.Count())));
+                _out.WriteLine(Row("m3 per stand", stands.Select(g => g.Sum(q => q.BookedM3))));
+                _out.WriteLine(Row("m3 per cut / (arc deg)", c.Select(q => q.BookedM3 / Math.Max(1e-6, (q.Lo + q.Hi) * 180.0 / Math.PI))));
+                int tiny = c.Count(q => q.BookedM3 < 0.05 * c.Average(z => z.BookedM3));
+                _out.WriteLine($"  cuts under 5 % of the mean volume: {tiny}; per machine (by cut order of first appearance not available): ExactRemoved/Booked ratio median {Pct(c.Select(q => q.ExactRemovedM3 / Math.Max(1e-9, q.BookedM3)), 0.5):F3}");
+            }
+        }
+
         void Shifted(int ox, int oy, bool withCanary)
         {
             double hours = double.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_HOURS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double hh) ? hh : 1.0;
