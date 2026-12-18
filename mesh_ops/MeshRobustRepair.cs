@@ -880,6 +880,7 @@ namespace gs
             ApplyCacheSeparatedLocalScans = 0;
             LostPartCallsRun = 0;
             RetryCountedWork = 0;
+            retryPriorWork = 0;
             wrapGuardInput = null;
             farParts = false;
             lostFarRejected = false;
@@ -1407,11 +1408,15 @@ namespace gs
         // instead of run to the end, simplified and then discarded by the bound (a raw result above the budget that the simplification would
         // bring under it is stopped too). int.MaxValue: no cap
         const long UnitsPerCappedPoint = 18;
-        int wrap_point_cap()
+        // the counted work the attempts before this retry spent (the refused run and the earlier retries): the retry has only what is left of the budget
+        long retryPriorWork;
+        /// <summary> (tests) the budget of the counted work as a cluster of a per-cluster repair gets it (long.MaxValue: none) </summary>
+        internal long WrapWorkBudgetForTests { get { return wrapWorkBudget; } set { wrapWorkBudget = value; } }
+        internal int wrap_point_cap()
         {
             if (wrapWorkBudget == long.MaxValue)
                 return int.MaxValue;
-            long left = wrapWorkBudget - ClusterCountedWork - (Solidify != null ? Solidify.WindingNodes : 0);
+            long left = wrapWorkBudget - ClusterCountedWork - retryPriorWork - (Solidify != null ? Solidify.WindingNodes : 0);
             return (int)Math.Max(0, Math.Min(int.MaxValue, left / UnitsPerCappedPoint));
         }
 
@@ -1611,6 +1616,7 @@ namespace gs
             c.rawReferenceMesh = c.rawReferenceFor = null;
             c.LostPartCallsRun = 0;
             c.RetryCountedWork = 0;
+            c.retryPriorWork = retryPriorWork + counted_work() - ClusterCountedWork;
             c.reset_outputs();
             c.wrapAlphaScale = factor;
             return c;
@@ -1627,6 +1633,7 @@ namespace gs
             var givenW = givenWelded;
             int calls = LostPartCallsRun + c.LostPartCallsRun;
             long work = RetryCountedWork;
+            long prior = retryPriorWork;
             foreach (var kv in c.PhaseMilliseconds)
                 add_phase("retry" + c.wrapAlphaScale + "_" + kv.Key, kv.Value);
             c.PhaseMilliseconds = phases;
@@ -1637,6 +1644,7 @@ namespace gs
             c.givenWelded = givenW;
             c.LostPartCallsRun = calls;
             c.RetryCountedWork = work;
+            c.retryPriorWork = prior;
             c.wrapAlphaScale = 1;
             foreach (System.Reflection.FieldInfo f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
                 f.SetValue(this, f.GetValue(c));
@@ -1667,7 +1675,7 @@ namespace gs
                     adopt_retry(c);
                     return true;
                 }
-                RetryCountedWork += c.counted_work();      // (a retry that is kept counts as the result)
+                RetryCountedWork += c.counted_work() - ClusterCountedWork;      // (a retry that is kept counts as the result)
             }
             return false;
         }

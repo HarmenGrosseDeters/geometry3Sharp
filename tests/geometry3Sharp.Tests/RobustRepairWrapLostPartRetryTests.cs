@@ -12,10 +12,15 @@ namespace geometry3Sharp.Tests
     /// sphere with a hole (one open part, the solidify made to fail so that the alpha wrap runs) and a sliver triangle on its rim, below the degenerate area of
     /// the whole scene (the scale disparity that arms the final check). The check is forced through ForceLostPartForTests, the refused wrap is the one whose alpha is below a threshold.
     /// </summary>
-    public class RobustRepairWrapLostPartRetryTests
+    public class RobustRepairWrapLostPartRetryTests : IClassFixture<RobustRepairWrapLostPartRetryTests.Shared>
     {
+        /// <summary> the runs that several tests share, made once outside of the tests' own time </summary>
+        public sealed class Shared
+        {
+            public Shared() { var a = DefaultAlpha(); var r = escalatedReference.Value; }
+        }
         readonly ITestOutputHelper o;
-        public RobustRepairWrapLostPartRetryTests(ITestOutputHelper output) { o = output; }
+        public RobustRepairWrapLostPartRetryTests(ITestOutputHelper output, Shared shared) { o = output; }
 
         internal static DMesh3 Scene(double scale = 1, bool unwelded = false, bool reverseBox = false)
         {
@@ -115,24 +120,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.AlphaWrap.UsedAlpha, on.AlphaWrap.UsedAlpha);
         }
 
-        [Fact]
-        public void PowerOfTwoScales_GiveTheSameEscalatedResult()
-        {
+        static readonly Lazy<MeshRobustRepair> escalatedReference = new Lazy<MeshRobustRepair>(() => {
             double a0 = DefaultAlpha();
-            var reference = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
-            Assert.True(reference.Apply());
-            foreach (int k in new[] { 7 }) {
-                double s = Math.Pow(2, k);
-                var rr = Rr(Scene(s), true, alpha => alpha < 1.5 * a0 * s);
-                Assert.True(rr.Apply());
+            var r = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
+            Assert.True(r.Apply());
+            return r;
+        });
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void EscalatedResult_IsInvariantUnderTheSimilarities(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            double a0 = DefaultAlpha();
+            DMesh3 scene = Scene();
+            MeshTransforms.PerVertexTransform(scene, s.Apply);
+            var rr = Rr(scene, true, alpha => alpha < 1.5 * a0 * s.Scale);
+            bool ok = rr.Apply();
+            if (s.IsExact) {
+                // (powers of two: the same retry, the same mesh bit for bit once mapped back)
+                var reference = escalatedReference.Value;
+                Assert.True(ok);
                 Assert.Equal(reference.WrapAlphaEscalation, rr.WrapAlphaEscalation);
                 Assert.Equal(reference.Mesh.TriangleCount, rr.Mesh.TriangleCount);
-                Assert.Equal(reference.AlphaWrap.UsedAlpha * s, rr.AlphaWrap.UsedAlpha);
+                Assert.Equal(reference.AlphaWrap.UsedAlpha * s.Scale, rr.AlphaWrap.UsedAlpha);
                 var back = new DMesh3(rr.Mesh);
-                foreach (int v in back.VertexIndices()) back.SetVertex(v, back.GetVertex(v) / s);
+                foreach (int v in back.VertexIndices()) back.SetVertex(v, back.GetVertex(v) / s.Scale);
                 Assert.Equal(Hash(reference.Mesh), Hash(back));
+            } else {
+                // (a translation or rotation moves the 1e-12 sliver that arms the check, and the forced alpha threshold is not exact: the result is judged by its contract)
+                Assert.Contains(rr.WrapAlphaEscalation, new[] { 1, 2, 4 });
+                if (ok)
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, rr.CheckSelfIntersections));
             }
         }
+
+        public static System.Collections.Generic.IEnumerable<object[]> SimilarityNames() => Similarity.Names();
 
         // every public value member of the instance that is not a timing or a retry-only member
         static string Fields(MeshRobustRepair rr)
@@ -231,7 +254,7 @@ namespace geometry3Sharp.Tests
 
         // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
         static readonly string[] OwnFields = { "PhaseMilliseconds", "phase_timer", "applyCache", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
-            "wrapAlphaScale", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput" };
+            "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)
         {
             var sb = new System.Text.StringBuilder();
@@ -317,6 +340,28 @@ namespace geometry3Sharp.Tests
                 string f = Fields(rr) + Hash(rr.Mesh);
                 if (!retry) off = f; else Assert.Equal(off, f);
             }
+        }
+
+        [Fact]
+        public void EachRetryGetsOnlyTheBudgetThatIsLeft_AfterTheEarlierAttemptsWork()
+        {
+            double a0 = DefaultAlpha();
+            const long budget = 20000000;
+            var rr = Rr(Scene(), true, a => a < 3 * a0);
+            rr.WrapWorkBudgetForTests = budget;
+            var caps = new System.Collections.Generic.List<int>();
+            var spent = new System.Collections.Generic.List<long>();
+            rr.RetryInstanceTestHook = c => {
+                spent.Add(rr.counted_work() - rr.ClusterCountedWork);                  // (the refused run and the earlier retries)
+                caps.Add(c.wrap_point_cap());
+            };
+            rr.Apply();
+            Assert.Equal(2, caps.Count);
+            for (int i = 0; i < caps.Count; ++i) {
+                Assert.True(spent[i] > 0);
+                Assert.Equal((int)((budget - spent[i]) / 18), caps[i]);                 // (not budget / 18: the work already spent is subtracted)
+            }
+            Assert.True(spent[1] > spent[0]);                                           // (the refused x2 retry is charged to the x4 retry)
         }
     }
 }
