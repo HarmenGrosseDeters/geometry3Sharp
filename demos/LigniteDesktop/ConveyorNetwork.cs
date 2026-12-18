@@ -576,7 +576,7 @@ namespace LigniteDesktop
                 }
             }            store.StandsChanged = () => PlanHeights(store);
             PlanHeights(store);   // the plan comes from the ground as it is before any belt is graded
-            foreach (var kv in DumpBenchBySpreaderId) if (kv.Value.Points != null && kv.Value.Points.Count >= 2) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, kv.Value.Points));   // a dump bench rail starts on a planum within the belt limit (the bench is checked at the belt limit like a belt, I2); it is in the plan, so it meets the belts beside it
+            foreach (var kv in DumpBenchBySpreaderId) if (kv.Value.Points != null && kv.Value.Points.Count >= 2 && TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)) > TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, kv.Value.Points));   // a dump bench rail whose ground is above the belt limit is graded (a rail on gentle ground is left as it is: the spreader dumps on that ground); the bench is checked at the belt limit like a belt, I2); it is in the plan, so it meets the belts beside it
             RegisterProtectedBelts(store);
         }
 
@@ -584,7 +584,7 @@ namespace LigniteDesktop
         bool StandIsReachable(DgmTileStore store, Vector2 c, double standR)
         {
             var belts = new List<(string, IReadOnlyList<Vector2>)>();
-            foreach (var seg in Segments) if (IsGroundBelt(seg) || (seg.Name.StartsWith("Kippstrossenband") && seg.Points != null && seg.Points.Count >= 2)) belts.Add((seg.Name, seg.Points));
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
             var r = NetworkPlan.Plan(store, belts, NetworkPlan.HardSlope, new[] { (c, standR + DgmTileStore.StandPinMarginM, (double)store.SampleHeight(c.X, c.Y)) });
             return r.Feasible;
         }
@@ -599,7 +599,7 @@ namespace LigniteDesktop
             HeightPlan = null;
             if (store == null || store.Tiles == null) return;
             var belts = new List<(string, IReadOnlyList<Vector2>)>();
-            foreach (var seg in Segments) if (IsGroundBelt(seg) || (seg.Name.StartsWith("Kippstrossenband") && seg.Points != null && seg.Points.Count >= 2)) belts.Add((seg.Name, seg.Points));
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
             HeightPlan = NetworkPlan.Plan(store, belts);
             store.StandReachable = store.UseNetworkPlan ? (Func<Vector2, double, bool>)((c, r) => StandIsReachable(store, c, r)) : null;
             store.ClearBeltPlans();
