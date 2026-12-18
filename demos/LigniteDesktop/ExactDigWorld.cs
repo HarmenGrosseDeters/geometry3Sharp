@@ -1649,6 +1649,19 @@ namespace LigniteDesktop
                 Vector3d at = repair.RemainingDefectAt;
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
             }
+            if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_PK") != null) {
+                // (#3003 P-K, read only: the same input once more with no fixed vertices and no locked edges; the result is dropped)
+                Vector3d at = repair.RemainingDefectAt;
+                int nearSeam = 0, nearAll = 0;
+                foreach (int vid in res.VertexIndices()) {
+                    var pv = res.GetVertex(vid);
+                    if ((pv - at).Length < 1e-3) { nearAll++; if (onSeam(pv)) nearSeam++; }
+                }
+                var free = new DMesh3(before, false, MeshComponents.None);
+                var fr = new MeshRoundingRepair(free) { SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false, AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject };
+                fr.Apply();
+                Console.WriteLine($"PK crossings={repair.RemainingIntersections} limit={repair.EvaluationLimitReached} near1e-3 seamVerts={nearSeam}/{nearAll} initial={repair.InitialIntersections} free_remaining_int={fr.RemainingIntersections} free_remaining_deg={fr.RemainingDegenerate} free_limit={fr.EvaluationLimitReached}");
+            }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
             // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
             bool foldAdded = StageFoldGuard && OverhangArea(res, zBottom) > foldBefore + OverhangToleranceM2;
