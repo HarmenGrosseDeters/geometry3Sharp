@@ -489,7 +489,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Setup.cs",
     "text": "return false;",
     "after": [
       "if (et.a == DMesh3.InvalidID)",
@@ -499,7 +499,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Collapse.cs",
     "text": "throw new InvalidOperationException(\"Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)\");",
     "after": [
       "if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)",

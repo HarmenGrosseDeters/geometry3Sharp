@@ -1,0 +1,194 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace g3
+{
+	public partial class Reducer
+	{
+        // internal class for priority queue
+        protected struct QEdge { 
+			public int eid;
+			public QuadricError q;
+			public Vector3d collapse_pt;
+
+			public QEdge(int edge_id, ref QuadricError qin, ref Vector3d pt) {
+				eid = edge_id;
+				q = qin;
+				collapse_pt = pt;
+			}
+		}
+
+        protected QEdge[] EdgeQuadrics;
+        protected IndexPriorityQueue EdgeQueue;
+
+        // The queue's priorities are floats, and a quadric error is a squared length (times an area with AreaWeightedQuadrics): it overflows to
+        // +infinity above a mesh extent of about 2^32 (area weighted; 2^64 otherwise), where every edge then has the same priority and the
+        // order is that of the ids, and it underflows below about 2^-32 (R14, F5). The errors are multiplied by a power of two for the queue, chosen
+        // from the median of the initial errors (so that a 2^k scale of the mesh gives the same priorities bit for bit); the cast of a float moves
+        // exactly by a power of two, so the order is the old one wherever the floats did not overflow or underflow. Set by InitializeQueue, fixed for a run.
+        protected double PriorityScale = 1;
+
+        float priority(double err)
+        {
+            return (float)(err * PriorityScale);
+        }
+
+        // 2^-e for the median of the positive finite errors in [2^e, 2^(e+1)); 1 if there is none
+        static double priority_scale_for(double[] errors)
+        {
+            var positive = new List<double>(errors.Length);
+            foreach (double e in errors)
+                if (e > 0 && e <= double.MaxValue)
+                    positive.Add(e);
+            if (positive.Count == 0)
+                return 1;
+            positive.Sort();
+            double median = positive[positive.Count / 2];
+            if (median < 1e-290 || median > 1e290)
+                return 1;
+            return pow2(-exponent_of(median));
+        }
+
+		protected virtual void InitializeQueue()
+		{
+			int NE = mesh.EdgeCount;
+            int MaxEID = mesh.MaxEdgeID;
+
+            EdgeQuadrics = new QEdge[MaxEID];
+            EdgeQueue = new IndexPriorityQueue(MaxEID);
+            double[] errors = new double[MaxEID];
+
+            // vertex quadrics can be computed in parallel
+            gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
+                for (int eid = start_eid; eid <= end_eid; eid++) {
+                    if (mesh.IsEdge(eid)) {
+                        Index2i ev = mesh.GetEdgeV(eid);
+                        QuadricError Q = edge_quadric(ev.a, ev.b);
+                        Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
+                        errors[eid] = evaluate(ref Q, opt);
+                        EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
+                    }
+                }
+            });
+
+            PriorityScale = priority_scale_for(errors);
+            float[] edgeErrors = new float[MaxEID];
+            for (int i = 0; i < MaxEID; ++i)
+                edgeErrors[i] = priority(errors[i]);
+
+            // sorted pq insert is faster, so sort edge errors array and index map
+            int[] indices = new int[MaxEID];
+            for (int i = 0; i < MaxEID; ++i)
+                indices[i] = i;
+            Array.Sort(edgeErrors, indices);
+
+            // now do inserts
+            for ( int i = 0; i < edgeErrors.Length; ++i ) {
+                int eid = indices[i];
+                if ( mesh.IsEdge(eid) ) {
+                    QEdge edge = EdgeQuadrics[eid];
+                    EdgeQueue.Insert(edge.eid, edgeErrors[i]);
+                }
+            }
+
+            /* 
+            // previous code that does unsorted insert. This is marginally slower, but
+            // might get even slower on larger meshes? have only tried up to about 350k.
+            // (still, this function is not the bottleneck...)
+            int cur_eid = start_edges();
+            bool done = false;
+            do {
+                if (mesh.IsEdge(cur_eid)) {
+                    QEdge edge = EdgeQuadrics[cur_eid];
+                    double err = errList[cur_eid];
+                    EdgeQueue.Enqueue(cur_eid, (float)err);
+                }
+                cur_eid = next_edge(cur_eid, out done);
+            } while (done == false);
+            */
+        }
+
+
+        // return point that minimizes quadric error for edge [ea,eb]
+        protected Vector3d OptimalPoint(int eid, ref QuadricError q, int ea, int eb) {
+
+            // if we would like to preserve boundary, we need to know that here
+            // so that we properly score these edges
+            // Boundary vertices must stay where they are, so the collapse keeps one of them. If both are
+            // boundary vertices, use the one with lower error; CollapseEdge() keeps the same one.
+            if (HaveBoundary && PreserveBoundaryShape) {
+                bool ba = IsBoundaryV(ea), bb = IsBoundaryV(eb);
+                if (ba && bb) {
+                    Vector3d pa = mesh.GetVertex(ea), pb = mesh.GetVertex(eb);
+                    return (evaluate(ref q, pa) <= evaluate(ref q, pb)) ? pa : pb;
+                } else if (ba) {
+                    return mesh.GetVertex(ea);
+                } else if (bb) {
+                    return mesh.GetVertex(eb);
+                }
+            }
+
+            // [TODO] if we have constraints, we should apply them here, for same reason as bdry above...
+
+			if (MinimizeQuadricPositionError == false) {
+				return project(mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5);
+			} else {
+                Vector3d result = Vector3d.Zero;
+                Vector3d mid = (mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5 - quadricOrigin) * quadricScale;
+                if (q.OptimalPoint(ref result, mid, QuadricRegularization))
+                    return project(result * (1.0 / quadricScale) + quadricOrigin);
+
+                // degenerate matrix, evaluate quadric at edge end and midpoints
+				// (could do line search here...)
+				Vector3d va = mesh.GetVertex(ea);
+				Vector3d vb = mesh.GetVertex(eb);
+				Vector3d c = project(va * 0.5 + vb * 0.5);
+				double fa = evaluate(ref q, va);
+				double fb = evaluate(ref q, vb);
+				double fc = evaluate(ref q, c);
+				double m = MathUtil.Min(fa, fb, fc);
+				if (m == fa) return va;
+				else if (m == fb) return vb;
+				return c;
+			}
+		}
+        Vector3d project(Vector3d pos) {
+            if (EnableInlineProjection && target != null) {
+                return target.Project(pos);
+            }
+            return pos;
+        }
+
+
+
+
+
+		// update queue weight for each edge in vertex one-ring
+		protected virtual void UpdateNeighbours(int vid) 
+		{
+			foreach (int eid in mesh.VtxEdgesFast(vid)) {
+				Index2i nev = mesh.GetEdgeV(eid);
+				QuadricError Q = edge_quadric(nev.a, nev.b);
+				Vector3d opt = OptimalPoint(eid, ref Q, nev.a, nev.b);
+				double err = evaluate(ref Q, opt);
+                EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
+				if ( EdgeQueue.Contains(eid) ) {
+					EdgeQueue.Update(eid, priority(err));
+				} else {
+					EdgeQueue.Insert(eid, priority(err));
+				}
+			}			
+		}
+
+
+		protected virtual void Reproject() {
+			begin_project();
+			if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
+				FullProjectionPass();
+				DoDebugChecks();
+			}
+			end_project();			
+		}
+	}
+}
