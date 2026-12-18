@@ -1674,6 +1674,14 @@ namespace LigniteDesktop
                         for (int k = 0; k < 3; k++) { if (onSeam(lk.GetVertex(ta[k]))) s0++; if (onSeam(lk.GetVertex(tb[k]))) s1++; }
                         if (s0 + s1 > 0) pairsWithSeam++;
                         if (s0 > 0 && s1 > 0) pairsBothSeam++;
+                        {
+                            int shared = 0; for (int k = 0; k < 3; k++) for (int m = 0; m < 3; m++) if (ta[k] == tb[m]) shared++;
+                            // the off-seam corners' distance to the nearest seam plane (m), the normals' dot, the seam corner counts
+                            double off = double.MaxValue;
+                            foreach (var tri in new[] { ta, tb }) for (int k = 0; k < 3; k++) { var pv = lk.GetVertex(tri[k]); if (onSeam(pv)) continue; foreach (var pl in planes) off = Math.Min(off, Math.Abs((pl.xAxis ? pv.x : pv.y) - pl.v)); }
+                            var na = lk.GetTriNormal(en.T0); var nb = lk.GetTriNormal(en.T1);
+                            Console.WriteLine($"PK pair s0={s0} s1={s1} shared={shared} offSeamMinDist={(off == double.MaxValue ? -1 : off):G3} normalDot={na.Dot(nb):F3}");
+                        }
                         causes.Append(RepairDiagnostics.CauseNames[(int)en.Cause]).Append(',');
                     }
                 Console.WriteLine($"PK incidence relocked_int={lr.RemainingIntersections} pairs={pairs} with_seam_corner={pairsWithSeam} both_seam={pairsBothSeam} causes={causes}");
