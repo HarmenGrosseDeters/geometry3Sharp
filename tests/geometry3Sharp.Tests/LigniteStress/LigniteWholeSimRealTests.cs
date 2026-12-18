@@ -56,6 +56,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             string msg = coord.BuildAndStart(store, net, 3, 2, opts);
             Assert.True(coord.IsActive, msg);
             { var sb = new System.Text.StringBuilder("machines: "); foreach (var e in coord.Excavators) sb.Append($"E({e.Pos.X - store.PlanningOriginX0():F4},{e.Pos.Y - store.PlanningOriginY0():F4}) "); foreach (var sp in coord.Spreaders) sb.Append($"S({sp.agent.Pos.X - store.PlanningOriginX0():F1},{sp.agent.Pos.Y - store.PlanningOriginY0():F1}) "); _out.WriteLine(sb.ToString()); }
+            { var sb = new System.Text.StringBuilder("stations/phase: "); foreach (var e in coord.Excavators) sb.Append($"[{e.Stations?.Count} st, phase {e.Phase}, z {e.Z:F1}, terraces {e.TerraceCount}] "); _out.WriteLine(sb.ToString()); }
             float stepDt = 0.016667f * 40f;
             int steps = (int)Math.Round(hours * 3600.0 / stepDt);
             for (int i = 0; i < steps; ++i) coord.Step(stepDt, 0f, store, net, out _);
@@ -118,8 +119,34 @@ namespace geometry3Sharp.Tests.LigniteStress
         }
 
         [RealDataFact]
+        [Trait("Category", "Nightly")] // verdict shift of step 4 (smoothed bench-line trace, snap off), registered on #3000 (2026-12-18) before its first run
+        public void ShiftedRealTerrain_FourthFreshShift_GivesTheSameCuts() => Shifted(2381, 1597, false);
+
+        [RealDataFact]
         [Trait("Category", "Nightly")] // verdict shift of step 3, registered on #3000 (2026-12-18) before its first run; replaces (4411,2975), which did not fit on the canvas
         public void ShiftedRealTerrain_ThirdFreshShift_GivesTheSameCuts() => Shifted(2711, 1873, false);
+
+        [RealDataFact]
+        [Trait("Category", "Nightly")] // real terrain download; measurement for the bench-line design (#3000)
+        public void ContourTrace_SeedJitterGain_ByRadius()
+        {
+            var src = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
+            { var so = Layout(src, 10, 10, 0, 0, src.ZRef); var sn = Layout(src, 10, 10, 0, 0, src.ZRef); sn.PlanningOriginX = 0; sn.PlanningOriginY = 0; sn.PlanningSmoothTraceRadiusM = 100;
+              foreach (var sd in new[] { new System.Numerics.Vector2(2850.357f, 6096.469f), new System.Numerics.Vector2(7088.354f, 1505.7247f), new System.Numerics.Vector2(7726.876f, 2636.232f) }) {
+                var lo = AutoMineCoordinator.TraceContourLine(so, sd, 450f, 80f); var ln = AutoMineCoordinator.TraceContourLine(sn, sd, 450f, 80f);
+                _out.WriteLine("LINE seed " + sd + " old: " + string.Join(" ", lo.Select(p => $"({p.X:F0},{p.Y:F0},{so.SampleHeight(p.X, p.Y):F0})")) + " | new: " + string.Join(" ", ln.Select(p => $"({p.X:F0},{p.Y:F0},{so.SampleHeight(p.X, p.Y):F0})")));
+              } }
+            foreach (double radius in new[] { 0.0, 50.0, 100.0, 150.0 }) {
+                var s = Layout(src, 10, 10, 0, 0, src.ZRef); s.PlanningOriginX = 0; s.PlanningOriginY = 0; s.PlanningSmoothTraceRadiusM = radius;
+                double worst1 = 0, worst10 = 0;
+                foreach (var sd in new[] { new System.Numerics.Vector2(2850.357f, 6096.469f), new System.Numerics.Vector2(7088.354f, 1505.7247f), new System.Numerics.Vector2(7726.876f, 2636.232f) })
+                    foreach (var (jx, jy, big) in new[] { (0.001f, 0f, false), (0f, 0.001f, false), (0.001f, 0.001f, false), (0.01f, 0f, true), (0f, 0.01f, true), (0.01f, 0.01f, true) }) {
+                        double d = System.Numerics.Vector2.Distance(AutoMineCoordinator.TraceContourLine(s, sd, 450f, 80f)[^1], AutoMineCoordinator.TraceContourLine(s, new System.Numerics.Vector2(sd.X + jx, sd.Y + jy), 450f, 80f)[^1]);
+                        if (big) worst10 = Math.Max(worst10, d); else worst1 = Math.Max(worst1, d);
+                    }
+                _out.WriteLine($"RADIUS {radius}: worst end move for 1 mm jitter {worst1 * 1000:F2} mm, for 1 cm jitter {worst10 * 1000:F1} mm");
+            }
+        }
 
         void Shifted(int ox, int oy, bool withCanary)
         {
@@ -133,6 +160,9 @@ namespace geometry3Sharp.Tests.LigniteStress
             double cx = a.WidthMetres * 0.5, cy = a.HeightMetres * 0.5;
             a.GeologyAnchorX = cx; a.GeologyAnchorY = cy; b.GeologyAnchorX = cx + ox; b.GeologyAnchorY = cy + oy;
             a.PlanningOriginX = 0; a.PlanningOriginY = 0;   // canvas-free mode on both sides (it snaps the bench seeds)
+            double smoothR = double.TryParse(Environment.GetEnvironmentVariable("G3_SMOOTH_R"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sr) ? sr : 0.0;
+            bool noSnap = Environment.GetEnvironmentVariable("G3_NOSNAP") != null;
+            a.PlanningSmoothTraceRadiusM = smoothR; b.PlanningSmoothTraceRadiusM = smoothR; if (noSnap) { a.PlanningSnapSeeds = false; b.PlanningSnapSeeds = false; }
             b.PlanningOriginX = ox; b.PlanningOriginY = oy;
             b.PlanningExtentMinX = ox; b.PlanningExtentMaxX = ox + a.WidthMetres; b.PlanningExtentMinY = oy; b.PlanningExtentMaxY = oy + a.HeightMetres;   // the padding must not add scan candidates at the edge of the data   // the planner's lattices start at the same world point as in A
             { int bad = 0; double mxd = 0; for (int y = 0; y < 10000; y += 7) for (int x = 0; x < 10000; x += 7) { double d = Math.Abs(a.SampleHeight(x + 0.37, y + 0.81) - b.SampleHeight(x + 0.37 + ox, y + 0.81 + oy)); if (d > 0.05) ++bad; mxd = Math.Max(mxd, d); } _out.WriteLine($"BEFORE start: samples differing {bad}, max {mxd:F3}"); }

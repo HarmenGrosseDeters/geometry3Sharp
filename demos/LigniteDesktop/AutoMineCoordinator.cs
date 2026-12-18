@@ -2366,7 +2366,7 @@ namespace LigniteDesktop
                             80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld,
                             standOffM: MiningPlan.StandOff(o));   // the stations stand StandOff in front of the line traced through the seed: judge that stand, not the line
                         BenchRaiseSteps.Add(steps);
-                        seed = SnapToWorldLattice(raised, store.PlanningOriginX, store.PlanningOriginY, SeedSnapM);
+                        seed = store.PlanningSnapSeeds ? SnapToWorldLattice(raised, store.PlanningOriginX, store.PlanningOriginY, SeedSnapM) : raised;
                     }
                     var line = TraceContourLine(store, seed, 450f, 80f);
                     Vector2 dir = line[line.Count - 1] - line[0];
@@ -3101,8 +3101,55 @@ namespace LigniteDesktop
             return recult ? MathF.Abs(zR - zMid) <= MathF.Abs(zL - zMid) : zR <= zL;
         }
 
+        /// <summary> gradient (rise over run) averaged over a disc of radius <paramref name="radius"/> around (x, y): the centre and rings at 1/2 and 1 of the radius, central differences over +-20 m at each point </summary>
+        static (double gx, double gy) SmoothedGradient(DgmTileStore store, double x, double y, double radius)
+        {
+            double sx = 0, sy = 0, sw = 0;
+            for (int ring = 0; ring <= 2; ++ring) {
+                double r = radius * ring / 2.0; int n = ring == 0 ? 1 : 8 * ring; double wgt = ring == 0 ? 1.0 : 1.0 / n;
+                for (int k = 0; k < n; ++k) {
+                    double a = 2.0 * Math.PI * k / n, px = x + r * Math.Cos(a), py = y + r * Math.Sin(a);
+                    double gx = ((double)store.SampleHeight(px + 20.0, py) - store.SampleHeight(px - 20.0, py)) / 40.0, gy = ((double)store.SampleHeight(px, py + 20.0) - store.SampleHeight(px, py - 20.0)) / 40.0;
+                    sx += gx * wgt; sy += gy * wgt; sw += wgt;
+                }
+            }
+            return (sx / sw, sy / sw);
+        }
+
+        /// <summary>
+        /// Canvas-free mode, option 1 of the bench-line design (#3000): same explicit step as <see cref="TraceContourLine"/>, but tangent and pull come from the gradient averaged over a disc, in double.
+        /// </summary>
+        internal static List<Vector2> TraceContourLineSmoothed(DgmTileStore store, Vector2 start, float totalLength, float stepLen, double radius)
+        {
+            var pts = new List<Vector2> { start };
+            double targetZ = store.SampleHeight(start.X, start.Y), cx = start.X, cy = start.Y, pdx = 1.0, pdy = 0.0;
+            int steps = Math.Max(2, (int)(totalLength / stepLen));
+            double w = store.WidthMetres, h = store.HeightMetres;
+            for (int k = 0; k < steps; ++k) {
+                var (gx, gy) = SmoothedGradient(store, cx, cy, radius);
+                double g2 = gx * gx + gy * gy, tx, ty;
+                if (g2 > 1e-5) { double inv = 1.0 / Math.Sqrt(g2); tx = -gy * inv; ty = gx * inv; } else { tx = pdx; ty = pdy; }
+                if (k > 0 && tx * pdx + ty * pdy < 0) { tx = -tx; ty = -ty; }
+                if (k == 0) {   // same direction as the local-gradient trace would take (the line is traced one way from the seed: the face side is chosen from it)
+                    double lx = ((double)store.SampleHeight(cx + 20.0, cy) - store.SampleHeight(cx - 20.0, cy)) / 40.0, ly = ((double)store.SampleHeight(cx, cy + 20.0) - store.SampleHeight(cx, cy - 20.0)) / 40.0;
+                    if (lx * lx + ly * ly > 1e-5 && (-ly) * tx + lx * ty < 0) { tx = -tx; ty = -ty; }
+                }
+                pdx = tx; pdy = ty;
+                double nx = cx + tx * stepLen, ny = cy + ty * stepLen;
+                // the pull back to the bench height uses the LOCAL gradient where the ground is not flat (on the flat top it is skipped: there the direction is what the smoothing is for)
+                double errZ = store.SampleHeight(nx, ny) - targetZ;
+                double hx = ((double)store.SampleHeight(nx + 20.0, ny) - store.SampleHeight(nx - 20.0, ny)) / 40.0, hy = ((double)store.SampleHeight(nx, ny + 20.0) - store.SampleHeight(nx, ny - 20.0)) / 40.0, hh = hx * hx + hy * hy;
+                if (hh > 1e-4) { double inv = 1.0 / Math.Sqrt(hh), pull = Math.Clamp(errZ * 0.6, -25.0, 25.0); nx -= hx * inv * pull; ny -= hy * inv * pull; }
+                nx = Math.Clamp(nx, 150.0, w - 150.0); ny = Math.Clamp(ny, 150.0, h - 150.0);
+                pts.Add(new Vector2((float)nx, (float)ny)); cx = nx; cy = ny;
+            }
+            return pts;
+        }
+
         public static List<Vector2> TraceContourLine(DgmTileStore store, Vector2 start, float totalLength, float stepLen)
         {
+            if (!double.IsNaN(store.PlanningOriginX) && !double.IsNaN(store.PlanningOriginY) && store.PlanningSmoothTraceRadiusM > 0)
+                return TraceContourLineSmoothed(store, start, totalLength, stepLen, store.PlanningSmoothTraceRadiusM);
             var pts = new List<Vector2> { start };
             float targetZ = store.SampleHeight(start.X, start.Y);
             Vector2 cur = start;
