@@ -2257,6 +2257,11 @@ namespace gs
                     if (!ok) {
                         moved += step * dir;
                         step *= 1.5;
+                        // (a point is only within 1e-9 of the wall length of the plane; a move beyond a few times that is not a tilt of the rounding, leave the point as clipped)
+                        if ((moved - q).Length > 4e-9 * Math.Max(wallLen[0], wallLen[1])) {
+                            ok = false;
+                            break;
+                        }
                     }
                 }
                 if (ok)
