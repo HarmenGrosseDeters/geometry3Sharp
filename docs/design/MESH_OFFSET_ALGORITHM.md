@@ -57,7 +57,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 
 Not promised: triangle quality beyond the degenerate check; features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
 
-Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the median case over the 300 models took 3.0 s on a 2-vCPU VM (#2624 comment 7662996989; only that figure is published). Shares: runs 49678809570 and 49693376282 [run].
+Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the median case of the 1800 cases of the 300 models took 3.0 s on a 2-vCPU VM before the sparse grid (master 11bdc0fb, #2624 comment 7662996989; not a current figure, and the only median that is published). Shares: runs 49585998543 and 49606551980 (#2623 comment 7751065874) [run].
 
 ---
 
@@ -162,7 +162,8 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 
 **Decisions and dropped ideas**
 
-- Dense path kept next to the sparse one (owner 2026-12-12): retire it only after a runner re-run shows the sparse path bit-identical and not slower; the 100-model comparison (runs 48988523498 and 49097147938, #2623 comment 7680037378) had 443 common Successes, identical, with equal median time, but all of them fit `MaxGridNodes` and ran on the dense path in both runs, so it does not test sparse against dense. The bit-identity of the two paths rests on the unit tests that force the sparse path (`ForceSparseForTests`). Owner decisions 2026-12-12: #2637 (the suggested-cell retry may ignore `MaxRefinementNodes` for one grid) and 2026-12-15: #2879 (option C, `MaxStoredNodesForRetry`).
+- Dense path kept next to the sparse one (owner 2026-12-12): retire it only after a runner re-run shows the sparse path bit-identical and not slower; the 100-model comparison (runs 48988523498 and 49097147938, #2623 comment 7680037378) had 443 common Successes, identical (the median time was not published for that comparison), but all of them fit `MaxGridNodes` and ran on the dense path in both runs, so it does not test sparse against dense. The bit-identity of the two paths rests on the unit tests that force the sparse path (`ForceSparseForTests`).
+- Owner decisions 2026-12-12: #2637 (the suggested-cell retry may ignore `MaxRefinementNodes` for one grid) and 2026-12-15: #2879 (option C, `MaxStoredNodesForRetry`).
 - `AllowCoarserCell` (a coarser `d/2` fallback for `GridTooLarge`) was decided as an opt-in, default off (owner 2026-12-12); it does not exist in the code (checked 2026-12-17): the only fallback to a different cell is `FallbackToFinerCell` (finer, opt-in).
 
 ---
@@ -179,7 +180,7 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 
 - The kept cells are a superset of the candidate cells (cells with a sign change): `F` is 1-Lipschitz, so a cube of half diagonal `R` around `c` can hold a zero of `F` only if `|u(c) - |d|| <= R` (+ a fixed slack `1e-11 * (1 + diag)`, `diag` the grid box diagonal; the early design note proposed an evaluated error bound `2e`, the code does not use it), and a sign change proves a zero.
 - Node values are those of the dense path, node by node. The candidate cells come in the dense order (z, then y, then x).
-- The finest level may keep at most `MaxStoredNodes` of them (a memory guard only; a tighter per-level rule refused cases that fit). There is no geometric per-level cap, so a hopeless case can run to about 8 times the limit in distance evaluations before it fails; further bounds: `EffectiveStoredLimit = 2^27 - 16` nodes and `ChildrenArrayTooLarge` at 2^24 kept cells per level.
+- No level may keep more cells than the finest-level cap derived from `MaxStoredNodes` (`keptCount > capFinest` at every level; a memory guard, a tighter per-level rule refused cases that fit), and a second cap refuses more corner nodes than `MaxStoredNodes` (`map.Count > maxStored`). After the pruning the sparse sign pass assigns the sides of unstored near neighbours (`nearSide`) so that the values equal the dense path's. There is no geometric per-level cap, so a hopeless case can run to about 8 times the limit in distance evaluations before it fails; further bounds: `EffectiveStoredLimit = 2^27 - 16` nodes and `ChildrenArrayTooLarge` at 2^24 kept cells per level.
 
 **Algorithm**
 
@@ -198,7 +199,7 @@ build_sparse_band(tree, d, h, origin, n, cap, limit):
 
 **Known failure modes**
 
-- #2687 (closed): unit box at `d = 0.004` took 30 s and 3.4 GB (contour 19 s) when filed; on current master it returns `GridTooLarge` in 5.6 s and 0.7 GB at the default `MaxStoredNodes` (#2687 comments 7717713650, 7762589999).
+- #2687 (closed): unit box at `d = 0.004` took 30 s and 3.4 GB (contour 19 s) when filed; that was not reproduced later (at an older head the case ran 173 s and 9.9 GB, comment 7762589999), and on current master it returns `GridTooLarge` in 5.6 s and 0.7 GB at the default `MaxStoredNodes` (comment 7717713650).
 - #2724 (closed, folded into #2623): sparse retry on a thin plate takes 36 s (4.2M triangles) where master gave `NotResolved` in 0.7 s. The time is about 6 microseconds per stored node plus the triangles; `MaxStoredNodes` bounds memory (about 4 GB at the cap), not time.
 - The 10M default is effectively a memory limit of a 7 GB machine: a node-limit run at 25M (run 50092614355, probe branch `claude/p3-fallback-nodes-probe`) certified 5 of 21 miss cases, 12 ran out of memory [run].
 
@@ -241,7 +242,7 @@ DualContouring.Generate():                                      # sparse mode, C
   S5 mesh:       result mesh, counters; a negative signed volume reverses the orientation
 ```
 
-The hot spots on large results: S1 is half serial (the per-cell edge loop and the hash sets), S3 is parallel, S4 is mostly serial (vertex append, polygon assembly, tree build) with a parallel traversal in the resolve (always `gParallel`, independent of `ParallelCompute`; degenerate triangles are skipped). The probe reading (runs 49678809570, 49693376282): contour phase 1.7 to 1.8 of 4 cores; see [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md).
+The hot spots on large results: S1 is half serial (the corner evaluation of a front is parallel when `ParallelCompute` is set; the per-cell edge loop and the hash sets are serial), S3 is parallel, S4 is mostly serial (vertex append, polygon assembly, tree build) with a parallel traversal in the resolve (always `gParallel`, independent of `ParallelCompute`; degenerate triangles are skipped). The probe reading (run 49678809570): contour phase 1.7 to 1.8 of 4 cores (run 49693376282 gives the wall-time split); see [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md).
 
 **Names**: `DualContouring.Generate`, `run_sparse_flood_fill`, `finish_sparse_crossings`, `quadrant_cell`, `solve_qef`, `cell_patches`, `resolve_self_intersections`, `QEFCellMargin`, `QEFEigenTolerance` (pinned to `LegacyQEFEigenTolerance` here), `ParallelCompute`, `Simplify` (pinned false), `AreaFloor`, `ResolveSelfIntersections`, `SetRefinement`, `HiddenGapF` / `HiddenWallF` (not used by `MeshOffset`), `FieldImplicit`, `hermite`.
 
@@ -283,13 +284,13 @@ band_deviation(mesh, tree, result, d, tol, depth):
   uncertified = triangles with dev > tol;  BandDeviation = max dev, tightened for the failing ones
 ```
 
-On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (runs 49678809570, 49693376282) [run].
+On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
 
 **Names**: `CertifyBand` (public static), `band_deviation`, `triangle_deviation`, `BandQueryState`, `BandTolerance`, `MaxBandSplitDepth`, `BandCertified`, `BandDeviation`, `UncertifiedTriangles`.
 
 **Known failure modes**
 
-- #2623 (open): 89 of 514 Successes (17 %; 15 % of all 600 cases) of the first 100 models were uncertified, mostly Inward; 98 of 505 Successes in the next run (run 48988523498). The sampled worst points show no single feature class (#2623 comment 7633142268); on the 12 leftover cases 9 faces, 3 edges, 0 vertices (comment 7796033225). Sampled true errors are up to 0.165 d and the bound is tight within about a third (#2623), so the results are right to within a cell, not wrong; the certificate says "not within half a cell".
+- #2623 (open): 89 of 443 Successes (20 %; 514 non-empty cases, 15 % of all 600 cases) of the first 100 models were uncertified, mostly Inward; 98 of 505 Successes in the next run (run 49585998543, #2623 comment 7744266175). The sampled worst points show no single feature class (#2623 comment 7633142268); on the 12 leftover cases 9 faces, 3 edges, 0 vertices (comment 7796033225). Sampled true errors are up to 0.165 d and the bound is tight within about a third (#2623), so the results are right to within a cell, not wrong; the certificate says "not within half a cell".
 - #2191 (open): an acute convex edge loses its tip in a closing (offset then inset); the certificate is one-sided and does not see it.
 
 **Decisions and dropped ideas**
@@ -367,7 +368,9 @@ FallbackToFinerCell:
 - **Stage A2, topology certificate** (shelved 2026-11-13): proves that the level set inside every cell is one disc; the enclosure proof [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) is reviewed, the probe stayed below the stop rule (best case 94 %, the rotated box inset 0.8 %, sphere inset 34 %); see MESH_OFFSET.md section 11.
 - **Option C, exact Minkowski sum**: decided as a test oracle only, no public API (MESH_OFFSET.md section 9); the offset tests compare against analytic volumes (cube, sphere) and the exact distance oracle of the certificate; no Minkowski oracle test was found by grep (not exhaustive).
 - **Mitered offsets** (Cao et al. 2024) are a separate operation, `MeshMiteredOffset` ([MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md)), not a mode of this one.
-- **Owner decisions of the way here:** #2637 (2026-12-12, the suggested-cell retry may ignore `MaxRefinementNodes` for one grid), #2879 (2026-12-15, option C, `MaxStoredNodesForRetry`), option B of [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) (2026-12-16, parallelise the serial stages of the contouring, one lever per PR), the drop of the refinement of clamped face vertices (DC_INTERSECTION_FREE.md, 2026-11-10), and the dropped 8^3 blocks and geometric per-level cap of the narrow band ([MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) section 8). Further certificate classes in the code, not part of M4: `ContouringTopologyCertificate` (#2665, PR 2806) and `ContouringSmoothCertificate`. Vertex projection (P3 probes 1 to 3, [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md), #2623 comments 5 to 12) was tested and parked; the halved-versus-original tolerance discovery of step 1 is in run 49813639220.
+- **Owner decisions of the way here:** #2637 (2026-12-12, the suggested-cell retry may ignore `MaxRefinementNodes` for one grid), #2879 (2026-12-15, option C, `MaxStoredNodesForRetry`), option B of [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) (2026-12-16, parallelise the serial stages of the contouring, one lever per PR),
+  the drop of the refinement of clamped face vertices (DC_INTERSECTION_FREE.md, 2026-11-10), and the dropped 8^3 blocks and geometric per-level cap of the narrow band ([MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) section 8). Further certificate classes in the code, not part of M4: `ContouringTopologyCertificate` (#2665, PR 2806) and `ContouringSmoothCertificate`. Vertex projection (P3 probes 1 to 3, [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md), the P3 probe comments of #2623) was tested and parked.
+- The halved-versus-original tolerance discovery of step 1 is in run 49813639220.
 - **Acute edges** (#2191, [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md)): design only, no owner decision; the grid loses an acute tip by about `h / (2 tan theta)`.
 
 ---
