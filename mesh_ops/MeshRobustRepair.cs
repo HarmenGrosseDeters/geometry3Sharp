@@ -207,6 +207,17 @@ namespace gs
         /// <summary> alpha wrap fallback: offset = bounding box diagonal / WrapRelativeOffset </summary>
         public double WrapRelativeOffset = 3000;
         /// <summary>
+        /// opt-in (default false): when the final lost-part check refuses an alpha wrap result (LostFarPart: a part of the input is covered by less than half
+        /// of its solid; holes wider than alpha let the wrap into it, #3019), the stages run again with alpha and offset multiplied by 2 and, if that is refused too,
+        /// by 4 (powers of two: scale invariant); the first retry that passes the check is the result. A wrap that passes at the default alpha is untouched, bit for bit.
+        /// If no retry passes, the outcome of the default alpha stands (recomputed, deterministic). WrapAlphaEscalation reports the factor used
+        /// </summary>
+        public bool WrapLostPartRetry = false;
+        /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
+        public int WrapAlphaEscalation { get; private set; } = 1;
+        // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
+        int wrapAlphaScale = 1;
+        /// <summary>
         /// alpha wrap fallback for a small input: below this many triangles the wrap does not go finer than the input's own feature size,
         /// alpha = max(bounding box diagonal / WrapRelativeAlpha, median edge length / SmallInputWrapEdgeDivisor), with the offset in the
         /// same ratio to alpha as without it (WrapRelativeAlpha / WrapRelativeOffset). The wrap size depends on diagonal / alpha only, so
@@ -1540,9 +1551,11 @@ namespace gs
                     if (applyCache != null && ReferenceEquals(lostPartCheckedInput, lostPartInput)
                         && ReferenceEquals(lostPartCheckedMesh, Mesh) && lostPartCheckedStamp == Mesh.ShapeTimestamp) {
                         ApplyCacheSkippedSecondLostPart++;
-                    } else if (lost_part(lostPartInput, Mesh)) {
+                    } else if (final_lost_part(lostPartInput, Mesh)) {
                         ResultReason = LostFarPart;
                         ok = false;
+                        if (WrapLostPartRetry && UsedAlphaWrap && retry_wrap_coarser())
+                            ok = true;
                     }
                 }
             } finally {
@@ -1553,6 +1566,50 @@ namespace gs
                 wrapGuardInput = null;
             }
             return ok;
+        }
+
+        // WrapLostPartRetry: the stages again with alpha and offset x2, then x4, after the final lost-part check refused an alpha wrap. True with
+        // the first retry whose result passes the check (ResultReason empty, WrapAlphaEscalation the factor); otherwise the default alpha is run again
+        // (deterministic) so that the outcome and Mesh are those without the option, and false
+        // (tests: ForceLostPartForTests(UsedAlpha of the wrap) true makes the final check refuse that wrap, whatever its solid)
+        internal Func<double, bool> ForceLostPartForTests;
+        bool final_lost_part(DMesh3 input, DMesh3 res)
+        {
+            bool lost = lost_part(input, res);
+            if (ForceLostPartForTests != null && AlphaWrap != null && UsedAlphaWrap && ForceLostPartForTests(AlphaWrap.UsedAlpha))
+                lost = true;
+            return lost;
+        }
+
+        bool retry_wrap_coarser()
+        {
+            string reason = ResultReason;
+            DMesh3 original = coreInput;       // (apply_core's copy of its input: every attempt starts from it, as the first one did)
+            if (original == null)
+                return false;
+            try {
+                foreach (int factor in new[] { 2, 4 }) {
+                    if (CancelF())
+                        break;
+                    wrapAlphaScale = factor;
+                    Mesh = original;
+                    reset_outputs_keeping_attempt();
+                    bool again = apply_core();
+                    if (again && UsedAlphaWrap && lostPartInput != null && final_lost_part(lostPartInput, Mesh) == false) {
+                        WrapAlphaEscalation = factor;
+                        ResultReason = "";
+                        return true;
+                    }
+                }
+                wrapAlphaScale = 1;
+                Mesh = original;
+                reset_outputs_keeping_attempt();
+                apply_core();
+                ResultReason = reason;
+                return false;
+            } finally {
+                wrapAlphaScale = 1;
+            }
         }
 
         // the outputs for the stages to run again on the whole input: the phases of the attempt before are kept as "attempt1_" + name (#2427), the
@@ -1572,6 +1629,7 @@ namespace gs
 
         void reset_outputs()
         {
+            WrapAlphaEscalation = 1;
             UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
@@ -1904,12 +1962,14 @@ namespace gs
                 double smallAlpha = 0, smallOffset = 0;
                 if (SmallInputWrapTriangles > 0 && input.TriangleCount < SmallInputWrapTriangles && solidifyFrom.TriangleCount < SmallInputWrapTriangles && lostPartInput == null)
                     small_input_wrap(solidifyFrom, out smallAlpha, out smallOffset);
+                if (wrapAlphaScale != 1) { smallAlpha *= wrapAlphaScale; smallOffset *= wrapAlphaScale; }
+                double relativeAlpha = WrapRelativeAlpha / wrapAlphaScale, relativeOffset = WrapRelativeOffset / wrapAlphaScale;
                 // the short boundary loops of the welded input are holes of a surface meant to be closed: filled, so that the alpha ball does not
                 // pass them and wrap both sides of the sheet (#1542, #1575). Not copied if there is none
                 DMesh3 wrapFrom = solidifyFrom;
                 WrapFilledLoops = WrapFillCandidateLoops = 0;
                 if (WrapFillLoopAlphas > 0) {
-                    double nominalAlpha = smallAlpha > 0 ? smallAlpha : WrapRelativeAlpha > 0 ? MeshRepairMetrics.TriangleBounds(solidifyFrom).DiagonalLength / WrapRelativeAlpha : 0;
+                    double nominalAlpha = smallAlpha > 0 ? smallAlpha : WrapRelativeAlpha > 0 ? MeshRepairMetrics.TriangleBounds(solidifyFrom).DiagonalLength / relativeAlpha : 0;
                     DMesh3 filledCopy = RobustRepairWrapHoleFill.Fill(solidifyFrom, nominalAlpha, WrapFillLoopAlphas, CancelF, out WrapFilledLoops, out WrapFillCandidateLoops);
                     end_phase("wrap.fill");
                     if (CancelF())
@@ -1917,7 +1977,7 @@ namespace gs
                     if (filledCopy != null)
                         wrapFrom = filledCopy;
                 }
-                AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = WrapRelativeAlpha, RelativeOffset = WrapRelativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
+                AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
                     MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, MaxThreads = WrapMaxThreads };
                 int pointCap = wrap_point_cap();
                 AlphaWrap.MaxSteinerPoints = Math.Min(AlphaWrap.MaxSteinerPoints, MaxWrapSteinerPointsForTests);

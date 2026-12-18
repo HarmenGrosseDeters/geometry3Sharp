@@ -71,6 +71,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
