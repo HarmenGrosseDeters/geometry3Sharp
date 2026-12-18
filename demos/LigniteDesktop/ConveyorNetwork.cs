@@ -337,6 +337,7 @@ namespace LigniteDesktop
         public void MaintainBeltGrade(DgmTileStore store)
         {
             if (store == null) return;
+            if (store.PlanFallbacks != _fallbacksSeen) { _fallbacksSeen = store.PlanFallbacks; ++PlanResolves; PlanHeights(store); }   // a belt was graded from the ground because its plan was outgrown: the whole network plans again on the ground as it is now
             long totalGen = store.TotalNonBeltWriteGen;
             if (totalGen == _lastBeltCheckTotalGen && Segments.Count == _lastBeltCheckSegCount)
                 return;
@@ -664,7 +665,36 @@ namespace LigniteDesktop
                     if (!TransferStations.Any(t => Vector2.DistanceSquared(t, pt) < 400f))
                         TransferStations.Add(pt);
                 }
-            }            RegisterProtectedBelts(store);
+            }            store.StandsChanged = () => PlanHeights(store);
+            PlanHeights(store);   // the plan comes from the ground as it is before any belt is graded
+            foreach (var kv in DumpBenchBySpreaderId) if (kv.Value.Points != null && kv.Value.Points.Count >= 2 && TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)) > TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, kv.Value.Points));   // a dump bench rail whose ground is above the belt limit is graded (a rail on gentle ground is left as it is: the spreader dumps on that ground); the bench is checked at the belt limit like a belt, I2); it is in the plan, so it meets the belts beside it
+            RegisterProtectedBelts(store);
+        }
+
+        /// <summary> hard feasibility: can the ground belts be planned within the grading's own slope (80 % of the limit) with a stand at <paramref name="c"/> pinned to the ground there? </summary>
+        bool StandIsReachable(DgmTileStore store, Vector2 c, double standR)
+        {
+            var belts = new List<(string, IReadOnlyList<Vector2>)>();
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
+            var r = NetworkPlan.Plan(store, belts, NetworkPlan.HardSlope, new[] { (c, standR + DgmTileStore.StandPinMarginM, (double)store.SampleHeight(c.X, c.Y)) });
+            return r.Feasible;
+        }
+
+        /// <summary> The height plan of the ground belts, made on the ground before the first belt was graded (shadow: nothing is graded from it yet), null without a terrain </summary>
+        public NetworkPlan.Result HeightPlan { get; private set; }
+        int _fallbacksSeen;
+        /// <summary> how often the network plan was solved again because a belt had outgrown its plan (see <see cref="DgmTileStore.PlanFallbacks"/>) </summary>
+        public int PlanResolves { get; private set; }
+        void PlanHeights(DgmTileStore store)
+        {
+            HeightPlan = null;
+            if (store == null || store.Tiles == null) return;
+            var belts = new List<(string, IReadOnlyList<Vector2>)>();
+            foreach (var seg in Segments) if (IsGroundBelt(seg)) belts.Add((seg.Name, seg.Points));
+            HeightPlan = NetworkPlan.Plan(store, belts);
+            store.StandReachable = store.UseNetworkPlan ? (Func<Vector2, double, bool>)((c, r) => StandIsReachable(store, c, r)) : null;
+            store.ClearBeltPlans();
+            if (store.UseNetworkPlan && HeightPlan.Feasible) foreach (var kv in HeightPlan.Profiles) store.SetBeltPlan(kv.Key, kv.Value.pts, kv.Value.z);
         }
 
         /// <summary>

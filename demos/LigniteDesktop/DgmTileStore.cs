@@ -567,8 +567,10 @@ namespace LigniteDesktop
         readonly Dictionary<string, (Vector2 c, double r, double z)> _standDiscs = new Dictionary<string, (Vector2 c, double r, double z)>();
         /// <summary> the machine <paramref name="owner"/> stands level on this disc until it registers another; belt grading leaves the disc alone </summary>
         public const double StandPinMarginM = 17.0;
-        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
-        public void ClearStandDisc(string owner) { if (owner != null) _standDiscs.Remove(owner); }
+        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) { _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); StandsChanged?.Invoke(); } }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
+        public void ClearStandDisc(string owner) { if (owner != null && _standDiscs.Remove(owner)) StandsChanged?.Invoke(); }
+        /// <summary> raised when a stand disc is set or cleared: the belt network plans its heights again (stand levels are pins of the plan) </summary>
+        public Action StandsChanged { get; set; }
         bool InStandDisc(double x, double y) => StandLevelAt(x, y, out _);
         /// <summary> true where a machine stands on a level stand; <paramref name="z"/> is the level of that stand (a belt crossing it runs at this height) </summary>
         public bool StandLevelAt(double x, double y, out double z)
@@ -576,6 +578,33 @@ namespace LigniteDesktop
             foreach (var d in _standDiscs.Values) { double dx = x - d.c.X, dy = y - d.c.Y; if (dx * dx + dy * dy <= d.r * d.r) { z = d.z; return true; } }
             z = 0.0; return false;
         }
+
+        // Planned heights of belt lines (NetworkPlan): a belt that has a plan is graded to it (and repaired to it), not to the ground clamped from where the neighbours left it.
+        sealed class RefEq : IEqualityComparer<IReadOnlyList<Vector2>> { public bool Equals(IReadOnlyList<Vector2> x, IReadOnlyList<Vector2> y) => ReferenceEquals(x, y); public int GetHashCode(IReadOnlyList<Vector2> o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
+        readonly Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>(new RefEq());
+        /// <summary> the points of this belt line (15 m samples, joint pads, crossings) and their heights as the network plan found them </summary>
+        public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<Vector2> pts, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = (new List<Vector2>(pts), new List<double>(z)); }
+        /// <summary> belts that have a plan are graded to the plan (the network height solve); on by default; the belts of a start-up that the ground cannot hold at the limit need it (design note section 16) </summary>
+        public bool UseNetworkPlan { get; set; } = true;
+        public void ClearBeltPlans() => _beltPlans.Clear();
+        /// <summary> how often a belt could not be graded to its plan any more (the ground had outgrown the plan) and was graded from the ground instead, by belt: never silent, reported in the run summary; the network then plans again </summary>
+        public int PlanFallbacks { get; private set; }
+        public readonly Dictionary<string, int> PlanFallbacksByBelt = new Dictionary<string, int>();
+        /// <summary> set by the belt network: can the belts reach a stand at this centre within the belt grade (hard check with the true limit)? Null = no network, nothing is refused </summary>
+        public Func<Vector2, double, bool> StandReachable { get; set; }
+        public int StandRefusals { get; private set; }
+        public readonly Dictionary<string, int> StandRefusalsByMachine = new Dictionary<string, int>();
+        internal void NoteStandRefusal(string machine) { ++StandRefusals; string n = machine ?? "?"; StandRefusalsByMachine.TryGetValue(n, out int c); StandRefusalsByMachine[n] = c + 1; }
+        /// <summary> times a belt was graded from the ground because the line no longer matches its plan (it moved with its machine): not a fallback </summary>
+        public int PlanStale { get; private set; }
+        internal void NotePlanStale() { ++PlanStale; }
+        internal void NotePlanFallback(IReadOnlyList<Vector2> line)
+        {
+            ++PlanFallbacks;
+            string n = line != null && _protectedNames.TryGetValue(line, out var nm) ? nm : "belt";
+            PlanFallbacksByBelt.TryGetValue(n, out int c); PlanFallbacksByBelt[n] = c + 1;
+        }
+        public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<Vector2> pts, out List<double> z) { pts = null; z = null; if (line == null || !_beltPlans.TryGetValue(line, out var pl)) return false; pts = pl.pts; z = pl.z; return true; }
 
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
         bool _enforcing;
