@@ -3,7 +3,7 @@
 Audience: a geometry programmer who does not know the code. This text explains the phases R0 to R9 of `MeshRobustRepair.Apply()`,
 including the alpha wrap (`MeshAlphaWrap`) in which the pipeline ends, names what each phase takes and gives, the rules that
 matter, and what is known to go wrong. It does not replace the code or the guide
-([repair-and-wrapping.md](../guides/repair-and-wrapping.md)). Format and intent follow the boolean algorithm note (`BOOLEAN_ALGORITHM.md`, PR 3033, not on master when this text was written, so it is not linked). Phases are named as in the keys of `PhaseMilliseconds` where one exists. Claims that
+([repair-and-wrapping.md](../guides/repair-and-wrapping.md)). Format and intent follow the boolean algorithm note ([BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md)). Phases are named as in the keys of `PhaseMilliseconds` where one exists. Claims that
 come from a design note or an issue and that were not re-checked against the code are marked (unverified). Issue numbers
 refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
@@ -197,7 +197,7 @@ repair(mesh):
 - In: the repaired (or raw) mesh and the oriented reference. Out: a mesh resolved by the exact boolean (an `ExactMeshBoolean` union of the mesh with an empty one, `AllowOpenMeshes = true`, `PrecomputedSelfPairs` of at most `ExactResolveMaxPairs` = 200000, up to `ExactResolveRounds` = 4 rounds), rounded with `SafeRounding` and cleaned (`MeshPostRepairCleanup`, `collapse_slivers`, `SeparateTouchingVertices`). Phase keys: `exact.orient`, `exact.closed`, `exact.gate`, `exact.resolve`, `exact.check`, `exact.volume`.
 - Tried in up to four forms, in this order: on the repaired mesh (skipped if R3 was clean but its volume differed); again oriented by the input if the failure was volume or lost part and that orientation differs at all; on the input itself; once more with the cleanups relative to the largest component (`largestScale`) where far-apart parts make the global degenerate-area threshold engulf real triangles.
 
-**Invariants**: the exact arrangement is the input's surface cut at all self-intersections (the boolean algorithm note, PR 3033); the rounding is local and verified (`MeshRoundingRepair`); a resolve is accepted only if it is clean and passes `volume_check`; a change of genus is recorded (`TopologyChanged`, `GenusBefore`, `GenusAfter`) but rejected only with `RejectTopologyChange` (default false). If the result is clean except for the global degenerate-area threshold on far-apart parts, it is returned with `ResultReason = ScaleDisparity` (`scaleOnly`) and R5 and R6 are skipped.
+**Invariants**: the exact arrangement is the input's surface cut at all self-intersections ([BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md)); the rounding is local and verified (`MeshRoundingRepair`); a resolve is accepted only if it is clean and passes `volume_check`; a change of genus is recorded (`TopologyChanged`, `GenusBefore`, `GenusAfter`) but rejected only with `RejectTopologyChange` (default false). If the result is clean except for the global degenerate-area threshold on far-apart parts, it is returned with `ResultReason = ScaleDisparity` (`scaleOnly`) and R5 and R6 are skipped.
 
 **Algorithm**
 
