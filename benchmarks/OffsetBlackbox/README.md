@@ -1,0 +1,23 @@
+# OffsetBlackbox
+
+The black-box comparison of `MeshOffset` with external offset tools on Thingi10K (#2623; pre-registration: comment 7816232472). Manual workflow
+[`offset-blackbox-compare.yml`](../../.github/workflows/offset-blackbox-compare.yml), GitHub-hosted runners only. The same cases as
+[MeshOffsetThingi](../MeshOffsetThingi/README.md) (seeded order, `--skip 300 --count 100` is the held-out sample), each through six tool variants:
+
+| tool | what runs | cell |
+|---|---|---|
+| `ours`, `ours-refine` | `MeshOffset` (driver `MeshOffsetThingi --dump`), plain, and with `RefineUncertified` + `FallbackToFinerCell` | default (d / 4) |
+| `openvdb`, `openvdb-half` | OpenVDB mesh to level set, iso-surface at the signed distance (apt `python3-openvdb`, system Python, `ob_openvdb.py`) | our cell, half of it |
+| `igl`, `igl-half` | libigl signed distance on a dense grid + libigl marching cubes (pip, `ob_igl.py`; grids over 20M nodes are "no output") | our cell, half of it |
+
+All tools are installed packages used as black boxes; no source is read, copied or committed (licences: scikit-image BSD, libigl MPL-2.0, OpenVDB MPL-2.0, none GPL).
+One checker for every tool (`ob_check.py`, no certificate of a tool is used): closed and oriented edges, intersecting triangle pairs (pairs sharing a vertex are not tested; above 600000
+triangles not checked and counted as clean), and the signed distance of the input at 20000 seeded samples of the output surface within 0.125 d of the requested offset, at every
+sample. Each shard first runs the canary (`offset_blackbox.py canary`): the checker's unit tests (`test_ob_check.py`: closed, open, flipped, interpenetrating cubes, deviation of
+a sphere and inward sign) and every tool on a procedural cube and sphere; a wrong canary fails the shard. The libigl grid is shifted by a non-multiple of the cell so that no node lies on
+a face of an axis-aligned input (marching cubes then returns self-intersecting sheets: the canary showed it). Rows hold ids, sizes, verdicts, deviations, times and peak memory (GNU time),
+never a mesh. `summary` gives the share of clean-and-within cases per tool and fraction, the pairing of each tool with `ours-refine`, and the reasons of the cases that are not ok.
+
+```
+python3 offset_blackbox.py plan|fetch|canary|run|summary ...      (see the header of offset_blackbox.py)
+```
