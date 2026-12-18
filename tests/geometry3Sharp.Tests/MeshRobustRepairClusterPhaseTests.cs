@@ -61,8 +61,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, rr.ClusterCount);
             Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
             Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
-            long sum = MeshRobustRepairFinalPhasesTests.TopLevelSum(ph);
-            Assert.InRange(sum, total - ph.Count - 2, total);
+            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => PlateRr(new DMesh3(scene)));
 
             var second = PlateRr(new DMesh3(scene));
             Assert.True(second.Apply());
@@ -87,8 +86,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, rr.ClusterCount);
             Assert.True(ph.TryGetValue("clusters", out long clustersMs), $"clusters missing: {keys}");
             Assert.True(clustersMs >= 0, $"clusters={clustersMs}");
-            long sum = MeshRobustRepairFinalPhasesTests.TopLevelSum(ph);
-            Assert.InRange(sum, total - ph.Count - 2, total);
+            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(rr, total, () => {
+                var again = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(2));
+                again.MaxClusterCountedWorkForTests = 1;
+                return again;
+            });
         }
 
         [Fact]

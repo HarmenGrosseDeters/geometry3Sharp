@@ -50,17 +50,107 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, bad);
         }
 
-        // Finding (issue 3000 part 2): a cutter side face exactly in a chunk seam plane. Characterisation: today the exact path falls back to the grid; when the finding is fixed this
-        // test fails and the assertion flips (and the known-fall-back allowance in Sequence_KeepsEveryInvariant goes).
+        internal static LigniteCut SeamFaceCut(LignitePatchWorld w, double offset)
+        {
+            double v = 22 * 16 + 0.5 + offset;
+            return w.FA.Apply(new LigniteCut("seam-face", 20 * 16 + 0.75, v, Math.PI / 2, Math.PI / 2, Math.PI / 2, 3, 20, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, v) - 4, 10, 1.0));
+        }
+
+        // #3003 defect 1 (owner decision 2026-12-17): a cutter face exactly in a chunk seam plane leaves a one-sided wall (the chunk that is not cut keeps its wall, which now faces the
+        // void). The seam comparison accepts it when the larger side's wall is unchanged by the cut, the smaller side's vertices lie in it and the cutter has a face in that plane.
         [Fact]
-        public void Finding_CutterFaceOnSeamPlane_FallsBackToTheGrid()
+        public void CutterFaceOnSeamPlane_IsExact_AndAgreesWithTheIndependentDifference()
+        {
+            var w0 = World(); var before = w0.Store;
+            var s = before.Clone(); s.DigMode = DigMode.ExactBoolean;
+            var cs = SeamFaceCut(w0, 0.0);
+            s.Carve(cs.Px, cs.Py, cs.Axis, cs.Lo, cs.Hi, cs.RIn, cs.ROut, cs.FloorZ, cs.Window, cs.TanB, out _);
+            var rec = s.DigLog[^1];
+            Assert.False(rec.FellBack, rec.Reason);
+            Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
+            Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
+            Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+        }
+
+        // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
+        // one-sided rule's ground read (condition 3) must go through the overlay, like every other read of the preparation (a direct read of the store, or a read that ignores the overlay,
+        // would still see the unlowered ground, find the face and accept the wall). Control: without the lowered row the same cut reaches the rule.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpeculativeSeamPlaneCut_GroundOfTheOneSidedRule_IsReadThroughTheOverlay(bool lowerTheFaceRowInTheOverlay)
         {
             var w = World();
-            double v = 22 * 16 + 0.5;
-            var c = w.FA.Apply(new LigniteCut("seam-face", 20 * 16 + 0.75, v, Math.PI / 2, Math.PI / 2, Math.PI / 2, 3, 20, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, v) - 4, 10, 1.0));
-            var verdict = LigniteCutOracle.Run(w.Store, c);
-            Assert.NotNull(verdict.Record);
-            Assert.True(verdict.Record.FellBack, "the finding appears fixed: " + verdict);
+            var cut = SeamFaceCut(w, 0.0);
+            var spec = w.Store.Clone(); spec.DigMode = DigMode.ExactBoolean;
+            var world = spec.EnsureExactWorld();
+            var ctx = new ExactDigWorld.ParallelCutContext(spec, world);
+            var built = new System.Collections.Generic.Dictionary<long, ExactDigWorld.Chunk>();
+            int c = ExactDigWorld.ChunkCells;
+            for (int cy = (int)((cut.Py - 4) / c); cy <= (int)((cut.Py + 4) / c); ++cy)
+                for (int cx = (int)((cut.Px - cut.ROut - 4) / c); cx <= (int)((cut.Px + cut.ROut + 4) / c); ++cx) ctx.GetOrBuildLocal(cx, cy, built);   // chunks built from the unlowered cells
+            if (lowerTheFaceRowInTheOverlay) {
+                int gy = (int)Math.Floor(cut.Py - 0.5), gx0 = Math.Max(0, (int)(cut.Px - cut.ROut - 210)), gx1 = (int)(cut.Px + cut.ROut + 210);
+                double span = spec.ZMax - spec.ZMin;
+                for (int gx = gx0; gx <= gx1; ++gx) ctx.ApplyLocalCutHeight(gx, gy, spec.ZMin + 1.0, span);
+            }
+            var prep = world.PrepareCut(ctx, cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB);
+            if (lowerTheFaceRowInTheOverlay) Assert.Equal(0, prep.Record.OneSidedWalls);
+            else { Assert.True(prep.Succeeded, prep.Record?.Reason); Assert.True(prep.Record.OneSidedWalls > 0, "control: the case reaches the rule"); }
+        }
+
+        // Serial against speculative: the cutter-face-in-plane cut (B) prepared ahead; with an earlier cut (A) inside B's work chunks the chunk guard rejects the prepared B (this does not exercise the
+        // ground read of the one-sided rule, the overlay test above does); in both cases B equals the serial cut bit for bit, one-sided walls included.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpeculativeSeamPlaneCut_EqualsTheSerialCut_WhetherOrNotAnEarlierCutChangedItsReads(bool earlierCut)
+        {
+            var w = World();
+            var cut = SeamFaceCut(w, 0.0);
+            var reference = w.Store.Clone(); reference.DigMode = DigMode.ExactBoolean;
+            var spec = w.Store.Clone(); spec.DigMode = DigMode.ExactBoolean;
+            reference.EnsureExactWorld(); var world = spec.EnsureExactWorld();
+            var ctx = new ExactDigWorld.ParallelCutContext(spec, world);
+            var prep = world.PrepareCut(ctx, cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB);
+            Assert.True(prep.Succeeded, prep.Record?.Reason);
+            world.OfferSpeculativeCut(prep);
+            if (earlierCut)   // A: a small cut inside B's footprint, on both stores
+                foreach (var st in new[] { reference, spec }) st.Carve(cut.Px + 8, cut.Py + 6, 0.0, 0.3, 0.3, 0.0, 4.0, cut.FloorZ + 2, 6.0, 1.0, out _);
+            reference.Carve(cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB, out double removedRef);
+            spec.Carve(cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB, out double removedSpec);
+            world.ClearSpeculativeCuts();
+            Assert.Equal(earlierCut ? 0 : 1, world.SpeculativeCutsUsed);
+            DigCutRecord r = reference.DigLog[^1], s = spec.DigLog[^1];
+            Assert.Equal(BitConverter.DoubleToInt64Bits(removedRef), BitConverter.DoubleToInt64Bits(removedSpec));
+            Assert.Equal(r.FellBack, s.FellBack);
+            Assert.Equal(r.SeamMismatches, s.SeamMismatches);
+            Assert.Equal(r.OneSidedWalls, s.OneSidedWalls);
+            Assert.Equal(r.TrisAfter, s.TrisAfter);
+            if (!earlierCut) Assert.True(r.OneSidedWalls > 0, "the case must reach the one-sided rule");
+            Assert.Equal(reference.ExactWorld.TotalTriangles, spec.ExactWorld.TotalTriangles);
+        }
+
+        // switching the rule off gives back the old behaviour (the fall-back), so the test above sees the rule and nothing else
+        [Fact]
+        public void CutterFaceOnSeamPlane_FallsBackWithoutTheRule()
+        {
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptOneSidedSeamWall = false;   // this world only
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, 0.0));
+            Assert.True(verdict.Record.FellBack);
+            Assert.Contains("seam mismatch", verdict.Record.Reason);
+        }
+
+        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        [Theory]
+        [InlineData(-1e-12)]
+        [InlineData(-1e-9)]
+        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
+        {
+            var w = World();
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
+            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
             Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 

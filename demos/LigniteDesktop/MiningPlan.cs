@@ -427,7 +427,8 @@ namespace LigniteDesktop
             ["EgoWheelOffBtn"] = ("Wheel: OFF (Space)", "Schaufelrad: AUS (Leertaste)"),
             ["EgoFunSpeedLabelFmt"] = ("Fun-speed time scale (time only): {0:F0}x", "Zeitraffer-Faktor (nur Zeit): {0:F0}x"),
             ["EgoIgnoreBreakdownsCheck"] = ("Ignore breakdowns while driving", "Störungen beim Selbstfahren ignorieren"),
-            ["EgoKeyHint"] = ("W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · C: camera · Esc: release", "W/S: Fahren · A/D: Lenken · ←/→: Schwenken · ↑/↓: Ausleger · Leertaste: Rad · Shift: halbe Geschw. · C: Kamera · Esc: Freigeben"),
+            ["EgoReallyFunCheck"] = ("REALLY Fun Mode (no limits: drive & dig anywhere, no belt)", "REALLY Fun Mode (keine Limits: überall fahren & baggern, ohne Band)"),
+            ["EgoKeyHint"] = ("W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · Mouse drag/wheel: look & zoom · C: camera · Esc: release", "W/S: Fahren · A/D: Lenken · ←/→: Schwenken · ↑/↓: Ausleger · Leertaste: Rad · Shift: halbe Geschw. · Maus ziehen/Rad: Kamera drehen & zoomen · C: Kamera · Esc: Freigeben"),
         };
 
         public static string Get(string key, UiLanguage? lang = null)
