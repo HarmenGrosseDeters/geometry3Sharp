@@ -500,7 +500,8 @@ namespace geometry3Sharp.Tests
             Assert.True(coord.IsActive, msg);
             Assert.Equal(c.Opt.SelectedBenches.Count, coord.Excavators.Count);                     // one excavator per bench candidate of the design
             double dugBefore = store.ExcavatedM3;
-            for (int i = 0; i < 10; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            // I5: a strip waits until the wheel's dig budget covers it, so the first cut comes some minutes after the start; the steps are 60 s long and the run stops after the first applied cut
+            for (int i = 0; i < 400 && (i < 2 || store.DigLog.Count(r => !r.Refused) < 1); ++i) coord.Step(60.0f, 0.05f, store, net, out _);
             var applied = store.DigLog.Where(r => !r.Refused).ToList();
             double exact = applied.Sum(r => r.ExactRemovedM3);
             Assert.True(store.ExcavatedM3 > dugBefore, "auto mode dug nothing after the start");
