@@ -1,6 +1,6 @@
 # Near-coplanar results that the rounding cannot clean: root cause and fix plan
 
-Status: **design note, 2026-12-17, before any code** (owner "ja" 2026-12-16: plane-aware snapping as the next big boolean step, gated on the census, this note and an Opus cross-check; no exact-core code before the cross-check). Framed by [BOOLEAN_ALGORITHM_DOSSIER.md](BOOLEAN_ALGORITHM_DOSSIER.md): the problem lives in the rounding stage, after the exactness boundary. Issues: #1047 (stuck rounding clusters), #2978 (survey reconciliation on real relief), #2979 (nearly flat block, refused offset), #2363 (same signature in MiteredOffset).
+Status: **design note, 2026-12-17, before any code** (owner "ja" 2026-12-16: plane-aware snapping as the next big boolean step, gated on the census, this note and an Opus cross-check; no exact-core code before the cross-check). Framed by [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md): the problem lives in the rounding stage, after the exactness boundary. Issues: #1047 (stuck rounding clusters), #2978 (survey reconciliation on real relief), #2979 (nearly flat block, refused offset), #2363 (same signature in MiteredOffset).
 
 ## 1. The problem in one paragraph
 

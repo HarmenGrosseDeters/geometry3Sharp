@@ -35,7 +35,6 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
-| [BOOLEAN_ALGORITHM_DOSSIER.md](BOOLEAN_ALGORITHM_DOSSIER.md) | Exact boolean algorithm dossier (pilot of the format): pipeline, per-stage contracts, where exactness ends, decisions, real-data limits, test-to-guarantee map with gaps |
 | [NEAR_COPLANAR_ROUNDING_DESIGN.md](NEAR_COPLANAR_ROUNDING_DESIGN.md) | Near-coplanar results the rounding cannot clean (#1047, #2978, #2979): evidence, cause classes, decision table before the census |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
