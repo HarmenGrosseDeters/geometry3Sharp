@@ -1,0 +1,949 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Tests for <see cref="ExactMeshSweptVolume"/> (PR 1: exact translational swept volumes).
+    /// Includes an independent inverse-polyline segment-vs-solid oracle using exact Orient3d/Orient2d
+    /// predicates (zero shared code with ExactMeshSweptVolume).
+    /// </summary>
+    public class ExactMeshSweptVolumeTests
+    {
+        // ---------- Procedural mesh helpers ----------
+
+        static DMesh3 MakeBox(double minX, double minY, double minZ, double maxX, double maxY, double maxZ)
+        {
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(new Vector3d(minX, minY, minZ));
+            int v1 = m.AppendVertex(new Vector3d(maxX, minY, minZ));
+            int v2 = m.AppendVertex(new Vector3d(maxX, maxY, minZ));
+            int v3 = m.AppendVertex(new Vector3d(minX, maxY, minZ));
+            int v4 = m.AppendVertex(new Vector3d(minX, minY, maxZ));
+            int v5 = m.AppendVertex(new Vector3d(maxX, minY, maxZ));
+            int v6 = m.AppendVertex(new Vector3d(maxX, maxY, maxZ));
+            int v7 = m.AppendVertex(new Vector3d(minX, maxY, maxZ));
+
+            // Bottom (-Z)
+            m.AppendTriangle(v0, v2, v1); m.AppendTriangle(v0, v3, v2);
+            // Top (+Z)
+            m.AppendTriangle(v4, v5, v6); m.AppendTriangle(v4, v6, v7);
+            // Front (-Y)
+            m.AppendTriangle(v0, v1, v5); m.AppendTriangle(v0, v5, v4);
+            // Back (+Y)
+            m.AppendTriangle(v2, v3, v7); m.AppendTriangle(v2, v7, v6);
+            // Left (-X)
+            m.AppendTriangle(v3, v0, v4); m.AppendTriangle(v3, v4, v7);
+            // Right (+X)
+            m.AppendTriangle(v1, v2, v6); m.AppendTriangle(v1, v6, v5);
+            return m;
+        }
+
+        static DMesh3 MakeUnitBox() => MakeBox(0, 0, 0, 1, 1, 1);
+
+        static DMesh3 MakeInvertedBox(double minX, double minY, double minZ, double maxX, double maxY, double maxZ)
+        {
+            DMesh3 b = MakeBox(minX, minY, minZ, maxX, maxY, maxZ);
+            foreach (int tid in b.TriangleIndices())
+                b.ReverseTriOrientation(tid);
+            return b;
+        }
+
+        static DMesh3 MakeExtrudedPolygonZ(Vector2d[] polyCCW, double z0, double z1)
+        {
+            // Extrude a simple CCW polygon via ear clipping for caps (supports concave polygons like L and U).
+            int n = polyCCW.Length;
+            var m = new DMesh3();
+            var bot = new int[n];
+            var top = new int[n];
+            for (int i = 0; i < n; ++i) {
+                bot[i] = m.AppendVertex(new Vector3d(polyCCW[i].x, polyCCW[i].y, z0));
+                top[i] = m.AppendVertex(new Vector3d(polyCCW[i].x, polyCCW[i].y, z1));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(bot[i], bot[j], top[j]);
+                m.AppendTriangle(bot[i], top[j], top[i]);
+            }
+            var remaining = Enumerable.Range(0, n).ToList();
+            while (remaining.Count > 3) {
+                bool clipped = false;
+                for (int i = 0; i < remaining.Count; ++i) {
+                    int ip = remaining[(i + remaining.Count - 1) % remaining.Count];
+                    int ic = remaining[i];
+                    int inext = remaining[(i + 1) % remaining.Count];
+                    Vector2d a = polyCCW[ip], b = polyCCW[ic], c = polyCCW[inext];
+                    if (ExactPredicates.Orient2d(a, b, c) <= 0) continue;
+                    bool containsOther = false;
+                    for (int k = 0; k < remaining.Count; ++k) {
+                        int ik = remaining[k];
+                        if (ik == ip || ik == ic || ik == inext) continue;
+                        Vector2d p = polyCCW[ik];
+                        if (ExactPredicates.Orient2d(a, b, p) >= 0
+                            && ExactPredicates.Orient2d(b, c, p) >= 0
+                            && ExactPredicates.Orient2d(c, a, p) >= 0) {
+                            containsOther = true;
+                            break;
+                        }
+                    }
+                    if (!containsOther) {
+                        m.AppendTriangle(top[ip], top[ic], top[inext]);
+                        m.AppendTriangle(bot[ip], bot[inext], bot[ic]);
+                        remaining.RemoveAt(i);
+                        clipped = true;
+                        break;
+                    }
+                }
+                Assert.True(clipped, "polygon ear clipping failed");
+            }
+            m.AppendTriangle(top[remaining[0]], top[remaining[1]], top[remaining[2]]);
+            m.AppendTriangle(bot[remaining[0]], bot[remaining[2]], bot[remaining[1]]);
+            return m;
+        }
+
+        static DMesh3 MakeLShape() => MakeExtrudedPolygonZ(new[] {
+            new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, 1),
+            new Vector2d(1, 1), new Vector2d(1, 2), new Vector2d(0, 2)
+        }, 0, 1);
+
+        static DMesh3 MakeUChannel() => MakeExtrudedPolygonZ(new[] {
+            new Vector2d(0, 0), new Vector2d(3, 0), new Vector2d(3, 3),
+            new Vector2d(2, 3), new Vector2d(2, 1), new Vector2d(1, 1),
+            new Vector2d(1, 3), new Vector2d(0, 3)
+        }, 0, 1);
+
+        static DMesh3 MakeHollowBox(double outer, double wall)
+        {
+            DMesh3 m = MakeBox(0, 0, 0, outer, outer, outer);
+            DMesh3 cavity = MakeInvertedBox(wall, wall, wall, outer - wall, outer - wall, outer - wall);
+            MeshEditor.Append(m, cavity);
+            return m;
+        }
+
+        static double VolumeOf(DMesh3 m)
+        {
+            return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+        }
+
+        static void AssertCleanResult(DMesh3 mesh)
+        {
+            Assert.NotNull(mesh);
+            Assert.True(mesh.TriangleCount >= 4, "expected at least 4 triangles");
+            Assert.True(mesh.IsClosed(), "result is not closed");
+            Assert.True(ExactMeshBoolean.IsWindingClosed(mesh), "result is not winding-closed");
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d v = mesh.GetVertex(vid);
+                Assert.True(v.IsFinite, $"non-finite vertex {vid}: {v}");
+            }
+            string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
+            if (reason == "self-intersections") {
+                Assert.Empty(SolidBooleanPipeline.CrossingTrianglesOfAll(mesh));
+            } else {
+                Assert.Equal("", reason);
+            }
+        }
+
+        static void AssertBitIdenticalScaled(DMesh3 reference, DMesh3 candidate, double scale)
+        {
+            Assert.Equal(reference.VertexCount, candidate.VertexCount);
+            Assert.Equal(reference.TriangleCount, candidate.TriangleCount);
+            var refV = reference.VertexIndices().ToArray();
+            var canV = candidate.VertexIndices().ToArray();
+            Assert.Equal(refV, canV);
+            for (int i = 0; i < refV.Length; ++i) {
+                Vector3d rv = reference.GetVertex(refV[i]) * scale;
+                Vector3d cv = candidate.GetVertex(canV[i]);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rv.x == 0 ? 0 : rv.x), BitConverter.DoubleToInt64Bits(cv.x == 0 ? 0 : cv.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rv.y == 0 ? 0 : rv.y), BitConverter.DoubleToInt64Bits(cv.y == 0 ? 0 : cv.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rv.z == 0 ? 0 : rv.z), BitConverter.DoubleToInt64Bits(cv.z == 0 ? 0 : cv.z));
+            }
+            var refT = reference.TriangleIndices().ToArray();
+            var canT = candidate.TriangleIndices().ToArray();
+            Assert.Equal(refT, canT);
+            for (int i = 0; i < refT.Length; ++i)
+                Assert.Equal(reference.GetTriangle(refT[i]), candidate.GetTriangle(canT[i]));
+        }
+
+        static int ConnectedShellCount(DMesh3 mesh)
+        {
+            var c = new MeshConnectedComponents(mesh);
+            c.FindConnectedT();
+            return c.Count;
+        }
+
+        // ---------- Independent Exact Inverse-Polyline Oracle (zero shared code with ExactMeshSweptVolume) ----------
+
+        static readonly Vector3d[] OracleRayDirs = new[] {
+            new Vector3d(1.0, 0.3719123, 0.5173841),
+            new Vector3d(0.4123987, 1.0, 0.6891345),
+            new Vector3d(0.7312981, 0.2891723, 1.0),
+            new Vector3d(-1.0, 0.6192341, 0.2318947),
+            new Vector3d(0.2193847, -1.0, 0.7712398),
+            new Vector3d(0.8192837, 0.4491823, -1.0),
+            new Vector3d(-0.6319283, -0.4129837, 1.0),
+            new Vector3d(0.5123491, -0.8192371, -0.3719823)
+        };
+
+        /// <summary> Exact integer winding number of a closed mesh at point p via non-degenerate ray crossings. </summary>
+        static int OracleWinding(DMesh3 mesh, Vector3d p)
+        {
+            AxisAlignedBox3d bounds = mesh.GetBounds();
+            if (!bounds.Contains(p))
+                return 0;
+            double far = Math.Max(1.0, bounds.Diagonal.Length * 4.0);
+            for (int dIdx = 0; dIdx < OracleRayDirs.Length; ++dIdx) {
+                Vector3d q = p + far * OracleRayDirs[dIdx];
+                bool degenerate = false;
+                int winding = 0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                    int s0 = ExactPredicates.Orient3d(a, b, c, p);
+                    int s1 = ExactPredicates.Orient3d(a, b, c, q);
+                    if (s0 == 0 || s1 == 0) { degenerate = true; break; }
+                    if (s0 == s1) continue;
+                    int e0 = ExactPredicates.Orient3d(p, q, a, b);
+                    int e1 = ExactPredicates.Orient3d(p, q, b, c);
+                    int e2 = ExactPredicates.Orient3d(p, q, c, a);
+                    if (e0 == 0 || e1 == 0 || e2 == 0) { degenerate = true; break; }
+                    if (e0 == e1 && e1 == e2)
+                        winding += (s0 < 0 && s1 > 0) ? 1 : -1;
+                }
+                if (!degenerate)
+                    return winding;
+            }
+            throw new InvalidOperationException("OracleWinding found no non-degenerate ray for probe " + p);
+        }
+
+        static bool OraclePointInTri2D(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
+        {
+            int o0 = ExactPredicates.Orient2d(a, b, p);
+            int o1 = ExactPredicates.Orient2d(b, c, p);
+            int o2 = ExactPredicates.Orient2d(c, a, p);
+            bool hasPos = o0 > 0 || o1 > 0 || o2 > 0;
+            bool hasNeg = o0 < 0 || o1 < 0 || o2 < 0;
+            return !(hasPos && hasNeg);
+        }
+
+        static bool OracleSegSeg2D(Vector2d p0, Vector2d p1, Vector2d q0, Vector2d q1)
+        {
+            int o1 = ExactPredicates.Orient2d(p0, p1, q0);
+            int o2 = ExactPredicates.Orient2d(p0, p1, q1);
+            int o3 = ExactPredicates.Orient2d(q0, q1, p0);
+            int o4 = ExactPredicates.Orient2d(q0, q1, p1);
+            if (o1 != o2 && o3 != o4) return true;
+            if (o1 == 0 && OnBox(p0, p1, q0)) return true;
+            if (o2 == 0 && OnBox(p0, p1, q1)) return true;
+            if (o3 == 0 && OnBox(q0, q1, p0)) return true;
+            if (o4 == 0 && OnBox(q0, q1, p1)) return true;
+            return false;
+        }
+
+        static bool OnBox(Vector2d a, Vector2d b, Vector2d p)
+        {
+            return p.x >= Math.Min(a.x, b.x) && p.x <= Math.Max(a.x, b.x)
+                && p.y >= Math.Min(a.y, b.y) && p.y <= Math.Max(a.y, b.y);
+        }
+
+        static bool OracleSegmentHitsTriangle(Vector3d p0, Vector3d p1, Vector3d a, Vector3d b, Vector3d c)
+        {
+            int sp0 = ExactPredicates.Orient3d(a, b, c, p0);
+            int sp1 = ExactPredicates.Orient3d(a, b, c, p1);
+            if ((sp0 > 0 && sp1 > 0) || (sp0 < 0 && sp1 < 0))
+                return false;
+            if (sp0 != 0 && sp1 != 0) {
+                int e0 = ExactPredicates.Orient3d(p0, p1, a, b);
+                int e1 = ExactPredicates.Orient3d(p0, p1, b, c);
+                int e2 = ExactPredicates.Orient3d(p0, p1, c, a);
+                bool hasPos = e0 > 0 || e1 > 0 || e2 > 0;
+                bool hasNeg = e0 < 0 || e1 < 0 || e2 < 0;
+                return !(hasPos && hasNeg);
+            }
+            // Coplanar / endpoint-on-plane case: project along dominant triangle normal axis.
+            Vector3d n = (b - a).Cross(c - a);
+            int drop = (Math.Abs(n.x) >= Math.Abs(n.y) && Math.Abs(n.x) >= Math.Abs(n.z)) ? 0
+                : (Math.Abs(n.y) >= Math.Abs(n.z) ? 1 : 2);
+            Vector2d Proj(Vector3d v) => drop == 0 ? new Vector2d(v.y, v.z) : (drop == 1 ? new Vector2d(v.x, v.z) : new Vector2d(v.x, v.y));
+            Vector2d ta = Proj(a), tb = Proj(b), tc = Proj(c);
+            if (sp0 == 0 && OraclePointInTri2D(Proj(p0), ta, tb, tc)) return true;
+            if (sp1 == 0 && OraclePointInTri2D(Proj(p1), ta, tb, tc)) return true;
+            if (sp0 == 0 && sp1 == 0) {
+                Vector2d q0 = Proj(p0), q1 = Proj(p1);
+                if (OracleSegSeg2D(q0, q1, ta, tb) || OracleSegSeg2D(q0, q1, tb, tc) || OracleSegSeg2D(q0, q1, tc, ta))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary> Exact definition: x in M + gamma iff (x - gamma) intersects static closed solid M. </summary>
+        static bool OracleInTranslationalSweep(DMesh3 tool, IReadOnlyList<Vector3d> waypoints, Vector3d x)
+        {
+            for (int k = 0; k < waypoints.Count; ++k) {
+                if (OracleWinding(tool, x - waypoints[k]) > 0)
+                    return true;
+            }
+            for (int k = 0; k < waypoints.Count - 1; ++k) {
+                Vector3d q0 = x - waypoints[k];
+                Vector3d q1 = x - waypoints[k + 1];
+                foreach (int tid in tool.TriangleIndices()) {
+                    Index3i t = tool.GetTriangle(tid);
+                    if (OracleSegmentHitsTriangle(q0, q1, tool.GetVertex(t.a), tool.GetVertex(t.b), tool.GetVertex(t.c)))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static void AssertMatchesOracle(DMesh3 tool, IReadOnlyList<Vector3d> waypoints, DMesh3 result, IEnumerable<Vector3d> probes)
+        {
+            foreach (Vector3d x in probes) {
+                bool expected = OracleInTranslationalSweep(tool, waypoints, x);
+                bool actual = OracleWinding(result, x) > 0;
+                Assert.True(expected == actual, $"Oracle mismatch at {x}: expected={expected}, actual={actual}");
+            }
+        }
+
+        // ---------- 1. Oracle self-check ----------
+
+        [Fact]
+        public void Oracle_RejectsDeliberatelyBrokenResults()
+        {
+            DMesh3 tool = MakeLShape();
+            var path = new[] { Vector3d.Zero, new Vector3d(2, 0, 0) };
+            // 1. Shifted result must fail oracle
+            var op = new ExactMeshSweptVolume(tool, path);
+            Assert.True(op.Compute());
+            var wrongShifted = new DMesh3(op.Result);
+            MeshTransforms.Translate(wrongShifted, new Vector3d(0, 0, 5));
+            Assert.NotEqual(OracleInTranslationalSweep(tool, path, new Vector3d(0.5, 0.5, 0.5)), OracleWinding(wrongShifted, new Vector3d(0.5, 0.5, 0.5)) > 0);
+
+            // 2. Bounding box replacing concave L-shape sweep must fail oracle at the concave pocket
+            DMesh3 bbox = MakeBox(0, 0, 0, 4, 2, 1);
+            Vector3d pocketProbe = new Vector3d(1.5, 1.5, 0.5);
+            Assert.True(OracleInTranslationalSweep(tool, path, new Vector3d(0.5, 1.5, 0.5)));
+            Assert.False(OracleInTranslationalSweep(tool, path, new Vector3d(0.5, 1.5, 1.5)));
+            Assert.True(OracleWinding(bbox, new Vector3d(3.5, 1.5, 0.5)) > 0);
+            Assert.False(OracleInTranslationalSweep(tool, path, new Vector3d(3.5, 1.5, 0.5)));
+            Assert.True(OracleInTranslationalSweep(tool, path, pocketProbe));
+        }
+
+        // ---------- 2. Core correctness, voids, self-overlap, and direct subtraction ----------
+
+        [Fact]
+        public void SingleSegmentBox_MatchesExactAnalyticalVolumeAndCancelsWalls()
+        {
+            DMesh3 box = MakeUnitBox();
+            Vector3d d = new Vector3d(2.0, 1.5, 0.5);
+            var op = new ExactMeshSweptVolume(box, d);
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(SweepStatus.Success, op.Status);
+            Assert.True(op.RoundingClean);
+            Assert.Equal(1, op.SegmentCount);
+            Assert.False(op.UsedBatchedTree);
+            Assert.True(op.CancelledTrianglePairs > 0, "expected shared walls and base cap to cancel");
+            AssertCleanResult(op.Result);
+
+            // For a unit cube translated by (dx, dy, dz), V = 1 + |dx| + |dy| + |dz| = 5.0
+            Assert.Equal(1.0 + Math.Abs(d.x) + Math.Abs(d.y) + Math.Abs(d.z), VolumeOf(op.Result), 10);
+        }
+
+        [Fact]
+        public void ConcaveLAndU_SelfOverlappingSweepsMatchOracle()
+        {
+            var probes = new List<Vector3d>();
+            for (double x = -0.5; x <= 4.5; x += 0.5)
+                for (double y = -0.5; y <= 3.5; y += 0.5)
+                    for (double z = 0.25; z <= 0.75; z += 0.5) {
+                        // Avoid exact boundary coordinates so winding probes stay strictly interior/exterior.
+                        probes.Add(new Vector3d(x + 0.125, y + 0.125, z));
+                    }
+
+            DMesh3 lShape = MakeLShape();
+            var lPath = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0) };
+            var lOp = new ExactMeshSweptVolume(lShape, lPath);
+            Assert.True(lOp.Compute(), lOp.Error);
+            AssertCleanResult(lOp.Result);
+            AssertMatchesOracle(lShape, lPath, lOp.Result, probes);
+
+            DMesh3 uChan = MakeUChannel();
+            var uPath = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(0, 0, 0), new Vector3d(0, 1, 0) };
+            var uOp = new ExactMeshSweptVolume(uChan, uPath);
+            Assert.True(uOp.Compute(), uOp.Error);
+            AssertCleanResult(uOp.Result);
+            AssertMatchesOracle(uChan, uPath, uOp.Result, probes);
+        }
+
+        [Fact]
+        public void ClosedRectangularLoop_PreservesThroughHoleVoid()
+        {
+            DMesh3 box = MakeUnitBox();
+            // Frame around [1, 3] x [1, 3] x [0, 1]: outer [0, 4] x [0, 4] x [0, 1] minus hole [1, 3] x [1, 3] x [0, 1]
+            var loop = new[] {
+                new Vector3d(0, 0, 0),
+                new Vector3d(3, 0, 0),
+                new Vector3d(3, 3, 0),
+                new Vector3d(0, 3, 0),
+                new Vector3d(0, 0, 0)
+            };
+            var op = new ExactMeshSweptVolume(box, loop);
+            Assert.True(op.Compute(), op.Error);
+            AssertCleanResult(op.Result);
+
+            Assert.Equal(12.0, VolumeOf(op.Result), 10); // 16 - 4 = 12
+            int euler = op.Result.VertexCount - op.Result.EdgeCount + op.Result.TriangleCount;
+            Assert.Equal(0, euler); // genus 1 torus-like loop
+
+            var probes = new[] {
+                new Vector3d(2.0, 2.0, 0.5), // center of through-hole (must be outside)
+                new Vector3d(1.5, 1.5, 0.5),
+                new Vector3d(0.5, 0.5, 0.5), // inside frame corner
+                new Vector3d(3.5, 2.0, 0.5), // inside right bar
+                new Vector3d(2.0, 3.5, 0.5), // inside top bar
+                new Vector3d(-0.5, 2.0, 0.5) // outside outer boundary
+            };
+            AssertMatchesOracle(box, loop, op.Result, probes);
+            Assert.Equal(0, OracleWinding(op.Result, new Vector3d(2.0, 2.0, 0.5)));
+        }
+
+        [Fact]
+        public void HollowBox_ShortTranslationPreservesInternalCavity()
+        {
+            // Outer 4x4x4 with cavity [1, 3]^3 (width 2). Move +0.5 in X: remaining cavity is [1.5, 3] x [1, 3] x [1, 3] (vol 6).
+            DMesh3 hollow = MakeHollowBox(4.0, 1.0);
+            var d = new Vector3d(0.5, 0, 0);
+            var op = new ExactMeshSweptVolume(hollow, d);
+            Assert.True(op.Compute(), op.Error);
+            AssertCleanResult(op.Result);
+
+            Assert.Equal(2, ConnectedShellCount(op.Result));
+            // Outer sweep volume = 4.5 * 4 * 4 = 72; remaining cavity = 1.5 * 2 * 2 = 6; net = 66.
+            Assert.Equal(66.0, VolumeOf(op.Result), 10);
+
+            var probes = new[] {
+                new Vector3d(2.25, 2.0, 2.0), // inside remaining cavity (must be outside swept volume)
+                new Vector3d(1.25, 2.0, 2.0), // swept over by left wall (inside swept volume)
+                new Vector3d(3.25, 2.0, 2.0), // inside right wall at start
+                new Vector3d(4.25, 2.0, 2.0), // swept over by right wall
+                new Vector3d(4.75, 2.0, 2.0)  // outside
+            };
+            AssertMatchesOracle(hollow, new[] { Vector3d.Zero, d }, op.Result, probes);
+            Assert.Equal(0, OracleWinding(op.Result, new Vector3d(2.25, 2.0, 2.0)));
+        }
+
+        [Fact]
+        public void SelfIntersectingFigure8AndFullReversal_AreCleanAndMatchOracle()
+        {
+            DMesh3 box = MakeUnitBox();
+
+            // 180-degree full reversal
+            var rev = new[] { Vector3d.Zero, new Vector3d(3, 0, 0), Vector3d.Zero };
+            var revOp = new ExactMeshSweptVolume(box, rev);
+            Assert.True(revOp.Compute(), revOp.Error);
+            AssertCleanResult(revOp.Result);
+            Assert.Equal(4.0, VolumeOf(revOp.Result), 10);
+
+            // Figure-8 self-crossing path
+            var fig8 = new[] {
+                new Vector3d(0, 0, 0),
+                new Vector3d(2, 2, 0),
+                new Vector3d(4, 0, 0),
+                new Vector3d(4, 2, 0),
+                new Vector3d(2, 0, 0),
+                new Vector3d(0, 2, 0),
+                new Vector3d(0, 0, 0)
+            };
+            var fOp = new ExactMeshSweptVolume(box, fig8);
+            Assert.True(fOp.Compute(), fOp.Error);
+            AssertCleanResult(fOp.Result);
+
+            var probes = new List<Vector3d>();
+            for (double x = -0.5; x <= 5.5; x += 0.5)
+                for (double y = -0.5; y <= 3.5; y += 0.5)
+                    // Dyadic offsets (1/16, 3/32) keep x, y, x+y, y-x strictly off multiples of 1/2 (all swept planes).
+                    probes.Add(new Vector3d(x + 0.0625, y + 0.09375, 0.5));
+            AssertMatchesOracle(box, fig8, fOp.Result, probes);
+        }
+
+        [Fact]
+        public void ZigzagCncPocket_SingleArrangementAndBatchedTreeAgree()
+        {
+            DMesh3 tool = MakeBox(-0.5, -0.5, 0, 0.5, 0.5, 1.5);
+            var path = new List<Vector3d>();
+            for (int i = 0; i < 6; ++i) {
+                double y = i * 0.75; // overlaps adjacent passes (tool width = 1.0)
+                double x0 = (i % 2 == 0) ? 0.0 : 4.0;
+                double x1 = (i % 2 == 0) ? 4.0 : 0.0;
+                path.Add(new Vector3d(x0, y, 0.0));
+                path.Add(new Vector3d(x1, y, 0.0));
+            }
+            // Add second plunge layer overlapping in Z
+            int firstCount = path.Count;
+            for (int i = 0; i < firstCount; ++i)
+                path.Add(new Vector3d(path[firstCount - 1 - i].x, path[firstCount - 1 - i].y, -0.5));
+
+            var single = new ExactMeshSweptVolume(tool, path) { BatchSegments = 0 };
+            var batched = new ExactMeshSweptVolume(tool, path) { BatchSegments = 4 };
+            Assert.True(single.Compute(), single.Error);
+            Assert.True(batched.Compute(), batched.Error);
+            Assert.False(single.UsedBatchedTree);
+            Assert.True(batched.UsedBatchedTree);
+            AssertCleanResult(single.Result);
+            AssertCleanResult(batched.Result);
+
+            // Analytical pocket: X in [-0.5, 4.5] (5), Y in [-0.5, 5*0.75 + 0.5 = 4.25] (4.75), Z in [-0.5, 1.5] (2) -> wait: step down from 0 to -0.5 only at last xy!
+            double vs = VolumeOf(single.Result);
+            double vb = VolumeOf(batched.Result);
+            Assert.Equal(vs, vb, 8);
+            Assert.True(Invariance.VertexDistance(single.Result, batched.Result) < 1e-10);
+        }
+
+        [Fact]
+        public void OverlappingMultiBodyTool_PreResolvesCleanly()
+        {
+            DMesh3 bodyA = MakeBox(0, 0, 0, 2, 1, 1);
+            DMesh3 bodyB = MakeBox(1, 0, 0, 3, 2, 1); // overlaps bodyA in [1,2]x[0,1]x[0,1]
+            var combined = new DMesh3(bodyA);
+            MeshEditor.Append(combined, bodyB);
+
+            var path = new[] { Vector3d.Zero, new Vector3d(0, 0, 2) };
+            var op = new ExactMeshSweptVolume(combined, path);
+            Assert.True(op.Compute(), op.Error);
+            AssertCleanResult(op.Result);
+
+            // Footprint area: 2*1 + 2*2 - 1*1 = 5; total height: 1 + 2 = 3 => volume 15
+            Assert.Equal(15.0, VolumeOf(op.Result), 10);
+
+            DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus cst, out string cerr);
+            Assert.Equal(SweepStatus.Success, cst);
+            Assert.Null(cerr);
+            Assert.Empty(SolidBooleanPipeline.CrossingTrianglesOfAll(cycle));
+        }
+
+        [Fact]
+        public void DirectUnroundedSubtraction_WorkpieceAndChunkSeam()
+        {
+            DMesh3 tool = MakeBox(-0.5, -0.5, 0.5, 0.5, 0.5, 2.5);
+            var path = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(4.0, 0.0, 0.0),
+                new Vector3d(4.0, 2.0, 0.0)
+            };
+            var sweep = new ExactMeshSweptVolume(tool, path);
+            ExactMesh sweptExact = sweep.ToExactMesh(out SweepStatus st, out string err);
+            Assert.Equal(SweepStatus.Success, st);
+            Assert.Null(err);
+            Assert.NotNull(sweptExact);
+
+            DMesh3 workpiece = MakeBox(-1, -1, 0, 5, 3, 2); // volume 6 * 4 * 2 = 48
+            DMesh3 carved = ExactMesh.FromDMesh(workpiece).Difference(sweptExact).Round();
+            AssertCleanResult(carved);
+
+            // Cut depth inside workpiece: z in [0.5, 2.0] (1.5). Footprint: L-shape of area 5*1 + 1*2 = 7. Removed = 10.5.
+            double expectedRemoved = 10.5;
+            Assert.Equal(48.0 - expectedRemoved, VolumeOf(carved), 10);
+
+            // Multi-chunk 2x2 dig cut across shared seam planes at x=2, y=1 using one BuildExactSweepCycle()
+            DMesh3 cycle = sweep.BuildExactSweepCycle(out SweepStatus cs, out string cerr);
+            Assert.Equal(SweepStatus.Success, cs);
+            Assert.Null(cerr);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
+
+            DMesh3[] chunks = {
+                MakeBox(-1, -1, 0, 2, 1, 2),
+                MakeBox(2, -1, 0, 5, 1, 2),
+                MakeBox(-1, 1, 0, 2, 3, 2),
+                MakeBox(2, 1, 0, 5, 3, 2)
+            };
+            double totalAfter = 0;
+            foreach (DMesh3 ch in chunks) {
+                var diff = new ExactMeshBoolean(ch, cycle, ExactMeshBoolean.Operations.Difference);
+                Assert.True(diff.Compute(), diff.Error);
+                AssertCleanResult(diff.Result);
+                totalAfter += VolumeOf(diff.Result);
+            }
+            Assert.Equal(48.0 - expectedRemoved, totalAfter, 10);
+        }
+
+        [Fact]
+        public void TrackSegmentGroups_TagsOutputInSingleAndBatchedModes()
+        {
+            DMesh3 box = MakeUnitBox();
+            var path = new[] {
+                new Vector3d(0, 0, 0),
+                new Vector3d(2, 0, 0),
+                new Vector3d(2, 2, 0),
+                new Vector3d(0, 2, 0),
+                new Vector3d(0, 4, 0)
+            };
+
+            var off = new ExactMeshSweptVolume(box, path) { TrackSegmentGroups = false };
+            Assert.True(off.Compute(), off.Error);
+            Assert.False(off.Result.HasTriangleGroups);
+
+            var single = new ExactMeshSweptVolume(box, path) { TrackSegmentGroups = true, BatchSegments = 0 };
+            Assert.True(single.Compute(), single.Error);
+            AssertCleanResult(single.Result);
+            Assert.True(single.Result.HasTriangleGroups);
+            var singleGroups = single.Result.TriangleIndices().Select(t => single.Result.GetTriangleGroup(t)).Distinct().OrderBy(x => x).ToList();
+            Assert.True(singleGroups.Count >= 4, "expected distinct groups across segments");
+
+            var batched = new ExactMeshSweptVolume(box, path) { TrackSegmentGroups = true, BatchSegments = 2 };
+            Assert.True(batched.Compute(), batched.Error);
+            AssertCleanResult(batched.Result);
+            Assert.True(batched.Result.HasTriangleGroups);
+            var batchedGroups = batched.Result.TriangleIndices().Select(t => batched.Result.GetTriangleGroup(t)).Distinct().OrderBy(x => x).ToList();
+            Assert.True(batchedGroups.Count >= 4, "expected distinct groups across batched segments");
+        }
+
+        [Fact]
+        public void StationaryAndDuplicateWaypoints_DeduplicateCleanly()
+        {
+            DMesh3 box = MakeUnitBox();
+            var singlePt = new ExactMeshSweptVolume(box, new[] { new Vector3d(3, 4, 5) });
+            Assert.True(singlePt.Compute(), singlePt.Error);
+            Assert.Equal(0, singlePt.SegmentCount);
+            AssertCleanResult(singlePt.Result);
+            Assert.Equal(1.0, VolumeOf(singlePt.Result), 10);
+
+            var dupes = new ExactMeshSweptVolume(box, new[] {
+                Vector3d.Zero, Vector3d.Zero, new Vector3d(2, 0, 0), new Vector3d(2, 0, 0)
+            });
+            Assert.True(dupes.Compute(), dupes.Error);
+            Assert.Equal(1, dupes.SegmentCount);
+            AssertCleanResult(dupes.Result);
+            Assert.Equal(3.0, VolumeOf(dupes.Result), 10);
+        }
+
+        // ---------- 3. CLAUDE.md invariance, reuse, determinism ----------
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SimilarityAll_ToolAndPathInvariant_Pow2BitIdentical(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 baseTool = MakeLShape();
+            var basePath = new[] { Vector3d.Zero, new Vector3d(1.5, 0, 0), new Vector3d(1.5, 1.5, 0.5) };
+
+            var refOp = new ExactMeshSweptVolume(baseTool, basePath);
+            Assert.True(refOp.Compute(), refOp.Error);
+
+            DMesh3 transTool = Invariance.Transformed(baseTool, s);
+            var transPath = basePath.Select(p => s.ApplyDirection(p) * s.Scale).ToArray();
+            var op = new ExactMeshSweptVolume(transTool, transPath);
+            Assert.True(op.Compute(), $"sim={simName}: {op.Error}");
+            AssertCleanResult(op.Result);
+
+            if (s.IsExact) {
+                AssertBitIdenticalScaled(refOp.Result, op.Result, s.Scale);
+            } else {
+                DMesh3 mappedBack = Invariance.MappedBack(op.Result, s);
+                double baseSize = baseTool.GetBounds().Diagonal.Length + 3.0;
+                double tol = s.DistanceResolution(baseSize);
+                Assert.True(Invariance.VertexDistance(refOp.Result, mappedBack) <= tol,
+                    $"sim={simName} vertex dist exceeded {tol}");
+                double vRef = VolumeOf(refOp.Result);
+                double vGot = VolumeOf(op.Result) / (s.Scale * s.Scale * s.Scale);
+                double volTol = Math.Max(1e-6 * vRef, 16.0 * s.Resolution(baseSize) * Invariance.Area(refOp.Result));
+                Assert.True(Math.Abs(vRef - vGot) <= volTol, $"sim={simName}: ref={vRef}, got={vGot}, tol={volTol}");
+            }
+        }
+
+        [Fact]
+        public void PathAtUtmWithToolAtOrigin_IsCleanAndAccurate()
+        {
+            DMesh3 tool = MakeUnitBox();
+            var offset = new Vector3d(632117.25, 5712043.5, 113.75);
+            var path = new[] {
+                offset,
+                offset + new Vector3d(2.0, 0.0, 0.0),
+                offset + new Vector3d(2.0, 1.0, 0.5)
+            };
+            int seenBooleans = 0;
+            var op = new ExactMeshSweptVolume(tool, path) {
+                BooleanCreatedHook = b => {
+                    seenBooleans++;
+                    if (b.MeshA != null && b.MeshA.TriangleCount > 0) {
+                        AxisAlignedBox3d bb = b.MeshA.GetBounds();
+                        double m = Math.Max(
+                            Math.Max(Math.Abs(bb.Min.x), Math.Abs(bb.Max.x)),
+                            Math.Max(Math.Max(Math.Abs(bb.Min.y), Math.Abs(bb.Max.y)), Math.Max(Math.Abs(bb.Min.z), Math.Abs(bb.Max.z))));
+                        Assert.True(m < 100.0, $"expected recentered work-frame MeshA, got max |coord| = {m}");
+                    }
+                }
+            };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(seenBooleans > 0);
+            AssertCleanResult(op.Result);
+            Assert.Equal(4.5, VolumeOf(op.Result), 8); // 1 + 2 (x) + 1 (y) + 0.5 (z) = 4.5
+        }
+
+        [Fact]
+        public void PermutedInput_ProducesBitIdenticalResult()
+        {
+            DMesh3 baseTool = MakeLShape();
+            var path = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0.5) };
+            var refOp = new ExactMeshSweptVolume(baseTool, path);
+            Assert.True(refOp.Compute(), refOp.Error);
+
+            for (int seed = 1; seed <= 3; ++seed) {
+                DMesh3 perm = Invariance.Permuted(baseTool, seed);
+                var op = new ExactMeshSweptVolume(perm, path);
+                Assert.True(op.Compute(), op.Error);
+                AssertBitIdenticalScaled(refOp.Result, op.Result, 1.0);
+            }
+        }
+
+        [Fact]
+        public void ReusedInstance_AfterSuccessAndFailure_MatchesFreshInstance()
+        {
+            DMesh3 box = MakeUnitBox();
+            var pathA = new[] { Vector3d.Zero, new Vector3d(2, 0, 0), new Vector3d(2, 2, 0) };
+            var pathB = new[] { Vector3d.Zero, new Vector3d(0, 1.5, 0), new Vector3d(1, 1.5, 0) };
+
+            var reused = new ExactMeshSweptVolume(box, pathA) { TrackSegmentGroups = true, BatchSegments = 1 };
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.True(reused.UsedBatchedTree);
+
+            // Force a failing call on the same instance.
+            DMesh3 openMesh = MakeUnitBox();
+            openMesh.RemoveTriangle(0);
+            reused.Tool = openMesh;
+            Assert.False(reused.Compute());
+            Assert.Equal(SweepStatus.NotClosed, reused.Status);
+            Assert.Null(reused.Result);
+            Assert.False(reused.RoundingClean);
+
+            // Reuse again for B with different flags.
+            reused.Tool = box;
+            reused.Waypoints = pathB;
+            reused.TrackSegmentGroups = false;
+            reused.BatchSegments = 16;
+            Assert.True(reused.Compute(), reused.Error);
+
+            var fresh = new ExactMeshSweptVolume(box, pathB);
+            Assert.True(fresh.Compute(), fresh.Error);
+
+            Assert.Equal(fresh.Status, reused.Status);
+            Assert.Equal(fresh.SegmentCount, reused.SegmentCount);
+            Assert.Equal(fresh.Contacts, reused.Contacts);
+            Assert.Equal(fresh.CancelledTrianglePairs, reused.CancelledTrianglePairs);
+            Assert.Equal(fresh.RoundingClean, reused.RoundingClean);
+            Assert.Equal(fresh.UsedBatchedTree, reused.UsedBatchedTree);
+            AssertBitIdenticalScaled(fresh.Result, reused.Result, 1.0);
+        }
+
+        [Fact]
+        public void RepeatedRuns_AreBitIdentical()
+        {
+            DMesh3 tool = MakeUChannel();
+            var path = new[] { Vector3d.Zero, new Vector3d(1.5, 0.25, 0), new Vector3d(1.5, 1.75, 0.5) };
+            var op1 = new ExactMeshSweptVolume(tool, path);
+            var op2 = new ExactMeshSweptVolume(tool, path);
+            Assert.True(op1.Compute(), op1.Error);
+            Assert.True(op2.Compute(), op2.Error);
+            AssertBitIdenticalScaled(op1.Result, op2.Result, 1.0);
+        }
+
+        // ---------- 4. Refusals, defaults, budget boundaries, cancellation ----------
+
+        [Fact]
+        public void Defaults_ArePinned()
+        {
+            var op = new ExactMeshSweptVolume();
+            Assert.True(op.SafeRounding);
+            Assert.True(op.SimplifyFlatRegions);
+            Assert.False(op.TrackSegmentGroups);
+            Assert.Equal(0L, op.MaxPieces);
+            Assert.Equal(16, op.BatchSegments);
+            Assert.Equal(0, op.RepairRetryOrders);
+            Assert.Equal(SweepStatus.NotComputed, op.Status);
+        }
+
+        [Fact]
+        public void InvalidInputsAndParameters_ReturnExpectedStatuses()
+        {
+            DMesh3 box = MakeUnitBox();
+            var okPath = new[] { Vector3d.Zero, new Vector3d(1, 0, 0) };
+
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(null, okPath));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(new DMesh3(), okPath));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, null));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, Array.Empty<Vector3d>()));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, new[] { Vector3d.Zero, new Vector3d(double.NaN, 0, 0) }));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, new[] { Vector3d.Zero, new Vector3d(double.PositiveInfinity, 0, 0) }));
+
+            DMesh3 nanBox = MakeUnitBox();
+            nanBox.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(nanBox, okPath));
+
+            DMesh3 hugeBox = MakeBox(0, 0, 0, 1e300, 1, 1);
+            Assert.Equal(SweepStatus.InvalidInput, RunStatus(hugeBox, okPath));
+
+            DMesh3 openBox = MakeUnitBox();
+            openBox.RemoveTriangle(0);
+            Assert.Equal(SweepStatus.NotClosed, RunStatus(openBox, okPath));
+
+            DMesh3 flippedOne = MakeUnitBox();
+            flippedOne.ReverseTriOrientation(0);
+            Assert.Equal(SweepStatus.NotClosed, RunStatus(flippedOne, okPath));
+
+            Assert.Equal(SweepStatus.InsideOut, RunStatus(MakeInvertedBox(0, 0, 0, 1, 1, 1), okPath));
+
+            var badMax = new ExactMeshSweptVolume(box, okPath) { MaxPieces = -1 };
+            Assert.False(badMax.Compute());
+            Assert.Equal(SweepStatus.InvalidParameters, badMax.Status);
+
+            var badBatch = new ExactMeshSweptVolume(box, okPath) { BatchSegments = -1 };
+            Assert.False(badBatch.Compute());
+            Assert.Equal(SweepStatus.InvalidParameters, badBatch.Status);
+
+            var badRetry = new ExactMeshSweptVolume(box, okPath) { RepairRetryOrders = 4 };
+            Assert.False(badRetry.Compute());
+            Assert.Equal(SweepStatus.InvalidParameters, badRetry.Status);
+        }
+
+        static SweepStatus RunStatus(DMesh3 tool, IReadOnlyList<Vector3d> path)
+        {
+            var op = new ExactMeshSweptVolume(tool, path);
+            Assert.False(op.Compute());
+            Assert.Null(op.Result);
+            return op.Status;
+        }
+
+        [Fact]
+        public void MaxPieces_ExactBoundary_SucceedsAtLimitAndRefusesBelow()
+        {
+            DMesh3 tool = MakeLShape();
+            var path = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0) };
+            long maxObservedPieces = 0;
+            var created = new List<ExactMeshBoolean>();
+            var probe = new ExactMeshSweptVolume(tool, path) {
+                BooleanCreatedHook = b => created.Add(b)
+            };
+            Assert.True(probe.Compute(), probe.Error);
+            foreach (var b in created) {
+                if (b.Counts != null && b.Counts.TryGetValue("pieces", out long p) && p > maxObservedPieces)
+                    maxObservedPieces = p;
+            }
+            Assert.True(maxObservedPieces > 0, "expected positive piece count");
+
+            var atLimit = new ExactMeshSweptVolume(tool, path) { MaxPieces = maxObservedPieces };
+            Assert.True(atLimit.Compute(), atLimit.Error);
+            Assert.Equal(SweepStatus.Success, atLimit.Status);
+            AssertCleanResult(atLimit.Result);
+
+            var belowLimit = new ExactMeshSweptVolume(tool, path) { MaxPieces = maxObservedPieces - 1 };
+            Assert.False(belowLimit.Compute());
+            Assert.Equal(SweepStatus.BudgetExceeded, belowLimit.Status);
+            Assert.Null(belowLimit.Result);
+        }
+
+        [Fact]
+        public void MidRunCancellation_ReturnsCancelledAndInstanceStaysReusable()
+        {
+            DMesh3 tool = MakeLShape();
+            var path = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0) };
+            var cts = new CancellationTokenSource();
+            int hookCalls = 0;
+            var op = new ExactMeshSweptVolume(tool, path) {
+                Cancellation = cts.Token,
+                BooleanCreatedHook = _ => {
+                    if (++hookCalls == 1)
+                        cts.Cancel();
+                }
+            };
+            Assert.False(op.Compute());
+            Assert.Equal(SweepStatus.Cancelled, op.Status);
+            Assert.Null(op.Result);
+
+            // Instance must remain cleanly reusable after cancellation.
+            op.Cancellation = CancellationToken.None;
+            op.BooleanCreatedHook = null;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(SweepStatus.Success, op.Status);
+            AssertCleanResult(op.Result);
+        }
+
+        [Fact]
+        public void BuildExactSweepCycle_RejectsInvalidTool()
+        {
+            DMesh3 open = MakeUnitBox();
+            open.RemoveTriangle(0);
+            var op = new ExactMeshSweptVolume(open, new Vector3d(1, 0, 0));
+            DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus st, out string err);
+            Assert.Null(cycle);
+            Assert.Equal(SweepStatus.NotClosed, st);
+            Assert.NotNull(err);
+        }
+
+        [Fact]
+        public void StationarySelfOverlappingTool_IsCleanAndMatchesUnionVolume()
+        {
+            // Two overlapping unit boxes: [0,1]^3 U [0.5,1.5]x[0,1]^2 => volume 1.5
+            DMesh3 tool = MakeBox(0, 0, 0, 1, 1, 1);
+            MeshEditor.Append(tool, MakeBox(0.5, 0, 0, 1.5, 1, 1));
+
+            var single = new ExactMeshSweptVolume(tool, new[] { Vector3d.Zero });
+            Assert.True(single.Compute(), single.Error);
+            Assert.Equal(SweepStatus.Success, single.Status);
+            Assert.Equal(0, single.SegmentCount);
+            AssertCleanResult(single.Result);
+            Assert.Equal(1.5, VolumeOf(single.Result), 10);
+
+            var dup = new ExactMeshSweptVolume(tool, new[] { new Vector3d(1, 2, 3), new Vector3d(1, 2, 3) });
+            Assert.True(dup.Compute(), dup.Error);
+            Assert.Equal(SweepStatus.Success, dup.Status);
+            Assert.Equal(0, dup.SegmentCount);
+            AssertCleanResult(dup.Result);
+            Assert.Equal(1.5, VolumeOf(dup.Result), 10);
+        }
+
+        [Fact]
+        public void MultiChunkBatchedTree_MatchesExactVolume()
+        {
+            DMesh3 tool = MakeBox(0, 0, 0, 1, 1, 1);
+            var path = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(5, 0, 0), new Vector3d(9, 0, 0) };
+            var op = new ExactMeshSweptVolume(tool, path) { BatchSegments = 1 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.UsedBatchedTree);
+            AssertCleanResult(op.Result);
+            Assert.Equal(10.0, VolumeOf(op.Result), 10);
+        }
+
+        [Fact]
+        public void BuildExactSweepCycle_UnitBoxAlongX_EmitsOnlyNonDegenerateTriangles()
+        {
+            DMesh3 tool = MakeUnitBox();
+            var op = new ExactMeshSweptVolume(tool, new Vector3d(2.0, 0.0, 0.0));
+            DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus st, out string err);
+            Assert.Equal(SweepStatus.Success, st);
+            Assert.Null(err);
+            Assert.NotNull(cycle);
+            // 10 non-forward faces of M0 + 2 forward top caps + 8 side wall tris = 20
+            Assert.Equal(20, cycle.TriangleCount);
+            bool sawX1 = false;
+            foreach (int tid in cycle.TriangleIndices()) {
+                Index3i t = cycle.GetTriangle(tid);
+                Vector3d a = cycle.GetVertex(t.a);
+                Vector3d b = cycle.GetVertex(t.b);
+                Vector3d c = cycle.GetVertex(t.c);
+                Assert.True((b - a).Cross(c - a).LengthSquared > 0.0, $"degenerate triangle {tid} in cycle");
+                Assert.NotEqual(2.0, a.x);
+                Assert.NotEqual(2.0, b.x);
+                Assert.NotEqual(2.0, c.x);
+                if (a.x == 1.0 || b.x == 1.0 || c.x == 1.0)
+                    sawX1 = true;
+            }
+            Assert.True(sawX1, "expected split ring at x=1 from forward +X faces only");
+
+            Assert.True(op.Compute(), op.Error);
+            // 12 base + 2*8 (+X prisms) = 28 entries, 20 kept => 4 cancelled pairs (2 base caps + 2 shared +X wall tris)
+            Assert.Equal(4, op.CancelledTrianglePairs);
+        }
+    }
+}
