@@ -1151,6 +1151,18 @@ namespace LigniteDesktop
             var seamSnaps = new int[work.Count];
             var emptyShells = new int[work.Count];
             var extra = new Dictionary<long, DMesh3>();
+            var diagList = DiagCollector;
+            var afterBool = diagList != null ? new DMesh3[work.Count] : null;
+            var afterUnify = diagList != null ? new DMesh3[work.Count] : null;
+            var twinSnaps = diagList != null ? new int[work.Count] : null;
+            var lineSnaps = diagList != null ? new int[work.Count] : null;
+            var splitsExact = diagList != null ? new int[work.Count] : null;
+            var splitsNear = diagList != null ? new int[work.Count] : null;
+            var unifyTargets = diagList != null ? new HashSet<Vector3d>[work.Count] : null;
+            var unifyTwinTargets = diagList != null ? new HashSet<Vector3d>[work.Count] : null;
+            var unifyLineTargets = diagList != null ? new HashSet<Vector3d>[work.Count] : null;
+            var unifySplitTargets = diagList != null ? new HashSet<Vector3d>[work.Count] : null;
+            var extraDiag = diagList != null ? new Dictionary<long, DiagChunkTrace>() : null;
 
             var pOpts = maxInnerParallelism > 0 ? new ParallelOptions { MaxDegreeOfParallelism = maxInnerParallelism } : new ParallelOptions();
             Parallel.For(0, work.Count, pOpts, i => {
@@ -1175,7 +1187,20 @@ namespace LigniteDesktop
             if (Array.TrueForAll(errors, e => e == null)) {
                 for (int i = 0; i < work.Count; ++i)
                     if (changed[i] && errors[i] == null) TestHook?.Invoke("result", work[i].cx, work[i].cy, results[i]);
-                rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps, GetLocal);
+                if (diagList != null)
+                    for (int i = 0; i < work.Count; ++i)
+                        if (results[i] != null) afterBool[i] = new DMesh3(results[i], false, MeshComponents.None);
+                rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps, GetLocal, twinSnaps, lineSnaps, splitsExact, splitsNear, unifyTargets, unifyTwinTargets, unifyLineTargets, unifySplitTargets, extraDiag);
+                if (diagList != null) {
+                    for (int i = 0; i < work.Count; ++i)
+                        if (changed[i] && results[i] != null) afterUnify[i] = new DMesh3(results[i], false, MeshComponents.None);
+                    foreach (var kv in extra) {
+                        int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
+                        if (!extraDiag.TryGetValue(kv.Key, out var ed)) extraDiag[kv.Key] = ed = new DiagChunkTrace { Cx = ecx, Cy = ecy, IsExtra = true };
+                        ed.AfterBool = new DMesh3(GetLocal(ecx, ecy).Mesh, false, MeshComponents.None);
+                        ed.AfterUnify = new DMesh3(kv.Value, false, MeshComponents.None);
+                    }
+                }
             }
 
             Parallel.For(0, work.Count, pOpts, i => {
@@ -1184,7 +1209,23 @@ namespace LigniteDesktop
                     var t0 = Stopwatch.StartNew();
                     DMesh3 res = results[i];
                     emptyShells[i] = DropEmptyShells(res, SeamTest(work[i].cx, work[i].cy));
-                    string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
+                    DiagChunkTrace dt = diagList != null ? new DiagChunkTrace {
+                        Cx = work[i].cx, Cy = work[i].cy, IsExtra = false,
+                        AfterBool = afterBool[i], AfterUnify = afterUnify[i],
+                        Planes = SeamPlanes(work[i].cx, work[i].cy),
+                        ZBottom = _store.ZMin,
+                        UnifyTwinSnaps = twinSnaps[i], UnifyLineSnaps = lineSnaps[i],
+                        UnifySplitsExact = splitsExact[i], UnifySplitsNear = splitsNear[i],
+                        UnifyWrittenPositions = unifyTargets[i],
+                        UnifyTwinPositions = unifyTwinTargets[i],
+                        UnifyLinePositions = unifyLineTargets[i],
+                        UnifySplitPositions = unifySplitTargets[i]
+                    } : null;
+                    string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i], dt);
+                    if (dt != null) {
+                        if (dt.FinalRemInt == 0 && dt.SnapNearMoved == 0) { dt.AfterBool = dt.AfterUnify = dt.AfterDropEmpty = dt.AfterSnapOnly = dt.AfterMergeCoinc = dt.FinalMesh = null; }
+                        lock (DiagLock) diagList.Add(dt);
+                    }
                     checkMs[i] = t0.Elapsed.TotalMilliseconds - repairMs[i];
                     if (why.Length > 0) { errors[i] = why; return; }
                     foldArea[i] = OverhangArea(res, _store.ZMin);
@@ -1197,7 +1238,13 @@ namespace LigniteDesktop
             foreach (var kv in extra) {
                 int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
                 TestHook?.Invoke("extra", ecx, ecy, kv.Value);
-                string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
+                DiagChunkTrace dt = extraDiag != null && extraDiag.TryGetValue(kv.Key, out var ed) ? ed : null;
+                if (dt != null) { dt.Planes = SeamPlanes(ecx, ecy); dt.ZBottom = _store.ZMin; }
+                string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _, dt);
+                if (dt != null) {
+                    if (dt.FinalRemInt == 0 && dt.SnapNearMoved == 0) { dt.AfterBool = dt.AfterUnify = dt.AfterDropEmpty = dt.AfterSnapOnly = dt.AfterMergeCoinc = dt.FinalMesh = null; }
+                    lock (DiagLock) diagList.Add(dt);
+                }
                 if (why.Length > 0) extraError ??= $"neighbour chunk ({ecx},{ecy}) outside the cut: {why}";
             }
 
@@ -1575,30 +1622,73 @@ namespace LigniteDesktop
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        internal readonly struct SnapMoveRecord
+        {
+            public readonly int Vid;
+            public readonly Vector3d OldPos, NewPos;
+            public readonly bool TargetInBoolSeam;
+            public readonly bool TargetWrittenByUnifyTwin, TargetWrittenByUnifyLine, TargetWrittenByUnifySplit;
+            public readonly bool HadDirectEdgeToTarget;
+            public SnapMoveRecord(int vid, Vector3d oldPos, Vector3d newPos, bool inBool, bool byTwin, bool byLine, bool bySplit, bool hadEdge)
+            {
+                Vid = vid; OldPos = oldPos; NewPos = newPos;
+                TargetInBoolSeam = inBool;
+                TargetWrittenByUnifyTwin = byTwin; TargetWrittenByUnifyLine = byLine; TargetWrittenByUnifySplit = bySplit;
+                HadDirectEdgeToTarget = hadEdge;
+            }
+        }
+
+        internal sealed class DiagChunkTrace
+        {
+            public int Cx, Cy;
+            public bool IsExtra;
+            public double ZBottom, FoldBefore;
+            public DMesh3 AfterBool, AfterUnify, AfterDropEmpty, AfterSnapOnly, AfterMergeCoinc, FinalMesh;
+            public (bool xAxis, double v)[] Planes;
+            public int UnifyTwinSnaps, UnifyLineSnaps, UnifySplitsExact, UnifySplitsNear;
+            public HashSet<Vector3d> UnifyWrittenPositions, UnifyTwinPositions, UnifyLinePositions, UnifySplitPositions;
+            public int SnapNearMoved, MergeCoincCollapses, MergeCoincRefusedEdges, CoincUnconnectedPairs;
+            public List<SnapMoveRecord> SnapMoves;
+            public string FinalStage;
+            public int Stage1RemInt, Stage2DegRemInt, FinalRemInt, RepairInitialInt;
+            public bool Stage1SeamChanged, Stage1FoldFailed, Stage1DefectFailed, Stage2DegSeamChanged;
+        }
+        internal static List<DiagChunkTrace> DiagCollector;
+        internal static readonly object DiagLock = new object();
+
+        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny, DiagChunkTrace dt = null)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
             if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
                 var copy = new DMesh3(res, false, MeshComponents.None);
                 string other = RepairAndCheckCore(copy, onSeam, planes, zBottom, !DegenerateSeamRepair, out _, out _, out _, out _);
-                string main = RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+                string main = RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny, dt);
                 if ((other.Length == 0) != (main.Length == 0))
                     Console.WriteLine($"SHADOW differs: options {(DegenerateSeamRepair ? "on" : "off")} '{main}' vs {(DegenerateSeamRepair ? "off" : "on")} '{other}'");
                 return main;
             }
-            return RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny);
+            return RepairAndCheckCore(res, onSeam, planes, zBottom, DegenerateSeamRepair, out repairMs, out edits, out crossings, out tiny, dt);
         }
 
-        static string RepairAndCheckCore(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, bool degenerate, out double repairMs, out long edits, out long crossings, out bool tiny)
+        static string RepairAndCheckCore(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, bool degenerate, out double repairMs, out long edits, out long crossings, out bool tiny, DiagChunkTrace dt = null)
         {
             var t0 = Stopwatch.StartNew();
-            SnapNearSeam(res, onSeam);
+            if (dt != null) dt.AfterDropEmpty = new DMesh3(res, false, MeshComponents.None);
+            int snapMoved = SnapNearSeamCore(res, onSeam, dt, out int mergeColl, out int refusedEdges, out int unconnectedPairs);
+            if (dt != null) {
+                dt.SnapNearMoved = snapMoved;
+                dt.MergeCoincCollapses = mergeColl;
+                dt.MergeCoincRefusedEdges = refusedEdges;
+                dt.CoincUnconnectedPairs = unconnectedPairs;
+                dt.AfterMergeCoinc = new DMesh3(res, false, MeshComponents.None);
+            }
             bool OnSeam(int v) => onSeam(res.GetVertex(v));
             // stage 1: only the seam's own edges locked, so a sliver next to the seam can still be collapsed onto a seam vertex; accepted only if the result is
             // clean and every seam face kept its vertices and area (then the neighbour's seam still matches). Else stage 2 on the untouched copy: every edge
             // at a seam vertex locked (no seam change possible, but some near-seam crossings stay)
             var before = new DMesh3(res, false, MeshComponents.None);
             double foldBefore = OverhangArea(res, zBottom);
+            if (dt != null) dt.FoldBefore = foldBefore;
             var faces = new (List<(double, double)> verts, double area2)[planes.Length];
             for (int i = 0; i < planes.Length; i++) faces[i] = SeamFace(res, planes[i].xAxis, planes[i].v);
             var repair = new MeshRoundingRepair(res) {
@@ -1608,15 +1698,21 @@ namespace LigniteDesktop
                 AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
             };
             repair.Apply();
+            if (dt != null) { dt.Stage1RemInt = repair.RemainingIntersections; dt.FinalStage = "stage1"; }
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
             // cut 38831 of the 480 h replay)
-            bool keep = repair.RemainingIntersections == 0 && !repair.ScaleNotFinite && !repair.OutsideRange && OverhangArea(res, zBottom) <= foldBefore + OverhangToleranceM2
-                && (MeshRobustRepair.FindDefects(res, false) & ~MeshRobustRepair.Defects.DegenerateTriangles) == MeshRobustRepair.Defects.None;   // (else stage 2 gets its chance)
-            for (int i = 0; keep && i < planes.Length; i++) {
+            bool s1FoldOk = OverhangArea(res, zBottom) <= foldBefore + OverhangToleranceM2;
+            bool s1DefOk = (MeshRobustRepair.FindDefects(res, false) & ~MeshRobustRepair.Defects.DegenerateTriangles) == MeshRobustRepair.Defects.None;
+            bool keep = repair.RemainingIntersections == 0 && !repair.ScaleNotFinite && !repair.OutsideRange && s1FoldOk && s1DefOk;
+            bool s1SeamOk = true;
+            for (int i = 0; i < planes.Length; i++) {
                 var f = SeamFace(res, planes[i].xAxis, planes[i].v);
-                keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
-                if (keep) keep = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
+                bool ok = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
+                if (ok) ok = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
+                if (!ok) { s1SeamOk = false; break; }
             }
+            if (dt != null) { dt.Stage1FoldFailed = !s1FoldOk; dt.Stage1DefectFailed = !s1DefOk; dt.Stage1SeamChanged = !s1SeamOk; }
+            keep = keep && s1SeamOk;
             if (!keep) {
                 res.Copy(before, false, false, false);
                 repair = new MeshRoundingRepair(res) {
@@ -1626,6 +1722,7 @@ namespace LigniteDesktop
                     AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
                 };
                 repair.Apply();
+                if (dt != null) { dt.Stage2DegRemInt = repair.RemainingIntersections; dt.FinalStage = degenerate ? "stage2_deg" : "stage2_plain"; }
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
                 if (degenerate) {
                     bool same = true;
@@ -1633,6 +1730,7 @@ namespace LigniteDesktop
                         var f = SeamFace(res, planes[i].xAxis, planes[i].v);
                         same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
                     }
+                    if (dt != null) dt.Stage2DegSeamChanged = !same;
                     if (!same) {
                         res.Copy(before, false, false, false);
                         repair = new MeshRoundingRepair(res) {
@@ -1642,8 +1740,14 @@ namespace LigniteDesktop
                             RejectFoldingEdits = FoldReject
                         };
                         repair.Apply();
+                        if (dt != null) dt.FinalStage = "stage2_plain";
                     }
                 }
+            }
+            if (dt != null) {
+                dt.FinalRemInt = repair.RemainingIntersections;
+                dt.RepairInitialInt = repair.InitialIntersections;
+                if (repair.RemainingIntersections > 0 || dt.SnapNearMoved > 0) dt.FinalMesh = new DMesh3(res, false, MeshComponents.None);
             }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
@@ -1711,13 +1815,32 @@ namespace LigniteDesktop
         /// seam's vertex positions do not change (the moved vertex lands on one of them; triangles it makes on the seam have zero area), so the seam stays
         /// identical to the neighbour's. Returns the vertices moved.
         /// </summary>
-        internal static int SnapNearSeam(DMesh3 m, Func<Vector3d, bool> onSeam)
+        internal static int SnapNearSeam(DMesh3 m, Func<Vector3d, bool> onSeam) => SnapNearSeamCore(m, onSeam, null, out _, out _, out _);
+
+        static int SnapNearSeamCore(DMesh3 m, Func<Vector3d, bool> onSeam, DiagChunkTrace dt, out int mergeColl, out int refusedEdges, out int unconnectedPairs)
         {
+            mergeColl = 0; refusedEdges = 0; unconnectedPairs = 0;
             var seam = new List<Vector3d>();
-            var near = new List<int>();
             foreach (int v in m.VertexIndices()) { Vector3d q = m.GetVertex(v); if (onSeam(q)) seam.Add(q); }
-            if (seam.Count == 0) return 0;
+            if (seam.Count == 0) { if (dt != null) dt.AfterSnapOnly = new DMesh3(m, false, MeshComponents.None); return 0; }
             seam.Sort((a, b) => a.x != b.x ? a.x.CompareTo(b.x) : a.y != b.y ? a.y.CompareTo(b.y) : a.z.CompareTo(b.z));
+
+            HashSet<Vector3d> boolSeamPos = null;
+            Dictionary<Vector3d, List<int>> seamVertsByPos = null;
+            if (dt != null) {
+                dt.SnapMoves = new List<SnapMoveRecord>();
+                boolSeamPos = new HashSet<Vector3d>();
+                if (dt.AfterBool != null)
+                    foreach (int vid in dt.AfterBool.VertexIndices()) { Vector3d p = dt.AfterBool.GetVertex(vid); if (onSeam(p)) boolSeamPos.Add(p); }
+                seamVertsByPos = new Dictionary<Vector3d, List<int>>();
+                foreach (int vid in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(vid);
+                    if (!onSeam(p)) continue;
+                    if (!seamVertsByPos.TryGetValue(p, out var l)) seamVertsByPos[p] = l = new List<int>();
+                    l.Add(vid);
+                }
+            }
+
             int moved = 0;
             foreach (int v in m.VertexIndices()) {
                 Vector3d q = m.GetVertex(v);
@@ -1731,10 +1854,44 @@ namespace LigniteDesktop
                     if (d < best) { best = d; bi = k; }
                 }
                 if (bi < 0) continue;
-                m.SetVertex(v, seam[bi]);
+                Vector3d target = seam[bi];
+                if (dt != null) {
+                    bool hadEdge = false;
+                    if (seamVertsByPos.TryGetValue(target, out var tvids))
+                        foreach (int tv in tvids) if (m.FindEdge(v, tv) != DMesh3.InvalidID) { hadEdge = true; break; }
+                    dt.SnapMoves.Add(new SnapMoveRecord(
+                        v, q, target,
+                        boolSeamPos.Contains(target),
+                        dt.UnifyTwinPositions != null && dt.UnifyTwinPositions.Contains(target),
+                        dt.UnifyLinePositions != null && dt.UnifyLinePositions.Contains(target),
+                        dt.UnifySplitPositions != null && dt.UnifySplitPositions.Contains(target),
+                        hadEdge));
+                }
+                m.SetVertex(v, target);
                 ++moved;
             }
-            MergeCoincidentSeamVertices(m, onSeam);
+            if (dt != null) dt.AfterSnapOnly = new DMesh3(m, false, MeshComponents.None);
+            mergeColl = MergeCoincidentSeamVertices(m, onSeam);
+            if (dt != null) {
+                foreach (int eid in m.EdgeIndices()) {
+                    Index2i ev = m.GetEdgeV(eid);
+                    Vector3d a = m.GetVertex(ev.a);
+                    if (a == m.GetVertex(ev.b) && onSeam(a)) ++refusedEdges;
+                }
+                var byPos = new Dictionary<Vector3d, List<int>>();
+                foreach (int vid in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(vid);
+                    if (!onSeam(p)) continue;
+                    if (!byPos.TryGetValue(p, out var l)) byPos[p] = l = new List<int>();
+                    l.Add(vid);
+                }
+                foreach (var l in byPos.Values) {
+                    if (l.Count < 2) continue;
+                    for (int i = 0; i < l.Count; ++i)
+                        for (int j = i + 1; j < l.Count; ++j)
+                            if (m.FindEdge(l[i], l[j]) == DMesh3.InvalidID) ++unconnectedPairs;
+                }
+            }
             return moved;
         }
 
@@ -1826,8 +1983,31 @@ namespace LigniteDesktop
         /// An unchanged chunk of the cut that is edited is copied and marked changed; a neighbour outside the cut is copied into <paramref name="extra"/>.
         /// Returns the splits; <paramref name="snaps"/> counts the snapped vertices per chunk.
         /// </summary>
-        int UnifySeams(List<(int cx, int cy)> work, Chunk[] chunks, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, int[] snaps, Func<int, int, Chunk> getChunk = null)
+        int UnifySeams(List<(int cx, int cy)> work, Chunk[] chunks, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, int[] snaps, Func<int, int, Chunk> getChunk = null, int[] twinSnaps = null, int[] lineSnaps = null, int[] splitsExact = null, int[] splitsNear = null, HashSet<Vector3d>[] unifyTargets = null, HashSet<Vector3d>[] unifyTwinTargets = null, HashSet<Vector3d>[] unifyLineTargets = null, HashSet<Vector3d>[] unifySplitTargets = null, Dictionary<long, DiagChunkTrace> extraDiag = null)
         {
+            DiagChunkTrace ExtraOf(long kb, int bx, int by)
+            {
+                if (extraDiag == null) return null;
+                if (!extraDiag.TryGetValue(kb, out var ed)) extraDiag[kb] = ed = new DiagChunkTrace { Cx = bx, Cy = by, IsExtra = true };
+                return ed;
+            }
+            void RecordWorkTarget(int wi, Vector3d p, int kind)
+            {
+                if (unifyTargets == null) return;
+                (unifyTargets[wi] ??= new HashSet<Vector3d>()).Add(p);
+                if (kind == 0) (unifyTwinTargets[wi] ??= new HashSet<Vector3d>()).Add(p);
+                else if (kind == 1) (unifyLineTargets[wi] ??= new HashSet<Vector3d>()).Add(p);
+                else (unifySplitTargets[wi] ??= new HashSet<Vector3d>()).Add(p);
+            }
+            void RecordExtraTarget(long kb, int bx, int by, Vector3d p, int kind)
+            {
+                var ed = ExtraOf(kb, bx, by);
+                if (ed == null) return;
+                (ed.UnifyWrittenPositions ??= new HashSet<Vector3d>()).Add(p);
+                if (kind == 0) (ed.UnifyTwinPositions ??= new HashSet<Vector3d>()).Add(p);
+                else if (kind == 1) (ed.UnifyLinePositions ??= new HashSet<Vector3d>()).Add(p);
+                else (ed.UnifySplitPositions ??= new HashSet<Vector3d>()).Add(p);
+            }
             getChunk ??= Get;
             var idx = new Dictionary<long, int>();
             for (int i = 0; i < work.Count; ++i) idx[Key(work[i].cx, work[i].cy)] = i;
@@ -1887,8 +2067,8 @@ namespace LigniteDesktop
                         if (pts[r].u == pts[a].u && pts[r].z == pts[a].z) continue;
                         if (Math.Abs(pts[r].u - pts[a].u) > 4 * SeamTwinDistance || Math.Abs(pts[r].z - pts[a].z) > 4 * SeamTwinDistance) continue;   // a long chain: not snapped (the seam check rejects what still differs)
                         var target = xAxis ? new Vector3d(v, pts[r].u, pts[r].z) : new Vector3d(pts[r].u, v, pts[r].z);
-                        if (pts[a].side == 0) { results[i].SetVertex(pts[a].vid, target); ++snaps[i]; }
-                        else { otherEd ??= Other(); otherEd.SetVertex(pts[a].vid, target); if (idx.TryGetValue(kb, out int j2)) ++snaps[j2]; }
+                        if (pts[a].side == 0) { results[i].SetVertex(pts[a].vid, target); ++snaps[i]; if (twinSnaps != null) ++twinSnaps[i]; RecordWorkTarget(i, target, 0); }
+                        else { otherEd ??= Other(); otherEd.SetVertex(pts[a].vid, target); if (idx.TryGetValue(kb, out int j2)) { ++snaps[j2]; if (twinSnaps != null) ++twinSnaps[j2]; RecordWorkTarget(j2, target, 0); } else { var ed = ExtraOf(kb, bx, by); if (ed != null) ++ed.UnifyTwinSnaps; RecordExtraTarget(kb, bx, by, target, 0); } }
                     }
                     if (otherEd != null) other = otherEd;
                     // lines: points of one exact vertical line on the seam plane (a vertical cutter face or an older cut through it) round to u values a few ulps
@@ -1919,8 +2099,9 @@ namespace LigniteDesktop
                                 if (us[c].u == best) continue;
                                 DMesh3 m = us[c].side == 0 ? results[i] : (otherEd ??= Other());
                                 Vector3d q = m.GetVertex(us[c].vid);
-                                m.SetVertex(us[c].vid, xAxis ? new Vector3d(q.x, best, q.z) : new Vector3d(best, q.y, q.z));
-                                if (us[c].side == 0) ++snaps[i]; else if (idx.TryGetValue(kb, out int j3)) ++snaps[j3];
+                                var lineTarget = xAxis ? new Vector3d(q.x, best, q.z) : new Vector3d(best, q.y, q.z);
+                                m.SetVertex(us[c].vid, lineTarget);
+                                if (us[c].side == 0) { ++snaps[i]; if (lineSnaps != null) ++lineSnaps[i]; RecordWorkTarget(i, lineTarget, 1); } else if (idx.TryGetValue(kb, out int j3)) { ++snaps[j3]; if (lineSnaps != null) ++lineSnaps[j3]; RecordWorkTarget(j3, lineTarget, 1); } else { var ed = ExtraOf(kb, bx, by); if (ed != null) ++ed.UnifyLineSnaps; RecordExtraTarget(kb, bx, by, lineTarget, 1); }
                             }
                         }
                         a = b;
@@ -1931,17 +2112,37 @@ namespace LigniteDesktop
                     var sb = new HashSet<(double, double)>(SeamFace(other, xAxis, v).verts);
                     var missingInOther = new List<(double, double)>(); foreach (var q in sa) if (!sb.Contains(q)) missingInOther.Add(q);
                     var missingInMine = new List<(double, double)>(); foreach (var q in sb) if (!sa.Contains(q)) missingInMine.Add(q);
-                    if (missingInMine.Count > 0) splits += SplitSeamEdgesAt(results[i], xAxis, v, missingInMine);
-                    if (missingInOther.Count > 0) splits += SplitSeamEdgesAt(Other(), xAxis, v, missingInOther);
+                    if (missingInMine.Count > 0) {
+                        var added = unifyTargets != null ? new List<Vector3d>() : null;
+                        int sp = SplitSeamEdgesAt(results[i], xAxis, v, missingInMine, out int spEx, out int spNr, added);
+                        splits += sp;
+                        if (splitsExact != null) { splitsExact[i] += spEx; splitsNear[i] += spNr; }
+                        if (added != null) foreach (var ap in added) RecordWorkTarget(i, ap, 2);
+                    }
+                    if (missingInOther.Count > 0) {
+                        var added = unifyTargets != null ? new List<Vector3d>() : null;
+                        int sp = SplitSeamEdgesAt(Other(), xAxis, v, missingInOther, out int spEx, out int spNr, added);
+                        splits += sp;
+                        if (idx.TryGetValue(kb, out int j4)) {
+                            if (splitsExact != null) { splitsExact[j4] += spEx; splitsNear[j4] += spNr; }
+                            if (added != null) foreach (var ap in added) RecordWorkTarget(j4, ap, 2);
+                        } else {
+                            var ed = ExtraOf(kb, bx, by);
+                            if (ed != null) { ed.UnifySplitsExact += spEx; ed.UnifySplitsNear += spNr; }
+                            if (added != null) foreach (var ap in added) RecordExtraTarget(kb, bx, by, ap, 2);
+                        }
+                    }
                 }
             }
             return splits;
         }
 
         /// <summary> splits, for each in-plane point (u = y on an x seam or x on a y seam, z), an edge on the seam plane that holds it exactly (strictly inside) </summary>
-        internal static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts)
+        internal static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts) => SplitSeamEdgesAt(m, xAxis, v, pts, out _, out _, null);
+
+        internal static int SplitSeamEdgesAt(DMesh3 m, bool xAxis, double v, List<(double u, double z)> pts, out int exactCount, out int nearCount, List<Vector3d> addedPositions)
         {
-            int n = 0;
+            int n = 0; exactCount = 0; nearCount = 0;
             foreach (var (u, z) in pts) {
                 var p = new Vector2d(u, z);
                 int found = -1, near = -1;
@@ -1965,11 +2166,15 @@ namespace LigniteDesktop
                     if (ExactPredicates.Orient2d(a2, b2, p) != 0) continue;
                     found = e; break;
                 }
-                if (found == -1) found = near;
+                bool usedNear = false;
+                if (found == -1) { found = near; usedNear = near >= 0; }
                 if (found < 0) continue;
                 if (m.SplitEdge(found, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
-                m.SetVertex(info.vNew, xAxis ? new Vector3d(v, u, z) : new Vector3d(u, v, z));
+                var newPos = xAxis ? new Vector3d(v, u, z) : new Vector3d(u, v, z);
+                m.SetVertex(info.vNew, newPos);
                 ++n;
+                if (usedNear) ++nearCount; else ++exactCount;
+                addedPositions?.Add(newPos);
             }
             return n;
         }
