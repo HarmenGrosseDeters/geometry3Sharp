@@ -79,7 +79,7 @@ def run(cases, d, out, tool_names, timeout):
             V0 = F0 = None
         else:
             diag = float(np.linalg.norm(V0.max(axis=0) - V0.min(axis=0)))
-            dist = c["fraction"] * diag
+            dist = float(c["fraction"]) * diag
             signed_d = dist if c["mode"] == "Outward" else -dist
             rows, h = [], 0.25 * dist
             with tempfile.TemporaryDirectory() as wd:
