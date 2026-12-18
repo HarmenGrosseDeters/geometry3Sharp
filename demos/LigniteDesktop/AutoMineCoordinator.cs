@@ -179,6 +179,8 @@ namespace LigniteDesktop
         public double LastStripBankM3 => _lastStripVol;
         /// <summary> simulated seconds this machine waited for its dig budget to cover the narrowest strip of a deep sector (a deep sector cut: no debt, I5) </summary>
         public double WaitingForBudgetSeconds { get; private set; }
+        /// <summary> dig budget (bank m3) the wheel has accumulated and not yet used (negative: none; infinite: unlimited) </summary>
+        public double DigBudgetBankM3 => _digBudgetBankM3;
         double _lastCapBankPerSec;
         int _slicesSinceBeltShift;
         bool _terracesInitialized;
@@ -337,6 +339,7 @@ namespace LigniteDesktop
             ActiveTerraceTopZ = zCrest;
             ActiveTerraceFloorZ = _terraceFloors[0];
             _terracesInitialized = true;
+            _pendingStripNeedBankM3 = 0.0; _stripDensityKey = long.MinValue;   // a new stand: no wait pending, no neighbour strip
             _terraceChecked = false;
 
             float axisRel = Wrap(st.Axis - Yaw);
@@ -581,24 +584,10 @@ namespace LigniteDesktop
                 float stripThis = stripRad;
                 // I5 at the state change: the strip is sized to what the wheel can cut by now (budget plus a short reserve): a strip is a slice of the wheel's output, not a block of the whole reach.
                 // A strip is narrowed until its estimated volume fits; if even the narrowest does not, the machine waits and the budget grows to the strip's volume (no debt, no ground removed ahead of the wheel)
-                double estNeed = 0.0; bool fits = true;
-                for (int fit = 0; ; ++fit) {
-                    nextFront = Math.Clamp(prevFront + _slewDir * stripThis, lo, hi);
-                    a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
-                    a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
-                    midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                    halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
-                    if (double.IsInfinity(_digBudgetBankM3)) break;
-                    double allowed = Math.Max(0.0, _digBudgetBankM3) + capBankPerSec * StripReserveS;
-                    double sampled = EstimateStripBankM3(store, midWorld, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow);
-                    // the neighbouring strip of the same terrace is the best predictor of this one (same face, same depth): its measured volume per radian of strip width
-                    double neighbour = _stripDensityKey == StripKey() ? _stripDensityBankPerRad * 2.0 * halfArc : 0.0;
-                    estNeed = StripSafety * Math.Max(sampled, neighbour);
-                    LastStripEstimateBankM3 = Math.Max(sampled, neighbour);
-                    if (estNeed <= allowed) break;
-                    if (stripThis <= MinFitStripAngleRad + 1e-6f || fit >= 10) { fits = false; break; }
-                    stripThis = MathF.Max(MinFitStripAngleRad, stripThis * 0.5f);
-                }
+                bool hasDensity = _stripDensityKey == StripKey();
+                bool fits = FitStripToBudget(store, _digBudgetBankM3, capBankPerSec, prevFront, stripRad, lo, hi, rIn, rTerraceOut, columnWindow,
+                    hasDensity ? _stripDensityBankPerRad : 0.0, out nextFront, out a0, out a1, out midWorld, out halfArc, out double estNeed, out double predicted);
+                LastStripEstimateBankM3 = predicted;
                 if (!fits) {
                     _pendingStripNeedBankM3 = estNeed - capBankPerSec * StripReserveS;   // the budget may grow to this before the strip is cut
                     WaitingForBudgetSeconds += simDt;
@@ -660,8 +649,8 @@ namespace LigniteDesktop
                     _stripStartSlew = prevFront;
                     _cutFrontSlew = nextFront;
                     _lastStripVol = 0.0;
-                    if (!double.IsInfinity(capBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
+                    if (!double.IsInfinity(capBankPerSec))   // no hoarding, but the budget a strip waited for is not thrown away by an empty strip (the next strip of that size fits at once)
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, Math.Max(capBankPerSec * 2.0, estNeed - capBankPerSec * StripReserveS));
                     airBudgetRad -= stepRad;
                     if (airBudgetRad <= 0f) break;
                 }
@@ -800,6 +789,7 @@ namespace LigniteDesktop
             int maxStrips = MaxStripsPerStep;
             var tmpClasses = new double[store.RemovedByClass.Length];
             double px = Pos.X, py = Pos.Y, floorZ = ActiveTerraceFloorZ;
+            double density = _stripDensityBankPerRad; long densityKey = _stripDensityKey;
 
             while (maxStrips-- > 0 && (digBudget > 0.0 || double.IsInfinity(digBudget))) {
                 if (_interlocks && plan.FaceSegment != null && localQueueM3 >= plan.FaceBufferM3) break;
@@ -807,11 +797,9 @@ namespace LigniteDesktop
                 if (reachedEnd) break;
 
                 float prevFront = cutFront;
-                float nextFront = Math.Clamp(prevFront + _slewDir * plan.StripRad, plan.Lo, plan.Hi);
-                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
-                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
-                float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
+                // the same strip sizing as Step (the forecast reads the ground and the strip density only); a strip that does not fit ends the forecast, the step waits for its budget
+                if (!FitStripToBudget(store, digBudget, plan.CapBankPerSec, prevFront, plan.StripRad, plan.Lo, plan.Hi, plan.RIn, plan.RTerraceOut, plan.ColumnWindow,
+                    densityKey == StripKey() ? density : 0.0, out float nextFront, out float a0, out float a1, out float midWorld, out float halfArc, out double fcNeed, out _)) break;
 
                 ExactDigWorld.PreparedExactCut prep = null;
                 if (plan.Planned) {
@@ -837,6 +825,7 @@ namespace LigniteDesktop
                 if (prep != null && prep.NeedsGridFallback) break;
 
                 double removed = prep != null && prep.Succeeded ? prep.BookedM3 : 0.0;
+                if (removed > 1.0) { densityKey = StripKey(); density = removed / (2.0 * halfArc); }
                 if (removed > 0.05) {
                     cutFront = nextFront;
                     if (!double.IsInfinity(digBudget)) digBudget -= removed;
@@ -856,7 +845,7 @@ namespace LigniteDesktop
                     float stepRad = MathF.Abs(nextFront - prevFront);
                     cutFront = nextFront;
                     if (!double.IsInfinity(plan.CapBankPerSec))
-                        digBudget = Math.Min(digBudget, plan.CapBankPerSec * 2.0);
+                        digBudget = Math.Min(digBudget, Math.Max(plan.CapBankPerSec * 2.0, fcNeed - plan.CapBankPerSec * StripReserveS));
                     airBudget -= stepRad;
                     if (airBudget <= 0f) break;
                 }
@@ -1244,6 +1233,40 @@ namespace LigniteDesktop
         const double StripReserveS = 60.0;
         /// <summary> Safety factor of the strip volume estimate (a sampled estimate: it misses the batter wedge and the ground between samples). </summary>
         const double StripSafety = 1.3;
+        /// <summary> Fraction of the geometric upper bound (sector area x cutter window) a strip without a neighbour is assumed to remove at least. </summary>
+        const double FirstStripBoundFraction = 0.15;
+
+        /// <summary>
+        /// Sizes the next strip to the dig budget (I5 at the state change): the strip advance is halved until its estimated volume (safety factor times the larger of the sampled volume,
+        /// the neighbouring strip's volume per radian and, for the first strip of a terrace, a fraction of the geometric bound) fits the budget plus a short reserve.
+        /// False when even the narrowest does not fit (the machine then waits). Reads the ground only: the forecast of the parallel path calls it too.
+        /// </summary>
+        bool FitStripToBudget(DgmTileStore store, double budget, double capBankPerSec, float prevFront, float stripRad, float lo, float hi, double rIn, double rTerraceOut, double columnWindow,
+            double densityBankPerRad, out float nextFront, out float a0, out float a1, out float midWorld, out float halfArc, out double estNeed, out double predicted)
+        {
+            estNeed = 0.0; predicted = 0.0;
+            float stripThis = stripRad;
+            for (int fit = 0; ; ++fit) {
+                nextFront = Math.Clamp(prevFront + _slewDir * stripThis, lo, hi);
+                a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
+                midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
+                if (double.IsInfinity(budget)) return true;
+                double allowed = Math.Max(0.0, budget) + capBankPerSec * StripReserveS;
+                double sampled = EstimateStripBankM3(store, midWorld, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow);
+                // the neighbouring strip of the same terrace is the best predictor of this one (same face, same depth): its measured volume per radian of strip width
+                double neighbour = densityBankPerRad * 2.0 * halfArc;
+                // the first strip of a terrace has no neighbour: the samples can all miss a wall (est 0 while the carve removes a full-width block). A fraction of the geometric upper bound (sector area x cutter window) is the floor,
+                // so such a strip is narrowed or waits for the budget instead of being cut whole (I5). A strip that cuts material sets the neighbour density; the floor then stops applying.
+                double floor = neighbour > 0.0 ? 0.0 : FirstStripBoundFraction * halfArc * (rTerraceOut * rTerraceOut - rIn * rIn) * columnWindow;
+                predicted = Math.Max(Math.Max(sampled, neighbour), floor);
+                estNeed = StripSafety * predicted;
+                if (estNeed <= allowed) return true;
+                if (stripThis <= MinFitStripAngleRad + 1e-6f || fit >= 10) return false;
+                stripThis = MathF.Max(MinFitStripAngleRad, stripThis * 0.5f);
+            }
+        }
 
         /// <summary> Bank volume (m3) the strip will remove, estimated from ground heights sampled over its sector: mean height above the terrace floor (clamped to the cutter window) times the sector area. </summary>
         double EstimateStripBankM3(DgmTileStore store, float midWorld, float halfArc, double rIn, double rOut, double floorZ, double window)

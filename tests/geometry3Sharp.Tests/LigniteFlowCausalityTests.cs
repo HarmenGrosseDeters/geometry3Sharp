@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -351,7 +351,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Start(coord, store, net) != null && coord.IsActive);
             foreach (var (_, _, agent, _) in coord.Spreaders) agent.BufferBankM3 = 0.0;   // the spreaders accept nothing: the whole chain is dead-ended
             double over = 0;
-            for (int i = 0; i < 360; ++i) {   // 6 h in steps of a minute
+            for (int i = 0; i < 480; ++i) {   // 8 h in steps of a minute (the first strips wait for the wheel's dig budget, I5: 6 h left one excavator only 57 min of blocked time)
                 coord.Step(60.0f, 0.05f, store, net, out _);
                 foreach (var s in net.Segments) over = Math.Max(over, s.QueueBankM3 - s.BufferBankM3);
             }
