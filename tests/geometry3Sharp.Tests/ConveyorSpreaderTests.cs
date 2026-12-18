@@ -55,8 +55,9 @@ namespace geometry3Sharp.Tests
 
             // For Tiefschuettung/Schwenkbetrieb, excavate a lower pit at the discharge tip so the spreader fills into the void
             Vector2 tip = spreader.DischargeTip;
-            if (mode != DumpMode.Hochschuettung)
+            if (mode != DumpMode.Hochschuettung) {
                 store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
+            }
             float beforeZ = store.SampleHeight(tip.X, tip.Y);
 
             spreader.ReceiveOverburden(1, 5000.0);
@@ -462,6 +463,19 @@ namespace geometry3Sharp.Tests
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double freed);
             Assert.True(freed > 1000.0, $"removed {freed}");
             Assert.Equal(1, store.UndercutRefusals);
+        }
+
+        [Fact]
+        public void ACutWhoseWindowIsBelowTheTolerance_CannotUndercutABelt_NoMatterHowDeepTheFloor()
+        {
+            // review of #3066 (mutant H): a cut lowers the ground by at most its window, so a window of 0.3 m under a belt is no undercut even with a floor 100 m down
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 0.3, 0.8, out _);
+            Assert.Equal(0, store.UndercutRefusals);
+            var (store2, _) = UndercutScene();
+            store2.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 30.0, 0.8, out double removed);
+            Assert.Equal(0.0, removed);
+            Assert.Equal(1, store2.UndercutRefusals);   // canary: the same cut with a 30 m window is refused
         }
 
         [Fact]
