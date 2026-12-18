@@ -41,6 +41,19 @@ namespace gs
             int[] componentOf;
             List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(mesh, out componentOf);
             MeshRobustRepair.ProbeSplit = "components " + boxes.Count;
+            {
+                var diags = new System.Collections.Generic.List<double>();
+                foreach (var bx in boxes) diags.Add(bx.DiagonalLength);
+                int big = 0; for (int i = 1; i < boxes.Count; ++i) if (diags[i] > diags[big]) big = i;
+                int meetLargest = 0; for (int i = 0; i < boxes.Count; ++i) if (i != big && boxes[i].Intersects(boxes[big])) meetLargest++;
+                var sorted = new System.Collections.Generic.List<double>(diags); sorted.Sort(); sorted.Reverse();
+                int c0, c1, c2;
+                MeshRobustRepairSolidifyGuard.group(boxes, 0.0, out c0);
+                MeshRobustRepairSolidifyGuard.group(boxes, 1e-3, out c1);
+                var without = new System.Collections.Generic.List<AxisAlignedBox3d>(boxes); without.RemoveAt(big);
+                MeshRobustRepairSolidifyGuard.group(without, 1e-3, out c2);
+                MeshRobustRepair.ProbeSplit += " top diags " + string.Join(",", sorted.GetRange(0, Math.Min(6, sorted.Count)).ConvertAll(x => x.ToString("G6"))) + " meetLargest " + meetLargest + " clusters pad0 " + c0 + " pad1e-3 " + c1 + " withoutLargest " + c2 + " sceneDiag " + mesh.GetBounds().DiagonalLength.ToString("G6");
+            }
             if (boxes.Count < 2 || boxes.Count > MeshRobustRepairLostParts.MaxComponents)
                 return null;
             int count;

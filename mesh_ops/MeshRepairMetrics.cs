@@ -1676,6 +1676,8 @@ namespace gs
         /// </summary>
         /// <summary> LostComponents does not judge components whose box diagonal is below this fraction of the input's </summary>
         public const double MinComponentDiagonal = 1e-3;
+        /// <summary> PROBE (never merge) </summary>
+        public static System.Collections.Generic.List<string> ProbeLostBoxes = new System.Collections.Generic.List<string>();
 
         public static int LostComponents(DMesh3 input, DMesh3 result, double minCoverage = 0.5, int maxComponents = 1000, int seed = 1)
         {
@@ -1706,8 +1708,10 @@ namespace gs
                     inside++;
                     if (inResult(p)) covered++;
                 }
-                if (inside >= 8 && covered < minCoverage * inside)
+                if (inside >= 8 && covered < minCoverage * inside) {
                     lost[k] = 1;
+                    lock (ProbeLostBoxes) ProbeLostBoxes.Add("box " + k + " diag " + box.DiagonalLength.ToString("R") + " vol " + box.Volume.ToString("R") + " min " + box.Min + " max " + box.Max + " inside " + inside + " covered " + covered + " minDiag " + minDiagonal.ToString("R") + " boxes " + boxes.Count + " all " + all.Count);
+                }
             });
             return lost.Sum();
         }
