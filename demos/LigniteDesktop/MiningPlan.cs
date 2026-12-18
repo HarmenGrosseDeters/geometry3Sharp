@@ -418,6 +418,17 @@ namespace LigniteDesktop
             ["LegendWaterTable"] = ("Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)", "Darcy-Grundwasserspiegel (NICHT ZERTIFIZIERT / synthetisch)"),
             ["LegendDrawdown"] = ("Drawdown / Slip Surface", "Absenkung / Gleitfläche"),
             ["LegendPitLake"] = ("Post-Mining Pit Lake", "Restsee (Rekultivierung)"),
+
+            ["EgoExpander"] = ("Ego Mode (Direct Excavator Control)", "Ego-Modus (Direkte Baggersteuerung)"),
+            ["EgoTakeOverBtn"] = ("Take Over (Cab)", "Übernehmen (Kabine)"),
+            ["EgoReleaseBtn"] = ("Release to Auto (Esc)", "An Auto übergeben (Esc)"),
+            ["EgoCameraBtnFmt"] = ("Camera: {0} (C)", "Kamera: {0} (C)"),
+            ["EgoWheelOnBtn"] = ("Wheel: ON (Space)", "Schaufelrad: AN (Leertaste)"),
+            ["EgoWheelOffBtn"] = ("Wheel: OFF (Space)", "Schaufelrad: AUS (Leertaste)"),
+            ["EgoFunSpeedLabelFmt"] = ("Fun-speed time scale (time only): {0:F0}x", "Zeitraffer-Faktor (nur Zeit): {0:F0}x"),
+            ["EgoIgnoreBreakdownsCheck"] = ("Ignore breakdowns while driving", "Störungen beim Selbstfahren ignorieren"),
+            ["EgoReallyFunCheck"] = ("REALLY Fun Mode (no limits: drive & dig anywhere, no belt)", "REALLY Fun Mode (keine Limits: überall fahren & baggern, ohne Band)"),
+            ["EgoKeyHint"] = ("W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · Mouse drag/wheel: look & zoom · C: camera · Esc: release", "W/S: Fahren · A/D: Lenken · ←/→: Schwenken · ↑/↓: Ausleger · Leertaste: Rad · Shift: halbe Geschw. · Maus ziehen/Rad: Kamera drehen & zoomen · C: Kamera · Esc: Freigeben"),
         };
 
         public static string Get(string key, UiLanguage? lang = null)
@@ -681,11 +692,11 @@ namespace LigniteDesktop
             return null;
         }
 
-        /// <summary> I6: every station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). </summary>
+        /// <summary> I6: every Auto-mode station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). Skips units currently in <see cref="ControlMode.Manual"/>. </summary>
         public static string StandOnPlanum(AutoMineCoordinator coord)
         {
             foreach (var u in coord.Excavators)
-                if (u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
+                if (u.ControlMode != ControlMode.Manual && u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
             return null;
         }
 

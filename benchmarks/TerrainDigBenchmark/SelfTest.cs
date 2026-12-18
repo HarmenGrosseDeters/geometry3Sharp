@@ -20,7 +20,7 @@ static class SelfTest
                 tr.Exc.Add(new ExcSample { T = t, Id = "Bagger_" + (k + 1), Assigned = k < 2 ? "Absetzer_1" : "Absetzer_2", Phase = "Cutting", LabelActive = true, CuttingNow = true, X = 100 * k, Y = 50, Z = 80, DugBankM3 = t / 3600 * 3000 });
             for (int k = 0; k < 2; ++k)
                 tr.Spr.Add(new SprSample { T = t, Id = "Absetzer_" + (k + 1), Mode = "Tiefschuettung", State = "DumpingSlew", X = 500 * k, Y = 200, Z = 60, TipX = 500 * k + 90, TipY = 200, Pending = 100, Buffer = 400,
-                    ReceivedBank = t / 3600 * (k == 0 ? 6400 : 3200), PlacedLoose = t / 3600 * (k == 0 ? 8000 : 4000), DumpedLoose = t / 3600 * (k == 0 ? 8000 : 4000), Shifts = (int)(t / 7200), Planum = 60, RoomLoose = 2e6, TipMound = 1, BasinDepth = 60, TrackSd = 0.5 });
+                    ReceivedBank = t / 3600 * (k == 0 ? 6400 : 3200), PlacedLoose = t / 3600 * (k == 0 ? 8000 : 4000), DumpedLoose = t / 3600 * (k == 0 ? 8000 : 4000), Shifts = (int)(t / 7200), Planum = 60, RoomLoose = 2e6, TipMound = 1, BasinDepth = 60, TrackSd = 0.5, BenchLength = 60 });
             tr.Global.Add(new GlobalSample { T = t, BalanceCloses = true, MinedBank = t / 3600 * 9600, EnqueuedBank = t / 3600 * 9600, DumpRequestedLoose = t / 3600 * 12000, DumpPlacedLoose = t / 3600 * 12000, Cuts = (long)(t / 3600 * 20) });
         }
         for (int c = 0; c < Hours * 20; ++c) tr.Cuts.Add(new CutEvent { T = (c + 0.5) * 180, Seq = c, Px = 100, Py = 50, FinCells = 1, FinSamples = 3000, ExactM3 = 150 });
@@ -49,6 +49,43 @@ static class SelfTest
         ("material-books", t => { foreach (var g in t.Global.Where(g => g.T > 20 * 3600)) g.BalanceCloses = false; }),
     };
 
+    /// <summary> a belt chain face > drive > distributor > (link A > bridge A > Absetzer_1 | link B > bridge B > Absetzer_2 | coal) with every hop held </summary>
+    static Dictionary<string, BeltHop> Chain()
+    {
+        BeltHop H(string n, string head, string sp, params string[] next) { var h = new BeltHop { Name = n, HeadKind = head, Spreader = sp, Full = true, HeadHeld = true, HeadClass = 1 }; h.Next.AddRange(next); return h; }
+        var d = new[] {
+            H("face", "FaceDriveStation", "", "drive"), H("drive", "Bandverteiler", "", "linkA", "linkB", "coal"),
+            H("linkA", "TripperCarBsw", "Absetzer_1", "bridgeA"), H("bridgeA", "Spreader", "Absetzer_1"),
+            H("linkB", "TripperCarBsw", "Absetzer_2", "bridgeB"), H("bridgeB", "Spreader", "Absetzer_2"),
+            H("coal", "CoalBunker", "") }.ToDictionary(h => h.Name);
+        d["coal"].CoalBranch = true; d["coal"].Full = false; d["coal"].HeadHeld = false;
+        d["linkB"].Full = d["linkB"].HeadHeld = d["bridgeB"].Full = d["bridgeB"].HeadHeld = false;
+        return d;
+    }
+
+    /// <summary> the stall classifier names the known cause of each synthetic chain (the census is only as good as this) </summary>
+    static bool StallReasonCanary()
+    {
+        var reasons = new Dictionary<string, string> { ["Absetzer_1"] = SprReason.NoRoom, ["Absetzer_2"] = SprReason.Dumping };
+        var cases = new List<(string name, Dictionary<string, BeltHop> hops, string own, string expect)>();
+        cases.Add(("own spreader without room", Chain(), "Absetzer_1", "spreader:no-room-here@Absetzer_1"));
+        cases.Add(("distributor head-of-line", Chain(), "Absetzer_2", "distributor-head-of-line(Absetzer_1)/spreader:no-room-here@Absetzer_1"));
+        var adm = Chain(); adm["face"].HeadHeld = false;
+        cases.Add(("own belt at capacity", adm, "Absetzer_1", "belt-admission"));
+        var coal = Chain(); coal["drive"].HeadClass = 3; coal["coal"].Full = coal["coal"].HeadHeld = true;
+        cases.Add(("coal bunker full", coal, "Absetzer_1", "bunker-full"));
+        bool ok = true;
+        foreach (var (name, hops, own, expect) in cases) {
+            var (code, chain) = StallClassifier.Classify(hops, "face", own, reasons);
+            bool hit = code == expect;
+            ok &= hit;
+            Console.WriteLine($"stall reason: {name,-28} -> {code} ({chain}){(hit ? "" : "  <-- expected " + expect)}");
+        }
+        bool g = StallClassifier.Group("distributor-head-of-line(Absetzer_1)/spreader:down@Absetzer_1") == "head-of-line>spreader:down" && StallClassifier.Group("spreader:travel@Absetzer_2") == "spreader:travel";
+        Console.WriteLine($"stall reason groups -> {(g ? "OK" : "FAILED")}");
+        return ok && g;
+    }
+
     public static int Run()
     {
         var quiet = AnomalyDetectors.Run(Clean());
@@ -63,6 +100,7 @@ static class SelfTest
             ok &= fired;
             Console.WriteLine($"{det,-22} fires {mine,3}x{(fired ? "" : "  <-- MISSED")}; other detectors {other}{(other > 0 ? " (" + string.Join(",", hits.Where(a => a.Detector != det).Select(a => a.Detector).Distinct()) + ")" : "")}");
         }
+        ok &= StallReasonCanary();
         Console.WriteLine(ok ? "selftest OK" : "selftest FAILED");
         return ok ? 0 : 1;
     }

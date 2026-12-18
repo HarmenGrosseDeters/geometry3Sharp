@@ -8,11 +8,11 @@ using g3;
 
 namespace MedialAxisPruningSpike
 {
-    internal static class ShrinkingBallRunner
+    internal static partial class ShrinkingBallRunner
     {
         public static int RunSelfTests()
         {
-            Console.WriteLine("=== ROUND 3 SHRINKING-BALL SELF-TEST (INVARIANCES, PARALLELISM, REUSE, TOPOLOGY) ===");
+            Console.WriteLine("=== ROUND 4 SHRINKING-BALL SELF-TEST (INVARIANCES, PARALLELISM, REUSE, GUARD, TOPOLOGY) ===");
             var canaries = ProceduralCanaries.BuildAll();
             var sbExtractor = new ShrinkingBallMedialExtractor();
             var runner = new MedialPruningRunner();
@@ -20,7 +20,7 @@ namespace MedialAxisPruningSpike
 
             void Fail(string msg) { Console.WriteLine($"FAIL: {msg}"); failures++; }
 
-            // 1. Finite outputs, parallel==serial bit-identity, solid/medial Betti, reuse parity, structural branch counts.
+            // 1. Finite outputs, parallel==serial bit-identity, solid/medial Betti, reuse parity, structural & thin-wall checks.
             foreach (var c in canaries) {
                 var extReused = sbExtractor.Extract(c.Mesh);
                 var freshExt = new ShrinkingBallMedialExtractor().Extract(c.Mesh);
@@ -29,14 +29,21 @@ namespace MedialAxisPruningSpike
                 var raw = runner.EvaluateRule(extReused, PruningMethod.RawVoronoi, c.Delta);
                 var flowTet = runner.EvaluateRule(extReused, PruningMethod.CarriedFlowTet, c.Delta);
                 var flowExcl = runner.EvaluateRule(extReused, PruningMethod.CarriedFlowExcl, c.Delta);
-                var flowFresh = new MedialPruningRunner().EvaluateRule(freshExt, PruningMethod.CarriedFlowExcl, c.Delta);
-                var flowSerial = new MedialPruningRunner().EvaluateRule(serialExt, PruningMethod.CarriedFlowExcl, c.Delta);
+                var flowG = runner.EvaluateRule(extReused, PruningMethod.CarriedFlowGuarded, c.Delta);
+                var flowGFresh = new MedialPruningRunner().EvaluateRule(freshExt, PruningMethod.CarriedFlowGuarded, c.Delta);
+                var flowGSerial = new MedialPruningRunner().EvaluateRule(serialExt, PruningMethod.CarriedFlowGuarded, c.Delta);
+                var flowExclFresh = new MedialPruningRunner().EvaluateRule(freshExt, PruningMethod.CarriedFlowExcl, c.Delta);
+                var flowExclSerial = new MedialPruningRunner().EvaluateRule(serialExt, PruningMethod.CarriedFlowExcl, c.Delta);
 
                 if (extReused.Nodes.Count == 0) Fail($"{c.Name}: zero consolidated medial nodes");
-                if (flowExcl.NormalizedChecksum != flowFresh.NormalizedChecksum)
-                    Fail($"{c.Name}: reused extractor differs from fresh ({flowExcl.NormalizedChecksum:X} != {flowFresh.NormalizedChecksum:X})");
-                if (flowExcl.NormalizedChecksum != flowSerial.NormalizedChecksum)
-                    Fail($"{c.Name}: parallel differs from ForceSerial ({flowExcl.NormalizedChecksum:X} != {flowSerial.NormalizedChecksum:X})");
+                if (flowExcl.NormalizedChecksum != flowExclFresh.NormalizedChecksum)
+                    Fail($"{c.Name}: CarriedFlowExcl reused differs from fresh ({flowExcl.NormalizedChecksum:X} != {flowExclFresh.NormalizedChecksum:X})");
+                if (flowExcl.NormalizedChecksum != flowExclSerial.NormalizedChecksum)
+                    Fail($"{c.Name}: CarriedFlowExcl parallel differs from ForceSerial ({flowExcl.NormalizedChecksum:X} != {flowExclSerial.NormalizedChecksum:X})");
+                if (flowG.NormalizedChecksum != flowGFresh.NormalizedChecksum)
+                    Fail($"{c.Name}: CarriedFlowGuarded reused differs from fresh ({flowG.NormalizedChecksum:X} != {flowGFresh.NormalizedChecksum:X})");
+                if (flowG.NormalizedChecksum != flowGSerial.NormalizedChecksum)
+                    Fail($"{c.Name}: CarriedFlowGuarded parallel differs from ForceSerial ({flowG.NormalizedChecksum:X} != {flowGSerial.NormalizedChecksum:X})");
 
                 if (extReused.InputSolidBetti0 != c.ExpectedBetti0 || extReused.InputSolidBetti1 != c.ExpectedBetti1 || extReused.InputSolidBetti2 != 0)
                     Fail($"{c.Name}: input solid Betti mismatch ({extReused.InputSolidBetti0},{extReused.InputSolidBetti1},{extReused.InputSolidBetti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
@@ -45,16 +52,24 @@ namespace MedialAxisPruningSpike
                     Fail($"{c.Name}: CarriedFlowTet changed Betti ({raw.Betti0},{raw.Betti1},{raw.Betti2}) -> ({flowTet.Betti0},{flowTet.Betti1},{flowTet.Betti2})");
                 if (flowExcl.Betti0 != raw.Betti0 || flowExcl.Betti1 != raw.Betti1 || flowExcl.Betti2 != raw.Betti2)
                     Fail($"{c.Name}: CarriedFlowExcl changed Betti ({raw.Betti0},{raw.Betti1},{raw.Betti2}) -> ({flowExcl.Betti0},{flowExcl.Betti1},{flowExcl.Betti2})");
+                if (flowG.Betti0 != raw.Betti0 || flowG.Betti1 != raw.Betti1 || flowG.Betti2 != raw.Betti2)
+                    Fail($"{c.Name}: CarriedFlowGuarded changed Betti ({raw.Betti0},{raw.Betti1},{raw.Betti2}) -> ({flowG.Betti0},{flowG.Betti1},{flowG.Betti2})");
                 if (raw.Betti0 != c.ExpectedBetti0 || raw.Betti1 != c.ExpectedBetti1 || raw.Betti2 != 0)
                     Fail($"{c.Name}: Raw SB Betti mismatch ({raw.Betti0},{raw.Betti1},{raw.Betti2}) != ({c.ExpectedBetti0},{c.ExpectedBetti1},0)");
 
-                if (c.IsKnownGainStructural && (raw.Branches != c.ExpectedBranches || flowExcl.Branches != c.ExpectedBranches))
-                    Fail($"{c.Name}: clean structural branch mismatch (raw={raw.Branches}, flow={flowExcl.Branches}, expected={c.ExpectedBranches})");
-                if (c.Name == "canary_unit_box_dense" && (flowExcl.SheetCount < 1 || flowExcl.Branches != 1))
-                    Fail($"{c.Name}: sheet collapsed or split (sheets={flowExcl.SheetCount}, branches={flowExcl.Branches})");
+                if (c.IsKnownGainStructural && (raw.Branches != c.ExpectedBranches || flowExcl.Branches != c.ExpectedBranches || flowG.Branches != c.ExpectedBranches))
+                    Fail($"{c.Name}: clean structural branch mismatch (raw={raw.Branches}, excl={flowExcl.Branches}, guard={flowG.Branches}, expected={c.ExpectedBranches})");
+                if (c.Name == "canary_unit_box_dense" && (flowG.SheetCount < 1 || flowG.Branches != 1))
+                    Fail($"{c.Name}: sheet collapsed or split (sheets={flowG.SheetCount}, branches={flowG.Branches})");
+                if (c.IsThinWallCanary) {
+                    if (flowG.CoveredSurfaceFraction < 0.95 || flowG.Branches != 1 || flowG.Betti0 != 1 || flowG.Betti1 != 0 || flowG.Betti2 != 0)
+                        Fail($"{c.Name}: CarriedFlowGuarded failed thin-wall preservation (cov={flowG.CoveredSurfaceFraction:F4}, B={flowG.Branches}, Betti=({flowG.Betti0},{flowG.Betti1},{flowG.Betti2}))");
+                    if (!(flowExcl.CoveredSurfaceFraction < 0.50 || flowExcl.Branches > 5))
+                        Fail($"{c.Name}: unguarded CarriedFlowExcl did not exhibit thin-wall collapse (cov={flowExcl.CoveredSurfaceFraction:F4}, B={flowExcl.Branches})");
+                }
 
                 bool anyPosRadius = false;
-                foreach (var nd in flowExcl.SurvivingNodes) {
+                foreach (var nd in flowG.SurvivingNodes) {
                     if (double.IsNaN(nd.Center.Length) || double.IsInfinity(nd.Center.Length) || nd.Radius < 0 || double.IsNaN(nd.Radius) || double.IsInfinity(nd.Radius)) {
                         Fail($"{c.Name}: non-finite node {nd.Id}");
                         break;
@@ -66,58 +81,101 @@ namespace MedialAxisPruningSpike
                 if (extReused.PartitionedFootprintArea < extReused.TotalSurfaceArea * 0.99 || extReused.PartitionedFootprintArea > extReused.TotalSurfaceArea * 1.001)
                     Fail($"{c.Name}: bad footprint partition {extReused.PartitionedFootprintArea:G6} vs {extReused.TotalSurfaceArea:G6}");
 
-                Console.WriteLine($"  [SB canary] {c.Name,-31} pre=({extReused.RawPreNodes,4}N,{extReused.RawPreFaces,4}F,{extReused.RawPreBranches,2}B) -> base=({raw.Nodes,4}N,{raw.Faces,4}F,{raw.Branches,2}B) -> flow=({flowExcl.Nodes,3}N,{flowExcl.Faces,3}F,{flowExcl.Branches,2}B) Betti=({flowExcl.Betti0},{flowExcl.Betti1},{flowExcl.Betti2})");
+                Console.WriteLine($"  [SB canary] {c.Name,-31} pre=({extReused.RawPreNodes,4}N,{extReused.RawPreFaces,4}F,{extReused.RawPreBranches,2}B) -> excl=({flowExcl.Nodes,3}N,{flowExcl.Branches,2}B,cov={100 * flowExcl.CoveredSurfaceFraction,5:F1}%) -> guard=({flowG.Nodes,3}N,{flowG.Branches,2}B,cov={100 * flowG.CoveredSurfaceFraction,5:F1}%) Betti=({flowG.Betti0},{flowG.Betti1},{flowG.Betti2})");
             }
 
-            // 2. 2^k scaling bit-identity across k in {-20, -10, 0, +10, +20}.
-            foreach (string targetName in new[] { "canary_clean_tube", "canary_torus_handle", "canary_y_junction_tube", "z3_cex_length_spike_vs_stub" }) {
+            // 2. 2^k scaling bit-identity across k in {-20, -10, 0, +10, +20} for BOTH CarriedFlowExcl and CarriedFlowGuarded.
+            string[] invTargets = { "canary_clean_tube", "canary_torus_handle", "canary_y_junction_tube", "canary_thin_walled_shell", "z3_cex_length_spike_vs_stub" };
+            foreach (string targetName in invTargets) {
                 ProceduralCanary baseC = canaries.First(x => x.Name == targetName);
-                long? baseCheck = null;
+                long? baseExcl = null, baseGuard = null;
                 bool ok2k = true;
                 foreach (int k in new[] { -20, -10, 0, 10, 20 }) {
                     DMesh3 scaled = Program.ScaleMeshExact2k(baseC.Mesh, k);
                     double scaledDelta = Math.ScaleB(baseC.Delta, k);
                     var sb = new ShrinkingBallMedialExtractor();
-                    var r = new MedialPruningRunner();
-                    var res = r.EvaluateRule(sb.Extract(scaled), PruningMethod.CarriedFlowExcl, scaledDelta);
-                    if (baseCheck == null) baseCheck = res.NormalizedChecksum;
-                    else if (res.NormalizedChecksum != baseCheck.Value) {
-                        ok2k = false;
-                        Fail($"{targetName}: 2^{k} scaling broke bit-identity ({res.NormalizedChecksum:X} != {baseCheck.Value:X})");
+                    var ext = sb.Extract(scaled);
+                    var resE = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowExcl, scaledDelta);
+                    var resG = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowGuarded, scaledDelta);
+                    if (baseExcl == null) {
+                        baseExcl = resE.NormalizedChecksum;
+                        baseGuard = resG.NormalizedChecksum;
+                    } else {
+                        if (resE.NormalizedChecksum != baseExcl.Value) {
+                            ok2k = false;
+                            Fail($"{targetName}: CarriedFlowExcl 2^{k} scaling broke bit-identity ({resE.NormalizedChecksum:X} != {baseExcl.Value:X})");
+                        }
+                        if (resG.NormalizedChecksum != baseGuard.Value) {
+                            ok2k = false;
+                            Fail($"{targetName}: CarriedFlowGuarded 2^{k} scaling broke bit-identity ({resG.NormalizedChecksum:X} != {baseGuard.Value:X})");
+                        }
                     }
                 }
-                Console.WriteLine($"  [2^k bit-identity] {targetName,-32} checksum={baseCheck.Value:X16} {(ok2k ? "PASS" : "FAIL")}");
+                Console.WriteLine($"  [2^k bit-identity] {targetName,-32} guard={baseGuard.Value:X16} excl={baseExcl.Value:X16} {(ok2k ? "PASS" : "FAIL")}");
             }
 
-            // 3. Input permutation & 1% noise determinism.
-            foreach (string targetName in new[] { "canary_clean_tube", "canary_torus_handle", "canary_y_junction_tube", "z3_cex_length_spike_vs_stub" }) {
+            // 3. Input permutation, 1% noise & correlated scan_wave determinism.
+            foreach (string targetName in invTargets) {
                 ProceduralCanary baseC = canaries.First(x => x.Name == targetName);
                 DMesh3 permuted = Program.PermuteMesh(baseC.Mesh, seed: 20261215);
-                var res1 = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(baseC.Mesh), PruningMethod.CarriedFlowExcl, baseC.Delta);
-                var res2 = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(permuted), PruningMethod.CarriedFlowExcl, baseC.Delta);
-                bool okPerm = res1.NormalizedChecksum == res2.NormalizedChecksum;
+                var ext1 = new ShrinkingBallMedialExtractor().Extract(baseC.Mesh);
+                var ext2 = new ShrinkingBallMedialExtractor().Extract(permuted);
+                var resE1 = new MedialPruningRunner().EvaluateRule(ext1, PruningMethod.CarriedFlowExcl, baseC.Delta);
+                var resE2 = new MedialPruningRunner().EvaluateRule(ext2, PruningMethod.CarriedFlowExcl, baseC.Delta);
+                var resG1 = new MedialPruningRunner().EvaluateRule(ext1, PruningMethod.CarriedFlowGuarded, baseC.Delta);
+                var resG2 = new MedialPruningRunner().EvaluateRule(ext2, PruningMethod.CarriedFlowGuarded, baseC.Delta);
+                bool okPerm = resE1.NormalizedChecksum == resE2.NormalizedChecksum && resG1.NormalizedChecksum == resG2.NormalizedChecksum;
                 if (!okPerm)
-                    Fail($"{targetName}: permutation changed checksum ({res1.NormalizedChecksum:X} != {res2.NormalizedChecksum:X})");
-                Console.WriteLine($"  [perm determinism] {targetName,-32} checksum={res1.NormalizedChecksum:X16} {(okPerm ? "PASS" : "FAIL")}");
+                    Fail($"{targetName}: permutation changed checksum (G:{resG1.NormalizedChecksum:X}!={resG2.NormalizedChecksum:X}, E:{resE1.NormalizedChecksum:X}!={resE2.NormalizedChecksum:X})");
+                Console.WriteLine($"  [perm determinism] {targetName,-32} guard={resG1.NormalizedChecksum:X16} {(okPerm ? "PASS" : "FAIL")}");
             }
 
             {
                 ProceduralCanary yc = canaries.First(x => x.Name == "canary_y_junction_tube");
                 DMesh3 nA = ProceduralCanaries.AddDeterministicSurfaceNoise(yc.Mesh, yc.Delta, Program.FnvHash(yc.Name));
                 DMesh3 nB = ProceduralCanaries.AddDeterministicSurfaceNoise(yc.Mesh, yc.Delta, Program.FnvHash(yc.Name));
-                var rA = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(nA), PruningMethod.CarriedFlowExcl, yc.Delta);
-                var rB = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(nB), PruningMethod.CarriedFlowExcl, yc.Delta);
+                var rA = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(nA), PruningMethod.CarriedFlowGuarded, yc.Delta);
+                var rB = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(nB), PruningMethod.CarriedFlowGuarded, yc.Delta);
                 bool okNoise = rA.NormalizedChecksum == rB.NormalizedChecksum && rA.Branches == rB.Branches;
                 if (!okNoise)
                     Fail($"canary_y_junction_tube 1% noisy determinism failed ({rA.NormalizedChecksum:X} != {rB.NormalizedChecksum:X})");
-                Console.WriteLine($"  [1% noise determ]  canary_y_junction_tube         checksum={rA.NormalizedChecksum:X16} {(okNoise ? "PASS" : "FAIL")}");
+
+                DMesh3 wA = ProceduralCanaries.AddCorrelatedScanUndulation(yc.Mesh, yc.Delta, Program.FnvHash(yc.Name) ^ 0x9E3779B97F4A7C15UL);
+                DMesh3 wB = ProceduralCanaries.AddCorrelatedScanUndulation(yc.Mesh, yc.Delta, Program.FnvHash(yc.Name) ^ 0x9E3779B97F4A7C15UL);
+                var rwA = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(wA), PruningMethod.CarriedFlowGuarded, yc.Delta);
+                var rwB = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(wB), PruningMethod.CarriedFlowGuarded, yc.Delta);
+                bool okWave = rwA.NormalizedChecksum == rwB.NormalizedChecksum && rwA.Branches == rwB.Branches;
+                if (!okWave)
+                    Fail($"canary_y_junction_tube scan_wave determinism failed ({rwA.NormalizedChecksum:X} != {rwB.NormalizedChecksum:X})");
+                Console.WriteLine($"  [noise & wave det] canary_y_junction_tube         noisy={rA.NormalizedChecksum:X16} wave={rwA.NormalizedChecksum:X16} {(okNoise && okWave ? "PASS" : "FAIL")}");
             }
 
-            // 4. Full Similarity.All() (all 8 frames) invariance.
+            // 4. Inward-oriented solid parity test (negative signed volume tube matches outward clean tube).
+            {
+                ProceduralCanary cleanTube = canaries.First(x => x.Name == "canary_clean_tube");
+                ProceduralCanary invTube = ProceduralCanaries.BuildInvertedTubeCanary();
+                var cleanExt = new ShrinkingBallMedialExtractor().Extract(cleanTube.Mesh);
+                var invExt = new ShrinkingBallMedialExtractor().Extract(invTube.Mesh);
+                var cleanRes = new MedialPruningRunner().EvaluateRule(cleanExt, PruningMethod.CarriedFlowGuarded, cleanTube.Delta);
+                var invRes = new MedialPruningRunner().EvaluateRule(invExt, PruningMethod.CarriedFlowGuarded, invTube.Delta);
+                var drift = MedialPruningRunner.ComputeMedialDriftMetrics(
+                    cleanRes.SurvivingNodes.Select(nd => nd.Center).ToList(),
+                    invRes.SurvivingNodes.Select(nd => nd.Center).ToList(),
+                    cleanTube.Mesh.CachedBounds.DiagonalLength);
+                bool covMatch = Math.Abs(invRes.CoveredSurfaceFraction - cleanRes.CoveredSurfaceFraction) <= 1e-12;
+                bool invOk = invExt.Nodes.Count > 0 && invRes.Betti0 == 1 && invRes.Betti1 == 0 && invRes.Betti2 == 0
+                    && invRes.Branches == 1 && covMatch && drift.TwoSidedHausdorffOverDiag <= 1e-6;
+                if (!invOk)
+                    Fail($"Inward-oriented tube parity failed (N={invExt.Nodes.Count} vs {cleanExt.Nodes.Count}, B={invRes.Branches}, cov={invRes.CoveredSurfaceFraction:F6} vs {cleanRes.CoveredSurfaceFraction:F6}, chkEq={invRes.NormalizedChecksum == cleanRes.NormalizedChecksum}, 2SHaus={100 * drift.TwoSidedHausdorffOverDiag:F4}%)");
+                Console.WriteLine($"  [inward orient]    mutant_inverted_tube           N={invExt.Nodes.Count} B={invRes.Branches} Cov={100 * invRes.CoveredSurfaceFraction:F1}% chkEq={invRes.NormalizedChecksum == cleanRes.NormalizedChecksum} 2SHaus={100 * drift.TwoSidedHausdorffOverDiag:F3}% {(invOk ? "PASS" : "FAIL")}");
+            }
+
+            // 5. Full Similarity.All() (all 8 frames) invariance on structural + thin-wall canaries (and tie-sensitive note per F4).
             var frames = Program.GetSimilarityAllFrames();
-            foreach (string targetName in new[] { "canary_clean_tube", "canary_torus_handle", "canary_y_junction_tube", "z3_exact_tie_4x1_stub" }) {
+            foreach (string targetName in new[] { "canary_clean_tube", "canary_torus_handle", "canary_y_junction_tube", "canary_thin_walled_shell", "z3_exact_tie_4x1_stub" }) {
                 ProceduralCanary c = canaries.First(x => x.Name == targetName);
-                var refRes = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(c.Mesh), PruningMethod.CarriedFlowExcl, c.Delta);
+                var refExt = new ShrinkingBallMedialExtractor().Extract(c.Mesh);
+                var refRes = new MedialPruningRunner().EvaluateRule(refExt, PruningMethod.CarriedFlowGuarded, c.Delta);
                 var refPts = refRes.SurvivingNodes.Select(nd => nd.Center).ToList();
                 double diag = c.Mesh.CachedBounds.DiagonalLength;
                 bool isTieStub = targetName == "z3_exact_tie_4x1_stub";
@@ -128,7 +186,8 @@ namespace MedialAxisPruningSpike
                         ? Program.ScaleMeshExact2k(c.Mesh, f.Pow2K)
                         : Program.TransformMesh(c.Mesh, f.Scale, f.Rot, f.Trans);
                     double sDelta = f.IsPow2 && f.Pow2K != 0 ? Math.ScaleB(c.Delta, f.Pow2K) : f.Scale * c.Delta;
-                    var res = new MedialPruningRunner().EvaluateRule(new ShrinkingBallMedialExtractor().Extract(tm), PruningMethod.CarriedFlowExcl, sDelta);
+                    var ext = new ShrinkingBallMedialExtractor().Extract(tm);
+                    var res = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowGuarded, sDelta);
 
                     Matrix3d invRot = f.Rot.Transpose();
                     var backPts = res.SurvivingNodes.Select(nd =>
@@ -141,21 +200,22 @@ namespace MedialAxisPruningSpike
                     bool bettiOk = res.Betti0 == c.ExpectedBetti0 && res.Betti1 == c.ExpectedBetti1 && res.Betti2 == 0;
                     bool pow2BitOk = !f.IsPow2 || res.NormalizedChecksum == refRes.NormalizedChecksum;
                     bool countOk = isTieStub || res.Branches == c.ExpectedBranches;
+                    bool covOk = !c.IsThinWallCanary || res.CoveredSurfaceFraction >= 0.95;
                     bool geomOk = isTieStub ? drift.SymChamferOverDiag <= 0.03 : (drift.SymChamferOverDiag <= 0.015 && drift.TwoSidedHausdorffOverDiag <= 0.035);
-                    bool ok = bettiOk && pow2BitOk && countOk && geomOk;
+                    bool ok = bettiOk && pow2BitOk && countOk && covOk && geomOk;
                     if (!ok)
-                        Fail($"{c.Name} [{f.Name}]: branches={res.Branches} (exp={c.ExpectedBranches}), Betti=({res.Betti0},{res.Betti1},{res.Betti2}), pow2BitOk={pow2BitOk}, Chmf={100 * drift.SymChamferOverDiag:F2}%, 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag:F2}%");
-                    Console.WriteLine($"    {f.Name,-25} B={res.Branches,2} L={res.Leaves,2} Betti=({res.Betti0},{res.Betti1},{res.Betti2}) Chmf={100 * drift.SymChamferOverDiag,5:F2}% 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag,5:F2}% {(isTieStub && res.Branches != refRes.Branches ? "TIE-SENSITIVE PASS" : (ok ? "PASS" : "FAIL"))}");
+                        Fail($"{c.Name} [{f.Name}]: branches={res.Branches} (exp={c.ExpectedBranches}), cov={res.CoveredSurfaceFraction:F3}, Betti=({res.Betti0},{res.Betti1},{res.Betti2}), pow2BitOk={pow2BitOk}, Chmf={100 * drift.SymChamferOverDiag:F2}%, 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag:F2}%");
+                    Console.WriteLine($"    {f.Name,-25} B={res.Branches,2} L={res.Leaves,2} Cov={100 * res.CoveredSurfaceFraction,5:F1}% Betti=({res.Betti0},{res.Betti1},{res.Betti2}) Chmf={100 * drift.SymChamferOverDiag,5:F2}% 2S-Haus={100 * drift.TwoSidedHausdorffOverDiag,5:F2}% {(isTieStub && res.Branches != refRes.Branches ? "TIE-SENSITIVE PASS" : (ok ? "PASS" : "FAIL"))}");
                 }
             }
 
-            Console.WriteLine($"Round 3 self-test result: {(failures == 0 ? "ALL PASSED" : $"{failures} FAILED")}\n");
+            Console.WriteLine($"Round 4 self-test result: {(failures == 0 ? "ALL PASSED" : $"{failures} FAILED")}\n");
             return failures == 0 ? 0 : 1;
         }
 
         public static int RunMutants()
         {
-            Console.WriteLine("=== ROUND 3 HAND MUTANT VERIFICATION (8/8 MUTANTS) ===");
+            Console.WriteLine("=== ROUND 4 HAND MUTANT VERIFICATION (10/10 MUTANTS) ===");
             var canaries = ProceduralCanaries.BuildAll();
             int survived = 0;
 
@@ -166,7 +226,7 @@ namespace MedialAxisPruningSpike
                 var baseRes = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 var mutRes = new MedialPruningRunner { Mutant = MutantMode.DeskNoteThresholdDelta }.EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 bool killed = mutRes.Nodes < baseRes.Nodes || mutRes.Faces < baseRes.Faces || mutRes.MaxSurfaceGapOverDiag > baseRes.MaxSurfaceGapOverDiag + 1e-4;
-                Console.WriteLine($"  Mutant 1 DeskNoteThresholdDelta      : base=({baseRes.Nodes}N,{baseRes.Faces}F) gap={baseRes.MaxSurfaceGapOverDiag:F4}, mut=({mutRes.Nodes}N,{mutRes.Faces}F) gap={mutRes.MaxSurfaceGapOverDiag:F4} => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 1  DeskNoteThresholdDelta      : base=({baseRes.Nodes}N,{baseRes.Faces}F) gap={baseRes.MaxSurfaceGapOverDiag:F4}, mut=({mutRes.Nodes}N,{mutRes.Faces}F) gap={mutRes.MaxSurfaceGapOverDiag:F4} => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -177,7 +237,7 @@ namespace MedialAxisPruningSpike
                 var baseRes = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowExcl, 2.5);
                 var mutRes = new MedialPruningRunner { Mutant = MutantMode.DisableCycleGuard }.EvaluateRule(ext, PruningMethod.CarriedFlowExcl, 2.5);
                 bool killed = mutRes.Betti1 < baseRes.Betti1;
-                Console.WriteLine($"  Mutant 2 DisableCycleGuard           : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}), mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 2  DisableCycleGuard           : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}), mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -188,7 +248,7 @@ namespace MedialAxisPruningSpike
                 var baseRes = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 var mutRes = new MedialPruningRunner { Mutant = MutantMode.DisableKirchhoffAccumulation }.EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 bool killed = mutRes.Nodes != baseRes.Nodes || mutRes.Faces != baseRes.Faces || mutRes.NormalizedChecksum != baseRes.NormalizedChecksum;
-                Console.WriteLine($"  Mutant 3 DisableKirchhoffAccum       : base=({baseRes.Nodes}N,{baseRes.Faces}F), mut=({mutRes.Nodes}N,{mutRes.Faces}F) => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 3  DisableKirchhoffAccum       : base=({baseRes.Nodes}N,{baseRes.Faces}F), mut=({mutRes.Nodes}N,{mutRes.Faces}F) => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -199,7 +259,7 @@ namespace MedialAxisPruningSpike
                 var baseRes = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 var mutRes = new MedialPruningRunner { Mutant = MutantMode.DisableBallClip }.EvaluateRule(ext, PruningMethod.CarriedFlowExcl, c.Delta);
                 bool killed = mutRes.Nodes != baseRes.Nodes || mutRes.Faces != baseRes.Faces || mutRes.NormalizedChecksum != baseRes.NormalizedChecksum;
-                Console.WriteLine($"  Mutant 4 DisableBallClip             : base=({baseRes.Nodes}N,{baseRes.Faces}F), mut=({mutRes.Nodes}N,{mutRes.Faces}F) => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 4  DisableBallClip             : base=({baseRes.Nodes}N,{baseRes.Faces}F), mut=({mutRes.Nodes}N,{mutRes.Faces}F) => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -214,7 +274,7 @@ namespace MedialAxisPruningSpike
                 var resA = rA.EvaluateRule(sbA.Extract(c.Mesh), PruningMethod.CarriedFlowExcl, c.Delta);
                 var resB = rB.EvaluateRule(sbB.Extract(perm), PruningMethod.CarriedFlowExcl, c.Delta);
                 bool killed = resA.NormalizedChecksum != resB.NormalizedChecksum;
-                Console.WriteLine($"  Mutant 5 DisableCanonicalSort        : clean={resA.NormalizedChecksum:X16}, perm={resB.NormalizedChecksum:X16} => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 5  DisableCanonicalSort        : clean={resA.NormalizedChecksum:X16}, perm={resB.NormalizedChecksum:X16} => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -232,7 +292,7 @@ namespace MedialAxisPruningSpike
                     mutExt = new ShrinkingBallMedialExtractor { Mutant = ShrinkingBallMutantMode.DisableBallConsolidation }.Extract(box.Mesh);
                     killed = mutExt.Nodes.Count > baseExt.Nodes.Count && mutExt.Faces.Count > baseExt.Faces.Count;
                 }
-                Console.WriteLine($"  Mutant 6 DisableBallConsolidation    : base=({baseExt.Nodes.Count}N,{baseRes.Branches}B), mut=({mutExt.Nodes.Count}N,{mutRes.Branches}B) => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 6  DisableBallConsolidation    : base=({baseExt.Nodes.Count}N,{baseRes.Branches}B), mut=({mutExt.Nodes.Count}N,{mutRes.Branches}B) => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -244,7 +304,7 @@ namespace MedialAxisPruningSpike
                 var mutExt = new ShrinkingBallMedialExtractor { Mutant = ShrinkingBallMutantMode.DisableSurfaceCrossingGuard }.Extract(c.Mesh);
                 var mutRes = new MedialPruningRunner().EvaluateRule(mutExt, PruningMethod.RawVoronoi, c.Delta);
                 bool killed = baseRes.Betti1 == 0 && mutRes.Betti1 > baseRes.Betti1;
-                Console.WriteLine($"  Mutant 7 DisableSurfaceCrossingGuard : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}), mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 7  DisableSurfaceCrossingGuard : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}), mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
@@ -257,18 +317,40 @@ namespace MedialAxisPruningSpike
                 var mutExt = new ShrinkingBallMedialExtractor { Mutant = ShrinkingBallMutantMode.Disable3SimplexCollapse }.Extract(probeMesh);
                 var mutRes = new MedialPruningRunner().EvaluateRule(mutExt, PruningMethod.RawVoronoi, box.Delta);
                 if (!(baseRes.Betti2 == 0 && mutRes.Betti2 > 0)) {
-                    // Fallback check on clean canary_unit_box_dense (contains many 3-cliques / 2-cycle bubbles too).
                     baseExt = new ShrinkingBallMedialExtractor().Extract(box.Mesh);
                     baseRes = new MedialPruningRunner().EvaluateRule(baseExt, PruningMethod.RawVoronoi, box.Delta);
                     mutExt = new ShrinkingBallMedialExtractor { Mutant = ShrinkingBallMutantMode.Disable3SimplexCollapse }.Extract(box.Mesh);
                     mutRes = new MedialPruningRunner().EvaluateRule(mutExt, PruningMethod.RawVoronoi, box.Delta);
                 }
                 bool killed = baseRes.Betti2 == 0 && mutRes.Betti2 > 0;
-                Console.WriteLine($"  Mutant 8 Disable3SimplexCollapse     : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}) F={baseExt.Faces.Count}, mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) F={mutExt.Faces.Count} => {(killed ? "KILLED" : "SURVIVED")}");
+                Console.WriteLine($"  Mutant 8  Disable3SimplexCollapse     : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}) F={baseExt.Faces.Count}, mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) F={mutExt.Faces.Count} => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
 
-            Console.WriteLine($"Round 3 mutant summary: {8 - survived}/8 KILLED\n");
+            // Mutant 9: DisableCoverageFloorGuard -> killed by canary_thin_walled_shell (CovFrac collapses from >=0.95 to <0.50).
+            {
+                var c = canaries.First(x => x.Name == "canary_thin_walled_shell");
+                var ext = new ShrinkingBallMedialExtractor().Extract(c.Mesh);
+                var baseRes = new MedialPruningRunner().EvaluateRule(ext, PruningMethod.CarriedFlowGuarded, c.Delta);
+                var mutRes = new MedialPruningRunner { Mutant = MutantMode.DisableCoverageFloorGuard }.EvaluateRule(ext, PruningMethod.CarriedFlowGuarded, c.Delta);
+                bool killed = baseRes.CoveredSurfaceFraction >= 0.95 && baseRes.Branches == 1
+                    && (mutRes.CoveredSurfaceFraction < 0.50 || mutRes.CoveredSurfaceFraction < baseRes.CoveredSurfaceFraction - 0.20 || mutRes.Branches > 5);
+                Console.WriteLine($"  Mutant 9  DisableCoverageFloorGuard   : base=(cov={100 * baseRes.CoveredSurfaceFraction:F1}%,B={baseRes.Branches}), mut=(cov={100 * mutRes.CoveredSurfaceFraction:F1}%,B={mutRes.Branches}) => {(killed ? "KILLED" : "SURVIVED")}");
+                if (!killed) survived++;
+            }
+
+            // Mutant 10: DisableInwardOrientationFix -> killed by mutant_inverted_tube (extract yields 0 nodes without normMesh flip).
+            {
+                var c = ProceduralCanaries.BuildInvertedTubeCanary();
+                var baseExt = new ShrinkingBallMedialExtractor().Extract(c.Mesh);
+                var baseRes = new MedialPruningRunner().EvaluateRule(baseExt, PruningMethod.CarriedFlowGuarded, c.Delta);
+                var mutExt = new ShrinkingBallMedialExtractor { Mutant = ShrinkingBallMutantMode.DisableInwardOrientationFix }.Extract(c.Mesh);
+                bool killed = baseExt.Nodes.Count > 0 && baseRes.CoveredSurfaceFraction >= 0.95 && mutExt.Nodes.Count == 0;
+                Console.WriteLine($"  Mutant 10 DisableInwardOrientationFix : base=(N={baseExt.Nodes.Count},cov={100 * baseRes.CoveredSurfaceFraction:F1}%), mut=(N={mutExt.Nodes.Count}) => {(killed ? "KILLED" : "SURVIVED")}");
+                if (!killed) survived++;
+            }
+
+            Console.WriteLine($"Round 4 mutant summary: {10 - survived}/10 KILLED\n");
             return survived == 0 ? 0 : 1;
         }
 

@@ -59,7 +59,7 @@ on:
       - 'mesh_ops/TerrainSlopeMap.cs'
       - 'tools/ErrorBoundAudit/range_callers.py'
       # pilot 9: the segment test and the wide bound of the Antipodal sum (antipodal_segment.py, its source contract)
-      - 'mesh_ops/ExactMeshBoolean.cs'
+      - 'mesh_ops/ExactMeshBoolean*.cs'
       - 'math/ExactLimbSigns.cs'
       - 'comp_geom/Delaunay3.cs'
       - 'mesh_generators/TwoLevelMarchingTetrahedra.cs'

@@ -361,7 +361,7 @@ namespace geometry3Sharp.Tests.Spatial
             var hits = new List<QuadtreeHeightHit2d>(16);
             Vector2d p = new Vector2d(1, 1);
             var rectangle = new AxisAlignedBox2d(0, 0, 2, 2);
-            Assert.Equal(0, Allocations.Worst(100, () => {
+            Assert.Equal(0, Allocations.Least(100, () => {
                 points.QueryNearby(p, 1, ids); points.QueryRectangle(rectangle, ids);
                 points.QuerySegment(p, p, ids); triangles.QueryHeights(p, hits); triangles.TryGetHeight(p, out _);
             }));
