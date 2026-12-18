@@ -4,7 +4,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <Optimize>true</Optimize>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(G3Assembly)' == ''">
     <ProjectReference Include="../../geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(G3Assembly)' != ''">
+    <Reference Include="geometry3Sharp">
+      <HintPath>$(G3Assembly)</HintPath>
+    </Reference>
   </ItemGroup>
 </Project>

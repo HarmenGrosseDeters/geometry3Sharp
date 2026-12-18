@@ -91,6 +91,7 @@ namespace g3
         internal long WorkRouteEndpointFastHits;
         internal long WorkPixelTreeFallbacks;
         internal long WorkPixelTreeNodeVisits;
+        internal long WorkChangedChainsR2Plus;
 
         internal static void DecomposeLong(double v, out long m, out int e)
         {
@@ -971,6 +972,12 @@ namespace g3
             return new PixelTree(pts, nodes, nodeCount);
         }
 
+        internal static int BuildPixelTreeNodeCountForTests((long x, long y)[] pts)
+        {
+            long fallbacks = 0;
+            return BuildPixelTree(pts, ref fallbacks).NodeCount;
+        }
+
         /// <summary> snap rounding: builds a flat balanced 2D k-d tree over the full hot pixel set </summary>
         void IndexHot()
         {
@@ -1034,11 +1041,13 @@ namespace g3
                 MergeSortPixels(pts, tmp, lo, hi, axis);
                 mid = lo + (len >> 1);
             } else {
-                // Every PixelTree caller (IndexHot, IndexDeltaHot, Restore) supplies distinct (x, y) pixels, so len > 16
-                // guarantees span = max(spanX, spanY) >= 1, whence min <= pivot < max and lo < mid < hi strictly.
+                // min <= pivot guarantees PartitionPixels advances at least the minimum element (mid >= lo + 1 > lo).
+                // For distinct pixels len > 16 implies span >= 1 and mid < hi; fall back to midpoint split if duplicates
+                // ever produce span == 0 (mid == hi) so lo < mid < hi holds unconditionally without reading pts[hi].
                 ulong span = axis == 0 ? spanX : spanY;
                 long pivot = axis == 0 ? unchecked(minX + (long)(span >> 1)) : unchecked(minY + (long)(span >> 1));
                 mid = PartitionPixels(pts, axis, pivot, lo, hi);
+                if (mid == hi) mid = lo + (len >> 1);
             }
             int left = BuildPixelNode(pts, ref tmp, nodes, ref nodeCount, lo, mid, depth + 1, ref fallbacks);
             int right = BuildPixelNode(pts, ref tmp, nodes, ref nodeCount, mid, hi, depth + 1, ref fallbacks);
@@ -1410,6 +1419,7 @@ namespace g3
             for (int c = 0; c < chains.Count; ++c) {
                 var ch = chains[c];
                 if ((c & 255) == 0) cancel.ThrowIfCancellationRequested();
+                if (incremental && chainChanged[c]) ++WorkChangedChainsR2Plus;
                 bool queryFull = !incremental || chainChanged[c] || prevRoundCritical[c];
                 for (int e = 0; e + 1 < ch.Count; ++e) {
                     var p = ch[e]; var q = ch[e + 1];

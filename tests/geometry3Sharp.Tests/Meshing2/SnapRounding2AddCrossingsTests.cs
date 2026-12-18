@@ -366,16 +366,21 @@ namespace geometry3Sharp.Tests
                 SnapRounding2.ApplyWithCrossingOptions(decInput, wDec, disableFastAddCrossings: true),
                 SnapRounding2.Apply(decInput, wDec));
 
-            // Exact 2^40 boundary and extreme |v / w| > long.MaxValue (kills SafePixelRatio removal, which would OverflowException in PixelExact)
+            // Exact 2^40 boundary and extreme |v / w| > long.MaxValue (kills SafePixelRatio removal and Mutant K raising SafePixelRatio >= 2^40 - 1)
             long limit = 1L << 40;
             foreach (long k in new[] { limit - 1, -(limit - 1), limit - 2, -(limit - 2) }) {
                 var okIn = new ConstrainedMesh2Input();
                 okIn.Points.Add(new Vector2d(k, 0.0));
                 okIn.Points.Add(new Vector2d(k > 0 ? k - 1 : k + 1, 1.0));
                 okIn.Segments.Add(new Mesh2Segment(0, 1));
-                AssertBitIdentical(
-                    SnapRounding2.ApplyWithCrossingOptions(okIn, 1.0, disableFastAddCrossings: true),
-                    SnapRounding2.Apply(okIn, 1.0));
+                var okSlow = SnapRounding2.ApplyWithCrossingOptions(okIn, 1.0, disableFastAddCrossings: true);
+                var okFast = SnapRounding2.Apply(okIn, 1.0);
+                AssertBitIdentical(okSlow, okFast);
+                // SafePixelRatio = 2^40 - 2 (strict <):
+                //  - |k| == limit - 1: both x coordinates (limit - 1, limit - 2) fall back -> only y = 0, 1 hit fast (2L)
+                //  - |k| == limit - 2: limit - 2 falls back while limit - 3 hits fast -> 3L fast hits
+                long expectedFastHits = Math.Abs(k) == limit - 1 ? 2L : 3L;
+                Assert.Equal(expectedFastHits, okFast.WorkCtorPixelFastHits);
             }
             foreach (double badCoord in new[] { (double)limit, -(double)limit, (double)(limit - 1) + 0.5, -(double)limit + 0.4, 1e30, -1e30 }) {
                 var badIn = new ConstrainedMesh2Input();

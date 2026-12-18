@@ -127,14 +127,16 @@ namespace SnapRoundingRouteEndpointBenchmark
 
         static void BenchCase(string name, ConstrainedMesh2Input inp, double w, int reps)
         {
-            // Warmup both paths
-            object wBase = ApplyOptMethod.Invoke(null, new object[] { inp, w, true, CancellationToken.None, -1 });
+            // Warmup both paths (when loaded against a base assembly via -p:G3Assembly=..., ApplyOptMethod / FastHitsField are null)
             object wFast = ApplyMethod.Invoke(null, new object[] { inp, w, CancellationToken.None, -1 });
+            object wBase = ApplyOptMethod != null
+                ? ApplyOptMethod.Invoke(null, new object[] { inp, w, true, CancellationToken.None, -1 })
+                : wFast;
             ulong hBase = Hash(wBase);
             ulong hFast = Hash(wFast);
             if (hBase != hFast)
                 throw new InvalidOperationException($"{name}: hash mismatch {hBase:X16} vs {hFast:X16}");
-            long fastHits = (long)FastHitsField.GetValue(wFast);
+            long fastHits = FastHitsField != null ? (long)FastHitsField.GetValue(wFast) : 0L;
 
             var baseMs = new List<double>(reps);
             var fastMs = new List<double>(reps);
@@ -143,34 +145,20 @@ namespace SnapRoundingRouteEndpointBenchmark
             var sw = new Stopwatch();
             for (int r = 0; r < reps; ++r) {
                 bool fastFirst = (r & 1) == 1;
-                if (fastFirst) {
+                for (int step = 0; step < 2; ++step) {
+                    bool runFast = (step == 0) == fastFirst;
                     long b0 = GC.GetAllocatedBytesForCurrentThread();
                     sw.Restart();
-                    ApplyMethod.Invoke(null, new object[] { inp, w, CancellationToken.None, -1 });
+                    object sr = runFast || ApplyOptMethod == null
+                        ? ApplyMethod.Invoke(null, new object[] { inp, w, CancellationToken.None, -1 })
+                        : ApplyOptMethod.Invoke(null, new object[] { inp, w, true, CancellationToken.None, -1 });
                     sw.Stop();
-                    fastMs.Add(sw.Elapsed.TotalMilliseconds);
-                    fastKb.Add((GC.GetAllocatedBytesForCurrentThread() - b0) / 1024.0);
-
-                    b0 = GC.GetAllocatedBytesForCurrentThread();
-                    sw.Restart();
-                    ApplyOptMethod.Invoke(null, new object[] { inp, w, true, CancellationToken.None, -1 });
-                    sw.Stop();
-                    baseMs.Add(sw.Elapsed.TotalMilliseconds);
-                    baseKb.Add((GC.GetAllocatedBytesForCurrentThread() - b0) / 1024.0);
-                } else {
-                    long b0 = GC.GetAllocatedBytesForCurrentThread();
-                    sw.Restart();
-                    ApplyOptMethod.Invoke(null, new object[] { inp, w, true, CancellationToken.None, -1 });
-                    sw.Stop();
-                    baseMs.Add(sw.Elapsed.TotalMilliseconds);
-                    baseKb.Add((GC.GetAllocatedBytesForCurrentThread() - b0) / 1024.0);
-
-                    b0 = GC.GetAllocatedBytesForCurrentThread();
-                    sw.Restart();
-                    ApplyMethod.Invoke(null, new object[] { inp, w, CancellationToken.None, -1 });
-                    sw.Stop();
-                    fastMs.Add(sw.Elapsed.TotalMilliseconds);
-                    fastKb.Add((GC.GetAllocatedBytesForCurrentThread() - b0) / 1024.0);
+                    double elapsedMs = sw.Elapsed.TotalMilliseconds;
+                    double allocKb = (GC.GetAllocatedBytesForCurrentThread() - b0) / 1024.0;
+                    if (Hash(sr) != hFast)
+                        throw new InvalidOperationException($"{name}: non-deterministic hash");
+                    if (runFast) { fastMs.Add(elapsedMs); fastKb.Add(allocKb); }
+                    else { baseMs.Add(elapsedMs); baseKb.Add(allocKb); }
                 }
             }
 
@@ -179,7 +167,7 @@ namespace SnapRoundingRouteEndpointBenchmark
             double dMs = 100.0 * (mf - mb) / mb;
             double dKb = 100.0 * (kf - kb) / kb;
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "| `{0}` | `{1:F2}` | `{2:F2}` | **`{3:+0.0;-0.0}%`** | `{4:F1}` | `{5:F1}` | **`{6:+0.0;-0.0}%`** | `{7:N0}` | `{8:X16}` (exact match) |",
+                "| `{0}` | `{1:F2}` | `{2:F2}` | **`{3:+0.0;-0.0;0.0}%`** | `{4:F1}` | `{5:F1}` | **`{6:+0.0;-0.0;0.0}%`** | `{7:N0}` | `{8:X16}` (exact match) |",
                 name, mb, mf, dMs, kb, kf, dKb, fastHits, hFast));
         }
 

@@ -132,11 +132,9 @@ Measured with `benchmarks/RealData2DBenchmark` (`dotnet benchmarks/RealData2DBen
 | SnapRounding2 | `ae860b86` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 | 46.6 | 199.9 | 649.7 | 231.4 |
 | SnapRounding2 | Final | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 | **40.3** | **194.7** | **581.1** | **211.6** |
 
-In a separate external local two-assembly Thingi10K harness running `SnapRounding2.Apply` alone (`5,530` calls against `origin/master` `ae860b86`, excluding oracle overhead):
-- **Total wall time:** `43.844 s -> 38.319 s` (**`-12.60%`**), `5,530 / 5,530` bit-identical (`0` mismatches, `0` exceptions).
-- **Percentiles:** median `1.655 -> 1.352 ms` (**`-18.3%`**), P90 `14.251 -> 11.806 ms` (**`-17.2%`**), P99 `112.596 -> 89.573 ms` (**`-20.4%`**).
-- **Idle BenchmarkDotNet `[MemoryDiagnoser]` (`ae860b86` -> Final, external local two-assembly Thingi10K harness):** `RealSlices_6` `938.64 -> 708.92 ms` (**`-24.5%`**, `Alloc Ratio 0.92`), `RealSilhouettes_7` `1,646.41 -> 1,480.72 ms` (**`-10.1%`**), `RealSuite_13` `2,549.27 -> 2,242.69 ms` (**`-12.0%`**, `Alloc Ratio 0.96`), `Proc_StackedRings_12k` `78.55 -> 64.20 ms` (**`-18.3%`**), `Proc_CrossingGrid_4k` `70.08 -> 59.39 ms` (**`-15.3%`**), `Canary` `274.2 -> 286.0 us` (`Alloc Ratio 0.98`). See [SnapRoundingRouteEndpointBenchmark](../../benchmarks/SnapRoundingRouteEndpointBenchmark/README.md).
-- Across the full #2743 sequence (#2859 + #2885 + final pass), `RealData2DBenchmark` `SnapRounding2` total time fell from `254.5 s` (`49.9 ms` median, `1,064.8 ms` max) to `211.6 s` (`40.3 ms` median, `581.1 ms` max), with `snap_slice_bin_fine` median dropping `44.6 -> 26.1 ms` (`-41.5%`) in the final pass alone.
+In a separate external local two-assembly Thingi10K exactness check running `SnapRounding2.Apply` across all 350 models (`5,530` calls against `origin/master` `ae860b86`):
+- **Bit-identity:** `5,530 / 5,530` exact match (`0` mismatches, `0` exceptions).
+- **Timing confirmation:** cross-assembly speedup numbers (local Thingi10K and BenchmarkDotNet runs) are withheld until confirmed on the GitHub runner A/B workflow at the pushed PR head. See [SnapRoundingRouteEndpointBenchmark](../../benchmarks/SnapRoundingRouteEndpointBenchmark/README.md) for the procedural benchmark supporting `-p:G3Assembly=<path>`.
 
 ### Evaluated and Killed `Clipper2` Levers (Pre-Registered Kill Rules Honored)
 

@@ -156,6 +156,11 @@ namespace geometry3Sharp.Tests
             Assert.True(fast.Rounds >= 2, $"Expected multi-round SRR to test incremental ka==kb path, got Rounds={fast.Rounds}");
             Assert.Equal(7L, fast.WorkRouteEndpointFastHits);
             Assert.Equal(0L, fast.WorkPixelTreeFallbacks);
+            // Kills Mutant J/E (setting chainChanged[segIdx] = true on ka == kb in an incremental round) and verifies R2+ work parity.
+            Assert.Equal(slow.WorkReroutedSegmentsR2Plus, fast.WorkReroutedSegmentsR2Plus);
+            Assert.Equal(slow.WorkChangedChainsR2Plus, fast.WorkChangedChainsR2Plus);
+            Assert.Equal(slow.WorkCriticalFullTreeQueries, fast.WorkCriticalFullTreeQueries);
+            Assert.Equal(slow.WorkCriticalDeltaTreeQueries, fast.WorkCriticalDeltaTreeQueries);
 
             // Also verify non-incremental multi-round parity (DisableIncrementalForTests=true), including WorkReroutedSegmentsR2Plus
             // inside both the ka == kb (markers 1..6) and qCount == 2 (marker 7) branches.
@@ -485,6 +490,17 @@ namespace geometry3Sharp.Tests
                 hashes[i] = HashResult(SnapRounding2.Apply(baseInput, baseW));
             });
             for (int i = 0; i < hashes.Length; ++i) Assert.Equal(refHash, hashes[i]);
+        }
+
+        [Fact]
+        public void BuildPixelNode_DuplicatePixels_FallsBackToMedianWithoutOutOfRange()
+        {
+            // Defense-in-depth pin for Review Finding 1: if duplicate pixels ever reach BuildPixelNode,
+            // span == 0 produces mid == hi and must fall back to lo + (len >> 1) without reading pts[hi].
+            var dupes = new (long x, long y)[40];
+            for (int i = 0; i < dupes.Length; ++i) dupes[i] = (7L, -3L);
+            int nodes = SnapRounding2.BuildPixelTreeNodeCountForTests(dupes);
+            Assert.Equal(7, nodes);
         }
     }
 }
