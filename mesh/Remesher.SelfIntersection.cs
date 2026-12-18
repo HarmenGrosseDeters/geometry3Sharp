@@ -1,0 +1,439 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections;
+using System.Diagnostics;
+
+namespace g3 {
+	public partial class Remesher
+    {
+        // PreventSelfIntersections: the current triangles by grid cell, valid while mesh.Timestamp == gridTimestamp
+        TriangleHashGrid triangleGrid;
+        int gridTimestamp = -1;
+        readonly HashSet<int> gridChangedTris = new HashSet<int>();
+        readonly List<Index3i> gridNewIds = new List<Index3i>();
+        readonly List<Triangle3d> gridNewTris = new List<Triangle3d>();
+
+        /// <summary> PreventSelfIntersections: (re)build the triangle grid if the mesh changed since it was updated </summary>
+        protected void ensure_triangle_grid()
+        {
+            if (triangleGrid != null && gridTimestamp == mesh.Timestamp)
+                return;
+            // cells of about the target edge length (the triangles the remesher creates), but not below the mean edge
+            // of the mesh and not above twice it (relative values only: scale invariant). A cell far above the
+            // triangles holds hundreds of them that every query visits (a thin tube with a wall-thickness sizing
+            // field, target 0.8 but edges of 0.05: 3.6 s to 2.1 s); the queries' answers do not depend on the cell
+            // size, and a triangle larger than 16 cells goes to a coarser level of the grid.
+            double sum = 0; int n = 0;
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i ev = mesh.GetEdgeV(eid);
+                sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)); n++;
+            }
+            double mean = sum / Math.Max(1, n);
+            double cell = Math.Max(mean, Math.Min(MaxEdgeLength, 2 * mean));
+            if (!(cell > 0) || double.IsInfinity(cell))
+                cell = Math.Max(mesh.CachedBounds.MaxDim, double.Epsilon);
+            triangleGrid = new TriangleHashGrid(mesh.CachedBounds.Min, cell);
+            foreach (int tid in mesh.TriangleIndices())
+                triangleGrid.Insert(tid, triangle_box(tid));
+            gridTimestamp = mesh.Timestamp;
+        }
+
+        AxisAlignedBox3d triangle_box(int tid)
+        {
+            Vector3d p0 = Vector3d.Zero, p1 = Vector3d.Zero, p2 = Vector3d.Zero;
+            mesh.GetTriVertices(tid, ref p0, ref p1, ref p2);
+            var box = new AxisAlignedBox3d(p0); box.Contain(p1); box.Contain(p2);
+            return box;
+        }
+
+        // re-insert the triangles (their boxes changed), and the grid is up to date again
+        void update_triangle_grid(int t0, int t1 = DMesh3.InvalidID)
+        {
+            foreach (int tid in new[] { t0, t1 }) {
+                if (tid == DMesh3.InvalidID) continue;
+                triangleGrid.Remove(tid);
+                if (mesh.IsTriangle(tid))
+                    triangleGrid.Insert(tid, triangle_box(tid));
+            }
+            gridTimestamp = mesh.Timestamp;
+        }
+
+        void update_triangle_grid_around(int vID)
+        {
+            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+                triangleGrid.Remove(tid);
+                triangleGrid.Insert(tid, triangle_box(tid));
+            }
+            gridTimestamp = mesh.Timestamp;
+        }
+
+        // after a collapse to vKeep: the triangles of the old one-rings (in gridChangedTris) are gone or changed
+        void update_triangle_grid_after_collapse(int vKeep)
+        {
+            foreach (int tid in gridChangedTris)
+                triangleGrid.Remove(tid);
+            update_triangle_grid_around(vKeep);
+        }
+
+        // triangle A (vertex ids ia) intersects a triangle of the grid that is not in exclude (beyond shared vertices
+        // or edges). Calls hit for each one if given, else stops at the first; skips the triangles for which skip is true
+        bool intersects_grid(Index3i ia, ref Triangle3d A, HashSet<int> exclude, Action<int> hit = null, Func<int, bool> skip = null)
+        {
+            AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+            bool found = false;
+            Triangle3d tri = A;
+            triangleGrid.Query(box, (tc) => {
+                // (Query compares closed boxes; AxisAlignedBox3d.Intersects is open and misses the flat boxes of
+                // coplanar triangles on an axis plane)
+                if ((found && hit == null) || (exclude != null && exclude.Contains(tc)) || mesh.IsTriangle(tc) == false)
+                    return;
+                if (skip != null && skip(tc))
+                    return;
+                Index3i ic = mesh.GetTriangle(tc);
+                Triangle3d C = new Triangle3d(mesh.GetVertex(ic.a), mesh.GetVertex(ic.b), mesh.GetVertex(ic.c));
+                if (ExactTriangleIntersection.IsDegenerate(ref C))
+                    return;
+                if (countGuardWork) GuardWork++;
+                if (pair_intersects(ia, ref tri, ic, ref C)) {
+                    found = true;
+                    hit?.Invoke(tc);
+                }
+            });
+            return found;
+        }
+
+        // ExactTriangleIntersection.IntersectsBeyondShared (the same answer). First TriangleTriangleFilter (with the plane
+        // sides of neighbours in Orient3d's filter, BeyondSharedNeighbours, which decide most neighbours on curved surfaces), which decides
+        // the pairs a projection onto an axis plane settles (nearly coplanar neighbours, triangles in one axis plane)
+        // with Orient2d alone; then an exact shortcut for the common case of neighbours that share one vertex s: if the
+        // other two corners of one triangle lie strictly on the same side of the other's plane, it meets that plane only
+        // at s, so the pair meets only at s
+        internal static bool pair_intersects(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
+        {
+            // (neighbours on a curved surface: the plane sides in Orient3d's filter decide most of them first)
+            int filtered = TriangleTriangleFilter.BeyondSharedNeighbours(ia, ref A, ib, ref B);
+            if (filtered != TriangleTriangleFilter.Undecided)
+                return filtered == TriangleTriangleFilter.Intersecting;
+            int nShared = 0, sa = -1, sb = -1;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    if (ia[i] == ib[j]) { nShared++; sa = i; sb = j; }
+            if (nShared == 1) {
+                if (beyond_plane(ref A, sa, B[(sb + 1) % 3], B[(sb + 2) % 3]) || beyond_plane(ref B, sb, A[(sa + 1) % 3], A[(sa + 2) % 3]))
+                    return false;
+            }
+            return ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B);
+        }
+
+        // u and w strictly on the same side of the plane of T (s: the index of the shared corner, the plane's origin)
+        static bool beyond_plane(ref Triangle3d T, int s, Vector3d u, Vector3d w)
+        {
+            Vector3d o = T[s], p = T[(s + 1) % 3], q = T[(s + 2) % 3];
+            int su = ExactPredicates.Orient3d(o, p, q, u);
+            if (su == 0)
+                return false;
+            int sw = ExactPredicates.Orient3d(o, p, q, w);
+            return su * sw > 0;
+        }
+
+        // the new triangles (gridNewIds, gridNewTris) intersect each other or a triangle outside gridChangedTris
+        bool new_triangles_intersect()
+        {
+            countGuardWork = true;        // (the edge operations are serial: the count is deterministic)
+            try {
+                for (int i = 0; i < gridNewTris.Count; ++i) {
+                    Triangle3d A = gridNewTris[i];
+                    Index3i ia = gridNewIds[i];
+                    for (int j = i + 1; j < gridNewTris.Count; ++j) {
+                        Triangle3d B = gridNewTris[j];
+                        GuardWork++;
+                        if (pair_intersects(ia, ref A, gridNewIds[j], ref B))
+                            return true;
+                    }
+                    if (intersects_grid(ia, ref A, gridChangedTris))
+                        return true;
+                }
+                return false;
+            } finally { countGuardWork = false; }
+        }
+
+        void add_new_triangle(Index3i ids, Vector3d p0, Vector3d p1, Vector3d p2)
+        {
+            var tri = new Triangle3d(p0, p1, p2);
+            if (ExactTriangleIntersection.IsDegenerate(ref tri))
+                return;         // touches nothing beyond its edges (skipped by the metric too)
+            gridNewIds.Add(ids); gridNewTris.Add(tri);
+        }
+
+        /// <summary>
+        /// PreventSelfIntersections: the triangles around a and b after collapsing edge [a,b] to vKeep at newPos
+        /// intersect each other or a triangle outside the two one-rings
+        /// </summary>
+        protected bool collapse_creates_intersection(int a, int b, int vKeep, Vector3d newPos)
+        {
+            gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
+            foreach (int tid in mesh.VtxTrianglesItr(a)) gridChangedTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesItr(b)) gridChangedTris.Add(tid);
+            foreach (int tid in gridChangedTris) {
+                Index3i t = mesh.GetTriangle(tid);
+                bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
+                if (hasA && hasB)
+                    continue;       // removed by the collapse
+                Index3i nt = t;
+                for (int k = 0; k < 3; ++k)
+                    if (nt[k] == a || nt[k] == b) nt[k] = vKeep;
+                add_new_triangle(nt, nt.a == vKeep ? newPos : mesh.GetVertex(nt.a), nt.b == vKeep ? newPos : mesh.GetVertex(nt.b),
+                    nt.c == vKeep ? newPos : mesh.GetVertex(nt.c));
+            }
+            return new_triangles_intersect();
+        }
+
+        /// <summary>
+        /// PreventSelfIntersections: the triangles [c,d,b] and [d,c,a] after flipping edge [a,b] (triangles t0, t1)
+        /// intersect each other or another triangle
+        /// </summary>
+        protected bool flip_creates_intersection(int a, int b, int c, int d, int t0, int t1)
+        {
+            gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
+            gridChangedTris.Add(t0); gridChangedTris.Add(t1);
+            add_new_triangle(new Index3i(c, d, b), mesh.GetVertex(c), mesh.GetVertex(d), mesh.GetVertex(b));
+            add_new_triangle(new Index3i(d, c, a), mesh.GetVertex(d), mesh.GetVertex(c), mesh.GetVertex(a));
+            return new_triangles_intersect();
+        }
+
+        bool split_creates_intersection_counted(int a, int b, int c, int d, int t0, int t1)
+        {
+            if (split_creates_intersection(a, b, c, d, t0, t1) == false)
+                return false;
+            SelfIntersectionsRejected++;
+            return true;
+        }
+
+        /// <summary>
+        /// PreventSelfIntersections: the triangles after splitting edge [a,b] (triangles t0, t1, opposite vertices c,
+        /// d; d invalid at the boundary) at its midpoint intersect each other or another triangle. They lie in the
+        /// old ones, but a triangle that touched an old one only at a or b (allowed: a shared vertex) can meet a new
+        /// one elsewhere (eg one folded onto the edge near a), and the rounded midpoint is not exactly on the edge.
+        /// </summary>
+        protected bool split_creates_intersection(int a, int b, int c, int d, int t0, int t1)
+        {
+            gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
+            gridChangedTris.Add(t0);
+            if (t1 != DMesh3.InvalidID) gridChangedTris.Add(t1);
+            Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c);
+            Vector3d vM = Vector3d.Lerp(vA, vB, 0.5);      // as DMesh3.SplitEdge
+            const int m = -2;       // the new vertex: an id no triangle has
+            add_new_triangle(new Index3i(a, m, c), vA, vM, vC);
+            add_new_triangle(new Index3i(m, b, c), vM, vB, vC);
+            if (d != DMesh3.InvalidID) {
+                Vector3d vD = mesh.GetVertex(d);
+                add_new_triangle(new Index3i(b, m, d), vB, vM, vD);
+                add_new_triangle(new Index3i(m, a, d), vM, vA, vD);
+            }
+            return new_triangles_intersect();
+        }
+
+        // PreventSelfIntersections: after a split, vNew (created at vMid) may have been projected onto its constraint
+        // target; it goes back to vMid if its triangles then intersect another one
+        void check_split_vertex(int vNew, Vector3d vMid)
+        {
+            update_triangle_grid_around(vNew);
+            if (mesh.GetVertex(vNew) == vMid)
+                return;     // the new triangles lie in the old ones
+            gridChangedTris.Clear(); gridNewIds.Clear(); gridNewTris.Clear();
+            foreach (int tid in mesh.VtxTrianglesItr(vNew)) {
+                gridChangedTris.Add(tid);
+                Index3i t = mesh.GetTriangle(tid);
+                add_new_triangle(t, mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c));
+            }
+            if (new_triangles_intersect()) {
+                SelfIntersectionsRejected++;
+                mesh.SetVertex(vNew, vMid);
+                update_triangle_grid_around(vNew);
+            }
+        }
+
+        // PreventSelfIntersections, buffered passes: apply the moves (vModifiedV, vBufferV), then revert the moves of
+        // both triangles of every intersecting pair with a moved vertex until there is none. The first round (all
+        // triangles at a moved vertex) runs in parallel over an AABB tree, the later ones (around the reverted
+        // vertices) over the grid; each round collects a set of vertices to revert, so the result does not depend on
+        // the order or the thread timing. The grid is up to date afterwards.
+        void apply_moves_without_intersections(bool bParallel)
+        {
+            int NV = mesh.MaxVertexID;
+            var oldPos = new Dictionary<int, Vector3d>();
+            for (int vid = 0; vid < NV; ++vid) {
+                if (vModifiedV[vid] && mesh.IsVertex(vid)) {
+                    oldPos[vid] = mesh.GetVertex(vid);
+                    mesh.SetVertex(vid, vBufferV[vid]);
+                }
+            }
+            if (oldPos.Count == 0)
+                return;
+            triangleGrid = null;
+            var dirty = new IdBitSet(mesh.MaxTriangleID);
+            foreach (int vid in oldPos.Keys)
+                foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    dirty.Add(tid);
+            var revert = new IdBitSet(mesh.MaxVertexID);
+            bool is_moved(int vid) { return vModifiedV[vid]; }
+            void revert_moved_of(int tid) {
+                Index3i t = mesh.GetTriangle(tid);
+                if (is_moved(t.a)) revert.Add(t.a);
+                if (is_moved(t.b)) revert.Add(t.b);
+                if (is_moved(t.c)) revert.Add(t.c);
+            }
+            first_round_reverts(dirty, revert, bParallel);
+            dirty.Clear();
+            foreach (int vid in revert) {
+                vModifiedV[vid] = false;
+                mesh.SetVertex(vid, oldPos[vid]);
+                SelfIntersectionsRejected++;
+                OnVertexMoveRejected(vid);
+            }
+            ensure_triangle_grid();     // after the first reverts: the later rounds use it
+            foreach (int vid in revert)
+                foreach (int tid in mesh.VtxTrianglesItr(vid))
+                    dirty.Add(tid);
+            while (dirty.Count > 0) {
+                revert.Clear();
+                foreach (int tid in dirty) {
+                    if (mesh.IsTriangle(tid) == false)
+                        continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    Triangle3d A = new Triangle3d(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c));
+                    bool aMoved = is_moved(t.a) || is_moved(t.b) || is_moved(t.c);
+                    int self = tid;
+                    // MaxDeviation: the band, checked by revert_band_leaving_moves on the moves before these reverts (before
+                    // the degenerate skip: a degenerate triangle can still leave the band)
+                    if (aMoved && MaxDeviation > 0 && leaves_band_now(tid)) {
+                        revert_moved_of(self);
+                        continue;
+                    }
+                    if (ExactTriangleIntersection.IsDegenerate(ref A))
+                        continue;
+                    // PreventNormalFlips / MinTriangleQuality: revert_flipping_moves checked all moves together; with some of
+                    // them reverted the mix around a reverted vertex was not checked (a triangle with one move kept and one reverted)
+                    if (aMoved && (PreventNormalFlips || MinTriangleQuality > 0) && flipped_against_before(tid, oldPos)) {
+                        revert_moved_of(self);
+                        continue;
+                    }
+                    // a pair of two dirty triangles is tested once, from the lower id (the positions do not change
+                    // within the round)
+                    intersects_grid(t, ref A, null, (tc) => {
+                        if (tc == self)
+                            return;
+                        Index3i u = mesh.GetTriangle(tc);
+                        bool uMoved = is_moved(u.a) || is_moved(u.b) || is_moved(u.c);
+                        if (aMoved == false && uMoved == false)
+                            return;     // both as before the pass
+                        revert_moved_of(self);
+                        revert_moved_of(tc);
+                    }, (tc) => tc < self && dirty.Contains(tc));
+                }
+                dirty.Clear();
+                foreach (int vid in revert) {
+                    vModifiedV[vid] = false;
+                    mesh.SetVertex(vid, oldPos[vid]);
+                    SelfIntersectionsRejected++;
+                    OnVertexMoveRejected(vid);
+                }
+                foreach (int vid in revert) {
+                    update_triangle_grid_around(vid);
+                    foreach (int tid in mesh.VtxTrianglesItr(vid))
+                        dirty.Add(tid);
+                }
+            }
+            gridTimestamp = mesh.Timestamp;
+        }
+
+        // apply_moves_without_intersections with MinTriangleQuality: triangle tid (some vertex still moved) faces against
+        // its orientation before the pass (positions in before for the moved vertices), as revert_flipping_moves
+        // decides it: a triangle that was not flat must not flip, a flat one that is no longer flat must face the way its
+        // (not flat) neighbours did
+        bool flipped_against_before(int tid, Dictionary<int, Vector3d> before)
+        {
+            Vector3d pos_before(int v) { Vector3d p; return before.TryGetValue(v, out p) ? p : mesh.GetVertex(v); }
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = pos_before(t.a), b = pos_before(t.b), c = pos_before(t.c);
+            Vector3d na = mesh.GetVertex(t.a), nb = mesh.GetVertex(t.b), nc = mesh.GetVertex(t.c);
+            Vector3d n0 = (b - a).Cross(c - a);
+            if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality) {
+                if (TriangleQuality(ref na, ref nb, ref nc) < DegenerateFlipQuality)
+                    return false;
+                n0 = Vector3d.Zero;
+                Index3i nbrs = mesh.GetTriNeighbourTris(tid);
+                for (int k = 0; k < 3; ++k) {
+                    if (nbrs[k] == DMesh3.InvalidID) continue;
+                    Index3i u = mesh.GetTriangle(nbrs[k]);
+                    Vector3d p = pos_before(u.a), q = pos_before(u.b), r = pos_before(u.c);
+                    if (TriangleQuality(ref p, ref q, ref r) >= DegenerateFlipQuality)
+                        n0 += (q - p).Cross(r - p);
+                }
+            }
+            return !((nb - na).Cross(nc - na).Dot(n0) > 0);
+        }
+
+        // the first round of apply_moves_without_intersections: the moved vertices of both triangles of every
+        // intersecting pair of a triangle in dirty with any other one, where one of the two has a moved vertex
+        void first_round_reverts(IdBitSet dirty, IdBitSet revert, bool bParallel)
+        {
+            var tree = new DMeshAABBTree3(mesh, true);
+            int[] tris = dirty.ToArray();
+            bool[] isDirty = new bool[mesh.MaxTriangleID];
+            foreach (int tid in tris)
+                isDirty[tid] = true;
+            bool moved(Index3i t) { return vModifiedV[t.a] || vModifiedV[t.b] || vModifiedV[t.c]; }
+            var hits = new List<int>[tris.Length];
+            Action<int> test = (k) => {
+                int ta = tris[k];
+                if (mesh.IsTriangle(ta) == false)
+                    return;
+                Index3i ia = mesh.GetTriangle(ta);
+                Triangle3d A = new Triangle3d(mesh.GetVertex(ia.a), mesh.GetVertex(ia.b), mesh.GetVertex(ia.c));
+                if (ExactTriangleIntersection.IsDegenerate(ref A))
+                    return;
+                bool aMoved = moved(ia);
+                AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+                List<int> local = null;
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                    // closed boxes (AxisAlignedBox3d.Intersects is open: flat boxes of axis-plane triangles)
+                    NextBoxDF = (b, depth) => !(b.Max.x < box.Min.x || b.Min.x > box.Max.x || b.Max.y < box.Min.y || b.Min.y > box.Max.y
+                        || b.Max.z < box.Min.z || b.Min.z > box.Max.z),
+                    NextTriangleF = (tb) => {
+                        if (tb == ta || (tb < ta && isDirty[tb]))
+                            return;         // a pair of two dirty triangles once, from the lower id
+                        Index3i ib = mesh.GetTriangle(tb);
+                        if (aMoved == false && moved(ib) == false)
+                            return;         // both as before the pass
+                        Triangle3d B = new Triangle3d(mesh.GetVertex(ib.a), mesh.GetVertex(ib.b), mesh.GetVertex(ib.c));
+                        if (ExactTriangleIntersection.IsDegenerate(ref B))
+                            return;
+                        if (pair_intersects(ia, ref A, ib, ref B)) {
+                            if (local == null) local = new List<int>();
+                            local.Add(tb);
+                        }
+                    }
+                });
+                hits[k] = local;
+            };
+            if (bParallel)
+                gParallel.ForEach(Interval1i.Range(tris.Length), test);
+            else
+                for (int k = 0; k < tris.Length; ++k) test(k);
+            void revert_moved(int tid) {
+                Index3i t = mesh.GetTriangle(tid);
+                if (vModifiedV[t.a]) revert.Add(t.a);
+                if (vModifiedV[t.b]) revert.Add(t.b);
+                if (vModifiedV[t.c]) revert.Add(t.c);
+            }
+            for (int k = 0; k < tris.Length; ++k) {
+                if (hits[k] == null)
+                    continue;
+                revert_moved(tris[k]);
+                foreach (int tb in hits[k])
+                    revert_moved(tb);
+            }
+        }
+    }
+}
