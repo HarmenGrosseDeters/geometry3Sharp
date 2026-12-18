@@ -61,7 +61,7 @@ namespace LigniteDesktop
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
             Deactivated += (_, __) => Viewport.ClearKeys();
-            Closed += (_, __) => { _simWorker?.Dispose(); _cutAtlasWorker?.Dispose(); _mcp?.Dispose(); };
+            Closed += (_, __) => { _mcp?.Dispose(); _simWorker?.Dispose(); _cutAtlasWorker?.Dispose(); };
             RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
             bool mcpOk = _mcp.TryStart();
@@ -934,9 +934,12 @@ namespace LigniteDesktop
                     ApplyOverlaySnapshotToViewport(ov);
                 }
 
-                // Apply latest batched UV-atlas exact-cut snapshot from CutAtlasWorker (non-blocking volatile read)
+                // Apply latest batched UV-atlas exact-cut snapshot from CutAtlasWorker (non-blocking volatile read, epoch-checked)
                 var cutSnap = _cutAtlasWorker?.LatestSnapshot;
-                if (cutSnap != null && cutSnap.Version > _appliedCutAtlasVersion) {
+                long curAtlasEpoch = _cutAtlasWorker?.Epoch ?? -1;
+                if (cutSnap != null && cutSnap.Epoch == curAtlasEpoch
+                    && (cutSnap.Epoch != _appliedCutAtlasEpoch || cutSnap.Version > _appliedCutAtlasVersion)) {
+                    _appliedCutAtlasEpoch = cutSnap.Epoch;
                     _appliedCutAtlasVersion = cutSnap.Version;
                     Viewport.ApplyCutAtlasSnapshot(cutSnap);
                 }
@@ -1850,26 +1853,37 @@ namespace LigniteDesktop
                 }
 
                 case "set_visual_options": {
-                    if (args["terrainShadowsAndAo"] != null) {
-                        bool v = args["terrainShadowsAndAo"].GetValue<bool>();
-                        Viewport.EnableTerrainShadowsAndAo = v;
-                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = v;
-                    }
-                    if (args["showExactCutAtlas"] != null) {
-                        bool v = args["showExactCutAtlas"].GetValue<bool>();
-                        Viewport.ShowExactCutAtlas = v;
-                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = v;
-                        System.Threading.Volatile.Write(ref _cutAtlasEnabled, v);
-                        if (v) _simWorker?.RequestOverlayRefresh();
-                    }
-                    if (args["maximize"]?.GetValue<bool>() == true)
-                        WindowState = WindowState.Maximized;
+                    // Parse & validate all arguments before mutating any state (atomic validation)
+                    bool? shadowsAo = args["terrainShadowsAndAo"] != null ? args["terrainShadowsAndAo"].GetValue<bool>() : null;
+                    bool? showCutAtlas = args["showExactCutAtlas"] != null ? args["showExactCutAtlas"].GetValue<bool>() : null;
+                    bool maximize = args["maximize"] != null && args["maximize"].GetValue<bool>();
+                    float? timeScale = null;
                     if (args["timeScale"] != null) {
-                        float ts = Math.Clamp(args["timeScale"].GetValue<float>(), 1f, 3000f);
-                        Viewport.TimeScale = ts;
-                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(ts, TimeSlider.Minimum, TimeSlider.Maximum);
+                        float rawTs = args["timeScale"].GetValue<float>();
+                        if (!float.IsFinite(rawTs))
+                            return new McpToolResult { Text = "timeScale must be a finite number.", IsError = true };
+                        timeScale = Math.Clamp(rawTs, 1f, 3000f);
                     }
-                    if (args["resetFrameStats"]?.GetValue<bool>() == true)
+                    bool resetFrameStats = args["resetFrameStats"] != null && args["resetFrameStats"].GetValue<bool>();
+
+                    if (shadowsAo.HasValue) {
+                        Viewport.EnableTerrainShadowsAndAo = shadowsAo.Value;
+                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = shadowsAo.Value;
+                    }
+                    if (showCutAtlas.HasValue) {
+                        Viewport.ShowExactCutAtlas = showCutAtlas.Value;
+                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = showCutAtlas.Value;
+                        System.Threading.Volatile.Write(ref _cutAtlasEnabled, showCutAtlas.Value);
+                        if (showCutAtlas.Value) _simWorker?.RequestOverlayRefresh();
+                    }
+                    if (maximize)
+                        WindowState = WindowState.Maximized;
+                    if (timeScale.HasValue) {
+                        _requestedTimeScale = timeScale.Value;
+                        Viewport.TimeScale = timeScale.Value;
+                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(timeScale.Value, TimeSlider.Minimum, TimeSlider.Maximum);
+                    }
+                    if (resetFrameStats)
                         Viewport.ResetFrameTimeStats();
                     return new McpToolResult {
                         Text = JsonSerializer.Serialize(new {

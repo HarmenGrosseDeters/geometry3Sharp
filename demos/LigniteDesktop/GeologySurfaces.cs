@@ -1906,6 +1906,7 @@ namespace LigniteDesktop
         }
 
         readonly object _queueLock = new object();
+        readonly object _snapshotLock = new object();
         readonly Dictionary<(int Cx, int Cy), PendingSurface> _pending = new Dictionary<(int, int), PendingSurface>();
         readonly Queue<(int Cx, int Cy)> _pendingOrder = new Queue<(int, int)>();
         readonly HashSet<(int Cx, int Cy)> _pendingRemovals = new HashSet<(int, int)>();
@@ -1920,11 +1921,13 @@ namespace LigniteDesktop
         long _epoch = 1;
         long _version;
         long _workerEpoch = 1;
+        long _failedChunkCount;
         volatile bool _disposed;
         BatchedCutAtlasSnapshot _latestSnapshot = BatchedCutAtlasSnapshot.Empty;
 
         public BatchedCutAtlasSnapshot LatestSnapshot => Volatile.Read(ref _latestSnapshot);
         public long Epoch => Interlocked.Read(ref _epoch);
+        public long FailedChunkCount => Interlocked.Read(ref _failedChunkCount);
         public int PendingCount { get { lock (_queueLock) return _pending.Count; } }
 
         public CutAtlasWorker(bool startThread = true, int maxVerticesPerBatch = DefaultMaxVerticesPerBatch, int maxChunksPerPublish = 8)
@@ -1950,15 +1953,18 @@ namespace LigniteDesktop
         /// </summary>
         public long Reset()
         {
-            long newEpoch = Interlocked.Increment(ref _epoch);
+            long newEpoch;
+            lock (_snapshotLock) {
+                newEpoch = Interlocked.Increment(ref _epoch);
+                long ver = Interlocked.Increment(ref _version);
+                Volatile.Write(ref _latestSnapshot, new BatchedCutAtlasSnapshot(newEpoch, ver, 0, 0, 0, Array.Empty<CutAtlasBatch>()));
+            }
             lock (_queueLock) {
                 _pending.Clear();
                 _pendingOrder.Clear();
                 _pendingRemovals.Clear();
+                if (!_disposed) _wakeEvent.Set();
             }
-            long ver = Interlocked.Increment(ref _version);
-            Volatile.Write(ref _latestSnapshot, new BatchedCutAtlasSnapshot(newEpoch, ver, 0, 0, 0, Array.Empty<CutAtlasBatch>()));
-            _wakeEvent.Set();
             return newEpoch;
         }
 
@@ -1972,9 +1978,9 @@ namespace LigniteDesktop
             IReadOnlyList<(int Cx, int Cy)> removed)
         {
             if (_disposed || epoch != Interlocked.Read(ref _epoch)) return;
-            bool any = false;
             lock (_queueLock) {
-                if (epoch != Interlocked.Read(ref _epoch)) return;
+                if (_disposed || epoch != Interlocked.Read(ref _epoch)) return;
+                bool any = false;
                 if (removed != null) {
                     for (int i = 0; i < removed.Count; ++i) {
                         var k = removed[i];
@@ -1994,8 +2000,8 @@ namespace LigniteDesktop
                         any = true;
                     }
                 }
+                if (any && !_disposed) _wakeEvent.Set();
             }
-            if (any) _wakeEvent.Set();
         }
 
         /// <summary>
@@ -2005,12 +2011,16 @@ namespace LigniteDesktop
             long epoch, long version, IReadOnlyDictionary<(int Cx, int Cy), ExactCutAtlasMesh> chunks,
             int maxVerticesPerBatch = DefaultMaxVerticesPerBatch)
         {
+            if (maxVerticesPerBatch < 3) throw new ArgumentOutOfRangeException(nameof(maxVerticesPerBatch));
             if (chunks == null || chunks.Count == 0)
                 return new BatchedCutAtlasSnapshot(epoch, version, 0, 0, 0, Array.Empty<CutAtlasBatch>());
 
             var keys = new List<(int Cx, int Cy)>(chunks.Count);
             foreach (var kv in chunks) {
-                if (kv.Value != null && kv.Value.Ok && kv.Value.Indices.Length > 0)
+                var m = kv.Value;
+                if (m != null && m.Ok && m.Positions != null && m.Normals != null && m.UVs != null && m.Indices != null
+                    && m.Positions.Length > 0 && m.Normals.Length == m.Positions.Length && m.UVs.Length == m.Positions.Length
+                    && m.Indices.Length > 0)
                     keys.Add(kv.Key);
             }
             if (keys.Count == 0)
@@ -2037,7 +2047,7 @@ namespace LigniteDesktop
                 var m = chunks[k];
                 int vc = m.Positions.Length;
                 if (vc == 0 || m.Indices.Length == 0) continue;
-                if (pos.Count > 0 && pos.Count + vc > maxVerticesPerBatch)
+                if (pos.Count > 0 && (long)pos.Count + vc > maxVerticesPerBatch)
                     Flush();
 
                 uint baseV = (uint)pos.Count;
@@ -2110,16 +2120,21 @@ namespace LigniteDesktop
                 if (atlas.Ok && atlas.Indices.Length > 0) {
                     _built[key] = atlas;
                     changed = true;
-                } else if (_built.Remove(key)) {
-                    changed = true;
+                } else {
+                    if (!atlas.Ok) Interlocked.Increment(ref _failedChunkCount);
+                    if (_built.Remove(key)) changed = true;
                 }
             }
 
             if (changed && !_disposed && epoch == Interlocked.Read(ref _epoch)) {
-                long ver = Interlocked.Increment(ref _version);
-                var snap = BuildBatchedSnapshot(epoch, ver, _built, _maxVerticesPerBatch);
-                if (epoch == Interlocked.Read(ref _epoch))
-                    Volatile.Write(ref _latestSnapshot, snap);
+                var snap = BuildBatchedSnapshot(epoch, 0, _built, _maxVerticesPerBatch);
+                lock (_snapshotLock) {
+                    if (!_disposed && epoch == Interlocked.Read(ref _epoch)) {
+                        long ver = Interlocked.Increment(ref _version);
+                        Volatile.Write(ref _latestSnapshot, new BatchedCutAtlasSnapshot(
+                            snap.Epoch, ver, snap.ChunkCount, snap.ChartCount, snap.TriangleCount, snap.Batches));
+                    }
+                }
             }
             return true;
         }
@@ -2134,20 +2149,28 @@ namespace LigniteDesktop
                     System.Diagnostics.Trace.WriteLine("LigniteDesktop CutAtlasWorker error: " + ex);
                 }
                 if (!didWork && !_disposed) {
-                    _wakeEvent.Wait(40);
-                    _wakeEvent.Reset();
+                    try {
+                        _wakeEvent.Wait(40);
+                        _wakeEvent.Reset();
+                    } catch (ObjectDisposedException) {
+                        return;
+                    }
                 }
             }
         }
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            _wakeEvent.Set();
+            lock (_queueLock) {
+                if (_disposed) return;
+                _disposed = true;
+                _wakeEvent.Set();
+            }
             if (_thread != null && _thread.IsAlive && Environment.CurrentManagedThreadId != _thread.ManagedThreadId)
                 _thread.Join(2000);
-            _wakeEvent.Dispose();
+            lock (_queueLock) {
+                _wakeEvent.Dispose();
+            }
         }
     }
 }

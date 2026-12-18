@@ -1125,7 +1125,17 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int ViewportWidth => _width;
         public int ViewportHeight => _height;
         public FrameTimeSnapshot GetFrameTimeSnapshot() => _frameTimes.Snapshot();
-        public void ResetFrameTimeStats() => _frameTimes.Reset();
+        public void ResetFrameTimeStats()
+        {
+            _frameTimes.Reset();
+            _perfRingPos = 0;
+            _perfRingCount = 0;
+            _frameSpikes.Clear();
+            _totalFrameSpikes = 0;
+            _fpsFrames = 0;
+            _fpsTimer = 0.0;
+            _hasLastTime = false;
+        }
         public string ActiveEgoKeysText { get; private set; } = "none";
 
         const int PerfRingCap = 120;
@@ -1149,8 +1159,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 var tmp = new double[count];
                 Array.Copy(src, tmp, count);
                 Array.Sort(tmp);
-                double p50 = tmp[count / 2];
-                double p95 = tmp[Math.Min(count - 1, (int)(count * 0.95))];
+                double p50 = tmp[Math.Clamp((int)Math.Ceiling(0.50 * count) - 1, 0, count - 1)];
+                double p95 = tmp[Math.Clamp((int)Math.Ceiling(0.95 * count) - 1, 0, count - 1)];
                 return (p50, p95, tmp[count - 1]);
             }
             var g = Pct(_ringGapMs, n);
@@ -1449,10 +1459,13 @@ float4 PSMain(PSIn i) : SV_TARGET
                 return;
 
             foreach (var batch in snapshot.Batches) {
-                if (batch.Positions == null || batch.Positions.Length == 0 || batch.Indices == null || batch.Indices.Length == 0)
+                if (batch == null || batch.Positions == null || batch.Normals == null || batch.UVs == null || batch.Indices == null)
                     continue;
-                var verts = new VertexPNUV[batch.Positions.Length];
-                for (int k = 0; k < verts.Length; ++k)
+                int vLen = batch.Positions.Length;
+                if (vLen == 0 || batch.Normals.Length != vLen || batch.UVs.Length != vLen || batch.Indices.Length == 0)
+                    continue;
+                var verts = new VertexPNUV[vLen];
+                for (int k = 0; k < vLen; ++k)
                     verts[k] = new VertexPNUV { Pos = batch.Positions[k], Normal = batch.Normals[k], UV = batch.UVs[k] };
                 _cutAtlasBatches.Add(new GpuCutAtlasBatch {
                     VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer),
@@ -1460,10 +1473,12 @@ float4 PSMain(PSIn i) : SV_TARGET
                     IndexCount = batch.Indices.Length
                 });
             }
-            AtlasChunkCount = snapshot.ChunkCount;
-            AtlasChartCount = snapshot.ChartCount;
-            AtlasTriangleCount = snapshot.TriangleCount;
             AtlasBatchCount = _cutAtlasBatches.Count;
+            if (AtlasBatchCount > 0) {
+                AtlasChunkCount = snapshot.ChunkCount;
+                AtlasChartCount = snapshot.ChartCount;
+                AtlasTriangleCount = snapshot.TriangleCount;
+            }
         }
 
         public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
@@ -2659,25 +2674,26 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFramePresentMs = 0.0;
             RenderScene();
             double totalCpuMs = Math.Max(0.0, _clock.Elapsed.TotalMilliseconds - t0);
-            if (recordFrame)
+            if (recordFrame) {
                 _frameTimes.Record(rawFrameSec * 1000.0, totalCpuMs);
 
-            int slot = _perfRingPos;
-            _ringGapMs[slot] = gapMs;
-            _ringCpuMs[slot] = totalCpuMs;
-            _ringTickMs[slot] = tickMs;
-            _ringDrawMs[slot] = _lastFrameDrawMs;
-            _ringPresentMs[slot] = _lastFramePresentMs;
-            _ringAtlasMs[slot] = _lastFrameAtlasMs;
-            _perfRingPos = (slot + 1) % PerfRingCap;
-            if (_perfRingCount < PerfRingCap) _perfRingCount++;
+                int slot = _perfRingPos;
+                _ringGapMs[slot] = gapMs;
+                _ringCpuMs[slot] = totalCpuMs;
+                _ringTickMs[slot] = tickMs;
+                _ringDrawMs[slot] = _lastFrameDrawMs;
+                _ringPresentMs[slot] = _lastFramePresentMs;
+                _ringAtlasMs[slot] = _lastFrameAtlasMs;
+                _perfRingPos = (slot + 1) % PerfRingCap;
+                if (_perfRingCount < PerfRingCap) _perfRingCount++;
 
-            if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
-                _totalFrameSpikes++;
-                string msg = FormattableString.Invariant(
-                    $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
-                if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
-                _frameSpikes.Enqueue(msg);
+                if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
+                    _totalFrameSpikes++;
+                    string msg = FormattableString.Invariant(
+                        $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
+                    if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
+                    _frameSpikes.Enqueue(msg);
+                }
             }
         }
 

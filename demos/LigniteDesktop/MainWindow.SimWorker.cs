@@ -102,9 +102,6 @@ namespace LigniteDesktop
             public float EffectiveTimeScale;
             public string WorkerError;
             public long WorkerErrorCount;
-            /// <summary> the exact-cut counter and chunk count of the store when the worker built this snapshot (the render thread's atlas sync compares these instead of reading the live store) </summary>
-            public long ExactCuts = -1;
-            public int ExactChunkCount = -1;
             public EgoHudSnapshot EgoHud;
         }
 
@@ -131,6 +128,7 @@ namespace LigniteDesktop
         CutAtlasWorker _cutAtlasWorker;
         long _appliedSimVersion = -1;
         long _appliedOverlayVersion = -1;
+        long _appliedCutAtlasEpoch = -1;
         long _appliedCutAtlasVersion = -1;
         readonly Dictionary<(int Cx, int Cy), ulong> _submittedAtlasHashes = new Dictionary<(int, int), ulong>();
         long _submittedAtlasEpoch = 1;
@@ -271,6 +269,7 @@ namespace LigniteDesktop
         void ResetCutAtlasForNewTerrain()
         {
             _submittedAtlasHashes.Clear();
+            _appliedCutAtlasEpoch = -1;
             _appliedCutAtlasVersion = -1;
             if (_cutAtlasWorker != null)
                 _submittedAtlasEpoch = _cutAtlasWorker.Reset();
@@ -503,8 +502,6 @@ namespace LigniteDesktop
             return new SimRenderSnapshot {
                 Version = version,
                 HasTerrain = true,
-                ExactCuts = store.ExactCuts,
-                ExactChunkCount = store.ExactWorld?.ChunkCount ?? 0,
                 OriginEasting = store.OriginEasting,
                 OriginNorthing = store.OriginNorthing,
                 IsAutoActive = _auto.IsActive,

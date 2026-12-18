@@ -524,6 +524,7 @@ namespace LigniteDesktop
     /// </summary>
     public sealed class FrameTimeTracker
     {
+        readonly object _sync = new object();
         readonly double[] _frameMs;
         readonly double[] _cpuMs;
         readonly double[] _scratch;
@@ -541,16 +542,20 @@ namespace LigniteDesktop
         {
             if (!double.IsFinite(frameMs) || frameMs < 0.0) return;
             if (!double.IsFinite(cpuMs) || cpuMs < 0.0) cpuMs = 0.0;
-            _frameMs[_head] = frameMs;
-            _cpuMs[_head] = cpuMs;
-            _head = (_head + 1) % _frameMs.Length;
-            if (_count < _frameMs.Length) _count++;
+            lock (_sync) {
+                _frameMs[_head] = frameMs;
+                _cpuMs[_head] = cpuMs;
+                _head = (_head + 1) % _frameMs.Length;
+                if (_count < _frameMs.Length) _count++;
+            }
         }
 
         public void Reset()
         {
-            _head = 0;
-            _count = 0;
+            lock (_sync) {
+                _head = 0;
+                _count = 0;
+            }
         }
 
         static double Percentile(double[] sorted, int n, double p)
@@ -562,20 +567,22 @@ namespace LigniteDesktop
 
         public FrameTimeSnapshot Snapshot()
         {
-            int n = _count;
-            if (n == 0) return default;
+            lock (_sync) {
+                int n = _count;
+                if (n == 0) return default;
 
-            Array.Copy(_frameMs, 0, _scratch, 0, n);
-            Array.Sort(_scratch, 0, n);
-            double p50 = Percentile(_scratch, n, 0.50);
-            double p95 = Percentile(_scratch, n, 0.95);
-            double max = _scratch[n - 1];
+                Array.Copy(_frameMs, 0, _scratch, 0, n);
+                Array.Sort(_scratch, 0, n);
+                double p50 = Percentile(_scratch, n, 0.50);
+                double p95 = Percentile(_scratch, n, 0.95);
+                double max = _scratch[n - 1];
 
-            Array.Copy(_cpuMs, 0, _scratch, 0, n);
-            Array.Sort(_scratch, 0, n);
-            double cpuP50 = Percentile(_scratch, n, 0.50);
-            double cpuP95 = Percentile(_scratch, n, 0.95);
-            return new FrameTimeSnapshot(n, p50, p95, max, cpuP50, cpuP95);
+                Array.Copy(_cpuMs, 0, _scratch, 0, n);
+                Array.Sort(_scratch, 0, n);
+                double cpuP50 = Percentile(_scratch, n, 0.50);
+                double cpuP95 = Percentile(_scratch, n, 0.95);
+                return new FrameTimeSnapshot(n, p50, p95, max, cpuP50, cpuP95);
+            }
         }
     }
 }
