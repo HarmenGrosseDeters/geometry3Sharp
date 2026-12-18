@@ -205,6 +205,8 @@ namespace LigniteDesktop
         double _pendingStripNeedBankM3;
         /// <summary> budget (bank m3) the last strip that was cut needed: the budget may keep growing to it, so output capacity is not lost when a strip removed less than it was estimated to (the cap exists to stop hoarding while idle, not while strips do not fit) </summary>
         double _carryNeedBankM3;
+        /// <summary> test hook: the dig budget and the strip needs, as if a strip had waited or been cut before </summary>
+        internal void SeedBudgetStateForTest(double budgetBankM3, double pendingNeedBankM3, double carryNeedBankM3) { _digBudgetBankM3 = budgetBankM3; _pendingStripNeedBankM3 = pendingNeedBankM3; _carryNeedBankM3 = carryNeedBankM3; }
         /// <summary> measured volume per radian of the last strip cut on this terrace of this stand: the ground samples miss the batter wedge and thin faces, the neighbouring strip does not </summary>
         double _stripDensityBankPerRad; long _stripDensityKey = long.MinValue;
         long StripKey() => ((long)TerraceIndex << 40) ^ ((long)Math.Round(Pos.X) << 20) ^ (long)Math.Round(Pos.Y) ^ ((long)Math.Round(ActiveTerraceFloorZ * 10.0) << 50);
@@ -654,7 +656,7 @@ namespace LigniteDesktop
                     IsBlockedDownstream = true;
                     if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt; // a Timeline stop is booked as a stop, not also as blocked
                     if (!double.IsInfinity(capBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, Math.Max(capBankPerSec * 2.0, Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3))); // no hoarding of dig capacity while waiting, but keep what the waiting strip needs (the same reserve as the budget growth)
                     break;
                 }
                 bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);
@@ -1465,7 +1467,7 @@ namespace LigniteDesktop
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
             double standR = Spec?.StandRadiusM ?? 26.0;
             // the belt network must be able to reach this stand within the belt grade (hard feasibility with the true limit): else the station is refused, counted per machine, and the planner takes another
-            if (store.StandReachable != null && !store.StandReachable(st.Pivot, standR + (Spec?.Width ?? 46.0) * 0.0)) {
+            if (store.StandReachable != null && !store.StandReachable(st.Pivot, standR)) {
                 ++StandRefusals; store.NoteStandRefusal(Id);
                 return SkipStation($"Belt network cannot reach station {StationIndex + 1}/{Stations.Count} within the belt grade");
             }

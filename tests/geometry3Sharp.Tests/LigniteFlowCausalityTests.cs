@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -427,7 +427,7 @@ namespace geometry3Sharp.Tests
             Assert.All(calls, c => Assert.True(c.nearestStand >= 0.9 * rIn, $"sampled {c.nearestStand} m from the nearest machine (clearance {rIn})"));
         }
 
-        // Slow: 5.2 s alone (six simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
+        // Slow: 9 s alone (eight simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Excavators_StopWhenTheSpreadersCannotTakeMaterial_SoTheMinedVolumeStaysBounded()

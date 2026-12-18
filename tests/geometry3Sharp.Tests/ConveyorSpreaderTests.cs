@@ -207,6 +207,113 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoExcavator_ABeltFullInterlock_DoesNotThrowAwayTheBudgetSavedUpForAWaitingStrip()
+        {
+            // the interlock clip ("no hoarding while waiting") must keep what a waiting strip needs (blind review of #3055, interlocks are on in the real mine)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            const double loosePerHour = 1500.0;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            double capBankPerSec = loosePerHour / SpreaderAgent.SwellFactor / 3600.0;
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 3000 && !(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0); ++i) unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0, "the scene must reach a strip that waits for budget");
+            double saved = unit.DigBudgetBankM3;
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.DigBudgetBankM3 >= saved * 0.99, $"the belt-full interlock cut the saved budget {saved:F2} to {unit.DigBudgetBankM3:F2} bank m3");
+        }
+
+        static (AutoExcavatorUnit unit, ConveyorNetwork net, DgmTileStore store) BudgetStateScene(double loosePerHour = 150.0)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };   // 150: 0.01 bank m3 per second: no strip fits the seeded budget
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            return (unit, net, store);
+        }
+
+        [Fact]
+        public void AutoExcavator_ABudgetAboveTheUsualReserve_IsNotCutBackByTheGrowthCap()
+        {
+            // the budget grows up to the reserve, but a budget that already is above it stays (capacity that was not used is not thrown away); it falls only by what is dug
+            var (unit, net, store) = BudgetStateScene();
+                        for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());   // travel to the stand: arriving there starts with an empty budget
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0, "the unit must stand at its first strip");
+            double dug0 = unit.ExcavatedBankM3;
+            unit.SeedBudgetStateForTest(50.0, 0.0, 0.0);
+            unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3, 9);
+            Assert.True(unit.DigBudgetBankM3 >= 50.0, $"the budget of 50 bank m3 was cut back to {unit.DigBudgetBankM3:F2} by the growth cap");
+        }
+
+        [Fact]
+        public void AutoExcavator_ABeltFullInterlock_KeepsTheBudgetTheLastStripNeeded_EvenWithNoWaitPending()
+        {
+            // the carry: the need of the last fitted strip keeps the saved-up budget when the belt is full and no wait is pending (without it the clip throws it away)
+            var (unit, net, store) = BudgetStateScene();
+                        for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());   // travel to the stand: arriving there starts with an empty budget
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0, "the unit must stand at its first strip");
+            double dug0 = unit.ExcavatedBankM3;
+            unit.SeedBudgetStateForTest(100.0, 0.0, 100.0);
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3, 9);
+            Assert.True(unit.DigBudgetBankM3 >= 99.0, $"the belt-full clip cut the budget 100 to {unit.DigBudgetBankM3:F2} bank m3 although the last strip needed it");
+        }
+
+        [Fact]
+        public void AutoExcavator_AFullBeltWithoutThrottle_DoesNotHoardMoreThanOneStripNeed()
+        {
+            // ThrottleToBelt off: the unit stands at the full belt and its budget may keep what one strip needs, no more (no hoarding while it cannot dig)
+            var (unit, net, store) = BudgetStateScene();
+            unit.ThrottleToBelt = false;
+            for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0);
+            unit.SeedBudgetStateForTest(100.0, 0.0, 100.0);
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            for (int i = 0; i < 200; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.False(net.CanAcceptCut(null));
+            Assert.True(unit.DigBudgetBankM3 <= 100.0 + 1e-6, $"the budget grew to {unit.DigBudgetBankM3:F2} bank m3 while the belt was full");
+        }
+
+        [Fact]
+        public void AutoExcavator_AfterABeltFullStop_DigsAgainOnceTheBeltHasRoom_AndStaysWithinTheNameplate()
+        {
+            var (unit, net, store) = BudgetStateScene(1500.0);
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig first");
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            double stuck = unit.ExcavatedBankM3;
+            for (int i = 0; i < 30; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(stuck, unit.ExcavatedBankM3, 9);   // the interlock holds: nothing is dug at a full belt
+            for (int i = 0; i < 4000 && !net.CanAcceptCut(null); ++i) net.Step(10.0, (SpreaderAgent)null);
+            Assert.True(net.CanAcceptCut(null), "the belt must drain");
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= stuck; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.ExcavatedBankM3 > stuck, "the unit must dig again once the belt has room");
+        }
+
+        [Fact]
         public void AutoExcavator_NeverHasDugMoreThanNameplateTimesElapsedTime_AtAnyStep()
         {
             // I5 at the state change: a strip is sized to the dig budget (or waits for it), so no step ever holds ground removed ahead of the wheel's capacity
@@ -369,6 +476,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]   // 6 s alone: the wheel feed needs a long run to fill the hopper and reach the free-belt comparison
         public void AutoExcavator_WheelFeed_KeepsTheHopperWithinItsVolume_AndCostsNothingOnAFreeBelt()
         {
             // R2b: this scene's strips reach ~150 m3; with a 100 m3 hopper a strip dropped at once overfills it, the wheel feed never does; on a belt
@@ -4420,6 +4528,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, st.PlanFallbacksByBelt.Values.Sum());
             TerrainPlanner.GradeBeltLine(st, a.Item2);   // the plan is still the stale one: counted again only if it is used again and fails again
             Assert.True(st.PlanFallbacks >= 1);
+        }
+
+        [Fact]
+        public void AFallbackToGradingFromTheGround_MakesTheNetworkPlanAgain_OnTheNextMaintenance()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(500f, 500f), bench, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump) },
+                new Vector2(850f, 850f), new Vector2(750f, 750f));
+            ConveyorSegment seg = null; List<Vector2> pts = null; List<double> z = null;
+            foreach (var sg in net.Segments) if (ConveyorNetwork.IsGroundBelt(sg) && store.TryGetBeltPlan(sg.Points, out pts, out z)) { seg = sg; break; }
+            Assert.NotNull(seg);
+            int resolves = net.PlanResolves;
+            var spiked = new List<double>(z); spiked[pts.Count / 2] += 15.0;   // a plan the ground has outgrown
+            store.SetBeltPlan(seg.Points, pts, spiked);
+            TerrainPlanner.GradeBeltLine(store, seg.Points);
+            Assert.Equal(1, store.PlanFallbacks);
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // M1: without the re-plan the belt keeps grading from a plan it has outgrown
+            Assert.True(store.TryGetBeltPlan(seg.Points, out _, out var z2));
+            Assert.True(z2.Max() < spiked.Max() - 5.0, "the plan was made again from the ground");
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // one fallback, one re-plan
+        }
+
+        [Fact]
+        public void TheHardStandCheck_UsesTheTrueLimitWithItsMargin_NotTheBeltLimitItself()
+        {
+            // M4: the largest height a pinned far stand may stand above the low one is found for the hard slope and for the belt limit itself; the hard one is clearly lower
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1560f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1560f, 1000f), 5f);
+            double zLow = st.SampleHeight(1560f, 1000f);
+            double tanLimit = Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0);
+            Assert.Equal(Math.Tan(TerrainPlanner.BeltMaxGradeDeg * 0.8 * Math.PI / 180.0), NetworkPlan.HardSlope, 12);
+            double Largest(double slope)
+            {
+                double lo = 0.0, hi = 60.0;
+                for (int k = 0; k < 22; ++k) {
+                    double mid = 0.5 * (lo + hi);
+                    var far = new[] { (new Vector2(1620f, 1000f), 5.0 + DgmTileStore.StandPinMarginM, zLow + mid) };
+                    if (NetworkPlan.Plan(st, new[] { a }, slope, far).Feasible) lo = mid; else hi = mid;
+                }
+                return lo;
+            }
+            double hard = Largest(NetworkPlan.HardSlope), limit = Largest(tanLimit);
+            Assert.True(hard > 0.5, "the search must find a feasible height");
+            Assert.True(hard < limit * 0.9, $"the hard check allows {hard:F1} m, the belt limit itself {limit:F1} m: the hard check must keep its margin");
         }
 
         [Fact]
