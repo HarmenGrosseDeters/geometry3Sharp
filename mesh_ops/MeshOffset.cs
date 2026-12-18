@@ -285,6 +285,8 @@ namespace gs
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
+            // (the guards after Success are the acceptance contract, as in finer_cell_fallback: a Success result is closed and manifold (checked, else Failed), so no known input
+            // reaches them and no test covers them without a hook)
             if (!okc || o.ResultStatus != Status.Success || o.Result == null || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return false;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);

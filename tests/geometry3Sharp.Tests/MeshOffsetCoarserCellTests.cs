@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void UserTolerance_IsKept()
         {
-            var o = new MeshOffset(TiltedCube(), D) { AllowCoarserCell = true, MaxGridNodes = 1, MaxStoredNodes = 20000, BandTolerance = 0.001 };
+            var o = new MeshOffset(TiltedCube(), D) { AllowCoarserCell = true, MaxGridNodes = 1, MaxStoredNodes = 20000, BandTolerance = 0.001, MaxBandSplitDepth = 1 };   // (depth 1: a tiny tolerance would split every triangle deeply)
             o.Compute();
             Assert.True(o.CoarserCellUsed);
             Assert.False(o.BandCertified);                                   // judged against the requested tolerance, not a loosened one
@@ -89,6 +89,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.GridTooLarge, o.ResultStatus);
             Assert.True(o.CoarserCellTried);
             Assert.Equal(MeshOffset.Status.GridTooLarge, o.CoarserCellStatus);
+            Assert.False(o.CoarserCellUsed);
+            Assert.Null(o.Result);
+        }
+
+        // another first failure (an open input here) is not a GridTooLarge: no retry, the status stays
+        [Fact]
+        public void OtherFirstFailure_IsNotRetried()
+        {
+            DMesh3 m = TiltedCube();
+            m.RemoveTriangle(0);                                              // open: NotClosed
+            var o = new MeshOffset(m, D) { AllowCoarserCell = true, MaxGridNodes = 1, MaxStoredNodes = 20000 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotClosed, o.ResultStatus);
+            Assert.False(o.CoarserCellTried);
             Assert.False(o.CoarserCellUsed);
             Assert.Null(o.Result);
         }
