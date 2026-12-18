@@ -372,15 +372,20 @@ FallbackToFinerCell:
 **Algorithm**
 
 ```
-compute_attempts():   # each attempt is the whole compute_once() = M0 to M6, with GridShifts[attempt]
-  for attempt = 0 ..:  ok = compute_once()
-     m = max(|refPt|) + 2 * (s * extent) + |d|;   dev += sqrt(3) * ulp(m)             # the way-back term, when recentred
-     result = (result + refPt) * s^-1                                                    # one rounding per coordinate
-     if recentred and SelfIntersectionFree: SelfIntersectionFree = not HasSelfIntersections(result)
-     if SelfIntersectionFree and HasDegenerateTriangles(result): SelfIntersectionFree = false, wayBackBroke = true
-     status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed
-     attempt 0 and not wayBackBroke: return;   attempt 0 and wayBackBroke: keep a Snapshot
-     later attempt: return if Success and SelfIntersectionFree;  after MaxAttempts (4): restore the first Snapshot
+compute_once():   # the last part of one attempt, after M5 (and the refine of M5a)
+  if recentred:  m = max(|refPt|) + 2 * (s * extent) + |d|;   dev += sqrt(3) * ulp(m)      # the way-back term
+                 result = result + refPt                                                    # one rounding per coordinate
+  result = s^-1 * result                                                                    # exact
+  if recentred and SelfIntersectionFree:  SelfIntersectionFree = not HasSelfIntersections(result);  wayBackBroke = not SelfIntersectionFree
+  if SelfIntersectionFree and HasDegenerateTriangles(result):  SelfIntersectionFree = false;  wayBackBroke = true
+  BandDeviation = dev * s^-1;   BandCertified = dev <= tol
+  status = Success iff NonManifoldTriangles == 0, finite, closed and no bowtie vertex, else Failed;  return status == Success
+
+compute_attempts():   # the loop around compute_once (M0 to M6) with GridShifts[attempt]
+  for attempt = 0 ..:  wayBackBroke = false;  ok = compute_once();  Attempts = attempt + 1
+     attempt 0:  if not (ok and wayBackBroke): return ok;  else keep a Snapshot of this first result
+     later attempt:  if ok and SelfIntersectionFree: return true
+     if attempt + 1 >= min(MaxAttempts (4), GridShifts.Length):  restore the first Snapshot;  return true
 ```
 
 **Names**: `compute_attempts`, `Attempts`, `MaxAttempts`, `GridShifts`, `Snapshot`, `RecentreExtents`, `ForceRetryForTests`.
