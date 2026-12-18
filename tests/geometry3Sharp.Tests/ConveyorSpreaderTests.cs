@@ -628,7 +628,7 @@ namespace geometry3Sharp.Tests
             // spreader slews back and forth over the void and does not move; with the old rule it advances 7.5 m after every half slew
             var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
             var net = new ConveyorNetwork();
-            store.UseNetworkPlan = false;   // stop-gap (#3060, owner question): with the belt plan on, the I2 repair embankment of the feeder belt blocks the crawler in this scene
+            store.UseNetworkPlan = false;   // this test is about the slewing rule: with the belt plan on, the I2 repair of the belts that cross the 400 m void fills the ground at the rail and the crawler (correctly) stops at the wall
             var spreader = new SpreaderAgent { AdvanceOnlyWhenArcFull = blocks };
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);

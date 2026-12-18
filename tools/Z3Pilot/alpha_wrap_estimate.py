@@ -33,7 +33,7 @@ import struct
 import sys
 import z3
 
-from check_pilot_obligations import ROOT, check_expr, main, report, source_contract
+from check_pilot_obligations import ROOT, check_expr, main, read_source, report, source_contract
 
 ESTIMATE_SOURCE = 'mesh_ops/AlphaWrapEstimate.cs'
 WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
@@ -74,7 +74,7 @@ WRAP_ANCHORS = [
 
 def _text(path, mutation=None):
     """The pinned source; mutation = (old, new) is a one-change copy of it for the mutated reruns."""
-    text = (ROOT / path).read_text(encoding='utf-8-sig')
+    text = read_source(path)
     if mutation is not None:
         if mutation[0] not in text:
             raise ValueError(f'{path}: mutation target not found: {mutation[0]}')

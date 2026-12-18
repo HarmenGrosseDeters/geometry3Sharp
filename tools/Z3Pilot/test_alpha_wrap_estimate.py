@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import alpha_wrap_estimate as pilot
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapEstimateTests(unittest.TestCase):
@@ -78,7 +78,7 @@ class AlphaWrapEstimateTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     dst = Path(tmp) / rel
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    text = (ROOT / rel).read_text(encoding='utf-8-sig')
+                    text = read_source(rel)
                     self.assertIn(old, text)
                     dst.write_text(text.replace(old, new, 1), encoding='utf-8')
                     with self.assertRaises(ValueError):

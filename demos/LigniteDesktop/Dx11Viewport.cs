@@ -932,17 +932,13 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
         int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
 
-        sealed class CachedCutAtlasChunk
+        sealed class GpuCutAtlasBatch
         {
-            public ulong Hash;
             public ID3D11Buffer VB, IB;
-            public int IndexCount, ChartCount;
-            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; ChartCount = 0; }
+            public int IndexCount;
+            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; }
         }
-        readonly Dictionary<(int Cx, int Cy), CachedCutAtlasChunk> _cutAtlasCache = new Dictionary<(int, int), CachedCutAtlasChunk>();
-        long _lastAtlasExactCuts = -1;
-        int _lastAtlasChunkCount = -1;
-        bool _cutAtlasSyncPending;
+        readonly List<GpuCutAtlasBatch> _cutAtlasBatches = new List<GpuCutAtlasBatch>();
         Vector3 _frameCamPos;
         float _frameFogDist;
 
@@ -953,6 +949,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int AtlasChunkCount { get; private set; }
         public int AtlasChartCount { get; private set; }
         public int AtlasTriangleCount { get; private set; }
+        public int AtlasBatchCount { get; private set; }
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -1120,9 +1117,25 @@ float4 PSMain(PSIn i) : SV_TARGET
         bool _moved;
         readonly HashSet<System.Windows.Input.Key> _keys = new HashSet<System.Windows.Input.Key>();
         readonly Stopwatch _clock = Stopwatch.StartNew();
+        readonly FrameTimeTracker _frameTimes = new FrameTimeTracker(240);
         double _lastTime, _fpsTimer;
+        bool _hasLastTime;
         int _fpsFrames;
         public int CurrentFps { get; private set; }
+        public int ViewportWidth => _width;
+        public int ViewportHeight => _height;
+        public FrameTimeSnapshot GetFrameTimeSnapshot() => _frameTimes.Snapshot();
+        public void ResetFrameTimeStats()
+        {
+            _frameTimes.Reset();
+            _perfRingPos = 0;
+            _perfRingCount = 0;
+            _frameSpikes.Clear();
+            _totalFrameSpikes = 0;
+            _fpsFrames = 0;
+            _fpsTimer = 0.0;
+            _hasLastTime = false;
+        }
         public string ActiveEgoKeysText { get; private set; } = "none";
 
         const int PerfRingCap = 120;
@@ -1146,8 +1159,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 var tmp = new double[count];
                 Array.Copy(src, tmp, count);
                 Array.Sort(tmp);
-                double p50 = tmp[count / 2];
-                double p95 = tmp[Math.Min(count - 1, (int)(count * 0.95))];
+                double p50 = tmp[Math.Clamp((int)Math.Ceiling(0.50 * count) - 1, 0, count - 1)];
+                double p95 = tmp[Math.Clamp((int)Math.Ceiling(0.95 * count) - 1, 0, count - 1)];
                 return (p50, p95, tmp[count - 1]);
             }
             var g = Pct(_ringGapMs, n);
@@ -1426,14 +1439,46 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void ClearCutAtlasCache()
         {
-            foreach (var entry in _cutAtlasCache.Values) entry.Dispose();
-            _cutAtlasCache.Clear();
-            _lastAtlasExactCuts = -1;
-            _lastAtlasChunkCount = -1;
-            _cutAtlasSyncPending = false;
+            foreach (var b in _cutAtlasBatches) b.Dispose();
+            _cutAtlasBatches.Clear();
             AtlasChunkCount = 0;
             AtlasChartCount = 0;
             AtlasTriangleCount = 0;
+            AtlasBatchCount = 0;
+        }
+
+        /// <summary>
+        /// Uploads an immutable pre-merged <see cref="BatchedCutAtlasSnapshot"/> produced by the background
+        /// <see cref="CutAtlasWorker"/> into batched DX11 vertex/index buffers on the render thread.
+        /// Never reads live simulation state and never runs <see cref="g3.UVAtlasGenerator"/>.
+        /// </summary>
+        public void ApplyCutAtlasSnapshot(BatchedCutAtlasSnapshot snapshot)
+        {
+            ClearCutAtlasCache();
+            if (_device == null || snapshot == null || snapshot.Batches == null || snapshot.Batches.Length == 0)
+                return;
+
+            foreach (var batch in snapshot.Batches) {
+                if (batch == null || batch.Positions == null || batch.Normals == null || batch.UVs == null || batch.Indices == null)
+                    continue;
+                int vLen = batch.Positions.Length;
+                if (vLen == 0 || batch.Normals.Length != vLen || batch.UVs.Length != vLen || batch.Indices.Length == 0)
+                    continue;
+                var verts = new VertexPNUV[vLen];
+                for (int k = 0; k < vLen; ++k)
+                    verts[k] = new VertexPNUV { Pos = batch.Positions[k], Normal = batch.Normals[k], UV = batch.UVs[k] };
+                _cutAtlasBatches.Add(new GpuCutAtlasBatch {
+                    VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer),
+                    IB = _device.CreateBuffer(batch.Indices.AsSpan(), BindFlags.IndexBuffer),
+                    IndexCount = batch.Indices.Length
+                });
+            }
+            AtlasBatchCount = _cutAtlasBatches.Count;
+            if (AtlasBatchCount > 0) {
+                AtlasChunkCount = snapshot.ChunkCount;
+                AtlasChartCount = snapshot.ChartCount;
+                AtlasTriangleCount = snapshot.TriangleCount;
+            }
         }
 
         public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
@@ -2601,12 +2646,15 @@ float4 PSMain(PSIn i) : SV_TARGET
         void OnRenderFrame(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
-            double gapMs = _lastTime > 0.0 ? (now - _lastTime) * 1000.0 : 16.67;
-            float dt = MathF.Min(0.05f, (float)(now - _lastTime));
+            double rawFrameSec = _hasLastTime ? Math.Max(0.0, now - _lastTime) : 0.0;
+            bool recordFrame = _hasLastTime;
+            _hasLastTime = true;
+            double gapMs = recordFrame ? rawFrameSec * 1000.0 : 16.67;
             _lastTime = now;
+            float dt = MathF.Min(0.05f, (float)rawFrameSec);
             _fpsFrames++;
-            _fpsTimer += Math.Max(0.0, gapMs * 0.001);
-            if (_fpsTimer >= 1.0) {
+            _fpsTimer += rawFrameSec;
+            if (_fpsTimer >= 0.5) {
                 CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
                 OnFpsUpdated?.Invoke(CurrentFps);
                 _fpsFrames = 0; _fpsTimer = 0;
@@ -2625,24 +2673,27 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFrameDrawMs = 0.0;
             _lastFramePresentMs = 0.0;
             RenderScene();
-            double totalCpuMs = _clock.Elapsed.TotalMilliseconds - t0;
+            double totalCpuMs = Math.Max(0.0, _clock.Elapsed.TotalMilliseconds - t0);
+            if (recordFrame) {
+                _frameTimes.Record(rawFrameSec * 1000.0, totalCpuMs);
 
-            int slot = _perfRingPos;
-            _ringGapMs[slot] = gapMs;
-            _ringCpuMs[slot] = totalCpuMs;
-            _ringTickMs[slot] = tickMs;
-            _ringDrawMs[slot] = _lastFrameDrawMs;
-            _ringPresentMs[slot] = _lastFramePresentMs;
-            _ringAtlasMs[slot] = _lastFrameAtlasMs;
-            _perfRingPos = (slot + 1) % PerfRingCap;
-            if (_perfRingCount < PerfRingCap) _perfRingCount++;
+                int slot = _perfRingPos;
+                _ringGapMs[slot] = gapMs;
+                _ringCpuMs[slot] = totalCpuMs;
+                _ringTickMs[slot] = tickMs;
+                _ringDrawMs[slot] = _lastFrameDrawMs;
+                _ringPresentMs[slot] = _lastFramePresentMs;
+                _ringAtlasMs[slot] = _lastFrameAtlasMs;
+                _perfRingPos = (slot + 1) % PerfRingCap;
+                if (_perfRingCount < PerfRingCap) _perfRingCount++;
 
-            if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
-                _totalFrameSpikes++;
-                string msg = FormattableString.Invariant(
-                    $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
-                if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
-                _frameSpikes.Enqueue(msg);
+                if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
+                    _totalFrameSpikes++;
+                    string msg = FormattableString.Invariant(
+                        $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
+                    if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
+                    _frameSpikes.Enqueue(msg);
+                }
             }
         }
 
@@ -2987,9 +3038,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                 }
 
-                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null) {
+                if (ShowExactCutAtlas && ViewMode <= 2 && _cutAtlasBatches.Count > 0 && _cutAtlasVS != null) {
                     double a0 = _clock.Elapsed.TotalMilliseconds;
-                    SyncAndDrawExactCutAtlas(vp, lightVP, camPos, sunDir, shadowStrength);
+                    DrawExactCutAtlasBatches(vp, lightVP, camPos, sunDir, shadowStrength);
                     _lastFrameAtlasMs = _clock.Elapsed.TotalMilliseconds - a0;
                 }
             }
@@ -3045,163 +3096,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFramePresentMs = _clock.Elapsed.TotalMilliseconds - presStartMs;
         }
 
-        /// <summary>
-        /// Takes the simulation worker's barrier (the main window sets it to <c>AcquireSimExclusive</c>) for the short phase of the cut atlas sync that reads
-        /// the live exact world; null when no worker runs (the sync then reads the store directly, as before the worker existed).
-        /// </summary>
-        public Func<IDisposable> SimBarrier { get; set; }
-        /// <summary>
-        /// The exact-cut counter and the chunk count of the worker's latest published snapshot (no live read on the render thread);
-        /// null or (-1, -1) falls back to reading the store.
-        /// </summary>
-        public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
-
-        /// <summary>
-        /// When true, cut-atlas chunks are built off-thread and pushed via <see cref="EnqueueBuiltCutAtlasChunk"/>,
-        /// so the render thread never takes <see cref="SimBarrier"/> and never runs UV atlas generation.
-        /// </summary>
-        public bool ExternalCutAtlasFeed { get; set; }
-
-        readonly System.Collections.Concurrent.ConcurrentQueue<(int Cx, int Cy, ulong Hash, Vector3[] Positions, Vector3[] Normals, Vector2[] UVs, uint[] Indices, int ChartCount)> _readyAtlasQueue =
-            new System.Collections.Concurrent.ConcurrentQueue<(int, int, ulong, Vector3[], Vector3[], Vector2[], uint[], int)>();
-        HashSet<(int, int)> _pendingAtlasLiveKeys;
-
-        public void EnqueueBuiltCutAtlasChunk(int cx, int cy, ulong hash, Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices, int chartCount)
-            => _readyAtlasQueue.Enqueue((cx, cy, hash, positions, normals, uvs, indices, chartCount));
-
-        public void PublishCutAtlasLiveKeys(HashSet<(int, int)> liveKeys)
-            => Volatile.Write(ref _pendingAtlasLiveKeys, liveKeys);
-
-        void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
+        void DrawExactCutAtlasBatches(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
         {
-            if (ExternalCutAtlasFeed) {
-                bool changed = false;
-                int uploaded = 0;
-                while (uploaded < 8 && _readyAtlasQueue.TryDequeue(out var b)) {
-                    var key = (b.Cx, b.Cy);
-                    _cutAtlasCache.TryGetValue(key, out var existing);
-                    var entry = existing ?? new CachedCutAtlasChunk();
-                    entry.Dispose();
-                    entry.Hash = b.Hash;
-                    if (b.Positions != null && b.Indices != null && b.Indices.Length > 0) {
-                        var verts = new VertexPNUV[b.Positions.Length];
-                        for (int k = 0; k < verts.Length; ++k)
-                            verts[k] = new VertexPNUV { Pos = b.Positions[k], Normal = b.Normals[k], UV = b.UVs[k] };
-                        entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-                        entry.IB = _device.CreateBuffer(b.Indices.AsSpan(), BindFlags.IndexBuffer);
-                        entry.IndexCount = b.Indices.Length;
-                        entry.ChartCount = b.ChartCount;
-                    }
-                    _cutAtlasCache[key] = entry;
-                    changed = true;
-                    uploaded++;
-                }
-                var liveKeys = Interlocked.Exchange(ref _pendingAtlasLiveKeys, null);
-                if (liveKeys != null && _cutAtlasCache.Count > 0) {
-                    List<(int, int)> stale = null;
-                    foreach (var k in _cutAtlasCache.Keys)
-                        if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
-                    if (stale != null) {
-                        foreach (var k in stale) {
-                            _cutAtlasCache[k].Dispose();
-                            _cutAtlasCache.Remove(k);
-                        }
-                        changed = true;
-                    }
-                }
-                if (changed) {
-                    int nChunks = 0, nCharts = 0, nTris = 0;
-                    foreach (var e in _cutAtlasCache.Values) {
-                        if (e.IndexCount > 0) {
-                            ++nChunks;
-                            nCharts += e.ChartCount;
-                            nTris += e.IndexCount / 3;
-                        }
-                    }
-                    AtlasChunkCount = nChunks;
-                    AtlasChartCount = nCharts;
-                    AtlasTriangleCount = nTris;
-                }
-            } else {
-            var ew = _store.ExactWorld;
-            var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
-            long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
-            int chunkCount = probedChunks >= 0 ? probedChunks : ew.ChunkCount;
-            if (_cutAtlasSyncPending || exactCuts != _lastAtlasExactCuts || chunkCount != _lastAtlasChunkCount) {
-                // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
-                //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
-                var liveKeys = new HashSet<(int, int)>();
-                var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
-                bool morePending = false;
-                const int maxBuildPerFrame = 3;
-                using (SimBarrier?.Invoke()) {
-                    var snapshot = ew.SnapshotChunks();
-                    foreach (var c in snapshot) {
-                        var key = (c.Cx, c.Cy);
-                        liveKeys.Add(key);
-                        if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
-                            continue;
-                        if (toBuild.Count >= maxBuildPerFrame) {
-                            morePending = true;
-                            continue;
-                        }
-                        toBuild.Add((c.Cx, c.Cy, c.Hash, ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store)));
-                    }
-                }
-
-                // 2. outside the barrier: the UV atlas and the GPU buffers, from the private surfaces
-                foreach (var b in toBuild) {
-                    var key = (b.Cx, b.Cy);
-                    _cutAtlasCache.TryGetValue(key, out var existing);
-                    var entry = existing ?? new CachedCutAtlasChunk();
-                    entry.Dispose();
-                    entry.Hash = b.Hash;
-
-                    var surface = b.Surface;
-                    if (surface.TriangleCount > 0) {
-                        var atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
-                        if (atlas.Ok && atlas.Indices.Length > 0) {
-                            var verts = new VertexPNUV[atlas.Positions.Length];
-                            for (int k = 0; k < verts.Length; ++k)
-                                verts[k] = new VertexPNUV { Pos = atlas.Positions[k], Normal = atlas.Normals[k], UV = atlas.UVs[k] };
-                            entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-                            entry.IB = _device.CreateBuffer(atlas.Indices.AsSpan(), BindFlags.IndexBuffer);
-                            entry.IndexCount = atlas.Indices.Length;
-                            entry.ChartCount = atlas.ChartCount;
-                        }
-                    }
-                    _cutAtlasCache[key] = entry;
-                }
-
-                List<(int, int)> stale = null;
-                foreach (var k in _cutAtlasCache.Keys)
-                    if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
-                if (stale != null) {
-                    foreach (var k in stale) {
-                        _cutAtlasCache[k].Dispose();
-                        _cutAtlasCache.Remove(k);
-                    }
-                }
-
-                _lastAtlasExactCuts = exactCuts;
-                _lastAtlasChunkCount = chunkCount;
-                _cutAtlasSyncPending = morePending;
-
-                int nChunks = 0, nCharts = 0, nTris = 0;
-                foreach (var e in _cutAtlasCache.Values) {
-                    if (e.IndexCount > 0) {
-                        ++nChunks;
-                        nCharts += e.ChartCount;
-                        nTris += e.IndexCount / 3;
-                    }
-                }
-                AtlasChunkCount = nChunks;
-                AtlasChartCount = nCharts;
-                AtlasTriangleCount = nTris;
-            }
-            }
-
-            if (AtlasTriangleCount <= 0) return;
+            if (_cutAtlasBatches.Count == 0 || _store == null) return;
 
             var cb = new CutAtlasCB {
                 ViewProj = Matrix4x4.Transpose(vp),
@@ -3226,11 +3123,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ctx.PSSetSampler(0, _cutSampler);
 
             uint stride = (uint)Marshal.SizeOf<VertexPNUV>();
-            foreach (var entry in _cutAtlasCache.Values) {
-                if (entry.VB == null || entry.IndexCount <= 0) continue;
-                _ctx.IASetVertexBuffer(0, entry.VB, stride);
-                _ctx.IASetIndexBuffer(entry.IB, Format.R32_UInt, 0);
-                _ctx.DrawIndexed((uint)entry.IndexCount, 0, 0);
+            for (int i = 0; i < _cutAtlasBatches.Count; ++i) {
+                var b = _cutAtlasBatches[i];
+                if (b.VB == null || b.IndexCount <= 0) continue;
+                _ctx.IASetVertexBuffer(0, b.VB, stride);
+                _ctx.IASetIndexBuffer(b.IB, Format.R32_UInt, 0);
+                _ctx.DrawIndexed((uint)b.IndexCount, 0, 0);
             }
             _ctx.PSSetShaderResource(3, null);
         }

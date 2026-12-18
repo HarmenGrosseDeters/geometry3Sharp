@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import alpha_wrap_oracle
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapOracleTests(TestCase):
@@ -28,7 +28,7 @@ class AlphaWrapOracleTests(TestCase):
         ):
             with self.subTest(mutation=before), TemporaryDirectory() as directory:
                 root = Path(directory)
-                original = (ROOT / alpha_wrap_oracle.SOURCE).read_text(encoding='utf-8-sig')
+                original = read_source(alpha_wrap_oracle.SOURCE)
                 altered = original.replace(before, after, 1)
                 self.assertNotEqual(original, altered)
                 copy = root / alpha_wrap_oracle.SOURCE
