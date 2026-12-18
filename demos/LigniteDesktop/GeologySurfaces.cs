@@ -1897,12 +1897,19 @@ namespace LigniteDesktop
     public sealed class CutAtlasWorker : IDisposable
     {
         public const int DefaultMaxVerticesPerBatch = 120_000;
+        public const int MaxRetriesPerChunk = 1;
 
         readonly struct PendingSurface
         {
             public readonly ulong Hash;
             public readonly DMesh3 Surface;
-            public PendingSurface(ulong hash, DMesh3 surface) { Hash = hash; Surface = surface; }
+            public readonly int RetriesRemaining;
+            public PendingSurface(ulong hash, DMesh3 surface, int retriesRemaining = MaxRetriesPerChunk)
+            {
+                Hash = hash;
+                Surface = surface;
+                RetriesRemaining = retriesRemaining;
+            }
         }
 
         readonly object _queueLock = new object();
@@ -1917,6 +1924,7 @@ namespace LigniteDesktop
         readonly Dictionary<(int Cx, int Cy), ExactCutAtlasMesh> _built = new Dictionary<(int, int), ExactCutAtlasMesh>();
         readonly int _maxVerticesPerBatch;
         readonly int _maxChunksPerPublish;
+        readonly Func<DMesh3, ExactCutAtlasMesh> _buildAtlas;
 
         long _epoch = 1;
         long _version;
@@ -1930,12 +1938,17 @@ namespace LigniteDesktop
         public long FailedChunkCount => Interlocked.Read(ref _failedChunkCount);
         public int PendingCount { get { lock (_queueLock) return _pending.Count; } }
 
-        public CutAtlasWorker(bool startThread = true, int maxVerticesPerBatch = DefaultMaxVerticesPerBatch, int maxChunksPerPublish = 8)
+        public CutAtlasWorker(
+            bool startThread = true,
+            int maxVerticesPerBatch = DefaultMaxVerticesPerBatch,
+            int maxChunksPerPublish = 8,
+            Func<DMesh3, ExactCutAtlasMesh> buildAtlas = null)
         {
             if (maxVerticesPerBatch < 3) throw new ArgumentOutOfRangeException(nameof(maxVerticesPerBatch));
             if (maxChunksPerPublish < 1) throw new ArgumentOutOfRangeException(nameof(maxChunksPerPublish));
             _maxVerticesPerBatch = maxVerticesPerBatch;
             _maxChunksPerPublish = maxChunksPerPublish;
+            _buildAtlas = buildAtlas ?? ExactCutAtlasBuilder.BuildAtlas;
 
             if (startThread) {
                 _thread = new Thread(RunLoop) {
@@ -2112,16 +2125,36 @@ namespace LigniteDesktop
                     if (_built.Remove(key)) changed = true;
                     continue;
                 }
-                ExactCutAtlasMesh atlas = ExactCutAtlasBuilder.BuildAtlas(item.Surface);
+                ExactCutAtlasMesh atlas;
+                try {
+                    atlas = _buildAtlas(item.Surface);
+                } catch (Exception ex) {
+                    Interlocked.Increment(ref _failedChunkCount);
+                    System.Diagnostics.Trace.WriteLine($"LigniteDesktop CutAtlasWorker chunk ({key.Cx},{key.Cy}) build error: {ex}");
+                    if (item.RetriesRemaining > 0 && !_disposed && epoch == Interlocked.Read(ref _epoch)) {
+                        lock (_queueLock) {
+                            if (!_disposed && epoch == Interlocked.Read(ref _epoch)
+                                && !_pending.ContainsKey(key) && !_pendingRemovals.Contains(key)) {
+                                _pendingOrder.Enqueue(key);
+                                _pending[key] = new PendingSurface(item.Hash, item.Surface, item.RetriesRemaining - 1);
+                                _wakeEvent.Set();
+                            }
+                        }
+                    } else if (_built.Remove(key)) {
+                        // Retries exhausted: evict any stale geometry from an older hash rather than leaving it on screen.
+                        changed = true;
+                    }
+                    continue;
+                }
                 if (_disposed || epoch != Interlocked.Read(ref _epoch)) {
                     _built.Clear();
                     return true;
                 }
-                if (atlas.Ok && atlas.Indices.Length > 0) {
+                if (atlas != null && atlas.Ok && atlas.Indices != null && atlas.Indices.Length > 0) {
                     _built[key] = atlas;
                     changed = true;
                 } else {
-                    if (!atlas.Ok) Interlocked.Increment(ref _failedChunkCount);
+                    if (atlas == null || !atlas.Ok) Interlocked.Increment(ref _failedChunkCount);
                     if (_built.Remove(key)) changed = true;
                 }
             }
