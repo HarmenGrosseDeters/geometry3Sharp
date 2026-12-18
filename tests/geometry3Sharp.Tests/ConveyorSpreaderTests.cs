@@ -3979,6 +3979,7 @@ namespace geometry3Sharp.Tests
             var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             var belt = new List<Vector2> { new Vector2(420f, 500f), new Vector2(500f, 500f), new Vector2(580f, 500f) };
             if (beltRegistered) store.ProtectLine(belt);
+            store.UndercutGuard = false;   // this test checks the repair of a belt that a cut reaches (the second line of defence); the guard (#3060) refuses such a cut in the first place
             store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, 1.0, out double removed);
             Assert.True(removed > 1000.0 && store.ExactCuts == 1, "the exact cut must have been made and removed ground");
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, g = TerrainPlanner.MaxGradeDeg(store, belt);
@@ -4030,6 +4031,7 @@ namespace geometry3Sharp.Tests
             var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(500f, 500f), new Vector2(600f, 500f) };
             store.ProtectLine(belt);
             var copy = store.Clone();
+            copy.UndercutGuard = false;   // the copy must repair a belt that a cut reaches (the second line of defence); the guard (#3060) would refuse this cut
             copy.CarveSector(500.0, 500.0, 0.0, 1.0, 1.0, 0.0, 30.0, 70.0, 30.0, 1.0, out _);
             Assert.True(copy.ProtectedLineRepairs > 0 && TerrainPlanner.MaxGradeDeg(copy, belt) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, "the copy must grade the belt like the store does");
             Assert.Equal(0, store.ProtectedLineRepairs);
