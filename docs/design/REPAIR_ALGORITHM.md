@@ -7,7 +7,8 @@ matter, and what is known to go wrong. It does not replace the code or the guide
 come from a design note or an issue and that were not re-checked against the code are marked (unverified). Issue numbers
 refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
-Status: draft for review; docs-only, no tests (the numbers come from the runs and issue comments named in place). Evidence tags: a run id or issue comment id names a measurement that was read there; "code" means read in the source at the head of master (909d3057); "(unverified)" means taken from a note and not re-read. Reviewed by a cross-model read (GX, comment on PR 3037); its findings are folded in. Conventions. `D` is the bounding box diagonal of the input, `alpha` and `offset` are the wrap parameters (`UsedAlpha`,
+
+**Status:** draft for review; docs-only, no tests (the numbers come from the runs and issue comments named in place). Evidence tags: a run id or issue comment id names a measurement that was read there; "code" means read in the source at the head of master (909d3057); "(unverified)" means taken from a note and not re-read. Reviewed by a cross-model read (GX, comment on PR 3037); its findings are folded in. Conventions. `D` is the bounding box diagonal of the input, `alpha` and `offset` are the wrap parameters (`UsedAlpha`,
 `UsedOffset`), a "solid" is the region where the winding number of a mesh is above one half, "clean" is
 `NotCleanReason(mesh, CheckSelfIntersections) == ""`: closed, manifold, no triangle below the degenerate area threshold (`1e-12 D^2`), no bowtie, consistent orientation, no inside-out component,
 no self-intersection (`NotCleanReason` checks these seven defects: empty, not closed, bowties, degenerate triangles, inconsistent orientation, inside-out components, self-intersections). The working frame is the input scaled by a power of two (`frameScale`), so the pipeline is bit for bit
@@ -39,7 +40,7 @@ volume IoU above `MinVolumeIoU`, no separable part lost)?
  R5 solidify              MeshWindingNumberSolidify (winding-number contour) -- clean + not too coarse? -> done
    |  no
  R6 alpha wrap            hole fill, MeshAlphaWrap, simplify, guards        ---- clean + guards ok?  ---> done
-   |  no
+   |  no                    (WrapTooCoarse / WrapPartNotKept: back to the finished R5 result, judged as for a failed wrap)
  R9 refusal               Apply() false, ResultReason says why; what stays in Mesh depends on the guard (see R6.8)
    v
  final checks (R7): lost separable part, nesting ambiguity -> may still turn a true into a false
@@ -118,7 +119,7 @@ read(input):
 
 **Decisions and dropped ideas**
 
-- Nonzero rule as default after the nesting classification of the corpus (16 of 17 inward cases are true designed cavities).
+- Nonzero rule as default after the nesting classification of the corpus (16 of 17 inward cases are true designed cavities, unverified, from the #2609 notes).
 - A raw input reference (`RawInputReference`, off by default) judges the result against the input itself, not against the library's reading of it; it is not default because an unwelded soup cancels by its own winding number (#1548).
 
 ---
@@ -149,7 +150,7 @@ split(mesh):
 
 **Known failure modes**
 
-- 34 of 4476 models fall back from the pass-through to the whole scene; an input-side predicate would catch 10 of them (the canary 278141 was already missed by the base `1e-12` predicate, comment 7746841527); closed with option A: leave (#2432).
+- 34 of 4476 models fall back from the pass-through to the whole scene (unverified, from #2432); an input-side predicate would catch 10 of them (the canary 278141 was already missed by the base `1e-12` predicate, comment 7746841527); closed with option A: leave (#2432).
 
 **Decisions**: the pass-through exists so that a many-part scene with one broken part does not push the clean parts through a lossy rung.
 
@@ -213,7 +214,7 @@ resolve_exactly(from, input, orientByInput, largestScale):
 
 **Known failure modes**
 
-- Time: 21-45 s on 0.4-1M triangle inputs, the check once per round (#2431); 2-2.3 h on rotated 719k-triangle inputs, then rejected for degenerate triangles (#2359).
+- Time (issue headlines, unverified and possibly stale): 21-45 s on 0.4-1M triangle inputs with SafeRounding off (#2431; #2870 cut 90151 from 15.8 to 4.9 s); 2-2.3 h on rotated 719k-triangle inputs (#2359; did not reproduce after 2026-12-07, about 63-100 s per the GX review).
 - Far results on open inputs: the resolve adds only hole caps, but a closed result must cap them, which reads as a large Hausdorff distance (#2602, closed; documented in the guide).
 - Volume checks that refuse an exact result because the reading of the input drops duplicate or collapsing triangles that the exact result keeps (154 of the Thingi10K fallbacks to Solidify at the time; `RawInputReference` opt-in).
 - 170991: the resolve is rejected on this model with "volume differs from the input; input: not closed (winding number)" (see R6 and #3019).
@@ -250,7 +251,7 @@ solidify(mesh):
 **Known failure modes**
 
 - Features below one cell are lost by design; a part smaller than 16 coarse cells that is merged with another or changes volume by more than 25 % is refused (`SolidifyTooCoarse`).
-- Time: 13-25 s on 702-2316 triangle inputs and up to 143 s on 48k (octree, reduce) (#2429).
+- Time: 13-25 s on 702-2316 triangle inputs and up to 143 s on 48k (octree, reduce) (#2429; issue text, unverified here).
 - 170991 spends 4-6 s here before the wrap runs (run 50141182908).
 
 **Decisions**: grow-round retention of the local refinement (`KeepLocalAfterGrow`) added in #2546, default flipped to on by the owner in #2603 (2026-12-11); the contour is the rung before the wrap because it needs no alpha and keeps thin parts better than a wrap at the default alpha.
@@ -308,7 +309,7 @@ The default implementation runs in **rounds** (`RoundWindow` = 256, the window i
 
 The result is the same for every thread count; the serial loop (`carve_serial`) is the same algorithm with `W = 1`. Only the serial loop, the pinch refinement and the quality refinement insert through `insert_steiner`; the round insertions go through the batch insert (relevant to probes: a trace of `insert_steiner` does not see the main carving).
 
-**Invariants**: a Steiner point lies on the offset surface (rule 1: the first entry of the dual edge into the offset volume, found analytically by `AlphaWrapOracle.FirstEntry` over vertex spheres, edge cylinders and face slabs with BVH pruning; a 60-step bisection only if the edge starts inside the offset; rule 2 on the segment to the projection); with `PullPinchPoints` (default on) pinch points may lie in `[Offset, 2 Offset]`; every insertion is rejected if it is closer than `1e-9 alpha` to a vertex or outside the box; rejected rule-1 points make the offset not guaranteed (`rejected_rule1 > 0` fails the result check).
+**Invariants**: a Steiner point lies on the offset surface (rule 1: the first entry of the dual edge into the offset volume, found analytically by `AlphaWrapOracle.FirstEntry` over vertex spheres, edge cylinders and face slabs with BVH pruning; a 60-step bisection only if the edge starts inside the offset; rule 2 on the segment to the projection); with the opt-in `PullPinchPoints` (default false, not set by the repair) pinch points may lie in `[Offset, 2 Offset]`; every insertion is rejected if it is closer than `1e-9 alpha` to a vertex or outside the box; rejected rule-1 points make the offset not guaranteed (`rejected_rule1 > 0` fails the result check).
 
 **Names**: `refine_and_carve`, `carve_rounds`, `carve_serial`, `facet_empty_ball`, `rule_intersection`, `cell_touches_input`, `rule_projection`, `insert_steiner`, `Delaunay3.Insert`, `MaxSteinerPoints`.
 
@@ -356,7 +357,7 @@ after AlphaWrap.Compute() in apply_core:
   WrapWorkCap       (cluster mode) Status PointLimitReached under a cap -> return false at once, Mesh not set
   WrapTooCoarse     1..64 parts (few_parts, or far_apart_parts) and UsedAlpha + UsedOffset > 0.05 * largest component diagonal -> WrapReason set, the wrap is dropped
   WrapPartNotKept   a separable part below 16 alpha is replaced by a blob (MeshRobustRepairSolidifyGuard.TooCoarse with UsedAlpha) -> same
-     (both fall through to the solidify: Solidify.FinishPostProcess() and its result is judged as for a failed wrap)
+     (both fall through to the solidify: if Solidify.StoppedOnSelfIntersections the repair runs Solidify.FinishPostProcess(), else it takes Mesh = Solidify.Result, UsedSolidify, ResultReason = SolidifyReason)
 else:
   features (AlphaWrapSharpFeatures, off by default; AlphaWrapFeaturePass, key wrap.features): snap raw vertices onto offset planes, creases and 3-plane corners  # BEFORE the simplification
   simplify_wrap(raw)   # key wrap.simplify: 8 slabs, collapses within half the offset (tiers 0.5 and 0.8 of the allowed deviation), quality >= 0.3,
@@ -371,7 +372,7 @@ else:
 ### 6.9 Known failure modes of R6
 
 - **Size depends on alpha in a jumpy way (#3027).** A one-ulp change of alpha at coarsening about 3 changed the raw wrap size 1.4 to 2.2 times (101952, 163739 at 50k); 9 one-ulp cells give 8 distinct sizes (28,064 to 63,570) for 101952 and two states (about 40.2k and 18.5k) for 163739. The wrap is deterministic and its input hash is identical for both alphas. The earlier reading "the first Steiner insertion differs, so the state is wrong from the start" was a probe artefact: the trace saw only the pinch refinement (see 6.4). Cause not understood; the divergence is between setup and the end of the main carving (`cells` 208961 vs 208324 at 101952).
-- **Translation dependence (#2965, #2751).** Steiner points are doubles, so near-ties of the refinement depend on absolute coordinates; `CenterInput` (default on) removes this for translates by a lattice multiple. The recheck on master (#2965 comment 7798284929, `CenterInput` on) moved the 2.4x bimodal jump instead of removing it (10 random translations of a 250 m block: 6 in mode A about 28k, 4 in mode B about 68k), and the 1 km pit block dropped from 51.5 s to 32.6 s, still above 20 s. The alpha axis has the same flavour as the translation axis, but no canonical frame exists for a parameter (idea below).
+- **Translation dependence (#2965, #2751).** Steiner points are doubles, so near-ties of the refinement depend on absolute coordinates; `CenterInput` (default on) removes this for translates by a lattice multiple. The recheck on master (#2965 comment 7798284929, `CenterInput` on) moved the 2.4x bimodal jump instead of removing it (10 random translations of a 250 m block: 6 in mode A about 28k, 4 in mode B about 68k), and the 1 km pit block dropped from 51.5 s to 32.6 s, still above 20 s. The alpha axis has the same flavour as the translation axis, but no canonical frame exists for a parameter (see the ideas after the table in section 10; none is built).
 - **Time (#2226, #2430).** The wrap and its simplification take 9-29 s on 1094-3213 triangle inputs (#2430 issue text, not re-measured here); up to 82 s in the alpha-wrap pipelines (40118, 860049 regressed 45 to 72 s; figures from the #2226 issue text, not re-measured).
 - **Refusals (#3019).** 170991 (32 closed + 731 open parts as counted in #3019, D about 262) ends refused with "scale disparity: a part of the input is lost" at every budget and at alpha factors 1 to 0.25; the only `lost_part` call of the whole `Apply()` is the final check on the 40100-triangle wrap result and it returns lost. 85538 is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share above 0.335, so that refusal is correct (documented limit).
 - A wrap with holes wider than `alpha` lets the ball in; short loops are filled first, long rims are wrapped on both sides.
@@ -381,7 +382,7 @@ else:
 - Budget: the owner approved the opt-in two-pass D2 and its cost of up to about 10x (#3015, 2026-12-17); the intermediate retry (#3020) was approved by the coordinator; the estimator calibration was dropped because the estimate overshoots 1.35 to 6.85 times with no stable ratio.
 - Rounds instead of the serial loop (lever B) for speed; the serial loop stays as the reference.
 - `CenterInput` instead of fixing rounding in the Steiner points.
-- Quality refinement and sharp features are opt-in; defaults are bit-identical.
+- The angle-quality refinement (`RefineMinAngleDegrees` = 15) is on by default; `AlphaWrapQualityPass`, `AlphaWrapSharpFeatures` and `PullPinchPoints` are the opt-in ones, and the defaults of those are bit-identical to before.
 - `PassageWrap` (certified open passages) is a separate class with its own note ([PASSAGE_WRAP.md](PASSAGE_WRAP.md)); not part of the repair ladder.
 
 ---
@@ -406,7 +407,7 @@ Two different lost-part checks exist and they have different semantics (winding 
 ## 8. R2 Cluster split
 
 - `apply_clusters`: if the whole scene fails and the input splits into 2 to 64 clusters (padded boxes, 1e-3 of the diagonals), each cluster is repaired in the scene's working frame and the results are joined. Abort (`ClusterStop`): a cluster fails, overlaps another cluster's box, makes degenerate triangles in the scene, makes an unclean union, or exceeds the work cap.
-- `MeshRobustRepairClusters.Split` accepts up to `MaxClusters` = 64 clusters of at most `MeshRobustRepairLostParts.MaxComponents` = 4096 components. 170991 (763 components) is therefore NOT excluded from the cluster path by a component cap; why it does not end in clusters is not known (it needs `ClusterCount` and `ClusterStop` of that run; the final `lost_part` runs before `apply_clusters`, so a lost-part failure can still trigger it).
+- `MeshRobustRepairClusters.Split` accepts up to `MaxClusters` = 64 clusters of at most `MeshRobustRepairLostParts.MaxComponents` = 4096 components. 170991 (763 components) is therefore NOT excluded from the cluster path by a component cap; probe run 50188684299 answers why it does not end in clusters: `Split` sees 709 components whose padded boxes form 1 cluster, so it returns null (fewer than 2 clusters) and the whole scene stays one problem with one global alpha (the final `lost_part` runs before `apply_clusters`, so the cluster attempt is only tried after the failure).
 - `reset_outputs_keeping_attempt` belongs to the pass-through fallback (R1), not to the clusters.
 
 ---
@@ -422,12 +423,14 @@ Two different lost-part checks exist and they have different semantics (winding 
 | Problem | Phase | What the document says |
 |---|---|---|
 | #3027 size jumps with alpha | R6 setup, 6.4 carve | the divergence is before the pinch refinement; compare triangulation hashes after setup and after the main carving, with `RoundWindow` 256 and 0, and with the box fixed while alpha changes by one ulp (the box margin depends on alpha) |
-| #3019 170991 lost part | R3, R4, R2, R7 | the wrap result loses a part; the wrap is reached because R3 and R4 failed; the cluster path is not excluded by a component cap, so read `ClusterCount` / `ClusterStop` of that run next; the identity of the lost part is not known |
+| #3019 170991 lost part | R3, R4, R2, R7 | the wrap result loses a part; the wrap is reached because R3 and R4 failed; the cluster path is not excluded by a cap but its padded boxes form 1 cluster (run 50188684299), so the one-global-alpha limit stands; the identity of the lost part is not known |
 | #3019 85538 thin shell | R6 guards | refusal is correct by the pre-registered rule; documented limit |
 | #2965 translation | R6 `CenterInput` | rechecked (comment 7798284929): jump moved, not removed; 1 km pit 32.6 s |
 | #2749 hole fill | R3 | area blow-up solved (oracle bug); the open question is volume loss: look at the 5 remaining losers |
 | #2889 needle flips | R3 | gentler flip rule, numbers first |
 | #2427, #2429, #2430, #2431, #2359, #2226, #2221 | all | the 20 s rule: each rung has a slow tail; no common cause |
+
+Ideas not built (for #3027): snap alpha to a coarse lattice of a few significant bits so that nearby alphas share one state (the function becomes piecewise constant, the 1.4-2.2x jump between lattice neighbours stays); wrap twice at two alphas and keep the smaller (cost 2x, no guarantee); fix the box margin independently of alpha to test whether the box is the cause (a probe first, not a feature).
 
 ## 11. Decisions, parked and dropped ideas across the pipeline
 
@@ -435,18 +438,18 @@ Source: `HANDOVER.md` on the data branch `runs/coordinator` and the issue commen
 
 | Item | Phase | Decision |
 |---|---|---|
-| Patch-wise snap rounding (#2543 draft, #2427 comment 7603552451) | R3 exact | parked by the owner 2026-12-11 (option A); the 4 models still self-intersecting at the rounding stop do not justify it; revisit only on a real corpus case |
-| Rounding fast-fail gate (#2427 comment 7597852961) | R3 exact | parked 2026-12-10: the best signal catches 17 of 30 doomed models and saves 1.5-1.9 % of corpus repair time |
+| Patch-wise snap rounding (#2543 draft, #2427 comment 7603552451) | R4 exact | parked by the owner 2026-12-11 (option A); the 4 models still self-intersecting at the rounding stop do not justify it; revisit only on a real corpus case |
+| Rounding fast-fail gate (#2427 comment 7597852961) | R4 exact | parked 2026-12-10: the best signal catches 17 of 30 doomed models and saves 1.5-1.9 % of corpus repair time |
 | Open-input occupied-space IoU acceptance (#2909) | R7 checks | killed 2026-12-16; probe draft never merged |
-| `UseLocalizedReplay` default on (#2504) | R4 solidify, R5 simplify | owner 2026-12-09; made the S3 lever of #2226 (`si_grid` rejection) moot (0 runs on 40118 and 860049), dropped 2026-12-10 |
-| `KeepLocalAboveMaxFraction` (#2429) | R4 | kept opt-in |
+| `UseLocalizedReplay` default on (#2504) | R5 solidify, R6 simplify | owner 2026-12-09; made the S3 lever of #2226 (`si_grid` rejection) moot (0 runs on 40118 and 860049), dropped 2026-12-10 |
+| `KeepLocalAboveMaxFraction` (#2429) | R5 | kept opt-in |
 | `VolumeSampleCells` for open meshes and `OrientedCopy` caching (#2427, #2431) | R0, checks | stopped: both under 10 % of wall time |
 | Parallel `apply_clusters` (#2142) | R2 | closed on the owner's decision 2026-12-10: the full repair is 1.4-3.0 s after #2425 |
-| Size exception for 90151 (#2874), rounding budget scale 20000 (#2923) | R3 | owner 2026-12-15 and 2026-12-16 |
-| `CenterInput` contract "identical up to one ulp after the move back" (#2897, #2905) | R5 wrap | owner 2026-12-17 |
-| AlphaWrap equivalent mutant "insert does not mark N" (#2518) | R5 wrap | accepted by the owner 2026-12-10 (0 differences over 2.67M gates on 150 inputs) |
+| Size exception for 90151 (#2874), rounding budget scale 20000 (#2923) | R4 | owner 2026-12-15 and 2026-12-16 |
+| `CenterInput` contract "identical up to one ulp after the move back" (#2897, #2905) | R6 wrap | owner 2026-12-17 |
+| AlphaWrap equivalent mutant "insert does not mark N" (#2518) | R6 wrap | accepted by the owner 2026-12-10 (0 differences over 2.67M gates on 150 inputs) |
 | MeshFix (GPL) and fTetWild (MPL-2.0) as references | evaluation | black box on runners only; never read the code |
-| Wrap cap for cluster wraps (59323) | R2, R5 | approved 2026-12-10: stop a cluster wrap past the counted work bound |
+| Wrap cap for cluster wraps (59323) | R2, R6 | approved 2026-12-10: stop a cluster wrap past the counted work bound |
 
 ## 12. References
 
