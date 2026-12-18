@@ -2249,10 +2249,20 @@ namespace gs
                         if (w == 0 ? !onWall0 : !onWall1)
                             continue;
                         var P = wallP[w];
-                        ok = !(wallRef[w][0] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[2], moved) == wallRef[w][0])
-                            && !(wallRef[w][1] != 0 && ExactPredicates.Orient3d(P[0], P[2], P[3], moved) == wallRef[w][1])
-                            && !(wallRef[w][2] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[3], moved) == wallRef[w][2])
-                            && !(wallRef[w][3] != 0 && ExactPredicates.Orient3d(P[1], P[2], P[3], moved) == wallRef[w][3]);
+                        bool c0 = true, c1 = true, c2 = true, c3 = true;
+                        if (NudgeOwnOnly) {
+                            Vector3d n0 = wallNrm[w];
+                            double sq1 = (P[2] - P[0]).Cross(moved - P[0]).Dot(n0), sp1 = (P[2] - P[0]).Cross(P[1] - P[0]).Dot(n0);
+                            bool own0 = (sq1 > 0) == (sp1 > 0);
+                            c0 = own0; c1 = !own0;
+                            double sq2 = (P[3] - P[1]).Cross(moved - P[1]).Dot(n0), sp2 = (P[3] - P[1]).Cross(P[0] - P[1]).Dot(n0);
+                            bool own2 = (sq2 > 0) == (sp2 > 0);
+                            c2 = own2; c3 = !own2;
+                        }
+                        ok = !(c0 && wallRef[w][0] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[2], moved) == wallRef[w][0])
+                            && !(c1 && wallRef[w][1] != 0 && ExactPredicates.Orient3d(P[0], P[2], P[3], moved) == wallRef[w][1])
+                            && !(c2 && wallRef[w][2] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[3], moved) == wallRef[w][2])
+                            && !(c3 && wallRef[w][3] != 0 && ExactPredicates.Orient3d(P[1], P[2], P[3], moved) == wallRef[w][3]);
                     }
                     if (!ok) {
                         moved += step * dir;
@@ -2266,6 +2276,7 @@ namespace gs
                 }
                 if (ok)
                     poly.Verts[vi] = moved;
+                if (ok && moved != q) NudgeStats.Add("moved " + (moved - q).Length.ToString("R") + " both=" + (onWall0 && onWall1) + " len=" + Math.Max(wallLen[0], wallLen[1]).ToString("R"));
             }
         }
 
@@ -3454,6 +3465,8 @@ namespace gs
         }
 
         public static int WedgeWallNudged, WedgeWallNudgeFailed;
+        public static bool NudgeOwnOnly;
+        public static List<string> NudgeStats = new List<string>();
         public static Action<string> ProbeLog2979;
         public static List<Vector3d> ProbeNewPoints2979;
         static string P2979(Vector3d v) => v.x.ToString("R") + "," + v.y.ToString("R") + "," + v.z.ToString("R");

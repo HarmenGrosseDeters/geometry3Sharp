@@ -357,6 +357,7 @@ namespace geometry3Sharp.Tests
             if (string.IsNullOrEmpty(s)) return;
             double tauRel = double.Parse(Environment.GetEnvironmentVariable("G3_2979M_TAU") ?? "1e-6", System.Globalization.CultureInfo.InvariantCulture);
             MeshMiteredOffset.WedgeWallBehindPrismEnabled = Environment.GetEnvironmentVariable("G3_2979_FIX") == "1";
+            MeshMiteredOffset.NudgeOwnOnly = Environment.GetEnvironmentVariable("G3_2979_OWN") == "1"; MeshMiteredOffset.NudgeStats.Clear();
             MeshMiteredOffset.WedgeWallNudged = 0; MeshMiteredOffset.WedgeWallNudgeFailed = 0;
             var wlog = new List<string>();
             if (Environment.GetEnvironmentVariable("G3_2979_CASCADE") != null) MeshMiteredOffset.ProbeNewPoints2979 = new List<Vector3d>();
@@ -396,7 +397,8 @@ namespace geometry3Sharp.Tests
                     MeshMiteredOffset.ProbeNewPoints2979 = null;
                 }
                 if (MeshMiteredOffset.ProbeLog2979 != null) { System.IO.File.WriteAllLines("/tmp/wlog_" + name.Replace(":", "_") + ".txt", wlog.Distinct()); MeshMiteredOffset.ProbeLog2979 = null; }
-                o.WriteLine($"   fix={MeshMiteredOffset.WedgeWallBehindPrismEnabled} nudged={MeshMiteredOffset.WedgeWallNudged} failed={MeshMiteredOffset.WedgeWallNudgeFailed}");
+                foreach (var st in MeshMiteredOffset.NudgeStats) o.WriteLine("   NUDGESTAT " + st);
+                o.WriteLine($"   own={MeshMiteredOffset.NudgeOwnOnly} fix={MeshMiteredOffset.WedgeWallBehindPrismEnabled} nudged={MeshMiteredOffset.WedgeWallNudged} failed={MeshMiteredOffset.WedgeWallNudgeFailed}");
                 // run B: default
                 (DMesh3 r, DMesh3 inp, double dw)? vb = null;
                 var opB = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MaxPieces = 40_000_000 };
