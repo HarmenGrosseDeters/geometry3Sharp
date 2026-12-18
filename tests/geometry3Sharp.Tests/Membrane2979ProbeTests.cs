@@ -356,6 +356,11 @@ namespace geometry3Sharp.Tests
             string s = Environment.GetEnvironmentVariable("G3_2979M");
             if (string.IsNullOrEmpty(s)) return;
             double tauRel = double.Parse(Environment.GetEnvironmentVariable("G3_2979M_TAU") ?? "1e-6", System.Globalization.CultureInfo.InvariantCulture);
+            MeshMiteredOffset.WedgeWallBehindPrismEnabled = Environment.GetEnvironmentVariable("G3_2979_FIX") == "1";
+            MeshMiteredOffset.WedgeWallNudged = 0; MeshMiteredOffset.WedgeWallNudgeFailed = 0;
+            var wlog = new List<string>();
+            if (Environment.GetEnvironmentVariable("G3_2979_CASCADE") != null) MeshMiteredOffset.ProbeNewPoints2979 = new List<Vector3d>();
+            if (Environment.GetEnvironmentVariable("G3_2979_WLOG") != null) MeshMiteredOffset.ProbeLog2979 = x => { lock (wlog) wlog.Add(x); };
             foreach (string spec in s.Split(';')) {
                 var (mesh, d, name) = Case(spec);
                 // run A: exact union, no repair
@@ -370,6 +375,28 @@ namespace geometry3Sharp.Tests
                 if (bA?.Result != null && bA.ResultExactVertices != null && va != null)
                     o.WriteLine(Summary("A exact union", bA.Result, bA.ResultExactVertices, va.Value.inp, va.Value.dw, tauRel, out _));
                 else o.WriteLine($"A: no exact result (boolean status {bA?.Status}) or no verify call");
+                if (MeshMiteredOffset.ProbeNewPoints2979 != null && bA?.MeshA != null) {
+                    var A0 = bA.MeshA; double tol = 1e-12; var hist = new SortedDictionary<int, int>(); int npts = 0;
+                    foreach (var q in MeshMiteredOffset.ProbeNewPoints2979.Distinct()) {
+                        ++npts; int others = 0; var tri = new HashSet<int>();
+                        foreach (int t in A0.TriangleIndices()) {
+                            var tt = A0.GetTriangle(t); var v0 = A0.GetVertex(tt.a); var v1 = A0.GetVertex(tt.b); var v2 = A0.GetVertex(tt.c);
+                            if (v0 == q || v1 == q || v2 == q) continue;
+                            bool hit = false;
+                            foreach (var (u, w) in new[] { (v0, v1), (v1, v2), (v2, v0) }) {
+                                var e = w - u; double L2 = e.LengthSquared; if (L2 <= 0) continue;
+                                double tpar = (q - u).Dot(e) / L2; if (tpar <= 0 || tpar >= 1) continue;
+                                if ((u + tpar * e - q).Length < tol) { hit = true; break; }
+                            }
+                            if (hit) ++others;
+                        }
+                        hist[others] = hist.TryGetValue(others, out int c0) ? c0 + 1 : 1;
+                    }
+                    o.WriteLine($"   CASCADE new wedge wall points={npts}; faces (other than the wedge's) with an edge through the point (count: points): " + string.Join(" ", hist.Select(kv => kv.Key + ":" + kv.Value)));
+                    MeshMiteredOffset.ProbeNewPoints2979 = null;
+                }
+                if (MeshMiteredOffset.ProbeLog2979 != null) { System.IO.File.WriteAllLines("/tmp/wlog_" + name.Replace(":", "_") + ".txt", wlog.Distinct()); MeshMiteredOffset.ProbeLog2979 = null; }
+                o.WriteLine($"   fix={MeshMiteredOffset.WedgeWallBehindPrismEnabled} nudged={MeshMiteredOffset.WedgeWallNudged} failed={MeshMiteredOffset.WedgeWallNudgeFailed}");
                 // run B: default
                 (DMesh3 r, DMesh3 inp, double dw)? vb = null;
                 var opB = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MaxPieces = 40_000_000 };
@@ -477,6 +504,7 @@ namespace geometry3Sharp.Tests
                 foreach (var q in PW.Where(q => !PU.Contains(q))) {
                     var nq = PU.OrderBy(x => (x - q).Length).First();
                     double ulp = Math.Max(Math.Abs(q.x), Math.Max(Math.Abs(q.y), Math.Abs(q.z))) * 2.220446049250313e-16;
+                    o.WriteLine("   CRACKW " + q.x.ToString("R") + "," + q.y.ToString("R") + "," + q.z.ToString("R"));
                     o.WriteLine($"   crack W point not in U: nearest U point at {E3((nq - q).Length / dw)}d = {((nq - q).Length / ulp).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} ulp (per axis {Math.Abs(nq.x - q.x) / ulp:F1},{Math.Abs(nq.y - q.y) / ulp:F1},{Math.Abs(nq.z - q.z) / ulp:F1})");
                 }
                 o.WriteLine($"   crack operand faces: side U {string.Join(",", g.U.Select(t => names[snap.Mesh0Kinds[t]] + t))} ({PU.Count} distinct points), side W {string.Join(",", g.W.Select(t => names[snap.Mesh0Kinds[t]] + t))} ({PW.Count} distinct points), points shared bitwise {PU.Count(PW.Contains)}");

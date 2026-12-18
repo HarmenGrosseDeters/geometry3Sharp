@@ -1051,6 +1051,8 @@ namespace gs
                     aT = pplanes.Shift(a, n, pq, 1, dWork); bT = pplanes.Shift(b, n, pq, 1, dWork); cT = pplanes.Shift(c, n, pq, 1, dWork);
                     aB = pplanes.Shift(a, n, pq, -1, dWork); bB = pplanes.Shift(b, n, pq, -1, dWork); cB = pplanes.Shift(c, n, pq, -1, dWork);
                 }
+                if (ProbeLog2979 != null && ((Math.Abs(a.x - 0.87890625) < 1e-9 ? 1 : 0) + (Math.Abs(b.x - 0.87890625) < 1e-9 ? 1 : 0) + (Math.Abs(c.x - 0.87890625) < 1e-9 ? 1 : 0)) >= 2)
+                    ProbeLog2979("PRISM t=" + t + " a=" + P2979(a) + " b=" + P2979(b) + " c=" + P2979(c) + " fn=" + P2979(faceNormal[t]) + " has=" + pplanes.Has(patchId[t]) + " aT=" + P2979(aT) + " bT=" + P2979(bT) + " cT=" + P2979(cT) + " plainaT=" + P2979(a + off) + " plainbT=" + P2979(b + off) + " plaincT=" + P2979(c + off));
                 if (doPos) {
                     if (certifiedOctree != null && try_drop_positive_prism_by_octree(certifiedOctree, a, b, c, aT, bT, cT, f.a, f.b, f.c, faceNormal[t])) {
                         OctreeDroppedPrisms++;
@@ -3372,6 +3374,51 @@ namespace gs
             return true;
         }
 
+        /// <summary> Probe switch (#2979, default off): after an endpoint clip, the new points of a wedge's wall are put on or behind the planes of the adjacent face prism's wall (exact Orient3d), so that the rounded wall cannot leave a void against the prism wall. </summary>
+        public static bool WedgeWallBehindPrismEnabled;
+        public static int WedgeWallNudged, WedgeWallNudgeFailed;
+
+        static void put_clipped_wall_points_behind_prism_walls(ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k)
+        {
+            for (int w = 0; w < 2; ++w) {
+                int o = w == 0 ? 1 : k - 1, r = w == 0 ? k - 1 : 1;
+                Vector3d p0 = ptsA[0], p1 = ptsB[0], p2 = ptsB[o], p3 = ptsA[o], refPt = ptsA[r];
+                var tri = new[] { (p0, p1, p2), (p0, p2, p3), (p0, p1, p3), (p1, p2, p3) };
+                var refSign = new int[4];
+                for (int i = 0; i < 4; ++i) refSign[i] = ExactPredicates.Orient3d(tri[i].Item1, tri[i].Item2, tri[i].Item3, refPt);
+                for (int vi = 0; vi < poly.Verts.Count; ++vi) {
+                    Vector3d q = poly.Verts[vi];
+                    bool original = false;
+                    for (int i = 0; i < k && !original; ++i) original = q == ptsA[i] || q == ptsB[i];
+                    if (original) continue;
+                    // a new point of this wall: within a hair of the wall plane (numerically), and not a point off it
+                    Vector3d nrm = (p1 - p0).Cross(p3 - p0);
+                    double nl = nrm.Length;
+                    if (!(nl > 0)) continue;
+                    nrm /= nl;
+                    double len = Math.Max((p1 - p0).Length, (p3 - p0).Length);
+                    if (Math.Abs(nrm.Dot(q - p0)) > 1e-9 * len) continue;
+                    // wedge interior is on the ref side; behind the prism wall = the other side (or on the plane)
+                    Vector3d dir = nrm.Dot(refPt - p0) > 0 ? -nrm : nrm;
+                    double step = Math.Max(Math.Max(Math.Abs(q.x), Math.Abs(q.y)), Math.Abs(q.z)) * 1.1102230246251565e-16;
+                    bool ok = false, moved = false;
+                    for (int it = 0; it < 80 && !ok; ++it) {
+                        ok = true;
+                        for (int i = 0; i < 4; ++i) {
+                            int sg = refSign[i] == 0 ? 0 : ExactPredicates.Orient3d(tri[i].Item1, tri[i].Item2, tri[i].Item3, q);
+                            if (refSign[i] != 0 && sg == refSign[i]) { ok = false; break; }
+                        }
+                        if (!ok) { q = q + step * dir; step *= 1.5; moved = true; }
+                    }
+                    if (ok) { if (moved) { poly.Verts[vi] = q; ++WedgeWallNudged; } }
+                    else ++WedgeWallNudgeFailed;
+                }
+            }
+        }
+
+        public static Action<string> ProbeLog2979;
+        public static List<Vector3d> ProbeNewPoints2979;
+        static string P2979(Vector3d v) => v.x.ToString("R") + "," + v.y.ToString("R") + "," + v.z.ToString("R");
         internal static bool append_prism(DMesh3 dst, Vector3d a0, Vector3d b0, Vector3d c0,
             Vector3d a1, Vector3d b1, Vector3d c1, int idA, int idB, int idC, ref bool nonPositivePolyhedron)
         {
@@ -3554,6 +3601,9 @@ namespace gs
                 if (ends != null && (book == null || !book.Collecting)) { ends.IdA = idA; ends.IdB = idB; ends.AtA = ptsA; ends.AtB = ptsB; }
             }
 
+            if (ProbeLog2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9)
+                ProbeLog2979("WEDGE neg=" + isNegSide + " pa=" + P2979(pa) + " pb=" + P2979(pb) + " n1=" + P2979(n1) + " n2=" + P2979(n2) + " fnA=" + P2979(refTriA >= 0 ? faceNormals[refTriA] : n1) + " fnB=" + P2979(refTriB >= 0 ? faceNormals[refTriB] : n2)
+                    + " shA=" + shiftedA + " shB=" + shiftedB + " k=" + k + " A1=" + P2979(ptsA[1]) + " plainA1=" + P2979(pa + d * n1) + " B1=" + P2979(ptsB[1]) + " Ak1=" + P2979(ptsA[k - 1]) + " plainAk1=" + P2979(pa + d * n2) + " Bk1=" + P2979(ptsB[k - 1]) + " apexA=" + P2979(ptsA[2]) + " plainApexA=" + P2979(pa + profile[2]) + " triA=" + refTriA + " triB=" + refTriB);
             // Check whether any convex capping face plane (distinct from n1, n2, with n . (other - vPos) < 0)
             // in idA's or idB's umbrella(s) is violated by the unclipped wedge miter.
             List<(Vector3d n, Vector3d origin, double offset, int patch)> clipPlanes = null;
@@ -3585,6 +3635,17 @@ namespace gs
                         clipOffset = sideSign * planes.C(clipPlanes[i].patch, sideSign, d) - clipPlanes[i].n.Dot(clipPlanes[i].origin);
                     clippedAll = poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipOffset, clipEps);
                 }
+                if (clippedAll && ProbeNewPoints2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9) {
+                    foreach (var qv in poly.Verts) {
+                        bool orig = false;
+                        for (int ii = 0; ii < k && !orig; ++ii) orig = qv == ptsA[ii] || qv == ptsB[ii];
+                        if (!orig) ProbeNewPoints2979.Add(qv);
+                    }
+                }
+                if (clippedAll && ProbeLog2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9)
+                    ProbeLog2979("CLIPPED pa=" + P2979(pa) + " pb=" + P2979(pb) + " nplanes=" + clipPlanes.Count + " own=" + ReferenceEquals(clipPlanes, ownPlanes) + " planes=" + string.Join("|", System.Linq.Enumerable.Select(clipPlanes, c => P2979(c.n) + "@" + c.patch + "#" + P2979(c.origin) + "#" + c.offset.ToString("R"))) + " verts=" + string.Join("|", System.Linq.Enumerable.Select(poly.Verts, P2979)) + " triA=" + refTriA + " triB=" + refTriB);
+                if (clippedAll && WedgeWallBehindPrismEnabled)
+                    put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k);
                 if (clippedAll) {
                     wasEndpointClipped = true;
                     return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d,
