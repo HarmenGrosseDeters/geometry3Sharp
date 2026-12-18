@@ -58,3 +58,5 @@ A/B on #3019 (19 models, one rounding mode; control 50222937353 option off, trea
 part). Its volume IoU is 0.365 (extra volume 1.35), far-area share at 1e-3 0.88, certified Hausdorff 0.0142 of the diagonal, which is **above the pre-registered 1e-2**: an owner
 question, not covered by "inside the range of accepted wraps" (0.003 to 0.019). The other 18 rows are identical, the canary is unchanged, nothing goes clean to unclean. The A/B ran
 with the first retry implementation (re-run on the same instance); the copy-based rework is checked by the procedural tests and a repeat of the A/B before merge.
+
+Owner decision (Harmen, 2026-12-18 08:01 Berlin): accept the opt-in retry although 170991's certified Hausdorff (0.0142 of the diagonal) is above the pre-registered 1e-2; the option stays off by default.
