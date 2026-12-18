@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator { ParallelExcavatorCuts = false };
             string msg = coord.BuildAndStart(store, net, 3, 2, opts);
             Assert.True(coord.IsActive, msg);
-            { var sb = new System.Text.StringBuilder("machines: "); foreach (var e in coord.Excavators) sb.Append($"E({e.Pos.X - store.PlanningOriginX0():F1},{e.Pos.Y - store.PlanningOriginY0():F1}) "); foreach (var sp in coord.Spreaders) sb.Append($"S({sp.agent.Pos.X - store.PlanningOriginX0():F1},{sp.agent.Pos.Y - store.PlanningOriginY0():F1}) "); _out.WriteLine(sb.ToString()); }
+            { var sb = new System.Text.StringBuilder("machines: "); foreach (var e in coord.Excavators) sb.Append($"E({e.Pos.X - store.PlanningOriginX0():F4},{e.Pos.Y - store.PlanningOriginY0():F4}) "); foreach (var sp in coord.Spreaders) sb.Append($"S({sp.agent.Pos.X - store.PlanningOriginX0():F1},{sp.agent.Pos.Y - store.PlanningOriginY0():F1}) "); _out.WriteLine(sb.ToString()); }
             float stepDt = 0.016667f * 40f;
             int steps = (int)Math.Round(hours * 3600.0 / stepDt);
             for (int i = 0; i < steps; ++i) coord.Step(stepDt, 0f, store, net, out _);
