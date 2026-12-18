@@ -213,9 +213,6 @@ namespace gs
         /// If no retry passes, the outcome of the default alpha stands (recomputed, deterministic). WrapAlphaEscalation reports the factor used
         /// </summary>
         public bool WrapLostPartRetry = false;
-        /// <summary> PROBE (never merge) </summary>
-        public static System.Collections.Generic.List<string> ProbeRetryTrace = new System.Collections.Generic.List<string>();
-        string probe_state(string tag) { return tag + " scale=" + wrapAlphaScale + " path=" + ResultPath + " reason='" + ResultReason + "' exact='" + ExactResolveReason + "' fallback='" + FallbackReason + "' wrap='" + WrapReason + "' solid='" + SolidifyReason + "' usedWrap=" + UsedAlphaWrap + " usedSolid=" + UsedSolidify + " usedExact=" + UsedExactResolve + " alpha=" + (AlphaWrap != null ? AlphaWrap.UsedAlpha.ToString("R") : "-") + " tris=" + (Mesh != null ? Mesh.TriangleCount : -1); }
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
         public int WrapAlphaEscalation { get; private set; } = 1;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
@@ -882,6 +879,7 @@ namespace gs
             ApplyCacheSkippedSecondLostPart = 0;
             ApplyCacheSeparatedLocalScans = 0;
             LostPartCallsRun = 0;
+            RetryCountedWork = 0;
             wrapGuardInput = null;
             farParts = false;
             lostFarRejected = false;
@@ -1423,7 +1421,7 @@ namespace gs
         internal long counted_work()
         {
             long perTriangle = ResultPath == ResultPaths.ExactResolve || ResultPath == ResultPaths.Repair ? 100 : 10;
-            return (Solidify != null ? Solidify.WindingNodes : 0) + perTriangle * Mesh.TriangleCount + ClusterCountedWork;
+            return (Solidify != null ? Solidify.WindingNodes : 0) + perTriangle * Mesh.TriangleCount + ClusterCountedWork + RetryCountedWork;
         }
         /// <summary> (tests) the pass-through is off for the current attempt (the fallback as a whole of apply_passing_through) </summary>
         internal bool PassThroughOffForTests { get { return passThroughOff; } set { passThroughOff = value; } }
@@ -1584,66 +1582,94 @@ namespace gs
             return lost;
         }
 
-        // the state of the stages that an earlier apply_core left, so that the next one starts as the first did (what reset_apply_state does for a cluster
-        // instance, without the outputs the final check and Apply() still need)
-        // a fresh copy of the first attempt's input (the repair works on Mesh in place), taken the way the first attempt took it
-        void set_retry_input(DMesh3 original, bool wasGiven)
+        // a copy of this instance for one retry (the settings, the given reference and the working frame of this one; fresh outputs, lists, timer and
+        // cached state): the retries run on copies, so that a retry that does not pass, or is cancelled, leaves this instance exactly as the final
+        // check refused it (the outcome without the option)
+        MeshRobustRepair retry_instance(DMesh3 original, bool wasGiven, int factor)
         {
-            Mesh = new DMesh3(original);
-            applyCache?.CopyMeshEntries(original, Mesh);
+            var c = (MeshRobustRepair)MemberwiseClone();
+            c.Mesh = new DMesh3(original);
+            c.applyCache = applyCache == null ? null : new RepairApplyCache();
+            c.applyCache?.CopyMeshEntries(original, c.Mesh);
             if (wasGiven) {
-                givenFor = Mesh;
-                givenStamp = Mesh.ShapeTimestamp;
+                c.givenFor = c.Mesh;
+                c.givenStamp = c.Mesh.ShapeTimestamp;
             }
+            c.LostTriangleIds = new List<int>();
+            c.ExactResolveSelfIntersections = new List<int>();
+            c.ExactRoundingEdits = new List<Index2i>();
+            c.PhaseMilliseconds = new Dictionary<string, long>();
+            c.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>();
+            c.phase_timer = new Stopwatch();
+            c.inputSolid = null;
+            c.inputSolidOf = null;
+            c.lostFarRejected = false;
+            c.lostPartInput = null;
+            c.lostPartCheckedInput = null;
+            c.lostPartCheckedMesh = null;
+            c.lostPartCheckedStamp = 0;
+            c.rawReferenceMesh = c.rawReferenceFor = null;
+            c.LostPartCallsRun = 0;
+            c.RetryCountedWork = 0;
+            c.reset_outputs();
+            c.wrapAlphaScale = factor;
+            return c;
         }
 
-        void reset_for_retry()
+        // this instance takes the outputs and state of a retry that passed (every field of the copy but the ones that belong to the run as a whole)
+        void adopt_retry(MeshRobustRepair c)
         {
-            lostFarRejected = false;
-            inputSolid = null;
-            inputSolidOf = null;
-            lostPartCheckedInput = null;
-            lostPartCheckedMesh = null;
-            lostPartCheckedStamp = 0;
-            rawReferenceMesh = rawReferenceFor = null;
-            if (applyCache != null)
-                applyCache = new RepairApplyCache();
+            var phases = PhaseMilliseconds;
+            var timer = phase_timer;
+            var cache = applyCache;
+            var givenF = givenFor;
+            var givenS = givenStamp;
+            var givenW = givenWelded;
+            int calls = LostPartCallsRun + c.LostPartCallsRun;
+            long work = RetryCountedWork;
+            foreach (var kv in c.PhaseMilliseconds)
+                add_phase("retry" + c.wrapAlphaScale + "_" + kv.Key, kv.Value);
+            c.PhaseMilliseconds = phases;
+            c.phase_timer = timer;
+            c.applyCache = cache;
+            c.givenFor = givenF;
+            c.givenStamp = givenS;
+            c.givenWelded = givenW;
+            c.LostPartCallsRun = calls;
+            c.RetryCountedWork = work;
+            c.wrapAlphaScale = 1;
+            foreach (System.Reflection.FieldInfo f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public))
+                f.SetValue(this, f.GetValue(c));
         }
+
+        /// <summary> (tests) called with each retry's instance before it runs </summary>
+        internal Action<MeshRobustRepair> RetryInstanceTestHook;
+
+        // the work the retries counted (counted_work of each run, kept or not: the cluster budget pays for them)
+        internal long RetryCountedWork { get; private set; }
 
         bool retry_wrap_coarser()
         {
-            ProbeRetryTrace.Add(probe_state("first"));
-            string reason = ResultReason;
             bool wasGiven = coreInputWasGiven;
             DMesh3 original = coreInput;       // (apply_core's copy of its input: every attempt starts from it, as the first one did)
             if (original == null)
                 return false;
-            try {
-                foreach (int factor in new[] { 2, 4 }) {
-                    if (CancelF())
-                        break;
-                    wrapAlphaScale = factor;
-                    set_retry_input(original, wasGiven);
-                    reset_for_retry();
-                    reset_outputs_keeping_attempt();
-                    bool again = apply_core();
-                    ProbeRetryTrace.Add(probe_state("retry" + factor + " again=" + again));
-                    if (again && UsedAlphaWrap && lostPartInput != null && final_lost_part(lostPartInput, Mesh) == false) {
-                        WrapAlphaEscalation = factor;
-                        ResultReason = "";
-                        return true;
-                    }
+            foreach (int factor in new[] { 2, 4 }) {
+                if (CancelF())
+                    return false;
+                MeshRobustRepair c = retry_instance(original, wasGiven, factor);
+                RetryInstanceTestHook?.Invoke(c);
+                bool again = c.apply_core();
+                bool passed = again && c.UsedAlphaWrap && c.lostPartInput != null && c.CancelF() == false && c.final_lost_part(c.lostPartInput, c.Mesh) == false;
+                if (passed) {
+                    c.WrapAlphaEscalation = factor;
+                    c.ResultReason = "";
+                    adopt_retry(c);
+                    return true;
                 }
-                wrapAlphaScale = 1;
-                set_retry_input(original, wasGiven);
-                reset_for_retry();
-                reset_outputs_keeping_attempt();
-                apply_core();
-                ResultReason = reason;
-                return false;
-            } finally {
-                wrapAlphaScale = 1;
+                RetryCountedWork += c.counted_work();      // (a retry that is kept counts as the result)
             }
+            return false;
         }
 
         // the outputs for the stages to run again on the whole input: the phases of the attempt before are kept as "attempt1_" + name (#2427), the
@@ -1749,7 +1775,7 @@ namespace gs
         }
         // a resolve was rejected for a lost part in the last Apply(): the repair stage collapsed it (its cleanups are relative to the
         // diagonal of all triangles), so the retry relative to the largest component starts from the input
-        bool lostFarRejected;
+        internal bool lostFarRejected;
         /// <summary> (tests) the repair as before the far part handling: no cleanups relative to the largest component, no early lost part checks, so that the final one is reached </summary>
         internal bool BypassEarlyLostPartChecks;
 
@@ -2295,8 +2321,9 @@ namespace gs
         /// (MeshRepairOrientation.OrientComponents, the step of MeshAutoRepair), then the whole (WindingContouring.OrientedCopy). A
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
-        DMesh3 givenWelded, givenFor;
-        bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
+        DMesh3 givenWelded;
+        internal DMesh3 givenFor;
+        internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
 
         internal static DMesh3 OrientedReference(DMesh3 input)

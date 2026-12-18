@@ -18,10 +18,13 @@ final check passes and `Apply()` is clean (4076, 1378, 554 triangles).
 
 ## 2. Option
 
-`WrapLostPartRetry` (default false). When the final lost-part check refuses an alpha wrap result (`UsedAlphaWrap`, `ResultReason = LostFarPart`), the stages run again from the
-input with `WrapRelativeAlpha` and `WrapRelativeOffset` divided by 2, and if that is refused too by 4 (the factors are powers of two, so the result is invariant under 2^k scaling;
+`WrapLostPartRetry` (default false). When the final lost-part check refuses an alpha wrap result (`UsedAlphaWrap`, `ResultReason = LostFarPart`), the stages run again, each retry on a copy of the instance (a fresh copy of the first attempt's input, taken the way the first attempt took it, with its given welded reference),
+with `WrapRelativeAlpha` and `WrapRelativeOffset` divided by 2, and if that is refused too by 4 (the factors are powers of two, so the result is invariant under 2^k scaling;
 the small-input alpha and the hole-fill alpha scale with them). The first retry that passes the check is the result; `WrapAlphaEscalation` reports the factor (1 if none).
-If no retry passes, the default alpha is run once more (deterministic), so `Mesh`, the reasons and every output are those of the option off, bit for bit.
+If no retry passes, or the run is cancelled, the copies are dropped and this instance is exactly as the final check left it: `Mesh`, the reasons and every output are those of the option
+off (the first version re-ran the default alpha on the same instance and was not identical: state of the refused run leaked into the retries, found by the real-data A/B). The
+exceptions are named: `RetryCountedWork` (the work of the retries that did not pass, which `counted_work()` adds so that the cluster budget `MaxClusterCountedWork` pays for them) and,
+after a passed retry, the phase timings of the retry under `retry<factor>_` keys.
 
 Guarantees and non-guarantees:
 
@@ -32,19 +35,26 @@ Guarantees and non-guarantees:
 - Only alpha wrap results are retried. The refusals on the solidify path (48954, 59196, 59323, 67050, 87343, 229959 in the 2026-12-11 run) are a different mechanism (cell size)
   and are not touched.
 
-Cost: a refusal costs up to three more passes of the stages (the solidify runs again), plus one to restore the default outcome. Only refused inputs pay.
+Cost: a refusal costs up to two more passes of all stages (repair, exact resolve and solidify run again, although they do not depend on alpha; caching them is a possible follow-up). On 170991 `Apply()` took 20.2 s with the option against 13.9 s without (runs 50221144101, 50222937353). Only refused inputs pay.
 
 ## 3. Tests
 
 `RobustRepairWrapLostPartRetryTests` (procedural scene: a sphere with a hole, a sliver triangle on its rim and a box at 3 units, which arms the final check; the refusal is forced
-by `ForceLostPartForTests` on the alpha of the wrap): passes at x2, passes at x4 (alpha and offset exactly 2x and 4x), no retry passes (outcome bit for bit that of the option off),
-the option off does not retry, passes at the default (option on is bit identical to off), 2^k scales give the same escalated result, repeated runs give the same result.
-Hand mutants (all killed): factors {2, 2}; no restore of the default outcome; offset not scaled; the escalation not recorded; the option ignored.
+by `ForceLostPartForTests` on the alpha of the wrap): passes at x2, passes at x4 (alpha and offset exactly 2x and 4x), no retry passes (every public value output and the mesh equal those of the option off, also for an unwelded input of mixed orientation), cancellation during the retries, a retry instance starts without the state of the refused run and with the given reference, the work of failed retries is counted,
+the option off does not retry, passes at the default (option on is bit identical to off), 2^k scales give the same escalated result, serial and parallel wraps agree, one instance toggled and reused gives the result of fresh ones.
+Hand mutants killed: factors {2, 2}; offset not scaled; the escalation not recorded; the option ignored; the retry's given reference not re-pointed; refused-run state inherited; the retry's mesh not adopted. Survivors (equivalent): dropping the cancellation checks of the retry loop, because `apply_core` itself returns false when cancelled.
 
 ## 4. Real-data A/B (pre-registered on #3019)
 
 Hypothesis: with the option on, 170991 becomes clean; every other model is bit identical (same row fields except timing); no clean model becomes unclean. Kill rule: any model
 that changes other than 170991, or a clean to unclean change. Fidelity rule: for models that change, the result's volume IoU and certified Hausdorff distance result to input, and the
-far-area share, are reported next to the refused result's numbers (none, it is refused) and the unbudgeted wrap at the default alpha; a coarse result whose volume IoU against the
-input is below the repair's own `MinVolumeIoU` cannot be returned at all (the stage check), so the open question is the Hausdorff distance (offset x4). Models: the 11 AlphaWrap-path
+far-area share, are reported next to the refused result's numbers (none, it is refused) and the unbudgeted wrap at the default alpha; an alpha wrap is not judged by `MinVolumeIoU` (accepted wraps of other models have volume IoU 0.05 to 0.95
+today), so the open question is the Hausdorff distance (offset x4); the pre-registered bound is 1e-2 of the diagonal. Models: the 11 AlphaWrap-path
 models, 170991, the canary 229958 and the solidify-path refusals as controls (expected identical). Control run: the same head with the option off.
+
+## 5. Result (2026-12-18, head 36a5105 plus the instance-copy rework)
+
+A/B on #3019 (19 models, one rounding mode; control 50222937353 option off, treatment 50221144101 on): only 170991 changes, refused to clean at x4 (4076 triangles; x2 still loses the
+part). Its volume IoU is 0.365 (extra volume 1.35), far-area share at 1e-3 0.88, certified Hausdorff 0.0142 of the diagonal, which is **above the pre-registered 1e-2**: an owner
+question, not covered by "inside the range of accepted wraps" (0.003 to 0.019). The other 18 rows are identical, the canary is unchanged, nothing goes clean to unclean. The A/B ran
+with the first retry implementation (re-run on the same instance); the copy-based rework is checked by the procedural tests and a repeat of the A/B before merge.

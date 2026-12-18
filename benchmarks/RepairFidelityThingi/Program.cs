@@ -107,7 +107,7 @@ static class Program
             row["exact_reason"] = Head(repair.ExactResolveReason);
             row["exact_rounds"] = repair.ExactResolveRoundsUsed;
             row["thin_removed"] = repair.ThinComponentsRemoved;
-            row["used_input"] = repair.UsedInput; row["wrap_escalation"] = repair.WrapAlphaEscalation; row["retry_trace"] = string.Join(" || ", MeshRobustRepair.ProbeRetryTrace);
+            row["used_input"] = repair.UsedInput; row["wrap_escalation"] = repair.WrapAlphaEscalation;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
             // the alpha wrap fallback's size record (#2430: is the wrap's output far larger than the input?): triangles before the simplification, the used alpha and
             // offset relative to the diagonal, and whether the result is the simplified wrap
