@@ -13,6 +13,7 @@ that does the work; there are no line numbers. Issue numbers refer to the reposi
 quoted in that issue.
 
 Conventions. All geometry of the offset is built in a normalised working frame (P0). `d` is the offset distance in that frame.
+
 `n_f` is the unit normal of a face. An edge is convex if the solid's interior angle there is less than pi; the `Outward` offset
 needs a wedge at a convex edge (and a reflex edge needs none), the `Inward` offset needs a wedge, built on the inside, at a reflex
 edge, and `DoubleSided` builds wedges on the side where the sheet's angle exceeds pi. "Mitered" means the wedge's outer face is
@@ -35,7 +36,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
    |                          (fast path: convex Inward inset, no boolean, straight to P6)
  P2 construction             primitives: face prisms, edge wedges, vertex corners (+ caps, fillers), all convex, outward oriented
    |
- P3 cancel, exact boolean    one closed 2-cycle; Union / Difference / self-union by generalized winding   fail: BudgetExceeded, InsideOut, Failed
+ P3 cancel, exact boolean    one closed 2-cycle; Union / Difference / self-union by generalized winding   fail: BudgetExceeded, InsideOut, InvalidInput, Cancelled, Failed
    |
  P4 rounding                 nearest doubles, repaired within a bound (SafeRounding)                      fail: Failed (RoundingNotClean)
    |
@@ -75,6 +76,7 @@ What the output guarantees when `Status = Success` and `SafeRounding` is on: clo
 contacts, positively oriented, no crossing self-intersection, no degenerate triangle (area below `1e-12` of the squared diagonal).
 `MeshRobustRepair.NotCleanReason` is empty except for exact touching contacts, which are counted in `Contacts` and accepted
 (`is_pure_contacts_only`). Every vertex lies between `0.9 d` and the upper bound from the nearest input point.
+
 What it does not guarantee: the triangulation (it depends on the input order and on the frame, see P0 and #2764); the exact
 distance of every vertex (only the window); that the surface is the exact offset where the repair moved a vertex (at most
 `5 %` of `d`, `1e-5` of the diagonal, whichever is smaller).
@@ -436,5 +438,11 @@ What the document shows: the three problems sit in different phases. P4 problems
 | Real inputs: refusal and flip classes | the Thingi10K runner workflow `mitered-offset-thingi.yml` (runners only), rows in the job logs |
 
 ## 11. Maintenance
+
+Constants of P2 to P5 that the sections above do not carry, verified in the code at the time of writing:
+- P2 bisector caps: `MaxBisectorVertexValence = 32`; a vertex takes a Voronoi-style cap only if every unique normal has `n_i . nAvg > 0.70` (a strict cone of about 45 degrees half-angle).
+- P1 convex fast path: `ConvexInsetCheckBudget = 2^22` checks.
+- P4: `RoundingMaxPairTests = 5,000,000`, grown with the initial defects by at most `RoundingPairTestsMaxGrowth = 4` (see the P4 decisions).
+- Not described in this document, by choice: the end-cap key of shared caps, the razor-fold bevel, the tie-break of the Moebius case and the 64 ulp planarity slack of the corner emitter. A reader who has to rebuild P2 reads `mesh_ops/MeshMiteredOffset*.cs` and the strategy note for these; they are tracked in #3061.
 
 A change to a phase's contract, to a constant named here or to an owner decision updates this file in the same PR (`tools/check_docs.py` checks that the names on the **Names** lines exist, not the claims). A new failure class gets a row in section 9 with its phase. Numbers tagged [run] are dated by their source and are not refreshed unless re-measured.
