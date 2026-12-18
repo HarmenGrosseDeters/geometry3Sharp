@@ -2188,6 +2188,80 @@ namespace gs
 
         /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
         internal bool PerPlaneFacesEnabled = true;
+        /// <summary>
+        /// (#2979) After an endpoint clip the new points of a wedge wall are rounded copies on the wall plane, so the wall can tilt by less than an ulp about the hinge (the input edge) against the unclipped
+        /// wall of the adjacent face prism, which is the same plane. Tilted outwards, the wall leaves a hair-thin void between the two that the exact union keeps (a result vertex at 0.03 d from the input).
+        /// With this switch each new point of a wall is moved, by ulps along the wall normal and away from the wedge, until the exact orientation test puts it on or behind all four triangle planes of the prism wall quad (the quad
+        /// is not planar to the last bit and either diagonal is possible). The wall then overlaps the prism, inside the union, and cannot leave a void. Off: the points stay as clipped.
+        /// </summary>
+        internal static bool WedgeWallBehindPrismEnabled = true;
+
+        internal static void put_clipped_wall_points_behind_prism_walls(ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k)
+        {
+            // the two walls of the wedge: the triangle planes of each prism wall quad (either diagonal), the unit normal pointing away from the wedge and the exact side of the wedge
+            var wallP = new Vector3d[2][];
+            var wallRef = new int[2][];
+            var wallDir = new Vector3d[2];
+            var wallNrm = new Vector3d[2];
+            var wallLen = new double[2];
+            for (int w = 0; w < 2; ++w) {
+                int o = w == 0 ? 1 : k - 1, r = w == 0 ? k - 1 : 1;
+                Vector3d p0 = ptsA[0], p1 = ptsB[0], p2 = ptsB[o], p3 = ptsA[o], refPt = ptsA[r];
+                Vector3d nrm = (p1 - p0).Cross(p3 - p0);
+                double nl = nrm.Length, len = Math.Max((p1 - p0).Length, (p3 - p0).Length);
+                if (!(nl > 0) || !(len > 0))
+                    return;
+                nrm /= nl;
+                wallP[w] = new[] { p0, p1, p2, p3 };
+                wallNrm[w] = nrm;
+                wallLen[w] = len;
+                // (the wedge lies on the side of refPt; behind the prism wall is the other side)
+                wallDir[w] = nrm.Dot(refPt - p0) > 0 ? -nrm : nrm;
+                wallRef[w] = new[] {
+                    ExactPredicates.Orient3d(p0, p1, p2, refPt), ExactPredicates.Orient3d(p0, p2, p3, refPt),
+                    ExactPredicates.Orient3d(p0, p1, p3, refPt), ExactPredicates.Orient3d(p1, p2, p3, refPt) };
+            }
+            for (int vi = 0; vi < poly.Verts.Count; ++vi) {
+                Vector3d q = poly.Verts[vi];
+                bool original = false;
+                for (int i = 0; i < k && !original; ++i)
+                    original = q == ptsA[i] || q == ptsB[i];
+                if (original)
+                    continue;
+                // the walls this new point lies on (a point of the edge between the two walls lies on both and has to be behind both)
+                bool onWall0 = Math.Abs(wallNrm[0].Dot(q - wallP[0][0])) <= 1e-9 * wallLen[0];
+                bool onWall1 = Math.Abs(wallNrm[1].Dot(q - wallP[1][0])) <= 1e-9 * wallLen[1];
+                if (!onWall0 && !onWall1)
+                    continue;
+                Vector3d dir = (onWall0 ? wallDir[0] : Vector3d.Zero) + (onWall1 ? wallDir[1] : Vector3d.Zero);
+                double dl = dir.Length;
+                if (!(dl > 0))
+                    continue;
+                dir /= dl;
+                double step = Math.Max(Math.Max(Math.Abs(q.x), Math.Abs(q.y)), Math.Abs(q.z)) * 1.1102230246251565e-16;
+                Vector3d moved = q;
+                bool ok = false;
+                for (int it = 0; it < 80 && !ok; ++it) {
+                    ok = true;
+                    for (int w = 0; w < 2 && ok; ++w) {
+                        if (w == 0 ? !onWall0 : !onWall1)
+                            continue;
+                        var P = wallP[w];
+                        ok = !(wallRef[w][0] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[2], moved) == wallRef[w][0])
+                            && !(wallRef[w][1] != 0 && ExactPredicates.Orient3d(P[0], P[2], P[3], moved) == wallRef[w][1])
+                            && !(wallRef[w][2] != 0 && ExactPredicates.Orient3d(P[0], P[1], P[3], moved) == wallRef[w][2])
+                            && !(wallRef[w][3] != 0 && ExactPredicates.Orient3d(P[1], P[2], P[3], moved) == wallRef[w][3]);
+                    }
+                    if (!ok) {
+                        moved += step * dir;
+                        step *= 1.5;
+                    }
+                }
+                if (ok)
+                    poly.Verts[vi] = moved;
+            }
+        }
+
         /// <summary> Probe switch (#2363, default off): the miter apex of a wedge whose two faces differ in shift (<c>shiftedA != shiftedB</c>) is moved onto both planes the wedge uses, as for <c>shiftedA &amp;&amp; shiftedB</c>. </summary>
         internal static bool WedgeApexShiftConsistentEnabled = false;
         /// <summary> Probe switch (#2363, default off): the legacy convex corner polyhedron is clipped in the absolute work frame (the plane rhs of a shifted patch exact there), as the wedges are, instead of the normalized frame. </summary>
@@ -3585,6 +3659,8 @@ namespace gs
                         clipOffset = sideSign * planes.C(clipPlanes[i].patch, sideSign, d) - clipPlanes[i].n.Dot(clipPlanes[i].origin);
                     clippedAll = poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipOffset, clipEps);
                 }
+                if (clippedAll && WedgeWallBehindPrismEnabled)
+                    put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k);
                 if (clippedAll) {
                     wasEndpointClipped = true;
                     return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d,
