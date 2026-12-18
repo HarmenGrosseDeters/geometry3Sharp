@@ -203,6 +203,8 @@ namespace LigniteDesktop
         double _lastStripVol;
         double _digBudgetBankM3;
         double _pendingStripNeedBankM3;
+        /// <summary> budget (bank m3) the last strip that was cut needed: the budget may keep growing to it, so output capacity is not lost when a strip removed less than it was estimated to (the cap exists to stop hoarding while idle, not while strips do not fit) </summary>
+        double _carryNeedBankM3;
         /// <summary> measured volume per radian of the last strip cut on this terrace of this stand: the ground samples miss the batter wedge and thin faces, the neighbouring strip does not </summary>
         double _stripDensityBankPerRad; long _stripDensityKey = long.MinValue;
         long StripKey() => ((long)TerraceIndex << 40) ^ ((long)Math.Round(Pos.X) << 20) ^ (long)Math.Round(Pos.Y) ^ ((long)Math.Round(ActiveTerraceFloorZ * 10.0) << 50);
@@ -369,7 +371,7 @@ namespace LigniteDesktop
             ActiveTerraceTopZ = zCrest;
             ActiveTerraceFloorZ = _terraceFloors[0];
             _terracesInitialized = true;
-            _pendingStripNeedBankM3 = 0.0; _stripDensityKey = long.MinValue;   // a new stand: no wait pending, no neighbour strip
+            _pendingStripNeedBankM3 = 0.0; _carryNeedBankM3 = 0.0; _stripDensityKey = long.MinValue;   // a new stand: no wait pending, no neighbour strip
             _terraceChecked = false;
 
             float axisRel = Wrap(st.Axis - Yaw);
@@ -582,7 +584,7 @@ namespace LigniteDesktop
             LastThrottle = throttle;
             if (!double.IsInfinity(capBankPerSec)) {
                 if (throttle > 0.0) ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);   // a throttle of zero is a stop: booked as blocked below
-                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3));   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 _digBudgetBankM3 = Math.Max(_digBudgetBankM3, Math.Min(_digBudgetBankM3 + throttle * capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve));   // growth is capped, a budget that was saved up for a big strip is never cut back (the capacity it stands for was not used)
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
@@ -673,6 +675,7 @@ namespace LigniteDesktop
                     break;
                 }
                 _pendingStripNeedBankM3 = 0.0;
+                _carryNeedBankM3 = double.IsInfinity(estNeed) ? 0.0 : Math.Max(0.0, estNeed - (double.IsInfinity(capBankPerSec) ? 0.0 : capBankPerSec * StripReserveS));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
                 // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
@@ -792,7 +795,7 @@ namespace LigniteDesktop
                 ? (Timeline != null ? 1.0 : PerformanceFactor) * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
                 : double.PositiveInfinity;
             if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3));   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 double projected = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, simDt), maxReserve);
                 if (projected <= 0.0) return false;
             }
@@ -819,7 +822,7 @@ namespace LigniteDesktop
                 : double.PositiveInfinity;
             double budget = double.PositiveInfinity;
             if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3));   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 budget = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, effSeconds), maxReserve);
             }
 
@@ -1671,7 +1674,7 @@ namespace LigniteDesktop
                 double floor = neighbour > 0.0 ? 0.0 : FirstStripBoundFraction * halfArc * (rTerraceOut * rTerraceOut - rIn * rIn) * columnWindow;
                 predicted = Math.Max(Math.Max(sampled, neighbour), floor);
                 estNeed = StripSafety * predicted;
-                if (estNeed <= allowed) return true;
+                if (estNeed <= allowed * (1.0 + 1e-9) + 1e-9) return true;   // the budget a waiting strip grows to is estNeed - reserve: (a - b) + b can be one ulp below a, which would wait forever
                 if (stripThis <= MinFitStripAngleRad + 1e-6f || fit >= 10) return false;
                 stripThis = MathF.Max(MinFitStripAngleRad, stripThis * 0.5f);
             }

@@ -178,10 +178,10 @@ namespace geometry3Sharp.Tests
         }
 
         // a 20 m face; a small wheel so that the strips of it are minutes of its output, as the 2.7 m x 90 m x 23 m strips of the Hambach start are for the real nameplate
-        internal static (AutoExcavatorUnit unit, double worstOver, double maxBudget, double worstDrop, double dugAtEnd) RunSmallWheel(double loosePerHour, int steps, float dt, float faceHeightScale = 1f)
+        internal static (AutoExcavatorUnit unit, double worstOver, double maxBudget, double worstDrop, double dugAtEnd) RunSmallWheel(double loosePerHour, int steps, float dt, double pitFloorZ = 60.0)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, pitFloorZ, 30.0, 0.8, out _);
             var net = new ConveyorNetwork();
             var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
             var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };
@@ -223,6 +223,21 @@ namespace geometry3Sharp.Tests
             Assert.True(r.unit.WaitingForBudgetSeconds > 0.0, "the machine must have waited for the budget");
             Assert.True(r.dugAtEnd > 5.0, $"after the wait it must dig ({r.dugAtEnd:F1})");
             Assert.True(r.worstOver <= 0.0, $"dug {r.worstOver:F1} bank m3 over the nameplate bound at some step");
+        }
+
+        [Theory]
+        [InlineData(400.0)]
+        [InlineData(555.5)]
+        [InlineData(777.7)]
+        [InlineData(1000.1)]
+        [InlineData(1333.3)]
+        public void AutoExcavator_AWaitingStrip_EndsOnceTheBudgetReachedItsVolume_ForAnyWheelRate(double loosePerHour)
+        {
+            // the budget a waiting strip grows to is estimate - reserve; the check "estimate <= budget + reserve" must accept exactly that budget (floating point (a - b) + b can fall one ulp short: the 12 h run of #3055 stood still for 4 h)
+            var first = RunSmallWheel(loosePerHour, 1500, 4f);
+            var later = RunSmallWheel(loosePerHour, 3000, 4f);
+            Assert.True(first.dugAtEnd > 1.0, $"no ground was cut in 1500 steps ({first.dugAtEnd:F2})");
+            Assert.True(later.dugAtEnd > first.dugAtEnd + 1.0, $"the machine stood still: {first.dugAtEnd:F1} after 1500 steps, {later.dugAtEnd:F1} after 3000");
         }
 
         [Fact]
