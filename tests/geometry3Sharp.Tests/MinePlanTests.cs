@@ -163,7 +163,7 @@ namespace geometry3Sharp.Tests
         public void Evaluate_DifferentPlansGiveDifferentMetrics()
         {
             var terrain = PitTerrain();
-            var p1 = SmallPlan(1); p1.Simulation.Steps = 400; var p3 = SmallPlan(3); p3.Simulation.Steps = 400;   // (3000 steps before #1928; at 400 steps three excavators out-dig one by 3 m3 of 1936 (the first strips are equal), the fingerprints differ from step 300)
+            var p1 = SmallPlan(1); p1.Simulation.Steps = 1200; var p3 = SmallPlan(3); p3.Simulation.Steps = 1200;   // (3000 steps before #1928; at 400 steps three excavators out-dig one by 3 m3 of 1936 (the first strips are equal), the fingerprints differ from step 300; with the belt height plan the three share a belt and dig less than one over the first 400 steps (1731 vs 1950 m3), so the run is 1200 steps, long enough for the three to pull ahead)
             var one = PlanEvaluator.Evaluate(terrain, p1);
             var three = PlanEvaluator.Evaluate(terrain, p3);
             Assert.NotEqual(one.TerrainFingerprint, three.TerrainFingerprint);
