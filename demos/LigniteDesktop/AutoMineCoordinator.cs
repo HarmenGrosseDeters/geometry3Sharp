@@ -2374,6 +2374,8 @@ namespace LigniteDesktop
                     Vector2 mid = line[line.Count / 2];
                     bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
                                   >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
+                    // experiment (#3000): a seed raised by H1 sits on the plateau next to the face; with the smoothed (crest) line the stand goes on the plateau side, the face is the low side
+                    if (store.PlanningSmoothTraceRadiusM > 0 && i < BenchRaiseSteps.Count && BenchRaiseSteps[i] > 0) faceRight = !faceRight;
                     chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
                 }
             }
