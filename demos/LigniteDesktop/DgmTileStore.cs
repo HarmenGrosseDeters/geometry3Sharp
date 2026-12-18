@@ -115,6 +115,8 @@ namespace LigniteDesktop
         /// </summary>
         /// <summary> canvas-free mode: radius (m) of the disc over which the bench-line trace averages the gradient; 0 = the old trace (default; #3000 design note, option 1) </summary>
         public double PlanningSmoothTraceRadiusM { get; set; }
+        /// <summary> experiment (#3000): for a seed that H1 raised onto the plateau, the face is the low side of the line and the stand goes on the plateau side </summary>
+        public bool PlanningFlipRaisedFace { get; set; }
         /// <summary> canvas-free mode: snap the bench seeds to a 0.25 m world lattice (default on); off to test the planner without it </summary>
         public bool PlanningSnapSeeds { get; set; } = true;
         public double PlanningExtentMinX { get; set; } = double.NaN;
@@ -169,7 +171,7 @@ namespace LigniteDesktop
                 ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY, PlanningOriginX = PlanningOriginX, PlanningOriginY = PlanningOriginY, PlanningExtentMinX = PlanningExtentMinX, PlanningExtentMaxX = PlanningExtentMaxX, PlanningExtentMinY = PlanningExtentMinY, PlanningExtentMaxY = PlanningExtentMaxY, PlanningSmoothTraceRadiusM = PlanningSmoothTraceRadiusM, PlanningSnapSeeds = PlanningSnapSeeds
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY, PlanningOriginX = PlanningOriginX, PlanningOriginY = PlanningOriginY, PlanningExtentMinX = PlanningExtentMinX, PlanningExtentMaxX = PlanningExtentMaxX, PlanningExtentMinY = PlanningExtentMinY, PlanningExtentMaxY = PlanningExtentMaxY, PlanningSmoothTraceRadiusM = PlanningSmoothTraceRadiusM, PlanningFlipRaisedFace = PlanningFlipRaisedFace, PlanningSnapSeeds = PlanningSnapSeeds
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;

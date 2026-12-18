@@ -160,9 +160,10 @@ namespace geometry3Sharp.Tests.LigniteStress
             var src = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
             var spec = G3Demos.Demos.ExcavatorSpec.Presets[0];
             _out.WriteLine($"SPEC {spec.Name}: wheel {spec.Wheel} m, reach {spec.Reach} m, max bench {spec.MaxBench:F1} m, width {spec.Width} m, capacity {spec.CapacityLooseM3PerHour} loose m3/h; run options: sweep 80 deg, cut depth 6 m, high window {Math.Min(30, spec.MaxBench):F0} m, deep window 8 m");
-            foreach (var (name, radius, snap) in new[] { ("old trace + snap", 0.0, true), ("crest line R=100", 100.0, false) }) {
-                var s = Layout(src, 10, 10, 0, 0, src.ZRef); s.PlanningOriginX = 0; s.PlanningOriginY = 0; s.PlanningSmoothTraceRadiusM = radius; s.PlanningSnapSeeds = snap;
+            foreach (var (name, radius, snap, flip) in new[] { ("old line, old side (+snap)", 0.0, true, false), ("old line, FLIPPED side (+snap)", 0.0, true, true), ("crest line R=100, flipped side", 100.0, false, true), ("crest line R=100, old side", 100.0, false, false) }) {
+                var s = Layout(src, 10, 10, 0, 0, src.ZRef); s.PlanningOriginX = 0; s.PlanningOriginY = 0; s.PlanningSmoothTraceRadiusM = radius; s.PlanningSnapSeeds = snap; s.PlanningFlipRaisedFace = flip;
                 var r = Run(s, 1.0);
+                if (r.cuts.Count == 0) { _out.WriteLine($"CUTS {name}: 0 cuts"); continue; }
                 double Pct(IEnumerable<double> v, double p) { var l = v.OrderBy(q => q).ToList(); return l.Count == 0 ? double.NaN : l[Math.Min(l.Count - 1, (int)(p * l.Count))]; }
                 string Row(string what, IEnumerable<double> v) => $"  {what}: min {Pct(v, 0):F1} p10 {Pct(v, 0.1):F1} median {Pct(v, 0.5):F1} p90 {Pct(v, 0.9):F1} max {Pct(v, 0.9999):F1}";
                 var c = r.cuts.Where(q => !q.Refused).ToList();
@@ -195,7 +196,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             a.PlanningOriginX = 0; a.PlanningOriginY = 0;   // canvas-free mode on both sides (it snaps the bench seeds)
             double smoothR = double.TryParse(Environment.GetEnvironmentVariable("G3_SMOOTH_R"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sr) ? sr : 0.0;
             bool noSnap = Environment.GetEnvironmentVariable("G3_NOSNAP") != null;
-            a.PlanningSmoothTraceRadiusM = smoothR; b.PlanningSmoothTraceRadiusM = smoothR; if (noSnap) { a.PlanningSnapSeeds = false; b.PlanningSnapSeeds = false; }
+            a.PlanningSmoothTraceRadiusM = smoothR; b.PlanningSmoothTraceRadiusM = smoothR; a.PlanningFlipRaisedFace = smoothR > 0; b.PlanningFlipRaisedFace = smoothR > 0; if (noSnap) { a.PlanningSnapSeeds = false; b.PlanningSnapSeeds = false; }
             b.PlanningOriginX = ox; b.PlanningOriginY = oy;
             b.PlanningExtentMinX = ox; b.PlanningExtentMaxX = ox + a.WidthMetres; b.PlanningExtentMinY = oy; b.PlanningExtentMaxY = oy + a.HeightMetres;   // the padding must not add scan candidates at the edge of the data   // the planner's lattices start at the same world point as in A
             { int bad = 0; double mxd = 0; for (int y = 0; y < 10000; y += 7) for (int x = 0; x < 10000; x += 7) { double d = Math.Abs(a.SampleHeight(x + 0.37, y + 0.81) - b.SampleHeight(x + 0.37 + ox, y + 0.81 + oy)); if (d > 0.05) ++bad; mxd = Math.Max(mxd, d); } _out.WriteLine($"BEFORE start: samples differing {bad}, max {mxd:F3}"); }
