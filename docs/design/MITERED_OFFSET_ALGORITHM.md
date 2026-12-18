@@ -16,7 +16,8 @@ Conventions. All geometry of the offset is built in a normalised working frame (
 
 `n_f` is the unit normal of a face. An edge is convex if the solid's interior angle there is less than pi; the `Outward` offset
 needs a wedge at a convex edge (and a reflex edge needs none), the `Inward` offset needs a wedge, built on the inside, at a reflex
-edge, and `DoubleSided` builds wedges on the side where the sheet's angle exceeds pi. 
+edge, and `DoubleSided` builds wedges on the side where the sheet's angle exceeds pi.
+
 "Mitered" means the wedge's outer face is
 the intersection of the two offset planes, "beveled" means it is cut at `MiterLimit * d`. A Voronoi-cone cell (`C1`) is a corner
 polyhedron bounded by the offset planes of the faces at a strictly convex vertex, with no back stop; a bisector-cap cell is a
