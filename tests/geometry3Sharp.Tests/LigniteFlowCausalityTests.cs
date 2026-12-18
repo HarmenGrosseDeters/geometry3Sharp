@@ -427,7 +427,7 @@ namespace geometry3Sharp.Tests
             Assert.All(calls, c => Assert.True(c.nearestStand >= 0.9 * rIn, $"sampled {c.nearestStand} m from the nearest machine (clearance {rIn})"));
         }
 
-        // Slow: 5.2 s alone (six simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
+        // Slow: 9 s alone (eight simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Excavators_StopWhenTheSpreadersCannotTakeMaterial_SoTheMinedVolumeStaysBounded()
@@ -438,7 +438,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Start(coord, store, net) != null && coord.IsActive);
             foreach (var (_, _, agent, _) in coord.Spreaders) agent.BufferBankM3 = 0.0;   // the spreaders accept nothing: the whole chain is dead-ended
             double over = 0;
-            for (int i = 0; i < 360; ++i) {   // 6 h in steps of a minute
+            for (int i = 0; i < 480; ++i) {   // 8 h in steps of a minute (the first strips wait for the wheel's dig budget, I5: 6 h left one excavator only 57 min of blocked time)
                 coord.Step(60.0f, 0.05f, store, net, out _);
                 foreach (var s in net.Segments) over = Math.Max(over, s.QueueBankM3 - s.BufferBankM3);
             }
