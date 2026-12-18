@@ -2196,7 +2196,7 @@ namespace gs
         /// </summary>
         internal static bool WedgeWallBehindPrismEnabled = true;
 
-        internal static void put_clipped_wall_points_behind_prism_walls(ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k)
+        internal static void put_clipped_wall_points_behind_prism_walls(ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k, WedgeClipBook book = null)
         {
             // the two walls of the wedge: the triangle planes of each prism wall quad (either diagonal), the unit normal pointing away from the wedge and the exact side of the wedge
             var wallP = new Vector3d[2][];
@@ -2228,6 +2228,14 @@ namespace gs
                     original = q == ptsA[i] || q == ptsB[i];
                 if (original)
                     continue;
+                // (collinear wedges share an end cap and get the same clip planes, so the same split point; the point moves once, for the first wedge, and the others take that result,
+                // so that the shared cap still cancels bit for bit, #2051 / #2579)
+                var key = (BitConverter.DoubleToInt64Bits(q.x + 0.0), BitConverter.DoubleToInt64Bits(q.y + 0.0), BitConverter.DoubleToInt64Bits(q.z + 0.0));
+                Vector3d origQ = q;
+                if (book != null && book.NudgeMap.TryGetValue(key, out Vector3d shared)) {
+                    q = shared;
+                    poly.Verts[vi] = q;
+                }
                 // the walls this new point lies on (a point of the edge between the two walls lies on both and has to be behind both)
                 bool onWall0 = Math.Abs(wallNrm[0].Dot(q - wallP[0][0])) <= 1e-9 * wallLen[0];
                 bool onWall1 = Math.Abs(wallNrm[1].Dot(q - wallP[1][0])) <= 1e-9 * wallLen[1];
@@ -2262,8 +2270,12 @@ namespace gs
                         }
                     }
                 }
-                if (ok)
+                if (!ok)
+                    moved = q;
+                if (ok || q != origQ)
                     poly.Verts[vi] = moved;
+                if (book != null)
+                    book.NudgeMap[key] = moved;
             }
         }
 
@@ -3665,7 +3677,7 @@ namespace gs
                     clippedAll = poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipOffset, clipEps);
                 }
                 if (clippedAll && WedgeWallBehindPrismEnabled)
-                    put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k);
+                    put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k, book);
                 if (clippedAll) {
                     wasEndpointClipped = true;
                     return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d,
@@ -3762,6 +3774,8 @@ namespace gs
         internal sealed class WedgeClipBook
         {
             public bool Collecting;
+            /// <summary> (#2979) the result of the wall nudge by the bits of the clipped point, so that wedges that share an end cap move a shared split point alike. </summary>
+            public readonly Dictionary<(long, long, long), Vector3d> NudgeMap = new Dictionary<(long, long, long), Vector3d>();
             public int Count => plans.Count;
             readonly Dictionary<(bool, int, int), WedgeClipPlan> byKey = new Dictionary<(bool, int, int), WedgeClipPlan>();
             readonly List<WedgeClipPlan> plans = new List<WedgeClipPlan>();

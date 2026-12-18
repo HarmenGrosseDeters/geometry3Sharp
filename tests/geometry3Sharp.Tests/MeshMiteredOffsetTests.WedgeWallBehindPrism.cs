@@ -145,5 +145,39 @@ namespace geometry3Sharp.Tests
             Assert.True(checkedPoints > 0, "the twisted quads must make some points move, or the bound is not exercised");
             Assert.True(maxMove <= 4e-9 * 1.0001, "a point moved " + maxMove + " of the wall length");
         }
+
+        [Fact]
+        public void WedgesSharingACap_MoveASharedSplitPointAlike()
+        {
+            // two wedges with the same clip (collinear edges share their end cap, so their split point is bitwise the same) but a different prism wall each: without the book each
+            // moves the point on its own and the shared cap no longer cancels; with the book the second takes the result of the first
+            int differWithout = 0, differWith = 0, shared = 0;
+            for (int seed = 0; seed < 4000; ++seed) {
+                var a = ClippedWedge(new Random(seed), fix: false);
+                var b = ClippedWedge(new Random(seed), fix: false);
+                var a0 = ClippedWedge(new Random(seed), fix: false);
+                var b0 = ClippedWedge(new Random(seed), fix: false);
+                // the second wedge's prism wall lies a little further out in front of its wedge side
+                Vector3d p0 = b.ptsA[0];
+                Vector3d nrm = (b.ptsB[0] - p0).Cross(b.ptsA[1] - p0).Normalized;
+                Vector3d toWedge = nrm.Dot(b.ptsA[b.k - 1] - p0) > 0 ? nrm : -nrm;
+                foreach (var pts in new[] { b.ptsA, b.ptsB, b0.ptsA, b0.ptsB }) { pts[1] += 3e-16 * toWedge; }
+                var book = new MeshMiteredOffset.WedgeClipBook();
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(a.poly, a.ptsA, a.ptsB, a.k, book);
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(b.poly, b.ptsA, b.ptsB, b.k, book);
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(a0.poly, a0.ptsA, a0.ptsB, a0.k);
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(b0.poly, b0.ptsA, b0.ptsB, b0.k);
+                ++shared;
+                bool d0 = false, d1 = false;
+                for (int i = 0; i < a.poly.Verts.Count; ++i) {
+                    d1 |= a.poly.Verts[i] != b.poly.Verts[i];
+                    d0 |= a0.poly.Verts[i] != b0.poly.Verts[i];
+                }
+                if (d0) ++differWithout;
+                if (d1) ++differWith;
+            }
+            Assert.True(differWithout > 0, "without the book the two wedges must differ for some seed, or the test checks nothing (" + shared + " seeds)");
+            Assert.Equal(0, differWith);
+        }
     }
 }
