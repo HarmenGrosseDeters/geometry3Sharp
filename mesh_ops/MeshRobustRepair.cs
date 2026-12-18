@@ -213,6 +213,9 @@ namespace gs
         /// If no retry passes, the outcome of the default alpha stands (recomputed, deterministic). WrapAlphaEscalation reports the factor used
         /// </summary>
         public bool WrapLostPartRetry = false;
+        /// <summary> PROBE (never merge) </summary>
+        public static System.Collections.Generic.List<string> ProbeRetryTrace = new System.Collections.Generic.List<string>();
+        string probe_state(string tag) { return tag + " scale=" + wrapAlphaScale + " path=" + ResultPath + " reason='" + ResultReason + "' exact='" + ExactResolveReason + "' fallback='" + FallbackReason + "' wrap='" + WrapReason + "' solid='" + SolidifyReason + "' usedWrap=" + UsedAlphaWrap + " usedSolid=" + UsedSolidify + " usedExact=" + UsedExactResolve + " alpha=" + (AlphaWrap != null ? AlphaWrap.UsedAlpha.ToString("R") : "-") + " tris=" + (Mesh != null ? Mesh.TriangleCount : -1); }
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
         public int WrapAlphaEscalation { get; private set; } = 1;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
@@ -1583,6 +1586,7 @@ namespace gs
 
         bool retry_wrap_coarser()
         {
+            ProbeRetryTrace.Add(probe_state("first"));
             string reason = ResultReason;
             DMesh3 original = coreInput;       // (apply_core's copy of its input: every attempt starts from it, as the first one did)
             if (original == null)
@@ -1595,6 +1599,7 @@ namespace gs
                     Mesh = original;
                     reset_outputs_keeping_attempt();
                     bool again = apply_core();
+                    ProbeRetryTrace.Add(probe_state("retry" + factor + " again=" + again));
                     if (again && UsedAlphaWrap && lostPartInput != null && final_lost_part(lostPartInput, Mesh) == false) {
                         WrapAlphaEscalation = factor;
                         ResultReason = "";
