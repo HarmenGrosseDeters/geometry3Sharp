@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from check_pilot_obligations import run_test
-from check_pilot_obligations import ROOT, source_contract
+from check_pilot_obligations import ROOT, read_source, source_contract
 from topology_winding_morton import BATCH_ANCHORS, BATCH_PATH, EDGE_ANCHORS, EDGE_PATH, PILOTS, WINDING_ANCHORS, WINDING_PATH
 
 
@@ -47,7 +47,7 @@ class TopologyWindingMortonTests(unittest.TestCase):
                 (BATCH_PATH, BATCH_ANCHORS, 'Math.Min(1023, MathUtil.ToIntSaturating(u * 1024))', 'MathUtil.ToIntSaturating(u * 1024)'),
                 (BATCH_PATH, BATCH_ANCHORS, 'v = (v | v << 4) & 0x30c30c3;', 'v = (v | v << 4) & 0x30c30c2;')):
             with self.subTest(mutation=before), TemporaryDirectory() as directory:
-                original = (ROOT / path).read_text(encoding='utf-8-sig')
+                original = read_source(path, ROOT)
                 altered = original.replace(before, after, 1)
                 self.assertNotEqual(original, altered)
                 copy = Path(directory) / path

@@ -237,6 +237,10 @@ namespace LigniteDesktop
         {
             var net = new ConveyorNetwork();
             DgmTileStore original = plan.Water != null ? store.Clone() : null;   // copy-on-write: the terrain before the run, for the pit of the water balance
+            // the tiles this run wrote: shared at the start and written since (a store that was never cloned counts all). Not IsTileShared at the end: the background
+            // route planner clones the store during a run, which marks every tile shared again and would drop the earlier writes from the fingerprint.
+            var sharedAtStart = new bool[store.Tiles.Length]; var genAtStart = new long[store.Tiles.Length];
+            for (int i = 0; i < sharedAtStart.Length; ++i) { sharedAtStart[i] = store.IsTileShared(i); genAtStart[i] = store.TileWriteGen(i); }
             var coord = new AutoMineCoordinator();
             var opts = plan.Options.ToMiningOptions();
             ProductionPlan.FitResult production = null;
@@ -293,17 +297,17 @@ namespace LigniteDesktop
             m.PeakBeltQueuedBankM3 = peakQueue;
             foreach (var seg in net.Segments) foreach (var p in seg.Queue) m.BeltQueuedBankM3AtEnd += p.BankVolumeM3;
             m.RemovedByClassBankM3 = (double[])store.RemovedByClass.Clone();
-            m.TerrainFingerprint = Fingerprint(store);
+            m.TerrainFingerprint = Fingerprint(store, sharedAtStart, genAtStart);
             if (plan.Water != null) { m.Water = MineWater.Evaluate(original, store, plan.Water, out var contour); m.WaterContour = contour; }
             return m;
         }
 
-        static string Fingerprint(DgmTileStore s)
+        static string Fingerprint(DgmTileStore s, bool[] sharedAtStart, long[] genAtStart)
         {
             using var sha = SHA256.Create();
             // only the tiles this store wrote to (all of them for a store that was not cloned), with their index
             for (int i = 0; i < s.Tiles.Length; ++i) {
-                if (s.IsTileShared(i)) continue;
+                if (sharedAtStart[i] && s.TileWriteGen(i) == genAtStart[i]) continue;
                 var t = s.Tiles[i];
                 var bytes = new byte[t.Length * 2 + 4];
                 BitConverter.GetBytes(i).CopyTo(bytes, 0);
