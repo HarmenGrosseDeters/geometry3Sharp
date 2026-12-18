@@ -289,24 +289,82 @@ namespace LigniteDesktop
 
         /// <summary> Belt grading repairs done because the ground under a belt changed after it was laid (invariant I2). </summary>
         public int BeltRegrades { get; private set; }
+        /// <summary> Count of belts that stayed above the grade limit even after grading and were marked settled until a tile under them changes again. </summary>
+        public int SettledUnreducibleBelts { get; private set; }
         /// <summary> Names of the belts repaired by <see cref="MaintainBeltGrade"/> (diagnosis: which belt line changed without a terrain edit). </summary>
         public List<string> RegradedNames { get; } = new List<string>();
 
+        readonly Dictionary<ConveyorSegment, long> _beltLastCheckedGen = new Dictionary<ConveyorSegment, long>();
+        readonly Dictionary<ConveyorSegment, int[]> _beltTileIndexCache = new Dictionary<ConveyorSegment, int[]>();
+        long _lastBeltCheckTotalGen = -1;
+        int _lastBeltCheckSegCount = -1;
+
+        void InvalidateBeltGradeCache(ConveyorSegment seg = null)
+        {
+            _lastBeltCheckTotalGen = -1;
+            if (seg != null) {
+                _beltLastCheckedGen.Remove(seg);
+                _beltTileIndexCache.Remove(seg);
+            } else {
+                _beltLastCheckedGen.Clear();
+                _beltTileIndexCache.Clear();
+            }
+        }
+
+        long ComputeBeltTileGenHash(DgmTileStore store, ConveyorSegment seg)
+        {
+            if (!_beltTileIndexCache.TryGetValue(seg, out int[] tiles)) {
+                tiles = store.LineTileIndices(seg.Points, 8f).ToArray();
+                _beltTileIndexCache[seg] = tiles;
+            }
+            unchecked {
+                long h = 1469598103934665603L ^ seg.Points.Count;
+                for (int i = 0; i < tiles.Length; ++i) {
+                    int ti = tiles[i];
+                    h = (h ^ ti) * 1099511628211L;
+                    h = (h ^ store.TileNonBeltWriteGen(ti)) * 1099511628211L;
+                }
+                return h;
+            }
+        }
+
         /// <summary>
-        /// Invariant I2 after a terrain change: every fixed belt whose incline on the ground as it is now is above the belt limit is graded again
-        /// (<see cref="TerrainPlanner.GradeBeltLine"/>; dozer work booked as earthwork "belt"). The shiftable bench belts are graded when they are moved.
+        /// Invariant I2 after a terrain change: every fixed belt whose ground changed and whose incline is above the belt limit is graded again
+        /// (<see cref="TerrainPlanner.GradeBeltLine"/>; dozer work booked as earthwork "belt"). Unchanged tiles are skipped in O(1), and a belt
+        /// that cannot be reduced further by <see cref="TerrainPlanner.GradeBeltLine"/> is marked settled at its non-belt tile version so it is
+        /// never retried endlessly (and cannot ping-pong with another settled belt on the same tile) until a real edit touches its tiles again.
         /// </summary>
         public void MaintainBeltGrade(DgmTileStore store)
         {
             if (store == null) return;
+            long totalGen = store.TotalNonBeltWriteGen;
+            if (totalGen == _lastBeltCheckTotalGen && Segments.Count == _lastBeltCheckSegCount)
+                return;
+
             RegisterProtectedBelts(store);
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
-            foreach (var seg in Segments) {
-                if (!IsGroundBelt(seg)) continue;
-                if (TerrainPlanner.MaxGradeDeg(store, seg.Points) <= limit) continue;
-                _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
-                ++BeltRegrades; RegradedNames.Add(seg.Name);
+            bool prevFlag = store.InMaintainBeltGrade;
+            store.InMaintainBeltGrade = true;
+            try {
+                foreach (var seg in Segments) {
+                    if (!IsGroundBelt(seg)) continue;
+                    long tileGenHash = ComputeBeltTileGenHash(store, seg);
+                    if (_beltLastCheckedGen.TryGetValue(seg, out long prevHash) && prevHash == tileGenHash)
+                        continue;
+                    if (TerrainPlanner.MaxGradeDeg(store, seg.Points) > limit) {
+                        using (SimPerfCensus.Measure("GradeBeltLine:" + seg.Name))
+                            _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
+                        ++BeltRegrades; RegradedNames.Add(seg.Name);
+                        if (TerrainPlanner.MaxGradeDeg(store, seg.Points) > limit)
+                            ++SettledUnreducibleBelts;
+                    }
+                    _beltLastCheckedGen[seg] = tileGenHash;
+                }
+            } finally {
+                store.InMaintainBeltGrade = prevFlag;
             }
+            _lastBeltCheckTotalGen = store.TotalNonBeltWriteGen;
+            _lastBeltCheckSegCount = Segments.Count;
         }
 
         /// <summary> Grades the belt line on a planum (<see cref="TerrainPlanner.GradeBeltLine"/>) and returns it. </summary>
@@ -330,6 +388,12 @@ namespace LigniteDesktop
         public ConveyorSegment DumpBenchSegment { get; private set; }
         public ConveyorSegment BswBridgeSegment { get; private set; }
 
+        /// <summary>
+        /// Rated flow of the belts that feed one spreader (connecting belt from the distributor and the tripper-car bridge), bank m3/h. Default: the
+        /// excavator class's 10,000 loose m3/h (legacy). <see cref="CitedRatings.SpreaderLineBankM3PerHour"/> is the cited value (concept doc 9.12).
+        /// Applies to belts built after it is set.
+        /// </summary>
+        public double SpreaderLineCapacityBankM3PerHour { get; set; } = 10000.0 / 1.25;
         public Dictionary<string, ConveyorSegment> FaceSegmentsById { get; } = new Dictionary<string, ConveyorSegment>();
         public Dictionary<string, ConveyorSegment> FaceBenchByExcavatorId { get; } = new Dictionary<string, ConveyorSegment>();
         public Dictionary<string, ConveyorNode> HopperByExcavatorId { get; } = new Dictionary<string, ConveyorNode>();
@@ -346,6 +410,20 @@ namespace LigniteDesktop
         /// <summary> bank m3 that was still on the belts or in their queues when the topology was rebuilt and so left the network </summary>
         public double DiscardedOnRebuildBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
+        /// <summary> switch the flow to another spreader when the class's spreader belt is full (see ResolveAtBandverteiler); off = hold the packet at the distributor </summary>
+        public bool TakeoverWhenFull { get; set; } = true;
+        /// <summary> bank m3 the distribution point sent to another spreader than its class's because that one's belt was full (counted once per routing decision) </summary>
+        public double TakeoverBankM3 { get; private set; }
+        /// <summary> The takeover target among the other spreaders' links: never a full one; the least loaded; ties go to the first (deterministic). -1: none can take it. </summary>
+        internal static int PickTakeoverCandidate(IReadOnlyList<(bool full, double loadBankM3)> candidates)
+        {
+            int best = -1; double bestLoad = double.MaxValue;
+            for (int i = 0; i < candidates.Count; ++i) {
+                if (candidates[i].full) continue;
+                if (candidates[i].loadBankM3 < bestLoad - 1e-9) { bestLoad = candidates[i].loadBankM3; best = i; }
+            }
+            return best;
+        }
         public double OverburdenDeliveredBankM3 { get; private set; }
         public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
         public int FlopGateSwitchCount { get; private set; }
@@ -358,6 +436,8 @@ namespace LigniteDesktop
         public void ResetRunCounters()
         {
             TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
+            _wheelFeed.Clear();
+            InvalidateBeltGradeCache();
             _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
         }
 
@@ -374,6 +454,7 @@ namespace LigniteDesktop
                     foreach (var p in s.Packets) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                     foreach (var p in s.Queue) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                 }
+                foreach (var feed in _wheelFeed.Values) foreach (var p in feed) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
                 return sum;
             }
         }
@@ -388,6 +469,7 @@ namespace LigniteDesktop
                     foreach (var p in s.Packets) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                     foreach (var p in s.Queue) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                 }
+                foreach (var feed in _wheelFeed.Values) foreach (var p in feed) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
                 return sum;
             }
         }
@@ -437,9 +519,16 @@ namespace LigniteDesktop
             Vector2? bandverteilerPos = null)
         {
             // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
-            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
+            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3 - WheelFeedBankM3();   // the wheels keep their material: it goes onto the new belts
+            // ... except the wheel of an excavator the new network no longer has: nothing would ever release it, so it is dropped and booked like the belts
+            var keptIds = new HashSet<string>(excavators.Select(e => e.id ?? ""));
+            foreach (var key in _wheelFeed.Keys.Where(k => k.Length > 0 && !keptIds.Contains(k)).ToList()) {
+                DiscardedOnRebuildBankM3 += _wheelFeed[key].Sum(p => p.BankVolumeM3);
+                _wheelFeed.Remove(key);
+            }
             Nodes.Clear();
             Segments.Clear();
+            InvalidateBeltGradeCache();
             FaceSegmentsById.Clear();
             FaceBenchByExcavatorId.Clear();
             HopperByExcavatorId.Clear();
@@ -511,7 +600,7 @@ namespace LigniteDesktop
                 var faceBenchSeg = new ConveyorSegment($"Strossenband ({id})", tailNode, headNode,
                     OnPlanum(store, new List<Vector2> { tailPt, headPt }), isShiftable: true);
                 var faceLinkSeg = new ConveyorSegment($"Sammelband ({id})", headNode, Bandverteiler,
-                    OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f)), isShiftable: false);
+                    OnPlanum(store, NoBacktrack(TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f), bvPos)), isShiftable: false);
 
                 double hopperDist = faceBenchSeg.ProjectDistance(pos);
                 Vector2 hopperPt = faceBenchSeg.SamplePointAt(hopperDist);
@@ -553,6 +642,8 @@ namespace LigniteDesktop
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
                     new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);
+                linkSeg.CapacityBankM3PerHour = SpreaderLineCapacityBankM3PerHour;
+                bridgeSeg.CapacityBankM3PerHour = SpreaderLineCapacityBankM3PerHour;
                 Segments.Add(linkSeg);
                 Segments.Add(dumpSeg);
                 Segments.Add(bridgeSeg);
@@ -576,7 +667,19 @@ namespace LigniteDesktop
             }            RegisterProtectedBelts(store);
         }
 
-        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
+        /// <summary>
+        /// A belt leaves its node towards its destination: leading route points that lie behind the node (the route search sometimes starts with a spur back over the incoming belt)
+        /// are dropped, so two belts that meet at a node never run side by side with overlapping corridors (I2 at the joint: the first 25 m of such a spur made a 25 deg step).
+        /// </summary>
+        public static List<Vector2> NoBacktrack(List<Vector2> route, Vector2 dest)
+        {
+            if (route == null || route.Count < 3) return route;
+            var r = new List<Vector2>(route);
+            Vector2 to = dest - r[0];
+            while (r.Count > 2 && Vector2.Dot(r[1] - r[0], to) < 0f) r.RemoveAt(1);
+            return r;
+        }
+
         /// <summary>
         /// True for a belt that lies on the ground (invariant I2 grades it and keeps it within the belt limit). Not ground belts: the dump bench rails (their own height is the dump),
         /// and the bridges that machines carry (loader bridge, BSW bridge): their incline follows the machine positions and is a separate item of the design note.
@@ -584,18 +687,20 @@ namespace LigniteDesktop
         public static bool IsGroundBelt(ConveyorSegment seg)
             => seg.From != seg.To && seg.Points != null && seg.Points.Count >= 2 && !seg.Name.StartsWith("Beladegeraet") && !seg.Name.StartsWith("BSW ->");
 
+        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
         public void RegisterProtectedBelts(DgmTileStore store)
         {
             if (store == null) return;
             foreach (var seg in Segments)
                 if (IsGroundBelt(seg)) store.ProtectLine(seg.Points, seg.Name);
+            store.RepairAllProtectedLines();
         }
 
         /// <summary>
         /// Moves ONLY the mobile Trichterwagen (hopper car) along its fixed straight Strossenband and updates the
         /// articulated Beladegeraet bridge endpoints. The Strossenband itself never drags behind the excavator.
         /// </summary>
-        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw, string excavatorId = null)
+        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw, string excavatorId = null, bool disconnectSteepBridge = false)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault();
             if (string.IsNullOrEmpty(key) || !FaceBenchByExcavatorId.TryGetValue(key, out var faceBench)) return;
@@ -613,7 +718,13 @@ namespace LigniteDesktop
                 if (store != null) hopper.ElevationM = store.SampleHeight(hopperPt.X, hopperPt.Y);
             }
 
-            bool connected = Vector2.Distance(excPos, hopperPt) <= 140f;
+            float bridgeDist = Vector2.Distance(excPos, hopperPt);
+            bool connected = bridgeDist <= 140f;
+            if (connected && disconnectSteepBridge && store != null && bridgeDist >= 1f) {
+                double dz = Math.Abs(store.SampleHeight(excPos.X, excPos.Y) - store.SampleHeight(hopperPt.X, hopperPt.Y));
+                double tanLim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.85) * Math.PI / 180.0);
+                if (dz / bridgeDist > tanLim) connected = false;
+            }
             LoaderBridgeConnectedById[key] = connected;
             if (LoaderBridgeByExcavatorId.TryGetValue(key, out var bridge) && bridge.Points.Count >= 2) {
                 bridge.Points[0] = connected ? excPos : hopperPt;
@@ -641,8 +752,57 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary>
+        /// R2b (concept doc 9.11): material a wheel has cut but not yet delivered, per excavator. <see cref="EnqueueCut"/> with <c>metered</c> puts a cut here,
+        /// and <see cref="ReleaseWheelFeed"/> moves it onto the face belt at the excavator's dig rate, so a hopper never receives a whole strip at once.
+        /// Counted as enqueued and in transit.
+        /// </summary>
+        readonly Dictionary<string, List<BeltPacket>> _wheelFeed = new Dictionary<string, List<BeltPacket>>();
+
+        /// <summary> bank m3 cut by <paramref name="excavatorId"/>'s wheel and not yet on its face belt (all excavators when null) </summary>
+        public double WheelFeedBankM3(string excavatorId = null)
+        {
+            double sum = 0.0;
+            foreach (var kv in _wheelFeed)
+                if (excavatorId == null || kv.Key == excavatorId)
+                    foreach (var p in kv.Value) sum += p.BankVolumeM3;
+            return sum;
+        }
+
+        /// <summary>
+        /// Moves up to <paramref name="maxBankM3"/> of <paramref name="excavatorId"/>'s wheel feed onto its face belt (packets split, order kept), and no more
+        /// than the face buffer has room for. Returns the bank m3 moved.
+        /// </summary>
+        public double ReleaseWheelFeed(string excavatorId, double maxBankM3)
+        {
+            string key = excavatorId ?? "";
+            if (maxBankM3 <= 0.0 || !_wheelFeed.TryGetValue(key, out var feed) || feed.Count == 0) return 0.0;
+            ConveyorSegment faceSeg = FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
+            if (faceSeg == null || faceSeg.IsBufferFull) return 0.0;
+            maxBankM3 = Math.Min(maxBankM3, faceSeg.BufferBankM3 - faceSeg.QueueBankM3);   // the hopper never holds more than its volume
+            double startDist = HopperDistanceByExcavatorId.TryGetValue(key, out double d) ? d : 0.0;
+            double moved = 0.0;
+            while (feed.Count > 0 && maxBankM3 - moved > 1e-9) {
+                var p = feed[0];
+                double take = Math.Min(p.BankVolumeM3, maxBankM3 - moved);
+                if (take >= p.BankVolumeM3 - 1e-12) {
+                    feed.RemoveAt(0);
+                    faceSeg.OfferAt(p, startDist);
+                    moved += p.BankVolumeM3;
+                } else {
+                    faceSeg.OfferAt(new BeltPacket {
+                        MaterialClass = p.MaterialClass, BankVolumeM3 = take, TargetSpreaderId = p.TargetSpreaderId, HasAssay = p.HasAssay,
+                        CalorificMJPerKg = p.CalorificMJPerKg, AshPercent = p.AshPercent, SulphurPercent = p.SulphurPercent
+                    }, startDist);
+                    p.BankVolumeM3 -= take;
+                    moved += take;
+                }
+            }
+            return moved;
+        }
+
         public void EnqueueCut(double[] bankDeltaByClass, string excavatorId = null, string targetSpreaderId = null,
-            double? coalCalMJPerKg = null, double? coalAshPct = null, double? coalSulphurPct = null)
+            double? coalCalMJPerKg = null, double? coalAshPct = null, double? coalSulphurPct = null, bool metered = false)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault() ?? "";
             ConveyorSegment faceSeg = !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
@@ -668,7 +828,7 @@ namespace LigniteDesktop
             for (int c = 0; c < bankDeltaByClass.Length; ++c) {
                 double vol = bankDeltaByClass[c];
                 if (vol <= 0.01) continue;
-                faceSeg.OfferAt(new BeltPacket {
+                var pkt = new BeltPacket {
                     MaterialClass = c,
                     BankVolumeM3 = vol,
                     TargetSpreaderId = targetSpreaderId,
@@ -676,7 +836,13 @@ namespace LigniteDesktop
                     CalorificMJPerKg = c == 3 ? cal : 0.0,
                     AshPercent = c == 3 ? ash : 0.0,
                     SulphurPercent = c == 3 ? sul : 0.0
-                }, startDist);
+                };
+                if (metered) {
+                    if (!_wheelFeed.TryGetValue(key, out var feed)) _wheelFeed[key] = feed = new List<BeltPacket>();
+                    feed.Add(pkt);
+                } else {
+                    faceSeg.OfferAt(pkt, startDist);
+                }
                 TotalEnqueuedBankM3 += vol;
             }
         }
@@ -699,6 +865,7 @@ namespace LigniteDesktop
                 bench.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
             bench.RecomputeLength();
+            InvalidateBeltGradeCache(bench);
             if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, bench.Points)); store.RepairProtectedLine(bench.Points); }
             bench.From.Position = bench.Points[0];   // invariant I2: the nodes move with the belt ends, no gap
             bench.To.Position = bench.Points[bench.Points.Count - 1];
@@ -712,6 +879,7 @@ namespace LigniteDesktop
                 bool laid = np != null && np.Count >= 2;
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
+                InvalidateBeltGradeCache(link);
                 // the link now on its new route (or kept on the old one with a moved end) is graded and checked as the registered line it is
                 if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(bench.Points); }   // the link's grading may have touched the ground at the bench end: the bench is checked again
             }
@@ -741,6 +909,7 @@ namespace LigniteDesktop
                 seg.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
             seg.RecomputeLength();
+            InvalidateBeltGradeCache(seg);
             ConveyorNode targetBsw = (!string.IsNullOrEmpty(spreaderId) && BswBySpreaderId.TryGetValue(spreaderId, out var bn)) ? bn : TripperBsw;
             var link = targetBsw != null ? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw) : null;
             if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points)); store.RepairProtectedLine(seg.Points); }
@@ -751,6 +920,7 @@ namespace LigniteDesktop
                 bool laid = np != null && np.Count >= 2;
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
+                InvalidateBeltGradeCache(link);
                 if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(seg.Points); }   // the link's grading may have touched the ground at the bench start: the bench is checked again
             }
         }
@@ -791,6 +961,22 @@ namespace LigniteDesktop
                 }
                 if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
                     next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
+                // Takeover: when the class's spreader cannot take the packet (its belt is full: the spreader is down, waits for a track shift or has
+                // no room), the distribution point switches the flow to the spreader with the most room instead of holding it. Holding it would stop
+                // the distributor's belt for every excavator behind this packet, also those whose own spreader has room (head-of-line). The volume
+                // dumped away from its class's spreader is booked (TakeoverBankM3), so the geotechnical class deviation stays visible.
+                if (TakeoverWhenFull && next != null && next.IsBufferFull) {
+                    // The class rule is set aside for the taken-over packet (a clay packet may land on the topsoil spreader); the deviation is booked.
+                    var cands = new List<(ConveyorSegment seg, bool full, double load)>();
+                    foreach (var k in keys) {
+                        if (!BswBySpreaderId.TryGetValue(k, out var b)) continue;
+                        var sg = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == b);
+                        if (sg == null || sg == next) continue;
+                        cands.Add((sg, sg.IsBufferFull, SpreaderBeltLoadBankM3(k)));
+                    }
+                    int pick = PickTakeoverCandidate(cands.ConvertAll(c => (c.full, c.load)));
+                    if (pick >= 0) { next = cands[pick].seg; TakeoverBankM3 += pkt.BankVolumeM3; }
+                }
             } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
                 next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
             }
@@ -921,5 +1107,23 @@ namespace LigniteDesktop
             }
             Bunker.StepDraw(simDt);
         }
+    }
+
+    /// <summary>
+    /// Public ratings of the modelled machine class (theoretical values; the demo's performance and availability factors apply on top). Concept doc 9.12.
+    /// </summary>
+    public static class CitedRatings
+    {
+        /// <summary> bucket-wheel excavator class: 240,000 m3/day = 10,000 loose m3/h (Bagger 288, en.wikipedia.org/wiki/Bagger_288) </summary>
+        public const double ExcavatorLooseM3PerHour = 10000.0;
+        /// <summary> spreader class Bandabsetzer 1102 A2RsB 15400: theoretical 15,400 loose m3/h (KuLaDig, LVR, licence dl-by-de/2.0) </summary>
+        public const double SpreaderLooseM3PerHour = 15400.0;
+        /// <summary>
+        /// B 2800 steel-cord belt, 2,800 mm at 7.5 m/s (KuLaDig BKM 20103032, dl-by-de/2.0); no public volume rating, so the theoretical flow comes from the
+        /// DIN 22101 cross-section (3-roll trough 35 deg, dynamic surcharge 15 deg, usable width 0.9 B - 0.05 m, middle roll 1.05 m): A = 0.88 m2, Q = A v
+        /// </summary>
+        public const double B2800LooseM3PerHour = 23900.0;
+        /// <summary> a belt that feeds one spreader carries no more than the spreader takes: min(belt, spreader), in bank m3/h </summary>
+        public const double SpreaderLineBankM3PerHour = (SpreaderLooseM3PerHour < B2800LooseM3PerHour ? SpreaderLooseM3PerHour : B2800LooseM3PerHour) / 1.25;
     }
 }

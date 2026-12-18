@@ -114,6 +114,60 @@ namespace geometry3Sharp.Tests
             return store;
         }
 
+        // an up-facing and a down-facing unit triangle over the same plan area, the down one dz above the up one (not a closed solid: OverhangArea reads the faces only)
+        static DMesh3 SheetPair(double dz, double shiftX = 0)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 10)), b = m.AppendVertex(new Vector3d(1, 0, 10)), c = m.AppendVertex(new Vector3d(0, 1, 10));
+            int d = m.AppendVertex(new Vector3d(shiftX, 0, 10 + dz)), e = m.AppendVertex(new Vector3d(shiftX + 1, 0, 10 + dz)), f = m.AppendVertex(new Vector3d(shiftX, 1, 10 + dz));
+            m.AppendTriangle(a, b, c);      // counter-clockwise from above: faces up
+            m.AppendTriangle(d, f, e);      // clockwise: faces down
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.0, 0.0)]
+        [InlineData(1e-6, 0.0)]
+        [InlineData(-1e-6, 0.0)]
+        [InlineData(9e-5, 0.0)]
+        [InlineData(0.0, 0.1)]       // the down sheet lies over most of the up one, its centroid inside it
+        public void CoplanarCrack_IsNotAnOverhang(double dz, double shiftX)
+        {
+            Assert.Equal(0.0, ExactDigWorld.OverhangArea(SheetPair(dz, shiftX), 0.0));
+        }
+
+        [Theory]
+        [InlineData(2e-4, 0.0)]      // a gap of 0.2 mm is already a roof
+        [InlineData(0.5, 0.0)]
+        [InlineData(0.0, 5.0)]       // coplanar but not above the up face in plan: a roof over nothing
+        public void RealRoof_StaysAnOverhang(double dz, double shiftX)
+        {
+            Assert.Equal(0.5, ExactDigWorld.OverhangArea(SheetPair(dz, shiftX), 0.0), 12);
+        }
+
+        [Theory]
+        [InlineData(1e-6, 0.0, 0.0)]
+        [InlineData(0.5, 0.0, 0.5)]
+        public void NewOverhangArea_NetsCracksToo(double dz, double shiftX, double expected)
+        {
+            // the cut-time check (what refuses a cut) judges the new down faces of the result, not OverhangArea: the same crack rule applies there
+            var result = SheetPair(dz, shiftX);
+            var input = new DMesh3();
+            Assert.Equal(expected, ExactDigWorld.NewOverhangArea(result, input, 0.0), 12);
+        }
+
+        [Fact]
+        public void DownSheetWithoutAnyUpFace_StaysAnOverhang_AndBelowTheToleranceIsNotLookedAt()
+        {
+            var m = SheetPair(0.0);
+            m.RemoveTriangle(0);
+            Assert.Equal(0.5, ExactDigWorld.OverhangArea(m, 0.0), 12);
+            // a sliver below the tolerance is returned as before, with or without a partner
+            var n = new DMesh3();
+            n.AppendTriangle(n.AppendVertex(new Vector3d(0, 0, 1)), n.AppendVertex(new Vector3d(0, 1e-2, 1)), n.AppendVertex(new Vector3d(1e-2, 0, 1)));
+            Assert.Equal(0.5e-4, ExactDigWorld.OverhangArea(n, 0.0), 15);
+        }
+
         [Fact]
         public void CutterFaceGrazingASeamCorner_KeepsSeamsIdentical()
         {
@@ -192,9 +246,11 @@ namespace geometry3Sharp.Tests
             (477.91924276562406, 488.29055664545785, 0.5684453011064068, 0.050934114433794336)
         };
 
+        // Slow: 3.7 s alone (exact cuts on a four-frame mirror theory) (#1928)
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
+        [Trait("Category", "Slow")]
         public void CutterTouchingTheNeighbourOnly_ImprintIsAddedToTheNeighbourSeam(bool mirrorX, bool mirrorY = false)
         {
             // a stand sweeping strips on one floor, three passes 6 m apart (like the planner's pendulum): the 25th cut's cutter crosses a micrometre bump of
@@ -863,7 +919,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.QueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.QueuedBankM3));
         }
 
+        // Slow: 5.2 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_DisjointChunkSets_AreBitIdenticalToSerial_AndExerciseParallelBatches()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -973,7 +1031,9 @@ namespace geometry3Sharp.Tests
             // (ChunksResynced), the prepared cut did not, so it must not be used
             => SpeculativeCutCase(st => st.CarveSector(567.5, 500.5, 0.0, Math.PI, Math.PI, 0.0, 1.2, 44.0, 30.0, 100.0, out _), expectUsed: false);
 
+        // Slow: about 5 s alone (exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: true);
@@ -996,7 +1056,9 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
         }
 
+        // Slow: 4-5 s alone (repeated exact-dig runs) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_RepeatedRuns_And_Reuse_AreDeterministic()
         {
             var baseTerrain = BuildTwoBenchExactPit(overlapping: false);
@@ -1033,7 +1095,9 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeA, netA, storeB, netB);
         }
 
+        // Slow: 6.4 s alone (three exact-dig rigs of 15 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_ChunkAlignedTranslation_ProducesMatchingExcavationAndSerialBitIdentity()
         {
             // Shift both benches by an exact multiple of ChunkCells (64 m, 96 m) so the discrete chunk grid stays aligned.

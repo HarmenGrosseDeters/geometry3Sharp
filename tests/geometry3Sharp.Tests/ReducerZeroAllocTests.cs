@@ -160,6 +160,10 @@ namespace geometry3Sharp.Tests
 #else
             Assert.Equal(0L, minDiff);
             Assert.Equal(0L, minAlloc2N);
+            // the least of the measured walks allocates nothing, after the warm-up above (#2953)
+            long walkSink = 0;
+            Assert.Equal(0L, AllocationProbe.Measure(() => { walkSink += WalkAllOneRings(hub); }, 64, 20).Min);
+            Assert.True(walkSink > 0);
 #endif
         }
 

@@ -131,40 +131,42 @@ namespace geometry3Sharp.Tests
 
         static bool Fits(ExactPoint3[] P) => P.All(p => BigInteger.Abs(p.X) <= M64 && BigInteger.Abs(p.Y) <= M64 && BigInteger.Abs(p.Z) <= M64);
 
-        // the path a call took: the FixedArith path allocates nothing, the BigInteger path does (.NET: the allocation
-        // counter of the thread). The first call's JIT work is not counted, and the measured call is repeated up to
-        // MeasuredCalls times and the least taken: the runtime can still allocate on the thread during one call (a tier-up,
-        // OSR or the delegate's call-counting stub; under the load of the full suite, #2002), but the BigInteger path
-        // allocates on every call (an input that does not fit has a component beyond 64 bits, a BigInteger with an array), so the
-        // least stays above 0 for it and reaches 0 for FixedArith
-        const int MeasuredCalls = 3;
-
+        // the path a call took: the FixedArith path allocates nothing, the BigInteger path does (.NET: the allocation counter of the
+        // thread). The call is warmed up first (the runtime can allocate on the thread during a tier-up, OSR or the delegate's
+        // call-counting stub; #2002, #2953; AllocationProbe), then every measured call must allocate 0 bytes for FixedArith and
+        // some bytes for the BigInteger path (an input that does not fit has a component beyond 64 bits, a BigInteger with an array)
         static void CheckPath(ExactPoint3[] P, Func<int> call)
         {
 #if NET
-            call();
-            long least = long.MaxValue;
-            for (int k = 0; k < MeasuredCalls && least > 0; ++k) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                call();
-                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-            Assert.True(Fits(P) ? least == 0 : least > 0, $"fits {Fits(P)}, at least {least} bytes allocated in each of the measured calls");
+            var (min, max) = AllocationProbe.Measure(call);
+            Assert.True(Fits(P) ? min == 0 : min > 0, $"fits {Fits(P)}, {min}..{max} bytes allocated per measured call");
 #endif
         }
 
 #if NET
-        // #2002: one allocation of the runtime in a measured call (eg a tier-up) is not taken for the BigInteger path; a call that
-        // allocates every time still is
+        // the test project turns the quick JIT off (geometry3Sharp.Tests.csproj), so the measured calls cannot meet a tier-up (#2953)
         [Fact]
-        public void CheckPath_ToleratesOneAllocationOfTheRuntime_NotOneOnEveryCall()
+        public void TestProject_RunsWithoutTheQuickJit()
+        {
+            Assert.True(AppContext.TryGetSwitch("System.Runtime.TieredCompilation.QuickJit", out bool quick) && !quick);
+        }
+
+        // the least of the identical measured calls decides (#2953): the runtime allocating once is not the library, an allocation
+        // on every call is; a path that must allocate (BigInteger) has to show it in every call
+        [Fact]
+        public void AllocationProbe_ToleratesOneRuntimeAllocation_NotOneOnEveryCall()
         {
             ExactPoint3[] small = { ExactPoint3.FromInteger(1, 2, 3) };
-            int calls = 0;
             object sink = null;
-            CheckPath(small, () => { if (++calls == 2) sink = new byte[64]; return 0; });
-            Assert.NotNull(sink);
-            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => CheckPath(small, () => { sink = new byte[64]; return 0; }));
+            int calls = 0;
+            CheckPath(small, () => { if (++calls == 3) sink = new byte[64]; return 0; });                                       // in the warm-up
+            calls = 0;
+            CheckPath(small, () => { if (++calls == AllocationProbe.WarmUpCalls + 2) sink = new byte[64]; return 0; });         // in one measured call
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => CheckPath(small, () => { sink = new byte[64]; return 0; }));      // in every call
+            var big = new[] { ExactPoint3.FromInteger(BigInteger.One << 70, 0, 0) };
+            calls = 0;
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => CheckPath(big, () => { if (++calls == AllocationProbe.WarmUpCalls + 2) sink = new byte[64]; return 0; }));  // the BigInteger path must allocate in every call
+            GC.KeepAlive(sink);
         }
 #endif
 
@@ -779,13 +781,9 @@ namespace geometry3Sharp.Tests
                 var P = Enumerable.Range(0, 8).Select(i => new Vector3d(D(rand, i == 0 ? spread : 0), D(rand, 1), D(rand, 2))).ToArray();
                 P[7] = P[4];        // degenerate: the filter fails, the exact stage decides
                 P[5] = P[2]; P[6] = P[3];
-                for (int w = 0; w < 5; ++w)     // warm-up: the first calls load and compile (one-time allocations)
-                    IndirectPredicates.Orient3dLPI(P[0], P[1], P[2], P[3], P[4], P[5], P[6], P[7]);
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                int r = IndirectPredicates.Orient3dLPI(P[0], P[1], P[2], P[3], P[4], P[5], P[6], P[7]);
-                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;      // (the assertion outside the measurement)
-                Assert.Equal(0, r);
-                Assert.True(spread <= 70 ? bytes == 0 : bytes > 0, $"spread {spread}: {bytes} bytes");
+                Assert.Equal(0, IndirectPredicates.Orient3dLPI(P[0], P[1], P[2], P[3], P[4], P[5], P[6], P[7]));
+                var (min, max) = AllocationProbe.Measure(() => IndirectPredicates.Orient3dLPI(P[0], P[1], P[2], P[3], P[4], P[5], P[6], P[7]));   // warm-up, then every call
+                Assert.True(spread <= 70 ? min == 0 : min > 0, $"spread {spread}: {min}..{max} bytes per measured call");
             }
 #endif
         }
@@ -849,12 +847,8 @@ namespace geometry3Sharp.Tests
             // zero coordinates stay on the two-limb path (no allocation)
             var Z = Enumerable.Range(0, 8).Select(i => new Vector3d(i + 1.5, 0.0, 2 * i + 0.25)).ToArray();
             Z[5] = Z[2]; Z[6] = Z[3]; Z[7] = Z[4];
-            for (int w = 0; w < 5; ++w) IndirectPredicates.Orient3dLPIExact(Z[0], Z[1], Z[2], Z[3], Z[4], Z[5], Z[6], Z[7]);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            int r = IndirectPredicates.Orient3dLPIExact(Z[0], Z[1], Z[2], Z[3], Z[4], Z[5], Z[6], Z[7]);
-            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.Equal(0, r);
-            Assert.Equal(0, bytes);
+            Assert.Equal(0, IndirectPredicates.Orient3dLPIExact(Z[0], Z[1], Z[2], Z[3], Z[4], Z[5], Z[6], Z[7]));
+            Assert.Equal(0, AllocationProbe.Measure(() => IndirectPredicates.Orient3dLPIExact(Z[0], Z[1], Z[2], Z[3], Z[4], Z[5], Z[6], Z[7])).Min);
 #endif
         }
 
@@ -882,12 +876,9 @@ namespace geometry3Sharp.Tests
                 Q[0] = new Vector3d(1.0, 2, 3);
                 Q[1] = new Vector3d(ScaleB(9007199254740991.0, extra), 7, 11);
                 Q[5] = Q[2]; Q[6] = Q[3]; Q[7] = Q[4];
-                for (int w = 0; w < 5; ++w) IndirectPredicates.Orient3dLPIExact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6], Q[7]);
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                int r = IndirectPredicates.Orient3dLPIExact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6], Q[7]);
-                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                Assert.Equal(0, r);
-                Assert.True(extra == 75 ? bytes == 0 : bytes > 0, $"53 + {extra} bits: {bytes} bytes");
+                Assert.Equal(0, IndirectPredicates.Orient3dLPIExact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6], Q[7]));
+                var (min, max) = AllocationProbe.Measure(() => IndirectPredicates.Orient3dLPIExact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6], Q[7]));
+                Assert.True(extra == 75 ? min == 0 : min > 0, $"53 + {extra} bits: {min}..{max} bytes per measured call");
 #endif
             }
         }

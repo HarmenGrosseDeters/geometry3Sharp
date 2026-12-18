@@ -35,6 +35,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
+| [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
 | [EXACT_CHAINING_SPIKE.md](EXACT_CHAINING_SPIKE.md) | Chaining Booleans in exact coordinates (#2153 item 9): root causes of #1805 / #2145 / #2178 / #2148, bits and predicate cost along the 65-step S2 chain, options; no-go for a materialized exact form now |
@@ -74,6 +75,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
+| [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md) | Raw-size budget of the alpha wrap: correcting the estimate with the real count (draft, #2430) |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
 | [VARIFOLD_CREASE_INPUT.md](VARIFOLD_CREASE_INPUT.md) | Design (opt-in): varifold creases as the input of the sharp-feature pass on unwelded soups, where the dihedral finds none: a point query at the crease points replacing `near_miter`, radius in alphas; built: unwelded, T-junction, duplicated and flipped soups at the ceiling, jittered ones at the oracle (fitted vertex planes), 7-21 % of the wrap |
 | [PASSAGE_WRAP.md](PASSAGE_WRAP.md) | Clearance-certified wrapping (`PassageWrap`) for open bores/channels |
@@ -84,6 +86,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
+| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, invariants, pseudocode, SI guard, failure modes, decisions, measured shares |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |
 | [REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md) | Speculative parallel `MaxDeviation` certification study (closed) |
 | [PARTITIONED_REDUCTION_HANDOVER.md](PARTITIONED_REDUCTION_HANDOVER.md) | Historical handover for `PartitionedReducer` |
@@ -162,7 +165,9 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [FWN_OPEN_PROPAGATION_BOUND.md](FWN_OPEN_PROPAGATION_BOUND.md) | Certified order-3 / order-4 `FastWindingNumber` error bound (`B_signed3_split2`) and open-mesh sign propagation in `WindingNumberOctree` (`#2427`, PR #2712) |
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
+| [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) | Serial stages of the `MeshOffset` contour phase: measurement plan and bit-identical parallelization levers (#2724, #2623) |
 | [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md) | Design note: the tip loss of `MeshOffset` closings at acute convex edges (#2191), four options, refinement inside the sparse band, recommendation |
+| [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md) | Design note: band-uncertified `MeshOffset` results at creases (#2623, #2191): mechanism, four options (refine flagged cells, guarded vertex projection, finer cell, keep), pre-registered measurement plan |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
@@ -214,6 +219,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_MACHINE_MODELS_AND_EGO_MODE.md](LIGNITE_MACHINE_MODELS_AND_EGO_MODE.md) | Lignite demo plan: optional glTF machine models (licences checked, part split, pivots), procedural spreader, and an ego/cab driving mode that goes through the same cut and slope checks as Auto Mode |
+| [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |
 | [LIGNITE_CUT_AND_FLOW_CONCEPT.md](LIGNITE_CUT_AND_FLOW_CONCEPT.md) | Concept for the owner: undercuts and full belts in the lignite demo prevented by construction (planned cut blocks with a column cutter, flow-rate network with backpressure, dump plan with reserved room); three options, prior art, pre-registered checks (`NON-CERTIFIED`) |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
 | [MINE_DIGITAL_TWIN.md](MINE_DIGITAL_TWIN.md) | Lignite demo contracts toward a digital twin: invariants T1 to T8, workable ground (planner contract, stand planum, access roads), material flow, time model, import interfaces; non-certified |
@@ -221,8 +227,14 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_TIME_MODEL_VALIDATION.md](LIGNITE_TIME_MODEL_VALIDATION.md) | Time model of the lignite demo (shifts, maintenance, failures, weather, ramp-up) and its pre-registered validation against published annual totals and a DEM epoch difference |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
+| [MINE_PIT_LAKE.md](MINE_PIT_LAKE.md) | Residual pit lake of the lignite demo: published figures, designed shore (1:5, wave zone 1:25), dump of the shore wedge by spreaders, filling water balance, slope stability along the rising level, pre-registered checks and results (`NOT CERTIFIED`) |
+| [MINE_PIT_OFFSETS.md](MINE_PIT_OFFSETS.md) | Lignite demo: pit and bench design from offsets (faceted pit solid, MiteredOffset crest envelope, MeshOffset buffer zones over OSM footprints), real-data stress of both offsets in UTM, findings (`NOT CERTIFIED`) |
 | [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+| [LIGNITE_STRESS_TEST.md](LIGNITE_STRESS_TEST.md) | Lignite demo stress test: usable terrain epochs of the Hambach block (2022 laser, 2023 and 2025 image matching), adversarial cut fuzz oracles, grid-symmetry frame invariance of the exact dig, findings (#3000) |
 | [LIGNITE_ANOMALY_TRACE.md](LIGNITE_ANOMALY_TRACE.md) | Per-machine trace and anomaly detectors for long lignite runs (headless Auto Mode as the UI runs it), pre-registered thresholds, canaries, weak points |
+| [LIGNITE_THREADING_ARCHITECTURE.md](LIGNITE_THREADING_ARCHITECTURE.md) | Lignite desktop threading: 60 Hz Ego kinematics on copy-on-write terrain snapshots, background route planning with fixed-order commit, sim-thread perf census and the slow-job fixes it found |
+| [LIGNITE_EGO_AND_MODELS_NOTES.md](LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop Ego Mode controller, cab/chase cameras, in-house GLB 2.0 reader & 4-tier split, external model licence audit & Mint.gg kill-rule evaluation, and parametric procedural spreader upgrade |
+| [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
 
 ---
 
@@ -230,4 +242,5 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [SHOWCASE_LIGHTWEIGHT_PART.md](SHOWCASE_LIGHTWEIGHT_PART.md) | Mechanical lightweight bracket showcase: parametric `ExactMesh` CSG, `MeshMiteredOffset` + `TpmsLattice` Gyroid infill, `MeshTetrahedralization` + `Msh41`, `QuadRemesher` (`PreserveCreases`) + `PolyMeshIO`, and `Reducer` LOD certified with `MeshHausdorffDistance` and `MeshEnvelope` |
 | [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |

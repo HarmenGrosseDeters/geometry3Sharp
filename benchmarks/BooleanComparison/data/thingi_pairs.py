@@ -18,7 +18,7 @@
 #
 # `generate` is a pure function of clean_models.csv and the seeds: running it again gives the identical files
 # (the generator has its own PRNG, SplitMix64, and writes fixed-precision decimals).
-import csv, json, math, os, subprocess, sys, time, urllib.request, re, statistics as st
+import csv, json, math, os, random, shutil, subprocess, sys, time, urllib.error, urllib.request, re, statistics as st
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,28 +100,62 @@ def generate(clean=None, out=LISTS):
 
 # --- fetching
 
+ATTEMPTS = 8            # downloads and listings: a Hugging Face 429 under load must not fail a whole shard
+MAX_PAUSE = 120.0       # seconds, one pause at most
+
+def retry_pause(attempt, retry_after=None, rand=random.random):
+    """Seconds to wait before attempt+1: the server's Retry-After (seconds) if it gives one, else exponential
+    backoff with full jitter (2^attempt, capped); never above MAX_PAUSE and never below one second."""
+    if retry_after is not None:
+        try:
+            return min(max(float(retry_after), 1.0), MAX_PAUSE)
+        except ValueError:
+            pass            # an HTTP date: fall back to the backoff
+    return min(max(2.0 ** attempt * (0.5 + rand()), 1.0), MAX_PAUSE)
+
+def retryable(e):
+    """a reset connection, a timeout, 429 or a 5xx; not a 404 or another client error"""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code == 429 or e.code >= 500
+    return isinstance(e, OSError)
+
+def request(url):
+    """the request, with a token from HF_TOKEN if the environment has one (anonymous otherwise)"""
+    h = {}
+    if os.environ.get("HF_TOKEN"):
+        h["Authorization"] = "Bearer " + os.environ["HF_TOKEN"]
+    return urllib.request.Request(url, headers=h)
+
+def with_retries(action, sleep=time.sleep, rand=random.random):
+    for attempt in range(ATTEMPTS):
+        try:
+            return action()
+        except OSError as e:        # HTTPError and URLError are OSErrors
+            if attempt == ATTEMPTS - 1 or not retryable(e):
+                raise
+            sleep(retry_pause(attempt, e.headers.get("Retry-After") if isinstance(e, urllib.error.HTTPError) and e.headers else None, rand))
+
 def fetch_file(url, path):
     if os.path.exists(path):
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    for attempt in range(5):        # a connection can be reset under load: retry with a growing pause
-        try:
-            urllib.request.urlretrieve(url, path + ".part")
-            os.replace(path + ".part", path)
-            return
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(2 ** attempt)
+    def get():
+        with urllib.request.urlopen(request(url)) as r, open(path + ".part", "wb") as f:
+            shutil.copyfileobj(r, f)
+        os.replace(path + ".part", path)
+    with_retries(get)
 
 def file_list(d):
     p = os.path.join(d, "raw_files.tsv")
     if not os.path.exists(p):
         url, out = f"{BASE.replace('/datasets/', '/api/datasets/')}/tree/main/raw_meshes?limit=1000", []
         while url:
-            r = urllib.request.urlopen(url)
-            out += [x["path"] for x in json.load(r)]
-            m = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get("Link") or "")
+            def page():
+                with urllib.request.urlopen(request(url)) as r:
+                    return json.load(r), r.headers.get("Link") or ""
+            items, link = with_retries(page)
+            out += [x["path"] for x in items]
+            m = re.search(r'<([^>]+)>;\s*rel="next"', link)
             url = m.group(1) if m else None
         open(p, "w").write("".join(x + "\n" for x in out))
     return {os.path.basename(x).split(".")[0]: x for x in (l.strip() for l in open(p)) if x}

@@ -39,6 +39,10 @@ namespace geometry3Sharp.Tests
             Simulation = new PlanSimulation { StepS = 2f, Steps = 600 }
         };
 
+        // An Evaluate costs about 0.6 s plus 0.009 s a step (150 steps 1.2 s, 600 steps 5.9 s: the exact dig); the tests that run it two to four times use fewer steps (#1928)
+        static MinePlan Small300() { var p = SmallPlan(2); p.Simulation.Steps = 300; return p; }
+        static MinePlan QuickPlan(int excavators = 2) { var p = SmallPlan(excavators); p.Simulation.Steps = 150; return p; }
+
         static MineTimeModelOptions HalfRate() => new MineTimeModelOptions {
             PerformanceFactor = 0.5, ShiftChangeMinutes = 0, ServiceHours = 0, OverhaulDays = 0, MtbfHours = 0, MttrHours = 0, WeatherEventsPerYear = 0, RampUpMinutes = 0, ColdStart = false };
 
@@ -55,13 +59,15 @@ namespace geometry3Sharp.Tests
             Assert.Throws<InvalidDataException>(() => MinePlan.FromJson("{\"production\": {\"coalMtPerYear\": 5}}"));
         }
 
+        // Slow: 7 s alone (two Evaluates of 300 steps, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Evaluate_WithAHalfRateTimeModel_MovesAboutHalfAndReportsTheOee()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);   // a 20 m face, inside the 24 m reach: planned blocks cut it (a 120 m face is skipped at plan time)
-            var plain = PlanEvaluator.Evaluate(store, SmallPlan());
-            var timed = SmallPlan(); timed.TimeModel = HalfRate();
+            var plain = PlanEvaluator.Evaluate(store, Small300());
+            var timed = Small300(); timed.TimeModel = HalfRate();
             var m = PlanEvaluator.Evaluate(store, timed);
             Assert.Equal(0.5, m.FleetOee, 9);
             Assert.True(plain.ExcavatedBankM3 > 0);
@@ -74,7 +80,7 @@ namespace geometry3Sharp.Tests
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
-            var p = SmallPlan(); p.TimeModel = HalfRate(); p.Production = new ProductionPlan { CoalMtPerYear = 1.0, CoalDensityTPerM3 = 1.3, OverburdenM3PerTonne = 1.0 };
+            var p = QuickPlan(); p.TimeModel = HalfRate(); p.Production = new ProductionPlan { CoalMtPerYear = 1.0, CoalDensityTPerM3 = 1.3, OverburdenM3PerTonne = 1.0 };
             var small = PlanEvaluator.Evaluate(store, p);
             Assert.True(small.ProductionFeasible);
             Assert.InRange(small.ProductionUtilisation, 0.001, 0.2);
@@ -142,8 +148,8 @@ namespace geometry3Sharp.Tests
             var terrain = PitTerrain();
             double excavatedBefore = terrain.ExcavatedM3;
             double h = terrain.SampleHeight(260.0, 500.0);
-            var a = PlanEvaluator.Evaluate(terrain, SmallPlan());
-            var b = PlanEvaluator.Evaluate(terrain, SmallPlan());
+            var a = PlanEvaluator.Evaluate(terrain, QuickPlan());
+            var b = PlanEvaluator.Evaluate(terrain, QuickPlan());
             Assert.True(a.ExcavatedBankM3 > 0.0, a.Message);
             Assert.Equal(Newtonsoft(a), Newtonsoft(b));
             Assert.Equal(a.TerrainFingerprint, b.TerrainFingerprint);
@@ -151,11 +157,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(h, terrain.SampleHeight(260.0, 500.0));
         }
 
+        // Slow: 6 s alone (an Evaluate with three excavators costs 5 s at 400 steps, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Evaluate_DifferentPlansGiveDifferentMetrics()
         {
             var terrain = PitTerrain();
-            var p1 = SmallPlan(1); p1.Simulation.Steps = 3000; var p3 = SmallPlan(3); p3.Simulation.Steps = 3000;
+            var p1 = SmallPlan(1); p1.Simulation.Steps = 400; var p3 = SmallPlan(3); p3.Simulation.Steps = 400;   // (3000 steps before #1928; at 400 steps three excavators out-dig one by 3 m3 of 1936 (the first strips are equal), the fingerprints differ from step 300)
             var one = PlanEvaluator.Evaluate(terrain, p1);
             var three = PlanEvaluator.Evaluate(terrain, p3);
             Assert.NotEqual(one.TerrainFingerprint, three.TerrainFingerprint);
@@ -163,7 +171,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(three.ExcavatorUtilization, 0.0, 1.0001);
         }
 
+        // Slow: 3-5.6 s alone (two Evaluates of 900 steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void PathPlan_IsEvaluable_AndDeterministic()
         {
             var terrain = PitTerrain();
@@ -171,7 +181,7 @@ namespace geometry3Sharp.Tests
             plan.Mode = "path";
             plan.Options.FaceRight = false;
             plan.PathMarks = MinePlan.FromVectors(new[] { new System.Numerics.Vector2(262f, 420f), new System.Numerics.Vector2(262f, 620f) });
-            plan.Simulation.Steps = 3000;
+            plan.Simulation.Steps = 900;   // (3000 before #1928: the path is cut from the first strips on)
             var a = PlanEvaluator.Evaluate(terrain, plan);
             var b = PlanEvaluator.Evaluate(terrain, plan);
             Assert.True(a.ExcavatedBankM3 > 0.0, a.Message);
@@ -205,10 +215,10 @@ namespace geometry3Sharp.Tests
         public void Evaluate_IsNotAffectedByMiningOnTheOriginalMeanwhile()
         {
             var terrain = PitTerrain();
-            var reference = PlanEvaluator.Evaluate(terrain, SmallPlan());
+            var reference = PlanEvaluator.Evaluate(terrain, QuickPlan());
             var copy = terrain.Clone();
             terrain.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 300.0, -60.0, 200.0, 0.8, out _);   // the live terrain changes after the copy
-            var m = PlanEvaluator.EvaluateInPlace(copy, SmallPlan());
+            var m = PlanEvaluator.EvaluateInPlace(copy, QuickPlan());
             Assert.Equal(Newtonsoft(reference), Newtonsoft(m));
         }
 
@@ -497,11 +507,13 @@ namespace geometry3Sharp.Tests
             Assert.All(rep.Periods, p => Assert.True(double.IsFinite(p.PumpedBishopFs) && p.PumpedBishopFs > 0.0));
         }
 
+        // Slow: 7 s alone (four Evaluates of 150 steps and the water models, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void PlanComparator_Compare_IdenticalPlansHaveZeroDeltaAndDifferentWaterShowsDelta()
         {
             var terrain = PitTerrain();
-            var planA = SmallPlan();
+            var planA = QuickPlan();
             planA.Name = "baseline";
             planA.Water = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
 

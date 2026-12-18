@@ -4,23 +4,21 @@ using System;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// What a warmed call allocates on this thread. The runtime can allocate there itself while it optimizes the code (a test failed with
-    /// 5456 bytes on one CI run, and passed on the next), so this takes the least of a few runs of at least 1000 calls: code that allocates
-    /// at least once in that many does so in each of them.
+    /// What a warmed call allocates on this thread: <paramref name="calls"/> warm-up calls, then five windows of at least 1000 identical
+    /// calls on their own (<see cref="AllocationProbe"/>). The library allocates the same on every window; the runtime allocates now and
+    /// then by itself (2 to 7 KB once in a window, seen with the quick JIT off and after warm-up: #2953), so <see cref="Least"/>, the
+    /// bytes of the best window, is 0 for allocation-free code and above 0 for code that allocates at least once per window.
     /// </summary>
     internal static class Allocations
     {
-        internal static long Least(int calls, Action hot)
+        internal static long Least(int calls, Action hot) => Windows(calls, hot).Min;
+
+        static (long Min, long Max) Windows(int calls, Action hot)
         {
-            for (int i = 0; i < calls; ++i) hot();
             int window = Math.Max(calls, 1000);
-            long least = long.MaxValue;
-            for (int attempt = 0; attempt < 5 && least != 0; ++attempt) {
-                long before = GC.GetAllocatedBytesForCurrentThread();
-                for (int i = 0; i < window; ++i) hot();
-                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
-            }
-            return least;
+            Action pass = () => { for (int i = 0; i < window; ++i) hot(); };
+            for (int i = 0; i < calls; ++i) hot();
+            return AllocationProbe.Measure(pass, 0);
         }
     }
 }

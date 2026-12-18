@@ -4,6 +4,7 @@ import pathlib
 import unittest
 
 import antipodal_segment
+from check_pilot_obligations import read_source
 
 TIMEOUT_MS = int(os.environ.get('Z3_PILOT_TIMEOUT_MS', '120000'))
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -55,7 +56,7 @@ class AntipodalSegmentTests(unittest.TestCase):
 
     def test_source_contract(self):
         for path, lines in CONTRACT.items():
-            text = (ROOT / path).read_text(encoding='utf-8')
+            text = read_source(path, ROOT)
             for line in lines:
                 self.assertIn(line, text, f'{path} changed: check it against tools/Z3Pilot/antipodal_segment.py')
 

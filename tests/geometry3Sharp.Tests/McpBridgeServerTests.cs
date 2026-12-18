@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using System.Linq;
 using System.Threading.Tasks;
 using LigniteDesktop;
 using Xunit;
@@ -64,6 +65,19 @@ namespace geometry3Sharp.Tests
         [Fact] public void Origin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "http://evil.com")));
         [Fact] public void NullOrigin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "null")));
         [Fact] public void LocalOriginHeader_Is403() => Assert.Equal(HttpStatusCode.Forbidden, SyncAsync.Run(() => Post(origin: "http://127.0.0.1")));   // no browser page is a legitimate client
+        // the 413 is answered after the client has finished sending: a server that answers and closes with the body unread resets the connection, and a loaded client sees "Broken pipe" instead of the 413 (13 of 640 posts here before the drain)
+        [Fact] public void HugeBody_Is413_ForEveryConcurrentClient() => SyncAsync.Run(async () =>
+        {
+            string body = new string(' ', McpBridgeServer.MaxBodyBytes + 10);
+            var bad = new System.Collections.Concurrent.ConcurrentBag<string>();
+            await Task.WhenAll(System.Linq.Enumerable.Range(0, 64).Select(async _ => {
+                for (int k = 0; k < 10; k++) {
+                    try { var c = await Post(body: body); if (c != (HttpStatusCode)413) bad.Add(c.ToString()); }
+                    catch (Exception e) { bad.Add(e.GetType().Name + ": " + (e.InnerException?.Message ?? e.Message)); }
+                }
+            }));
+            Assert.True(bad.IsEmpty, bad.Count + " of 640 huge posts did not get the 413, first: " + (bad.TryPeek(out var f) ? f : ""));
+        });
         [Fact] public void TextPlain_Is415() => Assert.Equal((HttpStatusCode)415, SyncAsync.Run(() => Post(contentType: "text/plain")));   // the form-POST way around CORS
         [Fact] public void HugeBody_Is413() => Assert.Equal((HttpStatusCode)413, SyncAsync.Run(() => Post(body: new string(' ', McpBridgeServer.MaxBodyBytes + 10))));
 

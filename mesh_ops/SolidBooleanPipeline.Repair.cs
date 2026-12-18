@@ -1,0 +1,514 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Numerics;
+using System.Threading;
+using g3;
+
+namespace gs
+{
+    public partial class SolidBooleanPipeline
+    {
+        // The self-intersecting pairs of a repaired copy (its own arrangement, exact, not triangulated) if the input as given has
+        // none, else 0 (the input is used as before: its self-intersections are its own); -1 if cancelled. The input's own
+        // arrangement runs only if the copy has some.
+        int repairSelfIntersections(DMesh3 input, DMesh3 repaired)
+        {
+            int copy = selfIntersectingPairs(repaired);
+            if (copy <= 0)
+                return copy;
+            int own = selfIntersectingPairs(input);
+            return own < 0 ? -1 : own == 0 ? copy : 0;
+        }
+
+        int selfIntersectingPairs(DMesh3 mesh)
+        {
+            RepairCheckObserverForTests?.Invoke(mesh.TriangleCount);
+            var a = new ExactMeshArrangement(new List<DMesh3> { mesh }) { SelfIntersections = true, Cancellation = Cancellation };
+            a.TriangulateMeshes = new[] { false };
+            a.Compute();
+            return a.Stopped == ExactMeshArrangement.StopReason.Cancelled ? -1 : a.SelfIntersectingPairs;
+        }
+
+        // the cheapest allowed repair that makes input i closed (on a copy), or null
+        SolidBooleanInputRepair repair(int i, DMesh3 input, out DMesh3 repaired)
+        {
+            repaired = null;
+            robustRefusal = null;
+            var clock = Stopwatch.StartNew();
+            if (InputRepair == InputRepairModes.ThickenOpenSheet) {
+                MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart);
+                DMesh3 sheetInput = openPart.TriangleCount > 0 ? openPart : input;
+                double halfThick = OpenSheetHalfThickness;
+                if (halfThick == 0) {
+                    AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+                    bool hasTri = false;
+                    foreach (int tid in sheetInput.TriangleIndices()) {
+                        Index3i t = sheetInput.GetTriangle(tid);
+                        Vector3d va = sheetInput.GetVertex(t.a);
+                        Vector3d vb = sheetInput.GetVertex(t.b);
+                        Vector3d vc = sheetInput.GetVertex(t.c);
+                        if (va == vb || vb == vc || vc == va)
+                            continue;
+                        b.Contain(va);
+                        b.Contain(vb);
+                        b.Contain(vc);
+                        hasTri = true;
+                    }
+                    double diag = 0;
+                    if (hasTri) {
+                        double wx = b.Width, wy = b.Height, wz = b.Depth;
+                        double m = Math.Max(wx, Math.Max(wy, wz));
+                        if (m > 0 && MathUtil.IsFinite(m)) {
+                            double rx = wx / m, ry = wy / m, rz = wz / m;
+                            diag = m * Math.Sqrt(rx * rx + ry * ry + rz * rz);
+                        }
+                    }
+                    halfThick = RelativeOpenSheetHalfThickness * diag;
+                }
+                var miter = new MeshMiteredOffset {
+                    Mesh = sheetInput,
+                    Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                    Distance = halfThick,
+                    MiterLimit = OpenSheetMiterLimit,
+                    SafeRounding = true,
+                    Cancellation = Cancellation
+                };
+                if (!miter.Compute() || miter.Result == null || miter.Result.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(miter.Result)) {
+                    robustRefusal = "MeshMiteredOffset " + miter.Status + (string.IsNullOrEmpty(miter.Error) ? "" : ": " + miter.Error);
+                    return null;
+                }
+                repaired = (openPart.TriangleCount > 0 && closedPart.TriangleCount > 0)
+                    ? MeshMiteredOffset.CombinePreservingAll(closedPart, miter.Result)
+                    : miter.Result;
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+            }
+            var auto = new MeshAutoRepair(new DMesh3(input));
+            if (SkipAutoRepairForTests == false)
+                auto.Apply();
+            if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
+                repaired = auto.Mesh;
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+            }
+            if (InputRepair != InputRepairModes.AutoRepairThenRobust)
+                return null;
+            var robust = new MeshRobustRepair(new DMesh3(input));
+            robust.CancelF = () => Cancellation.IsCancellationRequested;
+            RobustRepairSetupForTests?.Invoke(robust);
+            // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a
+            // scale it does not handle, cancelled: see MeshRobustRepair.Apply), even where it is closed. It is not used; the run is refused and
+            // names the reason
+            if (robust.Apply() == false) {
+                robustRefusal = robust.ResultReason != "" ? robust.ResultReason : "Apply() returned false";
+                return null;
+            }
+            if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
+                repaired = robust.Mesh;
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason };
+            }
+            return null;
+        }
+
+        // why MeshRobustRepair or MeshMiteredOffset was refused by the last repair(), else null
+        string robustRefusal;
+        // tests: skip MeshAutoRepair so that an input reaches MeshRobustRepair (MeshAutoRepair closes nearly every open surface)
+        internal bool SkipAutoRepairForTests;
+        // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
+        internal Action<MeshRobustRepair> RobustRepairSetupForTests;
+
+        string refusalSuffix()
+        {
+            if (robustRefusal == null)
+                return "";
+            if (InputRepair == InputRepairModes.ThickenOpenSheet)
+                return ": " + robustRefusal;
+            return ": MeshRobustRepair did not repair it (Apply() was false, ResultReason: " + robustRefusal + ")";
+        }
+
+        // Reducer that keeps the last refusal of each edge (ProcessResult is the Reducer's protected enum): the edges left at the
+        // end and why they were not collapsed
+        sealed class CountingReducer : Reducer
+        {
+            readonly Dictionary<int, ProcessResult> last = new Dictionary<int, ProcessResult>();
+
+            public CountingReducer(DMesh3 m) : base(m) { }
+
+            protected override ProcessResult CollapseEdge(int edgeID, Vector3d vNewPos, out int collapseToV)
+            {
+                ProcessResult r = base.CollapseEdge(edgeID, vNewPos, out collapseToV);
+                if (r == ProcessResult.Ok_Collapsed)
+                    last.Remove(edgeID);
+                else
+                    last[edgeID] = r;
+                return r;
+            }
+
+            // the edges of the mesh now with a refusal as their last result: (guard, deviation, quality, topology), and the
+            // numbers of these at a vertex of contactVertices (by cause as well: guardAtContacts, all)
+            public void Blocked(HashSet<int> contactVertices, out int guard, out int deviation, out int quality, out int topology, out int guardAtContacts, out int allAtContacts)
+            {
+                guard = deviation = quality = topology = guardAtContacts = allAtContacts = 0;
+                foreach (int eid in mesh.EdgeIndices()) {
+                    ProcessResult r;
+                    if (last.TryGetValue(eid, out r) == false)
+                        continue;
+                    Index2i ev = mesh.GetEdgeV(eid);
+                    bool atContact = contactVertices.Contains(ev.a) || contactVertices.Contains(ev.b);
+                    switch (r) {
+                        case ProcessResult.Ignored_CreatesIntersection: guard++; if (atContact) guardAtContacts++; break;
+                        case ProcessResult.Ignored_ExceedsDeviation: deviation++; break;
+                        case ProcessResult.Ignored_CreatesFlip: quality++; break;
+                        case ProcessResult.Ignored_CannotCollapse:
+                        case ProcessResult.Failed_OpNotSuccessful: topology++; break;
+                        default: continue;
+                    }
+                    if (atContact) allAtContacts++;
+                }
+            }
+        }
+
+        static bool hasGroupBoundaries(DMesh3 mesh)
+        {
+            if (!mesh.HasTriangleGroups)
+                return false;
+            foreach (int eid in mesh.EdgeIndices())
+                if (mesh.IsGroupBoundaryEdge(eid))
+                    return true;
+            return false;
+        }
+
+        void reduce(DMesh3 mesh, bool pair)
+        {
+            bool byCount = TargetTriangleCount > 0 || TargetFraction > 0;
+            if (mesh.TriangleCount == 0) {
+                Report.StopReason = SolidBooleanStopReason.EmptyResult;
+                Report.StopDetail = Report.RemovedThinSolids.Count > 0 && Report.BooleanTriangles > 0
+                    ? "MinThickness removed every solid of the boolean result" : "the boolean result has no triangles";
+                return;
+            }
+            if (byCount == false && MinEdgeLength <= 0 && MaxQuadricError <= 0) {
+                Report.StopReason = SolidBooleanStopReason.NotReduced;
+                Report.StopDetail = "no reduction criterion set";
+                return;
+            }
+            MeshConstraints groupCons = null;
+            if (PreserveTriangleGroups && mesh.HasTriangleGroups) {
+                foreach (int eid in mesh.EdgeIndices()) {
+                    if (mesh.IsGroupBoundaryEdge(eid)) {
+                        if (groupCons == null)
+                            groupCons = new MeshConstraints();
+                        groupCons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
+                        Index2i ev = mesh.GetEdgeV(eid);
+                        groupCons.SetOrUpdateVertexConstraint(ev.a, VertexConstraint.Pinned);
+                        groupCons.SetOrUpdateVertexConstraint(ev.b, VertexConstraint.Pinned);
+                    }
+                }
+            }
+            var reducer = new CountingReducer(mesh) {
+                PreventSelfIntersections = PreventSelfIntersections,
+                MaxDeviation = MaxDeviation,
+                MaxDeviationTwoSided = MaxDeviation > 0 && MaxDeviationTwoSided,
+                MinCollapseTriangleQuality = MinTriangleQuality,
+                PairCoincidentVertices = pair && groupCons == null,
+                Progress = new ProgressCancel(() => Cancellation.IsCancellationRequested)
+            };
+            if (groupCons != null)
+                reducer.SetExternalConstraints(groupCons);
+            int target = 0;
+            if (TargetTriangleCount > 0)
+                target = TargetTriangleCount;
+            else if (TargetFraction > 0)
+                target = Math.Max(4, (int)Math.Ceiling(TargetFraction * mesh.TriangleCount));
+            Report.TargetTriangles = target;
+            if (target > 0) reducer.ReduceToTriangleCount(target);
+            else if (MaxQuadricError > 0) reducer.ReduceToMaxQuadricError(MaxQuadricError);
+            else reducer.ReduceToEdgeLength(MinEdgeLength);
+            Report.PairedCollapses = (int)reducer.PairedCollapses;
+
+            bool reached;
+            if (target > 0) reached = mesh.TriangleCount <= target;
+            else if (MinEdgeLength > 0) reached = shortestEdgeAtLeast(mesh, MinEdgeLength);
+            else reached = true;      // (MaxQuadricError: the budget is the criterion; blocked edges are not diagnosed)
+            if (reached) {
+                Report.StopReason = SolidBooleanStopReason.TargetReached;
+                Report.StopDetail = target > 0 ? "reached " + mesh.TriangleCount + " triangles (target " + target + ")" : "criterion reached";
+                return;
+            }
+
+            // why the edges that are left were not collapsed (their last result), and which of them are at contacts
+            var contactVertices = new HashSet<int>();
+            int contacts = countContacts(mesh, contactVertices);
+            int guardAtContacts;
+            reducer.Blocked(contactVertices, out Report.BlockedByGuard, out Report.BlockedByDeviation, out Report.BlockedByQuality, out Report.BlockedByTopology, out guardAtContacts, out Report.BlockedAtContacts);
+            int cg = Report.BlockedByGuard, cd = Report.BlockedByDeviation, cq = Report.BlockedByQuality, ct = Report.BlockedByTopology;
+            int max = Math.Max(Math.Max(cg, cd), Math.Max(cq, ct));
+            string what = target > 0 ? "target " + target + " triangles" : "edge length " + MinEdgeLength;
+            string counts = "stopped at " + mesh.TriangleCount + " triangles (" + what + "); edges left and blocked: " + cg + " by the self-intersection guard (" + guardAtContacts
+                + " at contacts), " + cd + " by MaxDeviation, " + cq + " by flip / fold-over / quality, " + ct + " by the topology; " + contacts + " contacts left, "
+                + Report.BlockedAtContacts + " blocked edges at them";
+            Report.StopDetail = counts;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            if (max == 0 || mesh.TriangleCount <= 4 * comps.Count)
+                Report.StopReason = SolidBooleanStopReason.Exhausted;
+            else if (max == cg)
+                Report.StopReason = contacts > 0 && 2 * guardAtContacts >= cg ? SolidBooleanStopReason.Contacts : SolidBooleanStopReason.SelfIntersectionGuard;
+            else if (max == cd)
+                Report.StopReason = SolidBooleanStopReason.DeviationBound;
+            else if (max == cq)
+                Report.StopReason = SolidBooleanStopReason.TriangleQuality;
+            else
+                Report.StopReason = SolidBooleanStopReason.Topology;
+        }
+
+        static bool shortestEdgeAtLeast(DMesh3 mesh, double length)
+        {
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i ev = mesh.GetEdgeV(eid);
+                if (mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)) < length)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the crossing triangles; above it SelfIntersectingTriangles is -1 </summary>
+        internal const int FinalCheckPairCap = 20000;
+
+        /// <summary>
+        /// the final check of a result into the report: ContactsResult, NotCleanReason, and for "self-intersections" the exact
+        /// SelfIntersectingTriangles (CrossingTriangles over all vertices) and OnlyContacts; the three others are reset.
+        /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the crossing pairs, which
+        /// is the full enumeration of the intersecting pairs (no cap, no cancellation check: its cost grows with their number)
+        /// </summary>
+        internal static void FinalCheck(DMesh3 mesh, SolidBooleanReport report, bool countCrossings = true, int pairCap = FinalCheckPairCap)
+        {
+            report.ContactsResult = countContacts(mesh, null);
+            report.NotCleanReason = MeshRobustRepair.NotCleanReason(mesh);
+            report.SelfIntersectingTriangles = 0;
+            report.OnlyContacts = false;
+            if (countCrossings && report.NotCleanReason == "self-intersections") {
+                if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, pairCap) > pairCap) {
+                    // (more intersecting pairs than the cap: not counted, so that a heavily self-intersecting result does not make the check
+                    // expensive; it cannot be told that they are contacts only)
+                    report.SelfIntersectingTriangles = -1;
+                    return;
+                }
+                report.SelfIntersectingTriangles = CrossingTrianglesOfAll(mesh).Count;
+                report.OnlyContacts = report.ContactsResult > 0 && report.SelfIntersectingTriangles == 0;
+            }
+        }
+
+        /// <summary>
+        /// The same set as CrossingTriangles(mesh, all vertices) for a mesh without degenerate triangles (the final check has
+        /// passed those), at a cost proportional to the intersecting pairs instead of to every candidate pair of every triangle:
+        /// the intersecting pairs come from MeshRepairMetrics.SelfIntersectionPairs (exact, parallel, raw ids, a touch at
+        /// coincident positions included), and only those get the test with canonical ids (IntersectsBeyondShared, vertices at one
+        /// position count as one); a pair that intersects only at shared positions is a contact and counts for neither triangle.
+        /// A triangle that crosses another beyond what they share intersects it, so every such pair is among the candidates
+        /// </summary>
+        internal static HashSet<int> CrossingTrianglesOfAll(DMesh3 mesh)
+        {
+            var crossing = new HashSet<int>();
+            List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
+            if (pairs.Count == 0)
+                return crossing;
+            var canon = new Dictionary<Vector3d, int>();
+            Func<int, int> id = (v) => {
+                Vector3d p = mesh.GetVertex(v);
+                var key = new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                int c;
+                if (!canon.TryGetValue(key, out c))
+                    canon[key] = c = v;
+                return c;
+            };
+            foreach (Index2i pr in pairs) {
+                if (crossing.Contains(pr.a) && crossing.Contains(pr.b))
+                    continue;
+                var A = new Triangle3d();
+                var B = new Triangle3d();
+                mesh.GetTriVertices(pr.a, ref A.V0, ref A.V1, ref A.V2);
+                mesh.GetTriVertices(pr.b, ref B.V0, ref B.V1, ref B.V2);
+                Index3i ta = mesh.GetTriangle(pr.a), tb = mesh.GetTriangle(pr.b);
+                var ia = new Index3i(id(ta.a), id(ta.b), id(ta.c));
+                var ib = new Index3i(id(tb.a), id(tb.b), id(tb.c));
+                if (ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B)) {
+                    crossing.Add(pr.a);
+                    crossing.Add(pr.b);
+                }
+            }
+            return crossing;
+        }
+
+        // the number of positions with two or more vertices (the vertices of those, if a set is given)
+        static int countContacts(DMesh3 mesh, HashSet<int> vertices)
+        {
+            var first = new Dictionary<(double, double, double), int>();
+            var multiple = new HashSet<(double, double, double)>();
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(vid);
+                var key = (p.x == 0 ? 0 : p.x, p.y == 0 ? 0 : p.y, p.z == 0 ? 0 : p.z);
+                if (first.ContainsKey(key)) {
+                    multiple.Add(key);
+                } else
+                    first[key] = vid;
+            }
+            if (vertices != null && multiple.Count > 0)
+                foreach (int vid in mesh.VertexIndices()) {
+                    Vector3d p = mesh.GetVertex(vid);
+                    if (multiple.Contains((p.x == 0 ? 0 : p.x, p.y == 0 ? 0 : p.y, p.z == 0 ? 0 : p.z)))
+                        vertices.Add(vid);
+                }
+            return multiple.Count;
+        }
+
+        // ---- Stage 5A/5B: Shared option validation, O(V + T) input diagnosis, and typed remediations ----
+
+        bool validateOptions(Stopwatch total)
+        {
+            int criteria = (TargetTriangleCount > 0 ? 1 : 0) + (TargetFraction > 0 ? 1 : 0) + (MinEdgeLength > 0 ? 1 : 0) + (MaxQuadricError > 0 ? 1 : 0);
+            if (criteria > 1) {
+                invalidOptionTag = "multiple_reduction_criteria";
+                return fail(PipelineStatus.InvalidInput, "more than one reduction criterion (TargetTriangleCount, TargetFraction, MinEdgeLength, MaxQuadricError)", total);
+            }
+            if (TargetFraction < 0 || TargetFraction >= 1 || double.IsNaN(TargetFraction) || MinEdgeLength < 0 || double.IsNaN(MinEdgeLength)
+                || MaxQuadricError < 0 || double.IsNaN(MaxQuadricError) || MaxDeviation < 0 || double.IsNaN(MaxDeviation) || double.IsInfinity(MaxDeviation)
+                || double.IsInfinity(MinEdgeLength) || double.IsInfinity(MaxQuadricError) || TargetTriangleCount < 0 || !(MinTriangleQuality >= 0 && MinTriangleQuality <= 1)) {
+                invalidOptionTag = "reduction_out_of_range";
+                return fail(PipelineStatus.InvalidInput, "a reduction setting is out of range (TargetFraction in [0, 1), MinTriangleQuality in [0, 1], the others finite and not negative)", total);
+            }
+            if ((PairContacts || PairContactsMode == PairContactsModes.On) && MaxDeviation > 0 && MaxDeviationTwoSided) {
+                invalidOptionTag = "pair_contacts_two_sided";
+                return fail(PipelineStatus.InvalidInput, "PairContacts is not supported with MaxDeviationTwoSided", total);
+            }
+            if (PairContactsMode < PairContactsModes.Off || PairContactsMode > PairContactsModes.Auto) {
+                invalidOptionTag = "PairContactsMode";
+                return fail(PipelineStatus.InvalidInput, "PairContactsMode is not a defined value", total);
+            }
+            if (!(InputGrid == 0 || IsPowerOfTwo(InputGrid))) {
+                invalidOptionTag = "InputGrid";
+                return fail(PipelineStatus.InvalidInput, "InputGrid must be 0 or a positive power of two", total);
+            }
+            if ((AutomaticSteps & ~(AutomaticStepModes.Grid | AutomaticStepModes.GridBeforeFallback | AutomaticStepModes.GridAfterRoundingNotClean)) != 0) {
+                invalidOptionTag = "AutomaticSteps";
+                return fail(PipelineStatus.InvalidInput, "AutomaticSteps is not a defined value", total);
+            }
+            const VerificationModes allVerification = VerificationModes.NoInventedSurface | VerificationModes.RoundingVolume
+                | VerificationModes.ExactQuantities | VerificationModes.TopologyPreservation | VerificationModes.InputIntentGuard;
+            if ((Verification & ~allVerification) != 0) {
+                invalidOptionTag = "Verification";
+                return fail(PipelineStatus.InvalidInput, "Verification is not a defined value", total);
+            }
+            if (SheetExtension < SheetExtensionModes.Off || SheetExtension > SheetExtensionModes.AlsoAutoRoutedTools) {
+                invalidOptionTag = "SheetExtension";
+                return fail(PipelineStatus.InvalidInput, "SheetExtension is not a defined value", total);
+            }
+            if (BatchUnion < BatchUnionModes.Off || BatchUnion > BatchUnionModes.ForceBatched) {
+                invalidOptionTag = "BatchUnion";
+                return fail(PipelineStatus.InvalidInput, "BatchUnion is not a defined value", total);
+            }
+            if (!(MaxInventedSurfaceShare >= 0) || !(MaxRoundingVolumeChange >= 0)) {
+                invalidOptionTag = "verification_limits";
+                return fail(PipelineStatus.InvalidInput, "MaxInventedSurfaceShare and MaxRoundingVolumeChange must not be negative or NaN", total);
+            }
+            if (!(MinThickness >= 0) || double.IsInfinity(MinThickness)) {
+                invalidOptionTag = "MinThickness";
+                return fail(PipelineStatus.InvalidInput, "MinThickness must be finite and not negative", total);
+            }
+            if (!(SeparateSelfContacts >= 0) || double.IsInfinity(SeparateSelfContacts)) {
+                invalidOptionTag = "SeparateSelfContacts";
+                return fail(PipelineStatus.InvalidInput, "SeparateSelfContacts must be finite and not negative", total);
+            }
+            if (ThinInputs < ThinInputModes.Keep || ThinInputs > ThinInputModes.Refuse) {
+                invalidOptionTag = "ThinInputs";
+                return fail(PipelineStatus.InvalidInput, "ThinInputs is not a defined value", total);
+            }
+            if (Inputs == null || Inputs.Count == 0) {
+                invalidOptionTag = "no_inputs";
+                return fail(PipelineStatus.InvalidInput, "no input meshes", total);
+            }
+            for (int i = 0; i < Inputs.Count; ++i) {
+                if (Inputs[i] == null) {
+                    invalidOptionTag = "null_input";
+                    invalidInputSlot = i;
+                    return fail(PipelineStatus.InvalidInput, "input " + i + " is null", total);
+                }
+            }
+            if (InputRoles != null && InputRoles.Count > Inputs.Count) {
+                invalidOptionTag = "InputRoles";
+                return fail(PipelineStatus.InvalidInput, "more InputRoles than inputs", total);
+            }
+            if (UncutSide < ExactMeshBoolean.SheetUncutSides.Refuse || UncutSide > ExactMeshBoolean.SheetUncutSides.Inside) {
+                invalidOptionTag = "UncutSide";
+                return fail(PipelineStatus.InvalidInput, "UncutSide is not a defined value", total);
+            }
+            if (InputRepair < InputRepairModes.Refuse || InputRepair > InputRepairModes.ThickenOpenSheet) {
+                invalidOptionTag = "InputRepair";
+                return fail(PipelineStatus.InvalidInput, "InputRepair is not a defined value", total);
+            }
+            if (InputRepair == InputRepairModes.ThickenOpenSheet) {
+                if (!MathUtil.IsFinite(OpenSheetHalfThickness) || OpenSheetHalfThickness < 0) {
+                    invalidOptionTag = "OpenSheetHalfThickness";
+                    return fail(PipelineStatus.InvalidInput, "OpenSheetHalfThickness must be finite and >= 0", total);
+                }
+                if (OpenSheetHalfThickness == 0 && (!MathUtil.IsFinite(RelativeOpenSheetHalfThickness) || !(RelativeOpenSheetHalfThickness > 0))) {
+                    invalidOptionTag = "RelativeOpenSheetHalfThickness";
+                    return fail(PipelineStatus.InvalidInput, "RelativeOpenSheetHalfThickness must be finite and > 0", total);
+                }
+                if (!MathUtil.IsFinite(OpenSheetMiterLimit) || !(OpenSheetMiterLimit >= 1.0) || OpenSheetMiterLimit > 1e4) {
+                    invalidOptionTag = "OpenSheetMiterLimit";
+                    return fail(PipelineStatus.InvalidInput, "OpenSheetMiterLimit must be finite and in [1, 1e4]", total);
+                }
+            }
+            return true;
+        }
+
+        internal static int FindFirstNonFiniteVertex(DMesh3 mesh)
+        {
+            if (mesh == null)
+                return -1;
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d v = mesh.GetVertex(vid);
+                if (!IsFinite(v.x) || !IsFinite(v.y) || !IsFinite(v.z))
+                    return vid;
+            }
+            return -1;
+        }
+
+        static bool triRuns(Index3i t, int u, int v)
+        {
+            return (t.a == u && t.b == v) || (t.b == u && t.c == v) || (t.c == u && t.a == v);
+        }
+
+        // Certified volume sign of a closed mesh via ExactPredicates.VolumeSign (proven floating-point filter + exact BigInteger fallback).
+        static int exactVolumeSignOf(DMesh3 mesh, ref long workSteps)
+        {
+            int maxV = mesh.MaxVertexID;
+            var map = new int[maxV];
+            for (int i = 0; i < maxV; ++i)
+                map[i] = -1;
+            var xyz = new double[mesh.VertexCount * 3];
+            var corners = new int[mesh.TriangleCount * 3];
+            int ci = 0;
+            int nextV = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i tv = mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int vid = k == 0 ? tv.a : (k == 1 ? tv.b : tv.c);
+                    int mapped = map[vid];
+                    if (mapped < 0) {
+                        mapped = nextV++;
+                        map[vid] = mapped;
+                        Vector3d p = mesh.GetVertex(vid);
+                        int o = 3 * mapped;
+                        xyz[o] = p.x; xyz[o + 1] = p.y; xyz[o + 2] = p.z;
+                    }
+                    corners[ci++] = mapped;
+                }
+            }
+            if (nextV * 3 < xyz.Length)
+                Array.Resize(ref xyz, nextV * 3);
+            workSteps += mesh.TriangleCount;
+            return ExactPredicates.VolumeSign(xyz, corners);
+        }
+    }
+}

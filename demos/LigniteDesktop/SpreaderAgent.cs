@@ -101,6 +101,16 @@ namespace LigniteDesktop
         public double CrawlerSpeedMs { get; set; } = 0.14;
         /// <summary> Forward/reverse step length along the BSW rail between overlapping radial dump fans. </summary>
         public double AdvanceStepM { get; set; } = 7.5;
+        /// <summary>
+        /// R4 slewing blocks (concept doc 9.13): at a slew reversal the spreader advances only if the half arc just swept had no room anywhere, so it fills
+        /// a block from one stand and travels on volume, not on time. False: advance after every half slew (before R4).
+        /// </summary>
+        public bool AdvanceOnlyWhenArcFull { get; set; } = true;
+        bool _arcHadRoom;
+        /// <summary> Diagnostics (no effect on the run): slew reversals that kept the stand / scheduled an advance; advances stopped because the next track point is not traversable; dumps tried and refused (placed under half the load), refused ones with the ground under the tip still below the target. </summary>
+        public long DiagKept, DiagAdvances, DiagAdvanceBlocked, DiagDumps, DiagRefused, DiagRefusedTipLow;
+        /// <summary> slew reversals at which the spreader stayed on its stand because the arc still had room (R4) </summary>
+        public int StandsKept { get; private set; }
 
         public SpreaderState State { get; private set; } = SpreaderState.Idle;
         public int TravelDirection { get; private set; } = 1;
@@ -129,6 +139,8 @@ namespace LigniteDesktop
         public double LooseSinceShiftM3 { get; private set; }
         public void NoteDumpBenchMoved() { LooseSinceShiftM3 = 0.0; _auditBsw = null; _auditSp = null; }
         public const double PlannedShiftFraction = 0.9;
+        /// <summary> Fill room (loose m3) of the dump strip measured along the bench when it was set up or last moved (<see cref="AutoMineCoordinator.DumpRoomM3"/>); NaN until measured. A deep dump into a pit holds far more than the 25 m strip model (concept doc 9.13i). </summary>
+        public double MeasuredStripLooseM3 { get; set; } = double.NaN;
         public bool PlannedShiftDue(double stripCapacityLooseM3) => stripCapacityLooseM3 > 0 && LooseSinceShiftM3 >= PlannedShiftFraction * stripCapacityLooseM3;
         public const double StuckShiftAfterSeconds = 900.0;
         public bool IsStuckForShift => NoRoomStreakSeconds >= StuckShiftAfterSeconds;
@@ -553,6 +565,7 @@ namespace LigniteDesktop
                     double maxStep = Math.Max(0.01, CrawlerSpeedMs) * simDt;
                     double candDist = Math.Abs(rem) <= maxStep ? _targetBswDistM : BswDistanceM + Math.Sign(rem) * maxStep;
                     if (!IsBeltPointTraversable(store, dumpBench, candDist)) {
+                        DiagAdvanceBlocked++;
                         // Safe stop before steep bench slope -> reverse cleanly along the level bench
                         TravelDirection = -TravelDirection;
                         _targetBswDistM = BswDistanceM;
@@ -574,18 +587,17 @@ namespace LigniteDesktop
                         Math.Clamp(curTip.X, 10.0, store.WidthMetres - 10.0),
                         Math.Clamp(curTip.Y, 10.0, store.HeightMetres - 10.0));
                     bool hasRoomHere = curTipZ < targetZ - 0.35;
+                    if (hasRoomHere) _arcHadRoom = true;
 
                     float baseRate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.65f;
                     float rate = hasRoomHere ? baseRate : baseRate * 2.2f;
                     BoomSlew += SlewDirection * rate * (float)simDt;
-                    if (BoomSlew >= SlewHalfArcRad) {
-                        BoomSlew = SlewHalfArcRad;
-                        SlewDirection = -1;
-                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
-                    } else if (BoomSlew <= -SlewHalfArcRad) {
-                        BoomSlew = -SlewHalfArcRad;
-                        SlewDirection = 1;
-                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
+                    if (BoomSlew >= SlewHalfArcRad || BoomSlew <= -SlewHalfArcRad) {
+                        BoomSlew = BoomSlew > 0 ? SlewHalfArcRad : -SlewHalfArcRad;
+                        SlewDirection = BoomSlew > 0 ? -1 : 1;
+                        if (AdvanceOnlyWhenArcFull && _arcHadRoom) { StandsKept++; DiagKept++; }   // R4: the block around this stand still has room: slew back over it
+                        else { ScheduleSmoothAdvance(dumpBench, AdvanceStepM); DiagAdvances++; }
+                        _arcHadRoom = false;
                     }
                 }
             }
@@ -628,6 +640,8 @@ namespace LigniteDesktop
                 DumpedBankM3 += dumpBank - returnedBank;
                 DumpedLooseM3 += looseVol - returnedLoose;
                 _passDumpedBankM3 += dumpBank - returnedBank;
+                DiagDumps++;
+                if (placedLoose < 0.5 * looseVol) { DiagRefused++; if (store.SampleHeight(tipX, tipY) < targetZ - 0.35) DiagRefusedTipLow++; }
                 if (!flushAll && placedLoose < 0.5 * looseVol) {
                     _lastFailedTip = tip;
                     _failedCooldownS = 600.0;

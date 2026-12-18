@@ -727,5 +727,68 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
+
+#if LIGNITE_NET10
+        // ---- in-house binary glTF 2.0 loader (LigniteDesktop.MachineModelLoader.ParseGlb) ----
+
+        static string CheckMachineModelGlb(byte[] data)
+        {
+            LigniteDesktop.GlbScene scene = null;
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    scene = LigniteDesktop.MachineModelLoader.ParseGlb(data);
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                } catch (InvalidDataException) {
+                    // Expected clean refusal on malformed/unsupported GLB input
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes";
+            if (scene != null) {
+                if (scene.TotalVertices < 0 || scene.TotalVertices > LigniteDesktop.MachineModelLoader.MaxVertices)
+                    return $"invalid TotalVertices {scene.TotalVertices}";
+                if (scene.TotalTriangles < 0 || scene.TotalTriangles * 3L > LigniteDesktop.MachineModelLoader.MaxIndices)
+                    return $"invalid TotalTriangles {scene.TotalTriangles}";
+                foreach (var node in scene.Nodes) {
+                    if (node.Indices.Count % 3 != 0) return "node index count not divisible by 3";
+                    foreach (var v in node.Vertices) {
+                        if (!float.IsFinite(v.Pos.X) || !float.IsFinite(v.Pos.Y) || !float.IsFinite(v.Pos.Z)
+                            || !float.IsFinite(v.Normal.X) || !float.IsFinite(v.Normal.Y) || !float.IsFinite(v.Normal.Z)
+                            || !float.IsFinite(v.Color.X) || !float.IsFinite(v.Color.Y) || !float.IsFinite(v.Color.Z)
+                            || !float.IsFinite(v.UV.X) || !float.IsFinite(v.UV.Y))
+                            return "non-finite vertex attribute accepted";
+                    }
+                    foreach (uint idx in node.Indices) {
+                        if (idx >= (uint)node.Vertices.Count) return $"index {idx} out of range for {node.Vertices.Count} vertices";
+                    }
+                }
+            }
+            return "";
+        }
+
+        [Fact]
+        public void MutatedMachineModelGlbFiles_ReadSafely()
+        {
+            byte[] valid = MachineModelLoaderTests.BuildSampleGlbForFuzz();
+            Assert.Equal("", CheckMachineModelGlb(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + 8081);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckMachineModelGlb(data);
+                if (failure != "") failures.Add($"machine-glb seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+#endif
     }
 }
