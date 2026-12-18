@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
                     maxMove = Math.Max(maxMove, (off.poly.Verts[i] - on.poly.Verts[i]).Length);
                 }
             }
-            Assert.True(maxMove < 1e-6 * 0.0039, "a point moved " + maxMove);
+            Assert.True(maxMove < 4e-9 * 0.06, "a point moved " + maxMove);
         }
 
         [Fact]
@@ -119,6 +119,31 @@ namespace geometry3Sharp.Tests
                 return;
             }
             Assert.Fail("no clipped wall point found");
+        }
+
+        [Fact]
+        public void BadlyTwistedWallQuad_NeverMovesAPointFarther_ThanTheBound()
+        {
+            // the corner ptsB[1] of the prism wall is lifted by 1e-8 of the wall length off the plane of the other three: the four triangle planes then differ by far more than rounding,
+            // and satisfying all of them would take a longer move. A move is capped at 4e-9 of the wall length (a point is only taken as a wall point within 1e-9 of it): beyond that it stays as clipped.
+            double maxMove = 0;
+            int checkedPoints = 0;
+            for (int seed = 0; seed < 3000; ++seed) {
+                var c = ClippedWedge(new Random(seed), fix: false);
+                Vector3d p0 = c.ptsA[0];
+                Vector3d nrm = (c.ptsB[0] - p0).Cross(c.ptsA[1] - p0).Normalized;
+                double len = Math.Max((c.ptsB[0] - p0).Length, (c.ptsA[1] - p0).Length);
+                c.ptsB[1] += 1e-8 * len * nrm;
+                var before = new List<Vector3d>(c.poly.Verts);
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(c.poly, c.ptsA, c.ptsB, c.k);
+                for (int i = 0; i < before.Count; ++i) {
+                    double mv = (c.poly.Verts[i] - before[i]).Length;
+                    if (mv > 0) ++checkedPoints;
+                    maxMove = Math.Max(maxMove, mv / len);
+                }
+            }
+            Assert.True(checkedPoints > 0, "the twisted quads must make some points move, or the bound is not exercised");
+            Assert.True(maxMove <= 4e-9 * 1.0001, "a point moved " + maxMove + " of the wall length");
         }
     }
 }
