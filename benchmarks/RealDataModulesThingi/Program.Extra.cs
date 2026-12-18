@@ -140,10 +140,10 @@ static partial class Program
                 row[pre + "mo_ms_whole"] = sw.ElapsedMilliseconds;
                 ReduceJudge(input, moMesh, diag, pre + "mo_");
                 // our Reducer at the size meshoptimizer reached (same size, same input)
-                foreach (var (name, safe) in new[] { ("red", false), ("redsafe", true) }) {
+                foreach (var (name, safe, minq) in new[] { ("red", false, 0.0), ("redsafe", true, 0.0), ("redq1", false, 0.1), ("redq3", false, 0.3) }) {
                     DMesh3 m = new DMesh3(input);
                     var swr = Stopwatch.StartNew();
-                    var red = new Reducer(m) { PreventSelfIntersections = safe };
+                    var red = new Reducer(m) { PreventSelfIntersections = safe, MinCollapseTriangleQuality = minq };
                     red.ReduceToTriangleCount(Math.Max(4, reached));
                     row[pre + name + "_ms"] = swr.ElapsedMilliseconds;
                     ReduceJudge(input, m, diag, pre + name + "_");
@@ -165,6 +165,14 @@ static partial class Program
         var hd = new MeshHausdorffDistance(input, res) { Tolerance = 0.0005 * diag, CancelF = Deadline(budgetS) };
         hd.Compute();
         if (hd.Converged || hd.UpperBound > 0) row[pre + "hausdorff_over_diag"] = hd.UpperBound / diag;
+        // zero-area and sliver triangles (area over diagonal squared), to find which results have needles (#2229)
+        double minA = double.MaxValue; int nTiny = 0;
+        foreach (int t in res.TriangleIndices()) {
+            double ar = res.GetTriArea(t) / (diag * diag);
+            if (ar < minA) minA = ar;
+            if (ar < 1e-12) ++nTiny;
+        }
+        row[pre + "min_area_d2"] = minA; row[pre + "n_area_lt_1e12"] = nTiny;
     }
 
     // ---------------------------------------------------------------- remesh_ext (#2229)
