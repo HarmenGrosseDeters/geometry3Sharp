@@ -286,7 +286,7 @@ namespace geometry3Sharp.Tests
             var tl = new MineTimeModel(o).For("e");
             var (unit, store, net) = CapLimitedUnit(tl);
             var touched = new HashSet<int>();
-            const float dt = 2f; const int steps = 250;
+            const float dt = 2f; const int steps = 15000;   // 250 steps (500 s) were the time of one strip cut ahead of the 300 m3/h wheel; strips now wait for the dig budget (I5): the first one takes hours at half rate with stops
             for (int i = 0; i < steps; ++i) unit.Step(dt, 0.05f, store, net, touched);
             double loose = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor;
             // the unit may dig a strip ahead of its budget and owes the dig-off time (CooldownSeconds, at the full rate); that debt counts as allowed
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
             var o = Bare(); o.PerformanceFactor = 0.5;
             var (slowed, s1, n1) = CapLimitedUnit(new MineTimeModel(o).For("e"));
             var t0 = new HashSet<int>(); var t1 = new HashSet<int>();
-            for (int i = 0; i < 3000; ++i) { plain.Step(2f, 0.05f, s0, n0, t0); slowed.Step(2f, 0.05f, s1, n1, t1); }
+            for (int i = 0; i < 9000; ++i) { plain.Step(2f, 0.05f, s0, n0, t0); slowed.Step(2f, 0.05f, s1, n1, t1); }   // 3000 steps ended inside the first strip's wait (I5 sizes strips to the dig budget): 9000 steps hold several strips
             Assert.True(plain.ExcavatedBankM3 > 0);
             double ratio = slowed.ExcavatedBankM3 / plain.ExcavatedBankM3;
             Assert.InRange(ratio, 0.45, 0.55);
