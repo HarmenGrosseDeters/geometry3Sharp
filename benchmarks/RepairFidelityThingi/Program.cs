@@ -96,7 +96,7 @@ static class Program
             string mid = row["id"].ToString();
             if (mid == "170991") {
                 // lost-part probe: the default alpha and a 4x finer one
-                foreach (double kk in new[] { 1.0 }) {
+                foreach (double kk in new[] { 1.0, 2.0, 4.0, 8.0, 16.0 }) {
                     var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
                     MeshRobustRepair.ProbeLostPart = null; MeshRobustRepair.ProbeLostCalls.Clear(); MeshRobustRepair.ProbeSplit = "split not called"; gs.MeshRepairMetrics.ProbeLostBoxes.Clear();
                     bool okk = rp.Apply();
