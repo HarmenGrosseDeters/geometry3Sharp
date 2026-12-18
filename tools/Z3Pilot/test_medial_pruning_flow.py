@@ -93,42 +93,57 @@ class MedialPruningFlowTests(unittest.TestCase):
         ]
         target = '__control_3d_ridge_bump_tight_049'
         target_idx = target_names.index(target)
-        real_solver = z3.Solver
         call_count = 0
+
+        class StubDecl:
+            def __init__(self, name):
+                self._name = name
+
+            def name(self):
+                return self._name
+
+        class StubModel:
+            def __init__(self):
+                self._decl = StubDecl('stub')
+
+            def decls(self):
+                return [self._decl]
+
+            def __getitem__(self, d):
+                return z3.IntVal(1)
 
         class UnknownForTargetSolver:
             def __init__(self):
                 nonlocal call_count
                 self._force_unknown = (call_count == target_idx)
                 call_count += 1
-                self._inner = real_solver()
 
             def set(self, *args, **kwargs):
-                return self._inner.set(*args, **kwargs)
+                return None
 
             def add(self, *args):
-                return self._inner.add(*args)
+                return None
 
             def push(self):
-                return self._inner.push()
+                return None
 
             def pop(self):
-                return self._inner.pop()
+                return None
 
             def check(self):
                 if self._force_unknown:
                     return z3.unknown
-                return self._inner.check()
+                return z3.sat
 
             def reason_unknown(self):
                 if self._force_unknown:
                     return 'timeout'
-                return self._inner.reason_unknown()
+                return ''
 
             def model(self):
                 if self._force_unknown:
                     raise AssertionError('model() must not be called on unknown result')
-                return self._inner.model()
+                return StubModel()
 
         skipped = {}
         err = io.StringIO()

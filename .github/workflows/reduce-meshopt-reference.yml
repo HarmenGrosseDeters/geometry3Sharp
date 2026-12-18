@@ -1,0 +1,166 @@
+name: Reducer reference (meshoptimizer) on Thingi10K
+
+# Black-box comparison of Reducer with meshopt_simplify of meshoptimizer (MIT; #2229, benchmarks/RemeshReference) on the clean closed Thingi10K models: same input, two triangle ratios
+# (0.5 and 0.1), our Reducer asked for the size meshoptimizer reached, same judge (module reduce_ext of benchmarks/RealDataModulesThingi: NotCleanReason, topology, Hausdorff distance,
+# time). meshoptimizer is built on the runner from its public repository at the commit given, nothing of it is read, ported, committed or distributed; the models are fetched from
+# huggingface at run time, no mesh is committed and no row holds a mesh. Manual only (workflow_dispatch), GitHub-hosted runners only, read-only token, no secrets. Copy of remesh-pmp-reference.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      mo_commit:
+        description: 'Full commit SHA of meshoptimizer to build (default: the commit of tag v1.3, checked with git ls-remote 2026-12-17)'
+        default: '9e1f07b159d3cb777f1c67ed31fc11fd117986f4'
+      count:
+        description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
+        default: '0'
+      shards:
+        description: 'Number of shards (1 to 64); the cases go round robin over them'
+        default: '64'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000; every module also has its own cap)'
+        default: '60000'
+      ids:
+        description: 'Only these models (comma list of ids of clean_models.csv, in this order; empty: the sample of count and max_tris)'
+        default: ''
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900)'
+        default: '300'
+      budget_s:
+        description: 'Seconds per long step inside a case (5 to 300)'
+        default: '60'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: reduce-meshopt-reference-${{ inputs.ids == '' && 'all' || 'ids' }}-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          MO_COMMIT: ${{ inputs.mo_commit }}
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
+          if not re.fullmatch(r"[0-9a-f]{40}", e["MO_COMMIT"]):
+              sys.exit("mo_commit must be a full 40 character commit SHA")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 8   # (owner 2026-12-16: one run must not take the whole runner pool; was 20)
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Build meshoptimizer and the reference tool (black box, public API only), then the known-answer canary
+        env:
+          MO_COMMIT: ${{ inputs.mo_commit }}
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/mo-src"
+          mkdir -p "$SRC" && git -C "$SRC" init -q
+          git -C "$SRC" fetch -q --depth 1 https://github.com/zeux/meshoptimizer.git "$MO_COMMIT"
+          git -C "$SRC" checkout -q FETCH_HEAD
+          [ "$(git -C "$SRC" rev-parse HEAD)" = "$MO_COMMIT" ] || { echo "fetched commit differs from mo_commit"; exit 1; }
+          echo "$MO_COMMIT" > mo_sha.txt
+          g++ -O2 -std=c++17 -I"$SRC/src" benchmarks/RemeshReference/meshopt_simplify.cpp "$SRC"/src/*.cpp -o "$RUNNER_TEMP/meshopt_simplify"
+          rc=0; "$RUNNER_TEMP/meshopt_simplify" > /dev/null 2>&1 || rc=$?
+          [ "$rc" = 1 ] || { echo "the tool without arguments should exit with 1, got $rc"; exit 1; }
+          python3 -I benchmarks/RemeshReference/canary_meshopt.py "$RUNNER_TEMP/meshopt_simplify" "$RUNNER_TEMP/canary"
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          S=benchmarks/RealDataModulesThingi/thingi_modules.py
+          python3 -I $S plan cases.jsonl --modules reduce_ext --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases (every row is printed to the log)
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+          MESHOPT_SIMPLIFY: ${{ runner.temp }}/meshopt_simplify
+        run: |
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000   # (300 min of the 345 of the job: the cases left are reported as "not run")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+            mo_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log)
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

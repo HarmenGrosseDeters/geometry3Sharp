@@ -110,6 +110,10 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Multi-Part Scenes, Clusters & Diagnostics
 
 - **Small inputs (`SmallInputWrapTriangles = 64`):** Inputs below 64 triangles derive wrap `Alpha` from `max(diag / WrapRelativeAlpha, medianEdge / SmallInputWrapEdgeDivisor)` to avoid huge wraps on simple shapes. Set `0` to always use `diag / WrapRelativeAlpha`.
+- **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
+  - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
+  - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.
+  - A result that keeps an inside-out shell of the input is not refused by it.
 - **Lost components (`MinVolumeIoU > 0`):** Returns `false` (result kept in `Mesh`) if a separable part is dropped (`LostFarPart`, `LostFarOpenPart`, `LostSeparatePart`).
 - **Scale disparity (`ScaleDisparity`):** Returns `false` when tiny far-apart parts cause the global degenerate-area threshold (`1e-12 * diag^2`) to engulf real triangles.
 - **Coarse wrap guard (`WrapTooCoarse`):** For 2–64 components whose combined AABB diagonal is `> 13×` the largest component's diagonal (with `MinVolumeIoU > 0`), a wrap is accepted only if `UsedAlpha + UsedOffset <= 0.05 * largestComponentDiag`; otherwise `WrapReason = WrapTooCoarse` and solidify is judged instead (including small-input wraps). Raise `WrapRelativeAlpha`, leave `ExactResolve` on, or rely on cluster repair below.
@@ -214,6 +218,14 @@ else
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
 
+### Position independence (`CenterInput`, default `true`)
+
+The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin. With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap in the centred frame. In the world frames the two results are identical up to one ulp at a few vertices: the move back rounds in each frame (on 93 Thingi10K models at an offset of 350000 m: 76 bit-identical, 17 with 1 to 3 vertices one ulp apart, run 49926621328).
+
+- **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
+- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (no contact with the input, the `SnapReport` Hausdorff bound) hold for the centred frame and up to that rounding in the world frame.
+- **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates), or if a coordinate of the tet is outside the exact predicate's range (magnitude 0 or 2^-100 to 2^100, eg a model near 2^110), it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
+
 ### Triangle Count & Budget on Open Surfaces
 
 - **Scaling on open inputs:** Wrap triangle count scales with `surface area / Alpha^2`, not input triangle count. Open sheets and holes wider than `~2 * Alpha` allow the alpha ball to enter and wrap **both sides** (~2× area at ~2.2× density, costing ~4–5× the time of a closed shell; ~5.6–8.2× with additional soup defects).
@@ -222,6 +234,7 @@ else
 - **Estimate accuracy & limits:** Typically `0.5–1.3×` actual triangles on closed solids and `0.79–0.96×` on calibrated sheets/plates; thin rods/wires count as plates (conservative overestimate). Narrow holes between `~2 * Alpha` and `~2.7 * Alpha` are not doubled in the estimate, so set `MaxEstimatedTriangles` to ~half your acceptable raw count when such holes are expected.
   - `MaxEstimatedTriangles` caps the estimate (`3 * area / Alpha^2`), not the result: a budget of twice the closed shape's wrap coarsens `Alpha` by only about 1.0-1.1, and the result can stay up to about twice the budget (about the budget with holes alone, about twice it with other soup defects).
 - **Budget & safety caps:** `MaxEstimatedTriangles` (`MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default) coarsens `Alpha` and `Offset` together up to `MaxAlphaCoarsening` (`WrapMaxAlphaCoarsening`) until `EstimatedTriangles` fits (`AlphaCoarsening` may be `+Infinity` on tiny requests; inspect `UsedAlpha`/`UsedOffset`). Note that coarser `Alpha` closes holes/cavities narrower than `~2 * UsedAlpha`. Bound runtime with `MaxSteinerPoints` (`Status = PointLimitReached`). `PassageWrap.MaxTriangles` uses its own bulk+open estimate without the offset band.
+  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note `ALPHA_WRAP_BUDGET_CORRECTION.md`.
 
 ---
 

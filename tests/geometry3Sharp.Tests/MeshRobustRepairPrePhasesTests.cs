@@ -34,8 +34,7 @@ namespace geometry3Sharp.Tests
             foreach (string k in Pre)
                 Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
             Assert.False(ph.Keys.Any(k => k.StartsWith("attempt1_")), keys);
-            long sum = MeshRobustRepairFinalPhasesTests.TopLevelSum(ph);
-            Assert.InRange(sum, total - ph.Count - 2, total);
+            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(TwoCrossingBoxes()));
         }
 
         [Fact]
@@ -54,8 +53,7 @@ namespace geometry3Sharp.Tests
             Assert.True(ph.ContainsKey("repair"), keys);       // (the second attempt)
             foreach (string k in new[] { "pre_input", "pre_pass_through" })
                 Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
-            long sum = MeshRobustRepairFinalPhasesTests.TopLevelSum(ph);
-            Assert.InRange(sum, total - ph.Count - 2, total);
+            MeshRobustRepairFinalPhasesTests.AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(RobustRepairFarPartTests.Scene(1e3)));
         }
 
         [Fact]

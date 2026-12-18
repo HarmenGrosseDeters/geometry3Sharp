@@ -27,6 +27,9 @@ class Gate(unittest.TestCase):
     def test_timeouts_and_capped_count_against(self):
         r = run(["OK"] * 8 + ["TIMEOUT"] * 2 + ["CAPPED"] * 2)
         self.assertEqual(r["gate"].split(" ")[0], "NOT")
+    def test_stage_timeouts_count_against(self):
+        r = run(["OK"] * 5 + ["TIMEOUT_SEG"] * 4 + ["TIMEOUT_CAVITY"] * 2)
+        self.assertEqual(r["denominator"], 11); self.assertTrue(r["gate"].startswith("NOT MET"))
     def test_small_denominator_is_not_evaluable(self):
         r = run(["OK"] * 3 + ["SKIP_BIG"] * 50)
         self.assertTrue(r["gate"].startswith("NOT EVALUABLE"))

@@ -365,22 +365,80 @@ namespace g3.Clipper2
         }
 
 
+        // Thread-local Clipper64 reuse: Clipper64 owns internal object pools (VertexPoolList, OutPtPoolList,
+        // OutRecPoolList, HorzJoinPoolList, Stack<Active>) designed to survive Clear(). Detaching the slot during
+        // execution keeps reuse re-entrancy-safe; abandoning the instance on exception avoids poisoning the slot;
+        // AcquireClipper / ReleaseClipper explicitly reset _using_polytree (which ClipperBase.Clear does not clear).
+        // Retention bound: MaxPooledClipperVertices counts input vertices only (to keep vendored Clipper2Lib untouched);
+        // internal pools also grow with intersection/output counts and stay live for the lifetime of each pool thread
+        // (~2 MB for Vertex nodes alone at the 65,536-vertex input cap).
+        [ThreadStatic]
+        static Clipper64 t_clipper;
+        const int MaxPooledClipperVertices = 65536;
+
+        static Clipper64 AcquireClipper(bool preserveCollinear)
+        {
+            Clipper64 clipper = t_clipper;
+            if (clipper != null) {
+                t_clipper = null;
+            } else {
+                clipper = new Clipper64();
+            }
+            clipper.PreserveCollinear = preserveCollinear;
+            clipper.ReverseSolution = false; // defensive reset to fresh Clipper64 default (no caller currently sets ReverseSolution)
+            clipper._using_polytree = false;
+            return clipper;
+        }
+
+        static void ReleaseClipper(Clipper64 clipper, long vertexCount)
+        {
+            if (clipper == null || vertexCount > MaxPooledClipperVertices)
+                return;
+            clipper.Clear();
+            clipper._using_polytree = false;
+            t_clipper = clipper;
+        }
+
+        static long CountVertices(Paths64 paths)
+        {
+            if (paths == null)
+                return 0;
+            long total = 0;
+            for (int i = 0; i < paths.Count; ++i) {
+                Path64 p = paths[i];
+                if (p != null) {
+                    total += p.Count;
+                    if (total > MaxPooledClipperVertices)
+                        return total;
+                }
+            }
+            return total;
+        }
+
         static void Execute(ClipType op, Clipper2Options options, Paths64 subject, Paths64 clip, Paths64 openSubject, Clipper2Result result)
         {
             if (TryExecuteSpatialTreeUnion(op, options, subject, clip, openSubject, result))
                 return;
-            var clipper = new Clipper64 { PreserveCollinear = options.PreserveCollinear };
-            clipper.AddSubject(subject);
-            if (openSubject != null)
-                clipper.AddOpenSubject(openSubject);
-            clipper.AddClip(clip);
-            var tree = new PolyTree64();
-            var open = new Paths64();
-            if (!clipper.Execute(Bridge.ToVendored(op), Bridge.ToVendored(options.FillRule), tree, open))
-                throw new ClipperLibException("Clipper64.Execute failed");
-            result.Polygons = result.Frame.ToGeneralPolygons(tree);
-            foreach (Path64 path in open)
-                result.PolyLines.Add(result.Frame.ToPolyLine2d(path));
+            Clipper64 clipper = AcquireClipper(options.PreserveCollinear);
+            long verts = CountVertices(subject) + CountVertices(clip) + CountVertices(openSubject);
+            bool ok = false;
+            try {
+                clipper.AddSubject(subject);
+                if (openSubject != null)
+                    clipper.AddOpenSubject(openSubject);
+                clipper.AddClip(clip);
+                var tree = new PolyTree64();
+                var open = new Paths64();
+                if (!clipper.Execute(Bridge.ToVendored(op), Bridge.ToVendored(options.FillRule), tree, open))
+                    throw new ClipperLibException("Clipper64.Execute failed");
+                ok = true;
+                result.Polygons = result.Frame.ToGeneralPolygons(tree);
+                foreach (Path64 path in open)
+                    result.PolyLines.Add(result.Frame.ToPolyLine2d(path));
+            } finally {
+                if (ok)
+                    ReleaseClipper(clipper, verts);
+            }
         }
 
         const int SpatialTreeUnionThreshold = 2048;
@@ -654,12 +712,20 @@ namespace g3.Clipper2
             if (extra != null)
                 offset.AddRange(extra);
             // once more through a union for the hole nesting (the offset's output rings are oriented, outer positive)
-            var clipper = new Clipper64();
-            clipper.AddSubject(offset);
-            var tree = new PolyTree64();
-            if (!clipper.Execute(V.ClipType.Union, V.FillRule.Positive, tree))
-                throw new ClipperLibException("Clipper64.Execute failed");
-            result.Polygons = result.Frame.ToGeneralPolygons(tree);
+            Clipper64 clipper = AcquireClipper(true);
+            long verts = CountVertices(offset);
+            bool ok = false;
+            try {
+                clipper.AddSubject(offset);
+                var tree = new PolyTree64();
+                if (!clipper.Execute(V.ClipType.Union, V.FillRule.Positive, tree))
+                    throw new ClipperLibException("Clipper64.Execute failed");
+                ok = true;
+                result.Polygons = result.Frame.ToGeneralPolygons(tree);
+            } finally {
+                if (ok)
+                    ReleaseClipper(clipper, verts);
+            }
         }
 
         /// <summary>
@@ -670,17 +736,34 @@ namespace g3.Clipper2
         static Paths64 Regions(ClipperFrame frame, List<GeneralPolygon2d> polygons)
         {
             var result = new Paths64();
-            foreach (GeneralPolygon2d g in polygons) {
-                if (g.Outer == null)
-                    continue;
-                var clipper = new Clipper64();
-                clipper.AddSubject(frame.ToPath(g.Outer));
-                foreach (Polygon2d hole in g.Holes)
-                    clipper.AddClip(frame.ToPath(hole));
+            if (polygons.Count == 0)
+                return result;
+            Clipper64 clipper = AcquireClipper(true);
+            long maxVerts = 0;
+            bool ok = false;
+            try {
                 var region = new Paths64();
-                if (!clipper.Execute(V.ClipType.Difference, V.FillRule.NonZero, region))
-                    throw new ClipperLibException("Clipper64.Execute failed");
-                result.AddRange(region);
+                var open = new Paths64();
+                foreach (GeneralPolygon2d g in polygons) {
+                    if (g.Outer == null)
+                        continue;
+                    long verts = g.Outer.VertexCount;
+                    clipper.AddSubject(frame.ToPath(g.Outer));
+                    foreach (Polygon2d hole in g.Holes) {
+                        verts += hole.VertexCount;
+                        clipper.AddClip(frame.ToPath(hole));
+                    }
+                    if (verts > maxVerts)
+                        maxVerts = verts;
+                    if (!clipper.Execute(V.ClipType.Difference, V.FillRule.NonZero, region, open))
+                        throw new ClipperLibException("Clipper64.Execute failed");
+                    result.AddRange(region);
+                    clipper.Clear();
+                }
+                ok = true;
+            } finally {
+                if (ok)
+                    ReleaseClipper(clipper, maxVerts);
             }
             return result;
         }

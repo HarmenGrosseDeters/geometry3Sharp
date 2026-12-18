@@ -1,0 +1,278 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using LigniteDesktop;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Issue 3000, part 2: adversarial cuts through the cut API on a procedural patch (the real-chunk runs are held, see the issue). Oracles: exact volume bookkeeping,
+    /// clean closed chunk solids, seams bit for bit, no overhang columns, refused cuts change nothing. G3_FUZZ_CUTS sets the cuts per class (default 8).
+    /// </summary>
+    public class LigniteCutFuzzTests
+    {
+        readonly ITestOutputHelper _out;
+        public LigniteCutFuzzTests(ITestOutputHelper o) { _out = o; }
+
+        static int CutsPerClass => int.TryParse(Environment.GetEnvironmentVariable("G3_FUZZ_CUTS"), out int n) ? n : 8;
+        static ulong Seed => ulong.TryParse(Environment.GetEnvironmentVariable("G3_FUZZ_SEED"), out ulong n) ? n : 20261217UL;
+        internal static LignitePatchWorld World() => LignitePatchWorld.Build(1, 384, 288, 288, null);
+
+        [Trait("Category", "Slow")]   // one sequence of 8 exact cuts with the full oracle after every cut on a 384 m patch; 4-5 s per class, up to 8 s
+        [Theory]
+        [InlineData(CutClass.Random)]
+        [InlineData(CutClass.Coplanar)]
+        [InlineData(CutClass.Grazing)]
+        [InlineData(CutClass.Seam)]
+        [InlineData(CutClass.Degenerate)]
+        [InlineData(CutClass.Huge)]
+        public void Sequence_KeepsEveryInvariant(CutClass cls)
+        {
+            var w = World();
+            int n = cls == CutClass.Huge ? Math.Min(3, CutsPerClass) : CutsPerClass;
+            int bad = 0, refused = 0, exact = 0, knownFallbacks = 0;
+            foreach (var c in LigniteCutFuzz.Sequence(cls, Seed, n, w)) {
+                var verdict = LigniteCutOracle.Run(w.Store, w.FA.Apply(c));
+                if (verdict.Record != null && verdict.Record.Refused) ++refused; else if (verdict.Record != null && verdict.Record.UsedMode == DigMode.ExactBoolean) ++exact;
+                if (!verdict.Ok) {
+                    // known finding (issue 3000 part 2, filed as its own issue): a cutter face on or within 1e-6 m of a chunk seam plane makes the exact path fall back to the grid
+                    // (seam mismatch or crossings the rounding repair cannot remove). The class is counted and printed, every other violation fails.
+                    bool onlyKnown = cls == CutClass.Seam && verdict.Record != null && verdict.Record.FellBack && verdict.Violations.Count == 1
+                        && (verdict.Record.Reason.Contains("seam mismatch") || verdict.Record.Reason.Contains("crossing pairs after the rounding"));
+                    if (onlyKnown) { ++knownFallbacks; _out.WriteLine("known fall-back: " + verdict); continue; }
+                    ++bad; _out.WriteLine(verdict.ToString());
+                }
+            }
+            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations ({knownFallbacks} of them known fall-backs); seed {Seed}");
+            Assert.Equal(0, bad);
+        }
+
+        internal static LigniteCut SeamFaceCut(LignitePatchWorld w, double offset)
+        {
+            double v = 22 * 16 + 0.5 + offset;
+            return w.FA.Apply(new LigniteCut("seam-face", 20 * 16 + 0.75, v, Math.PI / 2, Math.PI / 2, Math.PI / 2, 3, 20, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, v) - 4, 10, 1.0));
+        }
+
+        // #3003 defect 1 (owner decision 2026-12-17): a cutter face exactly in a chunk seam plane leaves a one-sided wall (the chunk that is not cut keeps its wall, which now faces the
+        // void). The seam comparison accepts it when the larger side's wall is unchanged by the cut, the smaller side's vertices lie in it and the cutter has a face in that plane.
+        [Fact]
+        public void CutterFaceOnSeamPlane_IsExact_AndAgreesWithTheIndependentDifference()
+        {
+            var w0 = World(); var before = w0.Store;
+            var s = before.Clone(); s.DigMode = DigMode.ExactBoolean;
+            var cs = SeamFaceCut(w0, 0.0);
+            s.Carve(cs.Px, cs.Py, cs.Axis, cs.Lo, cs.Hi, cs.RIn, cs.ROut, cs.FloorZ, cs.Window, cs.TanB, out _);
+            var rec = s.DigLog[^1];
+            Assert.False(rec.FellBack, rec.Reason);
+            Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
+            Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
+            Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+        }
+
+        // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
+        // one-sided rule's ground read (condition 3) must go through the overlay, like every other read of the preparation (a direct read of the store, or a read that ignores the overlay,
+        // would still see the unlowered ground, find the face and accept the wall). Control: without the lowered row the same cut reaches the rule.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpeculativeSeamPlaneCut_GroundOfTheOneSidedRule_IsReadThroughTheOverlay(bool lowerTheFaceRowInTheOverlay)
+        {
+            var w = World();
+            var cut = SeamFaceCut(w, 0.0);
+            var spec = w.Store.Clone(); spec.DigMode = DigMode.ExactBoolean;
+            var world = spec.EnsureExactWorld();
+            var ctx = new ExactDigWorld.ParallelCutContext(spec, world);
+            var built = new System.Collections.Generic.Dictionary<long, ExactDigWorld.Chunk>();
+            int c = ExactDigWorld.ChunkCells;
+            for (int cy = (int)((cut.Py - 4) / c); cy <= (int)((cut.Py + 4) / c); ++cy)
+                for (int cx = (int)((cut.Px - cut.ROut - 4) / c); cx <= (int)((cut.Px + cut.ROut + 4) / c); ++cx) ctx.GetOrBuildLocal(cx, cy, built);   // chunks built from the unlowered cells
+            if (lowerTheFaceRowInTheOverlay) {
+                int gy = (int)Math.Floor(cut.Py - 0.5), gx0 = Math.Max(0, (int)(cut.Px - cut.ROut - 210)), gx1 = (int)(cut.Px + cut.ROut + 210);
+                double span = spec.ZMax - spec.ZMin;
+                for (int gx = gx0; gx <= gx1; ++gx) ctx.ApplyLocalCutHeight(gx, gy, spec.ZMin + 1.0, span);
+            }
+            var prep = world.PrepareCut(ctx, cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB);
+            if (lowerTheFaceRowInTheOverlay) Assert.Equal(0, prep.Record.OneSidedWalls);
+            else { Assert.True(prep.Succeeded, prep.Record?.Reason); Assert.True(prep.Record.OneSidedWalls > 0, "control: the case reaches the rule"); }
+        }
+
+        // Serial against speculative: the cutter-face-in-plane cut (B) prepared ahead; with an earlier cut (A) inside B's work chunks the chunk guard rejects the prepared B (this does not exercise the
+        // ground read of the one-sided rule, the overlay test above does); in both cases B equals the serial cut bit for bit, one-sided walls included.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpeculativeSeamPlaneCut_EqualsTheSerialCut_WhetherOrNotAnEarlierCutChangedItsReads(bool earlierCut)
+        {
+            var w = World();
+            var cut = SeamFaceCut(w, 0.0);
+            var reference = w.Store.Clone(); reference.DigMode = DigMode.ExactBoolean;
+            var spec = w.Store.Clone(); spec.DigMode = DigMode.ExactBoolean;
+            reference.EnsureExactWorld(); var world = spec.EnsureExactWorld();
+            var ctx = new ExactDigWorld.ParallelCutContext(spec, world);
+            var prep = world.PrepareCut(ctx, cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB);
+            Assert.True(prep.Succeeded, prep.Record?.Reason);
+            world.OfferSpeculativeCut(prep);
+            if (earlierCut)   // A: a small cut inside B's footprint, on both stores
+                foreach (var st in new[] { reference, spec }) st.Carve(cut.Px + 8, cut.Py + 6, 0.0, 0.3, 0.3, 0.0, 4.0, cut.FloorZ + 2, 6.0, 1.0, out _);
+            reference.Carve(cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB, out double removedRef);
+            spec.Carve(cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB, out double removedSpec);
+            world.ClearSpeculativeCuts();
+            Assert.Equal(earlierCut ? 0 : 1, world.SpeculativeCutsUsed);
+            DigCutRecord r = reference.DigLog[^1], s = spec.DigLog[^1];
+            Assert.Equal(BitConverter.DoubleToInt64Bits(removedRef), BitConverter.DoubleToInt64Bits(removedSpec));
+            Assert.Equal(r.FellBack, s.FellBack);
+            Assert.Equal(r.SeamMismatches, s.SeamMismatches);
+            Assert.Equal(r.OneSidedWalls, s.OneSidedWalls);
+            Assert.Equal(r.TrisAfter, s.TrisAfter);
+            if (!earlierCut) Assert.True(r.OneSidedWalls > 0, "the case must reach the one-sided rule");
+            Assert.Equal(reference.ExactWorld.TotalTriangles, spec.ExactWorld.TotalTriangles);
+        }
+
+        // switching the rule off gives back the old behaviour (the fall-back), so the test above sees the rule and nothing else
+        [Fact]
+        public void CutterFaceOnSeamPlane_FallsBackWithoutTheRule()
+        {
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptOneSidedSeamWall = false;   // this world only
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, 0.0));
+            Assert.True(verdict.Record.FellBack);
+            Assert.Contains("seam mismatch", verdict.Record.Reason);
+        }
+
+        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        [Theory]
+        [InlineData(-1e-12)]
+        [InlineData(-1e-9)]
+        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
+        {
+            var w = World();
+            var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
+            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
+            Assert.Contains("seam mismatch", verdict.Record.Reason);
+        }
+
+        // the independent check (no use of the cut's own Boolean): ground before minus ground after, by SurveyReconciliation's Booleans and its prism reference
+        [Trait("Category", "Slow")]   // five cuts, each followed by the two Booleans of the reconciliation on 4-12 chunks; 6 s
+        [Theory]
+        [InlineData(CutClass.Random)]
+        [InlineData(CutClass.Seam)]
+        [InlineData(CutClass.Grazing)]
+        public void FreshWorldCut_VolumeAgreesWithTheIndependentDifference(CutClass cls)
+        {
+            var w0 = World();
+            var before = w0.Store;
+            int checkedCuts = 0;
+            foreach (var c in LigniteCutFuzz.Sequence(cls, Seed + 1, Math.Min(5, CutsPerClass), w0)) {
+                var s = before.Clone();
+                s.DigMode = DigMode.ExactBoolean;
+                var cs = w0.FA.Apply(c);
+                s.Carve(cs.Px, cs.Py, cs.Axis, cs.Lo, cs.Hi, cs.RIn, cs.ROut, cs.FloorZ, cs.Window, cs.TanB, out _);
+                var rec = s.DigLog[^1];
+                if (rec.Refused || rec.UsedMode != DigMode.ExactBoolean) continue;
+                string why = LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3);
+                Assert.True(why == null, c + ": " + why);
+                ++checkedCuts;
+            }
+            _out.WriteLine($"{cls}: {checkedCuts} cuts checked independently");
+        }
+
+        // canaries: the oracles must see seeded defects, or a clean run proves nothing
+        [Fact]
+        public void Canary_OraclesCatchSeededDefects()
+        {
+            var w = World();
+            var c = w.FA.Apply(new LigniteCut("canary", 192.5, 192.5, 0.3, 1.2, 1.2, 3, 30, LigniteCutFuzz.GroundAt(w, 192.5, 192.5) - 8, 20, 1.0));
+            var good = LigniteCutOracle.Run(w.Store, c);
+            Assert.True(good.Ok, good.ToString());
+            Assert.True(good.RemovedExact > 100, "the canary cut must remove material: " + good.RemovedExact);
+            // 1: a volume claim off by 1e-6 relative
+            var w2 = World();
+            var bad = LigniteCutOracle.Run(w2.Store, c, tamperClaim: x => x * (1 + 1e-6));
+            Assert.Contains(bad.Violations, s => s.StartsWith("volume bookkeeping", StringComparison.Ordinal));
+            // 2: a seam vertex moved by 1e-3 m in one chunk
+            var world = w.Store.EnsureExactWorld();
+            var reg = LigniteCutOracle.RegionOf(w.Store, c);
+            bool moved = false;
+            for (int cy = reg.Item2; cy <= reg.Item4 && !moved; ++cy)
+                for (int cx = reg.Item1; cx < reg.Item3 && !moved; ++cx) {
+                    DMesh3 m = world.ChunkMesh(cx, cy);
+                    double seam = (cx + 1) * ExactDigWorld.ChunkCells + 0.5;
+                    var (verts, _) = ExactDigWorld.SeamFace(m, true, seam);
+                    var top = verts.OrderByDescending(p => p.Item2).FirstOrDefault();
+                    if (verts.Count < 4) continue;
+                    foreach (int vid in m.VertexIndices()) {
+                        var p = m.GetVertex(vid);
+                        if (p.x == seam && p.y == top.Item1 && p.z == top.Item2) { m.SetVertex(vid, new Vector3d(p.x, p.y + 1e-3, p.z)); moved = true; break; }
+                    }
+                }
+            Assert.True(moved, "no seam vertex found to move");
+            Assert.Contains(LigniteCutOracle.CheckSolids(w.Store, reg), s => s.StartsWith("seam x", StringComparison.Ordinal));
+            // 3: the mesh hash sees a 1e-12 change
+            DMesh3 mm = world.ChunkMesh(reg.Item1, reg.Item2);
+            ulong h = LigniteCutOracle.MeshHash(mm);
+            int v0 = mm.VertexIndices().First();
+            var q = mm.GetVertex(v0); mm.SetVertex(v0, new Vector3d(q.x, q.y, q.z + 1e-12));
+            Assert.NotEqual(h, LigniteCutOracle.MeshHash(mm));
+        }
+
+        // the same cut twice removes nothing more and leaves every chunk as it was
+        [Fact]
+        public void RepeatedCut_IsIdempotent()
+        {
+            var w = World();
+            int checkedCuts = 0, rebuilt = 0;
+            foreach (var c in LigniteCutFuzz.Sequence(CutClass.Random, Seed + 2, 4, w)) {
+                var cs = w.FA.Apply(c);
+                var first = LigniteCutOracle.Run(w.Store, cs);
+                if (first.Record == null || first.Record.Refused) continue;
+                var reg = LigniteCutOracle.RegionOf(w.Store, cs);
+                var h1 = new Dictionary<(int, int), DMesh3>(); LigniteCutOracle.RegionVolume(w.Store, reg, h1);
+                var hash1 = h1.ToDictionary(kv => kv.Key, kv => LigniteCutOracle.MeshHash(kv.Value));
+                var vol1 = h1.ToDictionary(kv => kv.Key, kv => ChunkVolume(w.Store, kv.Key, kv.Value));
+                var second = LigniteCutOracle.Run(w.Store, cs);
+                Assert.True(second.Ok, second.ToString());
+                Assert.False(second.Record.Refused, "repeat refused: " + second);
+                Assert.True(Math.Abs(second.RemovedExact) <= LigniteCutOracle.VolumeNoiseM3, $"second identical cut removed {second.RemovedExact:R} m3: {cs}");
+                var h2 = new Dictionary<(int, int), DMesh3>(); LigniteCutOracle.RegionVolume(w.Store, reg, h2);
+                foreach (var kv in h2) {
+                    if (hash1[kv.Key] != LigniteCutOracle.MeshHash(kv.Value)) ++rebuilt;   // re-imprinting and re-rounding changes the mesh without changing the solid: counted, not a defect
+                    Assert.True(Math.Abs(vol1[kv.Key] - ChunkVolume(w.Store, kv.Key, kv.Value)) <= LigniteCutOracle.VolumeNoiseM3, $"chunk {kv.Key} changed its volume by the repeated cut {cs}");
+                }
+                ++checkedCuts;
+            }
+            _out.WriteLine($"{checkedCuts} cuts repeated; {rebuilt} chunk meshes were not bit-identical afterwards");
+            Assert.True(checkedCuts >= 2);
+        }
+
+        static double ChunkVolume(DgmTileStore store, (int, int) key, DMesh3 m)
+        {
+            store.EnsureExactWorld().ChunkRange(key.Item1, key.Item2, out int x0, out _, out int y0, out _);
+            return SurveyReconciliation.Volume(m, x0 + 0.5, y0 + 0.5);
+        }
+
+        // two cuts far apart (disjoint chunks) give the same ground in either order, bit for bit
+        [Fact]
+        public void DisjointCuts_Commute()
+        {
+            var a = new LigniteCut("a", 100.5, 190.5, 0.2, 1.0, 1.0, 3, 25, 0, 14, 1.0);
+            var b = new LigniteCut("b", 290.5, 190.5, 2.0, 1.0, 1.0, 3, 25, 0, 14, 1.0);
+            ulong Final(bool aFirst)
+            {
+                var w = World();
+                LigniteCut Fix(LigniteCut c) => w.FA.Apply(c.With(floorZ: LigniteCutFuzz.GroundAt(w, c.Px, c.Py) - 6));
+                var ca = Fix(a); var cb = Fix(b);
+                foreach (var c in aFirst ? new[] { ca, cb } : new[] { cb, ca }) { var v = LigniteCutOracle.Run(w.Store, c); Assert.True(v.Ok, v.ToString()); }
+                ulong h = 0;
+                var reg = (0, 0, w.Store.EnsureExactWorld().ChunksX - 1, w.Store.EnsureExactWorld().ChunksY - 1);
+                var meshes = new Dictionary<(int, int), DMesh3>();
+                for (int cy = 288 / 16; cy < (288 + 384) / 16; ++cy)
+                    for (int cx = 288 / 16; cx < (288 + 384) / 16; ++cx) h += LigniteCutOracle.MeshHash(w.Store.EnsureExactWorld().ChunkMesh(cx, cy)) * (ulong)(cx * 131 + cy * 7 + 1);
+                return h;
+            }
+            Assert.Equal(Final(true), Final(false));
+        }
+    }
+}

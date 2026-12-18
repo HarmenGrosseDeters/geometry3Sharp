@@ -179,7 +179,7 @@ scope and in the shard `stryker-mesh-arrangement-4`.
 
 ### Stage 2 built (2026-11-27): the rule behind `RegionClipping`
 
-Internal switch `ExactMeshBoolean.RegionClipping` (off by default; `ExactMeshArrangement.RegionClipping` below it). With it on:
+Internal switch `ExactMeshBoolean.RegionClipping` (on by default since 2026-11-28, see Stage 4 part 2; the switch stays as opt-out; `ExactMeshArrangement.RegionClipping` below it). With it on:
 
 1. **Clips.** `intersect_coplanar` clips every edge of each triangle into the other as before and adds every clip as a segment. In `prepare_touched`, the segments
    that are clips of a flat edge of an *embedded* region become **ghosts**: not constraints (that is the whole saving), but their vertices are kept so that the
@@ -524,9 +524,9 @@ On general coplanar CAD inputs (`CoplanarRegionClipping` `SizeCases`, 339,864 tr
 8. **Exact 2D coplanar plane arrangement (section 10.4):** Run Pass 2A, Pass 2B, and Pass 2C on every active coplanar plane `Pi`.
 9. **Region-aware `coplanar_stack` in `ExactMeshBoolean` (section 10.5 P3, fixes S4 & N-S6):** For every source triangle `T` on an active
    Stage 5 plane `Pi` — whether `T in E(m, Pi)` or `T in S_nonemb(Pi)` — bypass ALL legacy early exits that assume `src.Coplanar` is
-   complete: `src.Coplanar.Count == 0` (`ExactMeshBoolean.cs:2643`), the `CoplanarBoxFilter` early return (`ExactMeshBoolean.cs:2650-2656`),
-   the `boxes_meet` NaN-box skip for `TrapMap` / `S_nonemb(Pi)` partners (`ExactMeshBoolean.cs:2662`), and the `Coplanar.Count == 0` checks in
-   `build_coplanar_boxes` (`ExactMeshBoolean.cs:2830, 2836`). Query `TrapMap(m', Pi)` for every other mesh `m' != M(T)` with
+   complete: `src.Coplanar.Count == 0` (`ExactMeshBoolean*.cs`), the `CoplanarBoxFilter` early return (`ExactMeshBoolean*.cs`),
+   the `boxes_meet` NaN-box skip for `TrapMap` / `S_nonemb(Pi)` partners (`ExactMeshBoolean*.cs`), and the `Coplanar.Count == 0` checks in
+   `build_coplanar_boxes` (`ExactMeshBoolean*.cs`). Query `TrapMap(m', Pi)` for every other mesh `m' != M(T)` with
    `planeEmbedded[m', Pi] == true`, query `S_nonemb(Pi)`'s 2D box tree (plus any legacy `T.Coplanar` entries) for non-embedded coplanar
    partners on `Pi`, **deduplicate**, and sort ascending.
 
@@ -887,10 +887,10 @@ In `ExactMeshBoolean.coplanar_stack`, for **every** piece `ot` of source triangl
 `T in E(m, Pi)` **OR** `T in S_nonemb(Pi)` (fixes S4 & N-S6!):
 - **Bypass ALL `Coplanar.Count` / `CoplanarBoxFilter` early exits (N-S6):** Because Stage 5 intentionally omits O(n^2) `T.Coplanar`
   population for certified proxy pairs, on active Stage 5 planes do NOT take any legacy shortcut that assumes `src.Coplanar` is complete:
-  1. `src.Coplanar.Count == 0` early return (`ExactMeshBoolean.cs:2643`),
-  2. `CoplanarBoxFilter` early return when no listed `src.Coplanar` partner's box meets `piece_box(ot)` (`ExactMeshBoolean.cs:2650-2656`),
-  3. `boxes_meet` per-partner skip (`ExactMeshBoolean.cs:2662`) for partners coming from `TrapMap(m', Pi)` or `S_nonemb(Pi)`'s 2D box tree
-     — because `build_coplanar_boxes` (`ExactMeshBoolean.cs:2830, 2836`) writes `double.NaN` into `boxes` whenever a triangle's legacy
+  1. `src.Coplanar.Count == 0` early return (`ExactMeshBoolean*.cs`),
+  2. `CoplanarBoxFilter` early return when no listed `src.Coplanar` partner's box meets `piece_box(ot)` (`ExactMeshBoolean*.cs`),
+  3. `boxes_meet` per-partner skip (`ExactMeshBoolean*.cs`) for partners coming from `TrapMap(m', Pi)` or `S_nonemb(Pi)`'s 2D box tree
+     — because `build_coplanar_boxes` (`ExactMeshBoolean*.cs`) writes `double.NaN` into `boxes` whenever a triangle's legacy
      `Coplanar.Count == 0`, which would otherwise cause `boxes_meet` to drop those partners (`TrapMap` and `S_nonemb(Pi)`'s 2D box tree
      already provide exact spatial filtering!).
 - **Query all other layers on `Pi` at `c = centroid(ot)`:**
@@ -903,7 +903,7 @@ In `ExactMeshBoolean.coplanar_stack`, for **every** piece `ot` of source triangl
   3. Also include any legacy `T.Coplanar` partners passing `inside_coplanar` (covering non-embedded-vs-non-embedded and small-vs-small
      legacy pairs; `boxes_meet` may still filter legacy `src.Coplanar` entries whose boxes are finite).
 - **Deduplicate and sort ascending (N-S6):** Deduplicate all collected partner triangle indices (excluding `ot.Source`), then emit `ot.Source`
-  followed by the deduplicated partners in ascending triangle-index order (`ExactMeshBoolean.cs:7818`, mandatory because
+  followed by the deduplicated partners in ascending triangle-index order (`ExactMeshBoolean*.cs`, mandatory because
   `region_listed_before` returns `false` at `x == ti`).
 - **`RegionKey` equality in stacks:** `RegionKey` equality in stacks holds because a piece centroid never lies on a boundary vertex or
   constraint. Consequently, `coplanar_stack` produces the **exact same** stack list (`StacksPerPiece`), `representative` flag, and
@@ -968,8 +968,8 @@ Every geometric predicate in Stage 5 calls an existing exact predicate of `Exact
 - **Bit-identical outputs (full contract scope, N-S6):**
   - `ExactMeshBoolean.Result` (mesh vertices, triangles, IDs, SHA-256), `NotCleanReason`, `Status`, `Volume`;
   - `ExactMeshPartition` (merged with `#2017`; consumes `RegionKey`, stacks, and `RetainClassification`);
-  - `StacksPerPiece` / `RecordStacks` (`ExactMeshBoolean.cs:2181`);
-  - `BooleanVolumeGradient` contact regions (`ExactMeshBoolean.cs:2324`);
+  - `StacksPerPiece` / `RecordStacks` (`ExactMeshBoolean*.cs`);
+  - `BooleanVolumeGradient` contact regions (`ExactMeshBoolean*.cs`);
   - `SelfIntersectingPairs` (exact under N-S1 vertex shortcuts and small-component proxied-only walking; hence `ExactMeshBoolean.Embedded`,
     `:1724`);
   - `BooleanCertificate` verdicts, `PreserveTriangleGroups`, `RegionClipping = false`, and `SelfIntersections = false` (Stage 5 falls back
@@ -977,7 +977,7 @@ Every geometric predicate in Stage 5 calls an existing exact predicate of `Exact
 - **Intentional diagnostic count changes (S3, N-S6):**
   - `CandidatePairs`, `arr.IntersectingPairs`, `PreDecidedPairs`, `CandidatePairList`, `Counts["candidate_pairs" / "intersecting_pairs"]`,
     and the derived public **`ExactMeshBoolean.IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs`**
-    (`ExactMeshBoolean.cs:1119`) shrink on coplanar-cluster inputs (from `1,393,928` to O(n) on `#1630` ring 961).
+    (`ExactMeshBoolean*.cs`) shrink on coplanar-cluster inputs (from `1,393,928` to O(n) on `#1630` ring 961).
   - **Non-negativity invariant (N-S6):** Every same-mesh pair counted in `SelfIntersectingPairs` (including N-S1 vertex-shortcut counts) is
     also counted in `arr.IntersectingPairs`, guaranteeing `ExactMeshBoolean.IntersectingPairs >= 0` always.
   - Existing tests (~20 test files + CLI tests) that pin exact pair counts or inspect `CandidatePairList` are audited in Commit 4 (setting
@@ -1034,7 +1034,7 @@ fresh PR off `master` only after this `#2052` revision is re-checked and merged,
        certified component (`|R| < K_min`) on the same plane as a proxied cap (asserting zero double-counting of `SelfIntersectingPairs` and
        `arr.IntersectingPairs`);
      - **`CoplanarBoxFilter` with empty `T.Coplanar` test (re-check #3):** certified proxy source triangle with `CoplanarBoxFilter = true` and
-       empty legacy `T.Coplanar` (verifying `ExactMeshBoolean.cs:2650-2656` and `2662` NaN-box skips are bypassed for `TrapMap` and
+       empty legacy `T.Coplanar` (verifying `ExactMeshBoolean*.cs` and `2662` NaN-box skips are bypassed for `TrapMap` and
        `S_nonemb(Pi)` partners);
      - **N-S1 test:** same-mesh non-coplanar cut passing through an interior fan vertex `v` (including incoming + outgoing flat edges visiting
        4 triangles) and shared same-mesh fan-apex across two planes (`touch_only` = 0 vs non-shared crossing), asserting exact

@@ -481,6 +481,14 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Remesh_DefaultIterationsAreFifteen()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("default_passes.obj"), "--edge-length", "0.2");
+            AssertOk(exit, r);
+            Assert.Equal(15, I(r["iterations"]));
+        }
+
+        [Fact]
         public void Remesh_MinQuality()
         {
             var (exit, r) = Run("remesh", m.Cube, m.Path_("remeshed_cube_q.stl"), "--edge-length", "0.4", "--min-quality", "0.2");

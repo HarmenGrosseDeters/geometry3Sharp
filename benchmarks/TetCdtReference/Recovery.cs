@@ -8,7 +8,9 @@ namespace TetCdtReference
     public enum Mutant { None, SkipSplit, WrongParam, AcceptNonDelaunay, MoveInput, SplitPresent, NoShell }
 
     public sealed class InvalidPlc : Exception { public InvalidPlc(string m) : base(m) { } }
-    /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect).</summary>
+    /// <summary>The time budget of the run (a deadline set by `mesh` mode) was used up.</summary>
+    public sealed class DeadlineExceeded : Exception { public DeadlineExceeded(string m) : base(m) { } }
+    /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect). The cap on splits is the deterministic work bound of segment recovery; the wall-clock deadline is a second, machine-dependent bound.</summary>
     public sealed class NotTerminated : Exception { public NotTerminated(string m) : base(m) { } }
 
     public sealed class RecoveryResult
@@ -43,9 +45,12 @@ namespace TetCdtReference
         }
 
         /// <summary>Exact: no other point p with (p-u).(p-v) &lt;= 0, which is the closed diametral ball of u, v.</summary>
-        public static bool IsGabriel(IList<Pt> pts, int u, int v)
+        public static bool IsGabriel(IList<Pt> pts, int u, int v) { return IsGabriel(pts, u, v, 0); }
+
+        /// <summary>The Gabriel test over the points with index at least `from` (the points before it are known not to encroach).</summary>
+        public static bool IsGabriel(IList<Pt> pts, int u, int v, int from)
         {
-            for (int p = 0; p < pts.Count; p++)
+            for (int p = from; p < pts.Count; p++)
             {
                 if (p == u || p == v) continue;
                 var a = Vec(pts[p], pts[u]); var b = Vec(pts[p], pts[v]);   // each scaled by the positive factor w_p * w_other: signs are unaffected
@@ -58,6 +63,14 @@ namespace TetCdtReference
         public static bool Trace;
         /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
         public static bool GabrielOnly;
+        /// <summary>true: every pass re-tests every sub-segment against all points (the first version, the oracle of the cache test). false: the result of the Gabriel test is kept per sub-segment: a sub-segment that is not Gabriel stays so (points are only added), and one that is Gabriel is tested against the points added since.</summary>
+        public static bool NoGabrielCache;
+        /// <summary>Variant v1 of the Steiner-count study: a sub-segment is accepted when it is an edge of the forward tetrahedralization (no second insertion order).</summary>
+        public static bool SingleOrder;
+        public static bool StaleGabrielCache;   // mutant: a cached "Gabriel" is not re-tested against new points
+        public static volatile string Stage = "read"; public static volatile int StageCounter;   // for the watchdog row of a run that never reaches a deadline check
+        public static long Deadline = long.MaxValue;   // Stopwatch timestamp after which Fix and the cavity stage throw DeadlineExceeded
+        public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds, LastSplits;   // profile counters of Fix
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
 
         /// <summary>The working state of a recovery: the points (input first, then Steiner points), the vertex chain of every input segment, and the split counter.</summary>
@@ -68,17 +81,17 @@ namespace TetCdtReference
 
         public static RecoveryResult Run(IList<Pt> input, IList<(int u, int v)> segments)
         {
-            var st = Begin(input, segments);
+            long tb = System.Diagnostics.Stopwatch.GetTimestamp(); var st = Begin(input, segments); BeginTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tb;
             Fix(st);
             return Finish(st);
         }
 
         public static State Begin(IList<Pt> input, IList<(int u, int v)> segments)
         {
-            var pts = input.ToList();
+            var pts = input.ToList(); Stage = "segment-begin";
             // the input must be a PLC as far as segments go: crossing, touching and overlapping segments have no recovery (exact test, integer points)
             if (pts.All(p => p.W.IsOne))
-                for (int i = 0; i < segments.Count; i++)
+                for (int i = 0; i < segments.Count; i++, StageCounter = i)
                     for (int j = i + 1; j < segments.Count; j++)
                         if (SegmentsConflict(pts, segments[i], segments[j])) throw new InvalidPlc("segments " + i + " and " + j + " cross, touch or overlap");
             var chains = new List<List<int>>();
@@ -93,6 +106,7 @@ namespace TetCdtReference
             }
             if (Mutation == Mutant.SplitPresent)
                 for (int s = 0; s < chains.Count; s++) Split(pts, chains, segments, s, 0, 1, 2);
+            Stage = "segment-fix"; StageCounter = 0;
             return new State { Pts = pts, Chains = chains, Segs = segments, Apex = apex, InputCount = input.Count };
         }
 
@@ -100,32 +114,67 @@ namespace TetCdtReference
         public static void Fix(State st)
         {
             var pts = st.Pts; var chains = st.Chains;
+            // the two tetrahedralizations are built when a sub-segment first fails the Gabriel test and then kept: a split only appends a point (on a segment, so inside the
+            // bounding box of the input: the far points do not change), and the point is inserted last into both. The second order is therefore the input points reversed, then the
+            // Steiner points in the order of creation (the first version reversed all points, so a Steiner point came first; both are "another insertion order" for the tie-break).
+            Dt3 dt = null, dtRev = null;
+            long scanned = 0;
+            var gcache = new Dictionary<(int, int), int>();   // sub-segment -> points tested so far (Gabriel up to there), or -1: not Gabriel
             for (;;)
             {
-                // the tetrahedralizations are built only when a sub-segment fails the Gabriel test, and once per pass
-                Dt3 dt = null, dtRev = null;
+                Passes++;
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > Deadline) throw new DeadlineExceeded("segment recovery");
                 bool split = false;
                 for (int s = 0; s < chains.Count && !split; s++)
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
                     {
                         if (Mutation == Mutant.SkipSplit) continue;
+                        if ((++scanned & 255) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > Deadline) throw new DeadlineExceeded("segment recovery");
                         int u = chains[s][k], v = chains[s][k + 1];
-                        if (IsGabriel(pts, u, v)) continue;
+                        long tg = System.Diagnostics.Stopwatch.GetTimestamp(); bool gab;
+                        if (NoGabrielCache) gab = IsGabriel(pts, u, v);
+                        else
+                        {
+                            var key = (u, v); gcache.TryGetValue(key, out int seen);   // 0 when absent
+                            if (seen < 0) gab = false;
+                            else { gab = StaleGabrielCache && seen > 0 ? true : IsGabriel(pts, u, v, seen); gcache[key] = gab ? pts.Count : -1; }
+                        } GabrielTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tg;
+                        if (gab) continue;
                         if (!GabrielOnly)
                         {
-                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
-                            if (dt.IsEdge(u, v) && dtRev.IsEdge(u, v)) continue;
+                            Sync(ref dt, ref dtRev, pts, st.InputCount, false);
+                            if (dt.IsEdge(u, v) && SingleOrder) continue;
+                            if (dt.IsEdge(u, v))
+                            {
+                                // the second insertion order only matters when the first one has the edge (the test is "edge in both orders"), so it is built lazily
+                                Sync(ref dt, ref dtRev, pts, st.InputCount, true);
+                                if (dtRev.IsEdge(u, v)) continue;
+                            }
                         }
                         if (Mutation == Mutant.AcceptNonDelaunay)
                         {
-                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                            Sync(ref dt, ref dtRev, pts, st.InputCount, true);
                             if (Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(u, w) && dt.IsEdge(w, v))) continue;   // mutant: a path of two edges will do
                         }
-                        SplitSub(st, s, k);
+                        { long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); SplitSub(st, s, k); SplitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1; }
                         split = true;
                     }
                 if (!split) break;
             }
+        }
+
+        /// <summary>Bring the kept tetrahedralizations up to date with the points (a Steiner point is inserted last); built on first use.</summary>
+        static void Sync(ref Dt3 dt, ref Dt3 dtRev, List<Pt> pts, int inputCount, bool needRev)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (dt == null) { dt = new Dt3(pts.Take(inputCount).ToList()); DtBuilds++; }
+            while (dt.Points.Count - dt.FarCount < pts.Count) dt.Add(pts[dt.Points.Count - dt.FarCount]);
+            if (needRev)
+            {
+                if (dtRev == null) { dtRev = new Dt3(pts.Take(inputCount).ToList(), Enumerable.Range(0, inputCount).Reverse().ToList()); DtBuilds++; }
+                while (dtRev.Points.Count - dtRev.FarCount < pts.Count) dtRev.Add(pts[dtRev.Points.Count - dtRev.FarCount]);
+            }
+            DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
         }
 
         /// <summary>Split the sub-segment k of segment s (exact position by the shell rule), counting the split against the cap.</summary>
@@ -134,7 +183,7 @@ namespace TetCdtReference
             if (st.Splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
             var (sn, sd) = ChooseSplit(st.Pts, st.Chains, s, k, st.Apex);
             Split(st.Pts, st.Chains, st.Segs, s, k, sn, sd);
-            st.Splits++;
+            st.Splits++; LastSplits = st.Splits;
         }
 
         public static RecoveryResult Finish(State st)
@@ -279,7 +328,8 @@ namespace TetCdtReference
             // every sub-segment is an edge of the tetrahedralization of the final points, built in two insertion orders (ties resolved differently)
             {
                 var d1 = new Dt3(r.Points);
-                var d2 = new Dt3(r.Points, Enumerable.Range(0, r.Points.Count).Reverse().ToList());
+                // the second order is the one of `Fix`: the input points reversed, then the Steiner points in the order of creation
+                var d2 = SingleOrder ? d1 : new Dt3(r.Points, Enumerable.Range(0, r.InputCount).Reverse().Concat(Enumerable.Range(r.InputCount, r.Points.Count - r.InputCount)).ToList());
                 for (int s = 0; s < segs.Count; s++)
                     for (int k = 0; k + 1 < r.Chains[s].Count; k++)
                     {

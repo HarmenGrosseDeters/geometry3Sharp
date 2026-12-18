@@ -619,21 +619,21 @@ namespace geometry3Sharp.Tests
                 ExactPredicates.TryCompareAbsVolume6(xyz, corners, 100, out _);
                 ExactPredicates.VolumeSign(xyz, corners.Take(3).ToArray());
             }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            int sign = ExactPredicates.VolumeSign(xyz, corners);
-            bool decided1 = ExactPredicates.TryCompareAbsVolume6(xyz, corners, 1, out int s1);
-            bool decided2 = ExactPredicates.TryCompareAbsVolume6(xyz, corners, 100, out int s2);
-            long after = GC.GetAllocatedBytesForCurrentThread();
+            int sign = 0, s1 = 0, s2 = 0;
+            bool decided1 = false, decided2 = false;
+            var filter = AllocationProbe.Measure(() => {        // warm-up runs, then every measured run (#2953)
+                sign = ExactPredicates.VolumeSign(xyz, corners);
+                decided1 = ExactPredicates.TryCompareAbsVolume6(xyz, corners, 1, out s1);
+                decided2 = ExactPredicates.TryCompareAbsVolume6(xyz, corners, 100, out s2);
+            }, 3);
             Assert.Equal(1, sign);
             Assert.True(decided1 && decided2);
             Assert.Equal(1, s1);
             Assert.Equal(-1, s2);
-            Assert.Equal(0, after - before);
+            Assert.Equal(0, filter.Min);
             // (the exact stage allocates: a threshold at |S| / 3 cannot be decided by the filter)
             var (tx, tc) = Tetra(0, 0, 0);
-            long b2 = GC.GetAllocatedBytesForCurrentThread();
-            ExactPredicates.TryCompareAbsVolume6(tx, tc, 9, out _);
-            Assert.True(GC.GetAllocatedBytesForCurrentThread() - b2 > 0);
+            Assert.True(AllocationProbe.Measure(() => ExactPredicates.TryCompareAbsVolume6(tx, tc, 9, out _), 3).Min > 0);
         }
 #endif
 

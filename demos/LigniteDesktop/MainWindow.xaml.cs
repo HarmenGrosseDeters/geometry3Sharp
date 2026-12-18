@@ -47,8 +47,11 @@ namespace LigniteDesktop
             Viewport.OnTerrainDrag += HandleTerrainDrag;
             Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
-            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
+            Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateFpsHudBadge(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
+            Viewport.OnEgoWheelToggle += () => Dispatcher.BeginInvoke(ToggleEgoWheel);
+            Viewport.OnEgoCameraCycle += () => Dispatcher.BeginInvoke(CycleEgoCamera);
+            Viewport.OnEgoReleaseRequested += () => Dispatcher.BeginInvoke(() => ReleaseEgoControl());
             Viewport.TimeScale = (float)TimeSlider.Value;
             _requestedTimeScale = MathF.Max(1f, Viewport.TimeScale);
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
@@ -57,6 +60,7 @@ namespace LigniteDesktop
             ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
+            Deactivated += (_, __) => Viewport.ClearKeys();
             Closed += (_, __) => { _simWorker?.Dispose(); _cutAtlasWorker?.Dispose(); _mcp?.Dispose(); };
             RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
@@ -228,6 +232,7 @@ namespace LigniteDesktop
                 _store = store;
                 _store.DigMode = _digMode;
                 _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                SurveyOnStoreInstalled();
                 _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
@@ -885,18 +890,30 @@ namespace LigniteDesktop
             if (SubsurfaceCheck.IsChecked == true && !ReferenceEquals(_subsurfaceFor, _store)) Subsurface_Changed(null, null); // new terrain loaded while the x-ray view is on
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
 
-            float timeScale = MathF.Max(1f, Viewport.TimeScale);
-            float realDt = sdt / timeScale;
+            float baseScale = MathF.Max(1f, Viewport.TimeScale);
+            float timeScale = Viewport.EgoControlActive ? MathF.Max(1f, _egoFunSpeedScale) : baseScale;
+            float realDt = sdt / baseScale;
             _requestedTimeScale = timeScale;
+            if (Viewport.EgoControlActive) {
+                var manualInput = Viewport.BuildManualControlInput(_egoWheelOn, 1f, _egoIgnoreBreakdowns, _egoReallyFunMode);
+                PublishManualInputToWorker(manualInput);
+                if (_egoEngine.IsActive && _store.LatestHeightSnapshot != null) {
+                    // the sim worker owns the store and publishes the snapshot; the UI thread only reads the latest one (capturing here would race the worker's writes)
+                    var hSnap = _store.LatestHeightSnapshot;
+                    var livePose = _egoEngine.StepFrame(realDt, _egoFunSpeedScale, manualInput, hSnap);
+                    Viewport.SetLiveEgoPose(livePose, hSnap);
+                    Viewport.SetPendingEgoSweeps(_egoEngine.GetPendingOverlaySweeps());
+                }
+            }
             Volatile.Write(ref _heroPose, new HeroExcavatorPose((float)Viewport.ExcX, (float)Viewport.ExcY, Viewport.ExcYaw));
 
             // Feed frame timing to the background simulation worker (non-blocking, microseconds)
             _simWorker?.NotifyRenderFrame(realDt, timeScale);
 
-            // Upload up to 4 precomputed tile slices per frame from the worker (zero live-store reads on render thread)
+            // Upload up to 12 precomputed tile slices per frame from the worker (zero live-store reads on render thread)
             if (_simWorker != null) {
                 int uploaded = 0;
-                while (uploaded < 4 && _simWorker.TryDequeueTileSlice(out var slice)) {
+                while (uploaded < 12 && _simWorker.TryDequeueTileSlice(out var slice)) {
                     Viewport.UploadPreparedTileSlice(slice);
                     _simWorker.RecycleTileSlice(slice);
                     uploaded++;
@@ -1127,6 +1144,7 @@ namespace LigniteDesktop
 
         void AutoStop_Click(object sender, RoutedEventArgs e)
         {
+            _scanCancel = true;
             using (AcquireSimExclusive()) {
                 _auto.Stop();
                 if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
@@ -1315,6 +1333,14 @@ namespace LigniteDesktop
             if (ClearZonesBtn != null) ClearZonesBtn.Content = UiStrings.Get("ClearZonesBtn");
             UpdateZoneInfo();
             if (!_auto.IsActive && AutoStatusText != null) AutoStatusText.Text = UiStrings.Get("AutoReadyText");
+
+            if (EgoExpander != null) EgoExpander.Header = UiStrings.Get("EgoExpander");
+            if (EgoTakeOverBtn != null) EgoTakeOverBtn.Content = UiStrings.Get("EgoTakeOverBtn");
+            if (EgoReleaseBtn != null) EgoReleaseBtn.Content = UiStrings.Get("EgoReleaseBtn");
+            if (EgoIgnoreBreakdownsCheck != null) EgoIgnoreBreakdownsCheck.Content = UiStrings.Get("EgoIgnoreBreakdownsCheck");
+            if (EgoReallyFunCheck != null) EgoReallyFunCheck.Content = UiStrings.Get("EgoReallyFunCheck");
+            if (EgoKeyHintText != null) EgoKeyHintText.Text = UiStrings.Get("EgoKeyHint");
+            UpdateEgoButtonsUi();
 
             if (ModeExpander != null) ModeExpander.Header = UiStrings.Get("ModeExpander");
             if (ModeDrive != null) ModeDrive.Content = UiStrings.Get("ModeDrive");
@@ -1650,6 +1676,12 @@ namespace LigniteDesktop
             if (name == "compare_plans") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
             }
+            if (name == "scan_surface") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteScanMcpToolAsync(args));
+            }
+            if (name == "reconcile_survey") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
+            }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
@@ -1850,6 +1882,10 @@ namespace LigniteDesktop
                 }
 
                 case "set_camera": {
+                    string modeStr = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (modeStr == "cab") { Viewport.CameraMode = ViewportCameraMode.Cab; Viewport.CabLookYaw = 0f; Viewport.CabLookPitch = 0f; UpdateEgoButtonsUi(); }
+                    else if (modeStr == "chase") { Viewport.CameraMode = ViewportCameraMode.Chase; UpdateEgoButtonsUi(); }
+                    else if (modeStr == "orbit") { Viewport.CameraMode = ViewportCameraMode.Orbit; UpdateEgoButtonsUi(); }
                     string preset = args["preset"]?.GetValue<string>();
                     if (!string.IsNullOrEmpty(preset)) FocusCameraBookmark(preset);
                     if (args["targetX"] != null && args["targetY"] != null) {
@@ -1858,7 +1894,25 @@ namespace LigniteDesktop
                         Viewport.Target = new Vector3(tx, ty, tz);
                     }
                     if (args["orbitDist"] != null) Viewport.OrbitDist = Math.Max(50f, args["orbitDist"].GetValue<float>());
-                    return new McpToolResult { Text = "Camera updated" };
+                    return new McpToolResult { Text = $"Camera updated (mode={Viewport.CameraMode})" };
+                }
+
+                case "take_over_excavator": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    string unitId = args["unitId"]?.GetValue<string>() ?? _auto.Excavators.FirstOrDefault()?.Id ?? "Bagger_1";
+                    string camStr = (args["camera"]?.GetValue<string>() ?? "cab").Trim().ToLowerInvariant();
+                    ViewportCameraMode camMode = camStr == "chase" ? ViewportCameraMode.Chase : camStr == "orbit" ? ViewportCameraMode.Orbit : ViewportCameraMode.Cab;
+                    bool ok = TakeOverEgoControl(unitId, camMode);
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { ok, unitId = _auto.ManualExcavatorId, camera = Viewport.CameraMode.ToString() }), IsError = !ok };
+                }
+
+                case "release_excavator": {
+                    bool resumed = ReleaseEgoControl();
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { released = true, resumedAuto = resumed, camera = Viewport.CameraMode.ToString() }) };
+                }
+
+                case "get_perf_trace": {
+                    return new McpToolResult { Text = BuildPerfTraceJson() };
                 }
 
                 case "set_dig_mode": {
@@ -1898,7 +1952,7 @@ namespace LigniteDesktop
                 case "start_auto_mode": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
-                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     List<Vector2> ParsePoly(JsonNode node)
                     {
                         if (node is not JsonArray arr || arr.Count < 3) return null;
@@ -1921,6 +1975,7 @@ namespace LigniteDesktop
                 }
 
                 case "stop_simulation": {
+                    _scanCancel = true;
                     _auto.Stop();
                     Stop_Click(this, new RoutedEventArgs());
                     RefreshOverlay();
@@ -1964,7 +2019,7 @@ namespace LigniteDesktop
                 case "optimize_mining_plan": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
-                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     int rollouts = Math.Clamp(args["rollouts"]?.GetValue<int>() ?? 80, 10, 300);
                     bool apply = args["apply"]?.GetValue<bool>() ?? true;
                     var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts, _excZone.Count >= 3 ? _excZone : null);
@@ -2007,16 +2062,348 @@ namespace LigniteDesktop
 
         static bool IsCameraKey(Key k) => k == Key.W || k == Key.A || k == Key.S || k == Key.D || k == Key.Q || k == Key.E || k == Key.F;
 
+        static bool IsEgoControlKey(Key k)
+            => k == Key.W || k == Key.A || k == Key.S || k == Key.D
+            || k == Key.Left || k == Key.Right || k == Key.Up || k == Key.Down
+            || k == Key.Space || k == Key.C || k == Key.Escape
+            || k == Key.LeftShift || k == Key.RightShift;
+
         void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            Viewport.SetKey(e.Key, true);
-            if (IsCameraKey(e.Key)) e.Handled = true;
+            if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (!e.IsRepeat) Viewport.SetKey(k, true);
+            if (Viewport.EgoControlActive && IsEgoControlKey(k)) e.Handled = true;
+            else if (IsCameraKey(k)) e.Handled = true;
         }
 
         void Window_PreviewKeyUp(object sender, KeyEventArgs e)
         {
-            Viewport.SetKey(e.Key, false);
-            if (IsCameraKey(e.Key)) e.Handled = true;
+            if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            Viewport.SetKey(k, false);
+            if (Viewport.EgoControlActive && IsEgoControlKey(k)) e.Handled = true;
+            else if (IsCameraKey(k)) e.Handled = true;
+        }
+
+        // ------------------------------------------------------------------ Ego Mode (Step 4)
+
+        string SelectedEgoUnitId()
+        {
+            if (EgoUnitCombo?.SelectedItem is ComboBoxItem item && item.Tag is string tag && !string.IsNullOrEmpty(tag))
+                return tag;
+            return _auto.Excavators.FirstOrDefault()?.Id ?? "Bagger_1";
+        }
+
+        bool TakeOverEgoControl(string unitId, ViewportCameraMode initialCamera = ViewportCameraMode.Cab)
+        {
+            if (_store == null) { Say(UiStrings.Current == UiLanguage.De ? "Bitte zuerst das Gelände laden." : "Load terrain first."); return false; }
+            bool ok;
+            int unitIdx = -1;
+            using (AcquireSimExclusive()) {
+                if (!_auto.IsActive) {
+                    if (!_auto.HasMachines) {
+                        int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
+                        int nSp = (int)(AutoSpreaderCountSlider?.Value ?? 2);
+                        _simWorker?.ClearError();
+                        _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
+                    } else {
+                        // Resume coordinator if parked with machines
+                        _simWorker?.ClearError();
+                        int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
+                        int nSp = (int)(AutoSpreaderCountSlider?.Value ?? 2);
+                        _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
+                    }
+                }
+                if (_auto.Excavators.All(e => e.Id != unitId) && _auto.Excavators.Count > 0)
+                    unitId = _auto.Excavators[0].Id;
+                ok = _auto.TakeOverExcavator(unitId, _store, _conveyor);
+                if (ok) {
+                    unitIdx = _auto.Excavators.FindIndex(e => e.Id == unitId);
+                    var hSnap = _store.CaptureHeightSnapshot();
+                    _egoEngine.Attach(_auto.Excavators[unitIdx], unitIdx, hSnap);
+                    Viewport.SetLiveEgoPose(_egoEngine.LatestPose, hSnap);
+                }
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
+            if (!ok) return false;
+            _egoWheelOn = false;
+            Viewport.ControlledExcavatorIndex = unitIdx;
+            Viewport.EgoControlActive = true;
+            Viewport.CameraMode = initialCamera;
+            Viewport.CabLookYaw = 0f;
+            Viewport.CabLookPitch = 0f;
+            Viewport.ChaseYawOffset = 0f;
+            Viewport.ChasePitchRad = 0.36f;
+            Viewport.ChaseDistM = 165f;
+            Viewport.ClearKeys();
+            Viewport.FocusViewport();
+            PublishManualInputToWorker(default);
+            UpdateEgoButtonsUi();
+            Say(UiStrings.Current == UiLanguage.De
+                ? $"Ego-Modus aktiv ({unitId}) · W/S Fahren, A/D Lenken, ←/→ Schwenken, ↑/↓ Ausleger, Leertaste Rad, C Kamera, Esc Freigeben."
+                : $"Ego mode active ({unitId}) · W/S drive, A/D steer, ←/→ slew, ↑/↓ boom, Space wheel, C camera, Esc release.");
+            return true;
+        }
+
+        bool ReleaseEgoControl()
+        {
+            if (!Viewport.EgoControlActive && string.IsNullOrEmpty(_auto.ManualExcavatorId)) return false;
+            bool resumed;
+            using (AcquireSimExclusive()) {
+                var touched = new HashSet<int>();
+                resumed = _auto.ReleaseExcavator(_store, _conveyor, touched);
+                if (touched.Count > 0) Viewport.UpdateTileSlices(touched.ToList());
+                PublishImmediateSnapshot(includeOverlay: true);
+            }
+            _egoWheelOn = false;
+            Viewport.EgoControlActive = false;
+            Viewport.SetLiveEgoPose(null, null);
+            Viewport.SetPendingEgoSweeps(null);
+            Viewport.ResetEgoPoseSmoothing();
+            Viewport.ControlledExcavatorIndex = -1;
+            Viewport.CameraMode = ViewportCameraMode.Orbit;
+            Viewport.ClearKeys();
+            PublishManualInputToWorker(default);
+            UpdateEgoButtonsUi();
+            Say(resumed
+                ? (UiStrings.Current == UiLanguage.De ? "Steuerung an Auto-Modus übergeben (Bagger fährt ohne Teleport zurück)." : "Control released to Auto mode (excavator drives back without teleport).")
+                : (UiStrings.Current == UiLanguage.De ? "Steuerung übergeben: keine Strossen-Station im Steigungslimit erreichbar (Gerät blockiert)." : "Control released: no bench station reachable within grade limit (unit blocked)."));
+            return resumed;
+        }
+
+        void CycleEgoCamera()
+        {
+            Viewport.CameraMode = Viewport.CameraMode switch {
+                ViewportCameraMode.Orbit => ViewportCameraMode.Cab,
+                ViewportCameraMode.Cab => ViewportCameraMode.Chase,
+                _ => ViewportCameraMode.Orbit
+            };
+            if (Viewport.CameraMode == ViewportCameraMode.Cab) {
+                Viewport.CabLookYaw = 0f;
+                Viewport.CabLookPitch = 0f;
+            }
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
+            UpdateEgoButtonsUi();
+        }
+
+        void ToggleEgoWheel()
+        {
+            if (!Viewport.EgoControlActive) return;
+            _egoWheelOn = !_egoWheelOn;
+            Viewport.FocusViewport();
+            UpdateEgoButtonsUi();
+        }
+
+        void EgoFunSpeedSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
+        }
+
+        void UpdateEgoButtonsUi()
+        {
+            bool ego = Viewport.EgoControlActive;
+            if (EgoReleaseBtn != null) EgoReleaseBtn.IsEnabled = ego;
+            if (EgoWheelBtn != null) {
+                EgoWheelBtn.IsEnabled = ego;
+                EgoWheelBtn.Content = UiStrings.Get(_egoWheelOn ? "EgoWheelOnBtn" : "EgoWheelOffBtn");
+            }
+            string camName = Viewport.CameraMode.ToString();
+            if (EgoCameraBtn != null) EgoCameraBtn.Content = UiStrings.Format("EgoCameraBtnFmt", camName);
+            if (EgoHudCamBtn != null) EgoHudCamBtn.Content = UiStrings.Format("EgoCameraBtnFmt", camName);
+            if (EgoFunSpeedLabel != null) EgoFunSpeedLabel.Text = UiStrings.Format("EgoFunSpeedLabelFmt", _egoFunSpeedScale);
+            if (EgoHudPanel != null) EgoHudPanel.Visibility = ego ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void ApplyEgoHudToUi(EgoHudSnapshot hud, bool de)
+        {
+            if (EgoHudPanel == null) return;
+            if (hud == null || !hud.IsActive) {
+                EgoHudPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+            EgoHudPanel.Visibility = Visibility.Visible;
+            if (hud.UnitIndex >= 0) Viewport.ControlledExcavatorIndex = hud.UnitIndex;
+            if (EgoHudTitleText != null) {
+                string funBadge = hud.ReallyFunMode ? " [REALLY FUN]" : "";
+                string titleTxt = $"EGO: {hud.UnitLabel} [{Viewport.CameraMode}]{funBadge}";
+                if (EgoHudTitleText.Text != titleTxt) EgoHudTitleText.Text = titleTxt;
+            }
+            if (EgoHudMetricsText != null) {
+                string wheelTxt = hud.WheelOn ? (de ? "AN" : "ON") : (de ? "AUS" : "OFF");
+                string keysTxt = Viewport?.ActiveEgoKeysText ?? "none";
+                string aheadTxt = string.IsNullOrEmpty(hud.LookaheadText) ? "" : $" · {hud.LookaheadText}";
+                string mTxt = de
+                    ? $"Tasten: [{keysTxt}] · Geschw.: {hud.SpeedMs:F2} m/s · Neigung: {hud.GroundSlopeDeg:F1}° (Quer {hud.CrossSlopeDeg:F1}° / Limit {hud.GradeLimitDeg:F1}°) · Ausleger: {hud.BoomPitchDeg:F1}° · Rad: {wheelTxt} · Band: {hud.BeltFillPct:F0}% · Abbau: {hud.ManualBankM3:N0} m³ · Zeit: {hud.FunSpeedTimeScale:F0}x{aheadTxt}"
+                    : $"Keys: [{keysTxt}] · Speed: {hud.SpeedMs:F2} m/s · Slope: {hud.GroundSlopeDeg:F1}° (cross {hud.CrossSlopeDeg:F1}° / lim {hud.GradeLimitDeg:F1}°) · Pitch: {hud.BoomPitchDeg:F1}° · Wheel: {wheelTxt} · Belt: {hud.BeltFillPct:F0}% · Dug: {hud.ManualBankM3:N0} m³ · Time: {hud.FunSpeedTimeScale:F0}x{aheadTxt}";
+                if (EgoHudMetricsText.Text != mTxt) EgoHudMetricsText.Text = mTxt;
+            }
+            if (EgoHudRefusalText != null) {
+                bool isCuttingProgress = !string.IsNullOrEmpty(hud.RefusalReason) && hud.RefusalReason.StartsWith("Cutting ", StringComparison.Ordinal);
+                string rTxt = string.IsNullOrEmpty(hud.RefusalReason) ? "" : (isCuttingProgress ? hud.RefusalReason : $"⚠ {hud.RefusalReason}");
+                if (EgoHudRefusalText.Text != rTxt) EgoHudRefusalText.Text = rTxt;
+                EgoHudRefusalText.Foreground = isCuttingProgress
+                    ? System.Windows.Media.Brushes.DeepSkyBlue
+                    : System.Windows.Media.Brushes.Salmon;
+            }
+        }
+
+        void UpdateFpsHudBadge()
+        {
+            if (HudFpsText == null || Viewport == null) return;
+            var fp = Viewport.GetFramePerfSummary();
+            var wp = SnapshotWorkerPerfTrace();
+            HudFpsText.Text = FormattableString.Invariant(
+                $"FPS: {fp.Fps} ({fp.Width}x{fp.Height}) | Frame p50/p95: {fp.GapP50Ms:F1}/{fp.GapP95Ms:F1} ms (Draw {fp.DrawP50Ms:F1}, Pres {fp.PresentP50Ms:F1}, Tick {fp.TickP50Ms:F1}) | Sim: {wp.p50:F1}/{wp.p95:F1} ms ({wp.hz:F0} Hz)");
+            HudFpsText.Foreground = fp.Fps >= 45
+                ? System.Windows.Media.Brushes.LightGreen
+                : fp.Fps >= 20
+                    ? System.Windows.Media.Brushes.Gold
+                    : System.Windows.Media.Brushes.Salmon;
+        }
+
+        string BuildPerfTraceJson()
+        {
+            var fp = Viewport.GetFramePerfSummary();
+            var wp = SnapshotWorkerPerfTrace();
+            var spikes = Viewport.GetRecentFrameSpikes();
+            var payload = new {
+                fps = fp.Fps,
+                viewport = new { fp.Width, fp.Height },
+                egoActive = Viewport.EgoControlActive,
+                cameraMode = Viewport.CameraMode.ToString(),
+                activeKeys = Viewport.ActiveEgoKeysText,
+                frameMs = new {
+                    gapP50 = Math.Round(fp.GapP50Ms, 2),
+                    gapP95 = Math.Round(fp.GapP95Ms, 2),
+                    gapMax = Math.Round(fp.GapMaxMs, 2),
+                    cpuP50 = Math.Round(fp.CpuP50Ms, 2),
+                    cpuP95 = Math.Round(fp.CpuP95Ms, 2),
+                    cpuMax = Math.Round(fp.CpuMaxMs, 2),
+                    tickP50 = Math.Round(fp.TickP50Ms, 2),
+                    tickP95 = Math.Round(fp.TickP95Ms, 2),
+                    tickMax = Math.Round(fp.TickMaxMs, 2),
+                    drawP50 = Math.Round(fp.DrawP50Ms, 2),
+                    drawP95 = Math.Round(fp.DrawP95Ms, 2),
+                    drawMax = Math.Round(fp.DrawMaxMs, 2),
+                    presentP50 = Math.Round(fp.PresentP50Ms, 2),
+                    presentP95 = Math.Round(fp.PresentP95Ms, 2),
+                    presentMax = Math.Round(fp.PresentMaxMs, 2),
+                    atlasMax = Math.Round(fp.AtlasMaxMs, 2),
+                    spikeCount = fp.SpikeCount
+                },
+                workerMs = new {
+                    p50 = Math.Round(wp.p50, 2),
+                    p95 = Math.Round(wp.p95, 2),
+                    max = Math.Round(wp.max, 2),
+                    simHz = Math.Round(wp.hz, 1)
+                },
+                egoEngine = new {
+                    active = _egoEngine.IsActive,
+                    lastFrameStepMs = Math.Round(_egoEngine.LastFrameStepMs, 3),
+                    maxFrameStepMs = Math.Round(_egoEngine.MaxFrameStepMs, 3),
+                    enqueuedCuts = _egoEngine.EnqueuedCutCount,
+                    pendingCuts = _egoEngine.PendingCutCount
+                },
+                backgroundJobs = new {
+                    planSubmitted = _auto.BackgroundPlanner.JobsSubmitted,
+                    planCommitted = _auto.BackgroundPlanner.JobsCommitted,
+                    planRejectedStale = _auto.BackgroundPlanner.JobsRejectedStale,
+                    beltRegrades = _conveyor.BeltRegrades,
+                    settledUnreducibleBelts = _conveyor.SettledUnreducibleBelts,
+                    faceLimitCacheHits = _store?.FaceLimitCacheHits ?? 0,
+                    faceLimitCacheMisses = _store?.FaceLimitCacheMisses ?? 0
+                },
+                recentFrameSpikes = spikes,
+                recentEgoSteps = wp.egoEvents
+            };
+            return JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
+        }
+
+        void CopyPerfTrace_Click(object sender, RoutedEventArgs e)
+        {
+            try {
+                System.Windows.Clipboard.SetText(BuildPerfTraceJson());
+                Say("Copied live FPS + frame/sim/ego trace JSON to clipboard.");
+            } catch (Exception ex) {
+                Say("Clipboard copy failed: " + ex.Message);
+            }
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
+        }
+
+        void EgoTakeOver_Click(object sender, RoutedEventArgs e) => TakeOverEgoControl(SelectedEgoUnitId(), ViewportCameraMode.Cab);
+        void EgoRelease_Click(object sender, RoutedEventArgs e) => ReleaseEgoControl();
+        void EgoCamera_Click(object sender, RoutedEventArgs e) => CycleEgoCamera();
+        void EgoWheel_Click(object sender, RoutedEventArgs e) => ToggleEgoWheel();
+
+        void EgoFunSpeed_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_init) return;
+            _egoFunSpeedScale = (float)Math.Clamp(e.NewValue, 1.0, ManualExcavatorController.MaxFunSpeedMultiplier);
+            UpdateEgoButtonsUi();
+        }
+
+        void EgoOptions_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            _egoIgnoreBreakdowns = EgoIgnoreBreakdownsCheck?.IsChecked == true;
+            _egoReallyFunMode = EgoReallyFunCheck?.IsChecked == true;
+            if (Viewport.EgoControlActive) Viewport.FocusViewport();
+        }
+
+        // ------------------------------------------------------------------ Optional GLB 3D Machine Model (Step 5)
+
+        void LoadLocalGlb_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog {
+                Title = "Load local GLB 2.0 excavator model (bring-your-own)",
+                Filter = "glTF Binary (*.glb)|*.glb|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() != true) return;
+            ApplyExternalGlbFile(dlg.FileName, "Local GLB");
+        }
+
+        async void DownloadCc0Model_Click(object sender, RoutedEventArgs e)
+        {
+            var entry = MachineModelLoader.MintCc0Excavator;
+            if (ModelStatusText != null) ModelStatusText.Text = $"Downloading CC0 model ({entry.Licence}) and verifying SHA-256...";
+            try {
+                string cached = await MachineModelLoader.DownloadVerifiedCc0Async(
+                    new Uri(entry.DownloadUrl), entry.ExpectedSha256, entry.FileName);
+                ApplyExternalGlbFile(cached, $"{entry.DisplayName} [{entry.Licence}]");
+            } catch (Exception ex) {
+                Viewport.ClearExternalExcavatorModel();
+                if (ModelStatusText != null) ModelStatusText.Text = $"CC0 download/verification failed (procedural kept): {ex.Message}";
+                Say("External model download refused: " + ex.Message);
+            }
+        }
+
+        void ResetProceduralModel_Click(object sender, RoutedEventArgs e)
+        {
+            Viewport.ClearExternalExcavatorModel();
+            if (ModelStatusText != null) ModelStatusText.Text = "Active: Procedural articulated BWE (default).";
+        }
+
+        void ApplyExternalGlbFile(string glbPath, string sourceLabel)
+        {
+            try {
+                MachineModelSidecar sidecar = null;
+                string sidecarPath = System.IO.Path.ChangeExtension(glbPath, ".json");
+                if (System.IO.File.Exists(sidecarPath))
+                    sidecar = MachineModelSidecar.LoadFile(sidecarPath);
+
+                var scene = MachineModelLoader.LoadGlbFile(glbPath);
+                var loaded = MachineModelLoader.FitAndSplitExcavator(scene, _spec, sidecar);
+                Viewport.SetExternalExcavatorModel(loaded);
+                string warn = string.IsNullOrEmpty(loaded.ScaleWarning) ? "" : $" | {loaded.ScaleWarning}";
+                if (ModelStatusText != null)
+                    ModelStatusText.Text = $"Active: {sourceLabel} ({loaded.TotalTriangles:N0} tris, {loaded.SplitTier}) — {loaded.SplitDiagnostic}{warn}";
+                Say($"Loaded external GLB ({loaded.SplitTier}): {loaded.SplitDiagnostic}");
+            } catch (Exception ex) {
+                Viewport.ClearExternalExcavatorModel();
+                if (ModelStatusText != null) ModelStatusText.Text = $"GLB refused (procedural kept): {ex.Message}";
+                Say("GLB model refused: " + ex.Message);
+            }
         }
     }
 }

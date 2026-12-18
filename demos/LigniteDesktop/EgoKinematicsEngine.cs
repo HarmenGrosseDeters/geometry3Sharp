@@ -1,0 +1,858 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Numerics;
+using System.Threading;
+using G3Demos.Demos;
+
+namespace LigniteDesktop
+{
+    /// <summary>
+    /// Immutable support-dozer planum-grading request enqueued when Ego driving traverses a minor
+    /// planum micro-slope (3.7..8.5 deg, &lt;= 3.5 m step) so dozers smooth the travel strip to &lt;= 2.8 deg
+    /// and book earthwork honestly while keeping genuine bench walls (&gt; 8.5 deg) impassable.
+    /// </summary>
+    public sealed class ManualPlanumGradeRequest
+    {
+        public long Seq { get; init; }
+        public string UnitId { get; init; } = "";
+        public Vector2 FromPos { get; init; }
+        public Vector2 ToPos { get; init; }
+        public double FromZ { get; init; }
+        public double ToZ { get; init; }
+        public double HalfWidthM { get; init; }
+    }
+
+    /// <summary>
+    /// Immutable 60/144 Hz pose snapshot published lock-free from <see cref="EgoKinematicsEngine"/> to the
+    /// simulation worker (for conveyor tail tracking, release sync, and MCP telemetry) and to the renderer.
+    /// </summary>
+    public sealed class EgoPoseHandoff
+    {
+        public long PoseSeq { get; init; }
+        public string UnitId { get; init; } = "";
+        public int UnitIndex { get; init; } = -1;
+        public Vector2 Pos { get; init; }
+        public float Z { get; init; }
+        public float Yaw { get; init; }
+        public float GroundPitch { get; init; }
+        public float GroundRoll { get; init; }
+        public float BoomSlew { get; init; }
+        public float BoomPitch { get; init; }
+        public float WheelSpin { get; init; }
+        public float SpeedMs { get; init; }
+        public double GroundSlopeDeg { get; init; }
+        public double CrossSlopeDeg { get; init; }
+        public float TravelStepM { get; init; }
+        public bool WheelOn { get; init; }
+        public bool IgnoreBreakdowns { get; init; }
+        public bool ReallyFunMode { get; init; }
+        public string LocalRefusalReason { get; init; } = "";
+        public string LookaheadText { get; init; } = "";
+    }
+
+    /// <summary>
+    /// Immutable status feedback published lock-free from the simulation worker back to
+    /// <see cref="EgoKinematicsEngine"/> after coalescing and committing swept cuts and metering wheel feed.
+    /// </summary>
+    public sealed class ManualCutFeedback
+    {
+        public long LastProcessedCutSeq { get; init; }
+        public bool HasDigBudget { get; init; } = true;
+        public bool WheelFeedBusy { get; init; }
+        public bool BeltFull { get; init; }
+        public bool BeltDisconnected { get; init; }
+        public bool IsDown { get; init; }
+        public bool LastCutRefusedOverhang { get; init; }
+        public int OverhangRefusedSlewSign { get; init; }
+        public float OverhangStopAnchorSlew { get; init; }
+        public long OverhangRefusalSeq { get; init; }
+        public double BeltFillPct { get; init; }
+        public double ManualBankM3 { get; init; }
+        public double ManualTravelM { get; init; }
+        public double RemainingDigestBankM3 { get; init; }
+        public double ActiveStripBankM3 { get; init; }
+        public double CapBankPerSec { get; init; }
+        public string SimRefusalReason { get; init; } = "";
+    }
+
+    /// <summary>
+    /// Decoupled high-rate Ego kinematics and camera pose engine.
+    /// <list type="bullet">
+    /// <item>Reads ONLY an immutable <see cref="DgmTileStore.TerrainHeightSnapshot"/> (zero locks, never waits on Booleans or auto units).</item>
+    /// <item>Advances canonical machine state on exact <see cref="FixedSimStepSec"/> ticks so identical inputs produce bit-identical
+    /// <see cref="WheelSweepSegment"/> streams at 20, 60, and 144 FPS, while publishing smoothly interpolated poses for rendering.</item>
+    /// <item>Records every swept bucket-wheel segment with its sim timestamps into an unbounded FIFO queue; never drops cuts on boom lift
+    /// or wheel-off, and never blocks kinematics on Boolean completion.</item>
+    /// <item>Computes wheel collision and height checks strictly through <see cref="ExcavatorWheelKinematics.ComputeTransforms"/>.</item>
+    /// </list>
+    /// </summary>
+    public sealed class EgoKinematicsEngine
+    {
+        /// <summary> Canonical fixed simulation step (seconds) for deterministic, frame-rate-invariant sweep emission. </summary>
+        public const double FixedSimStepSec = 0.25;
+        /// <summary> Maximum planum micro-slope (degrees) that support dozers can smooth ahead of the crawlers; steeper slopes are genuine bench walls and strictly refused. </summary>
+        public const double MaxDozerMicroSlopeDeg = 8.5;
+        /// <summary> Maximum vertical elevation step (m) across the crawler footprint that support dozers can smooth on a planum. </summary>
+        public const double MaxDozerStepM = 3.5;
+        /// <summary> Target smooth grade (degrees) graded by the support dozers (strictly below Bagger 288's 3.18 deg I1 limit). </summary>
+        public const double DozerTargetGradeDeg = 2.6;
+
+        readonly ConcurrentQueue<WheelSweepSegment> _sweepQueue = new ConcurrentQueue<WheelSweepSegment>();
+        readonly ConcurrentQueue<ManualPlanumGradeRequest> _planumGradeQueue = new ConcurrentQueue<ManualPlanumGradeRequest>();
+        readonly object _overlayLock = new object();
+        readonly List<WheelSweepSegment> _pendingOverlaySweeps = new List<WheelSweepSegment>();
+        readonly List<(Vector2 pos, float z, float dist)> _recentTrail = new List<(Vector2, float, float)>();
+        const int MaxPendingPlanumRequests = 4;
+
+        public bool IsActive { get; private set; }
+        public bool AutoPlanumAssist { get; set; } = true;
+        public string UnitId { get; private set; } = "";
+        public int UnitIndex { get; private set; } = -1;
+        public ExcavatorSpec Spec { get; private set; }
+
+        public Vector2 Pos { get; private set; }
+        public float Z { get; private set; }
+        public float Yaw { get; private set; }
+        public float GroundPitch { get; private set; }
+        public float GroundRoll { get; private set; }
+        public float BoomSlew { get; private set; }
+        public float BoomPitch { get; private set; }
+        public float WheelSpin { get; private set; }
+        public float SpeedMs { get; private set; }
+        public double GroundSlopeDeg { get; private set; }
+        public double CrossSlopeDeg { get; private set; }
+        public double SimClockSec => _simClockSec;
+        public string ActiveRefusalReason { get; private set; } = "";
+        public string LookaheadText { get; private set; } = "";
+
+        double _simClockSec;
+        double _simAccumSec;
+        bool _hasEmittedWheelSweep;
+        ExcavatorPoseState _lastEmittedEndPose;
+        Vector2 _lastDozerGradePos;
+        int _lastSlewSign;
+        int _overhangBlockedSign;
+        long _seenOverhangRefusalSeq;
+        long _nextSweepSeq;
+        long _nextPlanumSeq;
+        long _poseSeq;
+        float _trailAccumDist;
+
+        EgoPoseHandoff _latestPose;
+        ManualCutFeedback _latestFeedback = new ManualCutFeedback();
+
+        public EgoPoseHandoff LatestPose => Volatile.Read(ref _latestPose);
+        public ManualCutFeedback LatestFeedback => Volatile.Read(ref _latestFeedback);
+        public int PendingSweepCount => _sweepQueue.Count;
+        public long EnqueuedSweepCount => Interlocked.Read(ref _nextSweepSeq);
+        public int PendingCutCount => PendingSweepCount;
+        public long EnqueuedCutCount => EnqueuedSweepCount;
+        public int PendingPlanumGradeCount => _planumGradeQueue.Count;
+        public long EnqueuedPlanumGradeCount => Interlocked.Read(ref _nextPlanumSeq);
+        public double LastFrameStepMs { get; private set; }
+        public double MaxFrameStepMs { get; private set; }
+
+        public void PublishFeedback(ManualCutFeedback feedback)
+        {
+            if (feedback == null) return;
+            Volatile.Write(ref _latestFeedback, feedback);
+            TrimCommittedOverlaySweeps(feedback.LastProcessedCutSeq);
+        }
+
+        public void Attach(AutoExcavatorUnit unit, int unitIndex, DgmTileStore.TerrainHeightSnapshot heightSnap)
+        {
+            if (unit == null) return;
+            ClearAllQueues();
+            UnitId = unit.Id;
+            UnitIndex = unitIndex;
+            Spec = unit.Spec ?? ExcavatorSpec.Bagger288;
+            Pos = unit.Pos;
+            Z = heightSnap != null ? heightSnap.SampleHeight(Pos.X, Pos.Y) : (float)unit.Z;
+            Yaw = unit.Yaw;
+            ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp, out float gr);
+            GroundPitch = gp;
+            GroundRoll = gr;
+            BoomSlew = unit.BoomSlew;
+            BoomPitch = Math.Clamp(unit.BoomPitch, ManualExcavatorController.MinBoomPitchRad, ManualExcavatorController.MaxBoomPitchRad);
+            WheelSpin = unit.WheelSpin;
+            SpeedMs = 0f;
+            ActiveRefusalReason = "";
+            LookaheadText = "";
+            _simClockSec = 0.0;
+            _simAccumSec = 0.0;
+            _hasEmittedWheelSweep = false;
+            _lastEmittedEndPose = default;
+            _lastDozerGradePos = new Vector2(float.NaN, float.NaN);
+            _lastSlewSign = 0;
+            _overhangBlockedSign = 0;
+            _seenOverhangRefusalSeq = 0;
+            _trailAccumDist = 0f;
+            _recentTrail.Clear();
+            _recentTrail.Add((Pos, Z, 0f));
+            MaxFrameStepMs = 0.0;
+            LastFrameStepMs = 0.0;
+            long curSeq = Interlocked.Read(ref _nextSweepSeq);
+            Volatile.Write(ref _latestFeedback, new ManualCutFeedback {
+                LastProcessedCutSeq = curSeq,
+                HasDigBudget = true,
+                ManualBankM3 = unit.ManualExcavatedBankM3,
+                ManualTravelM = unit.ManualTravelM
+            });
+            IsActive = true;
+            PublishPose(CurrentPoseState(), wheelOn: false, ignoreBreakdowns: false, reallyFunMode: false, travelStepM: 0f);
+        }
+
+        public void Detach()
+        {
+            IsActive = false;
+            UnitId = "";
+            UnitIndex = -1;
+            ClearAllQueues();
+            Volatile.Write(ref _latestPose, null);
+        }
+
+        /// <summary>
+        /// Drains all currently queued <see cref="WheelSweepSegment"/>s in strict FIFO sim-time order
+        /// so the simulation worker can coalesce them into ONE exact union cutter per worker tick.
+        /// </summary>
+        public int DrainAllSweepSegments(string unitId, List<WheelSweepSegment> dest)
+        {
+            if (dest == null) return 0;
+            int added = 0;
+            while (_sweepQueue.TryDequeue(out var seg)) {
+                if (string.IsNullOrEmpty(unitId) || seg.UnitId == unitId) {
+                    dest.Add(seg);
+                    added++;
+                }
+            }
+            return added;
+        }
+
+        /// <summary>
+        /// Returns a thread-safe snapshot of swept wheel segments emitted by kinematics that have not
+        /// yet been committed by the simulation worker (rendered as a translucent cut-front overlay).
+        /// </summary>
+        public WheelSweepSegment[] GetPendingOverlaySweeps()
+        {
+            var fb = Volatile.Read(ref _latestFeedback);
+            long committedSeq = fb?.LastProcessedCutSeq ?? 0;
+            lock (_overlayLock) {
+                TrimCommittedOverlaySweepsLocked(committedSeq);
+                if (_pendingOverlaySweeps.Count == 0) return Array.Empty<WheelSweepSegment>();
+                return _pendingOverlaySweeps.ToArray();
+            }
+        }
+
+        public bool TryDequeuePlanumGradeRequest(out ManualPlanumGradeRequest req) => _planumGradeQueue.TryDequeue(out req);
+
+        public void DrainPlanumGradeQueue()
+        {
+            while (_planumGradeQueue.TryDequeue(out _)) { }
+        }
+
+        void ClearAllQueues()
+        {
+            while (_sweepQueue.TryDequeue(out _)) { }
+            DrainPlanumGradeQueue();
+            lock (_overlayLock) _pendingOverlaySweeps.Clear();
+        }
+
+        void TrimCommittedOverlaySweeps(long committedSeq)
+        {
+            lock (_overlayLock) TrimCommittedOverlaySweepsLocked(committedSeq);
+        }
+
+        void TrimCommittedOverlaySweepsLocked(long committedSeq)
+        {
+            if (_pendingOverlaySweeps.Count == 0) return;
+            int drop = 0;
+            while (drop < _pendingOverlaySweeps.Count && _pendingOverlaySweeps[drop].Seq <= committedSeq)
+                drop++;
+            if (drop > 0)
+                _pendingOverlaySweeps.RemoveRange(0, drop);
+        }
+
+        ExcavatorPoseState CurrentPoseState()
+            => new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, BoomSlew, BoomPitch, WheelSpin);
+
+        /// <summary>
+        /// Advances Ego kinematics and camera pose by one render frame (<paramref name="realDt"/> seconds)
+        /// reading ONLY the immutable <paramref name="heightSnap"/>. Never blocks on the simulation worker.
+        /// Canonical state advances strictly on <see cref="FixedSimStepSec"/> ticks for frame-rate invariance
+        /// across 20, 60, and 144 FPS; visual display pose smoothly previews the fractional sub-tick remainder.
+        /// </summary>
+        public EgoPoseHandoff StepFrame(
+            float realDt,
+            float funSpeedScale,
+            ManualControlInput input,
+            DgmTileStore.TerrainHeightSnapshot heightSnap)
+        {
+            if (!IsActive || heightSnap == null) return LatestPose;
+            long t0 = Stopwatch.GetTimestamp();
+
+            double safeRealDt = float.IsFinite(realDt) && realDt > 0f ? Math.Min(0.10, (double)realDt) : (1.0 / 60.0);
+            double scale = float.IsFinite(funSpeedScale)
+                ? Math.Clamp((double)funSpeedScale, 1.0, ManualExcavatorController.MaxFunSpeedMultiplier)
+                : 1.0;
+
+            var fb = Volatile.Read(ref _latestFeedback) ?? new ManualCutFeedback();
+            bool reallyFun = input.ReallyFunMode;
+
+            // Apply overhang refusal anchor feedback from sim worker (once per refusal event, skipped in REALLY Fun Mode)
+            if (!reallyFun && fb.LastCutRefusedOverhang && fb.OverhangRefusalSeq > _seenOverhangRefusalSeq) {
+                _seenOverhangRefusalSeq = fb.OverhangRefusalSeq;
+                _overhangBlockedSign = fb.OverhangRefusedSlewSign;
+                BoomSlew = Wrap(fb.OverhangStopAnchorSlew);
+            }
+            if (reallyFun) _overhangBlockedSign = 0;
+
+            _simAccumSec = Math.Min(20.0, _simAccumSec + safeRealDt * scale);
+
+            float travelStepM = 0f;
+            int ticksRun = 0;
+            while (_simAccumSec >= FixedSimStepSec - 1e-6) {
+                _simAccumSec = Math.Max(0.0, _simAccumSec - FixedSimStepSec);
+                StepCanonicalTick(FixedSimStepSec, input, heightSnap, fb, ref travelStepM);
+                ticksRun++;
+            }
+
+            if (ticksRun == 0) {
+                // Keep ground slope / lookahead fresh even on high-Hz frames between canonical ticks
+                Z = heightSnap.SampleHeight(Pos.X, Pos.Y);
+                ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp, out float gr);
+                GroundPitch = gp;
+                GroundRoll = gr;
+                Vector2 curHeading = new Vector2(MathF.Cos(Yaw), MathF.Sin(Yaw));
+                double width = Spec?.Width ?? 46.0;
+                heightSnap.FootprintPlaneSlope(Pos, curHeading, width, out double lg, out double cg, out _, out _);
+                GroundSlopeDeg = lg;
+                CrossSlopeDeg = cg;
+            }
+
+            // Compute smooth non-mutating visual preview pose for sub-tick remainder so 60/144 Hz rendering
+            // stays completely fluid at 1x speed without perturbing canonical FixedSimStepSec state.
+            var visualPose = ComputeVisualPreviewPose(CurrentPoseState(), (float)_simAccumSec, input, heightSnap, fb);
+            var poseHandoff = PublishPose(visualPose, input.WheelOn, input.IgnoreBreakdowns, reallyFun, travelStepM);
+            RecordTiming(t0);
+            return poseHandoff;
+        }
+
+        void StepCanonicalTick(
+            double dtD,
+            ManualControlInput input,
+            DgmTileStore.TerrainHeightSnapshot heightSnap,
+            ManualCutFeedback fb,
+            ref float travelStepM)
+        {
+            float dt = (float)dtD;
+            double tickStartSec = _simClockSec;
+            double tickEndSec = tickStartSec + dtD;
+            _simClockSec = tickEndSec;
+
+            bool reallyFun = input.ReallyFunMode;
+            float throttle = SanitizeAxis(input.DriveThrottle);
+            float steer = SanitizeAxis(input.Steer);
+            float slewIn = SanitizeAxis(input.SlewInput);
+            float pitchIn = SanitizeAxis(input.PitchInput);
+            float rateScale = input.PreciseMode ? 0.5f : 1.0f;
+
+            Vector2 curHeading = new Vector2(MathF.Cos(Yaw), MathF.Sin(Yaw));
+            double width = Spec?.Width ?? 46.0;
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18;
+            double tol = TerrainPlanner.GradeToleranceDeg;
+            double maxAllowedGrade = lim + tol;
+            double maxAllowedCross = (Spec?.MaxTravelCrossSlopeDeg ?? lim) + tol;
+
+            Z = heightSnap.SampleHeight(Pos.X, Pos.Y);
+            ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp0, out float gr0);
+            GroundPitch = gp0;
+            GroundRoll = gr0;
+            heightSnap.FootprintPlaneSlope(Pos, curHeading, width, out double curFootLong, out double curFootCross, out _, out _);
+            GroundSlopeDeg = curFootLong;
+            CrossSlopeDeg = curFootCross;
+            SpeedMs = 0f;
+
+            ExcavatorPoseState startPose = CurrentPoseState();
+
+            string localRefusal = "";
+            bool dozerGradingNow = false;
+
+            if (!reallyFun && fb.IsDown && !input.IgnoreBreakdowns) {
+                if (MathF.Abs(throttle) > 1e-3f || MathF.Abs(steer) > 1e-3f || input.WheelOn)
+                    localRefusal = "blocked: machine down";
+                ActiveRefusalReason = localRefusal;
+                return;
+            }
+
+            // 1. Crawler travel & steering using 5x5 footprint least-squares plane + support-dozer micro-planum assist
+            if (MathF.Abs(throttle) >= 0.05f) {
+                float speed = throttle * ManualExcavatorController.DriveSpeedMs * rateScale;
+                float stepLen = MathF.Abs(speed) * dt;
+                float movingTurnCap = MathF.Max(MathF.Abs(speed) / MathF.Max(10f, ManualExcavatorController.MinTurnRadiusM),
+                    ManualExcavatorController.InPlaceTurnRateRadPerS * 0.5f * rateScale);
+                float turnRate = steer * MathF.Min(movingTurnCap, ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale) * MathF.Sign(throttle);
+                float dYaw = turnRate * dt;
+                float candYaw = Wrap(Yaw + dYaw);
+                Vector2 heading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                Vector2 moveDir = speed >= 0f ? heading : -heading;
+                Vector2 candPos = Pos + moveDir * stepLen;
+
+                if (candPos.X < ManualExcavatorController.MapBoundaryMarginM || candPos.Y < ManualExcavatorController.MapBoundaryMarginM
+                    || candPos.X > heightSnap.WidthMetres - ManualExcavatorController.MapBoundaryMarginM
+                    || candPos.Y > heightSnap.HeightMetres - ManualExcavatorController.MapBoundaryMarginM) {
+                    localRefusal = "blocked: pit boundary";
+                } else {
+                    double candGrade, candCross;
+                    bool moveAllowed = true;
+                    if (reallyFun) {
+                        heightSnap.FootprintPlaneSlope(candPos, heading, width, out candGrade, out candCross, out _, out _);
+                    } else {
+                        int verdict = EvaluateDriveOnSnapshot(heightSnap, candPos, heading, moveDir, stepLen, width, maxAllowedGrade, maxAllowedCross,
+                            out candGrade, out candCross, out double candZMean);
+                        if (verdict == 0) {
+                            localRefusal = "blocked: slope";
+                            moveAllowed = false;
+                        } else {
+                            // Prevent ramming a lowered non-spinning bucket wheel straight into a slope while Wheel OFF
+                            if (!input.WheelOn) {
+                                float candGroundZ = heightSnap.SampleHeight(candPos.X, candPos.Y);
+                                ComputeGroundTilt(heightSnap, candPos, candYaw, out float cgp, out float cgr);
+                                var candPose = new ExcavatorPoseState(candPos, candGroundZ, candYaw, cgp, cgr, Wrap(BoomSlew - dYaw), BoomPitch, WheelSpin);
+                                double curWheelPeak = ExcavatorWheelKinematics.SampleWheelTerrainPeak(heightSnap, Spec, startPose);
+                                double candWheelPeak = ExcavatorWheelKinematics.SampleWheelTerrainPeak(heightSnap, Spec, candPose);
+                                double candFloorZ = ExcavatorWheelKinematics.ComputeTransforms(Spec, candPose).BottomBucketZ;
+                                if (candWheelPeak > candFloorZ + 2.0 && candWheelPeak > curWheelPeak + 0.25) {
+                                    localRefusal = "boom would hit terrain — lift boom ↑ or turn Wheel ON (Space)";
+                                    moveAllowed = false;
+                                }
+                            }
+                            if (moveAllowed && verdict == 2) {
+                                dozerGradingNow = true;
+                                speed *= 0.75f;
+                                stepLen = MathF.Abs(speed) * dt;
+                                candPos = Pos + moveDir * stepLen;
+                                TryEnqueuePlanumGrade(Pos, moveDir, Z, candZMean, width);
+                            }
+                        }
+                    }
+
+                    if (moveAllowed) {
+                        Pos = candPos;
+                        Yaw = candYaw;
+                        BoomSlew = Wrap(BoomSlew - dYaw);
+                        Z = heightSnap.SampleHeight(Pos.X, Pos.Y);
+                        ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp1, out float gr1);
+                        GroundPitch = gp1;
+                        GroundRoll = gr1;
+                        _overhangBlockedSign = 0;
+                        SpeedMs = speed;
+                        travelStepM += stepLen;
+                        GroundSlopeDeg = candGrade;
+                        CrossSlopeDeg = candCross;
+                        RecordTrail(Pos, Z, stepLen);
+                    }
+                }
+            } else if (MathF.Abs(steer) > 1e-4f) {
+                float dYaw = steer * ManualExcavatorController.InPlaceTurnRateRadPerS * rateScale * dt;
+                float candYaw = Wrap(Yaw + dYaw);
+                Vector2 candHeading = new Vector2(MathF.Cos(candYaw), MathF.Sin(candYaw));
+                heightSnap.FootprintPlaneSlope(Pos, candHeading, width, out _, out double newCross, out _, out _);
+                if (!reallyFun && newCross > maxAllowedCross && newCross > CrossSlopeDeg + 1e-6 && (!AutoPlanumAssist || newCross > MaxDozerMicroSlopeDeg)) {
+                    localRefusal = "blocked: slope";
+                } else {
+                    Yaw = candYaw;
+                    BoomSlew = Wrap(BoomSlew - dYaw);
+                    ComputeGroundTilt(heightSnap, Pos, Yaw, out float gp1, out float gr1);
+                    GroundPitch = gp1;
+                    GroundRoll = gr1;
+                    _overhangBlockedSign = 0;
+                    CrossSlopeDeg = newCross;
+                }
+            }
+
+            LookaheadText = reallyFun
+                ? "REALLY FUN: no limits (drive & dig anywhere)"
+                : ComputeLookaheadSummary(heightSnap, Pos, new Vector2(MathF.Cos(Yaw), MathF.Sin(Yaw)), width, maxAllowedGrade, dozerGradingNow);
+
+            double maxTerraceBiteM = Math.Max(12.0, (Spec?.Wheel ?? 21.6) * 0.85);
+            var prePitchPose = CurrentPoseState();
+            double curWheelPeakZ = ExcavatorWheelKinematics.SampleWheelTerrainPeak(heightSnap, Spec, prePitchPose);
+
+            // 2. Boom hoist pitch using shared ExcavatorWheelKinematics (NEVER cancels or drops queued sweeps on lift!)
+            if (MathF.Abs(pitchIn) > 1e-4f) {
+                float dPitch = pitchIn * ManualExcavatorController.BoomPitchRateRadPerS * rateScale * dt;
+                float candPitch = Math.Clamp(BoomPitch + dPitch, ManualExcavatorController.MinBoomPitchRad, ManualExcavatorController.MaxBoomPitchRad);
+                if (!reallyFun && dPitch > 0f) {
+                    double curFloorZ = ExcavatorWheelKinematics.ComputeTransforms(Spec, prePitchPose).BottomBucketZ;
+                    var candPose = new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, BoomSlew, candPitch, WheelSpin);
+                    double candFloorZ = ExcavatorWheelKinematics.ComputeTransforms(Spec, candPose).BottomBucketZ;
+                    double minAllowedFloorZ = input.WheelOn ? (curWheelPeakZ - maxTerraceBiteM) : (curWheelPeakZ - 0.5);
+                    if (candFloorZ < minAllowedFloorZ) {
+                        if (curFloorZ > minAllowedFloorZ + 0.05) {
+                            float contactPitch = BoomPitchForBottomZ(Spec, Z, GroundPitch, GroundRoll, minAllowedFloorZ);
+                            BoomPitch = Math.Clamp(MathF.Max(BoomPitch, contactPitch), ManualExcavatorController.MinBoomPitchRad, ManualExcavatorController.MaxBoomPitchRad);
+                        }
+                        localRefusal = input.WheelOn
+                            ? "terrace depth limit — slew ←/→ to clear upper layer first"
+                            : "boom resting on terrain — turn Wheel ON (Space) to cut";
+                    } else {
+                        BoomPitch = candPitch;
+                    }
+                } else {
+                    BoomPitch = candPitch;
+                }
+                _overhangBlockedSign = 0;
+            }
+
+            // 3. Superstructure slew & wheel-sweep segment emission (NEVER drops queued sweeps on Wheel OFF!)
+            if (!input.WheelOn) {
+                _hasEmittedWheelSweep = false;
+                WheelSpin -= MathF.Min(0.15f, dt * 0.25f);
+                if (MathF.Abs(slewIn) > 1e-4f) {
+                    int slewSign = slewIn > 0f ? 1 : -1;
+                    float dSlew = slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * dt;
+                    float candSlew = Wrap(BoomSlew + dSlew);
+                    if (!reallyFun) {
+                        var curPose = CurrentPoseState();
+                        double curFloorZ = ExcavatorWheelKinematics.ComputeTransforms(Spec, curPose).BottomBucketZ;
+                        var probePose = new ExcavatorPoseState(Pos, Z, Yaw, GroundPitch, GroundRoll, Wrap(candSlew + slewSign * 0.04f), BoomPitch, WheelSpin);
+                        double nextWheelPeakZ = ExcavatorWheelKinematics.SampleWheelTerrainPeak(heightSnap, Spec, probePose);
+                        if (nextWheelPeakZ > curFloorZ + 1.5 && nextWheelPeakZ >= curWheelPeakZ - 0.5) {
+                            localRefusal = "boom collision — lift boom ↑ or turn Wheel ON (Space)";
+                        } else {
+                            BoomSlew = candSlew;
+                        }
+                    } else {
+                        BoomSlew = candSlew;
+                    }
+                }
+                _lastSlewSign = 0;
+                _overhangBlockedSign = 0;
+                ActiveRefusalReason = !string.IsNullOrEmpty(localRefusal) ? localRefusal
+                    : (!reallyFun && fb.BeltFull ? "blocked: belt full" : "");
+                return;
+            }
+
+            WheelSpin -= MathF.Min(0.95f, dt * 1.4f);
+
+            if (!reallyFun) {
+                if (fb.BeltDisconnected) {
+                    ActiveRefusalReason = "blocked: belt disconnected";
+                    return;
+                }
+                if (fb.BeltFull) {
+                    ActiveRefusalReason = "blocked: belt full";
+                    return;
+                }
+            }
+
+            int emitSlewSign = _lastSlewSign != 0 ? _lastSlewSign : 1;
+            if (MathF.Abs(slewIn) > 1e-4f) {
+                int slewSign = slewIn > 0f ? 1 : -1;
+                if (_lastSlewSign != 0 && _lastSlewSign != slewSign)
+                    _overhangBlockedSign = 0;
+                _lastSlewSign = slewSign;
+                emitSlewSign = slewSign;
+
+                if (!reallyFun && _overhangBlockedSign == slewSign) {
+                    localRefusal = "blocked: face above reach / overhang (raise boom ↑ or reverse slew)";
+                } else {
+                    float dSlew = slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * dt;
+                    BoomSlew = Wrap(BoomSlew + dSlew);
+                }
+            }
+
+            // Record every canonical swept segment with its sim timestamps; NEVER waits for geometry.
+            // Deduplicate zero-motion ticks while stationary (C(P) U C(P) == C(P)): emit once on wheel
+            // engage and whenever Pos, Yaw, BoomSlew, BoomPitch, or GroundPitch/Roll actually changed.
+            var endPose = CurrentPoseState();
+            if (!_hasEmittedWheelSweep || PosesDiffer(startPose, endPose) || PosesDiffer(_lastEmittedEndPose, endPose)) {
+                EnqueueSweepSegment(tickStartSec, tickEndSec, startPose, endPose, emitSlewSign, input.IgnoreBreakdowns, reallyFun);
+                _hasEmittedWheelSweep = true;
+                _lastEmittedEndPose = endPose;
+            }
+
+            ActiveRefusalReason = reallyFun ? "" : (!string.IsNullOrEmpty(localRefusal) ? localRefusal : (fb.SimRefusalReason ?? ""));
+        }
+
+        static bool PosesDiffer(in ExcavatorPoseState a, in ExcavatorPoseState b)
+        {
+            if (Vector2.DistanceSquared(a.Pos, b.Pos) > 1e-6f) return true;
+            if (Math.Abs(a.Z - b.Z) > 1e-4) return true;
+            if (MathF.Abs(Wrap(a.Yaw - b.Yaw)) > 1e-5f) return true;
+            if (MathF.Abs(Wrap(a.BoomSlew - b.BoomSlew)) > 1e-5f) return true;
+            if (MathF.Abs(a.BoomPitch - b.BoomPitch) > 1e-5f) return true;
+            if (MathF.Abs(a.GroundPitch - b.GroundPitch) > 1e-5f) return true;
+            if (MathF.Abs(a.GroundRoll - b.GroundRoll) > 1e-5f) return true;
+            return false;
+        }
+
+        void EnqueueSweepSegment(
+            double simStart,
+            double simEnd,
+            in ExcavatorPoseState startPose,
+            in ExcavatorPoseState endPose,
+            int slewSign,
+            bool ignoreBreakdowns,
+            bool reallyFunMode)
+        {
+            long seq = Interlocked.Increment(ref _nextSweepSeq);
+            var seg = new WheelSweepSegment {
+                Seq = seq,
+                UnitId = UnitId,
+                SimTimeStart = simStart,
+                SimTimeEnd = simEnd,
+                StartPose = startPose,
+                EndPose = endPose,
+                SlewSign = slewSign,
+                IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode
+            };
+            _sweepQueue.Enqueue(seg);
+            lock (_overlayLock) {
+                _pendingOverlaySweeps.Add(seg);
+                if (_pendingOverlaySweeps.Count > 256)
+                    _pendingOverlaySweeps.RemoveRange(0, _pendingOverlaySweeps.Count - 256);
+            }
+        }
+
+        ExcavatorPoseState ComputeVisualPreviewPose(
+            in ExcavatorPoseState basePose,
+            float remSimDt,
+            ManualControlInput input,
+            DgmTileStore.TerrainHeightSnapshot heightSnap,
+            ManualCutFeedback fb)
+        {
+            if (remSimDt <= 1e-5f) return basePose;
+            bool reallyFun = input.ReallyFunMode;
+            if (!reallyFun && fb.IsDown && !input.IgnoreBreakdowns) return basePose;
+            if (!reallyFun && input.WheelOn && (fb.BeltFull || fb.BeltDisconnected)) return basePose;
+
+            float rateScale = input.PreciseMode ? 0.5f : 1.0f;
+            float slewIn = SanitizeAxis(input.SlewInput);
+            float pitchIn = SanitizeAxis(input.PitchInput);
+            float vSlew = basePose.BoomSlew;
+            if (MathF.Abs(slewIn) > 1e-4f && (reallyFun || !input.WheelOn || _overhangBlockedSign != (slewIn > 0f ? 1 : -1)))
+                vSlew = Wrap(vSlew + slewIn * ManualExcavatorController.SlewRateRadPerS * rateScale * remSimDt);
+            float vPitch = basePose.BoomPitch;
+            if (MathF.Abs(pitchIn) > 1e-4f && (reallyFun || pitchIn < 0f))
+                vPitch = Math.Clamp(vPitch + pitchIn * ManualExcavatorController.BoomPitchRateRadPerS * rateScale * remSimDt,
+                    ManualExcavatorController.MinBoomPitchRad, ManualExcavatorController.MaxBoomPitchRad);
+            float vSpin = basePose.WheelSpin - remSimDt * (input.WheelOn ? 1.4f : 0.25f);
+            Vector2 vPos = basePose.Pos;
+            double vZ = basePose.Z;
+            if (MathF.Abs(SpeedMs) > 1e-4f) {
+                Vector2 fwd = new Vector2(MathF.Cos(basePose.Yaw), MathF.Sin(basePose.Yaw));
+                vPos = basePose.Pos + fwd * (SpeedMs * remSimDt);
+                if (heightSnap != null)
+                    vZ = heightSnap.SampleHeight(vPos.X, vPos.Y);
+            }
+            return new ExcavatorPoseState(vPos, vZ, basePose.Yaw, basePose.GroundPitch, basePose.GroundRoll, vSlew, vPitch, vSpin);
+        }
+
+        void TryEnqueuePlanumGrade(Vector2 fromPos, Vector2 moveDir, float fromZ, double candZMean, double width)
+        {
+            if (_planumGradeQueue.Count >= MaxPendingPlanumRequests) return;
+            if (float.IsFinite(_lastDozerGradePos.X) && Vector2.Distance(fromPos, _lastDozerGradePos) < 8.0f)
+                return;
+            const float corridorLenM = 28f;
+            Vector2 toPos = fromPos + moveDir * corridorLenM;
+            double maxDz = corridorLenM * Math.Tan(DozerTargetGradeDeg * Math.PI / 180.0);
+            double clampedToZ = Math.Clamp(candZMean, fromZ - maxDz, fromZ + maxDz);
+            _lastDozerGradePos = fromPos;
+            _planumGradeQueue.Enqueue(new ManualPlanumGradeRequest {
+                Seq = Interlocked.Increment(ref _nextPlanumSeq),
+                UnitId = UnitId,
+                FromPos = fromPos,
+                ToPos = toPos,
+                FromZ = fromZ,
+                ToZ = clampedToZ,
+                HalfWidthM = Math.Max(25.0, width * 0.5 + 3.0)
+            });
+        }
+
+        int EvaluateDriveOnSnapshot(
+            DgmTileStore.TerrainHeightSnapshot snap,
+            Vector2 candPos,
+            Vector2 heading,
+            Vector2 moveDir,
+            float stepLen,
+            double width,
+            double maxAllowedGrade,
+            double maxAllowedCross,
+            out double candGrade,
+            out double candCross,
+            out double candZMean)
+        {
+            snap.FootprintPlaneSlope(Pos, heading, width, out double curFootLong, out double curFootCross, out double curZMean, out _);
+            snap.FootprintPlaneSlope(candPos, heading, width, out candGrade, out candCross, out candZMean, out double footprintSpanM);
+            float zAhead = snap.SampleHeight(candPos.X + moveDir.X * 18f, candPos.Y + moveDir.Y * 18f);
+            double stepRiseM = Math.Abs(zAhead - curZMean);
+            double aheadSlopeDeg = Math.Atan(stepRiseM / 18.0) * 180.0 / Math.PI;
+            double effectiveLong = Math.Max(candGrade, aheadSlopeDeg);
+
+            double trailGrade = 0.0;
+            float candZ = snap.SampleHeight(candPos.X, candPos.Y);
+            float candDist = _trailAccumDist + stepLen;
+            for (int i = _recentTrail.Count - 1; i >= 0; --i) {
+                float d = candDist - _recentTrail[i].dist;
+                if (d >= TerrainPlanner.GradeBaselineM) {
+                    double chord = Vector2.Distance(candPos, _recentTrail[i].pos);
+                    if (chord >= TerrainPlanner.GradeBaselineM * 0.5)
+                        trailGrade = Math.Atan(Math.Abs(candZ - _recentTrail[i].z) / chord) * 180.0 / Math.PI;
+                    break;
+                }
+            }
+
+            bool withinI1 = (candGrade <= maxAllowedGrade || candGrade <= curFootLong + 1e-6)
+                && (candCross <= maxAllowedCross || candCross <= curFootCross + 1e-6)
+                && trailGrade <= maxAllowedGrade
+                && aheadSlopeDeg <= maxAllowedGrade * 1.35;
+            if (withinI1)
+                return 1;
+
+            if (AutoPlanumAssist
+                && effectiveLong <= MaxDozerMicroSlopeDeg
+                && candCross <= MaxDozerMicroSlopeDeg
+                && stepRiseM <= MaxDozerStepM
+                && footprintSpanM <= MaxDozerStepM * 2.2) {
+                bool wallInDozerCorridor = false;
+                for (float d = 8f; d <= 32f; d += 8f) {
+                    Vector2 aheadPt = candPos + moveDir * d;
+                    float zCorridor = snap.SampleHeight(aheadPt.X, aheadPt.Y);
+                    if (Math.Abs(zCorridor - curZMean) > MaxDozerStepM) {
+                        wallInDozerCorridor = true;
+                        break;
+                    }
+                    snap.FootprintPlaneSlope(aheadPt, heading, width, out double alg, out double acg, out _, out _);
+                    if (Math.Max(alg, acg) > MaxDozerMicroSlopeDeg) {
+                        wallInDozerCorridor = true;
+                        break;
+                    }
+                }
+                if (!wallInDozerCorridor)
+                    return 2;
+            }
+
+            if (candGrade < curFootLong - 0.05 && candCross <= Math.Max(curFootCross, maxAllowedCross) + 0.05 && aheadSlopeDeg <= Math.Max(curFootLong, MaxDozerMicroSlopeDeg))
+                return 1;
+
+            return 0;
+        }
+
+        static string ComputeLookaheadSummary(
+            DgmTileStore.TerrainHeightSnapshot snap,
+            Vector2 pos,
+            Vector2 heading,
+            double width,
+            double maxAllowedGrade,
+            bool dozerActive)
+        {
+            double worstSlope = 0.0;
+            int wallDistM = -1;
+            double wallSlope = 0.0;
+            for (int d = 15; d <= 60; d += 15) {
+                Vector2 p = pos + heading * d;
+                if (p.X < 40 || p.Y < 40 || p.X > snap.WidthMetres - 40 || p.Y > snap.HeightMetres - 40) break;
+                snap.FootprintPlaneSlope(p, heading, width, out double lg, out double cg, out _, out _);
+                double s = Math.Max(lg, cg);
+                if (s > worstSlope) worstSlope = s;
+                if (s > MaxDozerMicroSlopeDeg && wallDistM < 0) {
+                    wallDistM = d;
+                    wallSlope = s;
+                }
+            }
+            if (wallDistM > 0)
+                return FormattableString.Invariant($"Ahead: wall {wallSlope:F0}° in {wallDistM}m");
+            if (dozerActive)
+                return "Ahead: dozer grading planum";
+            if (worstSlope > maxAllowedGrade)
+                return FormattableString.Invariant($"Ahead: micro-bump {worstSlope:F1}° (dozer ready)");
+            return FormattableString.Invariant($"Ahead: planum clear ({worstSlope:F1}°)");
+        }
+
+        void RecordTrail(Vector2 pos, float z, float stepLen)
+        {
+            _trailAccumDist += stepLen;
+            _recentTrail.Add((pos, z, _trailAccumDist));
+            while (_recentTrail.Count > 256 && _trailAccumDist - _recentTrail[0].dist > TerrainPlanner.GradeBaselineM * 3.0f)
+                _recentTrail.RemoveAt(0);
+        }
+
+        EgoPoseHandoff PublishPose(in ExcavatorPoseState poseState, bool wheelOn, bool ignoreBreakdowns, bool reallyFunMode, float travelStepM)
+        {
+            var pose = new EgoPoseHandoff {
+                PoseSeq = Interlocked.Increment(ref _poseSeq),
+                UnitId = UnitId,
+                UnitIndex = UnitIndex,
+                Pos = poseState.Pos,
+                Z = (float)poseState.Z,
+                Yaw = poseState.Yaw,
+                GroundPitch = poseState.GroundPitch,
+                GroundRoll = poseState.GroundRoll,
+                BoomSlew = poseState.BoomSlew,
+                BoomPitch = poseState.BoomPitch,
+                WheelSpin = poseState.WheelSpin,
+                SpeedMs = SpeedMs,
+                GroundSlopeDeg = GroundSlopeDeg,
+                CrossSlopeDeg = CrossSlopeDeg,
+                TravelStepM = travelStepM,
+                WheelOn = wheelOn,
+                IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode,
+                LocalRefusalReason = ActiveRefusalReason,
+                LookaheadText = LookaheadText
+            };
+            Volatile.Write(ref _latestPose, pose);
+            return pose;
+        }
+
+        void RecordTiming(long startTicks)
+        {
+            double ms = (Stopwatch.GetTimestamp() - startTicks) * 1000.0 / Stopwatch.Frequency;
+            LastFrameStepMs = ms;
+            if (ms > MaxFrameStepMs) MaxFrameStepMs = ms;
+        }
+
+        internal static void ComputeGroundTilt(DgmTileStore.TerrainHeightSnapshot snap, Vector2 pos, float yaw, out float groundPitch, out float groundRoll)
+        {
+            if (snap == null) { groundPitch = 0f; groundRoll = 0f; return; }
+            float c = MathF.Cos(yaw), s = MathF.Sin(yaw);
+            float zf = snap.SampleHeight(pos.X + c * 24f, pos.Y + s * 24f);
+            float zb = snap.SampleHeight(pos.X - c * 24f, pos.Y - s * 24f);
+            float zl = snap.SampleHeight(pos.X - s * 20f, pos.Y + c * 20f);
+            float zr = snap.SampleHeight(pos.X + s * 20f, pos.Y - c * 20f);
+            groundPitch = MathF.Atan2(zf - zb, 48f);
+            groundRoll = MathF.Atan2(zl - zr, 40f);
+        }
+
+        static float BoomPitchForBottomZ(ExcavatorSpec spec, double standZ, float groundPitch, float groundRoll, double targetBottomZ)
+        {
+            float lo = ManualExcavatorController.MinBoomPitchRad;
+            float hi = ManualExcavatorController.MaxBoomPitchRad;
+            if (targetBottomZ >= ExcavatorWheelKinematics.ComputeBottomBucketZ(spec, standZ, lo, groundPitch, groundRoll)) return lo;
+            if (targetBottomZ <= ExcavatorWheelKinematics.ComputeBottomBucketZ(spec, standZ, hi, groundPitch, groundRoll)) return hi;
+            for (int i = 0; i < 18; ++i) {
+                float mid = 0.5f * (lo + hi);
+                if (ExcavatorWheelKinematics.ComputeBottomBucketZ(spec, standZ, mid, groundPitch, groundRoll) > targetBottomZ)
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        static float SanitizeAxis(float v) => float.IsFinite(v) ? Math.Clamp(v, -1f, 1f) : 0f;
+
+        static float Wrap(float a)
+        {
+            if (!float.IsFinite(a)) return 0f;
+            float r = MathF.IEEERemainder(a, 2f * MathF.PI);
+            if (r > MathF.PI) r -= 2f * MathF.PI;
+            else if (r < -MathF.PI) r += 2f * MathF.PI;
+            return r;
+        }
+    }
+}
