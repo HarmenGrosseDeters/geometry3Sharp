@@ -15,9 +15,17 @@ def normalize(text):
     return re.sub(r'\s+|//[^\n]*', '', text)
 
 
+def read_source(path, root=ROOT):
+    """the text of a library file; ExactMeshBoolean.cs is split into partial files (mesh_ops/ExactMeshBoolean.*.cs), read as one text"""
+    if str(path) == 'mesh_ops/ExactMeshBoolean.cs':
+        files = [root / path] + sorted((root / 'mesh_ops').glob('ExactMeshBoolean.*.cs'))
+        return '\n'.join(f.read_text(encoding='utf-8-sig') for f in files)
+    return (root / path).read_text(encoding='utf-8-sig')
+
+
 def source(path, start, end, digest, root=ROOT):
     """Check the SHA-256 of a span, ignoring whitespace and line comments."""
-    text = (root / path).read_text(encoding='utf-8-sig')
+    text = read_source(path, root)
     # Normalize after selecting the span so a comment can be an end marker.
     left = text.index(start)
     right = text.index(end, left + len(start))

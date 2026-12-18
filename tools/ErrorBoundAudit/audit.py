@@ -23,12 +23,25 @@ def squeeze(s):
 SCOPE_CHARS = 3500      # how far after its start a function's anchors are searched (characters without whitespace)
 
 
+def read_source(rel):
+    """the text of a library file; ExactMeshBoolean.cs is split into partial files (mesh_ops/ExactMeshBoolean.*.cs), read as one text"""
+    if rel == 'mesh_ops/ExactMeshBoolean.cs':
+        d = os.path.join(ROOT, 'mesh_ops')
+        names = ['ExactMeshBoolean.cs'] + sorted(n for n in os.listdir(d) if n.startswith('ExactMeshBoolean.') and n.endswith('.cs') and n != 'ExactMeshBoolean.cs')
+        texts = []
+        for n in names:
+            with open(os.path.join(d, n), encoding='utf-8') as f:
+                texts.append(f.read())
+        return '\n'.join(texts)
+    with open(os.path.join(ROOT, rel), encoding='utf-8') as f:
+        return f.read()
+
+
 def anchors_missing(e, cache={}):
     """the anchors that are not in the source: inside the entry's scope (the function) where it has one; an anchor
     that starts with '~' (a constant, a helper) anywhere in the file"""
     if e.file not in cache:
-        with open(os.path.join(ROOT, e.file), encoding='utf-8') as f:
-            cache[e.file] = squeeze(f.read())
+        cache[e.file] = squeeze(read_source(e.file))
     text = cache[e.file]
     region = text
     if e.scope is not None:
@@ -41,10 +54,9 @@ def anchors_missing(e, cache={}):
 
 def first_line(e):
     """the line of the entry's first anchor (for the table)"""
-    with open(os.path.join(ROOT, e.file), encoding='utf-8') as f:
-        for n, line in enumerate(f, 1):
-            if squeeze(e.anchors[0].lstrip('~')) in squeeze(line):
-                return n
+    for n, line in enumerate(read_source(e.file).split('\n'), 1):
+        if squeeze(e.anchors[0].lstrip('~')) in squeeze(line):
+            return n
     return 0
 
 

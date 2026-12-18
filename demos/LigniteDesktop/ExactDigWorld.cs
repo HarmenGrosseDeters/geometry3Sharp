@@ -160,6 +160,17 @@ namespace LigniteDesktop
             return list;
         }
 
+        /// <summary> Drops cached exact chunks intersecting the cell box [x0..x1, y0..y1] after a free-play grid carve. </summary>
+        internal void InvalidateRegion(int x0, int x1, int y0, int y1)
+        {
+            if (_chunks.Count == 0) return;
+            int cx0 = Math.Max(0, x0 / ChunkCells), cx1 = Math.Max(0, x1 / ChunkCells);
+            int cy0 = Math.Max(0, y0 / ChunkCells), cy1 = Math.Max(0, y1 / ChunkCells);
+            for (int cy = cy0; cy <= cy1; ++cy)
+                for (int cx = cx0; cx <= cx1; ++cx)
+                    _chunks.Remove(Key(cx, cy));
+        }
+
         static long Key(int cx, int cy) => ((long)cy << 32) | (uint)cx;
 
         int MaxSampleX => _store.TilesX * DgmTileStore.TileSize - 1;
@@ -618,6 +629,52 @@ namespace LigniteDesktop
             return false;
         }
 
+        /// <summary>
+        /// Exact Boolean cut driven by an arbitrary closed, watertight <see cref="DMesh3"/> cutter
+        /// (used by Ego Mode's shared wheel-transform swept-circle cutter). Runs the exact same chunk
+        /// Boolean difference, seam unification, rounding repair, I3 overhang refusal, and column height/class
+        /// booking pipeline as <see cref="TryCut"/>.
+        /// </summary>
+        internal bool TryCutMesh(DMesh3 cutter, ref DigCutRecord rec, HashSet<int> touchedTiles, out double bookedM3, bool allowOverhang = false)
+        {
+            bookedM3 = 0;
+            if (cutter == null || cutter.TriangleCount < 4) {
+                rec.Reason = "empty cutter";
+                return false;
+            }
+            var ctx = new ParallelCutContext(_store, this, live: true);
+            var prep = PrepareCutFromCutter(ctx, cutter, allowOverhang, maxInnerParallelism: -1, rec);
+            if (prep.Succeeded) { CommitPreparedCut(prep, touchedTiles, out bookedM3); return true; }
+            if (prep.Refused) CommitPreparedCut(prep, touchedTiles, out _);
+            return false;
+        }
+
+        internal static List<(int x, int y)> MeshFootprint(DMesh3 cutter, int maxX, int maxY)
+        {
+            var set = new HashSet<long>();
+            const double margin = 1.5;
+            foreach (int tid in cutter.TriangleIndices()) {
+                Index3i t = cutter.GetTriangle(tid);
+                Vector3d a = cutter.GetVertex(t.a), b = cutter.GetVertex(t.b), c = cutter.GetVertex(t.c);
+                double minX = Math.Min(a.x, Math.Min(b.x, c.x));
+                double maxXv = Math.Max(a.x, Math.Max(b.x, c.x));
+                double minY = Math.Min(a.y, Math.Min(b.y, c.y));
+                double maxYv = Math.Max(a.y, Math.Max(b.y, c.y));
+                int x0 = Math.Max(0, (int)Math.Floor(minX - margin));
+                int x1 = Math.Min(maxX, (int)Math.Ceiling(maxXv + margin));
+                int y0 = Math.Max(0, (int)Math.Floor(minY - margin));
+                int y1 = Math.Min(maxY, (int)Math.Ceiling(maxYv + margin));
+                for (int y = y0; y <= y1; ++y)
+                    for (int x = x0; x <= x1; ++x)
+                        set.Add(((long)y << 32) | (uint)x);
+            }
+            var foot = new List<(int x, int y)>(set.Count);
+            foreach (long k in set)
+                foot.Add(((int)(uint)(k & 0xffffffff), (int)(k >> 32)));
+            foot.Sort((p, q) => p.y != q.y ? p.y.CompareTo(q.y) : p.x.CompareTo(q.x));
+            return foot;
+        }
+
         // ------------------------------------------------------------------ speculative cuts (prepared in parallel, used by the serial cut when still valid)
 
         readonly Dictionary<(long, long, long, long, long, long, long, long, long, long), List<PreparedExactCut>> _speculative =
@@ -976,6 +1033,52 @@ namespace LigniteDesktop
             Lap("dig.cutter");
 
             var foot = Footprint(px, py, axis - lo, total, r0, rB, MaxSampleX, MaxSampleY);
+            return PrepareCutBody(ctx, cutter, foot, floor, top, allowOverhang: false, maxInnerParallelism, rec, prep, builtUntouched, sw, lap);
+        }
+
+        PreparedExactCut PrepareCutFromCutter(
+            ParallelCutContext ctx,
+            DMesh3 cutter,
+            bool allowOverhang,
+            int maxInnerParallelism,
+            DigCutRecord rec)
+        {
+            var prep = new PreparedExactCut { Record = rec };
+            var builtUntouched = new Dictionary<long, Chunk>();
+            var sw = Stopwatch.StartNew();
+            var ph = rec.Phases;
+            double lap = 0;
+            void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
+
+            if (cutter == null || cutter.TriangleCount < 4) { rec.Reason = "empty cutter"; prep.NeedsGridFallback = true; return prep; }
+            if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();
+            rec.CutterTriangles = cutter.TriangleCount;
+            AxisAlignedBox3d bb = cutter.CachedBounds;
+            double floor = Math.Max(bb.Min.z, _store.ZMin + 1.0);
+            double top = Math.Max(floor + 0.5, bb.Max.z);
+            Lap("dig.cutter");
+
+            var foot = MeshFootprint(cutter, MaxSampleX, MaxSampleY);
+            if (foot.Count == 0) { rec.Reason = "outside terrain"; return prep; }
+            return PrepareCutBody(ctx, cutter, foot, floor, top, allowOverhang, maxInnerParallelism, rec, prep, builtUntouched, sw, lap);
+        }
+
+        PreparedExactCut PrepareCutBody(
+            ParallelCutContext ctx,
+            DMesh3 cutter,
+            List<(int x, int y)> foot,
+            double floor,
+            double top,
+            bool allowOverhang,
+            int maxInnerParallelism,
+            DigCutRecord rec,
+            PreparedExactCut prep,
+            Dictionary<long, Chunk> builtUntouched,
+            Stopwatch sw,
+            double lap)
+        {
+            var ph = rec.Phases;
+            void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
             double quantum = Math.Max(1.0, _store.ZMax - _store.ZMin) / 32767.0;
             var workSet = new Dictionary<long, (int cx, int cy)>();
             var meshAbove = new Dictionary<long, bool>();
@@ -1112,7 +1215,7 @@ namespace LigniteDesktop
             double roof = 0;
             for (int i = 0; i < work.Count; ++i) { roof += overhangArea[i]; rec.RepairFoldAreaM2 += foldArea[i]; rec.OldFoldAreaM2 += oldFoldArea[i]; }
             rec.OverhangAreaM2 = roof;
-            if (roof > OverhangToleranceM2) {
+            if (!allowOverhang && roof > OverhangToleranceM2) {
                 rec.Refused = true;
                 rec.Reason = $"the cut would leave {roof:F2} m2 of ground overhanging it (ground above the cut top {top:F1} m: bench higher than the reach)";
                 rec.Ms = sw.Elapsed.TotalMilliseconds;
