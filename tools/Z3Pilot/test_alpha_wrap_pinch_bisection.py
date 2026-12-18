@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import alpha_wrap_pinch_bisection as pilot
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapPinchBisectionZ3Tests(unittest.TestCase):
@@ -41,7 +41,7 @@ class AlphaWrapPinchBisectionZ3Tests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     dst = Path(tmp) / src
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    text = (ROOT / src).read_text(encoding='utf-8-sig')
+                    text = read_source(src)
                     self.assertEqual(text.count(old), 1, f'expected unique match in {src} for {old!r}')
                     dst.write_text(text.replace(old, new, 1), encoding='utf-8')
                     with self.assertRaisesRegex(ValueError, 'review the solver transcription'):
