@@ -55,6 +55,10 @@ jobs:
           S=benchmarks/OffsetBlackbox/offset_blackbox.py
           python -I $S plan cases.jsonl --count "$COUNT" --skip "$SKIP" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --shard "$SHARD" --shards "$SHARDS"
           python -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: DEBUG coverage
+        continue-on-error: true
+        run: |
+          for c in '1146188 Outward 0.05' '74934 Outward 0.02' '108858 Inward 0.02'; do echo "== $c"; PYTHONPATH=benchmarks/MeshMiteredOffsetThingi python benchmarks/OffsetBlackbox/ob_debug.py "$RUNNER_TEMP/data" $c; done
       - name: Run the cases
         env:
           TOOLS: ours,ours-refine,openvdb,openvdb-half,igl,igl-half
