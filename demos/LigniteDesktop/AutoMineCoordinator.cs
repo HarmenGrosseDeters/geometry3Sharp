@@ -654,7 +654,7 @@ namespace LigniteDesktop
                     IsBlockedDownstream = true;
                     if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt; // a Timeline stop is booked as a stop, not also as blocked
                     if (!double.IsInfinity(capBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, Math.Max(capBankPerSec * 2.0, Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3))); // no hoarding of dig capacity while waiting, but keep what the waiting strip needs (the same reserve as the budget growth)
                     break;
                 }
                 bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);

@@ -207,6 +207,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoExcavator_ABeltFullInterlock_DoesNotThrowAwayTheBudgetSavedUpForAWaitingStrip()
+        {
+            // the interlock clip ("no hoarding while waiting") must keep what a waiting strip needs (blind review of #3055, interlocks are on in the real mine)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            const double loosePerHour = 1500.0;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            double capBankPerSec = loosePerHour / SpreaderAgent.SwellFactor / 3600.0;
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 3000 && !(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0); ++i) unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0, "the scene must reach a strip that waits for budget");
+            double saved = unit.DigBudgetBankM3;
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.DigBudgetBankM3 >= saved * 0.99, $"the belt-full interlock cut the saved budget {saved:F2} to {unit.DigBudgetBankM3:F2} bank m3");
+        }
+
+        [Fact]
         public void AutoExcavator_NeverHasDugMoreThanNameplateTimesElapsedTime_AtAnyStep()
         {
             // I5 at the state change: a strip is sized to the dig budget (or waits for it), so no step ever holds ground removed ahead of the wheel's capacity
