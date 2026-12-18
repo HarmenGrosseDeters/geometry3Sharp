@@ -40,10 +40,12 @@ namespace gs
                 return null;
             int[] componentOf;
             List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(mesh, out componentOf);
+            MeshRobustRepair.ProbeSplit = "components " + boxes.Count;
             if (boxes.Count < 2 || boxes.Count > MeshRobustRepairLostParts.MaxComponents)
                 return null;
             int count;
             int[] clusterOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            MeshRobustRepair.ProbeSplit += " clusters " + count;
             if (count < 2 || count > MaxClusters)
                 return null;
             var tris = new List<int>[count];

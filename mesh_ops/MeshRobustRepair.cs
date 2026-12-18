@@ -999,6 +999,8 @@ namespace gs
 
         /// <summary> PROBE (never merge) </summary>
         public static string ProbeLostPart;
+        /// <summary> PROBE (never merge) </summary>
+        public static string ProbeSplit = "split not called";
         /// <summary> PROBE (never merge): every lost_part call </summary>
         public static System.Collections.Generic.List<string> ProbeLostCalls = new System.Collections.Generic.List<string>();
         bool apply_reported_inner()
@@ -1291,8 +1293,10 @@ namespace gs
             bool ok = apply_checked_whole_once();
             DMesh3 input = coreInput;
             coreInput = null;
-            if (ok || NoClusterRepair || input == null || CancelF())
+            if (ok || NoClusterRepair || input == null || CancelF()) {
+                ProbeSplit = "not reached: ok " + ok + " noClusterRepair " + NoClusterRepair + " input null " + (input == null);
                 return ok;
+            }
             // (#1930) refused or failed as a whole: the clusters one by one
             List<DMesh3> clusters = MeshRobustRepairClusters.Split(input);
             if (clusters == null)
