@@ -104,7 +104,7 @@ def check(V, F, V0, F0, signed_d, tol=0.125):
     cov, nkeep = coverage(V, F, V0, F0, signed_d)
     r["cov_points"] = nkeep
     if len(cov) >= 100:
-        r["cov_max_over_d"] = float(cov.max()); r["cov_p99_over_d"] = float(np.quantile(cov, 0.99))
+        r["cov_max_over_d"] = float(cov.max()); r["cov_p99_over_d"] = float(np.quantile(cov, 0.99)); r["cov_share_above_tol"] = float((cov > tol).mean())
         r["hd2_over_d"] = max(r["dev_max_over_d"], r["cov_max_over_d"])
     clean = r["closed"] and r["finite"] and r["selfint_pairs"] == 0
     r["clean"] = bool(clean)

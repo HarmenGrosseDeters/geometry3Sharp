@@ -111,7 +111,7 @@ def canary(tool_names, tmp=None):
                 h = 0.25 * abs(sd)
                 for t in tool_names:
                     r = measure(t, stl, V0, F0, mode, abs(sd) / diag, sd, h, wd, 300)
-                    line = {k: r.get(k) for k in ("kind", "ok2", "closed", "selfint_pairs", "dev_max_over_d", "cov_max_over_d", "tris")}
+                    line = {k: r.get(k) for k in ("kind", "ok2", "closed", "selfint_pairs", "dev_max_over_d", "cov_max_over_d", "cov_share_above_tol", "tris")}
                     print("canary", name, mode, t, json.dumps(line), flush=True)
                     if r["kind"] != "output" or not r.get("clean") or r["dev_max_over_d"] > maxdev or r.get("cov_max_over_d", 9) > maxdev:          # (a coarse baseline may miss 0.125 d at a cube corner: the canary asks for a clean mesh and the looser bound)
                         bad.append(f"{name} {mode} {t}: {line}")
