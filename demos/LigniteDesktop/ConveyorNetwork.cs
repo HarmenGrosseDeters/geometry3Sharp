@@ -289,24 +289,82 @@ namespace LigniteDesktop
 
         /// <summary> Belt grading repairs done because the ground under a belt changed after it was laid (invariant I2). </summary>
         public int BeltRegrades { get; private set; }
+        /// <summary> Count of belts that stayed above the grade limit even after grading and were marked settled until a tile under them changes again. </summary>
+        public int SettledUnreducibleBelts { get; private set; }
         /// <summary> Names of the belts repaired by <see cref="MaintainBeltGrade"/> (diagnosis: which belt line changed without a terrain edit). </summary>
         public List<string> RegradedNames { get; } = new List<string>();
 
+        readonly Dictionary<ConveyorSegment, long> _beltLastCheckedGen = new Dictionary<ConveyorSegment, long>();
+        readonly Dictionary<ConveyorSegment, int[]> _beltTileIndexCache = new Dictionary<ConveyorSegment, int[]>();
+        long _lastBeltCheckTotalGen = -1;
+        int _lastBeltCheckSegCount = -1;
+
+        void InvalidateBeltGradeCache(ConveyorSegment seg = null)
+        {
+            _lastBeltCheckTotalGen = -1;
+            if (seg != null) {
+                _beltLastCheckedGen.Remove(seg);
+                _beltTileIndexCache.Remove(seg);
+            } else {
+                _beltLastCheckedGen.Clear();
+                _beltTileIndexCache.Clear();
+            }
+        }
+
+        long ComputeBeltTileGenHash(DgmTileStore store, ConveyorSegment seg)
+        {
+            if (!_beltTileIndexCache.TryGetValue(seg, out int[] tiles)) {
+                tiles = store.LineTileIndices(seg.Points, 8f).ToArray();
+                _beltTileIndexCache[seg] = tiles;
+            }
+            unchecked {
+                long h = 1469598103934665603L ^ seg.Points.Count;
+                for (int i = 0; i < tiles.Length; ++i) {
+                    int ti = tiles[i];
+                    h = (h ^ ti) * 1099511628211L;
+                    h = (h ^ store.TileNonBeltWriteGen(ti)) * 1099511628211L;
+                }
+                return h;
+            }
+        }
+
         /// <summary>
-        /// Invariant I2 after a terrain change: every fixed belt whose incline on the ground as it is now is above the belt limit is graded again
-        /// (<see cref="TerrainPlanner.GradeBeltLine"/>; dozer work booked as earthwork "belt"). The shiftable bench belts are graded when they are moved.
+        /// Invariant I2 after a terrain change: every fixed belt whose ground changed and whose incline is above the belt limit is graded again
+        /// (<see cref="TerrainPlanner.GradeBeltLine"/>; dozer work booked as earthwork "belt"). Unchanged tiles are skipped in O(1), and a belt
+        /// that cannot be reduced further by <see cref="TerrainPlanner.GradeBeltLine"/> is marked settled at its non-belt tile version so it is
+        /// never retried endlessly (and cannot ping-pong with another settled belt on the same tile) until a real edit touches its tiles again.
         /// </summary>
         public void MaintainBeltGrade(DgmTileStore store)
         {
             if (store == null) return;
+            long totalGen = store.TotalNonBeltWriteGen;
+            if (totalGen == _lastBeltCheckTotalGen && Segments.Count == _lastBeltCheckSegCount)
+                return;
+
             RegisterProtectedBelts(store);
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
-            foreach (var seg in Segments) {
-                if (!IsGroundBelt(seg)) continue;
-                if (TerrainPlanner.MaxGradeDeg(store, seg.Points) <= limit) continue;
-                _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
-                ++BeltRegrades; RegradedNames.Add(seg.Name);
+            bool prevFlag = store.InMaintainBeltGrade;
+            store.InMaintainBeltGrade = true;
+            try {
+                foreach (var seg in Segments) {
+                    if (!IsGroundBelt(seg)) continue;
+                    long tileGenHash = ComputeBeltTileGenHash(store, seg);
+                    if (_beltLastCheckedGen.TryGetValue(seg, out long prevHash) && prevHash == tileGenHash)
+                        continue;
+                    if (TerrainPlanner.MaxGradeDeg(store, seg.Points) > limit) {
+                        using (SimPerfCensus.Measure("GradeBeltLine:" + seg.Name))
+                            _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
+                        ++BeltRegrades; RegradedNames.Add(seg.Name);
+                        if (TerrainPlanner.MaxGradeDeg(store, seg.Points) > limit)
+                            ++SettledUnreducibleBelts;
+                    }
+                    _beltLastCheckedGen[seg] = tileGenHash;
+                }
+            } finally {
+                store.InMaintainBeltGrade = prevFlag;
             }
+            _lastBeltCheckTotalGen = store.TotalNonBeltWriteGen;
+            _lastBeltCheckSegCount = Segments.Count;
         }
 
         /// <summary> Grades the belt line on a planum (<see cref="TerrainPlanner.GradeBeltLine"/>) and returns it. </summary>
@@ -379,6 +437,7 @@ namespace LigniteDesktop
         {
             TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
             _wheelFeed.Clear();
+            InvalidateBeltGradeCache();
             _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
         }
 
@@ -469,6 +528,7 @@ namespace LigniteDesktop
             }
             Nodes.Clear();
             Segments.Clear();
+            InvalidateBeltGradeCache();
             FaceSegmentsById.Clear();
             FaceBenchByExcavatorId.Clear();
             HopperByExcavatorId.Clear();
@@ -805,6 +865,7 @@ namespace LigniteDesktop
                 bench.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
             bench.RecomputeLength();
+            InvalidateBeltGradeCache(bench);
             if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, bench.Points)); store.RepairProtectedLine(bench.Points); }
             bench.From.Position = bench.Points[0];   // invariant I2: the nodes move with the belt ends, no gap
             bench.To.Position = bench.Points[bench.Points.Count - 1];
@@ -818,6 +879,7 @@ namespace LigniteDesktop
                 bool laid = np != null && np.Count >= 2;
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
+                InvalidateBeltGradeCache(link);
                 // the link now on its new route (or kept on the old one with a moved end) is graded and checked as the registered line it is
                 if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(bench.Points); }   // the link's grading may have touched the ground at the bench end: the bench is checked again
             }
@@ -847,6 +909,7 @@ namespace LigniteDesktop
                 seg.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
             seg.RecomputeLength();
+            InvalidateBeltGradeCache(seg);
             ConveyorNode targetBsw = (!string.IsNullOrEmpty(spreaderId) && BswBySpreaderId.TryGetValue(spreaderId, out var bn)) ? bn : TripperBsw;
             var link = targetBsw != null ? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw) : null;
             if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points)); store.RepairProtectedLine(seg.Points); }
@@ -857,6 +920,7 @@ namespace LigniteDesktop
                 bool laid = np != null && np.Count >= 2;
                 if (laid) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
+                InvalidateBeltGradeCache(link);
                 if (store != null) { if (!laid) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, link.Points)); store.RepairProtectedLine(link.Points); store.RepairProtectedLine(seg.Points); }   // the link's grading may have touched the ground at the bench start: the bench is checked again
             }
         }
