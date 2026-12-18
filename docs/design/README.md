@@ -50,6 +50,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [TOLERANCE_BAND_BOOLEAN.md](TOLERANCE_BAND_BOOLEAN.md) | Certified 3-valued tolerance-band / interval-solid booleans (`ToleranceBandBoolean`) via `ExactMeshPartition`, supervaluation + Kleene `K_3` fallback cap, surface-profile scope, and `#2080` dual baseline |
+| [EXACT_MINKOWSKI_SUM.md](EXACT_MINKOWSKI_SUM.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`): Path 1 convex⊕convex (exact integer 3D Quickhull) and Path 2b general⊕convex (coplanar convex patch sweep + `ExactMeshBoolean` union), pre/post-rounding volumes, support & membership oracles |
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |
