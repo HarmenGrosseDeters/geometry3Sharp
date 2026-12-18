@@ -250,13 +250,19 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return fail(MinkowskiStatus.Cancelled, "cancelled after input validation");
 
-            bool convexA = IsExactlyConvex(opA, out ConvexHullResult hullA);
-            if (Cancellation.IsCancellationRequested)
-                return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
+            bool convexA, convexB;
+            ConvexHullResult hullA, hullB;
+            try {
+                convexA = IsExactlyConvex(opA, out hullA);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
 
-            bool convexB = IsExactlyConvex(opB, out ConvexHullResult hullB);
-            if (Cancellation.IsCancellationRequested)
+                convexB = IsExactlyConvex(opB, out hullB);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
+            } catch (OperationCanceledException) {
                 return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
+            }
 
             PhaseMilliseconds["convexity"] = sw.ElapsedMilliseconds;
             sw.Restart();
@@ -354,6 +360,9 @@ namespace g3
             PreRoundingTopology = new DMesh3(mesh, false, MeshComponents.None);
 
             // Check whether rounding exact hull vertices to IEEE-754 double created defects.
+            Counts["rounding_edits"] = 0;
+            Counts["rounding_removed_components"] = 0;
+            Counts["rounding_removed_triangles"] = 0;
             bool clean = IsRoundedMeshClean(mesh);
             if (!clean && SafeRounding) {
                 var repair = new MeshRoundingRepair(mesh) {
@@ -364,7 +373,7 @@ namespace g3
                 Counts["rounding_edits"] = repair.Collapses + repair.Flips + repair.Moves + repair.Zips + repair.VertexRemovals;
                 Counts["rounding_removed_components"] = repair.RemovedComponents;
                 Counts["rounding_removed_triangles"] = repair.RemovedTriangles;
-                clean = repair.IsClean;
+                clean = repair.IsClean && IsRoundedMeshClean(mesh);
                 if (!clean && StrictRounding)
                     return fail(MinkowskiStatus.RoundingNotClean,
                         "rounding repair not clean within MaxDisplacement " + RoundingMaxDisplacement);

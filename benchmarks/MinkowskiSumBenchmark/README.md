@@ -18,7 +18,8 @@ dotnet run -c Release --project benchmarks/MinkowskiSumBenchmark -- --dir <thing
 - `--timeout-sec <S>`: per-run cancellation timeout in seconds (default `60`).
 - `--repair-open`: optional separate stratum repairing open/inverted inputs via `MeshRobustRepair` before running.
 - `--pow2-checks <N>`: number of closed models verified bit-for-bit under `2^-10` and `2^10` scaling (default `3`).
-- `--canaries-only`: run only the procedural canaries (`cube+cube`, `lshape+cube`, `sphere300+ico12`, `sphere300+cube`).
+- `--canaries-only`: run only the procedural canaries (`cube+cube`, `lshape+cube`, `icosphere320+cube`, `sphere300+ico12`, `sphere300+cube`).
+- Note: the benchmark sets `MaxPatchHulls = 20000` (above the library default `4096`) to measure the curved-mesh scaling knee beyond the default budget cap.
 
 ## Results (measured 2026-12-18, Release, `net10.0`, local Thingi10K STLs)
 

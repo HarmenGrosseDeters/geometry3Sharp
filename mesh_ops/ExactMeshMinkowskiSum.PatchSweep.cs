@@ -185,15 +185,18 @@ namespace g3
             ResultExactVertices = rootOp.ResultExactVertices;
 
             DMesh3 finalMesh = rootOp.Result;
-            bool clean = rootOp.RoundingClean && IsRoundedMeshClean(finalMesh);
+            bool clean = (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
             RoundingClean = clean;
             MaxRoundingDrift = maxDrift;
+            if (!clean && StrictRounding)
+                return fail(MinkowskiStatus.RoundingNotClean,
+                    "rounding result not clean within MaxDisplacement " + RoundingMaxDisplacement);
             Result = finalMesh;
             SetRoundedVolume(ComputeExactMeshVolume(finalMesh));
 
             Counts["union_calls"] = unionCalls;
             Counts["tree_levels"] = treeLevels;
-            Counts["union_mode_tree"] = useTree ? 1 : 0;
+            Counts["union_mode_tree"] = (useTree && patchHulls.Count > 1) ? 1 : 0;
             Counts["rounding_edits"] = cumulativeEdits;
             Counts["rounding_removed_components"] = cumulativeRemovedComps;
             Counts["rounding_removed_triangles"] = cumulativeRemovedTris;

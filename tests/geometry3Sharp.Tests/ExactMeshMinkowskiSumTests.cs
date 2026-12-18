@@ -705,6 +705,8 @@ namespace geometry3Sharp.Tests
 
                 if (s.IsExact) {
                     // Bit-for-bit equality after inverse 2^k scaling.
+                    Assert.Equal(baseP1.Counts["exact_orient3d_calls"], op.Counts["exact_orient3d_calls"]);
+                    Assert.Equal(baseP1.Counts["bigint_orient3d_calls"], op.Counts["bigint_orient3d_calls"]);
                     Assert.Equal(baseP1.Result.VertexCount, op.Result.VertexCount);
                     Assert.Equal(baseP1.Result.TriangleCount, op.Result.TriangleCount);
                     double invScale = 1.0 / s.Scale;
@@ -756,6 +758,11 @@ namespace geometry3Sharp.Tests
                             Assert.Equal(BitConverter.DoubleToInt64Bits(vb.y), BitConverter.DoubleToInt64Bits(vs.y));
                             Assert.Equal(BitConverter.DoubleToInt64Bits(vb.z), BitConverter.DoubleToInt64Bits(vs.z));
                         }
+                        foreach (int tid in baseP2.Result.TriangleIndices())
+                            Assert.Equal(baseP2.Result.GetTriangle(tid), op.Result.GetTriangle(tid));
+                        double s3 = s.Scale * s.Scale * s.Scale;
+                        ExactRational expectedVol = baseP2.ExactVolumeRational * RatFromDouble(s3);
+                        Assert.True(op.ExactVolumeRational.Equals(expectedVol), $"{mode} {s.Name}: Path 2b exact volume scaling mismatch");
                     } else {
                         double s3 = s.Scale * s.Scale * s.Scale;
                         double rel = Math.Abs(op.RoundedVolume - baseP2.RoundedVolume * s3) / (baseP2.RoundedVolume * s3);
@@ -796,6 +803,8 @@ namespace geometry3Sharp.Tests
             Assert.True(opP1.Compute(), opP1.Error);
             var opP1Perm = new ExactMeshMinkowskiSum(PermuteMesh(oct, 42), PermuteMesh(cube, 99));
             Assert.True(opP1Perm.Compute(), opP1Perm.Error);
+            Assert.Equal(opP1.Counts["exact_orient3d_calls"], opP1Perm.Counts["exact_orient3d_calls"]);
+            Assert.Equal(opP1.Counts["bigint_orient3d_calls"], opP1Perm.Counts["bigint_orient3d_calls"]);
             Assert.Equal(opP1.Result.VertexCount, opP1Perm.Result.VertexCount);
             Assert.Equal(opP1.Result.TriangleCount, opP1Perm.Result.TriangleCount);
             foreach (int vid in opP1.Result.VertexIndices())
@@ -1110,6 +1119,102 @@ namespace geometry3Sharp.Tests
                 if (prevWork > 0)
                     Assert.True(work <= prevWork * 16, $"sub={sub}: super-quadratic work growth {work} vs {prevWork}");
                 prevWork = work;
+            }
+        }
+
+        [Fact]
+        public void ReviewFindings_RoundingModes_AutoCrossover_AndEdgeCases()
+        {
+            DMesh3 cube = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
+            DMesh3 smallCube = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+            DMesh3 lshape = MakeLShape();
+
+            // F4: Path 1 always populates rounding_edits == 0 when clean.
+            var opP1 = new ExactMeshMinkowskiSum(cube, cube);
+            Assert.True(opP1.Compute(), opP1.Error);
+            Assert.True(opP1.Counts.ContainsKey("rounding_edits"));
+            Assert.Equal(0L, opP1.Counts["rounding_edits"]);
+
+            // F2: Path 2b SafeRounding=false on clean exact output must report RoundingClean=true.
+            var opCleanNoRepair = new ExactMeshMinkowskiSum(lshape, smallCube) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement,
+                SafeRounding = false,
+                StrictRounding = false
+            };
+            Assert.True(opCleanNoRepair.Compute(), opCleanNoRepair.Error);
+            Assert.True(opCleanNoRepair.RoundingClean);
+            AssertCleanWatertightManifold(opCleanNoRepair.Result);
+
+            // F2: Path 1 SafeRounding=false + StrictRounding=true rejects degenerate rounded output.
+            DMesh3 box12 = MakeBox(new Vector3d(1, 1, 1), new Vector3d(2, 2, 2));
+            double eps = ExactPoint3.ScaleB(1.0, -56);
+            DMesh3 tinyTet = MakeTetrahedron(
+                Vector3d.Zero,
+                new Vector3d(eps * 3.0, 0, 0),
+                new Vector3d(0, eps * 5.0, 0),
+                new Vector3d(0, 0, eps * 7.0));
+            var opP1Strict = new ExactMeshMinkowskiSum(box12, tinyTet) {
+                SafeRounding = false,
+                StrictRounding = true
+            };
+            Assert.False(opP1Strict.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, opP1Strict.Status);
+
+            // F2: Path 2b SafeRounding=false + StrictRounding=true rejects unclean rounded output (non-dyadic tiny shift).
+            var opP2Strict = new ExactMeshMinkowskiSum(lshape, tinyTet) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement,
+                SafeRounding = false,
+                StrictRounding = true
+            };
+            Assert.False(opP2Strict.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, opP2Strict.Status);
+
+            // F5: UnionModes.Auto crossover around SingleArrangementPatchLimit (32).
+            var opAutoSmall = new ExactMeshMinkowskiSum(lshape, smallCube) { UnionMode = ExactMeshMinkowskiSum.UnionModes.Auto };
+            Assert.True(opAutoSmall.Compute(), opAutoSmall.Error);
+            Assert.Equal(0L, opAutoSmall.Counts["union_mode_tree"]);
+            Assert.Equal(1L, opAutoSmall.Counts["union_calls"]);
+
+            DMesh3 sphSmall = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 4 }.Generate().MakeDMesh();
+            if (MeshMeasurements.VolumeArea(sphSmall, sphSmall.TriangleIndices(), sphSmall.GetVertex).x < 0)
+                sphSmall.ReverseOrientation();
+            var opAutoLarge = new ExactMeshMinkowskiSum(sphSmall, smallCube) { UnionMode = ExactMeshMinkowskiSum.UnionModes.Auto };
+            Assert.True(opAutoLarge.Compute(), opAutoLarge.Error);
+            Assert.True(opAutoLarge.Counts["patch_count"] > opAutoLarge.SingleArrangementPatchLimit);
+            Assert.Equal(1L, opAutoLarge.Counts["union_mode_tree"]);
+            AssertCleanWatertightManifold(opAutoLarge.Result);
+
+            // F5: Path 2b MaxConvexPointPairs and MaxArrangementPieces budget forwarding.
+            var opP2Pairs = new ExactMeshMinkowskiSum(lshape, smallCube) { MaxConvexPointPairs = 10 };
+            Assert.False(opP2Pairs.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opP2Pairs.Status);
+
+            var opPieces = new ExactMeshMinkowskiSum(lshape, smallCube) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement,
+                MaxArrangementPieces = 1
+            };
+            Assert.False(opPieces.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opPieces.Status);
+
+            // F5: zero-volume double-sided degenerate sheet -> InvalidInput.
+            var sheet = new DMesh3();
+            int s0 = sheet.AppendVertex(new Vector3d(0, 0, 0));
+            int s1 = sheet.AppendVertex(new Vector3d(1, 0, 0));
+            int s2 = sheet.AppendVertex(new Vector3d(0, 1, 0));
+            sheet.AppendTriangle(s0, s1, s2);
+            sheet.AppendTriangle(s0, s2, s1);
+            var opSheet = new ExactMeshMinkowskiSum(sheet, cube);
+            Assert.False(opSheet.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InvalidInput, opSheet.Status);
+
+            // F1: cancellation while checking a convex operand must return Cancelled, never throw OperationCanceledException.
+            DMesh3 denseConvex = MakeConvexIcosphere(1.0, 3);
+            using (var cts = new CancellationTokenSource()) {
+                var opCancel = new ExactMeshMinkowskiSum(denseConvex, cube) { Cancellation = cts.Token };
+                cts.CancelAfter(1);
+                bool ok = opCancel.Compute();
+                if (!ok)
+                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
             }
         }
     }

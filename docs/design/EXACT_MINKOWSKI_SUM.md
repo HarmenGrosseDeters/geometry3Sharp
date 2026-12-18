@@ -55,10 +55,10 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 - Decompose every referenced coordinate via `ExactPoint3.Decompose(v, out m, out e)` onto the shared integer grid $2^{e_{\min}}$, storing exact `BigInteger` coordinates `Int3`.
 - Center each mesh separately by integer shift `cA = (minA + maxA) >> 1`, `cB = (minB + maxB) >> 1`, so local coordinates stay small even at UTM offsets (`632117.25, 5712043.5, 113.75`). World coordinates of `a_local + b_local` equal `(a_local + b_local + cA + cB) * 2^eMin` **exactly**.
 - **Scale bit-identity under `(A, B) -> (2^k A, 2^k B)`:** `eMin` shifts by `+k`; all integer coordinates, centers, `Orient3d` decisions, patch partitions, Morton keys, and exact rational volume numerators/denominators are **identical** (`V` scales by `2^(3k)`), and every rounded output coordinate scales bit-for-bit by `2^k`.
-- **Bounded operand bit length:** every finite IEEE-754 `double` decomposes into `m * 2^e` with `|m| < 2^53` and `e` in `[-1074, 971]`, so any non-overflowing input grid integer is bounded to `<= 2098` bits (Class 14 operand-size bound). Sums whose rounded `double` coordinate overflows finite range fail cleanly with `InvalidInput`.
+- **Bounded operand bit length:** every finite IEEE-754 `double` decomposes into `m * 2^e` with `|m| < 2^53` and `e` in `[-1074, 971]`, so any non-overflowing input grid integer is bounded to `<= 2098` bits (`<= 2099` local, `<= 2100` summed, `<= ~6305` bits in `Det3` intermediates; Class 14 `O(1)` operand-size bound). Sums whose rounded `double` coordinate overflows finite range fail cleanly with `InvalidInput`.
 
 ### 3.2 Input Topology & Exact Convexity Check
-- Require each operand to be closed in the winding sense (`ExactMeshBoolean.IsWindingClosed`) and consistently outward oriented (checked on welded edges; inconsistently oriented meshes return `InconsistentOrientation`).
+- Require each operand to be closed (even undirected edge valence) and consistently outward oriented via a welded half-edge balance check on `GridMesh` in `PrepareOperand` (inconsistently oriented meshes return `InconsistentOrientation`).
 - Note: a consistently inverted closed mesh (`vol6 < 0`) is rejected as `InconsistentOrientation` rather than silently producing an empty sum.
 - **Exact convexity test (`IsExactlyConvex`)** on a closed, positively oriented mesh `M`:
   1. Fast exact reject: build welded undirected edge table (using `EdgeKeyComparer.Instance`). Reject if any edge does not have valence 2 (counting opposite directed half-edges) or if any adjacent pair `(a, b, c)`, `(b, a, d)` is strictly reflex (`Orient3d(a, b, c, d) > 0`).
@@ -96,7 +96,7 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 - **Exact union (`UnionModes`):**
   - `SingleArrangement`: concatenate all `H_k` into one mesh (distinct vertex IDs per hull so no non-manifold edges) and run one `ExactMeshBoolean(G0, hullsMesh, Union)` with `ComputeExactVertices = true` and `RecordCertificate = true`. Compute pre-rounding `ExactVolume` from `(CertificateAssembled, ResultExactVertices)` **before** `SafeRounding`, and `RoundedVolume` from `Result` **after** `SafeRounding`.
   - `HierarchicalTree`: compute exact 30-bit 3D Morton code (10 bits per axis) for each hull center relative to the exact integer bounding box of all hull centers (100% `2^k`-scale bit-identical; tie-break by canonical patch index). Sort hulls by Morton code and union in balanced batches of size `TreeGroupSize` (always `SafeRounding = true` on intermediate levels so every child input is clean and closed), then merge pairs level-by-level until one `H_union` remains, finishing with `ExactMeshBoolean(G0, H_union, Union)` capturing `(CertificateAssembled, ResultExactVertices)`.
-  - `HasSingleExactVolume` is `true` **only** when `ExactInputsToUnion == true` and only one union call executed (`union_calls == 1`, or Path 1).
+  - `HasSingleExactVolume` is `true` on Path 1 (Quickhull runs in exact `BigInteger` before rounding), and on Path 2b only when `ExactInputsToUnion == true` and `union_calls == 1`.
   - Default `UnionModes.Auto`: calibrated by the local Thingi10K A/B benchmark in `benchmarks/MinkowskiSumBenchmark/README.md`.
 
 ---
@@ -109,15 +109,15 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 |---|---|
 | `ExactVolumeNumerator / ExactVolumeDenominator`, `ExactVolume` | Exact rational volume of the **pre-rounding** result (Path 1: exact integer hull; Path 2b: `CertificateAssembled` + `ResultExactVertices` before `SafeRounding`). |
 | `RoundedVolumeNumerator / RoundedVolumeDenominator`, `RoundedVolume` | Exact rational volume of the **post-rounding** `DMesh3 Result`. |
-| `HasSingleExactVolume` | `true` iff no intermediate rounding occurred (`ExactInputsToUnion` and at most one exact union call). |
+| `HasSingleExactVolume` | `true` on Path 1 (exact integer hull before rounding), and on Path 2b iff `ExactInputsToUnion == true` and only one exact union call ran. |
 | `RoundingVolumeDifference`, `RoundingVolumeRelativeDifference` | `|RoundedVolume - ExactVolume|` and `|RoundedVolume - ExactVolume| / ExactVolume`. |
 | `MaxRoundingDrift` | Maximum vertex drift reported by `MeshRoundingRepair` (0 if no repair edits ran). |
 
 **Pre-registered bound on `|V_rounded - V_exact|`:**
 - Path 1 when every `a + b` is exact in IEEE-754 `double`: `|V_rounded - V_exact| == 0`.
-- Path 1 with rounding to `double` (no repair edits): `|V_rounded - V_exact| <= 2 * Area(R) * ulp(max|v|)`.
-- Path 2b `SingleArrangement`: `|V_rounded - V_exact| <= Area(R) * max(MaxRoundingDrift, 4 * ulp(max|v|)) + V_removed`, and relative difference `<= 1e-3` on non-sliver outputs with default `RoundingMaxDisplacement = 1e-5`.
-- Path 2b `HierarchicalTree` (depth `L`): `|V_tree - V_single| / V_single <= 1e-3` (bounded by cumulative per-level drift `L * Area(R) * MaxDrift / V`).
+- Path 1 with rounding to `double` (no repair edits): first-order estimate `~2 * Area(R) * ulp(max|v|)` (neglecting `O(ulp^2)` quadratic/cubic Steiner terms).
+- Path 2b `SingleArrangement`: first-order bound `Area(R) * max(MaxRoundingDrift, 4 * ulp(max|v|))` plus any removed-component volume (`Counts["rounding_removed_components"]`); relative difference targets `<= 1e-3` on non-sliver outputs with `RoundingMaxDisplacement = 1e-5` (thin shells with high `Area * diag / V` can exceed `1e-3` because `MaxDisplacement` scales with `diag(R)`).
+- Path 2b `HierarchicalTree` (depth `L`): `|V_tree - V_single| / V_single <= 1e-3` (cumulative per-level drift estimate `L * Area(R) * RoundingMaxDisplacement * diag(R) / V`).
 - When `HasSingleExactVolume == false`, `ExactVolume` is the pre-rounding exact volume of the **root union step**, not the unrounded Minkowski sum of the original operands.
 - On general real-world STLs whose coordinates span wide binary exponents, `a + b` commonly exceeds 53 significand bits, so `ExactInputsToUnion == false` is normal and expected.
 
