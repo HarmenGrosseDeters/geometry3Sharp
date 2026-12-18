@@ -427,7 +427,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, r1);
             Assert.Equal(1, near.UndercutRefusalsByBelt["Nahband"]);
             var far = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            far.ProtectLine(new List<Vector2> { new Vector2(592f, 500f), new Vector2(610f, 500f) }, "Fernband");   // 92 m or more from the stand: the batter (0.8 over 30 m) has reached the ground at 87.5 m
+            far.ProtectLine(new List<Vector2> { new Vector2(577f, 500f), new Vector2(586f, 500f) }, "Fernband");   // 77 to 86 m from the stand: the batter (0.8 from 50 m) is at or above the ground there (ground reached at 75 m), so nothing is undercut
             far.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r2);
             Assert.Equal(0, far.UndercutRefusals);
             Assert.True(r2 > 100.0, $"removed {r2}");
