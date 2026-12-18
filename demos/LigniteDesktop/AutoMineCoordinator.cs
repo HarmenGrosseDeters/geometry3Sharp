@@ -211,8 +211,6 @@ namespace LigniteDesktop
         public double LastStripBankM3 => _lastStripVol;
         /// <summary> simulated seconds this machine waited for its dig budget to cover the narrowest strip of a deep sector (a deep sector cut: no debt, I5) </summary>
         public double WaitingForBudgetSeconds { get; private set; }
-        /// <summary> dig budget (bank m3) the wheel has accumulated and not yet used (negative: none; infinite: unlimited) </summary>
-        public double DigBudgetBankM3 => _digBudgetBankM3;
         double _lastCapBankPerSec;
         int _slicesSinceBeltShift;
         bool _terracesInitialized;

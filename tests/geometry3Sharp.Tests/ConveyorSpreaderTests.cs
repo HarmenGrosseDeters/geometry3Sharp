@@ -261,7 +261,7 @@ namespace geometry3Sharp.Tests
             var face = net.ResolveFaceSegment("e");
             face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
             var touched = new HashSet<int>();
-            for (int i = 0; i < 300; ++i) unit.Step(1f, 0.05f, store, net, touched);   // five time constants: the take-off estimate starts at the belt's rated flow
+            for (int i = 0; i < 400; ++i) unit.Step(1f, 0.05f, store, net, touched);   // six time constants (the first strips wait for the dig budget, so the take-off estimate converges later): the take-off estimate starts at the belt's rated flow
             // a throttle of zero is a stop by the belt: booked as blocked, although the interlock (buffer full) has not fired yet
             // (it learns that within its time constant, so a belt that stops at once still fills the buffer: the stop comes no later than the interlock's)
             if (throttle) { Assert.Equal(0.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream && unit.BlockedSeconds > 0.0); Assert.True(face.QueueBankM3 <= face.BufferBankM3 + unit.MaxStripBankM3 + 1e-9, $"{face.QueueBankM3}"); }
