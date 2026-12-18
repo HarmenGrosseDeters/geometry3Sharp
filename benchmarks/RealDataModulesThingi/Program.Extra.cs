@@ -140,7 +140,7 @@ static partial class Program
                 row[pre + "mo_ms_whole"] = sw.ElapsedMilliseconds;
                 ReduceJudge(input, moMesh, diag, pre + "mo_");
                 // our Reducer at the size meshoptimizer reached (same size, same input)
-                foreach (var (name, safe, minq) in new[] { ("red", false, 0.0), ("redsafe", true, 0.0), ("redq1", false, 0.1), ("redq3", false, 0.3) }) {
+                foreach (var (name, safe, minq) in new[] { ("red", false, 0.0), ("redsafe", true, 0.0), ("redq6", false, 1e-6), ("redq4", false, 1e-4), ("redq2", false, 1e-2), ("redsq4", true, 1e-4), ("redsq2", true, 1e-2), ("redsq1", true, 0.1) }) {
                     DMesh3 m = new DMesh3(input);
                     var swr = Stopwatch.StartNew();
                     var red = new Reducer(m) { PreventSelfIntersections = safe, MinCollapseTriangleQuality = minq };
