@@ -31,3 +31,20 @@ with tempfile.TemporaryDirectory() as wd:
         print("far: dist_out/d %.3f  unsigned_in/d %.4f  winding_in %.3f  winding_out %.3f  tri_area/median %.3g" % (dist_out[k], unsigned[k], wn[k], wn_out[k], area[Ik[k]] / np.median(area)))
     near = dist_out <= 0.5
     print("near points: winding_in min/max", wn[near].min() if near.any() else None, wn[near].max() if near.any() else None)
+    print("--- ray profiles of the 3 farthest points (t in units of d along the face normal)")
+    for k in np.argsort(-dist_out)[:3]:
+        i = np.nonzero(keep)[0][k]
+        print("point", k, "tri", int(idx[i]), "normal", N[i], "ours-sign dot check")
+        for t in (-1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0, 2.0):
+            q = (P[i] + (sd + t * abs(sd)) * N[i])[None, :]
+            print("  t %+.1f: unsigned_in/d %.3f  signed_in/d %.3f  wn_in %.3f  wn_out %.3f  dist_out/d %.3f" % (
+                t, ck.point_distance(q, V0, F0)[0] / abs(sd), ck.signed_distance(q, V0, F0)[0] / abs(sd),
+                igl.winding_number(V0, F0, q)[0], igl.winding_number(V, F, q)[0], ck.point_distance(q, V, F)[0] / abs(sd)))
+    rng = np.random.default_rng(5)
+    lo, hi = V0.min(axis=0) - abs(sd), V0.max(axis=0) + abs(sd)
+    R = rng.uniform(lo, hi, (20000, 3))
+    w = np.asarray(igl.winding_number(V0, F0, R)); wo = np.asarray(igl.winding_number(V, F, R))
+    print("input winding at random points: share |w|<0.01 %.3f, share |w-1|<0.01 %.3f, other %.3f" % ((abs(w) < .01).mean(), (abs(w - 1) < .01).mean(), 1 - (abs(w) < .01).mean() - (abs(w - 1) < .01).mean()))
+    u = np.asarray(ck.point_distance(R, V0, F0)) / abs(sd)
+    print("random points with winding_in 0, unsigned_in > 1.05 d, but winding_out 1:", int(((abs(w) < .01) & (u > 1.05) & (abs(wo - 1) < .01)).sum()), "of", int(((abs(w) < .01) & (u > 1.05)).sum()))
+    print("random points with winding_in 1 (inside) and winding_out 0:", int(((abs(w - 1) < .01) & (abs(wo) < .01)).sum()))
