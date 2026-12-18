@@ -121,7 +121,7 @@ compute_once():
 
 **Decisions and dropped ideas**
 
-- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, 21 vs 29 without a budget stop; canonical did not reduce them). Corpus A/B [run] (run 49410707886, PR 2828 body): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s (file order) to a `BudgetExceeded` refusal after about 20 s (canonical order, PR 2828).
+- Canonical input order is the default (owner, 2026-12-14): it removes the numbering dependence, not the frame dependence ([run] #2764 comment 7804811908: 59 vs 49 total flips, 21 vs 29 without a budget stop; canonical did not reduce them). Corpus A/B [run] (run 49410707886, a comment on PR 2828): 34 vs 32.67 not-ok of 320 (+0.4 point); 4 cases refused only in canonical. Accepted cost (owner): the 128-slice needle cone of #2842 went from 1.2 s in file order to a `BudgetExceeded` refusal after about 17 s in canonical order ([run] #2842 body; a comment on #2842 says about 20 s and gives the 1.2 s).
 - Dropped: a shift by the box midpoint without the exactness test (it rounded the input into folds at UTM coordinates, #2214).
 
 ---
@@ -392,7 +392,7 @@ else:            record point ids before unscaling; unscale; check for new false
 
 | Problem | Phase | What the document shows |
 |---|---|---|
-| #2979 terrain block refused (7920 and 3024 triangles) | P2 and P4 | 7920: one degenerate triangle is left (P4), rescued by the retry at 56 s ([run] 7816624651). 3024: the exact union keeps a double-sided membrane on wedge, prism and corner faces (P2); P4 ends clean, so the retry cannot act, and P5 refuses. It lies on an interior grid line; the wall faces are exact. Cause not understood (#2979 comments 7818622864, 7820852425, 7820908067). |
+| #2979 terrain block refused (7920 and 3024 triangles) | P2 and P4 | 7920: one degenerate triangle is left (P4), rescued by the retry at 56 s ([run] #2979 comment 7816624651). 3024: the exact union keeps a double-sided membrane on wedge, prism and corner faces (P2); P4 ends clean, so the retry cannot act, and P5 refuses. It lies on an interior grid line; the wall faces are exact. Cause not understood (#2979 comments 7818622864, 7820852425, 7820908067). |
 | #2640 result vertex below `0.9 d` (closed 2026-12-17, folded into #2363) | P2, checked in P5 | A P2 defect, not a rounding case: the same vertices appear with `SafeRounding` off, and with the per-plane rule off. In the provenance run only wedge triangles met at the `0 d` vertex and no corner polyhedron triangle was emitted. The classes known from P2: caps that differ in triangulation (#2579, fixed for collinear creases), clip planes that cut one wedge's cap only. |
 | #2641 retry as default | P4 | The retry only acts on a refusal, so it cannot change a success; a default flip needs a mesh hash of the successes on a runner corpus (the earlier check compared triangle counts), the oracle on rescued results and a memory measurement (the pre-repair copy is kept for every boolean). |
 
