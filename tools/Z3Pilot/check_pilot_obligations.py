@@ -15,10 +15,23 @@ def normalize(text):
     return re.sub(r'\s+|//[^\n]*', '', text)
 
 
+# MeshAlphaWrap partials in the order of the original single file, so spans that cross a file boundary keep their digest
+PARTIAL_ORDER = {f'MeshAlphaWrap.{n}.cs': i for i, n in enumerate(('Setup', 'Carving', 'Geometry', 'Refinement', 'Pockets', 'Manifold', 'Extract'))}
+
+
 def read_source(path, root=ROOT):
-    """the text of a library file; ExactMeshBoolean.cs is split into partial files (mesh_ops/ExactMeshBoolean.*.cs), read as one text"""
-    if str(path) == 'mesh_ops/ExactMeshBoolean.cs':
-        files = [root / path] + sorted((root / 'mesh_ops').glob('ExactMeshBoolean.*.cs'))
+    """the text of a library file; ExactMeshBoolean.cs and MeshAlphaWrap.cs are split into partial files (mesh_ops/<Name>.*.cs), read as one text"""
+    if str(path) in ('mesh_ops/ExactMeshBoolean.cs', 'mesh_ops/MeshAlphaWrap.cs'):
+        stem = Path(str(path)).stem
+        parts = sorted((root / 'mesh_ops').glob(stem + '.*.cs'), key=lambda f: (PARTIAL_ORDER.get(f.name, 0), f.name))
+        if stem == 'MeshAlphaWrap':
+            # drop the usings/namespace/class wrapper of every file so a span that crosses a file boundary keeps its digest
+            bodies = [f.read_text(encoding='utf-8-sig').split('\n') for f in [root / path] + parts]
+            lines = bodies[0][:-3]
+            for b in bodies[1:]:
+                lines += b[12:-3]
+            return '\n'.join(lines + ['    }', '}', ''])
+        files = [root / path] + parts
         return '\n'.join(f.read_text(encoding='utf-8-sig') for f in files)
     return (root / path).read_text(encoding='utf-8-sig')
 
