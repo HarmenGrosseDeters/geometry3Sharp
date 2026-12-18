@@ -13,12 +13,12 @@ namespace geometry3Sharp.Tests
     public class MeshMiteredOffsetTests_WedgeWallBehindPrism
     {
         // a convex wedge along an edge (pa, pb) with unit normals n1, n2, clipped by a plane that cuts both walls; the points of wall `o` that the clip created
-        static (MeshMiteredOffset.ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k) ClippedWedge(Random rng, bool fix)
+        static (MeshMiteredOffset.ConvexPolyhedron poly, Vector3d[] ptsA, Vector3d[] ptsB, int k) ClippedWedge(Random rng, bool fix, double scale = 1.0)
         {
             double x0 = 0.75 + rng.NextDouble() * 0.25;
-            var pa = new Vector3d(x0, rng.NextDouble() - 0.5, 0.2 + rng.NextDouble() * 0.05);
-            var pb = new Vector3d(x0, pa.y + 0.04 + rng.NextDouble() * 0.01, pa.z - rng.NextDouble() * 1e-3);
-            double d = 0.0039;
+            var pa = scale * new Vector3d(x0, rng.NextDouble() - 0.5, 0.2 + rng.NextDouble() * 0.05);
+            var pb = new Vector3d(pa.x, pa.y + scale * (0.04 + rng.NextDouble() * 0.01), pa.z - scale * rng.NextDouble() * 1e-3);
+            double d = 0.0039 * scale;
             Vector3d n1 = new Vector3d(0.02 * (rng.NextDouble() - 0.5), 0.02 * (rng.NextDouble() - 0.5), 1.0).Normalized;
             double side = rng.Next(2) == 0 ? 1.0 : -1.0; // the wedge on either side of the wall plane: either diagonal of the wall quad is the one that matters
             Vector3d n2 = new Vector3d(side, 0.01 * (rng.NextDouble() - 0.5), 0.05 * rng.NextDouble()).Normalized;
@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
             // a clip plane that cuts the wedge near the middle of both walls, tilted a little
             Vector3d cn = new Vector3d(0.5 * (rng.NextDouble() - 0.5), 0.5 * (rng.NextDouble() - 0.5), 1.0).Normalized;
             Vector3d mid = ptsA[1] + (ptsB[3] - ptsA[1]) * (0.1 + 0.8 * rng.NextDouble());
-            poly.Clip(cn, cn.Dot(mid), 1e-15);
+            poly.Clip(cn, cn.Dot(mid), 1e-15 * scale);
             if (fix) MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k);
             return (poly, ptsA, ptsB, k);
         }
@@ -220,7 +220,7 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // 14 x 14 cells of 100 m, Outward 2 m: on master the offset is refused (a vertex of the result at 0.03 d from the input, the hinge crack between a clipped wedge wall and a prism wall);
+        // 14 x 14 cells of 100 m, Outward 2 m: on master the offset is refused (a vertex of the result at 0 d from the input, the hinge crack between a clipped wedge wall and a prism wall);
         // with the nudge it is a clean closed solid (about 1 s)
         static MeshMiteredOffset Offset(DMesh3 input, double d)
         {
@@ -272,6 +272,48 @@ namespace geometry3Sharp.Tests
             var first = new DMesh3(again.Result);
             Assert.True(again.Compute());
             Assert.Equal("", Invariance.Difference(first, again.Result));
+        }
+
+        [Theory]
+        [InlineData(10)]
+        [InlineData(-10)]
+        public void ClippedWallPoints_Pow2Scaling_GivesTheScaledPoints(int k)
+        {
+            // the move is homogeneous: its step is relative to the point (max |q| 2^-53), its bound to the wall length, so scaling the whole wedge by 2^k scales the result bit for bit
+            double s = Math.Pow(2, k);
+            int moved = 0;
+            for (int seed = 0; seed < 3000; ++seed) {
+                var a = ClippedWedge(new Random(seed), fix: true);
+                var b = ClippedWedge(new Random(seed), fix: true, scale: s);
+                var c = ClippedWedge(new Random(seed), fix: false);
+                Assert.Equal(a.poly.Verts.Count, b.poly.Verts.Count);
+                for (int i = 0; i < a.poly.Verts.Count; ++i) {
+                    Assert.Equal(s * a.poly.Verts[i], b.poly.Verts[i]);
+                    if (a.poly.Verts[i] != c.poly.Verts[i]) ++moved;
+                }
+            }
+            Assert.True(moved > 0, "no point moved, the test checks nothing");
+        }
+
+        [Fact]
+        public void AFreshBook_GivesTheResultWithoutABook_AndRecordsWhatItMoved()
+        {
+            // a book that holds nothing yet must not change the move; (a map that outlived its compute would give the first wedge another wedge's point)
+            int recorded = 0;
+            for (int seed = 0; seed < 3000; ++seed) {
+                var a = ClippedWedge(new Random(seed), fix: false);
+                var b = ClippedWedge(new Random(seed), fix: false);
+                var book = new MeshMiteredOffset.WedgeClipBook();
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(a.poly, a.ptsA, a.ptsB, a.k);
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(b.poly, b.ptsA, b.ptsB, b.k, book);
+                for (int i = 0; i < a.poly.Verts.Count; ++i) Assert.Equal(a.poly.Verts[i], b.poly.Verts[i]);
+                recorded += book.NudgeMap.Count;
+                var again = ClippedWedge(new Random(seed), fix: false);
+                var fresh = new MeshMiteredOffset.WedgeClipBook();
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(again.poly, again.ptsA, again.ptsB, again.k, fresh);
+                for (int i = 0; i < a.poly.Verts.Count; ++i) Assert.Equal(a.poly.Verts[i], again.poly.Verts[i]);
+            }
+            Assert.True(recorded > 0);
         }
 
         [Fact]
