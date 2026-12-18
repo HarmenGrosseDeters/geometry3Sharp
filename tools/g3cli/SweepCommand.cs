@@ -91,7 +91,7 @@ namespace g3cli
             c.Params.Add(SimplifyFlatRegions());
             c.Params.Add(new Param("track_segments", ParamType.Boolean, "tag output triangles with source segment group ids (0 = start pose, k+1 = segment k; not valid with subtract)") { Default = false });
             c.Params.Add(new Param("batch_segments", ParamType.Integer, "chunk threshold for the balanced merge tree (0 = single arrangement; library default 16)") { Default = 16 });
-            c.Params.Add(new Param("max_pieces", ParamType.Integer, "optional arrangement piece budget forwarded to ExactMeshBoolean.MaxPieces (0 = unlimited)") { Default = 0 });
+            c.Params.Add(new Param("max_pieces", ParamType.Integer, "optional arrangement piece budget forwarded per ExactMeshBoolean call (0 = unlimited; CLI int cap)") { Default = 0 });
             c.Params.Add(new Param("repair_retry_orders", ParamType.Integer, "rounding repair edit-order retries, 0..3 (library default 0)") { Default = 0 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -124,12 +124,21 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'track_segments' cannot be combined with 'subtract'");
 
                 string pathSpec = hasPath ? args.String("path") : null;
-                if (hasPath && pathSpec.StartsWith("@") && SamePath(pathSpec.Substring(1), outputPath))
-                    throw new CommandException(ResultCodes.InvalidArguments, "'path' file and 'output' must not be the same path");
+                if (hasPath && pathSpec.StartsWith("@")) {
+                    string pathFile = pathSpec.Substring(1);
+                    if (string.IsNullOrWhiteSpace(pathFile))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'path' file must not be empty");
+                    if (SafeSamePath(pathFile, outputPath, "path"))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'path' file and 'output' must not be the same path");
+                }
 
                 string subtractPath = hasSubtract ? args.String("subtract") : null;
-                if (hasSubtract && SamePath(subtractPath, outputPath))
-                    throw new CommandException(ResultCodes.InvalidArguments, "'subtract' file and 'output' must not be the same path");
+                if (hasSubtract) {
+                    if (string.IsNullOrWhiteSpace(subtractPath))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'subtract' file must not be empty");
+                    if (SafeSamePath(subtractPath, outputPath, "subtract"))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'subtract' file and 'output' must not be the same path");
+                }
 
                 List<Vector3d> waypoints;
                 if (hasPath) {
@@ -172,6 +181,10 @@ namespace g3cli
                             "sweep cycle failed (" + cycleStatus + "): " + cycleError,
                             new JsonObject() { ["sweep_status"] = ToSnake(cycleStatus.ToString()) });
                     }
+                    if (cycle.TriangleCount == 0)
+                        throw new CommandException(ResultCodes.OperationFailed,
+                            "sweep cycle is empty",
+                            new JsonObject() { ["sweep_status"] = "invalid_input" });
 
                     args.Cancellation.ThrowIfCancellationRequested();
                     var diffOp = new ExactMeshBoolean(workpiece, cycle, ExactMeshBoolean.Operations.Difference) {
@@ -238,6 +251,15 @@ namespace g3cli
                 };
             };
             return c;
+        }
+
+        static bool SafeSamePath(string a, string b, string paramName)
+        {
+            try {
+                return SamePath(a, b);
+            } catch (Exception e) {
+                throw new CommandException(ResultCodes.InvalidArguments, $"'{paramName}': invalid path '{a}': {e.Message}");
+            }
         }
 
         static int CountDistinctSegments(List<Vector3d> waypoints)

@@ -59,7 +59,11 @@ namespace g3
         /// </summary>
         public bool TrackSegmentGroups = false;
 
-        /// <summary> Optional arrangement piece budget forwarded to <see cref="ExactMeshBoolean.MaxPieces"/> (0 = unlimited). </summary>
+        /// <summary>
+        /// Optional arrangement piece budget forwarded per <see cref="ExactMeshBoolean"/> call (0 = unlimited). In batched
+        /// mode each chunk and merge call receives this limit independently; <see cref="BuildExactSweepCycle"/> applies it
+        /// only to the tool pre-check and self-overlap resolve calls.
+        /// </summary>
         public long MaxPieces = 0;
 
         /// <summary>

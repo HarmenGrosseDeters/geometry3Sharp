@@ -495,9 +495,11 @@ namespace geometry3Sharp.Tests
             AssertCleanResult(single.Result);
             AssertCleanResult(batched.Result);
 
-            // Analytical pocket: X in [-0.5, 4.5] (5), Y in [-0.5, 5*0.75 + 0.5 = 4.25] (4.75), Z in [-0.5, 1.5] (2) -> wait: step down from 0 to -0.5 only at last xy!
+            // Layer 1 (z=0): [-0.5, 4.5] x [-0.5, 4.25] x [0, 1.5]; Layer 2 (z=-0.5): [-0.5, 4.5] x [-0.5, 4.25] x [-0.5, 1.0].
+            // Union is the full box [-0.5, 4.5] x [-0.5, 4.25] x [-0.5, 1.5] = 5.0 * 4.75 * 2.0 = 47.5.
             double vs = VolumeOf(single.Result);
             double vb = VolumeOf(batched.Result);
+            Assert.Equal(47.5, vs, 8);
             Assert.Equal(vs, vb, 8);
             Assert.True(Invariance.VertexDistance(single.Result, batched.Result) < 1e-10);
         }
@@ -944,6 +946,105 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute(), op.Error);
             // 12 base + 2*8 (+X prisms) = 28 entries, 20 kept => 4 cancelled pairs (2 base caps + 2 shared +X wall tris)
             Assert.Equal(4, op.CancelledTrianglePairs);
+        }
+
+        [Fact]
+        public void CollapsedWorldCycle_And_StationaryAt1e16_AreRefused()
+        {
+            DMesh3 tool = MakeUnitBox();
+            var moving = new ExactMeshSweptVolume(tool, new[] { new Vector3d(1e16, 0, 0), new Vector3d(1e16, 10, 0) });
+            Assert.Null(moving.BuildExactSweepCycle(out SweepStatus st1, out string err1));
+            Assert.Equal(SweepStatus.InvalidInput, st1);
+            Assert.NotNull(err1);
+            Assert.False(moving.Compute());
+            Assert.Equal(SweepStatus.InvalidInput, moving.Status);
+
+            var stationary = new ExactMeshSweptVolume(tool, new[] { new Vector3d(1e16, 0, 0) });
+            Assert.Null(stationary.BuildExactSweepCycle(out SweepStatus st2, out string err2));
+            Assert.Equal(SweepStatus.InvalidInput, st2);
+            Assert.NotNull(err2);
+            Assert.False(stationary.Compute());
+            Assert.Equal(SweepStatus.InvalidInput, stationary.Status);
+        }
+
+        [Fact]
+        public void MixedExponentUnderflow_IsRefusedAsInvalidInput()
+        {
+            double s = ExactPoint3.ScaleB(1.0, -899);
+            DMesh3 tiny = MakeBox(0, 0, 0, s, s, s);
+            double far = ExactPoint3.ScaleB(1.0, 899);
+            var op = new ExactMeshSweptVolume(tiny, new[] { Vector3d.Zero, new Vector3d(far, 0, 0) });
+            Assert.False(op.Compute());
+            Assert.Equal(SweepStatus.InvalidInput, op.Status);
+            Assert.Null(op.BuildExactSweepCycle(out SweepStatus st, out string err));
+            Assert.Equal(SweepStatus.InvalidInput, st);
+            Assert.NotNull(err);
+        }
+
+        [Fact]
+        public void SafeRoundingOff_And_MixedDegenerateAndUnusedNaN_WorkCleanly()
+        {
+            DMesh3 tool = MakeUnitBox();
+            // Add an unused NaN vertex and a degenerate coincident-vertex triangle
+            tool.AppendVertex(new Vector3d(double.NaN, 1e300, 0));
+            int dv = tool.AppendVertex(new Vector3d(0.5, 0.5, 0.5));
+            tool.AppendTriangle(dv, dv, dv);
+
+            var op = new ExactMeshSweptVolume(tool, new Vector3d(2.0, 0.0, 0.0)) { SafeRounding = false };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(SweepStatus.Success, op.Status);
+            Assert.False(op.RoundingClean);
+            Assert.NotNull(op.Result);
+            Assert.Equal(3.0, VolumeOf(op.Result), 10);
+        }
+
+        [Fact]
+        public void BuildExactSweepCycle_StationarySelfOverlapAndGroups_AreClosed()
+        {
+            DMesh3 tool = MakeBox(0, 0, 0, 1, 1, 1);
+            MeshEditor.Append(tool, MakeBox(0.5, 0, 0, 1.5, 1, 1));
+
+            var stationary = new ExactMeshSweptVolume(tool, new[] { new Vector3d(1, 2, 3) }) { TrackSegmentGroups = true };
+            DMesh3 cycle0 = stationary.BuildExactSweepCycle(out SweepStatus st0, out string err0);
+            Assert.Equal(SweepStatus.Success, st0);
+            Assert.Null(err0);
+            Assert.True(cycle0.TriangleCount > 0);
+            Assert.True(cycle0.HasTriangleGroups);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(cycle0));
+
+            var moving = new ExactMeshSweptVolume(MakeUnitBox(), new[] { Vector3d.Zero, new Vector3d(2, 0, 0), new Vector3d(2, 2, 0) }) {
+                TrackSegmentGroups = true
+            };
+            DMesh3 cycle1 = moving.BuildExactSweepCycle(out SweepStatus st1, out string err1);
+            Assert.Equal(SweepStatus.Success, st1);
+            Assert.Null(err1);
+            Assert.True(cycle1.HasTriangleGroups);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(cycle1));
+            var groups = cycle1.TriangleIndices().Select(t => cycle1.GetTriangleGroup(t)).Distinct().OrderBy(g => g).ToArray();
+            Assert.True(groups.Length >= 2, "expected multiple segment groups in cycle");
+        }
+
+        [Fact]
+        public void BatchedTreeCancellation_StopsMidRun()
+        {
+            DMesh3 tool = MakeUnitBox();
+            var path = new[] {
+                Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(2, 0, 0),
+                new Vector3d(3, 0, 0), new Vector3d(4, 0, 0)
+            };
+            var cts = new CancellationTokenSource();
+            int hookCalls = 0;
+            var op = new ExactMeshSweptVolume(tool, path) {
+                BatchSegments = 1,
+                Cancellation = cts.Token,
+                BooleanCreatedHook = _ => {
+                    if (++hookCalls == 3)
+                        cts.Cancel();
+                }
+            };
+            Assert.False(op.Compute());
+            Assert.Equal(SweepStatus.Cancelled, op.Status);
+            Assert.Null(op.Result);
         }
     }
 }

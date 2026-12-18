@@ -210,5 +210,49 @@ namespace g3cli.Tests
             Assert.Equal("not_closed", S(rOpen["sweep_status"]));
             Assert.False(File.Exists(never));
         }
+
+        [Fact]
+        public void EdgeCases_EmptyPathsBadNumbersAndCollapsedSubtract()
+        {
+            string tool = MakeBoxFile("sw_ec_tool.obj", 0, 0, 0, 1, 1, 1);
+            string stock = MakeBoxFile("sw_ec_stock.obj", -1, -1, -1, 5, 5, 5);
+            string never = m.Path_("sw_ec_never.obj");
+
+            // --path "@" and --subtract "" must return invalid_arguments (not internal_error)
+            var (eAt, rAt) = Run("sweep", tool, never, "--path", "@");
+            AssertError(eAt, rAt, ResultCodes.InvalidArguments);
+            var (eSubEmpty, rSubEmpty) = Run("sweep", tool, never, "--dx", "1", "--subtract", "");
+            AssertError(eSubEmpty, rSubEmpty, ResultCodes.InvalidArguments);
+
+            // Overflow / non-finite / out-of-range / non-numeric JSON coordinates
+            var (e400, r400) = Run("sweep", tool, never, "--path", "[[0,0,0],[1e400,0,0]]");
+            AssertError(e400, r400, ResultCodes.InvalidArguments);
+            var (eNan, rNan) = Run("sweep", tool, never, "--dx", "NaN");
+            AssertError(eNan, rNan, ResultCodes.InvalidArguments);
+            var (eBig, rBig) = Run("sweep", tool, never, "--path", "[[0,0,0],[1e101,0,0]]");
+            AssertError(eBig, rBig, ResultCodes.InvalidArguments);
+            var (eStr, rStr) = Run("sweep", tool, never, "--path", "[[0,0,0],[\"x\",0,0]]");
+            AssertError(eStr, rStr, ResultCodes.InvalidArguments);
+
+            // Exceeding MaxSweepWaypoints (50000)
+            var tooMany = "[" + string.Join(",", Enumerable.Repeat("[0,0,0]", 50001)) + "]";
+            var (eMany, rMany) = Run("sweep", tool, never, "--path", tooMany);
+            AssertError(eMany, rMany, ResultCodes.InvalidArguments);
+
+            // Open workpiece in --subtract mode
+            var openStock = new TrivialBox3Generator() { Box = Box3d.UnitPositive }.Generate().MakeDMesh();
+            openStock.RemoveTriangle(0);
+            string openStockFile = m.Path_("sw_ec_open_stock.obj");
+            StandardMeshWriter.WriteMesh(openStockFile, openStock, WriteOptions.Defaults);
+            var (eOpenSub, rOpenSub) = Run("sweep", tool, never, "--dx", "1", "--subtract", openStockFile);
+            AssertError(eOpenSub, rOpenSub, ResultCodes.OperationFailed);
+            Assert.False(File.Exists(never));
+
+            // Collapsed 1e16 cycle in --subtract mode must fail (not silently copy untouched stock)
+            var (eCol, rCol) = Run("sweep", tool, never, "--path", "[[1e16,0,0],[1e16,10,0]]", "--subtract", stock);
+            AssertError(eCol, rCol, ResultCodes.OperationFailed);
+            Assert.Equal("invalid_input", S(rCol["sweep_status"]));
+            Assert.False(File.Exists(never));
+        }
     }
 }

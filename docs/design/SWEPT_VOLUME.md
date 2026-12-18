@@ -67,10 +67,10 @@ $$6 \operatorname{Vol}(T_1) = 6 \operatorname{Vol}(T_2) = 6 \operatorname{Vol}(T
 In IEEE-754 double arithmetic, computing realized pose vertices $u_k = \operatorname{fl}(u + p_k)$ can introduce up to $0.5\text{ ulp}$ of shear per coordinate between $u_1 - u_0$, $v_1 - v_0$, and $w_1 - w_0$. If the prism is evaluated on the *realized* pose vertices (the exact vertices passed into `ExactMeshArrangement`):
 
 - **Fast path:** If `Orient3d(T_1) > 0 && Orient3d(T_2) > 0 && Orient3d(T_3) > 0`, all three tetrahedra are strictly positively oriented and share their two internal diagonal faces with opposite orientations. Their internal diagonals cancel algebraically, so the union of their 12 faces equals the **8 outer faces** of the prism $P_k(f)$ with winding number $w_{P_k(f)} \in \{0, 1\}$ everywhere (never negative).
-- **1-ULP grazing shear fallback:** If some $T_j$ has `Orient3d(T_j) <= 0` while another has `Orient3d(T_i) > 0`, emit the 4 outward faces $(p, r, q), (p, q, s), (q, r, s), (r, p, s)$ of **only** the individual tetrahedra $T_j$ with `Orient3d(T_j) > 0`. Zero-volume and inverted tetrahedra are never emitted, so every emitted primitive still satisfies $w \in \{0, 1\}$ everywhere.
+- **1-ULP grazing shear fallback:** If some $T_j$ has `Orient3d(T_j) <= 0` while another has `Orient3d(T_i) > 0`, emit the 4 outward faces $(p, r, q), (p, q, s), (q, r, s), (r, p, s)$ of **only** the individual tetrahedra $T_j$ with `Orient3d(T_j) > 0`. Zero-volume and inverted tetrahedra are never emitted, so every emitted primitive remains closed with $w \in \{0, 1\}$ everywhere (never negative); note that on sheared floating-point vertices this guarantees closure and non-negative winding rather than exact containment $M_{k+1} \subseteq S_k$ (cf. §3.4's exact-translation premise).
 - **Trailing faces:** If all three tetrahedra have `Orient3d(T_j) <= 0`, emit nothing for $f$ at step $k$.
 
-*(Note on `even == true` vs `even == false` shared internal faces: for `even == true`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, v_1, w_1)$ in $T_2$ and $(u_0, w_1, v_1)$ in $T_3$. For `even == false`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, w_1, v_1)$ in $T_2$ and $(u_0, v_1, w_1)$ in $T_3$. Both match the exact 8 outer faces listed in the implementation.)*
+*(Note on `even == true` vs `even == false` shared internal faces: for `even == true`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, v_1, w_1)$ in $T_2$ and $(u_0, w_1, v_1)$ in $T_3$. For `even == false`, `EmitTet(u0, w0, v0, w1)` emits $(v_0, u_0, w_1) \equiv (u_0, w_1, v_0)$ and `EmitTet(u0, w1, v0, v1)` emits $(u_0, v_0, w_1)$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, w_1, v_1)$ in $T_2$ and $(u_0, v_1, w_1)$ in $T_3$. Both match the exact 8 outer faces listed in the implementation.)*
 
 ### 3.4 Theorem (Single-2-Cycle Correctness & Void Preservation)
 
@@ -92,7 +92,7 @@ $$C = [M_0] + \sum_{k=0}^{N-1} \sum_{f \in F^+_k} [P_k(f)].$$
 
 ### 3.5 Note on Self-Overlapping Positive Tools
 
-If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before generating prisms. This avoids spurious internal faces on overlapping shank/flute primitives.
+If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before generating prisms. This avoids spurious internal faces on overlapping shank/flute primitives. Note that `count_inside_out` samples one triangle per connected component, so a single self-intersecting closed component that has $w = 0$ outside its sampled triangle but a negative-winding ($w = -1$) lobe elsewhere is resolved by `w > 0` (dropping the negative lobe) rather than refused as `InsideOut`.
 
 ---
 
@@ -105,11 +105,11 @@ To satisfy exact $2^k$ scale invariance and handle UTM coordinates ($\sim 6 \tim
 - Compute per-axis exact origin `originTool` on welded tool vertices and `originPath` on deduplicated waypoints using Knuth TwoDiff (`ExactOriginAxis`, matching `MeshMiteredOffset`): shift axis $c$ by the bounding-box midpoint iff `fl(v[c] - mid) == v[c] - mid` is IEEE-754 exact for every coordinate on that axis, else `0`.
 - Compute `combinedExtent` from the Minkowski sum of the centered tool and path AABBs, derive power-of-two `scaleExp`, and scale both tool vertices and waypoints by `ExactPoint3.ScaleB(..., -scaleExp)`.
 - Canonicalize tool vertex and triangle order (lexicographic `(x, y, z)`, cyclic-min-vertex rotation, lexicographic triangle sort) matching `MeshCanonicalOrder` so vertex/triangle permutations give bit-identical results.
-- Unscale after `ExactMeshBoolean`. When `originTool + originPath != 0` (e.g., UTM), record pre-unscale point IDs, unscale to world coordinates, verify `MeshRobustRepair.NotCleanReason` (shifting into `[2^-100, 2^100]` if needed), and run a strict `MeshRoundingRepair` pass if unscaling created a new false contact or sliver.
+- Unscale after `ExactMeshBoolean`. When `originTool + originPath != 0` (e.g., UTM), record pre-unscale point IDs, unscale to world coordinates, verify `MeshRobustRepair.NotCleanReason` (shifting into `[2^-100, 2^100]` if needed), and run a strict `MeshRoundingRepair` pass (with `MaxDisplacement` capped relative to the tool diagonal) if unscaling created a new false contact or sliver.
 
 ### 4.2 Direct Unrounded Subtraction (CNC & Dig Engine)
 
-`BuildExactSweepCycle()` constructs the cancelled winding-closed 2-cycle directly on realized world vertices `vWorld[i] + p_k` (with the same `Orient3d > 0` 3-tet check on those world vertices, guaranteeing zero unscale inversion). `ToExactMesh()` wraps it in `ExactMesh.FromDMesh(cycle)`.
+`BuildExactSweepCycle()` constructs the cancelled winding-closed 2-cycle directly on realized world vertices `vWorld[i] + p_k` (using rolling $O(V)$ pose buffers and the same `Orient3d > 0` 3-tet check on those world vertices, guaranteeing zero unscale inversion; empty or collapsed cycles are refused). `ToExactMesh()` wraps it in `ExactMesh.FromDMesh(cycle)`.
 
 A CNC simulator or chunked dig engine can then compute `new ExactMeshBoolean(workpieceOrChunk, cycle, Operations.Difference)` (or `workpiece.Difference(sweptExact).Round()`):
 - One arrangement and one final rounding instead of rounding the swept volume and then subtracting it.
@@ -121,7 +121,7 @@ A CNC simulator or chunked dig engine can then compute `new ExactMeshBoolean(wor
 
 For short trajectories (`BatchSegments == 0 || SegmentCount <= BatchSegments`), the whole cancelled 2-cycle runs in a single `ExactMeshBoolean` call (empty second mesh keeps `CellGraphMinMeshes = 2` active, matching `MeshMiteredOffset`).
 
-For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree with an $O(V)$ disjoint-AABB append fast path.
+For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree with an $O(V)$ disjoint-AABB append fast path. `MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve).
 
 ---
 

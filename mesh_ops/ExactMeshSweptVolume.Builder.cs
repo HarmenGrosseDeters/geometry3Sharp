@@ -9,7 +9,6 @@ namespace g3
     {
         static readonly double MinExtent = ExactPoint3.ScaleB(1.0, -900);
         static readonly double MaxExtent = ExactPoint3.ScaleB(1.0, 900);
-        const double CleanDegenerateArea = 1e-12;
 
         void reset_outputs()
         {
@@ -166,6 +165,15 @@ namespace g3
                 return false;
             }
 
+            double maxWorldAbs = Math.Max(
+                Math.Max(Math.Max(Math.Abs(combMinX), Math.Abs(combMaxX)), Math.Max(Math.Abs(combMinY), Math.Abs(combMaxY))),
+                Math.Max(Math.Abs(combMinZ), Math.Abs(combMaxZ)));
+            if (!(toolExtent > ulp_of(maxWorldAbs))) {
+                errStatus = SweepStatus.InvalidInput;
+                errMsg = "tool mesh extent is at or below world-coordinate floating-point resolution";
+                return false;
+            }
+
             return true;
         }
 
@@ -190,8 +198,9 @@ namespace g3
             return a;
         }
 
-        void compute_work_frame(
+        static bool compute_work_frame(
             List<Vector3d> vertsOrig,
+            List<Index3i> trisOrig,
             AxisAlignedBox3d toolBox,
             List<Vector3d> dedupWaypoints,
             AxisAlignedBox3d pathBox,
@@ -200,8 +209,19 @@ namespace g3
             out Vector3d originWorld,
             out int scaleExp,
             out Vector3d[] workVerts,
-            out Vector3d[] workPath)
+            out Vector3d[] workPath,
+            out SweepStatus errStatus,
+            out string errMsg)
         {
+            originTool = Vector3d.Zero;
+            originPath = Vector3d.Zero;
+            originWorld = Vector3d.Zero;
+            scaleExp = 0;
+            workVerts = null;
+            workPath = null;
+            errStatus = SweepStatus.Success;
+            errMsg = null;
+
             double tx = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 0, toolBox.Min.x, toolBox.Max.x);
             double ty = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 1, toolBox.Min.y, toolBox.Max.y);
             double tz = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 2, toolBox.Min.z, toolBox.Max.z);
@@ -226,17 +246,30 @@ namespace g3
             double minPz = pathBox.Min.z - opz, maxPz = pathBox.Max.z - opz;
 
             double extent = Math.Max(
-                (maxTx + maxPx) - (minTx + minPx),
-                Math.Max((maxTy + maxPy) - (minTy + minPy), (maxTz + maxPz) - (minTz + minPz)));
+                (maxTx - minTx) + (maxPx - minPx),
+                Math.Max((maxTy - minTy) + (maxPy - minPy), (maxTz - minTz) + (maxPz - minPz)));
+            if (!(extent > 0.0) || !MathUtil.IsFinite(extent)) {
+                errStatus = SweepStatus.InvalidInput;
+                errMsg = "work-frame extent is zero or non-finite";
+                return false;
+            }
             scaleExp = pow2_exp(extent);
 
             workVerts = new Vector3d[vertsOrig.Count];
             for (int i = 0; i < vertsOrig.Count; ++i)
                 workVerts[i] = scale_vec(vertsOrig[i] - originTool, -scaleExp);
 
+            if (!has_non_degenerate_tri(workVerts, trisOrig)) {
+                errStatus = SweepStatus.InvalidInput;
+                errMsg = "tool mesh collapsed to degenerate triangles after work-frame scaling (mixed-exponent underflow)";
+                return false;
+            }
+
             workPath = new Vector3d[dedupWaypoints.Count];
             for (int i = 0; i < dedupWaypoints.Count; ++i)
                 workPath[i] = scale_vec(dedupWaypoints[i] - originPath, -scaleExp);
+
+            return true;
         }
 
         bool prepare_work_tool(
@@ -366,8 +399,9 @@ namespace g3
             int scaleExp;
             Vector3d[] workVerts;
             Vector3d[] workPath;
-            compute_work_frame(vertsOrig, toolBox, dedupWaypoints, pathBox,
-                out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath);
+            if (!compute_work_frame(vertsOrig, trisOrig, toolBox, dedupWaypoints, pathBox,
+                out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath, out valStatus, out valErr))
+                return fail(valStatus, valErr);
 
             bool toolWasResolved;
             SweepStatus prepStatus;
@@ -399,7 +433,7 @@ namespace g3
                 booleanRoundingClean = op.RoundingClean;
             } else {
                 UsedBatchedTree = true;
-                int estChunks = (SegmentCount + BatchSegments - 1) / BatchSegments;
+                int estChunks = 1 + (SegmentCount - 1) / BatchSegments;
                 var chunkSolids = new List<DMesh3>(estChunks);
                 var chunkClean = new List<bool>(estChunks);
                 for (int s0 = 0; s0 < SegmentCount; s0 += BatchSegments) {
@@ -446,6 +480,8 @@ namespace g3
                 }
                 if (!unscale_mesh(res, originWorld, scaleExp))
                     return fail(SweepStatus.Failed, "unscaled coordinates overflowed double range");
+                if (!has_non_degenerate_tri(res))
+                    return fail(SweepStatus.Failed, "unscaled result collapsed to degenerate triangles");
             } else {
                 Dictionary<int, int> prePointIds = SafeRounding ? build_point_ids(res) : null;
                 if (!unscale_mesh(res, originWorld, scaleExp))
@@ -466,11 +502,16 @@ namespace g3
                     if (hasNewFalseContact || (reason != "" && !pureContacts)) {
                         if (is_cancelled())
                             return fail(SweepStatus.Cancelled, "cancelled before world-coordinate rounding repair");
+                        double checkDiag = safe_box_diag(checkMesh.CachedBounds);
+                        double toolDiagCheck = ExactPoint3.ScaleB(safe_box_diag(toolBox), -checkShift);
+                        double worldMaxDisp = (checkDiag > 0.0 && MathUtil.IsFinite(toolDiagCheck) && toolDiagCheck > 0.0)
+                            ? Math.Min(1e-5, 1e-3 * toolDiagCheck / checkDiag)
+                            : 1e-5;
                         var repair = new MeshRoundingRepair(checkMesh) {
                             SharedPositionsTouch = true,
                             UlpFactor = 0,
                             AbsoluteTolerance = 0,
-                            MaxDisplacement = 1e-5,
+                            MaxDisplacement = worldMaxDisp,
                             PointIdF = vid => prePointIds.TryGetValue(vid, out int pid) ? pid : -1
                         };
                         worldRepairOk = repair.Apply();
@@ -495,6 +536,8 @@ namespace g3
                     Contacts = count_contacts(res);
                     RoundingClean = booleanRoundingClean && worldRepairOk && (reason == "" || pureContacts);
                 } else {
+                    if (!has_non_degenerate_tri(res))
+                        return fail(SweepStatus.Failed, "unscaled result collapsed to degenerate triangles");
                     Contacts = count_contacts(res);
                     RoundingClean = false;
                 }
@@ -516,12 +559,16 @@ namespace g3
             if (!validate_and_collect(out vertsOrig, out trisOrig, out toolBox, out dedupWaypoints, out pathBox, out status, out error))
                 return null;
 
+            Vector3d[] origVertsSnapshot = vertsOrig.ToArray();
+            var origTrisSnapshot = new List<Index3i>(trisOrig);
+
             Vector3d originTool, originPath, originWorld;
             int scaleExp;
             Vector3d[] workVerts;
             Vector3d[] workPath;
-            compute_work_frame(vertsOrig, toolBox, dedupWaypoints, pathBox,
-                out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath);
+            if (!compute_work_frame(vertsOrig, trisOrig, toolBox, dedupWaypoints, pathBox,
+                out originTool, out originPath, out originWorld, out scaleExp, out workVerts, out workPath, out status, out error))
+                return null;
 
             bool toolWasResolved;
             if (!prepare_work_tool(ref workVerts, ref trisOrig, out toolWasResolved, out status, out error))
@@ -540,26 +587,24 @@ namespace g3
                     worldVerts[i] = p;
                 }
             } else {
-                // Re-extract canonicalized unshifted tool vertices so world coordinates stay bit-exact without round-trip scaling.
-                List<Index3i> canonicalTris;
-                Vector3d[] canonicalVerts;
-                reextract_original_canonical(toolBox, out canonicalVerts, out canonicalTris);
-                worldVerts = canonicalVerts;
-                trisOrig = canonicalTris;
+                // Canonicalize the validated snapshot so world coordinates stay bit-exact without round-trip scaling.
+                canonicalize_input_order(ref origVertsSnapshot, ref origTrisSnapshot);
+                worldVerts = origVertsSnapshot;
+                trisOrig = origTrisSnapshot;
+            }
+
+            // O(V + K) finiteness check via AABB monotonicity of IEEE-754 addition.
+            AxisAlignedBox3d worldBox = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < worldVerts.Length; ++i)
+                worldBox.Contain(worldVerts[i]);
+            if (!MathUtil.IsFinite(worldBox.Min.x + pathBox.Min.x) || !MathUtil.IsFinite(worldBox.Min.y + pathBox.Min.y) || !MathUtil.IsFinite(worldBox.Min.z + pathBox.Min.z)
+                || !MathUtil.IsFinite(worldBox.Max.x + pathBox.Max.x) || !MathUtil.IsFinite(worldBox.Max.y + pathBox.Max.y) || !MathUtil.IsFinite(worldBox.Max.z + pathBox.Max.z)) {
+                status = SweepStatus.InvalidInput;
+                error = "swept vertex coordinates overflow double range";
+                return null;
             }
 
             Vector3d[] pathArr = dedupWaypoints.ToArray();
-            for (int k = 0; k < pathArr.Length; ++k) {
-                for (int i = 0; i < worldVerts.Length; ++i) {
-                    Vector3d shifted = worldVerts[i] + pathArr[k];
-                    if (!MathUtil.IsFinite(shifted.x) || !MathUtil.IsFinite(shifted.y) || !MathUtil.IsFinite(shifted.z)) {
-                        status = SweepStatus.InvalidInput;
-                        error = "swept vertex coordinates overflow double range";
-                        return null;
-                    }
-                }
-            }
-
             int segCount = pathArr.Length - 1;
             DMesh3 cycle;
             if (segCount == 0) {
@@ -571,6 +616,12 @@ namespace g3
                     return null;
             }
 
+            if (cycle.TriangleCount == 0 || !has_non_degenerate_tri(cycle)) {
+                status = SweepStatus.InvalidInput;
+                error = "constructed sweep 2-cycle is empty or collapsed to degenerate triangles";
+                return null;
+            }
+
             if (!ExactMeshBoolean.IsWindingClosed(cycle)) {
                 status = SweepStatus.Failed;
                 error = "constructed sweep 2-cycle is not winding-closed";
@@ -580,29 +631,6 @@ namespace g3
             status = SweepStatus.Success;
             error = null;
             return cycle;
-        }
-
-        void reextract_original_canonical(AxisAlignedBox3d toolBox, out Vector3d[] outVerts, out List<Index3i> outTris)
-        {
-            var posToIdx = new Dictionary<ExactPosKey, int>(Tool.VertexCount);
-            var vList = new List<Vector3d>(Tool.VertexCount);
-            var tList = new List<Index3i>(Tool.TriangleCount);
-            AxisAlignedBox3d dummy = toolBox;
-            foreach (int tid in Tool.TriangleIndices()) {
-                Index3i t = Tool.GetTriangle(tid);
-                Vector3d ca = canon_pos(Tool.GetVertex(t.a));
-                Vector3d cb = canon_pos(Tool.GetVertex(t.b));
-                Vector3d cc = canon_pos(Tool.GetVertex(t.c));
-                if (exact_vec_eq(ca, cb) || exact_vec_eq(cb, cc) || exact_vec_eq(cc, ca))
-                    continue;
-                int ia = map_vert_pos(ca, posToIdx, vList, ref dummy);
-                int ib = map_vert_pos(cb, posToIdx, vList, ref dummy);
-                int ic = map_vert_pos(cc, posToIdx, vList, ref dummy);
-                tList.Add(new Index3i(ia, ib, ic));
-            }
-            outVerts = vList.ToArray();
-            outTris = tList;
-            canonicalize_input_order(ref outVerts, ref outTris);
         }
 
         ExactMeshBoolean run_union_boolean(DMesh3 meshA, DMesh3 meshB, bool preserveGroups)
@@ -729,14 +757,11 @@ namespace g3
             int steps = segEnd - segStart;
             int nv = verts.Length;
             int nt = tris.Count;
-            var poses = new Vector3d[steps + 1][];
-            for (int r = 0; r <= steps; ++r) {
-                Vector3d offset = path[segStart + r];
-                var pv = new Vector3d[nv];
-                for (int i = 0; i < nv; ++i)
-                    pv[i] = canon_pos(verts[i] + offset);
-                poses[r] = pv;
-            }
+            var p0 = new Vector3d[nv];
+            var p1 = new Vector3d[nv];
+            Vector3d startOffset = path[segStart];
+            for (int i = 0; i < nv; ++i)
+                p0[i] = canon_pos(verts[i] + startOffset);
 
             bool trackGroups = TrackSegmentGroups;
             int estVerts = (int)Math.Min((long)nv * ((long)steps + 1), 1000000L);
@@ -787,11 +812,10 @@ namespace g3
             }
 
             // Base solid M_{segStart}
-            Vector3d[] basePose = poses[0];
             int baseGroup = trackGroups ? segStart : 0;
             for (int ti = 0; ti < nt; ++ti) {
                 Index3i f = tris[ti];
-                EmitTri(basePose[f.a], basePose[f.b], basePose[f.c], baseGroup);
+                EmitTri(p0[f.a], p0[f.b], p0[f.c], baseGroup);
             }
 
             for (int r = 0; r < steps; ++r) {
@@ -800,8 +824,9 @@ namespace g3
                     error = "cancelled";
                     return null;
                 }
-                Vector3d[] p0 = poses[r];
-                Vector3d[] p1 = poses[r + 1];
+                Vector3d nextOffset = path[segStart + r + 1];
+                for (int i = 0; i < nv; ++i)
+                    p1[i] = canon_pos(verts[i] + nextOffset);
                 int gid = trackGroups ? (segStart + r + 1) : 0;
 
                 for (int ti = 0; ti < nt; ++ti) {
@@ -865,6 +890,9 @@ namespace g3
                         }
                     }
                 }
+                Vector3d[] swap = p0;
+                p0 = p1;
+                p1 = swap;
             }
 
             var outMesh = new DMesh3();
@@ -1161,6 +1189,52 @@ namespace g3
                 return biased - 1023;
             long sbits = BitConverter.DoubleToInt64Bits(v * 18014398509481984.0); // 2^54
             return (int)((sbits >> 52) & 0x7FFL) - 1023 - 54;
+        }
+
+        static double ulp_of(double v)
+        {
+            double a = Math.Abs(v);
+            if (!(a > 0.0) || !MathUtil.IsFinite(a))
+                return 0.0;
+            int e = pow2_exp(a);
+            int ulpExp = Math.Max(-1074, e - 52);
+            return ExactPoint3.ScaleB(1.0, ulpExp);
+        }
+
+        static double safe_box_diag(AxisAlignedBox3d b)
+        {
+            double wx = b.Width, wy = b.Height, wz = b.Depth;
+            double m = Math.Max(wx, Math.Max(wy, wz));
+            if (!(m > 0.0) || !MathUtil.IsFinite(m))
+                return 0.0;
+            double rx = wx / m, ry = wy / m, rz = wz / m;
+            return m * Math.Sqrt(rx * rx + ry * ry + rz * rz);
+        }
+
+        static bool has_non_degenerate_tri(Vector3d[] verts, List<Index3i> tris)
+        {
+            for (int i = 0; i < tris.Count; ++i) {
+                Index3i t = tris[i];
+                Vector3d a = canon_pos(verts[t.a]);
+                Vector3d b = canon_pos(verts[t.b]);
+                Vector3d c = canon_pos(verts[t.c]);
+                if (!exact_vec_eq(a, b) && !exact_vec_eq(b, c) && !exact_vec_eq(c, a))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool has_non_degenerate_tri(DMesh3 mesh)
+        {
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = canon_pos(mesh.GetVertex(t.a));
+                Vector3d b = canon_pos(mesh.GetVertex(t.b));
+                Vector3d c = canon_pos(mesh.GetVertex(t.c));
+                if (!exact_vec_eq(a, b) && !exact_vec_eq(b, c) && !exact_vec_eq(c, a))
+                    return true;
+            }
+            return false;
         }
     }
 }
