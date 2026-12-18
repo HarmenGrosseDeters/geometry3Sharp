@@ -2193,6 +2193,8 @@ namespace gs
         /// wall of the adjacent face prism, which is the same plane. Tilted outwards, the wall leaves a hair-thin void between the two that the exact union keeps (a result vertex at 0.03 d from the input).
         /// With this switch each new point of a wall is moved, by ulps along the wall normal and away from the wedge, until the exact orientation test puts it on or behind all four triangle planes of the prism wall quad (the quad
         /// is not planar to the last bit and either diagonal is possible). The wall then overlaps the prism, inside the union, and cannot leave a void. Off: the points stay as clipped.
+        /// Two limits. A point on the hinge (on both walls) can be moved below the input surface; that is inside the union only because the work mesh (the input) is part of it. A point that also lies on a clip face
+        /// can leave the clip plane by up to the move cap (4e-9 of the wall length times the sine of the angle between the move and the plane): the move is along the wall normal only, the clip face is not rechecked.
         /// </summary>
         internal static bool WedgeWallBehindPrismEnabled = true;
 
@@ -2228,13 +2230,13 @@ namespace gs
                     original = q == ptsA[i] || q == ptsB[i];
                 if (original)
                     continue;
-                // (collinear wedges share an end cap and get the same clip planes, so the same split point; the point moves once, for the first wedge, and the others take that result,
-                // so that the shared cap still cancels bit for bit, #2051 / #2579)
+                // (collinear wedges share an end cap and get the same clip planes, so the same split point; the point is nudged once, for the first wedge that meets it, and every later wedge
+                // takes that result as it is, so that the shared cap still cancels bit for bit, #2051 / #2579. Limit: the result is behind the first wedge's wall, a later wedge whose wall
+                // would need a further move keeps the first wedge's point, the same hinge tilt as without the nudge, only within the move cap)
                 var key = (BitConverter.DoubleToInt64Bits(q.x + 0.0), BitConverter.DoubleToInt64Bits(q.y + 0.0), BitConverter.DoubleToInt64Bits(q.z + 0.0));
-                Vector3d origQ = q;
                 if (book != null && book.NudgeMap.TryGetValue(key, out Vector3d shared)) {
-                    q = shared;
-                    poly.Verts[vi] = q;
+                    poly.Verts[vi] = shared;
+                    continue;
                 }
                 // the walls this new point lies on (a point of the edge between the two walls lies on both and has to be behind both)
                 bool onWall0 = Math.Abs(wallNrm[0].Dot(q - wallP[0][0])) <= 1e-9 * wallLen[0];
@@ -2272,7 +2274,7 @@ namespace gs
                 }
                 if (!ok)
                     moved = q;
-                if (ok || q != origQ)
+                else
                     poly.Verts[vi] = moved;
                 if (book != null)
                     book.NudgeMap[key] = moved;

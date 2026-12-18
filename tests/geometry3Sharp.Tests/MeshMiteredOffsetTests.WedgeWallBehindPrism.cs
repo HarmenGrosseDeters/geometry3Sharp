@@ -146,8 +146,11 @@ namespace geometry3Sharp.Tests
             Assert.True(maxMove <= 4e-9 * 1.0001, "a point moved " + maxMove + " of the wall length");
         }
 
-        [Fact]
-        public void WedgesSharingACap_MoveASharedSplitPointAlike()
+        [Theory]
+        [InlineData(3e-16)]
+        [InlineData(3e-15)]
+        [InlineData(3e-14)]
+        public void WedgesSharingACap_MoveASharedSplitPointAlike(double wallShift)
         {
             // two wedges with the same clip (collinear edges share their end cap, so their split point is bitwise the same) but a different prism wall each: without the book each
             // moves the point on its own and the shared cap no longer cancels; with the book the second takes the result of the first
@@ -161,7 +164,7 @@ namespace geometry3Sharp.Tests
                 Vector3d p0 = b.ptsA[0];
                 Vector3d nrm = (b.ptsB[0] - p0).Cross(b.ptsA[1] - p0).Normalized;
                 Vector3d toWedge = nrm.Dot(b.ptsA[b.k - 1] - p0) > 0 ? nrm : -nrm;
-                foreach (var pts in new[] { b.ptsA, b.ptsB, b0.ptsA, b0.ptsB }) { pts[1] += 3e-16 * toWedge; }
+                foreach (var pts in new[] { b.ptsA, b.ptsB, b0.ptsA, b0.ptsB }) { pts[1] += wallShift * toWedge; }
                 var book = new MeshMiteredOffset.WedgeClipBook();
                 MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(a.poly, a.ptsA, a.ptsB, a.k, book);
                 MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(b.poly, b.ptsA, b.ptsB, b.k, book);
@@ -177,7 +180,124 @@ namespace geometry3Sharp.Tests
                 if (d1) ++differWith;
             }
             Assert.True(differWithout > 0, "without the book the two wedges must differ for some seed, or the test checks nothing (" + shared + " seeds)");
-            Assert.Equal(0, differWith);
+            Assert.Equal(0, differWith); // (the second wedge keeps the point of the first even where its own wall would need a further move: the shared cap cancels, #2579)
+        }
+
+        // ---- the pipeline (#2979): a sinusoid terrain block whose offset has a hinge crack without the nudge ----
+
+        // a terrain block as the mine demo makes it: a height field on a grid (alternating diagonals), vertical sides, a flat bottom fanned from its centre
+        static DMesh3 TerrainBlock(double L, double cell, double sx, double sy, double amp)
+        {
+            int n = (int)Math.Round(L / cell);
+            var m = new DMesh3();
+            var vid = new int[n + 1, n + 1];
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    double x = i * cell, y = j * cell;
+                    vid[i, j] = m.AppendVertex(new Vector3d(x, y, 120 + amp * Math.Sin(x / sx) * Math.Cos(y / sy)));
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = vid[i, j], b = vid[i + 1, j], c = vid[i + 1, j + 1], d = vid[i, j + 1];
+                    if (((i + j) & 1) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            var ring = new List<int>();
+            for (int i = 0; i < n; ++i) ring.Add(vid[i, 0]);
+            for (int j = 0; j < n; ++j) ring.Add(vid[n, j]);
+            for (int i = n; i > 0; --i) ring.Add(vid[i, n]);
+            for (int j = n; j > 0; --j) ring.Add(vid[0, j]);
+            var bot = new List<int>();
+            foreach (int v in ring) { var p = m.GetVertex(v); bot.Add(m.AppendVertex(new Vector3d(p.x, p.y, -50))); }
+            int centre = m.AppendVertex(new Vector3d(0.5 * L, 0.5 * L, -50));
+            for (int k = 0; k < ring.Count; ++k) {
+                int k2 = (k + 1) % ring.Count;
+                m.AppendTriangle(ring[k2], ring[k], bot[k]);
+                m.AppendTriangle(ring[k2], bot[k], bot[k2]);
+                m.AppendTriangle(bot[k2], bot[k], centre);
+            }
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            return m;
+        }
+
+        // 14 x 14 cells of 100 m, Outward 2 m: on master the offset is refused (a vertex of the result at 0.03 d from the input, the hinge crack between a clipped wedge wall and a prism wall);
+        // with the nudge it is a clean closed solid (about 1 s)
+        static MeshMiteredOffset Offset(DMesh3 input, double d)
+        {
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(input), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, SafeRounding = true };
+            op.Compute();
+            return op;
+        }
+
+        static void AssertClean(MeshMiteredOffset op, string label)
+        {
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, label + ": " + op.Status + " " + op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+        }
+
+        [Fact]
+        public void TerrainBlock_HingeCrack_IsAClosedCleanSolidThroughThePipeline()
+        {
+            DMesh3 input = TerrainBlock(1400, 100, 350, 327, 8);
+            MeshMiteredOffset op = Offset(input, 2.0);
+            AssertClean(op, "terrain");
+            Assert.True(MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x > MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).x);
+        }
+
+        [Fact]
+        public void TerrainBlock_HingeCrack_Pow2FramesBitForBit()
+        {
+            DMesh3 input = TerrainBlock(1400, 100, 350, 327, 8);
+            MeshMiteredOffset reference = Offset(input, 2.0);
+            AssertClean(reference, "reference");
+            int exactFrames = 0;
+            foreach (Similarity s in Similarity.All()) {
+                if (!(s.IsExact && s.Scale != 1 && !s.IsRotated && s.Translation == Vector3d.Zero)) continue;
+                DMesh3 framed = Invariance.Transformed(input, s);
+                MeshMiteredOffset op = Offset(framed, s.ApplyLength(2.0));
+                AssertClean(op, s.Name);
+                ++exactFrames;
+                Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
+                if (exactFrames == 3) break; // (each frame is a 1 s offset)
+            }
+            Assert.True(exactFrames > 0);
+        }
+
+        [Fact]
+        public void TerrainBlock_HingeCrack_ReuseGivesTheSameResult()
+        {
+            DMesh3 input = TerrainBlock(1400, 100, 350, 327, 8);
+            var again = new MeshMiteredOffset { Mesh = new DMesh3(input), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 2.0, SafeRounding = true };
+            Assert.True(again.Compute());
+            var first = new DMesh3(again.Result);
+            Assert.True(again.Compute());
+            Assert.Equal("", Invariance.Difference(first, again.Result));
+        }
+
+        [Fact]
+        public void BadlyTwistedWallQuad_WithTheBook_RecordsOnlyMovesWithinTheBound()
+        {
+            // a point whose move would pass the cap stays as clipped, and the book must record that, not the point after the over-long move: a later wedge that takes the
+            // book's result would otherwise move a point by far more than the bound
+            int recorded = 0;
+            for (int seed = 0; seed < 3000; ++seed) {
+                var c = ClippedWedge(new Random(seed), fix: false);
+                Vector3d p0 = c.ptsA[0];
+                Vector3d nrm = (c.ptsB[0] - p0).Cross(c.ptsA[1] - p0).Normalized;
+                double len = Math.Max((c.ptsB[0] - p0).Length, (c.ptsA[1] - p0).Length);
+                c.ptsB[1] += 1e-8 * len * nrm;
+                var clipped = new List<Vector3d>(c.poly.Verts);
+                var book = new MeshMiteredOffset.WedgeClipBook();
+                MeshMiteredOffset.put_clipped_wall_points_behind_prism_walls(c.poly, c.ptsA, c.ptsB, c.k, book);
+                foreach (var kv in book.NudgeMap) {
+                    Vector3d q = new Vector3d(BitConverter.Int64BitsToDouble(kv.Key.Item1), BitConverter.Int64BitsToDouble(kv.Key.Item2), BitConverter.Int64BitsToDouble(kv.Key.Item3));
+                    Assert.True((kv.Value - q).Length <= 4e-9 * len * 1.0001, "the book holds a move of " + (kv.Value - q).Length / len + " of the wall length");
+                    ++recorded;
+                }
+                for (int i = 0; i < clipped.Count; ++i)
+                    Assert.True((c.poly.Verts[i] - clipped[i]).Length <= 4e-9 * len * 1.0001);
+            }
+            Assert.True(recorded > 0);
         }
     }
 }
