@@ -425,6 +425,9 @@ namespace LigniteDesktop
         public int StandRefusals { get; private set; }
         public readonly Dictionary<string, int> StandRefusalsByMachine = new Dictionary<string, int>();
         internal void NoteStandRefusal(string machine) { ++StandRefusals; string n = machine ?? "?"; StandRefusalsByMachine.TryGetValue(n, out int c); StandRefusalsByMachine[n] = c + 1; }
+        /// <summary> times a belt was graded from the ground because the line no longer matches its plan (it moved with its machine): not a fallback </summary>
+        public int PlanStale { get; private set; }
+        internal void NotePlanStale() { ++PlanStale; }
         internal void NotePlanFallback(IReadOnlyList<Vector2> line)
         {
             ++PlanFallbacks;

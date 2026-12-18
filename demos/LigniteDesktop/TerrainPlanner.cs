@@ -387,6 +387,11 @@ namespace LigniteDesktop
             var z = new List<double>(n);
             var pinned = new List<bool>(n);
             for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
+            if (usePlan && s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> stalePts, out _) && (Vector2.Distance(stalePts[0], line[0]) > 1.5f || Vector2.Distance(stalePts[stalePts.Count - 1], line[line.Count - 1]) > 1.5f))
+            {   // the belt has moved or been extended with its machine since the plan was made: that plan is for another line, not an outgrown one (no fallback, no re-plan); the belt is graded from the ground like a belt without a plan
+                s.NotePlanStale();
+                return GradeBeltLine(s, line, maxGradeDeg, usePlan: false);
+            }
             if (usePlan && s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> planPts, out List<double> planZ))   // the plan holds the whole chain (samples, joint pads, crossings) at its heights: the corridor is cut to it as it is
             {
                 var planned = s.GradeCorridor(planPts, planZ, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);

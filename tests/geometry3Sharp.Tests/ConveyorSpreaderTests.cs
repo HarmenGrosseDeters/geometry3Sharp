@@ -3898,6 +3898,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ABeltThatMovedWithItsMachine_IsNotAFallback_ItIsStaleAndGradedFromTheGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1500f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            st.UseNetworkPlan = true; st.SetBeltPlan(a.Item2, pts, z);
+            var moved = new List<Vector2>(a.Item2); moved[1] = new Vector2(1560f, 1010f);   // the machine end has moved 60 m on; the plan key is the same belt
+            var moving = new MovingLine(moved);
+            st.SetBeltPlan(moving, pts, z);
+            TerrainPlanner.GradeBeltLine(st, moving);
+            Assert.Equal(1, st.PlanStale);
+            Assert.Equal(0, st.PlanFallbacks);
+            Assert.True(TerrainPlanner.MaxGradeDeg(st, moved) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5);
+        }
+        sealed class MovingLine : List<Vector2> { public MovingLine(IEnumerable<Vector2> p) : base(p) { } }
+
+        [Fact]
         public void APlanThatTheGroundHasOutgrown_FallsBackToGradingFromTheGround()
         {
             var st = MineTestTerrain.TerracedPit(1);
