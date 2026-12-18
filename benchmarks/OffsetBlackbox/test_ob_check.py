@@ -8,15 +8,18 @@ try:
     HAVE_IGL = True
 except Exception:
     HAVE_IGL = False
+import ob_tools
+HAVE_DRIVER = os.path.exists(ob_tools.DRIVER)       # (the dotnet driver MeshOffsetThingi, built: its --selfint is the library's exact test)
 
 def merge(a, b):
     return np.vstack([a[0], b[0]]), np.vstack([a[1], b[1] + len(a[0])])
 
+@unittest.skipUnless(HAVE_DRIVER, "MeshOffsetThingi is not built")
 class Checker(unittest.TestCase):
     def test_cube_is_closed_without_intersections(self):
         V, F = oc.cube()
         self.assertEqual(ck.edges_closed(F)[0], True)
-        self.assertEqual(ck.self_intersections(V, F), 0)
+        self.assertEqual(ck.self_intersections(V, F)[0], 0)
 
     def test_open_mesh_is_detected(self):
         V, F = oc.cube()
@@ -29,45 +32,21 @@ class Checker(unittest.TestCase):
     def test_interpenetrating_cubes_intersect(self):
         a = oc.cube(); b = oc.cube(); b = (b[0] + 0.5, b[1])
         V, F = merge(a, b)
-        self.assertGreater(ck.self_intersections(V, F), 0)
+        self.assertGreater(ck.self_intersections(V, F)[0], 0)
 
     def test_separate_cubes_do_not_intersect(self):
         a = oc.cube(); b = (oc.cube()[0] + 2.0, oc.cube()[1])
         V, F = merge(a, b)
-        self.assertEqual(ck.self_intersections(V, F), 0)
+        self.assertEqual(ck.self_intersections(V, F)[0], 0)
 
     def test_nested_cube_does_not_intersect(self):
         a = oc.cube(); b = (oc.cube()[0] * 0.4 + 0.3, oc.cube()[1])
         V, F = merge(a, b)
-        self.assertEqual(ck.self_intersections(V, F), 0)
+        self.assertEqual(ck.self_intersections(V, F)[0], 0)
 
     def test_sphere_has_no_intersections(self):
         V, F = oc.sphere(0.5, 24)
-        self.assertEqual(ck.self_intersections(V, F), 0)
-
-    def test_broad_phase_equals_all_pairs(self):
-        rng = np.random.default_rng(1)
-        V = rng.random((60, 3)); F = rng.integers(0, 60, (40, 3))
-        F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
-        T = V[F]; n = len(F); brute = 0
-        for i in range(n):
-            for j in range(i + 1, n):
-                if set(F[i]) & set(F[j]):
-                    continue
-                brute += int(not ck._separated(T[i:i + 1], T[j:j + 1])[0])
-        self.assertGreater(brute, 0)
-        self.assertEqual(ck.self_intersections(V, F), brute)
-
-    def test_two_triangles_known_cases(self):
-        A = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]]], dtype=float)
-        cross = np.array([[[0.2, 0.2, -1], [0.2, 0.2, 1], [0.8, 0.8, 0]]], dtype=float)       # pierces A
-        far = A + np.array([0, 0, 0.5])                                                       # parallel, apart
-        coplanar_overlap = A + np.array([0.1, 0.1, 0])
-        coplanar_apart = A + np.array([3, 0, 0])
-        self.assertFalse(ck._separated(A, cross)[0])
-        self.assertTrue(ck._separated(A, far)[0])
-        self.assertFalse(ck._separated(A, coplanar_overlap)[0])
-        self.assertTrue(ck._separated(A, coplanar_apart)[0])
+        self.assertEqual(ck.self_intersections(V, F)[0], 0)
 
     @unittest.skipUnless(HAVE_IGL, "libigl not installed")
     def test_deviation_of_a_sphere_offset(self):
@@ -96,6 +75,37 @@ class Checker(unittest.TestCase):
         r = ck.check(Vm, Fm, V0, F0, d)
         self.assertFalse(r["within"])                  # (the corner of the mitered box is at sqrt(3) d)
         self.assertGreater(r["dev_max_over_d"], 0.5)
+
+    def test_triangles_sharing_a_vertex_that_intersect_beyond_it(self):
+        # T1 in the plane z = 0 with the corner a; T2 shares a, has one vertex above and one below the plane, so it crosses the plane in a segment from a through T1: a hit that
+        # a test skipping pairs with a shared vertex misses
+        V = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [1, 0.5, 1], [1, 0.5, -1]], dtype=float)
+        hit = ck.self_intersections(V, np.array([[0, 1, 2], [0, 3, 4]]))
+        self.assertEqual(hit[0], 1)
+
+    def test_triangles_sharing_a_vertex_that_only_touch_there(self):
+        # the same T2 turned so that the segment in the plane z = 0 leaves T1 (it points to x < 0): only the shared vertex touches
+        V = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [-1, -0.5, 1], [-1, -0.5, -1]], dtype=float)
+        self.assertEqual(ck.self_intersections(V, np.array([[0, 1, 2], [0, 3, 4]]))[0], 0)
+
+    def test_near_miss_at_a_shared_vertex(self):
+        # T2 crosses the plane z = 0 at a segment that runs alongside T1's edge at a distance of 1e-6: no intersection
+        V = np.array([[0, 0, 0], [2, 0, 0], [0, 2, 0], [1, -1e-6, 1], [1, -1e-6, -1]], dtype=float)
+        self.assertEqual(ck.self_intersections(V, np.array([[0, 1, 2], [0, 3, 4]]))[0], 0)
+
+    @unittest.skipUnless(HAVE_IGL, "libigl not installed")
+    def test_coverage_finds_a_lost_part_that_the_distance_field_does_not_see(self):
+        # input: two spheres far apart; an "offset" that is only the big sphere's offset is perfect for the distance measure at its own samples, the other sphere is missing
+        A = oc.sphere(0.4, 24); B = oc.sphere(0.4, 24, center=(3.5, 0.5, 0.5))
+        V0, F0 = merge(A, B)
+        keep = oc.sphere(0.5, 24)
+        r = ck.check(*keep, V0, F0, 0.1)
+        self.assertLess(r["dev_max_over_d"], 0.1)
+        self.assertGreater(r["cov_max_over_d"], 10)
+        self.assertFalse(r["ok2"])
+        full = merge(oc.sphere(0.5, 24), oc.sphere(0.5, 24, center=(3.5, 0.5, 0.5)))
+        r = ck.check(*full, V0, F0, 0.1)
+        self.assertTrue(r["ok2"], r)
 
     def test_roundtrip_g3m1_and_stl(self):
         import tempfile

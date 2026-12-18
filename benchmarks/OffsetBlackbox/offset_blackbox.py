@@ -111,9 +111,9 @@ def canary(tool_names, tmp=None):
                 h = 0.25 * abs(sd)
                 for t in tool_names:
                     r = measure(t, stl, V0, F0, mode, abs(sd) / diag, sd, h, wd, 300)
-                    line = {k: r.get(k) for k in ("kind", "ok", "closed", "selfint_pairs", "dev_max_over_d", "tris")}
+                    line = {k: r.get(k) for k in ("kind", "ok2", "closed", "selfint_pairs", "dev_max_over_d", "cov_max_over_d", "tris")}
                     print("canary", name, mode, t, json.dumps(line), flush=True)
-                    if r["kind"] != "output" or not r.get("ok") or r["dev_max_over_d"] > maxdev:
+                    if r["kind"] != "output" or not r.get("clean") or r["dev_max_over_d"] > maxdev or r.get("cov_max_over_d", 9) > maxdev:          # (a coarse baseline may miss 0.125 d at a cube corner: the canary asks for a clean mesh and the looser bound)
                         bad.append(f"{name} {mode} {t}: {line}")
     print("CANARY", "FAILED" if bad else "ok")
     for b in bad:
@@ -131,11 +131,12 @@ def summary(paths):
             seen.add(k); rows.append(r)
     models = {r["id"] for r in rows}
     print(f"## Black-box comparison on Thingi10K ({len({r['case'] for r in rows})} cases, {len(models)} models)\n")
-    print("`ok` = closed (oriented, edge-manifold), no intersecting pair (pairs that share a vertex are not tested; `not checked` above 600000 triangles counts as clean), "
-          "and the signed distance of the input at 20000 sampled output points within 0.125 d of the requested offset, at every sample. One checker for all tools, none of the tools' own "
-          "certificates. Share of ok is over all cases of the tool (no output counts against it), the second figure over the cases with an output.\n")
-    print("| tool | fraction | cases | output | empty | no output | timeout / error | ok | ok % of cases | ok % of output | clean % | within % | median s | p95 s | median peak MB |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("`ok` = closed (oriented, edge-manifold), no intersecting triangle pair (the library's exact test, pairs sharing a vertex included; a mesh it cannot check counts as not clean), "
+          "and the signed distance of the input at 20000 sampled output points within 0.125 d of the requested offset, at every sample (output to distance field). `ok2` = `ok` and also "
+          "every explicit offset point (p + d n at 20000 input samples, kept where the input's signed distance is d) within 0.125 d of the output (offset surface to output, flat faces only). "
+          "One checker for all tools, none of the tools' own certificates. Shares are over all cases of the tool (no output counts against it), the second figure over the cases with an output.\n")
+    print("| tool | fraction | cases | output | empty | no output | timeout / error | ok | ok % of cases | ok % of output | ok2 % of output | clean % | within % | median s | p95 s | median peak MB |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     g = defaultdict(list)
     for r in rows:
         g[(r["tool"], float(r["fraction"]))].append(r)
@@ -145,7 +146,7 @@ def summary(paths):
         ok = sum(1 for r in out if r.get("ok"))
         p = lambda n, den: f"{100 * n / den:.1f}" if den else "-"
         sec = [r["seconds"] for r in x if "seconds" in r]; mem = [r["peak_mb"] for r in x if r.get("peak_mb") is not None]
-        print(f"| {t} | {f} | {len(x)} | {len(out)} | {c['empty']} | {c['no-output']} | {c['timeout'] + c['error'] + c['load-failed'] + c['check-failed']} | {ok} | {p(ok, len(x))} | {p(ok, len(out))} | "
+        print(f"| {t} | {f} | {len(x)} | {len(out)} | {c['empty']} | {c['no-output']} | {c['timeout'] + c['error'] + c['load-failed'] + c['check-failed']} | {ok} | {p(ok, len(x))} | {p(ok, len(out))} | {p(sum(1 for r in out if r.get('ok2')), len(out))} | "
               f"{p(sum(1 for r in out if r.get('clean')), len(out))} | {p(sum(1 for r in out if r.get('within')), len(out))} | {pct(sec, .5):.1f} | {pct(sec, .95):.1f} | {(f'{pct(mem, .5):.0f}' if mem else '-')} |")
     by = defaultdict(dict)
     for r in rows:
@@ -170,10 +171,12 @@ def summary(paths):
         w = []
         if not r.get("finite", True): w.append("non-finite")
         if not r.get("closed", True): w.append("not closed")
-        if r.get("selfint_pairs"): w.append("self-intersections")
+        if r.get("selfint_pairs") is None: w.append("intersection test not run")
+        elif r.get("selfint_pairs"): w.append("self-intersections")
         if not r.get("within", True): w.append("deviation above 0.125 d")
+        if r.get("ok") and not r.get("ok2"): w.append("offset surface not covered (two-sided)")
         return ", ".join(w) or "?"
-    for (t, k), n in sorted(Counter((r["tool"], why(r)) for r in rows if r["kind"] == "output" and not r.get("ok")).items(), key=lambda kv: (kv[0][0], -kv[1])):
+    for (t, k), n in sorted(Counter((r["tool"], why(r)) for r in rows if r["kind"] == "output" and not r.get("ok2")).items(), key=lambda kv: (kv[0][0], -kv[1])):
         print(f"| {t} | {k} | {n} |")
     return 0
 

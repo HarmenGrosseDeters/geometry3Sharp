@@ -1,13 +1,19 @@
 """The shared checker of the black-box comparison (#2623): the same code and sample count for every tool, ours included; no certificate of any tool is used.
-Per output mesh: finite, closed (every directed edge once and its reverse once, so oriented and manifold along edges), degenerate triangles, pairs of
-triangles that intersect (broad phase on a uniform grid, exact separating-axis test in float64; pairs that share a vertex are skipped, a documented limit),
-and the deviation (signed distance of the input at the output samples - signed d) / |d| at a seeded sample of the output surface (libigl signed distance,
-exact point to triangle distance, sign by pseudonormals; libigl is used as an installed package, black box)."""
+Per output mesh: finite, closed (every directed edge once and its reverse once, so oriented and manifold along edges), degenerate triangles, intersecting
+triangle pairs by the library's exact test (MeshRepairMetrics.SelfIntersections, ExactTriangleIntersection, run by the dotnet driver `MeshOffsetThingi --selfint`:
+pairs that share a vertex or an edge count where they intersect beyond it, degenerate triangles are skipped), and two deviation measures:
+  dev_*  output -> input distance field: the signed distance of the input at a seeded sample of the output surface minus the requested signed d, over |d|
+         (libigl signed distance, exact point to triangle distance, sign by pseudonormals; it favours tools that contour the distance field);
+  cov_*  offset -> output: explicit points of the offset surface, p + d n at seeded samples p of the input with the face normal n, kept where the input's own signed
+         distance there is d (the nearest point is p, so the point is on the true offset surface), and their exact distance to the output over |d| (a lost part or a
+         hole shows here, a distance-field method gets no help); the two together are a two-sided Hausdorff estimate (hd2 = the larger one). The points stem from
+         the flat faces only: the round patches at edges and vertices are not sampled."""
+import json, os, sys, tempfile
 import numpy as np
+import ob_tools
 
 SAMPLES = 20000
 SEED = 20261218
-MAX_TRIS_SELFINT = 600000          # above this the intersection test is not run (reported as not checked)
 
 def edges_closed(F):
     d = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]).astype(np.int64)
@@ -21,104 +27,34 @@ def edges_closed(F):
     ok = (pos < len(ks)) & (ks[np.minimum(pos, len(ks) - 1)] == rev)
     return bool(ok.all()), ("" if ok.all() else "open edge")
 
-def _pairs(lo, hi, cell):
-    """candidate pairs of triangles whose boxes overlap a common grid cell (a triangle in more than 64 cells goes into the big list: tested against all)"""
-    n = len(lo)
-    c0 = np.floor(lo / cell).astype(np.int64); c1 = np.floor(hi / cell).astype(np.int64)
-    span = c1 - c0 + 1
-    cnt = span[:, 0] * span[:, 1] * span[:, 2]
-    big = np.nonzero(cnt > 64)[0]
-    small = np.nonzero(cnt <= 64)[0]
-    ids, cells = [], []
-    # expand the cells of the small triangles without a python loop per triangle: one pass per offset (dx, dy, dz) up to the largest span
-    mx = span[small].max(axis=0) if len(small) else np.zeros(3, dtype=np.int64)
-    mn = c0.min(axis=0) - 1
-    ext = (c1.max(axis=0) - mn + 2)
-    for dx in range(int(mx[0])):
-        for dy in range(int(mx[1])):
-            for dz in range(int(mx[2])):
-                m = small[(span[small, 0] > dx) & (span[small, 1] > dy) & (span[small, 2] > dz)]
-                if len(m) == 0:
-                    continue
-                cc = c0[m] - mn + np.array([dx, dy, dz])
-                cells.append((cc[:, 0] * ext[1] + cc[:, 1]) * ext[2] + cc[:, 2]); ids.append(m)
-    out = []
-    if cells:
-        cells = np.concatenate(cells); ids = np.concatenate(ids)
-        o = np.argsort(cells, kind="stable"); cells = cells[o]; ids = ids[o]
-        # the members of a cell are consecutive; every member pairs with the ones after it in its cell
-        ends = np.searchsorted(cells, cells, side="right")
-        k = ends - np.arange(len(cells)) - 1
-        tot = int(k.sum())
-        if tot:
-            i = np.repeat(np.arange(len(cells)), k)
-            off = np.arange(tot) - np.repeat(np.cumsum(k) - k, k)
-            j = i + 1 + off
-            a, b = ids[i], ids[j]
-            out.append(np.stack([np.minimum(a, b), np.maximum(a, b)], axis=1))
-    for t in big:
-        ov = np.nonzero((lo <= hi[t]).all(axis=1) & (hi >= lo[t]).all(axis=1))[0]
-        ov = ov[ov != t]
-        out.append(np.stack([np.minimum(ov, t), np.maximum(ov, t)], axis=1))
-    if not out:
-        return np.zeros((0, 2), dtype=np.int64)
-    p = np.concatenate(out)
-    return np.unique(p, axis=0) if len(p) else p
+def self_intersections(V, F, timeout=900):
+    """-> (pairs, capped, note): the exact count of intersecting triangle pairs of the library (counted up to 100000); pairs None = not checked (note says why)"""
+    if len(F) < 2:
+        return 0, False, ""
+    with tempfile.TemporaryDirectory() as wd:
+        path = os.path.join(wd, "m.g3m1")
+        ob_tools.oc.write_g3m1(path, V, F)
+        rc, out, err, s, rss = ob_tools.run_child(["dotnet", ob_tools.DRIVER, "--selfint", path], timeout, ob_tools.CASE_ENV)
+    if rc == "timeout":
+        return None, False, "timeout"
+    try:
+        r = json.loads([l for l in out.splitlines() if l.startswith("{")][-1])
+    except Exception:
+        return None, False, "driver failed: " + (err or "")[-100:]
+    if r["tris"] != r["tris_in_file"]:
+        return None, False, "the library refused %d triangles (non-manifold edge)" % (r["tris_in_file"] - r["tris"])
+    return int(r["selfint_pairs"]), bool(r["capped"]), ""
 
-def _separated(P, Q):
-    """P, Q: (n,3,3) triangle corners; True where a separating axis (the 2 normals, the 9 edge cross products, the 6 in-plane edge normals) has a positive gap"""
-    n = len(P)
-    EP = np.stack([P[:, 1] - P[:, 0], P[:, 2] - P[:, 1], P[:, 0] - P[:, 2]], axis=1)
-    EQ = np.stack([Q[:, 1] - Q[:, 0], Q[:, 2] - Q[:, 1], Q[:, 0] - Q[:, 2]], axis=1)
-    NP = np.cross(EP[:, 0], EP[:, 1]); NQ = np.cross(EQ[:, 0], EQ[:, 1])
-    axes = [NP, NQ]
-    for i in range(3):
-        for j in range(3):
-            axes.append(np.cross(EP[:, i], EQ[:, j]))
-    for i in range(3):
-        axes.append(np.cross(NP, EP[:, i])); axes.append(np.cross(NQ, EQ[:, i]))
-    sep = np.zeros(n, dtype=bool)
-    scale = np.maximum(np.abs(P).max(axis=(1, 2)), np.abs(Q).max(axis=(1, 2)))
-    for A in axes:
-        L = np.linalg.norm(A, axis=1)
-        An = A / np.where(L > 0, L, 1)[:, None]
-        p = np.einsum("nk,nck->nc", An, P); q = np.einsum("nk,nck->nc", An, Q)
-        gap = np.maximum(q.min(axis=1) - p.max(axis=1), p.min(axis=1) - q.max(axis=1))
-        sep |= (gap > 1e-12 * scale) & (L > 1e-14 * scale * scale)
-    return sep
-
-def self_intersections(V, F):
-    """number of intersecting triangle pairs that share no vertex (None: not checked)"""
-    if len(F) > MAX_TRIS_SELFINT or len(F) < 2:
-        return None if len(F) > MAX_TRIS_SELFINT else 0
-    T = V[F]
-    lo = T.min(axis=1); hi = T.max(axis=1)
-    ext = (hi - lo).max(axis=1)
-    cell = max(float(np.median(ext)) * 2.0, 1e-12)
-    pairs = _pairs(lo, hi, cell)
-    if len(pairs) == 0:
-        return 0
-    a, b = pairs[:, 0], pairs[:, 1]
-    keep = (lo[a] <= hi[b]).all(axis=1) & (hi[a] >= lo[b]).all(axis=1)
-    FA, FB = F[a], F[b]
-    shared = (FA[:, :, None] == FB[:, None, :]).any(axis=(1, 2))
-    keep &= ~shared
-    a, b = a[keep], b[keep]
-    total = 0
-    for s in range(0, len(a), 400000):
-        sl = slice(s, s + 400000)
-        total += int((~_separated(T[a[sl]], T[b[sl]])).sum())
-    return total
-
-def samples(V, F, k=SAMPLES, seed=SEED):
+def samples(V, F, k=SAMPLES, seed=SEED, with_index=False):
     rng = np.random.default_rng(seed)
     T = V[F]
     area = 0.5 * np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1)
     if area.sum() <= 0:
-        return np.zeros((0, 3))
+        return (np.zeros((0, 3)), np.zeros(0, dtype=np.int64)) if with_index else np.zeros((0, 3))
     idx = rng.choice(len(F), size=k, p=area / area.sum())
     u = rng.random((k, 2)); f = u.sum(axis=1) > 1; u[f] = 1 - u[f]
-    return T[idx, 0] + u[:, :1] * (T[idx, 1] - T[idx, 0]) + u[:, 1:] * (T[idx, 2] - T[idx, 0])
+    P = T[idx, 0] + u[:, :1] * (T[idx, 1] - T[idx, 0]) + u[:, 1:] * (T[idx, 2] - T[idx, 0])
+    return (P, idx) if with_index else P
 
 def signed_distance(P, V0, F0):
     import igl
@@ -127,6 +63,20 @@ def signed_distance(P, V0, F0):
     except TypeError:
         r = igl.signed_distance(P, V0, F0, igl.SIGNED_DISTANCE_TYPE_PSEUDONORMAL)
     return np.asarray(r[0], dtype=float)
+
+def point_distance(P, V, F):
+    import igl
+    return np.sqrt(np.maximum(np.asarray(igl.point_mesh_squared_distance(P, V, F)[0], dtype=float), 0.0))
+
+def coverage(V, F, V0, F0, signed_d, k=SAMPLES, seed=SEED + 1):
+    """distances (over |d|) from explicit points of the offset surface to the output; the points: p + d n for samples p of the input (face normal n, input outward oriented), kept where the input's signed distance is d there"""
+    P, idx = samples(V0, F0, k, seed, with_index=True)
+    T = V0[F0]
+    N = np.cross(T[idx, 1] - T[idx, 0], T[idx, 2] - T[idx, 0]); N /= np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+    Y = P + signed_d * N
+    keep = np.abs(signed_distance(Y, V0, F0) - signed_d) <= 1e-6 * abs(signed_d)
+    Y = Y[keep]
+    return (point_distance(Y, V, F) / abs(signed_d)) if len(Y) else np.zeros(0), int(keep.sum())
 
 def check(V, F, V0, F0, signed_d, tol=0.125):
     """-> dict of the row fields of one output mesh (ints, floats, bools); V0, F0 the input (outward oriented), signed_d the signed offset distance"""
@@ -142,14 +92,23 @@ def check(V, F, V0, F0, signed_d, tol=0.125):
     T = V[F]
     area = 0.5 * np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1)
     r["degenerate_tris"] = int((area <= 1e-14 * max(float(area.max()), 1e-300)).sum())
-    r["selfint_pairs"] = self_intersections(V, F)          # None: not checked
+    pairs, capped, note = self_intersections(V, F)          # pairs None: not checked
+    r["selfint_pairs"] = pairs
+    if capped: r["selfint_capped"] = True
+    if note: r["selfint_note"] = note
     P = samples(V, F)
     dd = abs(signed_d)
     dev = np.abs(signed_distance(P, V0, F0) - signed_d) / dd
     r["dev_max_over_d"] = float(dev.max()); r["dev_p99_over_d"] = float(np.quantile(dev, 0.99))
     r["share_above_tol"] = float((dev > tol).mean())
-    clean = r["closed"] and r["finite"] and r["selfint_pairs"] in (0, None)
+    cov, nkeep = coverage(V, F, V0, F0, signed_d)
+    r["cov_points"] = nkeep
+    if len(cov) >= 100:
+        r["cov_max_over_d"] = float(cov.max()); r["cov_p99_over_d"] = float(np.quantile(cov, 0.99))
+        r["hd2_over_d"] = max(r["dev_max_over_d"], r["cov_max_over_d"])
+    clean = r["closed"] and r["finite"] and r["selfint_pairs"] == 0
     r["clean"] = bool(clean)
     r["within"] = bool(r["dev_max_over_d"] <= tol)
     r["ok"] = bool(clean and r["within"])
+    r["ok2"] = bool(r["ok"] and r.get("hd2_over_d", 1e9) <= tol)          # two-sided: also every explicit offset point within tol of the output
     return r

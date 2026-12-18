@@ -29,7 +29,8 @@ def run_child(cmd, timeout, env=None):
             fo.seek(0); fe.seek(0)
             out, err = fo.read(), fe.read()
         try:
-            kb = [l for l in open(tf.name).read().split() if l.isdigit()]
+            with open(tf.name) as tfr:
+                kb = [l for l in tfr.read().split() if l.isdigit()]
             rss = float(kb[-1]) / 1024.0 if kb else None
         except OSError:
             rss = None

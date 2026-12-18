@@ -11,9 +11,10 @@ The black-box comparison of `MeshOffset` with external offset tools on Thingi10K
 | `igl`, `igl-half` | libigl signed distance on a dense grid + libigl marching cubes (pip, `ob_igl.py`; grids over 20M nodes are "no output") | our cell, half of it |
 
 All tools are installed packages used as black boxes; no source is read, copied or committed (licences: scikit-image BSD, libigl MPL-2.0, OpenVDB MPL-2.0, none GPL).
-One checker for every tool (`ob_check.py`, no certificate of a tool is used): closed and oriented edges, intersecting triangle pairs (pairs sharing a vertex are not tested; above 600000
-triangles not checked and counted as clean), and the signed distance of the input at 20000 seeded samples of the output surface within 0.125 d of the requested offset, at every
-sample. Each shard first runs the canary (`offset_blackbox.py canary`): the checker's unit tests (`test_ob_check.py`: closed, open, flipped, interpenetrating cubes, deviation of
+One checker for every tool (`ob_check.py`, no certificate of a tool is used): closed and oriented edges, intersecting triangle pairs by the library's exact test (`MeshRepairMetrics.SelfIntersections` through `MeshOffsetThingi --selfint`; pairs sharing a vertex included; unit tests for a shared-vertex
+hit, a touch and a near miss), the signed distance of the input at 20000 seeded samples of the output surface within 0.125 d of the requested offset, at every sample (output to distance field,
+which favours distance-field tools), and a second, explicit measure (offset to output): the points p + d n at 20000 input samples, kept where the input's signed distance is d, within 0.125 d of the
+output (`ok2`; flat faces only, the round patches at edges are not sampled; a lost part shows here). Each shard first runs the canary (`offset_blackbox.py canary`): the checker's unit tests (`test_ob_check.py`: closed, open, flipped, interpenetrating cubes, deviation of
 a sphere and inward sign) and every tool on a procedural cube and sphere; a wrong canary fails the shard. The libigl grid is shifted by a non-multiple of the cell so that no node lies on
 a face of an axis-aligned input (marching cubes then returns self-intersecting sheets: the canary showed it). Rows hold ids, sizes, verdicts, deviations, times and peak memory (GNU time),
 never a mesh. `summary` gives the share of clean-and-within cases per tool and fraction, the pairing of each tool with `ours-refine`, and the reasons of the cases that are not ok.

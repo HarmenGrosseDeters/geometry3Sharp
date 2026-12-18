@@ -40,8 +40,10 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
+        if (args.Length == 2 && args[0] == "--selfint")
+            return SelfIntersectionCheck(args[1]);
         if (args.Length < 3) {
-            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S]");
+            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback]  |  --selfint <file.g3m1>");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
@@ -438,6 +440,22 @@ static class Program
         w.Write((long)nv); w.Write((long)m.TriangleCount);
         foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); }
         foreach (int t in m.TriangleIndices()) { Index3i tri = m.GetTriangle(t); w.Write(map[tri.a]); w.Write(map[tri.b]); w.Write(map[tri.c]); }
+    }
+
+    // --selfint <G3M1 file>: the exact count of intersecting triangle pairs of the library (MeshRepairMetrics.SelfIntersections: ExactTriangleIntersection, pairs that
+    // share a vertex or an edge included where they intersect beyond it, degenerate triangles skipped), counted up to a limit; the shared checker of benchmarks/OffsetBlackbox
+    static int SelfIntersectionCheck(string file)
+    {
+        using var r = new BinaryReader(File.OpenRead(file));
+        if (r.ReadByte() != 'G' || r.ReadByte() != '3' || r.ReadByte() != 'M' || r.ReadByte() != '1') { Console.Error.WriteLine("not a G3M1 file"); return 3; }
+        long nv = r.ReadInt64(), nt = r.ReadInt64();
+        var m = new DMesh3(false, false, false, false);
+        for (long i = 0; i < nv; ++i) { double x = r.ReadDouble(), y = r.ReadDouble(), z = r.ReadDouble(); m.AppendVertex(new Vector3d(x, y, z)); }
+        for (long i = 0; i < nt; ++i) { int a = r.ReadInt32(), b = r.ReadInt32(), c = r.ReadInt32(); m.AppendTriangle(a, b, c); }      // (a triangle that DMesh3 refuses, a third on an edge, is missing from tris: the checker then does not trust the count)
+        const int limit = 100000;
+        int pairs = MeshRepairMetrics.SelfIntersectionsAtMost(m, limit);
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["selfint_pairs"] = pairs, ["capped"] = pairs > limit, ["tris"] = (long)m.TriangleCount, ["tris_in_file"] = nt }));
+        return 0;
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)
