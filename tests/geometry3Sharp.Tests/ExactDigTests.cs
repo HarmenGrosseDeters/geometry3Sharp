@@ -1251,5 +1251,319 @@ namespace geometry3Sharp.Tests
             Assert.False(invalidEmpty.Ok);
             Assert.Equal(UVAtlasStatus.InvalidMesh, invalidEmpty.Status);
         }
+
+        [Fact]
+        public void CutAtlasWorker_BatchesChunksDeterministically_WithValidIndexOffsets_AndSplitsOnVertexCap()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.9, 0.9, 5.0, 36.0, 34.0, 30.0, 1.0, out _);
+
+            var surfaces = new List<(int Cx, int Cy, ulong Hash, DMesh3 Surface)>();
+            foreach (var c in store.ExactWorld.SnapshotChunks()) {
+                var s = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                if (s.TriangleCount > 0) surfaces.Add((c.Cx, c.Cy, c.Hash, s));
+            }
+            Assert.True(surfaces.Count >= 3, $"Expected >= 3 cut chunks, got {surfaces.Count}");
+
+            // Single-batch merge in forward order
+            using var w1 = new CutAtlasWorker(startThread: false, maxVerticesPerBatch: 120_000, maxChunksPerPublish: 32);
+            w1.SubmitChunkDelta(w1.Epoch, surfaces, null);
+            while (w1.DrainOnceForTest()) { }
+            BatchedCutAtlasSnapshot s1 = w1.LatestSnapshot;
+            Assert.Equal(surfaces.Count, s1.ChunkCount);
+            Assert.Single(s1.Batches);
+            Assert.True(s1.TriangleCount > 0 && s1.ChartCount >= surfaces.Count);
+
+            // Every merged triangle index must be in range and refer to distinct vertices (catches missing baseV offset),
+            // and Normals/UVs must match Positions in length and finite validity (kills M4)
+            var b0 = s1.Batches[0];
+            Assert.Equal(s1.TriangleCount * 3, b0.Indices.Length);
+            Assert.Equal(b0.Positions.Length, b0.Normals.Length);
+            Assert.Equal(b0.Positions.Length, b0.UVs.Length);
+            for (int v = 0; v < b0.Positions.Length; ++v) {
+                float nLen = b0.Normals[v].Length();
+                Assert.InRange(nLen, 0.99f, 1.01f);
+                Assert.True(float.IsFinite(b0.UVs[v].X) && float.IsFinite(b0.UVs[v].Y));
+                Assert.InRange(b0.UVs[v].X, -1e-4f, 1.0001f);
+                Assert.InRange(b0.UVs[v].Y, -1e-4f, 1.0001f);
+            }
+            for (int i = 0; i < b0.Indices.Length; i += 3) {
+                uint ia = b0.Indices[i], ib = b0.Indices[i + 1], ic = b0.Indices[i + 2];
+                Assert.True(ia < b0.Positions.Length && ib < b0.Positions.Length && ic < b0.Positions.Length);
+                Assert.True(ia != ib && ib != ic && ic != ia);
+            }
+            // Highest vertex index must reach the last chunk (not collapsed onto chunk 0)
+            uint maxIdx = 0;
+            foreach (uint ix in b0.Indices) if (ix > maxIdx) maxIdx = ix;
+            Assert.Equal((uint)(b0.Positions.Length - 1), maxIdx);
+
+            // Reverse submission order with multi-batch maxChunksPerPublish=2 throttling must still yield bit-identical batched output (sorted by Cy, Cx)
+            var reversed = new List<(int Cx, int Cy, ulong Hash, DMesh3 Surface)>(surfaces);
+            reversed.Reverse();
+            using var w2 = new CutAtlasWorker(startThread: false, maxVerticesPerBatch: 120_000, maxChunksPerPublish: 2);
+            w2.SubmitChunkDelta(w2.Epoch, reversed, null);
+            int drainRounds = 0;
+            while (w2.DrainOnceForTest()) drainRounds++;
+            Assert.True(drainRounds >= 2, $"Expected multi-round throttled drain, got {drainRounds}");
+            BatchedCutAtlasSnapshot s2 = w2.LatestSnapshot;
+            Assert.Equal(s1.ChunkCount, s2.ChunkCount);
+            Assert.Equal(s1.ChartCount, s2.ChartCount);
+            Assert.Equal(s1.TriangleCount, s2.TriangleCount);
+            Assert.Single(s2.Batches);
+            Assert.Equal(s1.Batches[0].Positions, s2.Batches[0].Positions);
+            Assert.Equal(s1.Batches[0].Normals, s2.Batches[0].Normals);
+            Assert.Equal(s1.Batches[0].UVs, s2.Batches[0].UVs);
+            Assert.Equal(s1.Batches[0].Indices, s2.Batches[0].Indices);
+
+            // Tight vertex cap splits into multiple batches preserving total chunks, charts, normals, UVs, and triangles
+            using var wSplit = new CutAtlasWorker(startThread: false, maxVerticesPerBatch: 40, maxChunksPerPublish: 32);
+            wSplit.SubmitChunkDelta(wSplit.Epoch, surfaces, null);
+            while (wSplit.DrainOnceForTest()) { }
+            BatchedCutAtlasSnapshot sSplit = wSplit.LatestSnapshot;
+            Assert.True(sSplit.Batches.Length >= 2, $"Expected multiple batches under tight cap, got {sSplit.Batches.Length}");
+            Assert.Equal(s1.ChunkCount, sSplit.ChunkCount);
+            Assert.Equal(s1.ChartCount, sSplit.ChartCount);
+            Assert.Equal(s1.TriangleCount, sSplit.TriangleCount);
+            int sumIndices = 0;
+            foreach (var b in sSplit.Batches) {
+                Assert.Equal(b.Positions.Length, b.Normals.Length);
+                Assert.Equal(b.Positions.Length, b.UVs.Length);
+                sumIndices += b.Indices.Length;
+                foreach (uint ix in b.Indices) Assert.True(ix < b.Positions.Length);
+            }
+            Assert.Equal(s1.TriangleCount * 3, sumIndices);
+
+            // Defensive public static guard
+            Assert.Throws<ArgumentOutOfRangeException>(() => CutAtlasWorker.BuildBatchedSnapshot(1, 1, null, maxVerticesPerBatch: 2));
+        }
+
+        [Fact]
+        public void CutAtlasWorker_CoalescesOverwrite_EvictsRemovedChunks_AndDiscardsStaleEpochs()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.7, 0.7, 5.0, 28.0, 36.0, 25.0, 1.0, out _);
+
+            (int Cx, int Cy, ulong Hash, DMesh3 Surface) first = default;
+            foreach (var c in store.ExactWorld.SnapshotChunks()) {
+                var s = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                if (s.TriangleCount >= 10) { first = (c.Cx, c.Cy, c.Hash, s); break; }
+            }
+            Assert.NotNull(first.Surface);
+
+            using var w = new CutAtlasWorker(startThread: false, maxVerticesPerBatch: 120_000, maxChunksPerPublish: 8);
+            long ep1 = w.Epoch;
+
+            // Coalescing: submitting two revisions of the same chunk key leaves PendingCount == 1
+            w.SubmitChunkDelta(ep1, new[] { (first.Cx, first.Cy, 1UL, new DMesh3()) }, null);
+            w.SubmitChunkDelta(ep1, new[] { first }, null);
+            Assert.Equal(1, w.PendingCount);
+            Assert.True(w.DrainOnceForTest());
+            Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+            Assert.Single(w.LatestSnapshot.Batches);
+
+            // Reset on a NON-EMPTY worker (2 chunks) immediately publishes an empty snapshot (kills M5a) and clears _built for the new epoch (kills M5b)
+            w.SubmitChunkDelta(ep1, new[] { (first.Cx + 1, first.Cy, first.Hash, first.Surface) }, null);
+            Assert.True(w.DrainOnceForTest());
+            Assert.Equal(2, w.LatestSnapshot.ChunkCount);
+            Assert.Single(w.LatestSnapshot.Batches);
+
+            long ep2 = w.Reset();
+            Assert.True(ep2 > ep1);
+            Assert.Equal(ep2, w.LatestSnapshot.Epoch);
+            Assert.Equal(0, w.LatestSnapshot.ChunkCount);
+            Assert.Empty(w.LatestSnapshot.Batches);
+
+            // Stale-epoch submission is ignored
+            w.SubmitChunkDelta(ep1, new[] { first }, null);
+            Assert.Equal(0, w.PendingCount);
+            Assert.False(w.DrainOnceForTest());
+            Assert.Equal(0, w.LatestSnapshot.ChunkCount);
+
+            // New-epoch submission with a different chunk key must contain ONLY the new chunk (old _built entry was cleared on epoch change)
+            w.SubmitChunkDelta(ep2, new[] { first }, null);
+            Assert.True(w.DrainOnceForTest());
+            Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+            Assert.Equal(ep2, w.LatestSnapshot.Epoch);
+
+            // Removal evicts chunk and empties batches
+            w.SubmitChunkDelta(ep2, null, new[] { (first.Cx, first.Cy) });
+            Assert.True(w.DrainOnceForTest());
+            Assert.Equal(0, w.LatestSnapshot.ChunkCount);
+            Assert.Empty(w.LatestSnapshot.Batches);
+
+            // Live background thread completes and disposes cleanly without stalling caller
+            using var live = new CutAtlasWorker(startThread: true);
+            live.SubmitChunkDelta(live.Epoch, new[] { first }, null);
+            var sw = Stopwatch.StartNew();
+            while (live.LatestSnapshot.ChunkCount == 0 && sw.ElapsedMilliseconds < 5000)
+                System.Threading.Thread.Sleep(10);
+            Assert.Equal(1, live.LatestSnapshot.ChunkCount);
+            Assert.Single(live.LatestSnapshot.Batches);
+        }
+
+        [Fact]
+        public void FrameTimeTracker_ComputesExactPercentiles_WrapsRingBuffer_AndResets()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new FrameTimeTracker(0));
+
+            var t = new FrameTimeTracker(100);
+            Assert.Equal(0, t.Snapshot().SampleCount);
+
+            for (int i = 1; i <= 100; ++i) t.Record(i, i * 0.25);
+            t.Record(double.NaN, 1.0);
+            t.Record(-5.0, 1.0);
+            var snap = t.Snapshot();
+            Assert.Equal(100, snap.SampleCount);
+            Assert.Equal(50.0, snap.P50Ms, 6);
+            Assert.Equal(95.0, snap.P95Ms, 6);
+            Assert.Equal(100.0, snap.MaxMs, 6);
+            Assert.Equal(12.5, snap.CpuP50Ms, 6);
+            Assert.Equal(23.75, snap.CpuP95Ms, 6);
+
+            // Ring buffer wrap: capacity 20 keeps only samples 21..40
+            var ring = new FrameTimeTracker(20);
+            for (int i = 1; i <= 40; ++i) ring.Record(i, i);
+            var rs = ring.Snapshot();
+            Assert.Equal(20, rs.SampleCount);
+            Assert.Equal(30.0, rs.P50Ms, 6);
+            Assert.Equal(39.0, rs.P95Ms, 6);
+            Assert.Equal(40.0, rs.MaxMs, 6);
+
+            ring.Reset();
+            Assert.Equal(0, ring.Snapshot().SampleCount);
+
+            // Invalid cpuMs (NaN, negative, +Infinity) with finite frameMs clamps cpuMs to 0.0 (kills M6b), and post-Reset recording works
+            ring.Record(16.0, double.NaN);
+            ring.Record(16.0, -5.0);
+            ring.Record(16.0, double.PositiveInfinity);
+            var afterReset = ring.Snapshot();
+            Assert.Equal(3, afterReset.SampleCount);
+            Assert.Equal(16.0, afterReset.P50Ms, 6);
+            Assert.Equal(0.0, afterReset.CpuP50Ms, 6);
+            Assert.Equal(0.0, afterReset.CpuP95Ms, 6);
+        }
+
+        [Fact]
+        public void CutAtlasWorker_ResetClearsPending_RetriesExceptions_PinsRowMajorOrder_AndHandlesRemoveThenResubmit()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
+            store.CaptureOriginal();
+            store.Carve(500, 500, 0.0, 0.7, 0.7, 5.0, 28.0, 36.0, 25.0, 1.0, out _);
+
+            (int Cx, int Cy, ulong Hash, DMesh3 Surface) sample = default;
+            foreach (var c in store.ExactWorld.SnapshotChunks()) {
+                var s = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                if (s.TriangleCount >= 10) { sample = (c.Cx, c.Cy, c.Hash, s); break; }
+            }
+            Assert.NotNull(sample.Surface);
+
+            // S1: Submit WITHOUT draining, call Reset(), verify pending queue is cleared and DrainOnceForTest produces 0 chunks
+            using (var w = new CutAtlasWorker(startThread: false)) {
+                long ep1 = w.Epoch;
+                w.SubmitChunkDelta(ep1, new[] { sample }, null);
+                Assert.Equal(1, w.PendingCount);
+                long ep2 = w.Reset();
+                Assert.True(ep2 > ep1);
+                Assert.Equal(0, w.PendingCount);
+                Assert.False(w.DrainOnceForTest());
+                Assert.Equal(0, w.LatestSnapshot.ChunkCount);
+                Assert.Empty(w.LatestSnapshot.Batches);
+                // Re-submitting the same chunk key under the new epoch must work (catches leaked _pending entry without _pendingOrder)
+                w.SubmitChunkDelta(ep2, new[] { sample }, null);
+                Assert.Equal(1, w.PendingCount);
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+            }
+
+            // S2: Pin deterministic (Cy, Cx) row-major batch ordering vs Cx-major
+            ExactCutAtlasMesh MakeTriMesh(float xMarker) => new ExactCutAtlasMesh {
+                Ok = true,
+                ChartCount = 1,
+                Positions = new[] { new System.Numerics.Vector3(xMarker, 0, 0), new System.Numerics.Vector3(xMarker + 1, 0, 0), new System.Numerics.Vector3(xMarker, 1, 0) },
+                Normals = new[] { System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitZ, System.Numerics.Vector3.UnitZ },
+                UVs = new[] { System.Numerics.Vector2.Zero, System.Numerics.Vector2.UnitX, System.Numerics.Vector2.UnitY },
+                Indices = new uint[] { 0, 1, 2 }
+            };
+            var orderChunks = new Dictionary<(int Cx, int Cy), ExactCutAtlasMesh> {
+                [(0, 1)] = MakeTriMesh(90f),
+                [(1, 0)] = MakeTriMesh(10f)
+            };
+            var orderedSnap = CutAtlasWorker.BuildBatchedSnapshot(1, 1, orderChunks);
+            Assert.Single(orderedSnap.Batches);
+            Assert.Equal(10f, orderedSnap.Batches[0].Positions[0].X); // (Cx=1, Cy=0) precedes (Cx=0, Cy=1)
+            Assert.Equal(90f, orderedSnap.Batches[0].Positions[3].X);
+
+            // S3: Remove then resubmit in the same window must cancel pending removal (chunk stays built while another chunk drains first)
+            using (var w = new CutAtlasWorker(startThread: false, maxChunksPerPublish: 1)) {
+                long ep = w.Epoch;
+                var kA = (sample.Cx, sample.Cy);
+                var kB = (sample.Cx + 1, sample.Cy);
+                w.SubmitChunkDelta(ep, new[] { sample }, null);
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+
+                // Enqueue removal of kA, then enqueue kB (ahead in FIFO), then resubmit kA before any drain
+                w.SubmitChunkDelta(ep, null, new[] { kA });
+                w.SubmitChunkDelta(ep, new[] { (kB.Item1, kB.Item2, sample.Hash, sample.Surface) }, null);
+                w.SubmitChunkDelta(ep, new[] { sample }, null);
+
+                // First drain builds kB (maxChunksPerPublish=1); kA must NOT have been prematurely evicted by stale _pendingRemovals
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(2, w.LatestSnapshot.ChunkCount);
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(2, w.LatestSnapshot.ChunkCount);
+            }
+
+            // Finding 1: Per-item BuildAtlas exception does not abort sibling chunks, retries once, and evicts stale mesh on permanent failure
+            int transientCalls = 0;
+            using (var w = new CutAtlasWorker(startThread: false, maxChunksPerPublish: 8, buildAtlas: surf => {
+                if (ReferenceEquals(surf, sample.Surface) && ++transientCalls == 1)
+                    throw new InvalidOperationException("simulated transient UVAtlas failure");
+                return ExactCutAtlasBuilder.BuildAtlas(surf);
+            })) {
+                long ep = w.Epoch;
+                var siblingSurface = new DMesh3(sample.Surface);
+                w.SubmitChunkDelta(ep, new[] {
+                    sample,
+                    (sample.Cx + 1, sample.Cy, sample.Hash, siblingSurface)
+                }, null);
+
+                // Batch 1: chunk 0 throws (re-enqueued for 1 retry), sibling chunk 1 still succeeds and publishes!
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(1, w.FailedChunkCount);
+                Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+                Assert.Equal(1, w.PendingCount);
+
+                // Batch 2: retried chunk 0 succeeds -> both chunks present
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(2, w.LatestSnapshot.ChunkCount);
+                Assert.Equal(0, w.PendingCount);
+            }
+
+            // Permanent failure after retry budget evicts stale previous chunk geometry and terminates (no infinite loop)
+            bool failAll = false;
+            using (var w = new CutAtlasWorker(startThread: false, maxChunksPerPublish: 8, buildAtlas: surf => {
+                if (failAll) throw new InvalidOperationException("simulated permanent UVAtlas failure");
+                return ExactCutAtlasBuilder.BuildAtlas(surf);
+            })) {
+                long ep = w.Epoch;
+                w.SubmitChunkDelta(ep, new[] { sample }, null);
+                Assert.True(w.DrainOnceForTest());
+                Assert.Equal(1, w.LatestSnapshot.ChunkCount);
+
+                failAll = true;
+                w.SubmitChunkDelta(ep, new[] { (sample.Cx, sample.Cy, sample.Hash + 1, sample.Surface) }, null);
+                Assert.True(w.DrainOnceForTest()); // attempt 1 fails -> re-enqueued
+                Assert.Equal(1, w.FailedChunkCount);
+                Assert.Equal(1, w.PendingCount);
+                Assert.True(w.DrainOnceForTest()); // retry fails -> exhausted, stale chunk evicted
+                Assert.Equal(2, w.FailedChunkCount);
+                Assert.Equal(0, w.PendingCount);
+                Assert.Equal(0, w.LatestSnapshot.ChunkCount);
+                Assert.False(w.DrainOnceForTest()); // no infinite retry loop
+            }
+        }
     }
 }

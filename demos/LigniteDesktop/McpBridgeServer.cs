@@ -241,6 +241,14 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),
                 Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
                     Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
+                Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window, set time scale, or reset the rolling frame-time window.",
+                    Schema(new JsonObject {
+                        ["terrainShadowsAndAo"] = new JsonObject { ["type"] = "boolean" },
+                        ["showExactCutAtlas"] = new JsonObject { ["type"] = "boolean" },
+                        ["maximize"] = new JsonObject { ["type"] = "boolean" },
+                        ["timeScale"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 3000 },
+                        ["resetFrameStats"] = new JsonObject { ["type"] = "boolean" }
+                    })),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
