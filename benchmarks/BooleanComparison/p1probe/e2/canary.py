@@ -87,3 +87,45 @@ if __name__ == '__main__':
     assert res_c['k1']['ring1']['nc_star_1ring'] == 'feasible', 'group u 1-ring must pass NC*_1_1ring'
     assert res_c['k1']['ring1']['nc_star_1ring_strict'] == 'feasible', 'group u 1-ring must pass strict NC*_1_1ring'
     assert res_c['k1']['ring1']['nc_star_1ring_moved_r1'] == 1, 'witness must move 1-ring vertex R'
+    # (d) multi-group overlapping-1-ring case: extends (c) with a second stuck group G1 far in +x whose
+    #   vertex W is linked to P by a clean 1-ring bridge triangle T_bridge = (P, W, D), so W in R_1(G0)
+    #   touches an external pre-existing crossing (T_g1, W3) that cannot be cleared within k = 1.
+    #   Exercises m0 (infeasible), joint (infeasible due to external G1 defect via W), clean (feasible,
+    #   freezes W, moves R), dnh (feasible), and global compose_witnesses (0 new defects, exact drop).
+    pts_d = list(pts) + [
+        ('exact', (20 + Fr(1, 4), Fr(1, 4), Fr(1, 4))),                  # 12 W -> round (20, 0, 0), movable in G1 & R_1(G0)
+        ('grid', (10, -2, 6)),                                           # 13 D (fixed bridge corner)
+        ('grid', (20, 4, -4)), ('grid', (20, -4, -4)),                   # 14 E1, 15 E2 (fixed, z=-4 -> T_g1 crosses W3 at z=-2)
+        ('grid', (16, -6, -2)), ('grid', (24, -6, -2)), ('grid', (20, 6, -2)),  # 16-18 W3 (fixed, z=-2)
+    ]
+    tris_d = list(tris) + [(0, 12, 13), (12, 14, 15), (16, 17, 18)]
+    fixed_d = list(fixed_c) + [13, 14, 15, 16, 17, 18]
+    dd, inp_d = make(pts_d, tris_d, fixed_d)
+    ad = e2.analyse_dump(dd, inp_d)
+    stuck_d = sorted({t for p in ad['inter'] for t in p} | set(ad['degen']))
+    gs_d = e2.groups_of(dd['T'], stuck_d)
+    assert len(ad['inter']) == 2 and len(gs_d) == 4, f'expected 2 crossings (4 vertex-connected groups), got inter={len(ad["inter"])} gs={len(gs_d)}'
+    g0_idx = next(i for i, g in enumerate(gs_d) if 0 in g)
+    r_m0 = e2.search_group_1ring(dd, ad, gs_d[g0_idx], 1, mode='m0')
+    r_joint = e2.search_group_1ring(dd, ad, gs_d[g0_idx], 1, mode='joint')
+    r_clean, sol_clean = e2.search_group_1ring(dd, ad, gs_d[g0_idx], 1, mode='clean', return_witness=True)
+    r_dnh, sol_dnh = e2.search_group_1ring(dd, ad, gs_d[g0_idx], 1, mode='dnh', return_witness=True)
+    comp_d = e2.compose_witnesses(dd, ad, gs_d, {g0_idx: sol_clean})
+    out_d = {
+        'case': 'two_groups_shared_1ring',
+        'groups': len(gs_d),
+        'm0': r_m0['nc_star_1ring'],
+        'joint': r_joint['nc_star_1ring'],
+        'clean': r_clean['nc_star_1ring'],
+        'clean_dirty': r_clean['movable_1ring_dirty'],
+        'dnh': r_dnh['nc_star_1ring'],
+        'compose': comp_d,
+    }
+    print(json.dumps(out_d, default=str))
+    assert r_m0['nc_star_1ring'] == 'infeasible', 'G0 must fail matched m0'
+    assert r_joint['nc_star_1ring'] == 'infeasible', 'G0 must fail joint due to external G1 defect via W'
+    assert r_clean['nc_star_1ring'] == 'feasible' and r_clean['movable_1ring_dirty'] == 1, 'G0 must pass clean with 1 frozen dirty R_1 vertex'
+    assert r_dnh['nc_star_1ring'] == 'feasible', 'G0 must pass dnh'
+    assert comp_d['new_inter_count'] == 0 and comp_d['new_degen_count'] == 0, 'global compose must introduce 0 defects'
+    assert comp_d['cleared_inter_count'] == comp_d['expected_cleared_inter_count'] == 1, 'global compose must clear exactly G0'
+    assert comp_d['groups_before'] == 4 and comp_d['groups_after'] == 2, 'G1 crossing pair must remain intact'

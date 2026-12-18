@@ -1307,29 +1307,34 @@ def _solve_nz_exact(V, T, pos, movable, m0set, base_dom, tris_chk, pairs_chk, no
         return 'undecided', None, total_nodes, {'prop_fixed': len(fixed_vars)}
     return 'feasible', None, total_nodes, {'prop_fixed': len(fixed_vars)}
 
-def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, node_limit=50_000, mode='clean'):
-    """Joint solve over movable = group u 1-ring on P1's k grid, enforcing exact moved validity.
+def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, node_limit=50_000, mode='clean', return_witness=False):
+    """Joint solve over movable = group u 1-ring (or matched group-only 'm0') on P1's k grid,
+    enforcing exact moved validity with _solve_nc_exact.
 
     Modes:
-      - 'clean' (default, monotonic superset of P1 NC*_k, zero excluded defects):
+      - 'm0' (matched group-only NC*_k baseline using identical _solve_nc_exact solver & per-component budget):
+        R_1 = empty, M_1 = M_0, star_1 = star(M_0), single pass over box_k(round(v)) with no strict_witness rescue.
+      - 'clean' (post-hoc monotonic superset of P1 NC*_k, zero excluded defects):
         excludes from R_1 any vertex whose star(w) \\ star(M_0) already contains a pre-existing
         defect belonging to another stuck group; checks 100% of star(M_0 u R_1_clean) and its
         dynamically swept pairs with ZERO exclusions.
-      - 'dnh' (monotonic upper bound over full R_1, do-no-harm on 2-ring):
+      - 'dnh' (post-hoc monotonic upper bound over full R_1, do-no-harm on 2-ring):
         keeps all R_1 movable; checks 100% of star(M_0) and pairs touching star(M_0), plus all
         previously-clean triangles and pairs in star(M_1) \\ star(M_0) (excluding only pre-existing
         degenerates outside star(M_0) and pre-existing intersecting pairs disjoint from star(M_0)).
-      - 'joint' (non-monotonic when another stuck group touches R_1):
+      - 'joint' (literal pre-registered star(M_1) with zero exclusions; non-monotonic when another
+        stuck group touches R_1):
         keeps all R_1 movable and checks 100% of star(M_1) and its swept pairs with zero exclusions,
         requiring any neighbouring stuck group sharing an R_1 vertex to be cleared simultaneously.
     """
-    if mode not in ('clean', 'dnh', 'joint'):
+    if mode not in ('m0', 'clean', 'dnh', 'joint'):
         raise ValueError(f'unknown 1-ring mode: {mode}')
     V, T = d['V'], d['T']
     pos, inp, bx_all = a['pos'], a['inp'], a['bx']
     m0 = sorted({v for t in group for v in T[t] if V[v]['e'] is not None and pos[v] not in inp})
     if len(m0) > max_movable:
-        return {'result': 'too_large', 'movable_group': len(m0)}
+        res = {'result': 'too_large', 'movable_group': len(m0)}
+        return (res, None) if return_witness else res
     m0set = set(m0)
     star0 = [t for t in range(len(T)) if any(v in m0set for v in T[t])]
     star0_set = set(star0)
@@ -1343,7 +1348,12 @@ def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, no
         ext_defect_verts.update(T[i])
         ext_defect_verts.update(T[j])
     r1_dirty = [v for v in r1_all if v in ext_defect_verts]
-    r1 = [v for v in r1_all if v not in ext_defect_verts] if mode == 'clean' else r1_all
+    if mode == 'm0':
+        r1 = []
+    elif mode == 'clean':
+        r1 = [v for v in r1_all if v not in ext_defect_verts]
+    else:
+        r1 = r1_all
     m1 = sorted(m0set | set(r1))
     m1set = set(m1)
     def rounded(v):
@@ -1383,10 +1393,10 @@ def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, no
         info['nc_star_1ring'] = 'infeasible'; info['nc_star_1ring_reason'] = 'no_movable'
         info['nc_star_1ring_strict'] = 'infeasible'; info['nc_star_1ring_strict_reason'] = 'no_movable'
         info['nz_1ring'] = 'infeasible'; info['nz_1ring_reason'] = 'no_movable'
-        return info
+        return (info, None) if return_witness else info
     if len(m1) > max_movable_1ring:
         info['result'] = 'too_large_1ring'
-        return info
+        return (info, None) if return_witness else info
 
     star1 = [t for t in range(len(T)) if any(v in m1set for v in T[t])]
     tris_chk = [t for t in star1 if t not in pre_degen_ext] if mode == 'dnh' else star1
@@ -1420,39 +1430,50 @@ def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, no
     if rs_r: info['nc_star_1ring_reason'] = rs_r
     if nd_r: info['nc_star_1ring_nodes'] = nd_r
     if dg_r: info['nc_star_1ring_diag'] = dg_r
+    chosen_sol = sol_r
     if sol_r is not None:
         info['nc_star_1ring_moved_r1'] = sum(1 for v in r1 if sol_r[v] != pos[v])
         info['nc_star_1ring_snapped_r1'] = sum(1 for v in r1 if sol_r[v] != pos[v] and sol_r[v] in strict_dom[v])
         if mode == 'dnh' and r1_dirty:
             info['nc_star_1ring_moved_dirty_r1'] = sum(1 for v in r1_dirty if sol_r[v] != pos[v])
 
-    star1_rel_strict = _swept_star_pairs(T, bx_all, star1, v_boxes_strict)
-    if mode == 'dnh' and pre_inter_ext:
-        pairs_strict = [p for p in star1_rel_strict if p not in pre_inter_ext]
+    if mode == 'm0':
+        # relax_dom == strict_dom on M_0 alone: no second search pass
+        info['star1_pairs_strict'] = len(pairs_relax)
+        info['nc_star_1ring_strict'] = st_r
+        if rs_r: info['nc_star_1ring_strict_reason'] = rs_r
+        if nd_r: info['nc_star_1ring_strict_nodes'] = nd_r
+        if dg_r: info['nc_star_1ring_strict_diag'] = dg_r
+        pairs_strict = pairs_relax
     else:
-        pairs_strict = star1_rel_strict
-    info['star1_pairs_strict'] = len(pairs_strict)
-    st_s, rs_s, nd_s, sol_s, dg_s = _solve_nc_exact(
-        T, pos, lim_num4, lim_den2, lim4_fr, m1, m0set, strict_dom, tris_chk, pairs_strict, node_limit)
-    info['nc_star_1ring_strict'] = st_s
-    if rs_s: info['nc_star_1ring_strict_reason'] = rs_s
-    if nd_s: info['nc_star_1ring_strict_nodes'] = nd_s
-    if dg_s: info['nc_star_1ring_strict_diag'] = dg_s
-    if st_r == 'undecided' and st_s == 'feasible' and sol_s is not None:
-        # strict_dom[v] subset relax_dom[v] for all v in m1; verify sol_s against full pairs_relax as well
-        for v in m1:
-            assert sol_s[v] in relax_dom[v]
-        for (i, j) in pairs_relax:
-            pi = tuple(sol_s[v] if v in sol_s else pos[v] for v in T[i])
-            pj = tuple(sol_s[v] if v in sol_s else pos[v] for v in T[j])
-            if pair_defect_d(tuple(Ex.d(p) for p in pi), tuple(Ex.d(p) for p in pj), pi, pj):
-                raise AssertionError(f'strict witness failed exact pair check on pair {(i, j)}')
-        info['nc_star_1ring'] = 'feasible'
-        info['nc_star_1ring_reason'] = 'strict_witness'
-        info['nc_star_1ring_moved_r1'] = sum(1 for v in r1 if sol_s[v] != pos[v])
-        info['nc_star_1ring_snapped_r1'] = sum(1 for v in r1 if sol_s[v] != pos[v] and sol_s[v] in strict_dom[v])
-        if mode == 'dnh' and r1_dirty:
-            info['nc_star_1ring_moved_dirty_r1'] = sum(1 for v in r1_dirty if sol_s[v] != pos[v])
+        star1_rel_strict = _swept_star_pairs(T, bx_all, star1, v_boxes_strict)
+        if mode == 'dnh' and pre_inter_ext:
+            pairs_strict = [p for p in star1_rel_strict if p not in pre_inter_ext]
+        else:
+            pairs_strict = star1_rel_strict
+        info['star1_pairs_strict'] = len(pairs_strict)
+        st_s, rs_s, nd_s, sol_s, dg_s = _solve_nc_exact(
+            T, pos, lim_num4, lim_den2, lim4_fr, m1, m0set, strict_dom, tris_chk, pairs_strict, node_limit)
+        info['nc_star_1ring_strict'] = st_s
+        if rs_s: info['nc_star_1ring_strict_reason'] = rs_s
+        if nd_s: info['nc_star_1ring_strict_nodes'] = nd_s
+        if dg_s: info['nc_star_1ring_strict_diag'] = dg_s
+        if st_r == 'undecided' and st_s == 'feasible' and sol_s is not None:
+            # strict_dom[v] subset relax_dom[v] for all v in m1; verify sol_s against full pairs_relax as well
+            for v in m1:
+                assert sol_s[v] in relax_dom[v]
+            for (i, j) in pairs_relax:
+                pi = tuple(sol_s[v] if v in sol_s else pos[v] for v in T[i])
+                pj = tuple(sol_s[v] if v in sol_s else pos[v] for v in T[j])
+                if pair_defect_d(tuple(Ex.d(p) for p in pi), tuple(Ex.d(p) for p in pj), pi, pj):
+                    raise AssertionError(f'strict witness failed exact pair check on pair {(i, j)}')
+            info['nc_star_1ring'] = 'feasible'
+            info['nc_star_1ring_reason'] = 'strict_witness'
+            info['nc_star_1ring_moved_r1'] = sum(1 for v in r1 if sol_s[v] != pos[v])
+            info['nc_star_1ring_snapped_r1'] = sum(1 for v in r1 if sol_s[v] != pos[v] and sol_s[v] in strict_dom[v])
+            if mode == 'dnh' and r1_dirty:
+                info['nc_star_1ring_moved_dirty_r1'] = sum(1 for v in r1_dirty if sol_s[v] != pos[v])
+            chosen_sol = sol_s
 
     st_z, rs_z, nd_z, dg_z = _solve_nz_exact(
         V, T, pos, m1, m0set, strict_dom, tris_chk, pairs_strict, node_limit)
@@ -1460,7 +1481,147 @@ def search_group_1ring(d, a, group, k, max_movable=24, max_movable_1ring=200, no
     if rs_z: info['nz_1ring_reason'] = rs_z
     if nd_z: info['nz_1ring_nodes'] = nd_z
     if dg_z: info['nz_1ring_diag'] = dg_z
-    return info
+    return (info, chosen_sol) if return_witness else info
+
+def compose_witnesses(d, a, gs, group_witnesses):
+    """Apply all feasible group witnesses simultaneously to one copy of the mesh and run a full
+    global defect check (overlapping_pairs + pair_defect_d + tri_degen_d over ALL mesh triangles),
+    plus checks for shared moved vertices, topological and spatial star overlaps, new coincident
+    position-key collisions, exact defect-count drop, and collateral star touches on unapplied groups."""
+    T, pos, bx_old = d['T'], a['pos'], a['bx']
+    applied = sorted(group_witnesses.keys())
+    moved_by_g = {gi: {v: p for v, p in group_witnesses[gi].items() if p != pos[v]} for gi in applied}
+    dom_by_g = {gi: set(group_witnesses[gi].keys()) for gi in applied}
+
+    # 1. Shared moved vertices & assignment conflicts
+    v_owners = collections.defaultdict(list)
+    for gi in applied:
+        for v, p in moved_by_g[gi].items():
+            v_owners[v].append((gi, p))
+    shared_moved_same = []
+    shared_moved_conflict = []
+    for v, owners in sorted(v_owners.items()):
+        if len(owners) > 1:
+            pts = {p for (_, p) in owners}
+            if len(pts) == 1:
+                shared_moved_same.append((v, [gi for (gi, _) in owners]))
+            else:
+                shared_moved_conflict.append((v, [gi for (gi, _) in owners]))
+
+    # 2. Apply all witnesses simultaneously (abort if conflicting assignments)
+    pos_new = list(pos)
+    if not shared_moved_conflict:
+        for gi in applied:
+            for v, p in moved_by_g[gi].items():
+                pos_new[v] = p
+
+    # 3. Position-key collisions (new coincidences u != v with pos_new[u] == pos_new[v] not present before)
+    old_by_p = collections.defaultdict(set)
+    new_by_p = collections.defaultdict(set)
+    for v, p in enumerate(pos):
+        if p is not None:
+            old_by_p[p].add(v)
+    for v, p in enumerate(pos_new):
+        if p is not None:
+            new_by_p[p].add(v)
+    new_pos_collisions = []
+    for p, vs in new_by_p.items():
+        if len(vs) > 1:
+            for u, w in itertools.combinations(sorted(vs), 2):
+                if pos[u] != pos[w]:
+                    new_pos_collisions.append((u, w))
+
+    # 4. Topological star overlaps AND spatial AABB star overlaps (before & after move)
+    tri_pts_new = [tuple(pos_new[v] for v in t) for t in T]
+    bx_new = boxes(tri_pts_new)
+    star_dom = {gi: {t for t in range(len(T)) if any(v in dom_by_g[gi] for v in T[t])} for gi in applied}
+    star_moved = {gi: {t for t in range(len(T)) if any(v in moved_by_g[gi] for v in T[t])} for gi in applied}
+    topo_star_overlaps = []
+    spatial_star_overlaps_disjoint = []
+    spatial_moved_overlaps_disjoint = []
+    for ia, ga in enumerate(applied):
+        sa = star_dom[ga]; ma = star_moved[ga]
+        ga_bx_old = _pts_box([p for t in sa for p in bx_old[t]]) if sa else None
+        ga_bx_new = _pts_box([p for t in sa for p in bx_new[t]]) if sa else None
+        for gb in applied[ia + 1:]:
+            sb = star_dom[gb]; mb = star_moved[gb]
+            sh_t = sa & sb
+            if sh_t:
+                topo_star_overlaps.append((ga, gb, len(sh_t)))
+            else:
+                gb_bx_old = _pts_box([p for t in sb for p in bx_old[t]]) if sb else None
+                gb_bx_new = _pts_box([p for t in sb for p in bx_new[t]]) if sb else None
+                if ga_bx_old and gb_bx_old and (_box_ov(ga_bx_old, gb_bx_old) or _box_ov(ga_bx_new, gb_bx_new)):
+                    pair_ov = sum(1 for t1 in sa for t2 in sb if _box_ov(bx_old[t1], bx_old[t2]) or _box_ov(bx_new[t1], bx_new[t2]))
+                    if pair_ov:
+                        spatial_star_overlaps_disjoint.append((ga, gb, pair_ov))
+                    mov_ov = sum(1 for t1 in ma for t2 in mb if _box_ov(bx_old[t1], bx_old[t2]) or _box_ov(bx_new[t1], bx_new[t2]))
+                    if mov_ov:
+                        spatial_moved_overlaps_disjoint.append((ga, gb, mov_ov))
+
+    # 5. Full global defect verification over ALL triangles of the mesh (identical to analyse_dump)
+    td_new = [tuple(Ex.d(p) for p in t) for t in tri_pts_new]
+    cand_new = overlapping_pairs(bx_new)
+    inter_new = [pr for pr in cand_new if pair_defect_d(td_new[pr[0]], td_new[pr[1]], tri_pts_new[pr[0]], tri_pts_new[pr[1]])]
+    degen_new = [i for i in range(len(T)) if tri_degen_d(td_new[i], a['lim_num4'], a['lim_den2'])]
+
+    inter_old_set = {(min(i, j), max(i, j)) for (i, j) in a['inter']}
+    inter_new_set = {(min(i, j), max(i, j)) for (i, j) in inter_new}
+    degen_old_set = set(a['degen'])
+    degen_new_set = set(degen_new)
+    applied_group_tris = {t for gi in applied for t in gs[gi]}
+    expected_cleared_inter = {(i, j) for (i, j) in inter_old_set if i in applied_group_tris or j in applied_group_tris}
+    expected_cleared_degen = {t for t in degen_old_set if t in applied_group_tris}
+
+    stuck_after = sorted({t for p in inter_new for t in p} | degen_new_set)
+    groups_after = groups_of(T, stuck_after)
+
+    # 6. Collateral interaction with unapplied stuck groups
+    all_moved_verts = set(v_owners.keys())
+    all_moved_tris = {t for s in star_moved.values() for t in s}
+    unapplied_touched_star0 = []
+    unapplied_spatial_touch = []
+    for gj, g in enumerate(gs):
+        if gj in group_witnesses:
+            continue
+        g_verts = {v for t in g for v in T[t]}
+        s0_j = {t for t in range(len(T)) if any(v in g_verts for v in T[t])}
+        touched_v = sorted(v for t in s0_j for v in T[t] if v in all_moved_verts)
+        if touched_v:
+            unapplied_touched_star0.append((gj, len(set(touched_v))))
+        # Check if any moved triangle overlaps a triangle of gj spatially
+        if any(_box_ov(bx_new[tm], bx_new[tg]) or _box_ov(bx_old[tm], bx_old[tg]) for tg in g for tm in all_moved_tris):
+            unapplied_spatial_touch.append(gj)
+
+    return {
+        'applied_groups': applied,
+        'applied_count': len(applied),
+        'total_moved_vertices': len(all_moved_verts),
+        'shared_moved_same': shared_moved_same,
+        'shared_moved_conflict': shared_moved_conflict,
+        'new_pos_collisions': new_pos_collisions,
+        'topo_star_overlaps': topo_star_overlaps,
+        'spatial_star_overlaps_disjoint': spatial_star_overlaps_disjoint,
+        'spatial_moved_overlaps_disjoint': spatial_moved_overlaps_disjoint,
+        'inter_before': len(inter_old_set),
+        'inter_after': len(inter_new_set),
+        'new_inter_count': len(inter_new_set - inter_old_set),
+        'cleared_inter_count': len(inter_old_set - inter_new_set),
+        'expected_cleared_inter_count': len(expected_cleared_inter),
+        'bonus_cleared_inter_count': len((inter_old_set - inter_new_set) - expected_cleared_inter),
+        'missed_expected_inter_count': len(expected_cleared_inter - (inter_old_set - inter_new_set)),
+        'degen_before': len(degen_old_set),
+        'degen_after': len(degen_new_set),
+        'new_degen_count': len(degen_new_set - degen_old_set),
+        'cleared_degen_count': len(degen_old_set - degen_new_set),
+        'expected_cleared_degen_count': len(expected_cleared_degen),
+        'groups_before': len(gs),
+        'groups_after': len(groups_after),
+        'unapplied_touched_star0_count': len(unapplied_touched_star0),
+        'unapplied_touched_star0': unapplied_touched_star0,
+        'unapplied_spatial_touch_count': len(unapplied_spatial_touch),
+        'unapplied_spatial_touch': unapplied_spatial_touch,
+    }
 
 _MP_CTX = None
 
@@ -1503,7 +1664,9 @@ def main():
     ap.add_argument('--workers', type=int, default=1)
     ap.add_argument('--only', default=None)
     ap.add_argument('--with-1ring', action='store_true')
-    ap.add_argument('--1ring-mode', dest='ring1_mode', choices=('clean', 'dnh', 'joint'), default='clean')
+    ap.add_argument('--1ring-mode', dest='ring1_mode', choices=('m0', 'clean', 'dnh', 'joint'), default='clean')
+    ap.add_argument('--compose-k', type=int, default=None,
+                    help='If set, solve all groups at k=compose-k under --1ring-mode and run global compose_witnesses')
     ap.add_argument('--skip-s-terms', action='store_true')
     args = ap.parse_args()
     ks = [int(x) for x in args.k.split(',') if x.strip()]
@@ -1526,13 +1689,28 @@ def main():
         out['groups'] = len(gs)
         if not args.skip_s_terms:
             out['S_terms_stuck'] = s_terms(d, a, set(stuck)) if stuck else None
-        _MP_CTX = (d, a, ks, args.max_movable, args.node_limit, args.with_1ring, args.max_movable_1ring, args.ring1_mode)
-        if args.workers > 1 and ks and gs:
-            with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
-                res = list(ex.map(_run_group_mp, gs))
+        if args.compose_k is not None:
+            witnesses = {}
+            grs = []
+            for gi, g in enumerate(gs):
+                info, sol = search_group_1ring(
+                    d, a, g, args.compose_k, args.max_movable, args.max_movable_1ring,
+                    args.node_limit, mode=args.ring1_mode, return_witness=True)
+                grs.append(info)
+                if info.get('nc_star_1ring') == 'feasible' and sol is not None:
+                    witnesses[gi] = sol
+            out['compose_k'] = args.compose_k
+            out['compose_mode'] = args.ring1_mode
+            out['group_results'] = grs
+            out['global_composition'] = compose_witnesses(d, a, gs, witnesses)
         else:
-            res = [_run_group_mp(g) for g in gs] if ks else [{'size': len(g)} for g in gs]
-        out['group_results'] = res
+            _MP_CTX = (d, a, ks, args.max_movable, args.node_limit, args.with_1ring, args.max_movable_1ring, args.ring1_mode)
+            if args.workers > 1 and ks and gs:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as ex:
+                    res = list(ex.map(_run_group_mp, gs))
+            else:
+                res = [_run_group_mp(g) for g in gs] if ks else [{'size': len(g)} for g in gs]
+            out['group_results'] = res
         out['seconds'] = round(time.time() - t0, 1)
         print(json.dumps(out, default=str), flush=True)
 
