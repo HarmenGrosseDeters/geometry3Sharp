@@ -118,19 +118,21 @@ namespace geometry3Sharp.Tests.LigniteStress
         }
 
         [RealDataFact]
-        [Trait("Category", "Nightly")] // second fresh shift, registered on #3000 (2026-12-17 night) before its first run
-        public void ShiftedRealTerrain_SecondFreshShift_GivesTheSameCuts() => Shifted(3377, 1291, false);
+        [Trait("Category", "Nightly")] // verdict shift of step 3, registered on #3000 (2026-12-18) before its first run; replaces (4411,2975), which did not fit on the canvas
+        public void ShiftedRealTerrain_ThirdFreshShift_GivesTheSameCuts() => Shifted(2711, 1873, false);
 
         void Shifted(int ox, int oy, bool withCanary)
         {
             double hours = double.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_HOURS"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double hh) ? hh : 1.0;
             var src = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
             var a = Layout(src, 10, 10, 0, 0, src.ZRef);
+            Assert.True(ox >= 0 && oy >= 0 && ox + src.TilesX * DgmTileStore.TileSize <= 13 * DgmTileStore.TileSize && oy + src.TilesY * DgmTileStore.TileSize <= 13 * DgmTileStore.TileSize, "the shifted data must fit on the 13 km canvas");
             var b = Layout(src, 13, 13, ox, oy, src.ZRef);
             double zref = a.ZRef; b.SetZRef(zref);
             _out.WriteLine($"z range A {a.ZMin:F4}..{a.ZMax:F4} B {b.ZMin:F4}..{b.ZMax:F4} zref {zref:F3}");
             double cx = a.WidthMetres * 0.5, cy = a.HeightMetres * 0.5;
             a.GeologyAnchorX = cx; a.GeologyAnchorY = cy; b.GeologyAnchorX = cx + ox; b.GeologyAnchorY = cy + oy;
+            a.PlanningOriginX = 0; a.PlanningOriginY = 0;   // canvas-free mode on both sides (it snaps the bench seeds)
             b.PlanningOriginX = ox; b.PlanningOriginY = oy;
             b.PlanningExtentMinX = ox; b.PlanningExtentMaxX = ox + a.WidthMetres; b.PlanningExtentMinY = oy; b.PlanningExtentMaxY = oy + a.HeightMetres;   // the padding must not add scan candidates at the edge of the data   // the planner's lattices start at the same world point as in A
             { int bad = 0; double mxd = 0; for (int y = 0; y < 10000; y += 7) for (int x = 0; x < 10000; x += 7) { double d = Math.Abs(a.SampleHeight(x + 0.37, y + 0.81) - b.SampleHeight(x + 0.37 + ox, y + 0.81 + oy)); if (d > 0.05) ++bad; mxd = Math.Max(mxd, d); } _out.WriteLine($"BEFORE start: samples differing {bad}, max {mxd:F3}"); }
@@ -223,6 +225,19 @@ namespace geometry3Sharp.Tests.LigniteStress
                 double c = (o - ph) / 80.0;
                 Assert.True(Math.Abs(c - Math.Round(c)) < 1e-4, $"origin {o}: cell edge {ph} is not on the world grid");
             }
+        }
+
+        [Fact]
+        public void SnapToWorldLattice_NoOriginIsIdentity_AndFramesAgreeUpToTheJitter()
+        {
+            var p = new System.Numerics.Vector2(2850.3572f, 6096.4692f);
+            Assert.Equal(p, AutoMineCoordinator.SnapToWorldLattice(p, double.NaN, double.NaN, 0.25f));
+            var a = AutoMineCoordinator.SnapToWorldLattice(p, 0, 0, 0.25f);
+            Assert.Equal(2850.25f, a.X); Assert.Equal(6096.5f, a.Y);
+            // the same world point seen from a frame shifted by 3377/1291 with 2 mm of float jitter lands on the same world lattice point
+            var q = new System.Numerics.Vector2(p.X + 3377f + 0.002f, p.Y + 1291f - 0.002f);
+            var b = AutoMineCoordinator.SnapToWorldLattice(q, 3377, 1291, 0.25f);
+            Assert.Equal(a.X, b.X - 3377f); Assert.Equal(a.Y, b.Y - 1291f);
         }
 
         [Fact]

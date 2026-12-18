@@ -1980,6 +1980,21 @@ namespace LigniteDesktop
             first = (float)s; last = (float)hi;
         }
 
+        /// <summary> lattice (m) the bench seed is snapped to in canvas-free mode, see <see cref="SnapToWorldLattice"/> </summary>
+        public const float SeedSnapM = 0.25f;
+
+        /// <summary>
+        /// Canvas-free mode (a planning origin is set): rounds a point to a lattice of <paramref name="step"/> metres in world coordinates (canvas minus origin). The contour trace
+        /// that follows amplifies a 1 mm change of its seed up to 1800x on a flat bench, and float32 canvas coordinates of two frames differ by about 1 mm; snapping gives both the same seed
+        /// (except when the jitter crosses a lattice boundary). No origin (NaN): the point is returned unchanged.
+        /// </summary>
+        internal static Vector2 SnapToWorldLattice(Vector2 p, double originX, double originY, float step)
+        {
+            if (double.IsNaN(originX) || double.IsNaN(originY)) return p;
+            double x = Math.Round((p.X - originX) / step) * step + originX, y = Math.Round((p.Y - originY) / step) * step + originY;
+            return new Vector2((float)x, (float)y);
+        }
+
         /// <summary> offset in [0, cell) of the first cell edge of a mask grid that has a cell edge at the planning origin (NaN: 0) </summary>
         internal static float CellPhase(double origin, float cell) =>
             double.IsNaN(origin) ? 0f : (float)(((origin % cell) + cell) % cell);
@@ -2351,7 +2366,7 @@ namespace LigniteDesktop
                             80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld,
                             standOffM: MiningPlan.StandOff(o));   // the stations stand StandOff in front of the line traced through the seed: judge that stand, not the line
                         BenchRaiseSteps.Add(steps);
-                        seed = raised;
+                        seed = SnapToWorldLattice(raised, store.PlanningOriginX, store.PlanningOriginY, SeedSnapM);
                     }
                     var line = TraceContourLine(store, seed, 450f, 80f);
                     Vector2 dir = line[line.Count - 1] - line[0];
