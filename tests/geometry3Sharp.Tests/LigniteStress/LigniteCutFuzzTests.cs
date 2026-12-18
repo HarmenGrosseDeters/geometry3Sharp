@@ -72,26 +72,35 @@ namespace geometry3Sharp.Tests
             Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
         }
 
-        // A cut prepared ahead (speculative context) is used later only if everything it read still holds. The one-sided rule reads the ground along the cutter's face in the plane
-        // (also beyond the cut's own footprint, over the neighbouring chunks' stretch of the plane), so those cells must be in the read log; otherwise a serial cut and a prepared one can differ.
-        [Fact]
-        public void SpeculativeSeamPlaneCut_LogsTheGroundItSamplesForTheOneSidedRule()
+        // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
+        // one-sided rule's ground read (condition 3) must go through the overlay, like every other read of the preparation (a direct read of the store, or a read that ignores the overlay,
+        // would still see the unlowered ground, find the face and accept the wall). Control: without the lowered row the same cut reaches the rule.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SpeculativeSeamPlaneCut_GroundOfTheOneSidedRule_IsReadThroughTheOverlay(bool lowerTheFaceRowInTheOverlay)
         {
             var w = World();
             var cut = SeamFaceCut(w, 0.0);
             var spec = w.Store.Clone(); spec.DigMode = DigMode.ExactBoolean;
             var world = spec.EnsureExactWorld();
             var ctx = new ExactDigWorld.ParallelCutContext(spec, world);
+            var built = new System.Collections.Generic.Dictionary<long, ExactDigWorld.Chunk>();
+            int c = ExactDigWorld.ChunkCells;
+            for (int cy = (int)((cut.Py - 4) / c); cy <= (int)((cut.Py + 4) / c); ++cy)
+                for (int cx = (int)((cut.Px - cut.ROut - 4) / c); cx <= (int)((cut.Px + cut.ROut + 4) / c); ++cx) ctx.GetOrBuildLocal(cx, cy, built);   // chunks built from the unlowered cells
+            if (lowerTheFaceRowInTheOverlay) {
+                int gy = (int)Math.Floor(cut.Py - 0.5), gx0 = Math.Max(0, (int)(cut.Px - cut.ROut - 210)), gx1 = (int)(cut.Px + cut.ROut + 210);
+                double span = spec.ZMax - spec.ZMin;
+                for (int gx = gx0; gx <= gx1; ++gx) ctx.ApplyLocalCutHeight(gx, gy, spec.ZMin + 1.0, span);
+            }
             var prep = world.PrepareCut(ctx, cut.Px, cut.Py, cut.Axis, cut.Lo, cut.Hi, cut.RIn, cut.ROut, cut.FloorZ, cut.Window, cut.TanB);
-            Assert.True(prep.Succeeded, prep.Record?.Reason);
-            Assert.True(prep.Record.OneSidedWalls > 0, "the case must reach the rule");
-            // along the in-plane face (y = Py), 15 m beyond the end of the cutter's reach (ROut): outside the cut's footprint, inside the stretch the rule samples
-            int gx = (int)Math.Floor(cut.Px + cut.ROut + 15.0 - 0.5), gy = (int)Math.Floor(cut.Py - 0.5);
-            Assert.Contains(((long)gy << 32) | (uint)gx, prep.CellReads.Keys);
+            if (lowerTheFaceRowInTheOverlay) Assert.Equal(0, prep.Record.OneSidedWalls);
+            else { Assert.True(prep.Succeeded, prep.Record?.Reason); Assert.True(prep.Record.OneSidedWalls > 0, "control: the case reaches the rule"); }
         }
 
-        // Serial against speculative: the cutter-face-in-plane cut (B) prepared ahead, then an earlier cut (A) changes ground it read along the face; B must be used only when nothing changed,
-        // and in both cases equal the serial cut bit for bit, one-sided walls included.
+        // Serial against speculative: the cutter-face-in-plane cut (B) prepared ahead; with an earlier cut (A) inside B's work chunks the chunk guard rejects the prepared B (this does not exercise the
+        // ground read of the one-sided rule, the overlay test above does); in both cases B equals the serial cut bit for bit, one-sided walls included.
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

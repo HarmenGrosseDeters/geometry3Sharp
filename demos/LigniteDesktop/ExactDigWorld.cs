@@ -1470,7 +1470,7 @@ namespace LigniteDesktop
         /// is inherited from an earlier cut that was judged then), or (2b) the larger side's seam face has the area it had before the cut (it may carry more vertices: the cutter's edges are imprinted;
         /// the cut removed nothing from that chunk at the plane, so the difference is the wall the cut took out of the other chunk) and (3) the cutter has a radial face in this plane
         /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm). "Same area" means relative 1e-9. A cutter face near the plane (1e-6 m off)
-        /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut.
+        /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut. <paramref name="height"/> is the ground read of condition (3); a preparation in a speculative context MUST pass its logged, overlay-honouring read (null reads the store directly, for serial callers and tests only).
         /// </summary>
         public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail, Func<double, double, float> height = null)
         {
