@@ -159,6 +159,9 @@
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">
     <Compile Remove="GeneratedPredicatesTests.cs" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(UseNuGetG3)' != 'true'">
+    <DefineConstants>$(DefineConstants);LIGNITE_NET10</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(UseNuGetG3)' != 'true'">
     <Compile Include="..\..\benchmarks\TerrainBenchmark\ClosestFields.cs" Link="TerrainMetrics\ClosestFields.cs" />
     <!-- the evaluation of a UV atlas (UVAtlasBenchmark evaluate mode, the same code for every atlas tool) -->
@@ -170,6 +173,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\PitLake.cs" Link="LigniteDesktop\PitLake.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ScanVolume.cs" Link="LigniteDesktop\ScanVolume.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
@@ -179,6 +183,12 @@
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ManualExcavatorController.cs" Link="LigniteDesktop\ManualExcavatorController.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ExcavatorWheelKinematics.cs" Link="LigniteDesktop\ExcavatorWheelKinematics.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\EgoKinematicsEngine.cs" Link="LigniteDesktop\EgoKinematicsEngine.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SimBackgroundPlanner.cs" Link="LigniteDesktop\SimBackgroundPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SimPerfCensus.cs" Link="LigniteDesktop\SimPerfCensus.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MachineModelLoader.cs" Link="LigniteDesktop\MachineModelLoader.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\BooleanHealthLog.cs" Link="LigniteDesktop\BooleanHealthLog.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CopernicusDem.cs" Link="LigniteDesktop\CopernicusDem.cs" />
@@ -199,6 +209,7 @@
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
     <Compile Remove="LigniteGeodesicRouteTests.cs" />
@@ -210,8 +221,11 @@
     <Compile Remove="DgmGeoTiffImportTests.cs" />
     <Compile Remove="ExactDigTests.cs" />
     <Compile Remove="CutBlockPlanTests.cs" />
+    <Compile Remove="ManualExcavatorTests.cs" />
+    <Compile Remove="MachineModelLoaderTests.cs" />
     <Compile Remove="SurveyReconciliationTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />
+    <Compile Remove="LigniteStress\**" />
   </ItemGroup>
   <!-- dotnet test -p:UseNuGetG3=true runs the tests against the old NuGet package (1.0.324) -->
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">

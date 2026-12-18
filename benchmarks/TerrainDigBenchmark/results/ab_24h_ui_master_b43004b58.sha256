@@ -1,0 +1,10 @@
+# 24 h --ui exact-dig headless recorder hashes (baseline: origin/master)
+# command: dotnet run -c Release --project benchmarks/TerrainDigBenchmark/TerrainDigBenchmark.csproj -- record --hours 24 --ui
+# commit: b43004b58 (origin/master)
+# cuts: 7112 (exact 7097, refused 15, fallbacks 0, overhang_cells_committed 0, seam_mismatches 0)
+# volume: exact 284435 m3, booked 284378 m3 (-0.02 %), grid_mode_removed 284580 m3
+# exact_chunks: 827, exact_tris: 943506
+# invariants: all hold (stand ranges 0.00 m, shortfalls 0, refused steps 0)
+38bbadd6168b0ebd342619793661d9614c92f6ae39e1c9ce26d409fafa09e4de  terrain
+c1efba055a99a5227cd39e219b595d5676cb594b03a44cee6c7cf57bea6864eb  cutlog
+376ec34bfe09cf1494b836b06d9abf28f25d1accade914339fbbe74e67258162  cutscsv

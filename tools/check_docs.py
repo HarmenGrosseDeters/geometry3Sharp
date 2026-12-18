@@ -454,6 +454,69 @@ def check_docs_root_allowlist(root):
     return errors
 
 
+NAMES_LINE_RE = re.compile(r"^\*\*Names\*\*")
+TYPE_DECL_RE = re.compile(r"\b(?:class|struct|enum|interface|record)\s+(\w+)")
+NAMES_SKIP_TOP = ("tests", "benchmarks", "tools")
+
+
+def _library_sources(root):
+    texts = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not (dirpath == root and d in NAMES_SKIP_TOP)]
+        for fn in filenames:
+            if fn.endswith(".cs"):
+                full = os.path.join(dirpath, fn)
+                with open(full, encoding="utf-8", errors="replace") as fh:
+                    texts[full] = fh.read()
+    return texts
+
+
+def check_named_code(root, md_files=None):
+    """A line starting with **Names** lists code names in backticks; each must exist.
+
+    A plain name must occur as a word in the library sources. A dotted name Type.Member must
+    have Type declared as class/struct/enum/interface/record, and Member (and any further
+    part) must occur as a word in the files that declare Type (partial classes included).
+    Only Markdown that has such a line is read, so the library sources load lazily.
+    """
+    errors = []
+    texts = None
+    decl = None
+    for rel in (md_files if md_files is not None else collect_markdown_files(root)):
+        path = os.path.join(root, rel)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        names = [tok for line in lines if NAMES_LINE_RE.match(line) for tok in re.findall(r"`([^`]+)`", line)]
+        if not names:
+            continue
+        if texts is None:
+            texts = _library_sources(root)
+            decl = {}
+            for f, t in texts.items():
+                for m in TYPE_DECL_RE.finditer(t):
+                    decl.setdefault(m.group(1), set()).add(f)
+        for name in sorted(set(names)):
+            parts = [p for p in re.sub(r"\(.*\)", "", name).split(".") if p]
+            if not parts:
+                continue
+            if len(parts) == 1:
+                ok = any(re.search(r"\b" + re.escape(parts[0]) + r"\b", t) for t in texts.values())
+                if not ok:
+                    errors.append(f"{rel}: named code `{name}` not found in the library sources")
+                continue
+            if parts[0] not in decl:
+                errors.append(f"{rel}: named code `{name}`: type `{parts[0]}` is not declared in the library sources")
+                continue
+            body = "\n".join(texts[f] for f in sorted(decl[parts[0]]))
+            for part in parts[1:]:
+                if not re.search(r"\b" + re.escape(part) + r"\b", body):
+                    errors.append(f"{rel}: named code `{name}`: `{part}` not found in the files that declare `{parts[0]}`")
+    return errors
+
+
 def run_checks(root, paragraph_baseline=None):
     md_files = collect_markdown_files(root)
     errors = []
@@ -463,6 +526,7 @@ def run_checks(root, paragraph_baseline=None):
     errors.extend(check_paragraph_lengths(root, baseline=paragraph_baseline))
     errors.extend(check_index_completeness(root))
     errors.extend(check_docs_root_allowlist(root))
+    errors.extend(check_named_code(root, md_files))
     return md_files, errors
 
 

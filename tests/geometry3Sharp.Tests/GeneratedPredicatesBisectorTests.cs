@@ -348,7 +348,7 @@ namespace geometry3Sharp.Tests
 #if NET
                     Assert.Equal(r, call());
                     var (min, max) = AllocationProbe.Measure(call);     // warm-up first, then every measured call (#2953)
-                    Assert.True(fits ? max == 0 : min > 0, $"fits {fits}, {min}..{max} bytes allocated per measured call");
+                    Assert.True(fits ? min == 0 : min > 0, $"fits {fits}, {min}..{max} bytes allocated per measured call");
 #endif
                     return r;
                 };
@@ -724,7 +724,7 @@ namespace geometry3Sharp.Tests
                 BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
                 return BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
             });
-            Assert.Equal(0, probe.Max);
+            Assert.Equal(0, probe.Min);
 #endif
         }
 

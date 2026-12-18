@@ -96,6 +96,7 @@ namespace LigniteDesktop
                     return;
                 }
                 if (ctx.Request.ContentLength64 > MaxBodyBytes) {
+                    await DrainAsync(ctx.Request.InputStream);
                     await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
                     return;
                 }
@@ -104,6 +105,7 @@ namespace LigniteDesktop
                 int got = 0, n;
                 while (got < buf.Length && (n = await sr.ReadAsync(buf, got, buf.Length - got)) > 0) got += n;   // chunked bodies have no length up front
                 if (got > MaxBodyBytes) {
+                    await DrainAsync(ctx.Request.InputStream);
                     await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
                     return;
                 }
@@ -118,6 +120,17 @@ namespace LigniteDesktop
             } catch (Exception ex) {
                 try { await WriteJsonAsync(ctx.Response, 500, JsonSerializer.Serialize(new { error = ex.Message })); } catch { }
             }
+        }
+
+        /// <summary> reads and drops what a refused body still sends (bounded), so the client has finished writing when the 413 arrives; answering and closing with unread data resets the connection ("Broken pipe" at the client instead of the 413, seen under load) </summary>
+        static async Task DrainAsync(Stream input)
+        {
+            try {
+                var junk = new byte[81920];
+                long left = 8L * MaxBodyBytes;
+                int n;
+                while (left > 0 && (n = await input.ReadAsync(junk, 0, junk.Length).ConfigureAwait(false)) > 0) left -= n;
+            } catch (Exception) { /* the client went away: nothing to drain */ }
         }
 
         static async Task WriteJsonAsync(HttpListenerResponse resp, int status, string json)
@@ -231,7 +244,7 @@ namespace LigniteDesktop
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
-                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["excZone"] = new JsonObject { ["type"] = "array" },
                         ["dumpZone"] = new JsonObject { ["type"] = "array" }
                     })),
@@ -248,7 +261,7 @@ namespace LigniteDesktop
                 Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
-                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["rollouts"] = new JsonObject { ["type"] = "integer", ["minimum"] = 10, ["maximum"] = 300, ["default"] = 80 },
                         ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
@@ -295,14 +308,14 @@ namespace LigniteDesktop
                     Schema(new JsonObject {
                         ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 60, ["default"] = 10 },
                         ["periodDays"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3650, ["default"] = 180 },
-                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 40 },
-                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
+                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 80 },
+                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 0 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
-                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
+                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 80, ["default"] = 40 },
                         ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
                 Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level (NON-CERTIFIED / synthetic demo estimate only).",
@@ -324,6 +337,19 @@ namespace LigniteDesktop
                         ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("scan_surface", "Point cloud to surface: simulate a drone scan of the current ground in real UTM coordinates (or read a thinned NRW laser-scan file made by demos/LigniteDesktop/tools/lidar_ground_points.py), then run the surface paths on it (wrap = closed alpha wrap solid on a datum base, dual = 2.5D dual contouring from the points, greedy = Garland-Heckbert TIN, gridtin = error-bounded constrained Delaunay TIN) and compare each volume above the datum with an independent volume of the ground. Returns triangles, seconds, volume, volume vs reference, vertical error against the points, and the area of cells without scan points. With a file the reference is the grid of the scan points themselves (referenceKind says so): the ratios then check the paths against each other, they do not validate against the ground. Stops on stop_simulation. NON-CERTIFIED. At most 250,000 cells (sizeM / cellM squared).",
+                    Schema(new JsonObject {
+                        ["sizeM"] = new JsonObject { ["type"] = "number", ["default"] = 256 },
+                        ["cellM"] = new JsonObject { ["type"] = "number", ["default"] = 4 },
+                        ["centreX"] = new JsonObject { ["type"] = "number" },
+                        ["centreY"] = new JsonObject { ["type"] = "number" },
+                        ["noiseM"] = new JsonObject { ["type"] = "number", ["default"] = 0.05 },
+                        ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 1 },
+                        ["paths"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
+                        ["file"] = new JsonObject { ["type"] = "string" },
+                        ["windowEasting"] = new JsonObject { ["type"] = "number" },
+                        ["windowNorthing"] = new JsonObject { ["type"] = "number" }
                     })),
                 Tool("reconcile_survey", "Survey reconciliation: compare the as-mined ground (exact chunk solids) with the planned strips (nominal floors of every applied cut) by two exact Boolean differences per chunk. Returns over-excavation (plan stays, survey gone) and under-excavation (survey above plan) in m3, cumulative and for the period since the previous call, per 6 m bench band, with failures. Needs cuts (run Auto Mode first).",
                     Schema(new JsonObject())),
@@ -378,6 +404,13 @@ namespace LigniteDesktop
                     })),
                 Tool("undo_terrain_edit", "Undo the latest baked certified design (apply_to_terrain / Apply to terrain): puts back the cells it wrote and its volumes.", Schema(new JsonObject())),
                 Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
+                Tool("take_over_excavator", "Take manual ego control of an excavator in the active fleet (switches camera to cab, chase, or orbit; enforces all mine invariants).",
+                    Schema(new JsonObject {
+                        ["unitId"] = new JsonObject { ["type"] = "string", ["default"] = "Bagger_1" },
+                        ["camera"] = new JsonObject { ["type"] = "string", ["default"] = "cab" }
+                    })),
+                Tool("release_excavator", "Release manual ego control back to Auto Mode without teleporting (routes to nearest reachable station or enters Blocked).", Schema(new JsonObject())),
+                Tool("get_perf_trace", "Return live FPS, per-phase render/Present/tick/CutAtlas/worker millisecond percentiles (p50/p95/max), recent frame spikes, and recent Ego Mode input/step trace entries.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

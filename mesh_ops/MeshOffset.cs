@@ -184,6 +184,35 @@ namespace gs
         /// only where it is on and the result was not certified. RefinedCells is the number of coarse cells refined in a kept result.
         /// </summary>
         public bool RefineUncertified;
+        /// <summary>
+        /// Opt-in (default false, #2623): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
+        /// on a grid of half the cell (CellSize or RelativeCellSize halved, up to 8 times the nodes) with the tolerance of the requested cell (BandTolerance, or half the
+        /// requested cell), and that result replaces the first only if it is Success, band certified, closed and manifold, and no worse in SelfIntersectionFree. A grid
+        /// over MaxGridNodes / MaxStoredNodes, a cancel or a result that does not certify leave the first result as it was (FinerCellUsed false). UsedCellSize and the
+        /// refine outputs then describe the finer result. Changes the output only where it is on and the result was not certified.
+        /// </summary>
+        public bool FallbackToFinerCell;
+        /// <summary> with FallbackToFinerCell: the result is that of the grid of half the cell </summary>
+        public bool FinerCellUsed;
+        /// <summary> with FallbackToFinerCell: the second computation was made (the first result was Success and not certified, no cancel) </summary>
+        public bool FinerCellTried;
+        /// <summary> with FinerCellTried: the status of the second computation (GridTooLarge where its grid was over the node limits; Success does not mean it was kept, see FinerCellUsed) </summary>
+        public Status FinerCellStatus;
+        /// <summary>
+        /// Opt-in (default false, #2623/#2624, owner decision 2026-12-12): when the first computation ends in GridTooLarge (the grid of the requested cell is over MaxGridNodes /
+        /// MaxStoredNodes) and the requested cell is finer than half of |Distance|, the offset is computed once more with the coarsest cell the algorithm allows, half of
+        /// |Distance| (RelativeCellSize 0.5), with the same limits. A Success result of that run replaces the failure and CoarserCellUsed is true; its UsedCellSize is the coarse cell, and
+        /// its BandTolerance is the requested BandTolerance, or else half of that coarse cell, so BandCertified and BandDeviation are honest for the coarse grid
+        /// (a deviation up to a quarter of |Distance| is certified by default): a coarse result can miss features narrower than a cell. Any other status of the second run leaves
+        /// GridTooLarge as it was. FallbackToFinerCell does not run on a coarse result. Changes the output only where it is on and the first status was GridTooLarge.
+        /// </summary>
+        public bool AllowCoarserCell;
+        /// <summary> with AllowCoarserCell: the result is that of the coarse grid (cell half of |Distance|) </summary>
+        public bool CoarserCellUsed;
+        /// <summary> with AllowCoarserCell: the second computation was made (the first status was GridTooLarge, the cell was finer than half of |Distance|, no cancel) </summary>
+        public bool CoarserCellTried;
+        /// <summary> with CoarserCellTried: the status of the second computation (Success means the result was kept, see CoarserCellUsed) </summary>
+        public Status CoarserCellStatus;
         /// <summary> with RefineUncertified: coarse cells refined in the result (0: not refined, or the refined result was not kept) </summary>
         public int RefinedCells;
         /// <summary> with RefineUncertified: coarse cells flagged around the uncertified triangles in the last Compute(), kept or not (0: not tried) </summary>
@@ -231,6 +260,67 @@ namespace gs
 
         public bool Compute()
         {
+            FinerCellUsed = false; FinerCellTried = false; FinerCellStatus = Status.Success;
+            CoarserCellUsed = false; CoarserCellTried = false; CoarserCellStatus = Status.Success;
+            bool ok = compute_attempts();
+            if (!ok && AllowCoarserCell && ResultStatus == Status.GridTooLarge && !CancelF())
+                ok = coarser_cell_retry();
+            if (ok && !CoarserCellUsed && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && !BandCertified && UncertifiedTriangles > 0 && !CancelF())
+                finer_cell_fallback();
+            return ok;
+        }
+
+        // (AllowCoarserCell) the same offset on the coarsest grid the algorithm allows (cell half of |Distance|) after a GridTooLarge; kept if it is Success
+        bool coarser_cell_retry()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double ad = Math.Abs(Distance);
+            bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
+            if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+                CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth,
+                MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
+                RefineUncertified = RefineUncertified };
+            CoarserCellTried = true;
+            bool okc = o.Compute();
+            CoarserCellStatus = o.ResultStatus;
+            // (the guards after Success are the acceptance contract, as in finer_cell_fallback: a Success result is closed and manifold (checked, else Failed), so no known input
+            // reaches them and no test covers them without a hook)
+            if (!okc || o.ResultStatus != Status.Success || o.Result == null || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return false;
+            long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
+            new Snapshot(o).Restore(this);
+            PhaseMilliseconds["first"] = firstMs;
+            PhaseMilliseconds["coarser"] = sw.ElapsedMilliseconds;
+            CoarserCellUsed = true;
+            return true;
+        }
+
+        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it certifies
+        void finer_cell_fallback()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
+            var o = new MeshOffset(new DMesh3(Mesh), Distance) {
+                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth,
+                MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF };
+            FinerCellTried = true;
+            bool okf = o.Compute();
+            FinerCellStatus = o.ResultStatus;
+            // (the two guards below are the acceptance contract; no known input reaches them (a certified Success result is closed and manifold; a finer result that
+            // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
+            if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.BandCertified || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
+            if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
+            long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
+            new Snapshot(o).Restore(this);
+            PhaseMilliseconds["first"] = firstMs;
+            PhaseMilliseconds["fallback"] = sw.ElapsedMilliseconds;
+            FinerCellUsed = true;
+        }
+
+        bool compute_attempts()
+        {
             // Far from the origin the contour is made near it and translated back (position, class comment): the rounding of the way back (half an ulp of the
             // position) can turn a fold that the exact check allowed (two triangles within the rounding of each other) into an intersection, in some frames only
             // (#1977: 4 of 141 offsets in the UTM frames, none at the origin). Then the contouring is repeated with another grid shift, up to 4 attempts in all: the
@@ -259,18 +349,18 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried; string rejectReason;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells; string rejectReason;
             Dictionary<string, long> phases;
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
-                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds; rejectReason = o.RefineRejectReason;
+                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds; rejectReason = o.RefineRejectReason; usedSparse = o.UsedSparseGrid; storedNodes = o.SparseStoredNodes; fineCells = o.RefineFineCells;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
-                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds; o.RefineRejectReason = rejectReason;
+                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds; o.RefineRejectReason = rejectReason; o.UsedSparseGrid = usedSparse; o.SparseStoredNodes = storedNodes; o.RefineFineCells = fineCells;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -279,7 +369,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 

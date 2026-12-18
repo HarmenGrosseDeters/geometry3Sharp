@@ -255,8 +255,8 @@
                     <StackPanel>
                         <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
                         <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
-                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 2" />
-                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 3" />
+                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />
                         <Slider x:Name="VolumeAlphaSlider" Minimum="0" Maximum="35" Value="10" ValueChanged="VolumeAlpha_Changed" />
                         <WrapPanel>
@@ -264,11 +264,33 @@
                             <Button x:Name="SemiAutoStartBtn" Content="Semi-Auto (Zones)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
                             <Button x:Name="OptimizeCoalBtn" Content="Coal Optimization (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
                             <Button x:Name="SurveyBtn" Content="Survey reconciliation (plan vs mined)" ToolTip="Exact Boolean of the as-mined ground against the planned strips: over- and under-excavation in m3 per bench" Click="SurveyReconcile_Click" />
+                            <Button x:Name="ScanBtn" Content="Scan to surface (simulated drone scan)" ToolTip="Simulates a drone scan of the current ground in UTM coordinates and wraps it: alpha wrap solid, dual contouring, greedy TIN and grid TIN, with the volume against the ground (NON-CERTIFIED)" Click="ScanSurface_Click" />
                             <Button x:Name="AutoStopBtn" Content="Stop" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
                             <Button x:Name="ClearZonesBtn" Content="Clear zones" Click="ClearZones_Click" />
                         </WrapPanel>
                         <TextBlock x:Name="ZoneInfoText" TextWrapping="Wrap" Text="Zones: Cut 0 pts · Dump 0 pts (set in Interaction Mode)." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="AutoStatusText" TextWrapping="Wrap" Text="Auto mode ready (once terrain is loaded)." FontSize="12" Foreground="#38BDF8" />
+                    </StackPanel>
+                </Expander>
+                <Expander x:Name="EgoExpander" Header="Ego Mode (Direct Excavator Control)" IsExpanded="True">
+                    <StackPanel>
+                        <ComboBox x:Name="EgoUnitCombo" SelectedIndex="0">
+                            <ComboBoxItem Content="Bagger_1" Tag="Bagger_1" />
+                            <ComboBoxItem Content="Bagger_2" Tag="Bagger_2" />
+                            <ComboBoxItem Content="Bagger_3" Tag="Bagger_3" />
+                            <ComboBoxItem Content="Bagger_4" Tag="Bagger_4" />
+                        </ComboBox>
+                        <WrapPanel>
+                            <Button x:Name="EgoTakeOverBtn" Content="Take Over (Cab)" Style="{StaticResource PrimaryBtn}" Click="EgoTakeOver_Click" />
+                            <Button x:Name="EgoReleaseBtn" Content="Release to Auto (Esc)" Style="{StaticResource DangerBtn}" Click="EgoRelease_Click" IsEnabled="False" />
+                            <Button x:Name="EgoCameraBtn" Content="Camera: Orbit (C)" Click="EgoCamera_Click" />
+                            <Button x:Name="EgoWheelBtn" Content="Wheel: OFF (Space)" Click="EgoWheel_Click" IsEnabled="False" />
+                        </WrapPanel>
+                        <TextBlock x:Name="EgoFunSpeedLabel" Text="Fun-speed time scale (time only): 60x" FontSize="12" />
+                        <Slider x:Name="EgoFunSpeedSlider" Minimum="1" Maximum="360" Value="60" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="EgoFunSpeed_Changed" PreviewMouseUp="EgoFunSpeedSlider_PreviewMouseUp" />
+                        <CheckBox x:Name="EgoIgnoreBreakdownsCheck" Content="Ignore breakdowns while driving" IsChecked="False" Click="EgoOptions_Changed" />
+                        <CheckBox x:Name="EgoReallyFunCheck" Content="REALLY Fun Mode (no limits: drive &amp; dig anywhere, no belt)" IsChecked="False" Click="EgoOptions_Changed" Foreground="#FBBF24" FontWeight="SemiBold" />
+                        <TextBlock x:Name="EgoKeyHintText" Text="W/S: drive · A/D: steer · ←/→: slew · ↑/↓: boom · Space: wheel · Shift: half rate · Mouse drag/wheel: look &amp; zoom · C: camera · Esc: release" FontSize="11.5" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
                 <Expander x:Name="MethodExpander" Header="Cutting Method" IsExpanded="False">
@@ -322,13 +344,20 @@
                         <CheckBox x:Name="PendelCheck" Content="Alternate slice direction" IsChecked="True" Click="Param_Changed" />
                     </StackPanel>
                 </Expander>
-                <Expander x:Name="BaggerExpander" Header="Excavator Spec" IsExpanded="False">
+                <Expander x:Name="BaggerExpander" Header="Excavator Spec &amp; 3D Model" IsExpanded="False">
                     <StackPanel>
                         <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">
                             <ComboBoxItem Content="Bagger 288 (220 x 46 x 96 m, Wheel 21.6 m)" />
                             <ComboBoxItem Content="Bagger 293 (225 x 46 x 96 m, Wheel 21.3 m)" />
                             <ComboBoxItem Content="Type 1950s (180 x 30 x 60 m, Wheel 16 m)" />
                         </ComboBox>
+                        <TextBlock x:Name="ModelSourceLabelText" Text="3D Mesh (default: procedural articulated)" FontWeight="SemiBold" Margin="0,4,0,2" />
+                        <WrapPanel>
+                            <Button x:Name="LoadLocalGlbBtn" Content="Load local .glb ..." Click="LoadLocalGlb_Click" />
+                            <Button x:Name="DownloadCc0ModelBtn" Content="Fetch Mint CC0 .glb" Click="DownloadCc0Model_Click" />
+                            <Button x:Name="ResetProceduralModelBtn" Content="Procedural (default)" Click="ResetProceduralModel_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="ModelStatusText" Text="Active: Procedural articulated BWE (default)." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
                 <Expander x:Name="ConveyorExpander" Header="Conveyor Belt Net &amp; Spreader" IsExpanded="False">
@@ -592,8 +621,8 @@
                         <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
                         <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
                         <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
-                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 20 yr" FontSize="12" />
-                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="40" Value="20" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
+                        <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 40 yr" FontSize="12" />
+                        <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="80" Value="40" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />
                         <CheckBox x:Name="ShowSubsidenceCheck" Content="Show subsidence contour drape" Click="LifecycleOverlay_Changed" />
                         <TextBlock x:Name="LifecycleSummaryText" Text="No mine lifecycle evaluation yet." FontFamily="Consolas" FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
                     </StackPanel>
@@ -624,6 +653,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
 
@@ -641,7 +671,11 @@
                     <Button x:Name="BookmarkBandverteilerBtn" Content="Distributor" Padding="8,3" Margin="0,0,4,0" FontSize="11.5" Background="#162032" Foreground="#38BDF8" BorderBrush="#334155" BorderThickness="1" Click="BookmarkBandverteiler_Click" />
                     <Button x:Name="BookmarkDeepestPitBtn" Content="Deepest Pit" Padding="8,3" Margin="0,0,8,0" FontSize="11.5" Background="#162032" Foreground="#CBD5E1" BorderBrush="#334155" BorderThickness="1" Click="BookmarkDeepestPit_Click" />
                     <ToggleButton x:Name="LegendToggleBtn" Content="Legend" Padding="8,3" Margin="0,0,10,0" FontSize="11.5" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#334155" BorderThickness="1" IsChecked="False" Checked="LegendToggle_Changed" Unchecked="LegendToggle_Changed" />
-                    <TextBlock x:Name="HudBunkerText" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" />
+                    <Border x:Name="HudFpsBadge" Width="485" Background="#162032" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="HudFpsText" Text="FPS: -- | Frame: -- ms | Sim: -- ms" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5" Foreground="#34D399" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </Border>
+                    <Button x:Name="HudCopyTraceBtn" Content="Copy Trace" Padding="7,2" Margin="0,0,10,0" FontSize="11" Background="#1E293B" Foreground="#CBD5E1" BorderBrush="#475569" BorderThickness="1" Click="CopyPerfTrace_Click" />
+                    <TextBlock x:Name="HudBunkerText" Width="320" Text="Gate: Idle · Bunker: 0 t" FontFamily="Consolas" FontSize="11.5" Foreground="#38BDF8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </WrapPanel>
             </Border>
 
@@ -667,7 +701,28 @@
                 </StackPanel>
             </Border>
 
-            <local:Dx11Viewport x:Name="Viewport" Grid.Row="2" />
+            <!-- Ego Mode Operator HUD Bar (sits above HwndHost viewport to avoid Win32 airspace clipping; fixed height prevents 4K layout passes) -->
+            <Border x:Name="EgoHudPanel" Grid.Row="2" Height="34" Visibility="Collapsed" Background="#14233A" BorderBrush="#F59E0B" BorderThickness="0,1,0,1" Padding="10,4">
+                <Border.LayoutTransform>
+                    <ScaleTransform ScaleX="{Binding ScaleX, ElementName=HudScaleTransform}" ScaleY="{Binding ScaleY, ElementName=HudScaleTransform}" />
+                </Border.LayoutTransform>
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="EgoHudTitleText" Grid.Column="0" Text="EGO: Bagger 288" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="EgoHudMetricsText" Grid.Column="1" Text="Speed: 0.00 m/s · Slope: 0.0° / 3.2° · Pitch: 0.0° · Wheel: OFF · Belt: 0% · Dug: 0 m³" FontFamily="Consolas" FontSize="11.5" Foreground="#E2E8F0" Margin="0,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="EgoHudRefusalText" Grid.Column="2" Text="" FontWeight="Bold" FontSize="12" Foreground="#F87171" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <Button x:Name="EgoHudCamBtn" Grid.Column="3" Content="Camera (C)" Padding="7,2" Margin="0,0,6,0" FontSize="11" Background="#1E293B" Foreground="#F1F5F9" BorderBrush="#38BDF8" BorderThickness="1" Click="EgoCamera_Click" />
+                    <Button x:Name="EgoHudReleaseBtn" Grid.Column="4" Content="Release (Esc)" Padding="7,2" Margin="0" FontSize="11" Background="#7F1D1D" Foreground="#FEE2E2" BorderBrush="#DC2626" BorderThickness="1" Click="EgoRelease_Click" />
+                </Grid>
+            </Border>
+
+            <local:Dx11Viewport x:Name="Viewport" Grid.Row="3" />
         </Grid>
     </Grid>
 </Window>

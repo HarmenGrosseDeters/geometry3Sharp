@@ -146,6 +146,17 @@ namespace gs
         /// cleanliness, and distance bounds.
         /// </summary>
         public bool SimplifyFlatRegions = true;
+
+        /// <summary>
+        /// the retry of the rounding repair (#2641, ExactMeshBoolean.RoundingRetryOrders): where the repair of the exact boolean ends with 1 to 5
+        /// degenerate triangles, it is run again with another edit order, up to this many times (0 to 3). Off (0) by default: the result of every
+        /// input that succeeds stays the same bit for bit, a retry only turns a RoundingNotClean refusal into a result. With the option on, every boolean keeps a copy of its exact result before the repair; a retry costs up to three more
+        /// repairs per boolean, on the refusals only
+        /// </summary>
+        public int RepairRetryOrders = 0;
+        // test seam (#2641): called with every exact boolean this offset creates for its steps, before it runs
+        internal Action<ExactMeshBoolean> BooleanCreatedHook;
+        ExactMeshBoolean track_boolean(ExactMeshBoolean b) { BooleanCreatedHook?.Invoke(b); return b; }
         /// <summary> Optional cancellation token propagated through polyhedron generation and <see cref="ExactMeshBoolean"/>, and checked around world-space rounding repair. </summary>
         public CancellationToken Cancellation = CancellationToken.None;
 
@@ -1364,11 +1375,11 @@ namespace gs
                     NonPositivePolyhedronFallback = true;
                     OutwardPreCheckFellBack = true;
                     if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
-                    booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                    booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                        RoundingMaxDisplacement = roundingMaxDisp,
+                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
                         CountInsideOutCells = true,
@@ -1376,7 +1387,7 @@ namespace gs
                         CellGraphMinMeshes = CellGraphMinMeshes,
                         CellGraphMinPatches = CellGraphMinPatches,
                         Cancellation = Cancellation
-                    };
+                    });
                 } else {
                     var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                         SafeRounding = false,
@@ -1424,11 +1435,11 @@ namespace gs
                             : CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
                         if (trackProv) provMesh0Kinds = outKinds.ToArray();
                         usedSingleMeshOutward = true;
-                        booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = false,
@@ -1436,15 +1447,15 @@ namespace gs
                             CellGraphMinMeshes = CellGraphMinMeshes,
                             CellGraphMinPatches = CellGraphMinPatches,
                             Cancellation = Cancellation
-                        };
+                        });
                     } else {
                         OutwardPreCheckFellBack = true;
                         if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
-                        booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                        booleanOp = track_boolean(new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = true,
@@ -1452,7 +1463,7 @@ namespace gs
                             CellGraphMinMeshes = CellGraphMinMeshes,
                             CellGraphMinPatches = CellGraphMinPatches,
                             Cancellation = Cancellation
-                        };
+                        });
                     }
                 }
             } else if (Mode == OffsetModes.Inward) {
@@ -1461,11 +1472,11 @@ namespace gs
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = outKinds.ToArray(); }
-                booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
+                booleanOp = track_boolean(new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
@@ -1473,25 +1484,25 @@ namespace gs
                     CellGraphMinMeshes = CellGraphMinMeshes,
                     CellGraphMinPatches = CellGraphMinPatches,
                     Cancellation = Cancellation
-                };
+                });
             } else {
                 List<byte> outKinds = trackProv ? new List<byte>() : null;
                 DMesh3 cancelled = trackProv
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) provMesh0Kinds = outKinds.ToArray();
-                booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
                     CellGraphMinMeshes = CellGraphMinMeshes,
                     CellGraphMinPatches = CellGraphMinPatches,
                     Cancellation = Cancellation
-                };
+                });
             }
 
             CancelledTrianglePairs = cancelledPairs;
@@ -1601,15 +1612,15 @@ namespace gs
                 return false;
             }
 
-            var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
-                RoundingMaxDisplacement = roundingMaxDisp,
+                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
                 Cancellation = Cancellation
-            };
+            });
             if (!selfUnion.Compute()) {
                 if (selfUnion.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                     fail(OffsetStatus.Cancelled, "cancelled during self-overlap resolution");

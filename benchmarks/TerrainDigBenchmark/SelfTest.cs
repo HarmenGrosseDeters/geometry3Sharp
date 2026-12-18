@@ -20,7 +20,7 @@ static class SelfTest
                 tr.Exc.Add(new ExcSample { T = t, Id = "Bagger_" + (k + 1), Assigned = k < 2 ? "Absetzer_1" : "Absetzer_2", Phase = "Cutting", LabelActive = true, CuttingNow = true, X = 100 * k, Y = 50, Z = 80, DugBankM3 = t / 3600 * 3000 });
             for (int k = 0; k < 2; ++k)
                 tr.Spr.Add(new SprSample { T = t, Id = "Absetzer_" + (k + 1), Mode = "Tiefschuettung", State = "DumpingSlew", X = 500 * k, Y = 200, Z = 60, TipX = 500 * k + 90, TipY = 200, Pending = 100, Buffer = 400,
-                    ReceivedBank = t / 3600 * (k == 0 ? 6400 : 3200), PlacedLoose = t / 3600 * (k == 0 ? 8000 : 4000), DumpedLoose = t / 3600 * (k == 0 ? 8000 : 4000), Shifts = (int)(t / 7200), Planum = 60, RoomLoose = 2e6, TipMound = 1, BasinDepth = 60, TrackSd = 0.5 });
+                    ReceivedBank = t / 3600 * (k == 0 ? 6400 : 3200), PlacedLoose = t / 3600 * (k == 0 ? 8000 : 4000), DumpedLoose = t / 3600 * (k == 0 ? 8000 : 4000), Shifts = (int)(t / 7200), Planum = 60, RoomLoose = 2e6, TipMound = 1, BasinDepth = 60, TrackSd = 0.5, BenchLength = 60 });
             tr.Global.Add(new GlobalSample { T = t, BalanceCloses = true, MinedBank = t / 3600 * 9600, EnqueuedBank = t / 3600 * 9600, DumpRequestedLoose = t / 3600 * 12000, DumpPlacedLoose = t / 3600 * 12000, Cuts = (long)(t / 3600 * 20) });
         }
         for (int c = 0; c < Hours * 20; ++c) tr.Cuts.Add(new CutEvent { T = (c + 0.5) * 180, Seq = c, Px = 100, Py = 50, FinCells = 1, FinSamples = 3000, ExactM3 = 150 });
