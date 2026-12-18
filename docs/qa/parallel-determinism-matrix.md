@@ -149,7 +149,7 @@ to turn the pattern into one.
    `MeshDeviation.cs:352`; `MeshWallThickness.cs:83,205,303,379`. No failure found; a port to a weaker memory model (arm64 is in
    the L2 level of the proof note) would need `Volatile.Read`.
 4. **H4. CAS races**: `MeshAlphaWrap.cs:2165` (`reachedAt`), `ExactMeshEdgeGroups.cs:263` (union-find parent CAS; the root
-   choice must not depend on order), `ExactMeshBoolean.cs:3983,4872,5445` (first writer wins; all writers write equal values).
+   choice must not depend on order), `ExactMeshBoolean*.cs` (first writer wins; all writers write equal values).
    Owner-local.
 5. **H5. Process-global switches that change the algorithm path**: `DualContouring.CollectDiagnostics` and `GenerateFinished`
    (statics, `DualContouring.cs:730,732`) make `Generate()` take the uniform path instead of the simplified one

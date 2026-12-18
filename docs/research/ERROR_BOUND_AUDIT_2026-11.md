@@ -118,7 +118,7 @@ Each was reported to the coordinator when found and is an issue (F1 #1347, F2 #1
 
 Fixed: `negative_volume` has an absolute underflow term (`ExactPredicates.UnderflowUnit` times the sum of |x|_1 + 1); the model EB-7 proves it and the findings list is empty. The text below is the finding as it was reported.
 
-`mesh_ops/ExactMeshBoolean.cs:1056-1068`. The claim is that v6 < 0 is certain where `v6 < -(32 + n) u S`. In the
+`mesh_ops/ExactMeshBoolean*.cs`. The claim is that v6 < 0 is certain where `v6 < -(32 + n) u S`. In the
 normal range it is proved (EB-7: one term has an error of at most 11.4 u T against the claimed 32 u T, and the sum
 holds up to n = 2^28 triangles). But the bound has no absolute term and no guard. Where the products of three
 coordinate differences are subnormal, the bound rounds to 0 and `v6 < -0` decides on a v6 that is all rounding.
@@ -156,8 +156,7 @@ shared rays can be missed below about 1e-162. The same pattern, by the inventory
 
 Fixed: every factor is now derived (`SumTermsFactor` for the sums, `Factor(10)` and an end point term for `Lengths`, `piece_diameter`, `carry_length`; the models RC-4, RC-5, RC-7 and RC-8 prove them, the findings list is F1 only). The text below is the finding as it was reported.
 
-`boundary_bound`, `gradient_bound`, `piece_cost`, `cluster_bound` (`mesh_ops/ExactMeshBoolean.cs:2057-2110,
-2757-2820`). One term is sound (RC-4, RC-5: a length loses at most 4u and has 9u; a far term loses 2.65u and the
+`boundary_bound`, `gradient_bound`, `piece_cost`, `cluster_bound` (`mesh_ops/ExactMeshBoolean*.cs`). One term is sound (RC-4, RC-5: a length loses at most 4u and has 9u; a far term loses 2.65u and the
 caller adds 1e-12). Two things are not in any factor:
 
 1. A recursive sum of n non-negative terms can lose (n - 1) u. `boundary_bound` on one segment of length 1 and n of
@@ -227,16 +226,16 @@ The line is that of the bound's first anchor. u = 2^-53.
 | AP-2 AdaptivePredicates constants | `math/AdaptivePredicates.cs:29` | Shewchuk's constants, eps = 2^-53 | AP-1 | IccErrBoundC | matches reference | - | - |
 | AP-2 AdaptivePredicates constants | `math/AdaptivePredicates.cs:29` | Shewchuk's constants, eps = 2^-53 | AP-1 | Eps | matches reference | - | - |
 | AP-2 AdaptivePredicates constants | `math/AdaptivePredicates.cs:29` | Shewchuk's constants, eps = 2^-53 | AP-1 | CcwErrBoundB, first order: the tails need 2 u | checked (arithmetic) | 1 +2.5 u | - |
-| EB-1 front_side_filtered | `mesh_ops/ExactMeshBoolean.cs:4237` | 1e-14 * mag | inputs within 2^-52 of the exact values; mag >= 1e-290 (checked) | sign | proved | 12.87 | 0.0576 |
-| EB-2 plane_side_filtered | `mesh_ops/ExactMeshBoolean.cs:4262` | 1e-14 * mag | as EB-1 | sign | proved | 12.87 | 0.0555 |
-| EB-3 plane_side_abs | `mesh_ops/ExactMeshBoolean.cs:4289` | 1e-14 * mag + (\|A\| + \|B\| + \|C\|) e (1 + 1e-15) | plane coefficients within one ulp; mag >= 1e-290 (checked) | sign | proved | 1 +2 u | 1 |
-| EB-4 orient3d_filtered | `mesh_ops/ExactMeshBoolean.cs:5137` | 1.01 ((\|u\|+eu)(\|v\|+ev)(\|w\|+ew) - \|u\|\|v\|\|w\| + 1e-15 permanent), eu = 3 * 2^-52 \|(\|b\|+\|a\|)\| | coordinates 0 or >= 2^-300 (checked: tiny); permanent >= 1e-280 (checked) | sign (row error 0.500 eu) | proved | 2.02 | - |
-| EB-5 orient3d_filtered_err / _near / rows | `mesh_ops/ExactMeshBoolean.cs:5168` | eu = sqrt(3)(ea + eb)(1 + 1e-15) + u \|(\|b\|+\|a\|)\| | as EB-4; ea..ed >= 0 (checked) | root3 (1 + 1e-15) rounded is at least sqrt(3) | checked (arithmetic) | - | - |
-| EB-5 orient3d_filtered_err / _near / rows | `mesh_ops/ExactMeshBoolean.cs:5168` | eu = sqrt(3)(ea + eb)(1 + 1e-15) + u \|(\|b\|+\|a\|)\| | as EB-4; ea..ed >= 0 (checked) | sign (row error 1.000000 eu) | proved | 1.01 | - |
-| EB-6 widened | `mesh_ops/ExactMeshBoolean.cs:1824` | e (1 + 1e-9) + 1e-300 + 1e-14 \|v\| | none | enclosure | proved | 1 +9.01e+06 u | - |
-| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean.cs:1332` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | one term | checked (arithmetic) | - | - |
-| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean.cs:1332` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | n terms | checked (arithmetic) | - | - |
-| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean.cs:1332` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | underflow term | checked (arithmetic) | - | - |
+| EB-1 front_side_filtered | `mesh_ops/ExactMeshBoolean*.cs` | 1e-14 * mag | inputs within 2^-52 of the exact values; mag >= 1e-290 (checked) | sign | proved | 12.87 | 0.0576 |
+| EB-2 plane_side_filtered | `mesh_ops/ExactMeshBoolean*.cs` | 1e-14 * mag | as EB-1 | sign | proved | 12.87 | 0.0555 |
+| EB-3 plane_side_abs | `mesh_ops/ExactMeshBoolean*.cs` | 1e-14 * mag + (\|A\| + \|B\| + \|C\|) e (1 + 1e-15) | plane coefficients within one ulp; mag >= 1e-290 (checked) | sign | proved | 1 +2 u | 1 |
+| EB-4 orient3d_filtered | `mesh_ops/ExactMeshBoolean*.cs` | 1.01 ((\|u\|+eu)(\|v\|+ev)(\|w\|+ew) - \|u\|\|v\|\|w\| + 1e-15 permanent), eu = 3 * 2^-52 \|(\|b\|+\|a\|)\| | coordinates 0 or >= 2^-300 (checked: tiny); permanent >= 1e-280 (checked) | sign (row error 0.500 eu) | proved | 2.02 | - |
+| EB-5 orient3d_filtered_err / _near / rows | `mesh_ops/ExactMeshBoolean*.cs` | eu = sqrt(3)(ea + eb)(1 + 1e-15) + u \|(\|b\|+\|a\|)\| | as EB-4; ea..ed >= 0 (checked) | root3 (1 + 1e-15) rounded is at least sqrt(3) | checked (arithmetic) | - | - |
+| EB-5 orient3d_filtered_err / _near / rows | `mesh_ops/ExactMeshBoolean*.cs` | eu = sqrt(3)(ea + eb)(1 + 1e-15) + u \|(\|b\|+\|a\|)\| | as EB-4; ea..ed >= 0 (checked) | sign (row error 1.000000 eu) | proved | 1.01 | - |
+| EB-6 widened | `mesh_ops/ExactMeshBoolean*.cs` | e (1 + 1e-9) + 1e-300 + 1e-14 \|v\| | none | enclosure | proved | 1 +9.01e+06 u | - |
+| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean*.cs` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | one term | checked (arithmetic) | - | - |
+| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean*.cs` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | n terms | checked (arithmetic) | - | - |
+| EB-7 negative_volume | `mesh_ops/ExactMeshBoolean*.cs` | (32 + n) u * sum of \|x\|\|y\|\|z\| + 2^-1066 * sum (\|x\|_1 + 1) | none: the absolute term covers the subnormal products (the relative part is derived where all are normal) | underflow term | checked (arithmetic) | - | - |
 | AR-4 plane_value | `mesh_ops/ExactMeshArrangement.cs:809` | 1.01 (3 * 2^-52 sum\|terms\| + (\|A\|+\|B\|+\|C\|) e) | no product underflows: the coefficients are integers and e >= 1e-300 where a coordinate is not an integer (store adds Tiny); taken as (\|A\|+\|B\|+\|C\|) e >= 1e-300 or exact products | enclosure | proved | 1.01 | 0.99 |
 | AR-6 orient2d_approx | `mesh_ops/ExactMeshArrangement.cs:842` | 1.01 (2 eps (2 M + eps) + 3 * 2^-52 M^2) + 1e-300, eps = 2 e + 2^-52 M | no overflow (checked: not finite is undecided) | enclosure | proved (normal range) | 1.01 | 0.99 |
 | AR-8 order_key | `mesh_ops/ExactMeshArrangement.cs:961` | 1.01 (2.33 e + 2 * 2^-52 sum\|alpha_k a_k\|) + 1e-300 | none | enclosure | proved | 1.012 | 0.988 |
@@ -247,17 +246,17 @@ The line is that of the bound's first anchor. u = 2^-53.
 | SN-5 SnapGrid.CrossesInteriorFilter | `comp_geom/SnapRounding2.cs:719` | 6e-16 (\|dx\| (\|ey\| + \|cy\|) + \|dy\| (\|ex\| + \|cx\|)) | every input, side and product 0 or in [1e-140, 1e140] (checked: Ok) | sign | proved | 1.801 | 0.429 |
 | RC-1 ExactPoint3.ApproxVector3d / AddPoint | `math/ExactPoint3.cs:125` | relative error below 4 * 2^-52 | ToDoubleNearest rounds the integer to nearest (#2261, the same on every runtime): within u of it, relative; the quotient normal (checked: is_safe) | relative error | proved | 2.667 | - |
 | RC-2 one conversion: grid_coord, LocalPoints, LocalFrame.PointError (2.3e-16) | `mesh_ops/ExactMeshArrangement.cs:1576` | 2.3e-16 \|x^\| | the value normal (checked: tiny / 1e-290 gates) | one ulp | proved | 1.036 | - |
-| RC-3 norm (rounded up) | `mesh_ops/ExactMeshBoolean.cs:5226` | (1 + 1e-15) | no square underflows (the callers' tiny gate) | rounded up | proved | 1 +6 u | - |
-| RC-4 boundary_bound Lengths and the sum factor | `mesh_ops/ExactMeshBoolean.cs:2744` | (dist + 2^-52 R) (1 + 10 u); 1 + (ns + 4 + ns mod 2) u | integer grid values (no underflow of the squares); at most 2^26 segments (SumFactor is +infinity above) | one length, the end points included | proved | 1 +3 u | - |
-| RC-4 boundary_bound Lengths and the sum factor | `mesh_ops/ExactMeshBoolean.cs:2744` | (dist + 2^-52 R) (1 + 10 u); 1 + (ns + 4 + ns mod 2) u | integer grid values (no underflow of the squares); at most 2^26 segments (SumFactor is +infinity above) | sum of m <= 2^26 terms | proved | 1 +1.1 u | - |
-| RC-5 far_term | `mesh_ops/ExactMeshBoolean.cs:2847` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | one term, rounded up by the sum factor | proved | 1 +2.35 u | - |
-| RC-5 far_term | `mesh_ops/ExactMeshBoolean.cs:2847` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | subnormal result | proved | 1.51 | - |
-| RC-5 far_term | `mesh_ops/ExactMeshBoolean.cs:2847` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | overflow path | proved | 1 +1 u | - |
+| RC-3 norm (rounded up) | `mesh_ops/ExactMeshBoolean*.cs` | (1 + 1e-15) | no square underflows (the callers' tiny gate) | rounded up | proved | 1 +6 u | - |
+| RC-4 boundary_bound Lengths and the sum factor | `mesh_ops/ExactMeshBoolean*.cs` | (dist + 2^-52 R) (1 + 10 u); 1 + (ns + 4 + ns mod 2) u | integer grid values (no underflow of the squares); at most 2^26 segments (SumFactor is +infinity above) | one length, the end points included | proved | 1 +3 u | - |
+| RC-4 boundary_bound Lengths and the sum factor | `mesh_ops/ExactMeshBoolean*.cs` | (dist + 2^-52 R) (1 + 10 u); 1 + (ns + 4 + ns mod 2) u | integer grid values (no underflow of the squares); at most 2^26 segments (SumFactor is +infinity above) | sum of m <= 2^26 terms | proved | 1 +1.1 u | - |
+| RC-5 far_term | `mesh_ops/ExactMeshBoolean*.cs` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | one term, rounded up by the sum factor | proved | 1 +2.35 u | - |
+| RC-5 far_term | `mesh_ops/ExactMeshBoolean*.cs` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | subnormal result | proved | 1.51 | - |
+| RC-5 far_term | `mesh_ops/ExactMeshBoolean*.cs` | the sums' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path | one term; the sums of terms are RC-4 | overflow path | proved | 1 +1 u | - |
 | RC-6 ExactInterval (one rule) | `math/ExactIntervals.cs:46` | one spacing on each side of the round-to-nearest result | none (NaN gives the whole line) | widening covers one rounding | checked (arithmetic) | - | - |
-| RC-7 piece_diameter | `mesh_ops/ExactMeshBoolean.cs:2716` | (M + 2 err) (1 + 8 u) | the edges' squares do not underflow (a subnormal product is absorbed by the margin 2e-6 of the open winding decision) | the edge | proved | 1 +1 u | - |
-| RC-7 piece_diameter | `mesh_ops/ExactMeshBoolean.cs:2716` | (M + 2 err) (1 + 8 u) | the edges' squares do not underflow (a subnormal product is absorbed by the margin 2e-6 of the open winding decision) | the corner errors | proved | 1.155 | - |
-| RC-8 carry_length | `mesh_ops/ExactMeshBoolean.cs:3406` | (D + sqrt3_c (ep + eq) + 2^-51 K) (1 + 14 u) | no underflow | the distance | proved | 1 +6 u | - |
-| RC-8 carry_length | `mesh_ops/ExactMeshBoolean.cs:3406` | (D + sqrt3_c (ep + eq) + 2^-51 K) (1 + 14 u) | no underflow | the corner errors | proved | 1 +8 u | - |
+| RC-7 piece_diameter | `mesh_ops/ExactMeshBoolean*.cs` | (M + 2 err) (1 + 8 u) | the edges' squares do not underflow (a subnormal product is absorbed by the margin 2e-6 of the open winding decision) | the edge | proved | 1 +1 u | - |
+| RC-7 piece_diameter | `mesh_ops/ExactMeshBoolean*.cs` | (M + 2 err) (1 + 8 u) | the edges' squares do not underflow (a subnormal product is absorbed by the margin 2e-6 of the open winding decision) | the corner errors | proved | 1.155 | - |
+| RC-8 carry_length | `mesh_ops/ExactMeshBoolean*.cs` | (D + sqrt3_c (ep + eq) + 2^-51 K) (1 + 14 u) | no underflow | the distance | proved | 1 +6 u | - |
+| RC-8 carry_length | `mesh_ops/ExactMeshBoolean*.cs` | (D + sqrt3_c (ep + eq) + 2^-51 K) (1 + 14 u) | no underflow | the corner errors | proved | 1 +8 u | - |
 | BT-1 node radius R and distance d | `spatial/ExactWindingCache.cs:836` | R = max \|v - c\| (1 + 1e-14); d = \|c - p\| (1 - 1e-15) | no square under- or overflows (the range gates of node_query: d in [2^-97, 2^99], 1e-140 <= dd <= 1e140) | R is at least the true radius | proved | 22.25 | - |
 | BT-1 node radius R and distance d | `spatial/ExactWindingCache.cs:836` | R = max \|v - c\| (1 + 1e-14); d = \|c - p\| (1 - 1e-15) | no square under- or overflows (the range gates of node_query: d in [2^-97, 2^99], 1e-140 <= dd <= 1e140) | d is at most the true distance | proved | 1.636 | - |
 | BT-2 the error of the area vector (VaErr) | `spatial/ExactWindingCache.cs:837` | VaErr = 0.5 prods (count + 8) 4.5e-16 | no underflow; count <= 2^26 | VaErr bounds the error of 0.5 va | proved | 4.053 | - |

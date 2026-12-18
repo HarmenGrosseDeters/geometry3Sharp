@@ -31,6 +31,7 @@ namespace g3
             public long[] Keys;
             public AxisAlignedBox3d Box;
             public int Stamp;       // the last query that saw it
+            public int Version;     // counts the Inserts and Updates of this triangle id (kept over a Remove): a cache of a property of the triangle's geometry is valid while it is unchanged
         }
         Entry[] entries = new Entry[0];
         int count_present;
@@ -94,7 +95,7 @@ namespace g3
             Remove(tid);
             if (tid >= entries.Length)
                 Array.Resize(ref entries, Math.Max(tid + 1, 2 * entries.Length));
-            Entry e = new Entry() { Present = true, Level = -1, Box = box, Stamp = entries[tid].Stamp };
+            Entry e = new Entry() { Present = true, Level = -1, Box = box, Stamp = entries[tid].Stamp, Version = entries[tid].Version + 1 };
             for (int level = 0; level < MaxLevels; ++level) {
                 Vector3i lo, hi;
                 // out of the key range far from the origin: coarser levels have a larger range
@@ -151,6 +152,7 @@ namespace g3
                             }
                     if (same) {
                         e.Box = box;
+                        ++e.Version;
                         return;
                     }
                 }
@@ -163,7 +165,7 @@ namespace g3
             if (tid < 0 || tid >= entries.Length || entries[tid].Present == false)
                 return;
             Entry e = entries[tid];
-            entries[tid] = new Entry() { Stamp = e.Stamp };
+            entries[tid] = new Entry() { Stamp = e.Stamp, Version = e.Version };
             count_present--;
             if (e.Level < 0) {
                 unplaced.Remove(tid);
@@ -182,6 +184,12 @@ namespace g3
                     if (list.Count == 0) cells.Remove(kk);
                 }
             }
+        }
+
+        /// <summary> (internal) how often the triangle id was inserted or updated (0: never); changes whenever its stored box is set again </summary>
+        internal int VersionOf(int tid)
+        {
+            return (tid < 0 || tid >= entries.Length) ? 0 : entries[tid].Version;
         }
 
         /// <summary> the box stored for the triangle </summary>

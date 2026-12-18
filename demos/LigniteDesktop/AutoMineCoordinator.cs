@@ -155,6 +155,8 @@ namespace LigniteDesktop
         public string StatusLabel => ControlMode == ControlMode.Manual ? "Manual" : IsDown ? "Down" : IsBlockedDownstream ? "Blocked" : Phase.ToString();
         internal bool InterlocksEnabled => _interlocks;
         internal bool HasDigBudget => _digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3);
+        internal double DigBudgetBankM3 => _digBudgetBankM3;
+        internal double LastStripVolBankM3 => _lastStripVol;
         public double BlockedSeconds { get; private set; }
         /// <summary> R2: dig rate follows the face belt's buffer fill instead of only stopping at full (see Step); off = full rate until the interlock stops it </summary>
         public bool ThrottleToBelt { get; set; } = true;
@@ -664,16 +666,22 @@ namespace LigniteDesktop
                     // the terrace passed its reach check: the column cutter takes the whole strip, nothing is pulled back. A refusal here is the backstop firing
                     // (the plan-time check missed ground), counted in RefusedCuts like any other refusal
                     rCutOut = rTerraceOut;
-                    cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rCutOut, ActiveTerraceFloorZ, columnWindow, tanB, out removed,
-                        maxVolumeM3: double.PositiveInfinity);
-                } else if ((rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) < 0.0) {
-                    store.NoteUnreachableStrip();
-                    cutTiles = new List<int>();
+                    using (SimPerfCensus.Measure("CarveStrip"))
+                        cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rCutOut, ActiveTerraceFloorZ, columnWindow, tanB, out removed,
+                            maxVolumeM3: double.PositiveInfinity);
                 } else {
-                    pulledBack = rCutOut < rTerraceOut - 1e-3;
-                    cutTiles = CarveStripWithPullback(store, Pos.X, Pos.Y, midWorld, halfArc, rIn, ref rCutOut, ref pulledBack,
-                        ActiveTerraceFloorZ, window, tanB, out removed);
+                    using (SimPerfCensus.Measure("ResolveSafeReach"))
+                        rCutOut = ResolveSafeReachWithoutOverhang(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                            rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB);
+                    if (rCutOut < 0.0) {
+                        store.NoteUnreachableStrip();
+                        cutTiles = new List<int>();
+                    } else {
+                        pulledBack = rCutOut < rTerraceOut - 1e-3;
+                        using (SimPerfCensus.Measure("CarveStrip"))
+                            cutTiles = CarveStripWithPullback(store, Pos.X, Pos.Y, midWorld, halfArc, rIn, ref rCutOut, ref pulledBack,
+                                ActiveTerraceFloorZ, window, tanB, out removed);
+                    }
                 }
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
@@ -1140,6 +1148,35 @@ namespace LigniteDesktop
                 WheelSpin -= MathF.Min(realDt * 1.2f, MathF.Max(realDt * 0.25f, simDt * 0.08f));
         }
 
+        internal void SyncPoseFromEgoHandoff(DgmTileStore store, EgoPoseHandoff pose)
+        {
+            if (pose == null || store == null) return;
+            float dist = Vector2.Distance(Pos, pose.Pos);
+            if (dist > 1e-4f) {
+                store.ClearStandDisc(Id);
+                Pos = pose.Pos;
+                Z = store.SampleHeight(Pos.X, Pos.Y);
+                double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+                StationReachTopZ = Z + high;
+                NoteTravel(dist);
+                ManualTravelM += dist;
+            }
+            Yaw = pose.Yaw;
+            ApplyManualBoomSlew(pose.BoomSlew);
+            ApplyManualBoomPitch(pose.BoomPitch, ManualExcavatorController.FloorZFromBoomPitch(Spec, Z, pose.BoomPitch));
+            WheelSpin = pose.WheelSpin;
+        }
+
+        internal void ApplyManualPoseForQueuedCut(DgmTileStore store, Vector2 pos, float yaw, float boomPitch, double floorZ)
+        {
+            Pos = pos;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+            Yaw = yaw;
+            ApplyManualBoomPitch(boomPitch, floorZ);
+        }
+
+        internal SimBackgroundPlanner BackgroundPlanner { get; set; }
+
         internal void ReplenishManualDigBudget(double capBankPerSec, double effSeconds, float simDt)
         {
             _lastCapBankPerSec = capBankPerSec;
@@ -1174,6 +1211,10 @@ namespace LigniteDesktop
                 ActiveTerraceTopZ = Math.Max(liveReachTop, floorZ + 1.0);
             }
         }
+
+        internal double ManualBatterTan => Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+        internal double ManualMaxDeepM => Math.Max(_opts.DeepWindow, 10.0);
+        internal double ManualCutDepthM => _opts.CutDepth;
 
         internal void ComputeManualStripGeometry(DgmTileStore store, out double floorZ, out double window, out double rIn, out double rTerraceOut, out double tanB)
         {
@@ -1395,6 +1436,7 @@ namespace LigniteDesktop
 
         bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
         {
+            using var _censusPlanAdv = SimPerfCensus.Measure("PlanAdvance");
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
             double standR = Spec?.StandRadiusM ?? 26.0;
             double dist = Vector2.Distance(Pos, st.Pivot);
@@ -1406,12 +1448,17 @@ namespace LigniteDesktop
             string builtKind = "stand", directFail = "";
             if (dist <= 1.0) {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
-                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    using (SimPerfCensus.Measure("GradeStand"))
+                        GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
                     return (new List<Vector2> { Pos, st.Pivot }, 0.0);
                 }, out earthM3);
             } else {
                 route = TryPlanningAttempt(store, touchedTiles, () => {
-                    var r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                    List<Vector2> r;
+                    if (BackgroundPlanner == null || !BackgroundPlanner.TryTakeValidRoute(Id, store, Pos, st.Pivot, limit, out r)) {
+                        using (SimPerfCensus.Measure("TerrainPlanner.Plan"))
+                            r = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                    }
                     if (r == null) {
                         // diagnosis: ground along the straight line from the stand to the next pivot (max step grade over 10 m, heights at both ends)
                         double zp = store.SampleHeight(st.Pivot.X, st.Pivot.Y), gmax = 0.0, zmin = double.MaxValue, zmax = double.MinValue;
@@ -1424,7 +1471,8 @@ namespace LigniteDesktop
                         directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
                         return (null, 0.0);
                     }
-                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    using (SimPerfCensus.Measure("GradeStand"))
+                        GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
                     double g = TerrainPlanner.MaxGradeDeg(store, r), xs = TerrainPlanner.MaxCrossSlopeDeg(store, r, Spec?.Width ?? 46.0);
                     if (g > limit + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"grade {g:F1} deg after the stand planum (limit {limit:F1})"); return (null, 0.0); }
                     if (xs > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) { directFail = FormattableString.Invariant($"cross slope {xs:F1} deg (limit {(Spec?.MaxTravelCrossSlopeDeg ?? limit):F1})"); return (null, 0.0); }
@@ -1432,7 +1480,9 @@ namespace LigniteDesktop
                 }, out earthM3);
                 if (route == null) {
                     route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var _cm = SimPerfCensus.Measure("DesignAccessRoad");
                         var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: roadHalfW, fromZ: Z);
+                        _cm.Dispose();
                         if (road == null) return (null, 0.0);
                         _pendingTouched.AddRange(road.TouchedTiles);
                         if (!RouteWithinLimits(store, road.Route, road.MaxGradeDeg, limit)) return (null, 0.0);
@@ -1443,7 +1493,9 @@ namespace LigniteDesktop
                 if (route == null && dist > 200.0) {
                     // a level change: a graded haul ramp that follows the existing slopes and bends where it must (switchbacks)
                     route = TryPlanningAttempt(store, touchedTiles, () => {
+                        var _cm = SimPerfCensus.Measure("DesignRamp");
                         var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, roadHalfW, fromZ: Z);
+                        _cm.Dispose();
                         if (ramp == null) return (null, 0.0);
                         _pendingTouched.AddRange(ramp.TouchedTiles);
                         if (!RouteWithinLimits(store, ramp.Route, ramp.MaxGradeDeg, limit)) return (null, 0.0);
@@ -1861,6 +1913,10 @@ namespace LigniteDesktop
         public ManualControlInput ManualInput { get; set; }
         /// <summary> Controller instance driving the currently taken-over excavator. </summary>
         public ManualExcavatorController ManualController { get; } = new ManualExcavatorController();
+        /// <summary> Optional decoupled 60 Hz Ego kinematics engine; when active, only real wheel cuts are drained on the sim thread. </summary>
+        public EgoKinematicsEngine EgoEngine { get; set; }
+        /// <summary> Background route-planning worker pool with deterministic fixed-order tile-version commit. </summary>
+        public SimBackgroundPlanner BackgroundPlanner { get; } = new SimBackgroundPlanner();
         /// <summary> Telemetry returned by the most recent manual step. </summary>
         public ManualStepResult LastManualStep { get; private set; }
 
@@ -1896,6 +1952,12 @@ namespace LigniteDesktop
             ManualExcavatorId = null;
             ManualInput = default;
             if (unit == null) return false;
+            if (EgoEngine != null && EgoEngine.IsActive && EgoEngine.UnitId == unit.Id) {
+                var finalPose = EgoEngine.LatestPose;
+                if (finalPose != null && store != null)
+                    unit.SyncPoseFromEgoHandoff(store, finalPose);
+                EgoEngine.Detach();
+            }
             bool resumed = unit.ResumeAutoFromCurrentPose(store, touchedTiles);
             if (store != null && net != null)
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id, disconnectSteepBridge: false);
@@ -2214,7 +2276,8 @@ namespace LigniteDesktop
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
                 agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
-                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
                 _spreaderById[sid] = agent;
             }
@@ -2477,7 +2540,8 @@ namespace LigniteDesktop
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
                 agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
                 agent.ResetToConveyor(store, seg);
-                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                 Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
                 _spreaderById[sid] = agent;
             }
@@ -2598,6 +2662,7 @@ namespace LigniteDesktop
         {
             touchedTiles = new List<int>();
             if (!IsActive || store == null) return;
+            using var _censusStep = SimPerfCensus.Measure("CoordStep");
             var touched = new HashSet<int>();
             foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
 
@@ -2608,24 +2673,36 @@ namespace LigniteDesktop
                 && (store.ExactWorld == null || store.ExactWorld.TestHook == null);
 
             if (!tryParallel) {
-                foreach (var ex in Excavators) {
+                for (int i = 0; i < Excavators.Count; ++i) {
+                    var ex = Excavators[i];
                     if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                     if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
+                    ex.BackgroundPlanner = ParallelExcavatorCuts ? BackgroundPlanner : null;
                     if (ex.ControlMode == ControlMode.Manual) {
-                        var coordInput = ManualInput;
-                        coordInput.FunSpeedMultiplier = 1f;
-                        LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
-                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
+                        using (SimPerfCensus.Measure("ManualStep")) {
+                            if (EgoEngine != null && EgoEngine.IsActive && EgoEngine.UnitId == ex.Id) {
+                                LastManualStep = ManualController.ProcessEgoEngineStep(ex, EgoEngine, simDt, realDt, store, net, touched, coalAssayFn);
+                            } else {
+                                var coordInput = ManualInput;
+                                coordInput.FunSpeedMultiplier = 1f;
+                                LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
+                            }
+                        }
+                        using (SimPerfCensus.Measure("UpdateExcavatorTail"))
+                            net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
                     } else {
-                        ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                        using (SimPerfCensus.Measure("ExcavatorStep"))
+                            ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
+                        using (SimPerfCensus.Measure("UpdateExcavatorTail"))
+                            net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
                     }
                 }
             } else {
                 StepExcavatorsParallelWhenDisjoint(simDt, realDt, store, net, touched, coalAssayFn);
             }
 
-            net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
+            using (SimPerfCensus.Measure("ConveyorStep"))
+                net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
@@ -2634,13 +2711,16 @@ namespace LigniteDesktop
                         ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
                         : null;
                 }
-                agent.Step(simDt, store, bench, out var dt);
+                List<int> dt;
+                using (SimPerfCensus.Measure("SpreaderStep"))
+                    agent.Step(simDt, store, bench, out dt);
                 foreach (int t in dt) touched.Add(t);
                 if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
+                    using (SimPerfCensus.Measure("SpreaderShift"))
                     if (agent.Mode == DumpMode.Hochschuettung) {
                         // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
                         // the retreat looks for ground that needs no regrading first (24, 48, 72 m back); only when there is none, dozers regrade the first step
@@ -2677,15 +2757,41 @@ namespace LigniteDesktop
                         }
                     }
                 }
-                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
+                    net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
             foreach (int t in _dumpPlanumTouched) touched.Add(t);
             _dumpPlanumTouched.Clear();
             // invariant I2: ground changed under a belt (digging, dumping) is graded back before the step ends, booked as earthwork
-            if ((++_stepCounter & 63) == 0) net.MaintainBeltGrade(store);   // backstop only: the edits themselves repair belts (DgmTileStore.ProtectLine)
+            if ((++_stepCounter & 63) == 0) {
+                using (SimPerfCensus.Measure("MaintainBeltGrade"))
+                    net.MaintainBeltGrade(store);   // backstop only: the edits themselves repair belts (DgmTileStore.ProtectLine)
+            }
             foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
             touchedTiles.AddRange(touched);
+
+            // Publish an immutable COW height snapshot whenever terrain changed (or on first step) so the
+            // decoupled 60 Hz Ego kinematics path reads fresh heights lock-free.
+            if (EgoEngine != null && (touched.Count > 0 || store.LatestHeightSnapshot == null))
+                store.CaptureHeightSnapshot();
+
+            // Speculatively prefetch next-station routes on background threads in fixed excavator order 0..N-1
+            // (only after ZRef is computed so COW Clone() never perturbs single-thread first-use semantics).
+            if (ParallelExcavatorCuts && store.ZRefComputed && store.Tiles != null) {
+                for (int i = 0; i < Excavators.Count; ++i) {
+                    var ex = Excavators[i];
+                    if (ex.ControlMode == ControlMode.Manual) continue;
+                    if (ex.Phase == ExcavatorPhase.Cutting && ex.TerraceIndex >= ex.TerraceCount - 1
+                        && ex.StationIndex + 1 < ex.Stations.Count) {
+                        var nextSt = ex.Stations[ex.StationIndex + 1];
+                        if (Vector2.Distance(ex.Pos, nextSt.Pivot) > 1.0f) {
+                            BackgroundPlanner.PrefetchRoute(ex.Id, i, store, ex.Pos, nextSt.Pivot,
+                                ex.Spec?.MaxTravelGradeDeg ?? 3.18);
+                        }
+                    }
+                }
+            }
         }
 
         readonly List<int> _dumpPlanumTouched = new List<int>();
@@ -2716,21 +2822,34 @@ namespace LigniteDesktop
                 var ex = Excavators[i];
                 if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                 if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
+                ex.BackgroundPlanner = BackgroundPlanner;
             }
             // nothing is created or computed ahead of the serial step (the exact world is made by the first exact cut, the reference level at its first use:
             // made earlier, they would differ from the serial run)
-            if (store.ExactWorld != null && store.ZRefComputed) PrepareCutsAhead(simDt, store, net);
+            if (store.ExactWorld != null && store.ZRefComputed) {
+                using (SimPerfCensus.Measure("PrepareCutsAhead"))
+                    PrepareCutsAhead(simDt, store, net);
+            }
             try {
                 for (int i = 0; i < n; ++i) {
                     var ex = Excavators[i];
                     if (ex.ControlMode == ControlMode.Manual) {
-                        var coordInput = ManualInput;
-                        coordInput.FunSpeedMultiplier = 1f;
-                        LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
-                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
+                        using (SimPerfCensus.Measure("ManualStep")) {
+                            if (EgoEngine != null && EgoEngine.IsActive && EgoEngine.UnitId == ex.Id) {
+                                LastManualStep = ManualController.ProcessEgoEngineStep(ex, EgoEngine, simDt, realDt, store, net, touched, coalAssayFn);
+                            } else {
+                                var coordInput = ManualInput;
+                                coordInput.FunSpeedMultiplier = 1f;
+                                LastManualStep = ManualController.Step(ex, coordInput, simDt, realDt, store, net, touched, coalAssayFn);
+                            }
+                        }
+                        using (SimPerfCensus.Measure("UpdateExcavatorTail"))
+                            net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id, disconnectSteepBridge: true);
                     } else {
-                        ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
-                        net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
+                        using (SimPerfCensus.Measure("ExcavatorStep"))
+                            ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
+                        using (SimPerfCensus.Measure("UpdateExcavatorTail"))
+                            net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
                     }
                 }
             } finally {
@@ -2877,6 +2996,7 @@ namespace LigniteDesktop
                 RebuildAutoTopology(store, net, overrideSpreader0Line: straightLine);
                 if (net.DumpBenchBySpreaderId.TryGetValue(sid, out var newBench)) {
                     agent.ResetToConveyor(store, newBench);
+                    using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                     Spreaders[0] = (sid, label, agent, newBench);
                 }
@@ -2903,6 +3023,7 @@ namespace LigniteDesktop
                 if (net.DumpBenchBySpreaderId.TryGetValue(sid, out var newBench)) {
                     agent.RefreshBenchPlanum(store, newBench);
                     agent.SyncPoseFromBsw(store, newBench);
+                    using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
                     Spreaders[j] = (sid, label, agent, newBench);
                 }
