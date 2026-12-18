@@ -776,6 +776,7 @@ namespace LigniteDesktop
         public readonly Dictionary<string, int> UndercutRefusalsByBelt = new Dictionary<string, int>();
         void NoteUndercutRefusal(string belt) { ++UndercutRefusals; UndercutRefusalsByBelt.TryGetValue(belt, out int c); UndercutRefusalsByBelt[belt] = c + 1; }
         /// <summary> Name of the first protected belt that a cut of this footprint would lower by more than <see cref="UndercutToleranceM"/> (checked on the ground as it is now, the belt line as it is now), else null. </summary>
+        // Not thread-safe: NoteUndercutRefusal (called by Carve/CarveSector on a refusal) changes a counter and a Dictionary without a lock, so the guard must only be called from the serial apply path, never from the parallel prepare path of the coordinator.
         public string UndercutBelt(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter)
         {
             if (!UndercutGuard || Tiles == null || _protectedLines.Count == 0 || !double.IsFinite(floorZ) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut)) return null;

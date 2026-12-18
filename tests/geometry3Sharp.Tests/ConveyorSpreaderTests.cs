@@ -403,6 +403,61 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheUndercutGuard_LooksOnlyInsideTheSector_TheRingAndTheBatterReach()
+        {
+            // review of #3066: the guard must judge the footprint of the cut, not the whole circle around the stand
+            // 1. a narrow sector: the belt (along x through the stand) lies behind the sector pointing along +y: allowed; the sector pointing along +x runs over it: refused
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, Math.PI / 2.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double behind);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(behind > 100.0, $"removed {behind}");
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double front);
+            Assert.Equal(0.0, front);
+            Assert.Equal(1, store.UndercutRefusals);
+            // 2. a ring: the belt lies inside the inner radius (r <= 100 < 110): allowed
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 110.0, 150.0, 60.0, 30.0, 0.8, out double ring);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(ring > 100.0, $"removed {ring}");
+            // 3. a belt only in the batter zone (outside the floor radius, inside the batter's reach): refused; one further out where the batter has climbed to the ground: allowed
+            var near = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            near.ProtectLine(new List<Vector2> { new Vector2(560f, 500f), new Vector2(580f, 500f) }, "Nahband");
+            near.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r1);
+            Assert.Equal(0.0, r1);
+            Assert.Equal(1, near.UndercutRefusalsByBelt["Nahband"]);
+            var far = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            far.ProtectLine(new List<Vector2> { new Vector2(592f, 500f), new Vector2(610f, 500f) }, "Fernband");   // 92 m or more from the stand: the batter (0.8 over 30 m) has reached the ground at 87.5 m
+            far.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r2);
+            Assert.Equal(0, far.UndercutRefusals);
+            Assert.True(r2 > 100.0, $"removed {r2}");
+        }
+
+        [Fact]
+        public void ABeltThatTheNetworkNoLongerHas_IsUnprotected_ByTheNextRegistration()
+        {
+            // review of #3066 (mutant I): a belt that was moved got a new line; the cut over its old place is not refused any more
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var oldPts = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var nA = new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, oldPts[0], 80.0);
+            var nB = new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, oldPts[1], 80.0);
+            var seg = new ConveyorSegment("Wanderband", nA, nB, oldPts, isShiftable: false);
+            net.Segments.Add(seg);
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double blocked);
+            Assert.Equal(0.0, blocked);
+            Assert.Equal(1, store.UndercutRefusals);
+            net.Segments.Remove(seg);
+            var newPts = new List<Vector2> { new Vector2(400f, 800f), new Vector2(600f, 800f) };
+            net.Segments.Add(new ConveyorSegment("Wanderband", new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, newPts[0], 80.0), new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, newPts[1], 80.0), newPts, isShiftable: false));
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double freed);
+            Assert.True(freed > 1000.0, $"removed {freed}");
+            Assert.Equal(1, store.UndercutRefusals);
+        }
+
+        [Fact]
         public void ACutThatLowersTheGroundUnderABeltByLessThanTheToleranceIsAllowed_OneAboveIsNot()
         {
             var (store, _) = UndercutScene();
