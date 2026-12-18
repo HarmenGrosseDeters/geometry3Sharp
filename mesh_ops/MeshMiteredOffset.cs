@@ -3695,6 +3695,21 @@ namespace gs
                 }
                 if (clippedAll && ProbeLog2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9)
                     ProbeLog2979("CLIPPED pa=" + P2979(pa) + " pb=" + P2979(pb) + " nplanes=" + clipPlanes.Count + " own=" + ReferenceEquals(clipPlanes, ownPlanes) + " planes=" + string.Join("|", System.Linq.Enumerable.Select(clipPlanes, c => P2979(c.n) + "@" + c.patch + "#" + P2979(c.origin) + "#" + c.offset.ToString("R"))) + " verts=" + string.Join("|", System.Linq.Enumerable.Select(poly.Verts, P2979)) + " triA=" + refTriA + " triB=" + refTriB);
+                if (clippedAll && ProbeLog2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9) {
+                    for (int fi = 0; fi < poly.Faces.Count; ++fi) {
+                        var face = poly.Faces[fi];
+                        for (int w = 0; w < 2; ++w) {
+                            int oo = w == 0 ? 1 : k - 1;
+                            Vector3d q0 = ptsA[0], q1 = ptsB[0], q3 = ptsA[oo];
+                            Vector3d nn = (q1 - q0).Cross(q3 - q0).Normalized;
+                            double ln = Math.Max((q1 - q0).Length, (q3 - q0).Length);
+                            bool all = true;
+                            foreach (int vi2 in face) all &= Math.Abs(nn.Dot(poly.Verts[vi2] - q0)) <= 1e-9 * ln;
+                            if (all && face.Count >= 3)
+                                ProbeLog2979("WALLFACE w=" + w + " idA=" + idA + " idB=" + idB + " pa=" + P2979(pa) + " pb=" + P2979(pb) + " face=" + string.Join("|", System.Linq.Enumerable.Select(face, vv => P2979(poly.Verts[vv]))));
+                        }
+                    }
+                }
                 if (clippedAll && WedgeWallBehindPrismEnabled)
                     put_clipped_wall_points_behind_prism_walls(poly, ptsA, ptsB, k);
                 if (clippedAll && ProbeLog2979 != null && Math.Abs(pa.x - 0.87890625) < 1e-9 && Math.Abs(pb.x - 0.87890625) < 1e-9)
