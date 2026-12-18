@@ -170,6 +170,14 @@ namespace LigniteDesktop
         float _stripStartSlew;
         double _lastStripVol;
         double _digBudgetBankM3;
+        double _pendingStripNeedBankM3;
+        /// <summary> measured volume / estimated volume of the strips cut so far (rises at once when a strip was bigger than estimated, falls slowly): the estimate samples the ground, the cut also takes the batter wedge </summary>
+        double _stripEstimateCalibration = 1.0;
+        /// <summary> the sampled volume estimate (without the safety factor) of the strip that was cut last, against <see cref="LastStripBankM3"/> (diagnostics) </summary>
+        public double LastStripEstimateBankM3 { get; private set; }
+        public double LastStripBankM3 => _lastStripVol;
+        /// <summary> simulated seconds this machine waited for its dig budget to cover the narrowest strip of a deep sector (a deep sector cut: no debt, I5) </summary>
+        public double WaitingForBudgetSeconds { get; private set; }
         double _lastCapBankPerSec;
         int _slicesSinceBeltShift;
         bool _terracesInitialized;
@@ -506,7 +514,7 @@ namespace LigniteDesktop
             _lastCapBankPerSec = capBankPerSec;
 
             if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
@@ -568,11 +576,31 @@ namespace LigniteDesktop
                 if (reachedEnd) break;
 
                 float prevFront = _cutFrontSlew;
-                float nextFront = Math.Clamp(prevFront + _slewDir * stripRad, lo, hi);
-                float a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
-                float a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
-                float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
+                float nextFront, a0, a1, midWorld, halfArc;
+                float stripThis = stripRad;
+                // I5 at the state change: the strip is sized to what the wheel can cut by now (budget plus a short reserve): a strip is a slice of the wheel's output, not a block of the whole reach.
+                // A strip is narrowed until its estimated volume fits; if even the narrowest does not, the machine waits and the budget grows to the strip's volume (no debt, no ground removed ahead of the wheel)
+                double estNeed = 0.0; bool fits = true;
+                for (int fit = 0; ; ++fit) {
+                    nextFront = Math.Clamp(prevFront + _slewDir * stripThis, lo, hi);
+                    a0 = MathF.Min(prevFront, nextFront) - StripOverlapRad;
+                    a1 = MathF.Max(prevFront, nextFront) + StripOverlapRad;
+                    midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
+                    halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
+                    if (double.IsInfinity(_digBudgetBankM3)) break;
+                    double allowed = Math.Max(0.0, _digBudgetBankM3) + capBankPerSec * StripReserveS;
+                    estNeed = StripSafety * _stripEstimateCalibration * EstimateStripBankM3(store, midWorld, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow);
+                    if (estNeed <= allowed) break;
+                    if (stripThis <= MinFitStripAngleRad + 1e-6f || fit >= 10) { fits = false; break; }
+                    stripThis = MathF.Max(MinFitStripAngleRad, stripThis * 0.5f);
+                }
+                if (!fits) {
+                    _pendingStripNeedBankM3 = estNeed - capBankPerSec * StripReserveS;   // the budget may grow to this before the strip is cut
+                    WaitingForBudgetSeconds += simDt;
+                    break;
+                }
+                _pendingStripNeedBankM3 = 0.0;
+                LastStripEstimateBankM3 = estNeed / (StripSafety * _stripEstimateCalibration);
 
                 double[] before = (double[])store.RemovedByClass.Clone();
                 // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
@@ -601,6 +629,8 @@ namespace LigniteDesktop
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 
+                if (removed > 1.0 && LastStripEstimateBankM3 > 1e-3) { double ratio = removed / LastStripEstimateBankM3; _stripEstimateCalibration = ratio > _stripEstimateCalibration ? Math.Min(ratio, 50.0) : Math.Max(1.0, 0.9 * _stripEstimateCalibration + 0.1 * ratio); }
+                else if (removed > 1.0) _stripEstimateCalibration = Math.Min(50.0, Math.Max(_stripEstimateCalibration, removed / 5.0));   // material where the samples saw none: the next estimate is scaled up
                 if (removed > 0.05) {
                     _activeCuttingContact = true;
                     _stripStartSlew = prevFront;
@@ -676,7 +706,7 @@ namespace LigniteDesktop
                 ? (Timeline != null ? 1.0 : PerformanceFactor) * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
                 : double.PositiveInfinity;
             if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 double projected = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, simDt), maxReserve);
                 if (projected <= 0.0) return false;
             }
@@ -703,7 +733,7 @@ namespace LigniteDesktop
                 : double.PositiveInfinity;
             double budget = double.PositiveInfinity;
             if (!double.IsInfinity(capBankPerSec)) {
-                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
                 budget = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, effSeconds), maxReserve);
             }
 
@@ -1204,6 +1234,31 @@ namespace LigniteDesktop
 
         /// <summary> Largest outward shift (m) of an upper terrace's outer radius along the batter plane. </summary>
         const double MaxTerraceBatterOffsetM = 65.0;
+
+        /// <summary> Narrowest strip advance (rad) when a strip is sized to the dig budget (about 0.3 m of arc at 85 m); the strip's cutter sector keeps its own minimum half arc. </summary>
+        const float MinFitStripAngleRad = 0.004f;
+        /// <summary> Reserve (s of nameplate output) a strip may exceed the dig budget by; the nameplate check (I5) allows 180 s. </summary>
+        const double StripReserveS = 60.0;
+        /// <summary> Safety factor of the strip volume estimate (a sampled estimate: it misses the batter wedge and the ground between samples). </summary>
+        const double StripSafety = 1.3;
+
+        /// <summary> Bank volume (m3) the strip will remove, estimated from ground heights sampled over its sector: mean height above the terrace floor (clamped to the cutter window) times the sector area. </summary>
+        double EstimateStripBankM3(DgmTileStore store, float midWorld, float halfArc, double rIn, double rOut, double floorZ, double window)
+        {
+            const int NA = 3, NR = 96;
+            double sum = 0.0; int n = 0;
+            for (int ia = 0; ia < NA; ++ia) {
+                float ang = midWorld + halfArc * (NA == 1 ? 0f : (2f * ia / (NA - 1) - 1f));
+                double ca = Math.Cos(ang), sa = Math.Sin(ang);
+                for (int ir = 0; ir < NR; ++ir) {
+                    double r = rIn + (rOut - rIn) * (ir + 0.5) / NR;
+                    double h = store.SampleHeight(Pos.X + ca * r, Pos.Y + sa * r) - floorZ;
+                    sum += Math.Clamp(h, 0.0, window); ++n;
+                }
+            }
+            double area = halfArc * (rOut * rOut - rIn * rIn);   // 2 halfArc x 0.5 (rOut^2 - rIn^2)
+            return n == 0 ? 0.0 : area * (sum / n);
+        }
 
         /// <summary> Angular overlap (rad) added to each side of a strip so neighbouring strips leave no uncut seam. </summary>
         const float StripOverlapRad = 0.003f;

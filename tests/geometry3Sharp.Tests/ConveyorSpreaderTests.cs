@@ -178,6 +178,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoExcavator_NeverHasDugMoreThanNameplateTimesElapsedTime_AtAnyStep()
+        {
+            // I5 at the state change: a strip is sized to the dig budget (or waits for it), so no step ever holds ground removed ahead of the wheel's capacity
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);   // a 20 m face
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;   // a smaller wheel (1500 loose m3/h): the strips of this face are several minutes of its output, as the 2.7 m x 90 m x 23 m strips of the Hambach start are for the real nameplate
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = 1500 };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            double capBank = spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor;   // bank m3 per hour
+            const float dt = 2f; var touched = new HashSet<int>(); double worst = 0.0;
+            for (int i = 1; i <= 1500; ++i) {
+                unit.Step(dt, 0.05f, store, net, touched);
+                double bound = capBank * (i * dt / 3600.0) * 1.02 + capBank * 0.05;   // the bound of MineInvariants.Capacity
+                worst = Math.Max(worst, unit.ExcavatedBankM3 - bound);
+            }
+            Assert.True(unit.ExcavatedBankM3 > 100.0, "the unit must dig");
+            Assert.True(worst <= 0.0, $"dug {worst:F0} bank m3 over the nameplate bound at some step");
+        }
+
+        [Fact]
         public void Belt_DeliversNoMoreThanItsCapacity_AndKeepsAllMaterial()
         {
             var store = DgmTileStore.CreateFlatForTest();
@@ -1042,7 +1068,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
 
             var touched = new HashSet<int>();
-            for (int i = 0; i < 8; ++i)
+            for (int i = 0; i < 900; ++i)   // the strips of this tall face are minutes of the wheel's output: 900 steps (1 h) let the dig budget cover them (8 steps = 32 s was a block cut ahead of the wheel's capacity, I5)
                 unit.Step(4.0f, 0.05f, store, null, touched);
 
             Assert.True(store.PulledBackStrips > 0, "Expected PulledBackStrips > 0 when outer reach meets tall cliff.");
@@ -1281,7 +1307,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
 
             var touched = new HashSet<int>();
-            for (int i = 0; i < 8; ++i)
+            for (int i = 0; i < 900; ++i)   // the strips of this tall face are minutes of the wheel's output: 900 steps (1 h) let the dig budget cover them (8 steps = 32 s was a block cut ahead of the wheel's capacity, I5)
                 unit.Step(4.0f, 0.05f, store, null, touched);
 
             Assert.True(store.GridCuts > 0);
