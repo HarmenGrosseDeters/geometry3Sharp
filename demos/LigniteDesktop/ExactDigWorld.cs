@@ -810,6 +810,17 @@ namespace LigniteDesktop
                 return CellHeight(gx, gy);
             }
 
+            /// <summary> ground height like <see cref="DgmTileStore.SampleHeight"/>, but every cell it reads goes through <see cref="RawCell"/>, so a speculative cut's read log holds it </summary>
+            public float LoggedHeight(double x, double y)
+            {
+                if (_store.Tiles == null || _store.TilesX == 0) return 0f;
+                double fx = x - 0.5, fy = y - 0.5;
+                int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
+                double tx = fx - ix, ty = fy - iy;
+                double a = Texel(ix, iy), b = Texel(ix + 1, iy), c = Texel(ix, iy + 1), d = Texel(ix + 1, iy + 1);
+                return (float)((a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty);
+            }
+
             public float SampleHeight(double x, double y)
             {
                 if (_localCells.Count == 0) return _store.SampleHeight(x, y);
@@ -1231,7 +1242,7 @@ namespace LigniteDesktop
                 if (errors[i] != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
             if (extraError != null) { if (ctx.IsLive) Dump(rec, cutter, work, chunks); rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; prep.NeedsGridFallback = true; return prep; }
 
-            rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra, GetLocal, rec, prep.OneSidedPairs);
+            rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra, GetLocal, rec, prep.OneSidedPairs, ctx.LoggedHeight);
             Lap("dig.seams");
             if (rec.SeamMismatches > 0) {
                 if (ctx.IsLive) Dump(rec, cutter, work, chunks);
@@ -1461,7 +1472,7 @@ namespace LigniteDesktop
         /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm). "Same area" means relative 1e-9. A cutter face near the plane (1e-6 m off)
         /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut.
         /// </summary>
-        public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail)
+        public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail, Func<double, double, float> height = null)
         {
             if (SeamsAgreeStrict(a, b, xAxis, v, out detail)) return true;
             if (!AcceptOneSidedSeamWall) return false;
@@ -1479,7 +1490,7 @@ namespace LigniteDesktop
             if (rec == null) return false;
             var (al, ap) = aLarger ? (aa, apA) : (ab, apB);
             if (!SameArea(al, ap)) return false;
-            if (CutterPlaneFaceArea(rec, xAxis, v, t0 + 0.5, t1 + 0.5) <= 0) return false;
+            if (CutterPlaneFaceArea(rec, xAxis, v, t0 + 0.5, t1 + 0.5, height ?? _store.SampleHeight) <= 0) return false;
             System.Threading.Interlocked.Increment(ref rec.OneSidedWalls);
             accepted?.Add((xAxis, v, seg));
             detail = "one-sided wall accepted: " + detail; return true;
@@ -1501,7 +1512,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> area (m2) of the cutter's two radial faces that lie in the plane (x = v for xAxis, else y = v), for along-plane coordinates in [t0, t1], over the ground now (before the cut) </summary>
-        double CutterPlaneFaceArea(DigCutRecord c, bool xAxis, double v, double t0, double t1)
+        double CutterPlaneFaceArea(DigCutRecord c, bool xAxis, double v, double t0, double t1, Func<double, double, float> height)
         {
             const double tol = 1e-9;
             double floor = c.FloorZ, top = floor + c.Window, area = 0;
@@ -1515,7 +1526,7 @@ namespace LigniteDesktop
                     double t = (xAxis ? c.Py : c.Px) + r * along;
                     if (t < t0 || t > t1) continue;
                     double allowed = r <= c.ROut ? floor : floor + (r - c.ROut) * c.TanBatter;
-                    double h = _store.SampleHeight(c.Px + r * Math.Cos(th), c.Py + r * Math.Sin(th));
+                    double h = height(c.Px + r * Math.Cos(th), c.Py + r * Math.Sin(th));
                     double d = Math.Min(top, h) - allowed;
                     if (d > 0) area += d * 0.002;
                 }
@@ -1941,7 +1952,7 @@ namespace LigniteDesktop
         /// neighbours the cut left alone (their current solid, built from the grid if it was never built): a cutter that changed one side of a seam must have
         /// changed the other side the same way
         /// </summary>
-        int CountSeamMismatches(List<(int cx, int cy)> work, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, Func<int, int, Chunk> getChunk = null, DigCutRecord rec = null, List<(bool, double, int)> accepted = null)
+        int CountSeamMismatches(List<(int cx, int cy)> work, DMesh3[] results, bool[] changed, Dictionary<long, DMesh3> extra, Func<int, int, Chunk> getChunk = null, DigCutRecord rec = null, List<(bool, double, int)> accepted = null, Func<double, double, float> height = null)
         {
             getChunk ??= Get;
             var idx = new Dictionary<long, int>();
@@ -1962,7 +1973,7 @@ namespace LigniteDesktop
                     if (!seen.Add(ka < kb ? (ka, kb) : (kb, ka))) continue;
                     DMesh3 other = idx.TryGetValue(kb, out int j) ? results[j] : extra.TryGetValue(kb, out var ex) ? ex : getChunk(bx, by).Mesh;
                     DMesh3 first = mineFirst ? results[i] : other, second = mineFirst ? other : results[i];
-                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
+                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d, height)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
                 }
             }
             return bad;
