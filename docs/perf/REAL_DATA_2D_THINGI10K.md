@@ -117,24 +117,24 @@ After PRs #2771, #2849 (`[ThreadStatic]` `Clipper64` reuse), #2859 (`SnapRoundin
 - **`SnapRounding2` Round-1 endpoint-only fast paths in `RouteAll` (`comp_geom/SnapRounding2.cs`):** early exit for same-pixel segments (`ka == kb`, which lie wholly in convex half-open $P(k_a)$ and meet no other pixel in any round), direct `[ka, kb]` chain emission when `ka != kb` and `queryHits.Count == 2` or `metPixels.Count == 2` (proved strictly ordered by half-open `(entry, exit)`), and guaranteed-endpoint `Meets`/`MeetsFilter`/`MeetsContactLong` skips.
 - **`SnapRounding2` $O(H \log H)$ integer midpoint partition in `BuildPixelNode` (`comp_geom/SnapRounding2.cs`):** replaces per-level $O(H \log^2 H)$ `MergeSortPixels` in `IndexHot`, `IndexDeltaHot`, and `Restore` with in-place overflow-free integer midpoint partitioning (`PartitionPixels`) and a `depth >= 32` `MergeSortPixels` fallback (bounding max tree depth to `<= 59 < queryStack.Length == 128`).
 
-### 350-Model Interleaved 4-Module Audit (`origin/master` `ae860b86` vs Final Branch)
+### 350-Model 4-Module Exactness & Parity Audit (`origin/master` `ae860b86` vs `beb9f22f`)
 
-Measured with `benchmarks/RealData2DBenchmark` (`dotnet benchmarks/RealData2DBenchmark/bin/Release/net10.0/RealData2DBenchmark.dll run <mesh> <id> <stratum> 120`, interleaved on the same 350 stratified Thingi10K models, 2 concurrent model pairs). All 350 models loaded and finished within budget on both sides (`timed_out_budget: 0`, `regressions: 0`, `6,300/6,300` non-Clipper2 parity, `0` defects, `0` refusals, `0` exceptions, `0` `2^k` failures):
+Run locally with `benchmarks/RealData2DBenchmark` (`dotnet benchmarks/RealData2DBenchmark/bin/Release/net10.0/RealData2DBenchmark.dll run <mesh> <id> <stratum> 120` on the 350 stratified Thingi10K models, 2 concurrent model pairs, 120 s per-model budget). All 350 models loaded and finished within budget on both sides (`timed_out_budget: 0`, `regressions: 0`, `6,300/6,300` non-Clipper2 parity, `0` defects, `0` refusals, `0` exceptions, `0` `2^k` failures). Local wall-clock timings from that run are omitted pending runner A/B confirmation on the pushed PR head:
 
-| Module | Side | Cases | Ok | Empty | Refused | Defect | Exc | >20s | 2k Fail | MedMs | P95Ms | MaxMs | SumSec |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| CDT | `ae860b86` | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 | 13.4 | 67.4 | 1627.7 | 122.3 |
-| CDT | Final | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 | 13.4 | 69.5 | 2080.3 | 124.3 |
-| Clipper2 | `ae860b86` | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 | 9.7 | 515.5 | 8727.5 | 562.1 |
-| Clipper2 | Final | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 | 9.9 | 543.4 | 8652.1 | 574.9 |
-| DelaunayMesh2 | `ae860b86` | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 | 44.0 | 220.0 | 482.2 | 37.8 |
-| DelaunayMesh2 | Final | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 | 44.4 | 220.9 | 471.5 | 37.7 |
-| SnapRounding2 | `ae860b86` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 | 46.6 | 199.9 | 649.7 | 231.4 |
-| SnapRounding2 | Final | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 | **40.3** | **194.7** | **581.1** | **211.6** |
+| Module | Side | Cases | Ok | Empty | Refused | Defect | Exc | >20s | 2k Fail |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CDT | `ae860b86` | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 |
+| CDT | `beb9f22f` | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 |
+| Clipper2 | `ae860b86` | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 |
+| Clipper2 | `beb9f22f` | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 |
+| DelaunayMesh2 | `ae860b86` | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 |
+| DelaunayMesh2 | `beb9f22f` | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 |
+| SnapRounding2 | `ae860b86` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 |
+| SnapRounding2 | `beb9f22f` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 |
 
-In a separate external local two-assembly Thingi10K exactness check running `SnapRounding2.Apply` across all 350 models (`5,530` calls against `origin/master` `ae860b86`):
+In a separate external local two-assembly Thingi10K exactness check running `SnapRounding2.Apply` across all 350 models (`5,530` calls against `origin/master` `ae860b86`, on `beb9f22f`):
 - **Bit-identity:** `5,530 / 5,530` exact match (`0` mismatches, `0` exceptions).
-- **Timing confirmation:** cross-assembly speedup numbers (local Thingi10K and BenchmarkDotNet runs) are withheld until confirmed on the GitHub runner A/B workflow at the pushed PR head. See [SnapRoundingRouteEndpointBenchmark](../../benchmarks/SnapRoundingRouteEndpointBenchmark/README.md) for the procedural benchmark supporting `-p:G3Assembly=<path>`.
+- **Timing confirmation:** wall-clock timings (local Thingi10K, BenchmarkDotNet, and procedural runs) are withheld until confirmed on a GitHub runner A/B workflow at the pushed PR head. See [SnapRoundingRouteEndpointBenchmark](../../benchmarks/SnapRoundingRouteEndpointBenchmark/README.md) for the procedural benchmark supporting `-p:G3Assembly=<path>`.
 
 ### Evaluated and Killed `Clipper2` Levers (Pre-Registered Kill Rules Honored)
 

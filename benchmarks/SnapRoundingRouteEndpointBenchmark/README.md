@@ -18,7 +18,7 @@ Against an external base `geometry3Sharp.dll`:
 dotnet run --project benchmarks/SnapRoundingRouteEndpointBenchmark/SnapRoundingRouteEndpointBenchmark.csproj -c Release -p:G3Assembly=<path/to/base/geometry3Sharp.dll>
 ```
 
-## Measured Results (Single Local Machine — Runner Confirmation Pending)
+## Deterministic Verification (Runner A/B Pending)
 
 Command:
 
@@ -26,15 +26,14 @@ Command:
 dotnet run --no-build --project benchmarks/SnapRoundingRouteEndpointBenchmark/SnapRoundingRouteEndpointBenchmark.csproj -c Release
 ```
 
-- **Timing:** interleaved 7 repetitions per case, median wall-clock milliseconds (`Stopwatch`) on Linux x64 (.NET 10.0.15, Intel Xeon 2.30 GHz).
-- **Allocation scope:** single-threaded managed bytes allocated per call via `GC.GetAllocatedBytesForCurrentThread()` (median KB across the 7 repetitions).
+Exact 64-bit FNV-1a output hash parity (verified against both `DisableRouteEndpointFastPathForTests = true` and an external `origin/master` `ae860b86` `geometry3Sharp.dll` via `-p:G3Assembly=...` on `b62a62a7`):
 
-| Case | Toggle-Off ms | Fast ms | Wall Delta | Toggle-Off KB | Fast KB | Alloc Delta | Route Fast Hits | Output Hash |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| `Proc_FineSliceContours_20k` | `127.35` | `110.69` | **`-13.1%`** | `46,888.9` | `44,701.2` | **`-4.7%`** | `20,000` | `A946C88BA712C8FF` (exact match) |
-| `Proc_StackedRings_12k` | `57.07` | `50.40` | **`-11.7%`** | `25,364.2` | `24,051.6` | **`-5.2%`** | `12,000` | `C21D2C7EA86F6B74` (exact match) |
-| `Proc_CrossingGrid_4k` | `55.93` | `55.34` | **`-1.0%`** | `24,151.4` | `24,134.5` | **`-0.1%`** | `214` | `104E971F4E70BFAF` (exact match) |
+| Case | Route Fast Hits | Output Hash |
+|---|---:|---|
+| `Proc_FineSliceContours_20k` | `20,000` | `A946C88BA712C8FF` (exact match) |
+| `Proc_StackedRings_12k` | `12,000` | `C21D2C7EA86F6B74` (exact match) |
+| `Proc_CrossingGrid_4k` | `214` | `104E971F4E70BFAF` (exact match) |
 
-Separate-assembly before/after timings on the pushed head await confirmation on the GitHub runner A/B workflow against `origin/master`. For the 350-model Thingi10K exactness and parity audit (`0` defects, `5,530 / 5,530` bit-identical `SnapRounding2` calls), see [docs/perf/REAL_DATA_2D_THINGI10K.md](../../docs/perf/REAL_DATA_2D_THINGI10K.md) and issue #2743.
+Wall-time and allocation timings are intentionally omitted until confirmed by a GitHub runner A/B workflow against `origin/master`. For the 350-model Thingi10K exactness and parity audit (`0` defects, `5,530 / 5,530` bit-identical `SnapRounding2` calls), see [docs/perf/REAL_DATA_2D_THINGI10K.md](../../docs/perf/REAL_DATA_2D_THINGI10K.md) and issue #2743.
 
-*Weak point:* In-process timings above come from one local machine and are sensitive to host noise; runner-confirmed cross-assembly timings at the pushed head are pending.
+*Weak point:* No runner-confirmed timing numbers exist yet on this head; only deterministic fast-hit counts and output hash parity are reported here.
