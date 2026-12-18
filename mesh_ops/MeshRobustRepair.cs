@@ -210,7 +210,7 @@ namespace gs
         /// opt-in (default false): when the final lost-part check refuses an alpha wrap result (LostFarPart: a part of the input is covered by less than half
         /// of its solid; holes wider than alpha let the wrap into it, #3019), the stages run again with alpha and offset multiplied by 2 and, if that is refused too,
         /// by 4 (powers of two: scale invariant); the first retry that passes the check is the result. A wrap that passes at the default alpha is untouched, bit for bit.
-        /// If no retry passes, the outcome of the default alpha stands (recomputed, deterministic). WrapAlphaEscalation reports the factor used
+        /// Each retry runs on a copy of the instance: if none passes, or the run is cancelled, this instance is exactly as without the option (the work of the failed retries is added to counted_work). WrapAlphaEscalation reports the factor used. A retried result is coarser than the default (offset and alpha x2 or x4), see ALPHA_WRAP_LOST_PART_RETRY.md
         /// </summary>
         public bool WrapLostPartRetry = false;
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
@@ -1434,7 +1434,7 @@ namespace gs
         /// <summary> (tests: the stages and guards of the repair as a whole) Apply() without the per-cluster repair </summary>
         internal bool NoClusterRepair;
         // the input of the last apply_core (its copy before the repair stage changed Mesh)
-        DMesh3 coreInput;
+        internal DMesh3 coreInput;
 
         // a copy of this instance for a cluster: the same settings and working frame, fresh outputs (no list or timer shared with this one). Its own
         // per-cluster repair stays on, as for the cluster alone: a cluster is one cluster, it splits again only where the pass-through of its clean
@@ -1570,14 +1570,14 @@ namespace gs
         }
 
         // WrapLostPartRetry: the stages again with alpha and offset x2, then x4, after the final lost-part check refused an alpha wrap. True with
-        // the first retry whose result passes the check (ResultReason empty, WrapAlphaEscalation the factor); otherwise the default alpha is run again
-        // (deterministic) so that the outcome and Mesh are those without the option, and false
-        // (tests: ForceLostPartForTests(UsedAlpha of the wrap) true makes the final check refuse that wrap, whatever its solid)
+        // the first retry whose result passes the check (ResultReason empty, WrapAlphaEscalation the factor), taken over by adopt_retry; otherwise false and
+        // this instance is untouched (the retries ran on copies)
+        // (tests: ForceLostPartForTests(UsedAlpha of the wrap, 0 for another result) true makes the final check refuse that result, whatever its solid)
         internal Func<double, bool> ForceLostPartForTests;
         bool final_lost_part(DMesh3 input, DMesh3 res)
         {
             bool lost = lost_part(input, res);
-            if (ForceLostPartForTests != null && AlphaWrap != null && UsedAlphaWrap && ForceLostPartForTests(AlphaWrap.UsedAlpha))
+            if (ForceLostPartForTests != null && ForceLostPartForTests(AlphaWrap != null && UsedAlphaWrap ? AlphaWrap.UsedAlpha : 0))
                 lost = true;
             return lost;
         }

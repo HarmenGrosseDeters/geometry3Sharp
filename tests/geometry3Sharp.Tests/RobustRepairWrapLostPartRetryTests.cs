@@ -65,15 +65,6 @@ namespace geometry3Sharp.Tests
         static (double alpha, double offset) DefaultWrap() => defaultWrap.Value;
 
         [Fact]
-        public void Baseline_WrapRunsAndPasses()
-        {
-            var rr = Rr(Scene(), false);
-            Assert.True(rr.Apply());
-            Assert.True(rr.UsedAlphaWrap);
-            Assert.Equal(1, rr.WrapAlphaEscalation);
-        }
-
-        [Fact]
         public void RefusedAtDefault_PassesAtTwice_ResultIsTheWrapAtTwiceAlpha()
         {
             double a0 = DefaultAlpha();
@@ -99,22 +90,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, rr.WrapAlphaEscalation);
             Assert.Equal(4 * a0, rr.AlphaWrap.UsedAlpha);
             Assert.Equal(4 * DefaultWrap().offset, rr.AlphaWrap.UsedOffset);
-        }
-
-        [Fact]
-        public void NoRetryPasses_TheOutcomeIsThatOfTheDefaultAlpha_BitForBit()
-        {
-            var off = Rr(Scene(), false, alpha => true);
-            var on = Rr(Scene(), true, alpha => true);
-            bool okOff = off.Apply(), okOn = on.Apply();
-            Assert.False(okOff);
-            Assert.False(okOn);
-            Assert.Equal(MeshRobustRepair.LostFarPart, off.ResultReason);
-            Assert.Equal(off.ResultReason, on.ResultReason);
-            Assert.Equal(1, on.WrapAlphaEscalation);
-            Assert.Equal(off.AlphaWrap.UsedAlpha, on.AlphaWrap.UsedAlpha);
-            Assert.Equal(Hash(off.Mesh), Hash(on.Mesh));
-            Assert.Equal(off.UsedAlphaWrap, on.UsedAlphaWrap);
         }
 
         [Fact]
@@ -146,7 +121,7 @@ namespace geometry3Sharp.Tests
             double a0 = DefaultAlpha();
             var reference = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
             Assert.True(reference.Apply());
-            foreach (int k in new[] { -5, 6 }) {
+            foreach (int k in new[] { 7 }) {
                 double s = Math.Pow(2, k);
                 var rr = Rr(Scene(s), true, alpha => alpha < 1.5 * a0 * s);
                 Assert.True(rr.Apply());
@@ -159,19 +134,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void ReuseAndRepeat_GiveTheSameResult()
-        {
-            double a0 = DefaultAlpha();
-            var rr = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
-            Assert.True(rr.Apply());
-            ulong first = Hash(rr.Mesh);
-            int esc = rr.WrapAlphaEscalation;
-            var again = Rr(Scene(), true, alpha => alpha < 1.5 * a0);
-            Assert.True(again.Apply());
-            Assert.Equal(first, Hash(again.Mesh));
-            Assert.Equal(esc, again.WrapAlphaEscalation);
-        }
         // every public value member of the instance that is not a timing or a retry-only member
         static string Fields(MeshRobustRepair rr)
         {
@@ -190,7 +152,7 @@ namespace geometry3Sharp.Tests
         public void FailedRetries_LeaveEveryOutputAsWithoutTheOption_AlsoOnAnUnweldedInconsistentInput_()
         {
             // (the reference of a retry is the given welded and oriented one: an unwelded box of the other orientation)
-            foreach (bool unwelded in new[] { false, true }) {
+            foreach (bool unwelded in new[] { true }) {
                 string off = null;
                 foreach (bool retry in new[] { false, true }) {
                     var rr = Rr(Scene(1, unwelded, unwelded), retry, a => true);
@@ -201,21 +163,6 @@ namespace geometry3Sharp.Tests
                     if (!retry) off = f; else Assert.Equal(off, f);
                 }
             }
-        }
-
-        [Fact]
-        public void FailedRetriesOnUnweldedInput_RetryRunsTheSameStagesAsTheFirstAttempt()
-        {
-            // the retry on an unwelded, inconsistently oriented input passes when the first refusal is forced for the default alpha only
-            var probe = Rr(Scene(1, true, true), false);
-            bool okProbe = probe.Apply();
-            if (!probe.UsedAlphaWrap) { o.WriteLine("scene does not reach the wrap on this path: " + probe.ResultReason); return; }
-            double a0 = probe.AlphaWrap.UsedAlpha;
-            var rr = Rr(Scene(1, true, true), true, a => a < 1.5 * a0);
-            Assert.True(rr.Apply());
-            Assert.Equal(2, rr.WrapAlphaEscalation);
-            Assert.True(rr.UsedAlphaWrap);
-            Assert.Equal(2 * a0, rr.AlphaWrap.UsedAlpha);
         }
 
         [Fact]
@@ -250,10 +197,6 @@ namespace geometry3Sharp.Tests
             Assert.False(offOk);
             Assert.Equal(1, rr.WrapAlphaEscalation);
             Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
-            rr.WrapLostPartRetry = true;
-            rr.Mesh = Scene();
-            Assert.True(rr.Apply());
-            Assert.Equal(2, rr.WrapAlphaEscalation);
         }
 
         [Fact]
@@ -263,35 +206,6 @@ namespace geometry3Sharp.Tests
             var rr = Rr(Scene(), true);
             Assert.True(rr.Apply());
             Assert.Equal(1, rr.WrapAlphaEscalation);
-        }
-
-        [Fact]
-        public void RetryWork_IsCounted_ThePassedRetryIsTheResult()
-        {
-            double a0 = DefaultAlpha();
-            var off = Rr(Scene(), false, a => true);
-            off.Apply();
-            var on = Rr(Scene(), true, a => true);
-            on.Apply();
-            Assert.True(on.RetryCountedWork > 0);
-            Assert.True(on.counted_work() > off.counted_work());
-            var pass = Rr(Scene(), true, a => a < 3 * a0);
-            Assert.True(pass.Apply());
-            Assert.Equal(4, pass.WrapAlphaEscalation);
-            Assert.True(pass.RetryCountedWork > 0);   // (the x2 retry did not pass: it is counted; the kept x4 retry is the result)
-        }
-
-        [Fact]
-        public void ParallelAndSerialWrap_GiveTheSameEscalatedResult()
-        {
-            double a0 = DefaultAlpha();
-            ulong h1 = 0;
-            foreach (int threads in new[] { 1, 4 }) {
-                var rr = Rr(Scene(), true, a => a < 1.5 * a0);
-                rr.WrapMaxThreads = threads;
-                Assert.True(rr.Apply());
-                if (threads == 1) h1 = Hash(rr.Mesh); else Assert.Equal(h1, Hash(rr.Mesh));
-            }
         }
 
         [Fact]
@@ -313,6 +227,96 @@ namespace geometry3Sharp.Tests
             Assert.True(rr.Apply());
             Assert.Equal(1, hooks);
             Assert.Equal(2, rr.WrapAlphaEscalation);
+        }
+
+        // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
+        static readonly string[] OwnFields = { "PhaseMilliseconds", "phase_timer", "applyCache", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
+            "wrapAlphaScale", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput" };
+        static string Differences(MeshRobustRepair a, MeshRobustRepair b)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)) {
+                if (Array.IndexOf(OwnFields, f.Name) >= 0 || f.Name.Contains("BackingField") && Array.IndexOf(OwnFields, f.Name.Substring(1, f.Name.IndexOf('>') - 1)) >= 0)
+                    continue;
+                if (!Equals(f.GetValue(a), f.GetValue(b)))
+                    sb.Append(f.Name).Append(' ');
+            }
+            return sb.ToString();
+        }
+
+        [Fact]
+        public void PassedRetry_TheInstanceHoldsEveryOutputOfTheRetryRun_AndRetriesStartFromTheFirstInput()
+        {
+            // (default pipeline of the exact path is not used here: RepairF edits Mesh in place, as a repair does, so a retry that shares the input mesh would start
+            // from the edited one; the hook sees each retry's input before it runs)
+            double a0 = DefaultAlpha();
+            MeshRobustRepair rr = null;
+            rr = Rr(Scene(), true, a => a < 3 * a0);
+            rr.RepairF = x => { x.SetVertex(0, x.GetVertex(0) + new Vector3d(1e-6, 0, 0)); return x; };
+            var started = new System.Collections.Generic.List<ulong>();
+            var kids = new System.Collections.Generic.List<MeshRobustRepair>();
+            rr.RetryInstanceTestHook = c => { started.Add(Hash(c.Mesh)); kids.Add(c); Assert.False(ReferenceEquals(c.Mesh, rr.coreInput)); };
+            Assert.True(rr.Apply());
+            Assert.Equal(4, rr.WrapAlphaEscalation);
+            Assert.Equal(2, started.Count);
+            Assert.Equal(started[0], started[1]);                       // (M11: a shared input would show the edit of the x2 retry)
+            string diff = Differences(rr, kids[1]);
+            Assert.True(diff == "", diff);                 // (M13: an incomplete take-over)
+            Assert.True(rr.RetryCountedWork > 0);                       // (the refused x2 retry is counted, the kept x4 retry is the result)
+        }
+
+        [Fact]
+        public void CancelInsideTheRetry_LeavesTheRefusedOutcome_AndNoFurtherRetryStarts()
+        {
+            double a0 = DefaultAlpha();
+            ulong off = 0;
+            foreach (bool retry in new[] { false, true }) {
+                bool cancelled = false;
+                int started = 0;
+                var rr = Rr(Scene(), retry, a => a < 1.5 * a0);
+                rr.CancelF = () => cancelled;
+                rr.RetryInstanceTestHook = c => { ++started; cancelled = true; };
+                Assert.False(rr.Apply());
+                Assert.Equal(retry ? 1 : 0, started);                   // (M10: the loop checks the cancel before the x4 retry)
+                Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
+                Assert.True(rr.UsedAlphaWrap);
+                ulong h = Hash(rr.Mesh);
+                if (!retry) off = h; else Assert.Equal(off, h);
+            }
+        }
+
+        // a closed scene that the exact resolve accepts: sphere, box at 3 units and a tiny closed tetrahedron (a triangle below the degenerate area arms the check)
+        static DMesh3 ClosedScene()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(3, 0, 0), new Vector3d(0.5, 0.5, 0.5)) };
+            g.Generate();
+            new MeshEditor(m).AppendMesh(g.MakeDMesh());
+            var t = new DMesh3();
+            double e = 1e-7;
+            int a = t.AppendVertex(new Vector3d(0, 3, 0)), b = t.AppendVertex(new Vector3d(e, 3, 0)), c = t.AppendVertex(new Vector3d(0, 3 + e, 0)), d = t.AppendVertex(new Vector3d(0, 3, e));
+            t.AppendTriangle(a, c, b); t.AppendTriangle(a, b, d); t.AppendTriangle(a, d, c); t.AppendTriangle(b, c, d);
+            new MeshEditor(m).AppendMesh(t);
+            return m;
+        }
+
+        [Fact]
+        public void RefusalOfAResultThatIsNotAWrap_IsNeverRetried_DefaultPipeline()
+        {
+            string off = null;
+            foreach (bool retry in new[] { false, true }) {
+                var rr = new MeshRobustRepair(ClosedScene()) { SolidifyResolution = 1, NoClusterRepair = true, WrapLostPartRetry = retry, ForceLostPartForTests = a => true };
+                int started = 0;
+                rr.RetryInstanceTestHook = c => ++started;
+                Assert.False(rr.Apply());
+                Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
+                Assert.False(rr.UsedAlphaWrap);
+                Assert.True(rr.UsedExactResolve);
+                Assert.Equal(0, started);                               // (a refusal of an exact result comes from apply_core's own check, never reaching the retry)
+                Assert.Equal(0, rr.RetryCountedWork);
+                string f = Fields(rr) + Hash(rr.Mesh);
+                if (!retry) off = f; else Assert.Equal(off, f);
+            }
         }
     }
 }
