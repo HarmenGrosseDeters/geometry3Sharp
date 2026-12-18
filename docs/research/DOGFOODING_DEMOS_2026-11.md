@@ -37,7 +37,7 @@ a performance cliff, or friction that costs a customer real time; **low** = docu
 | 12 | low | docs | The remeshing guide's first snippet does not compile (`PreserveBoundaryAndFeatures(remesher, mesh, creaseAngleDeg: 40)`, `PinSharpVertices(remesher, mesh, minAngleDeficitDeg: 75)`). |
 | 13 | low | API | No one-call volume: `MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x`. |
 | 14 | low | build | The library project compiles every `*.cs` below the repository root; a demo or sample folder needs an exclusion in `geometry3Sharp_netstandard.csproj` (a gate file). |
-| 15 | low | XML docs | The `netstandard2.0` build warns CS1570 (badly formed XML) in `mesh_ops/ExactMeshBoolean.cs` (summary near line 3496) and `implicit/IntervalImplicit.cs:93`: IDE tooltips of those members break. |
+| 15 | low | XML docs | The `netstandard2.0` build warns CS1570 (badly formed XML) in `mesh_ops/ExactMeshBoolean*.cs` and `implicit/IntervalImplicit.cs:93`: IDE tooltips of those members break. |
 | 16 | low | WebAssembly | `Math.Sin` / `Math.Cos` give other bits in the browser: a procedural torus built with them differs from the native one (16 of 121 inputs). Not the library's, but every customer who builds inputs this way sees "different results" across platforms. |
 
 What held: the exact Boolean passed the other 59 of its 65 cases in both engines, interpreted and AOT, and the `2^k` invariance
@@ -192,7 +192,7 @@ pieces by design). `SolidBooleanPipeline.MinThickness` (default 0) removes it; a
 - **13:** `MeshMeasurements` has no `Volume(DMesh3)`; every demo needs the three-argument `VolumeArea` call.
 - **14:** `geometry3Sharp_netstandard.csproj` compiles every `*.cs` below the root except the removed folders; this PR adds
   `demos\**` there (a gate file, it needs the coordinator's label).
-- **15:** CS1570 in the `netstandard2.0` build (`<=` in XML summaries of `mesh_ops/ExactMeshBoolean.cs` near line 3496 and
+- **15:** CS1570 in the `netstandard2.0` build (`<=` in XML summaries of `mesh_ops/ExactMeshBoolean.cs` and
   `implicit/IntervalImplicit.cs:93`).
 - **16:** see section 6.
 

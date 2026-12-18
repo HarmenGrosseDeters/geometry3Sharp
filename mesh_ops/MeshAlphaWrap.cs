@@ -151,6 +151,31 @@ namespace gs
         /// </summary>
         public int MaxEstimatedTriangles = 0;
         /// <summary>
+        /// Correct the raw-size budget with the real count (false = off, the default; needs MaxEstimatedTriangles; design note
+        /// docs/design/ALPHA_WRAP_BUDGET_CORRECTION.md, option D2, issues #2430, #2226). The input-side estimate overshoots the real raw size by 1.35
+        /// to 6.85 times on the open inputs of the Thingi10K corpus, so a wrap that fits the budget is still coarsened. With this on, a wrap
+        /// that MaxEstimatedTriangles coarsened is a pilot: from its real triangle count N1 and its coarsening k1 the factor of the budget is
+        /// k2 = max(1, k1 * sqrt(N1 / MaxEstimatedTriangles)) (the count goes with 1 / alpha^2; 1 where the requested alpha is predicted within BudgetPassTolerance times the budget), and where k2 / k1 is below 0.9 the wrap runs
+        /// again with alpha and offset coarsened by k2 (exactly the requested ones for k2 = 1: bit for bit the unbudgeted wrap). The second
+        /// wrap is accepted only if it finishes with at most BudgetPassTolerance * MaxEstimatedTriangles triangles and without reaching its point
+        /// stop (about 1.25 * BudgetPassTolerance * the budget, in Steiner points of the first wrap's density). If it is stopped or above that,
+        /// one retry runs at the geometric mean sqrt(k1 * k2) of the pilot's and the predicted coarsening (the 1 / alpha^2 law underestimates the
+        /// size over a coarsening above about 3), accepted by the same rule; if that is rejected too, the first wrap is computed again and kept
+        /// (it is deterministic). AlphaCoarsening, UsedAlpha and UsedOffset are those of the accepted wrap. Counts: "budget_pass1_triangles";
+        /// "budget_pass2" (1 the second pass was accepted; 0 it was not, and then read "budget_pass3": 1 the retry was accepted, 0 the first wrap
+        /// is the result); "budget_pass2_stopped" (1 the second pass hit its point stop; set where it was not accepted); "budget_pass3_rejected"
+        /// and "budget_pass3_stopped" (the retry ran and was rejected, and stopped by the point cap). The cost is up to the sum of the wraps'
+        /// times: the pilot, the second pass and the retry (each about the budget, the second and third also limited by the point stop), and
+        /// the pilot again if both are rejected: at most four wraps. BudgetPass1Coarsening is the pilot's factor.
+        /// The law is exact for the bulk only (the rim terms go with 1 / alpha): a rim-heavy wrap may stay somewhat coarser than the budget needs.
+        /// </summary>
+        public bool TwoPassBudget = false;
+        /// <summary> the largest raw triangle count of a second budget pass, as a multiple of MaxEstimatedTriangles (see TwoPassBudget) </summary>
+        public double BudgetPassTolerance = 1.3;
+        double forcedCoarsening;
+        /// <summary> with TwoPassBudget: the coarsening of the first (pilot) wrap, 0 if no pilot was read (the second pass does not run then, or the option is off) </summary>
+        public double BudgetPass1Coarsening { get; private set; }
+        /// <summary>
         /// Upper limit of the coarsening that MaxEstimatedTriangles applies (0 or less = no limit, the default; a value below 1 counts as 1,
         /// no coarsening): AlphaCoarsening is at most this, so alpha and offset are at most this many times the requested ones, and the
         /// result can be above the budget. Without it a small budget can multiply alpha by any factor, and the coarser wrap closes every
@@ -511,7 +536,10 @@ namespace gs
                     if (fieldWorld != null) { Vector3d sh = shift; AlphaField = (q) => fieldWorld(q + sh); }
                 }
                 SnapReport = null;
+                BudgetPass1Coarsening = 0;
                 bool ok = compute_with_retry();
+                if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
+                    ok = budget_second_pass();
                 if (ok && SnapToInput)
                     ok = snap_to_input();
                 if (centered && Result != null)
@@ -614,6 +642,73 @@ namespace gs
             int e = (int)((bits >> 52) & 0x7FF) - 1023;
             int k = (bits & 0xFFFFFFFFFFFFFL) == 0 ? e : e + 1;
             return k > 1000 || k < -900 ? 0 : BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
+        }
+
+        // TwoPassBudget: the first (coarsened) wrap is the pilot; see the option
+        bool budget_second_pass()
+        {
+            BudgetPass1Coarsening = 0;
+            double k1 = AlphaCoarsening, budget = MaxEstimatedTriangles;
+            if (Status != WrapStatus.Success || Result == null || !(k1 > 1) || double.IsInfinity(k1))
+                return true;
+            long n1 = Result.TriangleCount, steiner1 = Counts.TryGetValue("steiner_points", out long sp) ? sp : 0;
+            if (n1 <= 0)
+                return true;
+            double k2 = Math.Max(1.0, k1 * Math.Sqrt(n1 / budget));
+            // (the law is approximate: where the requested alpha is predicted within the tolerance of the budget, it is tried, and accepted by the same tolerance)
+            if (k1 * Math.Sqrt(n1 / (BudgetPassTolerance * budget)) <= 1.0)
+                k2 = 1.0;
+            Counts["budget_pass1_triangles"] = n1;
+            BudgetPass1Coarsening = k1;
+            if (!(k2 / k1 < 0.9))
+                return true;
+            // the point cap of the second pass: the budget's raw size times the first pass's points per triangle (a safety stop at 1.25 times the tolerance, so the acceptance test on the count, not the stop, decides near it)
+            double capD = Math.Ceiling(1.25 * BudgetPassTolerance * budget * (double)steiner1 / n1);
+            int savedMax = MaxSteinerPoints;
+            int cap = capD >= savedMax ? savedMax : Math.Max(1, (int)capD);
+            // the second pass at k2; where it is stopped or finishes above the tolerance, one retry at the geometric mean of k1 and k2 (the law
+            // 1 / alpha^2 underestimates the size where gaps and slots open, which happens over a coarsening above about 3: #2430, run 50096355704)
+            double k3 = Math.Sqrt(k1) * Math.Sqrt(k2);
+            bool stopped = false, retryRejected = false, retryStopped = false;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                double k = attempt == 0 ? k2 : k3;
+                bool okp;
+                long np;
+                try {
+                    MaxSteinerPoints = cap;
+                    forcedCoarsening = k;
+                    okp = compute_with_retry();
+                    np = Result != null ? Result.TriangleCount : 0;
+                } finally {
+                    MaxSteinerPoints = savedMax;
+                    forcedCoarsening = 0;
+                }
+                if (Status == WrapStatus.Cancelled)
+                    return false;
+                bool stoppedNow = Status == WrapStatus.PointLimitReached;
+                if (attempt == 0) stopped = stoppedNow; else retryStopped = stoppedNow;
+                if (okp && Status == WrapStatus.Success && np <= BudgetPassTolerance * budget) {
+                    Counts["budget_pass1_triangles"] = n1;
+                    Counts["budget_pass2"] = attempt == 0 ? 1 : 0;
+                    if (attempt == 0) {
+                        Counts.Remove("budget_pass3");
+                    } else {
+                        Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+                        Counts["budget_pass3"] = 1;
+                    }
+                    return true;
+                }
+                if (attempt == 1)
+                    retryRejected = true;
+            }
+            // rejected: the first wrap again (deterministic; its internal state is what the callers of the wrap read)
+            bool ok1 = compute_with_retry();
+            Counts["budget_pass1_triangles"] = n1;
+            Counts["budget_pass2"] = 0;
+            Counts["budget_pass2_stopped"] = stopped ? 1 : 0;
+            Counts["budget_pass3"] = 0;
+            if (retryRejected) { Counts["budget_pass3_rejected"] = 1; Counts["budget_pass3_stopped"] = retryStopped ? 1 : 0; }
+            return ok1;
         }
 
         bool compute_with_retry()
@@ -893,7 +988,11 @@ namespace gs
             double rim = rimLength > 0 ? rimLength * ratio / alpha : 0;
             EstimatedTriangles = alpha > 0 ? EstimateDensity * effectiveArea / alpha / alpha + bandArea / alpha / alpha + rim : 0;
             EstimatedRimTriangles = alpha > 0 ? bandArea / alpha / alpha + rim : 0;
-            if (MaxEstimatedTriangles > 0 && EstimatedTriangles > MaxEstimatedTriangles) {
+            if (forcedCoarsening > 0) {
+                // (the second pass of TwoPassBudget: the factor is set from the first pass's real count; 1 is the requested alpha and offset untouched)
+                AlphaCoarsening = forcedCoarsening;
+                if (forcedCoarsening != 1) { alpha *= forcedCoarsening; offset *= forcedCoarsening; }
+            } else if (MaxEstimatedTriangles > 0 && EstimatedTriangles > MaxEstimatedTriangles) {
                 // the alpha whose estimate is the budget: the bulk and the band go with 1 / alpha^2 and the rims with 1 / alpha (alpha
                 // and offset are scaled together), P / k^2 + R / k = budget for the factor k on the requested alpha; without a rim
                 // or band term the old sqrt(density * area / budget), bit for bit

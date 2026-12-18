@@ -333,7 +333,8 @@ namespace geometry3Sharp.Tests
                 var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
                 store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);   // a 20 m face, inside the 24 m reach: planned blocks cut it (a 120 m face is skipped at plan time)
                 var net = new ConveyorNetwork();
-                c = new AutoMineCoordinator { TimeModel = model };
+                // throttle off: with it both runs dig exactly what the belts take off (1,069 m3 each, belt-limited), so the machine rate would not show
+                c = new AutoMineCoordinator { TimeModel = model, ThrottleExcavatorsToBelt = false };
                 var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
                 string msg = c.BuildAndStart(store, net, 3, 2, opts);
                 Assert.True(c.IsActive, msg);

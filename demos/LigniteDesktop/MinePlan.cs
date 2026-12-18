@@ -237,6 +237,10 @@ namespace LigniteDesktop
         {
             var net = new ConveyorNetwork();
             DgmTileStore original = plan.Water != null ? store.Clone() : null;   // copy-on-write: the terrain before the run, for the pit of the water balance
+            // the tiles this run wrote: shared at the start and written since (a store that was never cloned counts all). Not IsTileShared at the end: the background
+            // route planner clones the store during a run, which marks every tile shared again and would drop the earlier writes from the fingerprint.
+            var sharedAtStart = new bool[store.Tiles.Length]; var genAtStart = new long[store.Tiles.Length];
+            for (int i = 0; i < sharedAtStart.Length; ++i) { sharedAtStart[i] = store.IsTileShared(i); genAtStart[i] = store.TileWriteGen(i); }
             var coord = new AutoMineCoordinator();
             var opts = plan.Options.ToMiningOptions();
             ProductionPlan.FitResult production = null;
@@ -293,17 +297,17 @@ namespace LigniteDesktop
             m.PeakBeltQueuedBankM3 = peakQueue;
             foreach (var seg in net.Segments) foreach (var p in seg.Queue) m.BeltQueuedBankM3AtEnd += p.BankVolumeM3;
             m.RemovedByClassBankM3 = (double[])store.RemovedByClass.Clone();
-            m.TerrainFingerprint = Fingerprint(store);
+            m.TerrainFingerprint = Fingerprint(store, sharedAtStart, genAtStart);
             if (plan.Water != null) { m.Water = MineWater.Evaluate(original, store, plan.Water, out var contour); m.WaterContour = contour; }
             return m;
         }
 
-        static string Fingerprint(DgmTileStore s)
+        static string Fingerprint(DgmTileStore s, bool[] sharedAtStart, long[] genAtStart)
         {
             using var sha = SHA256.Create();
             // only the tiles this store wrote to (all of them for a store that was not cloned), with their index
             for (int i = 0; i < s.Tiles.Length; ++i) {
-                if (s.IsTileShared(i)) continue;
+                if (sharedAtStart[i] && s.TileWriteGen(i) == genAtStart[i]) continue;
                 var t = s.Tiles[i];
                 var bytes = new byte[t.Length * 2 + 4];
                 BitConverter.GetBytes(i).CopyTo(bytes, 0);
@@ -320,11 +324,13 @@ namespace LigniteDesktop
         public int Periods { get; set; } = 10;
         public int PeriodDays { get; set; } = 180;
         public double SkeletalStorageCoeff { get; set; } = 1.5e-3;
-        public int LakeRecoveryYears { get; set; } = 40;
+        public int LakeRecoveryYears { get; set; } = 80;
         public double LakeRainMmPerYear { get; set; } = 720.0;
         public double LakeEvapMmPerYear { get; set; } = 650.0;
-        public double RiverFeedM3PerYear { get; set; } = 40_000_000.0;
-        public double ConductanceM2PerDay { get; set; } = 8_000.0;
+        /// <summary> additional constant inflow (m3 per year) beside the Rhine-type transfer, which is scaled to the lake volume (docs/design/MINE_PIT_LAKE.md) </summary>
+        public double RiverFeedM3PerYear { get; set; } = 0.0;
+        /// <summary> permeability of the shore dump in m/s (ASSUMED: sand and gravel) </summary>
+        public double DumpPermeabilityMps { get; set; } = 1e-5;
     }
 
     public sealed class SequencingPeriod
@@ -365,6 +371,7 @@ namespace LigniteDesktop
         public double PitRimZ { get; set; }
         public double FinalLakeVolumeM3 { get; set; }
         public int YearsTo95PctFill { get; set; }
+        public PitLakeReport Lake { get; set; }
         public bool Certified => false;
         public bool NonCertified => true;
         public bool Synthetic => true;
@@ -484,61 +491,30 @@ namespace LigniteDesktop
             }
             pitElevs.Sort();
             double floorZ = pitElevs[0];
-            double rimZ = Math.Max(floorZ + 1.0, Math.Min(store.ZRef, zTargetLake));
             rep.PitFloorZ = floorZ;
-            rep.PitRimZ = rimZ;
-
-            double LakeVolAt(double z)
-            {
-                double v = 0.0;
-                foreach (double ez in pitElevs) if (z > ez) v += (z - ez) * cellArea;
-                return v;
-            }
-            double LakeAreaAt(double z)
-            {
-                int c = 0;
-                foreach (double ez in pitElevs) if (z > ez) ++c;
-                return Math.Max(cellArea, c * cellArea);
-            }
-            double InvertLakeLevel(double targetVol)
-            {
-                if (targetVol <= 0.0) return floorZ;
-                double lo = floorZ, hi = rimZ;
-                for (int it = 0; it < 36; ++it) {
-                    double mid = 0.5 * (lo + hi);
-                    if (LakeVolAt(mid) < targetVol) lo = mid; else hi = mid;
-                }
-                return 0.5 * (lo + hi);
-            }
-
-            double maxPitVol = LakeVolAt(rimZ);
-            double vol = 0.0, levelZ = floorZ;
             int years = Math.Clamp(opts.LakeRecoveryYears, 1, 200);
-            double condPerYear = Math.Max(0.0, opts.ConductanceM2PerDay) * 365.0;
-            double rainMPerYear = Math.Max(0.0, opts.LakeRainMmPerYear) / 1000.0;
-            double evapMPerYear = Math.Max(0.0, opts.LakeEvapMmPerYear) / 1000.0;
-            double footprintM2 = pitElevs.Count * cellArea;
-            int year95 = years;
-            bool hit95 = false;
-
-            for (int yr = 1; yr <= years; ++yr) {
-                double lakeArea = LakeAreaAt(levelZ);
-                double gwIn = condPerYear * Math.Max(0.0, zTargetLake - levelZ);
-                double surfFlux = rainMPerYear * footprintM2 + opts.RiverFeedM3PerYear - evapMPerYear * lakeArea;
-                vol = Math.Clamp(vol + gwIn + surfFlux, 0.0, maxPitVol);
-                levelZ = InvertLakeLevel(vol);
-                if (!hit95 && maxPitVol > 0.0 && vol >= 0.95 * maxPitVol) { year95 = yr; hit95 = true; }
+            // designed shore, dump of the shore wedge, transfer-fed filling and slope stability along the rising level (PitLake.cs, docs/design/MINE_PIT_LAKE.md)
+            var basin = new PitLakeBasin(pitElevs, cellArea, store.ZRef, zTargetLake, new ShoreDesign());
+            rep.PitRimZ = basin.RimZ;
+            var lakeOpts = new PitLakeOptions {
+                Years = years, RainMmPerYear = opts.LakeRainMmPerYear, EvapMmPerYear = opts.LakeEvapMmPerYear,
+                CatchmentM2 = pitElevs.Count * cellArea, ExtraInflowM3PerYear = Math.Max(0.0, opts.RiverFeedM3PerYear),
+                DumpPermeabilityMps = Math.Max(1e-9, opts.DumpPermeabilityMps),
+                // the shore is built from the overburden of the schedule: its mean rate (bank m3 per year) limits the dump when it is below the spreader capacity
+                DumpSupplyM3PerYear = totOb > 0.0 ? totOb / Math.Max(1e-9, nPeriods * periodDays / 365.25) : double.NaN
+            };
+            var lake = PitLakeSimulator.Run(basin, lakeOpts);
+            rep.Lake = lake;
+            double vFinal = basin.FinalVolumeM3; int year95 = years; bool hit95 = false;
+            foreach (var y in lake.Years) {
+                if (!hit95 && vFinal > 0.0 && y.VolumeM3 >= 0.95 * vFinal) { year95 = y.Year; hit95 = true; }
                 rep.LakeSteps.Add(new LakeRecoveryStep {
-                    Year = yr,
-                    LakeLevelZ = levelZ,
-                    LakeVolumeM3 = vol,
-                    LakeAreaKm2 = lakeArea / 1e6,
-                    GroundwaterInflowM3PerYear = gwIn,
-                    NetSurfaceFluxM3PerYear = surfFlux
+                    Year = y.Year, LakeLevelZ = y.LevelZ, LakeVolumeM3 = y.VolumeM3, LakeAreaKm2 = y.AreaM2 / 1e6,
+                    GroundwaterInflowM3PerYear = y.GroundwaterNetM3, NetSurfaceFluxM3PerYear = y.NetSurfaceM3 + y.TransferInM3 + y.WellInM3 + y.ExtraInM3
                 });
             }
-            rep.EquilibriumLakeZ = levelZ;
-            rep.FinalLakeVolumeM3 = vol;
+            rep.EquilibriumLakeZ = lake.Years.Count > 0 ? lake.Years[lake.Years.Count - 1].LevelZ : floorZ;
+            rep.FinalLakeVolumeM3 = lake.Years.Count > 0 ? lake.Years[lake.Years.Count - 1].VolumeM3 : 0.0;
             rep.YearsTo95PctFill = hit95 ? year95 : years;
             rep.Note = $"Conserved {nPeriods} extraction slices + {years}-yr lake refill curve.";
             return rep;

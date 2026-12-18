@@ -96,6 +96,10 @@ namespace LigniteDesktop
         /// <summary> Tolerance (degrees) above the stated limit that the grade check accepts: the 1.5 m sampling of a bilinear DEM. </summary>
         public const double GradeToleranceDeg = 0.75;
 
+        /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
+        public static bool StraightLineFirst { get; set; } = true;
+        /// <summary> the window (m) around the start-goal box that <see cref="Plan"/> searches (non-wide); the background planner watches the tiles of this window </summary>
+        public const float SearchMarginM = 1500f;
         /// <summary>
         /// Plans a crawler route that keeps <paramref name="maxSlopeDeg"/>: A* on an 8 m grid, then shortening and corner rounding. The finished route is measured
         /// (<see cref="MaxGradeDeg"/>): if the smoothed route exceeds the limit the less smoothed routes are tried, and if none keeps it the result is null. A route that
@@ -106,7 +110,18 @@ namespace LigniteDesktop
             status = "";
             if (Vector2.Distance(from, to) < 3f) return new List<Vector2> { from, to };
             double limit = maxSlopeDeg + GradeToleranceDeg;
-            float margin = 1500f;
+            if (StraightLineFirst) {
+                // the straight line first, judged by the route contract itself (MaxGradeDeg): the grid search below snaps to 8 m nodes and drops a node
+                // whose 16 m cell gradient sees a face beside it, so a crawler standing at a face toe found no route for a level 22 m station step and
+                // waited a day for an access road (lignite 72 h runs, doc 9.13c)
+                var straight = Resample(new List<Vector2> { from, to }, 6f);
+                double gs = MaxGradeDeg(s, straight);
+                if (gs <= limit) {
+                    status = $"Route {PathLength(straight):F0} m, max. grade {gs:F1}° (limit {maxSlopeDeg:F0}°)";
+                    return straight;
+                }
+            }
+            float margin = SearchMarginM;
             for (int attempt = 0; attempt < 2; ++attempt) {
                 // the search keeps a safety factor below the limit: the finer sampling of the contract can see steeper ground between the 8 m cells
                 foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
