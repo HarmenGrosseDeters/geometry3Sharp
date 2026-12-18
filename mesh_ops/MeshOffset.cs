@@ -243,7 +243,7 @@ namespace gs
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
         internal int RefineFineCells;
         /// <summary> (PROBE BRANCH ONLY, never merged) the contouring rules under test: QEFCellMargin (negative: the default), the self-intersection resolve skipped, the area floor off, and the last contouring object for its counters </summary>
-        public double ProbeQefMargin = -1; public bool ProbeSkipResolve, ProbeNoAreaFloor; public DualContouring ProbeLastDc; public bool ProbeDiagnostics; public double ProbeResolveMaxMove; public int ProbeResolveMoved;
+        public double ProbeQefMargin = -1; public bool ProbeSkipResolve, ProbeNoAreaFloor; public DualContouring ProbeLastDc; public bool ProbeDiagnostics; public double ProbeResolveStepCap; public double ProbeResolveMaxMove; public int ProbeResolveMoved;
 
         public bool Compute()
         {
@@ -607,6 +607,7 @@ namespace gs
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
                     if (ProbeQefMargin >= 0) dc.QEFCellMargin = ProbeQefMargin;
                     if (ProbeNoAreaFloor) dc.AreaFloor = 0;
+                    dc.ProbeResolveStepCap = ProbeResolveStepCap;
                     DualContouring.SkipResolveForTests = ProbeSkipResolve;
                     DualContouring.CollectDiagnostics = ProbeDiagnostics;   // (Generate() resets dc.Diagnostics from this flag: setting the field before it measured nothing, run 50158304939)
                     dc.Generate();

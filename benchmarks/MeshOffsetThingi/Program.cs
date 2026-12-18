@@ -420,6 +420,7 @@ static class Program
         double dd = Math.Abs(signedDistance);
         DualContouring dc0 = op.ProbeLastDc;
         if (dc0 != null) { row["rp_clamped_face_vertices"] = dc0.ClampedFaceVertices; row["rp_forced_diagonals"] = dc0.ForcedDiagonals; row["rp_transition_errors"] = dc0.TransitionErrors; row["rp_face_vertices"] = dc0.FaceVertices; row["rp_resolve_found"] = dc0.SelfIntersectionsFound; }
+        var probeMeshes = new Dictionary<string, DMesh3>();
         Func<string, Action<MeshOffset>, double, bool> run = (name, set, relCell) => {
             var sw = Stopwatch.StartNew();
             try {
@@ -431,7 +432,7 @@ static class Program
                 row["rp_" + name + "_status"] = o.ResultStatus.ToString();
                 if (o.ResultStatus == MeshOffset.Status.Success && o.Result != null) {
                     row["rp_" + name + "_dev_over_d"] = o.BandDeviation / dd; row["rp_" + name + "_unc"] = o.UncertifiedTriangles; row["rp_" + name + "_tris"] = o.Result.TriangleCount;
-                    row["rp_" + name + "_cert"] = o.BandCertified; row["rp_" + name + "_free"] = o.SelfIntersectionFree;
+                    row["rp_" + name + "_cert"] = o.BandCertified; row["rp_" + name + "_free"] = o.SelfIntersectionFree; probeMeshes[name] = o.Result; if (o.ProbeLastDc != null) row["rp_" + name + "_pairs_left"] = o.ProbeLastDc.SelfIntersectionsLeft;
                 }
                 row["rp_" + name + "_ms"] = sw.ElapsedMilliseconds;
             } catch (Exception e) { row["rp_" + name + "_error"] = e.GetType().Name; }
@@ -477,6 +478,18 @@ static class Program
         run("i1", (o) => o.ProbeQefMargin = 0.001, 0);
         run("i2", (o) => o.ProbeNoAreaFloor = true, 0);
         run("i3", (o) => o.ProbeSkipResolve = true, 0);
+        run("gc25", (o) => o.ProbeResolveStepCap = 0.25, 0);
+        run("gc10", (o) => o.ProbeResolveStepCap = 0.10, 0);
+        // unit check (check 4): the resolve's maximum move measured independently in the output frame: vertex-wise distance of the base result to the result without the resolve
+        // (same vertex ids and counts), in d; it must equal rp_resolve_maxmove_over_d (measured inside the contouring in the scaled frame and converted)
+        try {
+            DMesh3 mb, mi;
+            if (probeMeshes.TryGetValue("base", out mb) && probeMeshes.TryGetValue("i3", out mi) && mb != null && mi != null && mb.MaxVertexID == mi.MaxVertexID) {
+                double mx = 0;
+                foreach (int v in mb.VertexIndices()) if (mi.IsVertex(v)) mx = Math.Max(mx, mb.GetVertex(v).Distance(mi.GetVertex(v)));
+                row["rp_unit_check_maxdiff_over_d"] = mx / dd;
+            }
+        } catch (Exception e) { row["rp_unit_check_error"] = e.GetType().Name; }
         run("ctl", (o) => { }, 0.5 * op.RelativeCellSize);
     }
 

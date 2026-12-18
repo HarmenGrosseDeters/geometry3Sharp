@@ -2205,6 +2205,7 @@ namespace g3
         public bool SelfIntersectionFree;
         /// <summary> rounds of the self-intersection resolve (each moves the vertices of the intersecting pairs) </summary>
         internal int MaxResolveRounds = 10;
+        internal double ProbeResolveStepCap;
 
         // returns the time spent in the diagnostics (ms)
         long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
@@ -2301,8 +2302,12 @@ namespace g3
                     moves.TryGetValue(v, out n);
                     moves[v] = n + 1;
                     Vector3d p = Mesh.GetVertex(v);
-                    targets.Add(new KeyValuePair<int, Vector3d>(v,
-                        (n < 4) ? Vector3d.Lerp(p, fallback(v), 0.5) : (n < 6) ? fallback(v) : lastResort(v)));
+                    Vector3d tgt = (n < 4) ? Vector3d.Lerp(p, fallback(v), 0.5) : (n < 6) ? fallback(v) : lastResort(v);
+                    if (ProbeResolveStepCap > 0 && n < 6) {   // probe (#2623 check 4): step length capped at ProbeResolveStepCap cells
+                        Vector3d dl = tgt - p; double len = dl.Length, cap = ProbeResolveStepCap * h;
+                        if (len > cap) tgt = p + (cap / len) * dl;
+                    }
+                    targets.Add(new KeyValuePair<int, Vector3d>(v, tgt));
                 }
                 foreach (var kv in targets)
                     Mesh.SetVertex(kv.Key, kv.Value);
