@@ -157,7 +157,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(h, terrain.SampleHeight(260.0, 500.0));
         }
 
-        // Slow: 6 s alone (an Evaluate with three excavators costs 5 s at 400 steps, #1928)
         // Nightly: about 2 minutes (a run of 3000 s on three excavators and three spreaders with the exact dig); the run is the check, a steady-state claim that a short run cannot show (#3006)
         [Fact]
         [Trait("Category", "Nightly")]
@@ -172,6 +171,7 @@ namespace geometry3Sharp.Tests
             Assert.True(three.ExcavatedBankM3 > one.ExcavatedBankM3 * 1.3, $"one {one.ExcavatedBankM3:F0} three {three.ExcavatedBankM3:F0} bank m3");
         }
 
+        // Slow: 6 s alone (an Evaluate with three excavators costs 5 s at 400 steps, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Evaluate_DifferentPlansGiveDifferentMetrics()
