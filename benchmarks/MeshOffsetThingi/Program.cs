@@ -33,6 +33,8 @@ static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
     static double bandTolOverD = 0;
+    static bool optRefine, optFallback;      // (--refine, --fallback: RefineUncertified and FallbackToFinerCell, for the black-box comparison)
+    static string dumpPath;                  // (--dump <file>: the Success result as a G3M1 file for the shared checker, benchmarks/OffsetBlackbox)
 
     static int Main(string[] args)
     {
@@ -52,6 +54,9 @@ static class Program
         double refBudget = 60;
         int bi = Array.IndexOf(args, "--ref-budget");
         if (bi >= 0 && bi + 1 < args.Length) refBudget = double.Parse(args[bi + 1], ci);
+        optRefine = Array.IndexOf(args, "--refine") >= 0; optFallback = Array.IndexOf(args, "--fallback") >= 0;
+        int di = Array.IndexOf(args, "--dump");
+        if (di >= 0 && di + 1 < args.Length) dumpPath = args[di + 1];
         var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = args[1], ["fraction"] = frac };
 
         DMesh3 mesh = Load(args[0]);
@@ -109,6 +114,7 @@ static class Program
         var sw = Stopwatch.StartNew();
         var op = new MeshOffset(new DMesh3(input), signedDistance);
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
+        if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; }
         bool ok = op.Compute();
         row[p + "ms"] = sw.ElapsedMilliseconds;
         var st = op.ResultStatus;
@@ -128,6 +134,7 @@ static class Program
         } else {
             DMesh3 res = op.Result;
             double dd = Math.Abs(signedDistance);
+            if (p == "" && dumpPath != null) DumpG3M1(res, dumpPath);
             row[p + "res_tris"] = res.TriangleCount;
             row[p + "res_verts"] = res.VertexCount;
             row[p + "self_intersection_free"] = op.SelfIntersectionFree;
@@ -418,6 +425,19 @@ static class Program
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
         return s.Length > 160 ? s.Substring(0, 160) : s;
+    }
+
+    // G3M1: 4 bytes "G3M1", int64 vertex count, int64 triangle count, float64 x y z per vertex, int32 a b c per triangle (compacted indices), little endian
+    static void DumpG3M1(DMesh3 m, string file)
+    {
+        var map = new int[m.MaxVertexID];
+        int nv = 0;
+        foreach (int v in m.VertexIndices()) map[v] = nv++;
+        using var w = new BinaryWriter(File.Create(file));
+        w.Write(new[] { (byte)'G', (byte)'3', (byte)'M', (byte)'1' });
+        w.Write((long)nv); w.Write((long)m.TriangleCount);
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); }
+        foreach (int t in m.TriangleIndices()) { Index3i tri = m.GetTriangle(t); w.Write(map[tri.a]); w.Write(map[tri.b]); w.Write(map[tri.c]); }
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)
