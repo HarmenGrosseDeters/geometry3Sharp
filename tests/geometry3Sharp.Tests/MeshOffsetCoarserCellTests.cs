@@ -66,11 +66,19 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void UserTolerance_IsKept()
         {
-            var o = new MeshOffset(TiltedCube(), D) { AllowCoarserCell = true, MaxGridNodes = 1, MaxStoredNodes = 20000, BandTolerance = 0.001, MaxBandSplitDepth = 1 };   // (depth 1: a tiny tolerance would split every triangle deeply)
-            o.Compute();
-            Assert.True(o.CoarserCellUsed);
-            Assert.False(o.BandCertified);                                   // judged against the requested tolerance, not a loosened one
-            Assert.True(o.BandDeviation > 0.001);
+            // reference run at the default tolerance, then a requested tolerance on the other side of its bound:
+            // the coarse run must be judged against the requested one (a retry that drops it gives the reference verdict)
+            MeshOffset Coarse(double tol)
+            {
+                var o = new MeshOffset(TiltedCube(), D) { AllowCoarserCell = true, MaxGridNodes = 1, MaxStoredNodes = 20000, BandTolerance = tol, MaxBandSplitDepth = 1 };
+                o.Compute();
+                Assert.True(o.CoarserCellUsed);
+                return o;
+            }
+            MeshOffset reference = Coarse(0);
+            double bound = reference.BandDeviation;
+            MeshOffset other = Coarse(reference.BandCertified ? 0.5 * bound : 2 * bound);
+            Assert.NotEqual(reference.BandCertified, other.BandCertified);
         }
 
         [Fact]
