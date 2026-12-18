@@ -410,11 +410,11 @@ Two different lost-part checks exist and they have different semantics (winding 
 
 **Contract.** Takes the scene after the whole-scene attempt failed, with `NoClusterRepair == false`. Gives a joined result of per-cluster repairs, or leaves the whole-scene outcome (`ClusterStop` says why). Padding of the cluster boxes is `1e-3` of the diagonal per box.
 
-**Invariants.** Each cluster instance (`cluster_instance`) is a copy with fresh outputs and runs `apply_reported()`; the union is judged by the same clean check; stops: `MaxClusterWork` = 262144 predicted cells before the start, `MaxClusterCountedWork` = 600000 counted units during the clusters (a wrap point cap of what is left / 18 keeps one cluster wrap within it), `ClusterStops.Cancelled` / `None`. Counted work includes retries of the opt-in wrap retry.
+**Invariants.** Each cluster instance (`cluster_instance`) is a copy with fresh outputs and runs `apply_reported()`; the union is judged by the same clean check; stops (`ClusterStops`: `ClusterNotRepaired`, `Overlap`, `DegenerateInScene`, `UnionNotClean`, `WorkCap`, `Cancelled`; `None` when none was tried or the union is the result): `MaxClusterWork` = 262144 predicted work before the start, `MaxClusterCountedWork` = 600000 counted units during the clusters (a wrap point cap of what is left / 18 keeps one cluster wrap within it), 
 
 ```
 apply_clusters(scene):
-  clusters = Split(scene)                  # 2..64 clusters of padded boxes, each at most 4096 components; else null (one problem stays one problem)
+  clusters = Split(scene)                  # 2..64 clusters of padded boxes, from at most 4096 components in all; else null (one problem stays one problem)
   if PredictedWork(clusters) > MaxClusterWork: stop WorkCap
   for each cluster c: r = cluster_instance(c).apply_reported(); abort on failure, box overlap, degenerate scene triangles, or counted work > MaxClusterCountedWork
   union of the results must be clean; else stop
