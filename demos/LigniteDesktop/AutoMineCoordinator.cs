@@ -205,6 +205,8 @@ namespace LigniteDesktop
         double _pendingStripNeedBankM3;
         /// <summary> budget (bank m3) the last strip that was cut needed: the budget may keep growing to it, so output capacity is not lost when a strip removed less than it was estimated to (the cap exists to stop hoarding while idle, not while strips do not fit) </summary>
         double _carryNeedBankM3;
+        /// <summary> test hook: the dig budget and the strip needs, as if a strip had waited or been cut before </summary>
+        internal void SeedBudgetStateForTest(double budgetBankM3, double pendingNeedBankM3, double carryNeedBankM3) { _digBudgetBankM3 = budgetBankM3; _pendingStripNeedBankM3 = pendingNeedBankM3; _carryNeedBankM3 = carryNeedBankM3; }
         /// <summary> measured volume per radian of the last strip cut on this terrace of this stand: the ground samples miss the batter wedge and thin faces, the neighbouring strip does not </summary>
         double _stripDensityBankPerRad; long _stripDensityKey = long.MinValue;
         long StripKey() => ((long)TerraceIndex << 40) ^ ((long)Math.Round(Pos.X) << 20) ^ (long)Math.Round(Pos.Y) ^ ((long)Math.Round(ActiveTerraceFloorZ * 10.0) << 50);
