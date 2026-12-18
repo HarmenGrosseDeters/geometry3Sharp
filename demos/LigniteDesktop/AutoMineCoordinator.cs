@@ -584,6 +584,7 @@ namespace LigniteDesktop
                 }
             }
             LastThrottle = throttle;
+            double budgetOnEntry = _digBudgetBankM3;   // what was saved up before this step: a belt-full stop keeps it, but adds nothing to it
             if (!double.IsInfinity(capBankPerSec)) {
                 if (throttle > 0.0) ThrottledSeconds += (1.0 - throttle) * Math.Max(0.0, _stepEffectiveSeconds);   // a throttle of zero is a stop: booked as blocked below
                 double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3));   // a strip that needs more than the usual reserve lets the budget grow to its volume
@@ -656,7 +657,7 @@ namespace LigniteDesktop
                     IsBlockedDownstream = true;
                     if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt; // a Timeline stop is booked as a stop, not also as blocked
                     if (!double.IsInfinity(capBankPerSec))
-                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, Math.Max(capBankPerSec * 2.0, Math.Max(_pendingStripNeedBankM3, _carryNeedBankM3))); // no hoarding of dig capacity while waiting, but keep what the waiting strip needs (the same reserve as the budget growth)
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, Math.Max(capBankPerSec * 2.0, budgetOnEntry)); // no hoarding of dig capacity while the belt is full (a stopped wheel earns none), but what was saved up before is kept
                     break;
                 }
                 bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);
