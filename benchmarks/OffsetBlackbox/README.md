@@ -10,7 +10,7 @@ The black-box comparison of `MeshOffset` with external offset tools on Thingi10K
 | `openvdb`, `openvdb-half` | OpenVDB mesh to level set, iso-surface at the signed distance (apt `python3-openvdb`, system Python, `ob_openvdb.py`) | our cell, half of it |
 | `igl`, `igl-half` | libigl signed distance on a dense grid + libigl marching cubes (pip, `ob_igl.py`; grids over 20M nodes are "no output") | our cell, half of it |
 
-All tools are installed packages used as black boxes; no source is read, copied or committed (licences: scikit-image BSD, libigl MPL-2.0, OpenVDB MPL-2.0, none GPL).
+All tools are installed packages used as black boxes; no source is read, copied or committed (libigl 2.6.3 pip wheel: its core is MPL-2.0, but the wheel also ships GPL-3 submodules (`igl.copyleft.cgal`, tetgen, triangle) that we never import; the canary and the libigl child fail if any is loaded, `ob_common.copyleft_modules`; OpenVDB 10.0.1 apt, MPL-2.0; numpy 2.5.5 BSD). Versions are pinned in the workflow and logged in `versions.txt`.
 One checker for every tool (`ob_check.py`, no certificate of a tool is used): closed and oriented edges, intersecting triangle pairs by the library's exact test (`MeshRepairMetrics.SelfIntersections` through `MeshOffsetThingi --selfint`; pairs sharing a vertex included; unit tests for a shared-vertex
 hit, a touch and a near miss), the signed distance of the input at 20000 seeded samples of the output surface within 0.125 d of the requested offset, at every sample (output to distance field,
 which favours distance-field tools), and a second, explicit measure (offset to output): the points p + d n at 20000 input samples, kept where the input's signed distance is d, within 0.125 d of the

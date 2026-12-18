@@ -35,6 +35,8 @@ def main():
     if len(Fo):
         Vo, Fo = oc.outward(np.asarray(Vo), np.asarray(Fo, dtype=np.int64))
     oc.write_g3m1(sys.argv[2], np.asarray(Vo).reshape(-1, 3), np.asarray(Fo, dtype=np.int64).reshape(-1, 3))
+    if oc.copyleft_modules():
+        raise RuntimeError("GPL parts of the libigl wheel were loaded: %s" % oc.copyleft_modules())
     print("libigl %s nodes %d" % (getattr(igl, "__version__", "?"), nodes), file=sys.stderr)
 
 if __name__ == "__main__":

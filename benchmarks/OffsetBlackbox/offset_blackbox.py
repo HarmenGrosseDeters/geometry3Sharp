@@ -115,6 +115,8 @@ def canary(tool_names, tmp=None):
                     print("canary", name, mode, t, json.dumps(line), flush=True)
                     if r["kind"] != "output" or not r.get("clean") or r["dev_max_over_d"] > maxdev or r.get("cov_max_over_d", 9) > maxdev:          # (a coarse baseline may miss 0.125 d at a cube corner: the canary asks for a clean mesh and the looser bound)
                         bad.append(f"{name} {mode} {t}: {line}")
+    if oc.copyleft_modules():
+        bad.append("GPL parts of the libigl wheel loaded: %s" % oc.copyleft_modules())
     print("CANARY", "FAILED" if bad else "ok")
     for b in bad:
         print("  ", b)

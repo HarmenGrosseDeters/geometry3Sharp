@@ -128,7 +128,7 @@ jobs:
       - name: Install the tools (pip numpy and libigl, apt python3-openvdb) and build the driver
         run: |
           python -m pip install --upgrade pip
-          python -m pip install numpy libigl
+          python -m pip install numpy==2.5.5 libigl==2.6.3
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-openvdb python3-numpy
           dotnet build benchmarks/MeshOffsetThingi/MeshOffsetThingi.csproj -c Release

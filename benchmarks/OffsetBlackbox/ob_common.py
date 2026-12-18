@@ -81,3 +81,9 @@ def sphere(r=0.5, n=24, center=(0.5, 0.5, 0.5)):
     last = len(V) - 1
     F += [[last, 1 + (len(th) - 1) * m + j, 1 + (len(th) - 1) * m + (j + 1) % m] for j in range(m)]
     return outward(V, np.array(F, dtype=np.int64))
+
+
+def copyleft_modules():
+    """loaded modules of the libigl wheel that are GPL parts (copyleft, cgal, tetgen, triangle): the wheel ships them beside the MPL core, we must never import them (GPL code is not to be used even as a library); the list must stay empty"""
+    import sys
+    return sorted(m for m in sys.modules if m.startswith("igl.") and any(w in m.lower() for w in ("copyleft", "cgal", "tetgen", "triangle")))
