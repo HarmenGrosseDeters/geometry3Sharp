@@ -34,7 +34,7 @@ static class LigniteTrace
                 T = t, Id = id, Mode = a.Mode.ToString(), State = a.State.ToString(), X = a.Pos.X, Y = a.Pos.Y, Z = a.Z, TipX = tip.X, TipY = tip.Y,
                 Down = a.Availability != null && !a.Availability.IsUp, Pending = a.PendingBankM3, Buffer = a.BufferBankM3, ReceivedBank = a.ReceivedBankM3,
                 PlacedLoose = a.PlacedLooseM3, DumpedLoose = a.DumpedLooseM3, StalledS = a.StalledSeconds, Planum = a.BenchPlanumZ, Shifts = coord.GetSpreaderShiftCount(id),
-                BenchLength = bench.LengthM, BenchDist = a.BswDistanceM, StripCapacity = a.MeasuredStripLooseM3 };
+                BenchLength = bench.LengthM, BenchDist = a.BswDistanceM };
             if (measureRoom) s.RoomLoose = DumpRoom(store, bench.Points, a.DumpToRight, a.Mode == DumpMode.Hochschuettung);
             var ring = Enumerable.Range(0, 12).Select(k => Z(store, tip.X + 35 * Math.Cos(k * Math.PI / 6), tip.Y + 35 * Math.Sin(k * Math.PI / 6))).OrderBy(v => v).ToList();
             s.TipMound = Z(store, tip.X, tip.Y) - 0.5 * (ring[5] + ring[6]);
