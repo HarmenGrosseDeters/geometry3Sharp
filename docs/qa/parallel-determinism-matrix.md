@@ -148,7 +148,7 @@ to turn the pattern into one.
    lock, cache written before timestamp, fine on the CLR memory model but not `volatile`), `:1317`, `:1591`; `PointAABBTree3.cs:254`;
    `MeshDeviation.cs:352`; `MeshWallThickness.cs:83,205,303,379`. No failure found; a port to a weaker memory model (arm64 is in
    the L2 level of the proof note) would need `Volatile.Read`.
-4. **H4. CAS races**: `MeshAlphaWrap.cs:2165` (`reachedAt`), `ExactMeshEdgeGroups.cs:263` (union-find parent CAS; the root
+4. **H4. CAS races**: `MeshAlphaWrap.Refinement.cs` (`reachedAt`), `ExactMeshEdgeGroups.cs:263` (union-find parent CAS; the root
    choice must not depend on order), `ExactMeshBoolean*.cs` (first writer wins; all writers write equal values).
    Owner-local.
 5. **H5. Process-global switches that change the algorithm path**: `DualContouring.CollectDiagnostics` and `GenerateFinished`

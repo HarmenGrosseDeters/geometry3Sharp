@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import alpha_wrap_budget
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapBudgetTests(TestCase):
@@ -39,7 +39,7 @@ class AlphaWrapBudgetTests(TestCase):
         ):
             with self.subTest(path=path, mutation=before), TemporaryDirectory() as directory:
                 root = Path(directory)
-                original = (ROOT / path).read_text(encoding='utf-8-sig')
+                original = read_source(path)
                 altered = original.replace(before, after, 1)
                 self.assertNotEqual(original, altered)
                 copy = root / path

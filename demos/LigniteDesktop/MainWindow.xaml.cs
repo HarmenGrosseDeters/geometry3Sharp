@@ -57,16 +57,11 @@ namespace LigniteDesktop
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
             InitSimulationWorker();
-            // Off-thread cut atlas: SimulationWorker extracts exposed surfaces and builds UV atlases on a background Task,
-            // so the render thread never takes AcquireSimExclusive and never stalls on auto-excavator Booleans.
-            Viewport.ExternalCutAtlasFeed = true;
-            Viewport.SimBarrier = null;
-            Viewport.AtlasVersionProbe = () => { var sn = _simWorker?.LatestSnapshot; return sn != null && sn.HasTerrain ? (sn.ExactCuts, sn.ExactChunkCount) : (-1L, -1); };
             ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
             Deactivated += (_, __) => Viewport.ClearKeys();
-            Closed += (_, __) => { _simWorker?.Dispose(); _mcp?.Dispose(); };
+            Closed += (_, __) => { _mcp?.Dispose(); _simWorker?.Dispose(); _cutAtlasWorker?.Dispose(); };
             RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
             bool mcpOk = _mcp.TryStart();
@@ -231,6 +226,7 @@ namespace LigniteDesktop
             using (AcquireSimExclusive()) {
                 _simWorker?.ClearPendingUploads();
                 _simWorker?.ClearError();
+                ResetCutAtlasForNewTerrain();
                 _appliedSimVersion = -1;
                 _appliedOverlayVersion = -1;
                 _store = store;
@@ -938,6 +934,16 @@ namespace LigniteDesktop
                     ApplyOverlaySnapshotToViewport(ov);
                 }
 
+                // Apply latest batched UV-atlas exact-cut snapshot from CutAtlasWorker (non-blocking volatile read, epoch-checked)
+                var cutSnap = _cutAtlasWorker?.LatestSnapshot;
+                long curAtlasEpoch = _cutAtlasWorker?.Epoch ?? -1;
+                if (cutSnap != null && cutSnap.Epoch == curAtlasEpoch
+                    && (cutSnap.Epoch != _appliedCutAtlasEpoch || cutSnap.Version > _appliedCutAtlasVersion)) {
+                    _appliedCutAtlasEpoch = cutSnap.Epoch;
+                    _appliedCutAtlasVersion = cutSnap.Version;
+                    Viewport.ApplyCutAtlasSnapshot(cutSnap);
+                }
+
                 // Refresh UI telemetry strictly from the worker's published snapshot (~5 Hz)
                 _uiTelemetryTimer += realDt;
                 if (_uiTelemetryTimer >= 0.20) {
@@ -1630,7 +1636,10 @@ namespace LigniteDesktop
         {
             if (!_init) return;
             Viewport.EnableTerrainShadowsAndAo = TerrainAoShadowCheck?.IsChecked != false;
-            Viewport.ShowExactCutAtlas = CutAtlasCheck?.IsChecked != false;
+            bool atlasOn = CutAtlasCheck?.IsChecked != false;
+            Viewport.ShowExactCutAtlas = atlasOn;
+            System.Threading.Volatile.Write(ref _cutAtlasEnabled, atlasOn);
+            if (atlasOn) _simWorker?.RequestOverlayRefresh();
         }
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
@@ -1725,8 +1734,24 @@ namespace LigniteDesktop
                             showExactCutAtlas = Viewport.ShowExactCutAtlas,
                             atlasChunks = Viewport.AtlasChunkCount,
                             atlasCharts = Viewport.AtlasChartCount,
-                            atlasTriangles = Viewport.AtlasTriangleCount
+                            atlasTriangles = Viewport.AtlasTriangleCount,
+                            atlasBatches = Viewport.AtlasBatchCount,
+                            atlasPendingChunks = _cutAtlasWorker?.PendingCount ?? 0
                         },
+                        frameTime = ((Func<object>)(() => {
+                            var ft = Viewport.GetFrameTimeSnapshot();
+                            return new {
+                                fps = Viewport.CurrentFps,
+                                samples = ft.SampleCount,
+                                p50Ms = Math.Round(ft.P50Ms, 2),
+                                p95Ms = Math.Round(ft.P95Ms, 2),
+                                maxMs = Math.Round(ft.MaxMs, 2),
+                                cpuP50Ms = Math.Round(ft.CpuP50Ms, 2),
+                                cpuP95Ms = Math.Round(ft.CpuP95Ms, 2),
+                                viewportWidth = Viewport.ViewportWidth,
+                                viewportHeight = Viewport.ViewportHeight
+                            };
+                        }))(),
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         dig = _store == null ? null : new {
                             mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
@@ -1825,6 +1850,49 @@ namespace LigniteDesktop
                     Viewport.ViewMode = mode;
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                     return new McpToolResult { Text = $"ViewMode set to {mode}" };
+                }
+
+                case "set_visual_options": {
+                    // Parse & validate all arguments before mutating any state (atomic validation)
+                    bool? shadowsAo = args["terrainShadowsAndAo"] != null ? args["terrainShadowsAndAo"].GetValue<bool>() : null;
+                    bool? showCutAtlas = args["showExactCutAtlas"] != null ? args["showExactCutAtlas"].GetValue<bool>() : null;
+                    bool maximize = args["maximize"] != null && args["maximize"].GetValue<bool>();
+                    float? timeScale = null;
+                    if (args["timeScale"] != null) {
+                        float rawTs = args["timeScale"].GetValue<float>();
+                        if (!float.IsFinite(rawTs))
+                            return new McpToolResult { Text = "timeScale must be a finite number.", IsError = true };
+                        timeScale = Math.Clamp(rawTs, 1f, 3000f);
+                    }
+                    bool resetFrameStats = args["resetFrameStats"] != null && args["resetFrameStats"].GetValue<bool>();
+
+                    if (shadowsAo.HasValue) {
+                        Viewport.EnableTerrainShadowsAndAo = shadowsAo.Value;
+                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = shadowsAo.Value;
+                    }
+                    if (showCutAtlas.HasValue) {
+                        Viewport.ShowExactCutAtlas = showCutAtlas.Value;
+                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = showCutAtlas.Value;
+                        System.Threading.Volatile.Write(ref _cutAtlasEnabled, showCutAtlas.Value);
+                        if (showCutAtlas.Value) _simWorker?.RequestOverlayRefresh();
+                    }
+                    if (maximize)
+                        WindowState = WindowState.Maximized;
+                    if (timeScale.HasValue) {
+                        _requestedTimeScale = timeScale.Value;
+                        Viewport.TimeScale = timeScale.Value;
+                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(timeScale.Value, TimeSlider.Minimum, TimeSlider.Maximum);
+                    }
+                    if (resetFrameStats)
+                        Viewport.ResetFrameTimeStats();
+                    return new McpToolResult {
+                        Text = JsonSerializer.Serialize(new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            viewportWidth = Viewport.ViewportWidth,
+                            viewportHeight = Viewport.ViewportHeight
+                        })
+                    };
                 }
 
                 case "set_camera": {
