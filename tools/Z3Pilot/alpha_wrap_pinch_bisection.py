@@ -22,7 +22,7 @@ import re
 import sys
 import z3
 
-from check_pilot_obligations import ROOT, check_expr, main, report, source_contract
+from check_pilot_obligations import ROOT, check_expr, main, read_source, report, source_contract
 
 WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 ORACLE_SOURCE = 'mesh_ops/AlphaWrapOracle.cs'
@@ -54,7 +54,7 @@ ORACLE_ANCHORS = [
 
 
 def _read(path):
-    return (ROOT / path).read_text(encoding='utf-8-sig')
+    return read_source(path)
 
 
 def _section(text, start, end):
@@ -202,7 +202,7 @@ def _steiner_step_rows(prefix, wrap, guard_text):
     st0, st1, max_st = z3.Ints('st0 st1 max_st')
     guard = _parse_limit_guard(guard_text)
     ok = z3.And(st0 < max_st) if guard else z3.BoolVal(True)   # guard `steiner >= Max` rejects st0 >= max_st
-    prem = [max_st >= 1, 0 <= st0, st0 <= max_st, ok, st1 == st0 + 1]   # insert_steiner does steiner++ (MeshAlphaWrap.cs:1266)
+    prem = [max_st >= 1, 0 <= st0, st0 <= max_st, ok, st1 == st0 + 1]   # insert_steiner does steiner++
     return [(f'{prefix}_insertion_keeps_the_point_limit', prem, st1 > max_st, 'unsat', 'QF_LIA'),
             (f'{prefix}_insertion_can_be_made_at_the_limit_minus_one', prem, st0 == max_st - 1, 'sat', 'QF_LIA')]
 
@@ -368,7 +368,7 @@ def _exact_insphere(a, b, c, d, e):
 
 
 def _mirror_pulled_pinch_point(cc, verts, q_in, offset, depth, pull_max_offsets=2.0):
-    """1-to-1 binary64 mirror of MeshAlphaWrap.project_to_offset + pulled_pinch_point (MeshAlphaWrap.cs:1459, 1839)."""
+    """1-to-1 binary64 mirror of MeshAlphaWrap.project_to_offset + pulled_pinch_point."""
     if not all(math.isfinite(c) for c in cc):
         return False, None, None
     r = min(_vdist(cc, v) for v in verts)
@@ -438,7 +438,7 @@ def _lipschitz_bisect_point_count(a, b, c, delta, max_depth=55):
 
 
 def _rule_intersection_exit_bisect(a, b, dist_fn, offset):
-    """1-to-1 binary64 mirror of MeshAlphaWrap.rule_intersection exit bisection (MeshAlphaWrap.cs:1383-1388)."""
+    """1-to-1 binary64 mirror of MeshAlphaWrap.rule_intersection exit bisection (MeshAlphaWrap partials)."""
     d = _vsub(b, a)
     lo, hi = 0.0, 1.0
     mid_stalls = 0
@@ -549,7 +549,7 @@ ASSUMPTIONS = [
     'binary64 replays are Python mirrors (not the C# code) of pulled_pinch_point, sphere_entry and the exit bisection.',
     'lemma_* rows are premise-level geometry or design analysis with no C# text behind them (the 1-Lipschitz bisection is not in '
     'the C#, which runs 60 fixed steps without pruning); they are labelled as lemmas.',
-    'insert_steiner adds one to steiner per successful insertion (MeshAlphaWrap.cs:1266, not pinned); the parallel-round guard '
+    'insert_steiner adds one to steiner per successful insertion; the parallel-round guard '
     '(steiner + keptInsertions) and the quality loop are not modelled.',
     'oracle.Distance(x) <= dist(x, q_I): the oracle distance is a minimum over the input, q_I is an input point (not pinned).',
 ]
