@@ -1465,7 +1465,7 @@ namespace LigniteDesktop
             double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
             double standR = Spec?.StandRadiusM ?? 26.0;
             // the belt network must be able to reach this stand within the belt grade (hard feasibility with the true limit): else the station is refused, counted per machine, and the planner takes another
-            if (store.StandReachable != null && !store.StandReachable(st.Pivot, standR + (Spec?.Width ?? 46.0) * 0.0)) {
+            if (store.StandReachable != null && !store.StandReachable(st.Pivot, standR)) {
                 ++StandRefusals; store.NoteStandRefusal(Id);
                 return SkipStation($"Belt network cannot reach station {StationIndex + 1}/{Stations.Count} within the belt grade");
             }

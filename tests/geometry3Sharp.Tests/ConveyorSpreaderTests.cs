@@ -4386,6 +4386,58 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AFallbackToGradingFromTheGround_MakesTheNetworkPlanAgain_OnTheNextMaintenance()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(500f, 500f), bench, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump) },
+                new Vector2(850f, 850f), new Vector2(750f, 750f));
+            ConveyorSegment seg = null; List<Vector2> pts = null; List<double> z = null;
+            foreach (var sg in net.Segments) if (ConveyorNetwork.IsGroundBelt(sg) && store.TryGetBeltPlan(sg.Points, out pts, out z)) { seg = sg; break; }
+            Assert.NotNull(seg);
+            int resolves = net.PlanResolves;
+            var spiked = new List<double>(z); spiked[pts.Count / 2] += 15.0;   // a plan the ground has outgrown
+            store.SetBeltPlan(seg.Points, pts, spiked);
+            TerrainPlanner.GradeBeltLine(store, seg.Points);
+            Assert.Equal(1, store.PlanFallbacks);
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // M1: without the re-plan the belt keeps grading from a plan it has outgrown
+            Assert.True(store.TryGetBeltPlan(seg.Points, out _, out var z2));
+            Assert.True(z2.Max() < spiked.Max() - 5.0, "the plan was made again from the ground");
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // one fallback, one re-plan
+        }
+
+        [Fact]
+        public void TheHardStandCheck_UsesTheTrueLimitWithItsMargin_NotTheBeltLimitItself()
+        {
+            // M4: the largest height a pinned far stand may stand above the low one is found for the hard slope and for the belt limit itself; the hard one is clearly lower
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1560f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1560f, 1000f), 5f);
+            double zLow = st.SampleHeight(1560f, 1000f);
+            double tanLimit = Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0);
+            Assert.Equal(Math.Tan(TerrainPlanner.BeltMaxGradeDeg * 0.8 * Math.PI / 180.0), NetworkPlan.HardSlope, 12);
+            double Largest(double slope)
+            {
+                double lo = 0.0, hi = 60.0;
+                for (int k = 0; k < 22; ++k) {
+                    double mid = 0.5 * (lo + hi);
+                    var far = new[] { (new Vector2(1620f, 1000f), 5.0 + DgmTileStore.StandPinMarginM, zLow + mid) };
+                    if (NetworkPlan.Plan(st, new[] { a }, slope, far).Feasible) lo = mid; else hi = mid;
+                }
+                return lo;
+            }
+            double hard = Largest(NetworkPlan.HardSlope), limit = Largest(tanLimit);
+            Assert.True(hard > 0.5, "the search must find a feasible height");
+            Assert.True(hard < limit * 0.9, $"the hard check allows {hard:F1} m, the belt limit itself {limit:F1} m: the hard check must keep its margin");
+        }
+
+        [Fact]
         public void ACandidateStandTheBeltsCannotReach_IsRefusedByTheHardCheck_WithTheTrueLimit()
         {
             var st = MineTestTerrain.TerracedPit(1);
