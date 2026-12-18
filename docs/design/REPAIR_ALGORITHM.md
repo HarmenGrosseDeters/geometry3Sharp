@@ -7,9 +7,11 @@ Phase names are those of the keys of `PhaseMilliseconds` where one exists. Issue
 **Status:** docs-only, no tests (the numbers come from the runs and issue comments named in place). A run id or issue comment id names a measurement that was read there; "(unverified)" means taken from a note and not re-read. Two cross-model reads of PR 3037 are folded in.
 
 **Conventions.** `D` is the bounding box diagonal of the input, `alpha` and `offset` are the wrap parameters (`UsedAlpha`,
-`UsedOffset`), a "solid" is the region where the winding number of a mesh is above one half, "clean" is
+`UsedOffset`). A "solid" is the region where the winding number of a mesh is above one half, "clean" is
 `NotCleanReason(mesh, CheckSelfIntersections) == ""`: closed, manifold, no triangle below the degenerate area threshold (`1e-12 D^2`), no bowtie, consistent orientation, no inside-out component,
-no self-intersection (`NotCleanReason` checks these seven defects: empty, not closed, bowties, degenerate triangles, inconsistent orientation, inside-out components, self-intersections). The working frame is the input scaled by a power of two (`frameScale`), so the pipeline is bit for bit
+no self-intersection (`NotCleanReason` checks these seven defects: empty, not closed, bowties, degenerate triangles, inconsistent orientation, inside-out components, self-intersections).
+
+The working frame is the input scaled by a power of two (`frameScale`), so the pipeline is bit for bit
 invariant under `2^k` scaling; lengths in this text are in that frame.
 
 ---
@@ -211,7 +213,7 @@ resolve_exactly(from, input, orientByInput, largestScale):
 
 **Known failure modes**
 
-- Time (issue headlines, possibly stale): #2431 reports overall `Apply()` times of 21-45 s on 0.4-1M triangle inputs (33-55 s with SafeRounding off); the later #2870 cut `ms_repair` (R3, not R4) of 90151 from 15.8 to 4.9 s. #2359 reported 2-2.3 h on rotated 719k-triangle inputs; it did not reproduce after 2026-12-07 (`exact.resolve` 62.6 s, total wall about 91-110 s; #2359 comments 7492699768, 7523686478).
+- Time (issue headlines, possibly stale): #2431 reports overall `Apply()` times of 21-45 s on 0.4-1M triangle inputs (33-55 s with SafeRounding off); the later #2870 cut `ms_repair` (R3, not R4) of 90151 from 15.8 to 4.9 s. #2359 reported 2-2.3 h on rotated 719k-triangle inputs; it did not reproduce after 2026-12-07 (82-110 s on four models, #2359 comment 7661386710; the earlier 289-599 s are in comments 7492699768 and 7523686478).
 - Far results on open inputs: the resolve adds only hole caps, but a closed result must cap them, which reads as a large Hausdorff distance (#2602, closed; documented in the guide).
 - Volume checks that refuse an exact result because the reading of the input drops duplicate or collapsing triangles that the exact result keeps (154 Thingi10K fallbacks to Solidify at the time, of which 64 became clean `ExactResolve` results with `RawInputReference`, an opt-in; #2919, #2930).
 - 170991: the resolve is rejected on this model with "volume differs from the input; input: not closed (winding number)" (see R6 and #3019).
@@ -372,7 +374,8 @@ else:
 - **Size depends on alpha in a jumpy way (#3027).** A one-ulp change of alpha at coarsening about 3 changed the raw wrap size 1.4 to 2.2 times (101952, 163739 at 50k); 9 one-ulp cells give 8 distinct sizes (28,064 to 63,570) for 101952 and two states (about 40.2k and 18.5k) for 163739. The wrap is deterministic and its input hash is identical for both alphas. The earlier reading "the first Steiner insertion differs, so the state is wrong from the start" was a probe artefact: the trace saw only the pinch refinement (see 6.4). Cause not understood; the divergence is between setup and the end of the main carving (`cells` 208961 vs 208324 at 101952).
 - **Translation dependence (#2965, #2751).** Steiner points are doubles, so near-ties of the refinement depend on absolute coordinates; `CenterInput` (default on) removes this for translates by a lattice multiple. The recheck on master (#2965 comment 7798284929, `CenterInput` on) moved the 2.4x bimodal jump instead of removing it (10 random translations of a 250 m block: 6 in mode A about 28k, 4 in mode B about 68k), and the 1 km pit block dropped from 51.5 s to 32.6 s, still above 20 s. The alpha axis has the same flavour as the translation axis, but no canonical frame exists for a parameter (see the ideas after the table in section 10; none is built).
 - **Time (#2226, #2430).** The wrap and its simplification take 9-29 s on 1094-3213 triangle inputs (#2430 issue text, not re-measured here). Alpha-wrap pipelines re-measured 2026-12-17 (#2226 comment 7807933316, run 50058087446): 860049 from 71.9 to 30.9 s, 40118 from 82.4 to 63.2 s, 500097 24.0 s, 222687 and 69261 under 20 s; one run each.
-- **Refusals (#3019).** 170991 (32 closed + 731 open parts as counted in #3019, D about 262) ends refused with "scale disparity: a part of the input is lost" at every budget and at alpha factors 1 to 0.25; the only `lost_part` call of the whole `Apply()` is the final check on the 40100-triangle wrap result and it returns lost. 85538 is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share of at least 0.335 (#3019 comment 7818394989), so that refusal is correct (documented limit). An opt-in retry at alpha x2, then x4 (PR 3054, `WrapLostPartRetry`) passes at x4 for 170991 with a certified Hausdorff of 0.0142 of the diagonal, accepted by the owner 2026-12-18; design note in PR 3054.
+- **Refusals (#3019).** 170991 (32 closed + 731 open parts as counted in #3019, D about 262) ends refused with "scale disparity: a part of the input is lost" at every budget and at alpha factors 1 to 0.25; the only `lost_part` call of the whole `Apply()` is the final check on the 40100-triangle wrap result and it returns lost.
+- **Refusals (#3019), 85538.** It is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share of at least 0.335 (#3019 comment 7818394989), so that refusal is correct (documented limit). An opt-in retry at alpha x2, then x4 (PR 3054, open, `WrapLostPartRetry`; not on master) passes at x4 for 170991 with a certified Hausdorff of 0.0142 of the diagonal, accepted by the owner 2026-12-18 for the opt-in option.
 - A wrap with holes wider than `alpha` lets the ball in; short loops are filled first, long rims are wrapped on both sides.
 
 ### 6.10 Decisions and dropped ideas of R6
@@ -410,7 +413,7 @@ Two different lost-part checks exist and they have different semantics (winding 
 
 **Contract.** Takes the scene after the whole-scene attempt failed, with `NoClusterRepair == false`. Gives a joined result of per-cluster repairs, or leaves the whole-scene outcome (`ClusterStop` says why). Padding of the cluster boxes is `1e-3` of the diagonal per box.
 
-**Invariants.** Each cluster instance (`cluster_instance`) is a copy with fresh outputs and runs `apply_reported()`; the union is judged by the same clean check; stops (`ClusterStops`: `ClusterNotRepaired`, `Overlap`, `DegenerateInScene`, `UnionNotClean`, `WorkCap`, `Cancelled`; `None` when none was tried or the union is the result): `MaxClusterWork` = 262144 predicted work before the start, `MaxClusterCountedWork` = 600000 counted units during the clusters (a wrap point cap of what is left / 18 keeps one cluster wrap within it), 
+**Invariants.** Each cluster instance (`cluster_instance`) is a copy with fresh outputs and runs `apply_reported()`; the union is judged by the same clean check; stops (`ClusterStops`: `ClusterNotRepaired`, `Overlap`, `DegenerateInScene`, `UnionNotClean`, `WorkCap`, `Cancelled`; `None` when none was tried or the union is the result): `MaxClusterWork` = 262144 predicted work before the start, `MaxClusterCountedWork` = 600000 counted units during the clusters (a wrap point cap of what is left / 18 keeps one cluster wrap within it).
 
 ```
 apply_clusters(scene):
@@ -424,7 +427,11 @@ apply_clusters(scene):
 
 ## 9. R9 Result reporting
 
-`Apply()` returns true only when `ResultReason == ""` and `NotCleanReason` is empty. For diagnosis: `ResultPath`, `FallbackReason` (why R3 failed), `ExactResolveReason`, `SolidifyReason`, `WrapReason`, `ResultReason`, `RepairVolumeIoU`, `ResultVolumeIoU` (opt-in), `PhaseMilliseconds`, `UsedExactResolve/UsedSolidify/UsedAlphaWrap/UsedInput`, `ClusterCount`, `ClusterStop`, `ResultPaths` (`None` until a stage produced the result), `MeasureResultVolumeIoU` (switch for `ResultVolumeIoU`), the scale and range refusals (`ScaleNotFinite`, `OutsideRange`, `ScaleDisparity`) and `PassedThroughTriangles`, `ThinComponentsRemoved`, `TopologyChanged`. Reasons of several stages are joined with `"; "` in `ExactResolveReason`. `UsedInput` means that a stage fell back to the input as its source, not that the input is the result.
+`Apply()` returns true only when `ResultReason == ""` and `NotCleanReason` is empty.
+
+For diagnosis: `ResultPath`, `FallbackReason` (why R3 failed), `ExactResolveReason`, `SolidifyReason`, `WrapReason`, `ResultReason`, `RepairVolumeIoU`, `ResultVolumeIoU` (opt-in), `PhaseMilliseconds`, `UsedExactResolve/UsedSolidify/UsedAlphaWrap/UsedInput`, `ClusterCount`, `ClusterStop`.
+
+Further outputs: `ResultPaths` (`None` until a stage produced the result), `MeasureResultVolumeIoU` (switch for `ResultVolumeIoU`), the scale and range refusals (`ScaleNotFinite`, `OutsideRange`, `ScaleDisparity`) and `PassedThroughTriangles`, `ThinComponentsRemoved`, `TopologyChanged`. Reasons of several stages are joined with `"; "` in `ExactResolveReason`. `UsedInput` means that a stage fell back to the input as its source, not that the input is the result.
 
 ---
 
@@ -466,11 +473,11 @@ Source: `HANDOVER.md` on the data branch `runs/coordinator` and the issue commen
 | Thin-sliver acceptance under `StrictRounding` (#2654) | R4 | bound 1e-5 d, only after the #2145 fallback also fails |
 | Clean-return contract across all paths (#2733) | R9 | owner decision; every returned true is clean |
 | `RetryOnSelfIntersections` (#2665) | R5 | default on standalone, off in the repair |
-| Opt-in wrap retry at coarser alpha (#3019, PR 3054) | R6 | owner 2026-12-18: accept despite Hausdorff 0.0142 above the pre-registered 1e-2; default off |
+| Opt-in wrap retry at coarser alpha (#3019, PR 3054, open) | R6 | owner 2026-12-18: accept despite Hausdorff 0.0142 above the pre-registered 1e-2; default off |
 
 ## Tests, oracles and symptoms
 
-**Tests and oracles.** The result of every path is judged by `MeshRobustRepair.NotCleanReason` (the seven defects) and the volume and part checks of R7; the real-data oracle is `repair-fidelity-thingi.yml` (Thingi10K on runners: clean rate, volume IoU, certified Hausdorff, far-area share; canaries 42322 and 229958). Tests are procedural (`RobustRepair*Tests`), with `Similarity.All()` invariance for every changed operation.
+**Tests and oracles.** The result of every path is judged by `MeshRobustRepair.NotCleanReason` (the seven defects) and the volume and part checks of R7; the real-data oracle is `repair-fidelity-thingi.yml` (Thingi10K on runners: clean rate, volume IoU, certified Hausdorff, far-area share). Tests are procedural (`MeshRobust*Tests`), with `Similarity.All()` invariance for every changed operation.
 
 | Symptom | Phase to look at |
 |---|---|
