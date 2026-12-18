@@ -282,34 +282,41 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void AutoExcavator_AFullBeltWithoutThrottle_DoesNotHoardMoreThanOneStripNeed()
+        public void AutoExcavator_AFullBeltWithoutThrottle_EarnsNoBudgetWhileStopped_AndKeepsWhatWasSaved()
         {
-            // ThrottleToBelt off: the unit stands at the full belt and its budget may keep what one strip needs, no more (no hoarding while it cannot dig)
+            // ThrottleToBelt off: a wheel that stands at a full belt earns no dig capacity (the clip), but the budget saved up before is not thrown away
             var (unit, net, store) = BudgetStateScene();
             unit.ThrottleToBelt = false;
             for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
             Assert.True(unit.WaitingForBudgetSeconds > 0.0);
-            unit.SeedBudgetStateForTest(100.0, 0.0, 100.0);
             for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
-            for (int i = 0; i < 200; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
             Assert.False(net.CanAcceptCut(null));
-            Assert.True(unit.DigBudgetBankM3 <= 100.0 + 1e-6, $"the budget grew to {unit.DigBudgetBankM3:F2} bank m3 while the belt was full");
+            double capBankPerSec = 150.0 / SpreaderAgent.SwellFactor / 3600.0;
+            unit.SeedBudgetStateForTest(0.0, 0.0, 100.0);   // a carry from the last strip, nothing saved
+            for (int i = 0; i < 200; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.DigBudgetBankM3 <= capBankPerSec * 2.0 + 1e-9, $"a wheel at a full belt earned {unit.DigBudgetBankM3:F2} bank m3");
+            unit.SeedBudgetStateForTest(50.0, 0.0, 0.0);   // saved up before the stop
+            for (int i = 0; i < 20; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.DigBudgetBankM3 >= 50.0, $"the saved budget 50 was cut to {unit.DigBudgetBankM3:F2}");
         }
 
         [Fact]
         public void AutoExcavator_AfterABeltFullStop_DigsAgainOnceTheBeltHasRoom_AndStaysWithinTheNameplate()
         {
             var (unit, net, store) = BudgetStateScene(1500.0);
-            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            double capBank = 1500.0 / SpreaderAgent.SwellFactor;   // bank m3 per hour
+            double t = 0.0;
+            void Run(int n) { for (int i = 0; i < n; ++i) { unit.Step(2f, 0.05f, store, net, new HashSet<int>()); t += 2.0; Assert.True(unit.ExcavatedBankM3 <= capBank * (t / 3600.0) * 1.02 + capBank * 0.05, $"dug {unit.ExcavatedBankM3:F1} bank m3 over the nameplate bound at {t:F0} s"); } }
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= 0.0; ++i) Run(1);
             Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig first");
             for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
             Assert.False(net.CanAcceptCut(null));
             double stuck = unit.ExcavatedBankM3;
-            for (int i = 0; i < 30; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Run(30);
             Assert.Equal(stuck, unit.ExcavatedBankM3, 9);   // the interlock holds: nothing is dug at a full belt
             for (int i = 0; i < 4000 && !net.CanAcceptCut(null); ++i) net.Step(10.0, (SpreaderAgent)null);
             Assert.True(net.CanAcceptCut(null), "the belt must drain");
-            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= stuck; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= stuck; ++i) Run(1);
             Assert.True(unit.ExcavatedBankM3 > stuck, "the unit must dig again once the belt has room");
         }
 
