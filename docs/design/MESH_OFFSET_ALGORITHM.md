@@ -57,7 +57,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 
 Not promised: triangle quality beyond the degenerate check; features narrower than about a cell (they can be lost or merged); exactness of any value (the band is a bound, not an equality). A far result is the near-origin result translated: the translation back rounds each coordinate once and `BandDeviation` includes it.
 
-Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the median case of the 1800 cases of the 300 models took 3.0 s on a 2-vCPU VM before the sparse grid (master 11bdc0fb, #2624 comment 7662996989; not a current figure, and the only median that is published). Shares: runs 49585998543 and 49606551980 (#2623 comment 7751065874) [run].
+Cost shape, one sentence (run, #2724 and #2623): on large results (4 to 5M triangles at 0.5 % of the diagonal) the sparse build is 15 to 20 % of the time, the contouring about 40 %, the band certificate 35 to 40 %; the per-cell median times of the 1800 cases of the 300 models on a 2-vCPU VM before the sparse grid (master 11bdc0fb, #2624 comment 7662996989; not current figures, no overall median is published) are 35 s (Outward) and 30 s (Inward) at 0.5 %, 6.0 s and 3.5 s at 2 %, 2.0 s and 0.7 s at 5 %. Shares: runs 49585998543 and 49606551980 (#2623 comment 7751065874) [run].
 
 ---
 
@@ -199,7 +199,7 @@ build_sparse_band(tree, d, h, origin, n, cap, limit):
 
 **Known failure modes**
 
-- #2687 (closed): unit box at `d = 0.004` took 30 s and 3.4 GB (contour 19 s) when filed; that was not reproduced later (at an older head the case ran 173 s and 9.9 GB, comment 7762589999), and on current master it returns `GridTooLarge` in 5.6 s and 0.7 GB at the default `MaxStoredNodes` (comment 7717713650).
+- #2687 (closed): unit box at `d = 0.004` took 30 s and 3.4 GB (contour 19 s) when filed; a later local run at the reporting head (12d55f16) did not reproduce those numbers: 173 s and 9.9 GB, 12M triangles (comment 7762589999). On master 3b8fbe39 and later it returns `GridTooLarge` in 5.6 s and 0.7 GB at the default `MaxStoredNodes` (comments 7717713650 and 7762589999).
 - #2724 (closed, folded into #2623): sparse retry on a thin plate takes 36 s (4.2M triangles) where master gave `NotResolved` in 0.7 s. The time is about 6 microseconds per stored node plus the triangles; `MaxStoredNodes` bounds memory (about 4 GB at the cap), not time.
 - The 10M default is effectively a memory limit of a 7 GB machine: a node-limit run at 25M (run 50092614355, probe branch `claude/p3-fallback-nodes-probe`) certified 5 of 21 miss cases, 12 ran out of memory [run].
 
