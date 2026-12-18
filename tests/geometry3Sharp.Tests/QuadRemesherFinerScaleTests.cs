@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 BoxCyl200()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("box-cyl");
-            new Reducer(m).ReduceToTriangleCount(200);
+            new Reducer(m) { MinCollapseTriangleQuality = 0 }.ReduceToTriangleCount(200);
             return m;
         }
 

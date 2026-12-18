@@ -644,9 +644,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FlatFaces_ReduceWithoutDegenerateTriangles_ByTheDefaultQuality()
         {
-            // the Reducer alone leaves zero-area triangles on the creases of a subdivided box (NotCleanReason "degenerate triangles")
+            // the Reducer with MinCollapseTriangleQuality = 0 leaves zero-area triangles on the creases of a subdivided box (NotCleanReason "degenerate triangles")
             DMesh3 plain = Box(Vector3d.Zero, 1, 12);
-            new Reducer(plain) { PreventSelfIntersections = true }.ReduceToTriangleCount(plain.TriangleCount / 4);
+            new Reducer(plain) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0 }.ReduceToTriangleCount(plain.TriangleCount / 4);
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(plain));
 
             var p = new SolidBooleanPipeline(new[] { Soup(Box(Vector3d.Zero, 1, 12)), Soup(Box(new Vector3d(5, 0, 0), 1, 3)) }, U) { TargetFraction = 0.25 };
