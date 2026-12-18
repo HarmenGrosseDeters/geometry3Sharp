@@ -158,6 +158,20 @@ namespace geometry3Sharp.Tests
         }
 
         // Slow: 6 s alone (an Evaluate with three excavators costs 5 s at 400 steps, #1928)
+        // Nightly: about 2 minutes (a run of 3000 s on three excavators and three spreaders with the exact dig); the run is the check, a steady-state claim that a short run cannot show (#3006)
+        [Fact]
+        [Trait("Category", "Nightly")]
+        public void Evaluate_ThreeExcavatorsWithASpreaderEach_OutDigOne_PastTheStartUp()
+        {
+            // the crawlers of machines two and three travel to their stands for about 2000 s, and with one spreader all machines share one dump capacity that one machine fills: so a spreader per machine and 3000 s
+            var terrain = PitTerrain();
+            var p1 = SmallPlan(1); p1.Simulation.StepS = 10f; p1.Simulation.Steps = 300;
+            var p3 = SmallPlan(3); p3.Spreaders = 3; p3.Simulation.StepS = 10f; p3.Simulation.Steps = 300;
+            var one = PlanEvaluator.Evaluate(terrain, p1);
+            var three = PlanEvaluator.Evaluate(terrain, p3);
+            Assert.True(three.ExcavatedBankM3 > one.ExcavatedBankM3 * 1.3, $"one {one.ExcavatedBankM3:F0} three {three.ExcavatedBankM3:F0} bank m3");
+        }
+
         [Fact]
         [Trait("Category", "Slow")]
         public void Evaluate_DifferentPlansGiveDifferentMetrics()
