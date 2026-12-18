@@ -43,10 +43,9 @@ def run_tool(name, input_path, V0, F0, mode, fraction, signed_d, h, workdir, tim
         oc.write_g3m1(in_g3m1, V0, F0)          # (always: a work directory can be shared by several meshes)
         return tools.openvdb(in_g3m1, signed_d, h / 2 if name.endswith("half") else h, out_path, timeout)
     if name.startswith("igl"):
-        try:
-            return tools.igl_tool(V0, F0, signed_d, h / 2 if name.endswith("half") else h)
-        except MemoryError:
-            return "error", {"note": "MemoryError"}, None
+        in_g3m1 = os.path.join(workdir, "input.g3m1")
+        oc.write_g3m1(in_g3m1, V0, F0)
+        return tools.igl_tool(in_g3m1, signed_d, h / 2 if name.endswith("half") else h, out_path, timeout)
     raise ValueError(name)
 
 def measure(name, input_path, V0, F0, mode, fraction, signed_d, h, workdir, timeout, tol=0.125):
@@ -145,9 +144,9 @@ def summary(paths):
         out = [r for r in x if r["kind"] == "output"]
         ok = sum(1 for r in out if r.get("ok"))
         p = lambda n, den: f"{100 * n / den:.1f}" if den else "-"
-        sec = [r["seconds"] for r in x if "seconds" in r]; mem = [r["peak_mb"] for r in x if "peak_mb" in r]
+        sec = [r["seconds"] for r in x if "seconds" in r]; mem = [r["peak_mb"] for r in x if r.get("peak_mb") is not None]
         print(f"| {t} | {f} | {len(x)} | {len(out)} | {c['empty']} | {c['no-output']} | {c['timeout'] + c['error'] + c['load-failed'] + c['check-failed']} | {ok} | {p(ok, len(x))} | {p(ok, len(out))} | "
-              f"{p(sum(1 for r in out if r.get('clean')), len(out))} | {p(sum(1 for r in out if r.get('within')), len(out))} | {pct(sec, .5):.1f} | {pct(sec, .95):.1f} | {pct(mem, .5):.0f} |")
+              f"{p(sum(1 for r in out if r.get('clean')), len(out))} | {p(sum(1 for r in out if r.get('within')), len(out))} | {pct(sec, .5):.1f} | {pct(sec, .95):.1f} | {(f'{pct(mem, .5):.0f}' if mem else '-')} |")
     by = defaultdict(dict)
     for r in rows:
         by[r["case"]][r["tool"]] = r

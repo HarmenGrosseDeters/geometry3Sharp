@@ -13,24 +13,28 @@ IGL_MAX_NODES = 20_000_000
 CASE_ENV = dict(os.environ, DOTNET_GCHeapHardLimit="0x140000000")      # (as thingi_offset.py: the managed heap capped at 5 GiB of the 7 GiB runner)
 
 def run_child(cmd, timeout, env=None):
-    """-> (returncode or 'timeout', stdout, stderr, seconds, peak rss MB of this child (wait4 gives the rusage of this process, not of the largest so far))"""
-    import signal, tempfile
+    """-> (returncode or 'timeout', stdout, stderr, seconds, peak rss MB of the child). The peak comes from GNU time (/usr/bin/time -f %M): the rusage of wait4
+    carries a high-water mark of the forking Python process (the same figure for every child), so it is not used."""
+    import tempfile
     t0 = time.time()
-    with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
-        p = subprocess.Popen(cmd, stdout=fo, stderr=fe, text=True, env=env)
-        rc, rss = None, 0.0
-        while True:
-            pid, status, ru = os.wait4(p.pid, os.WNOHANG)
-            if pid:
-                rc = os.waitstatus_to_exitcode(status); rss = ru.ru_maxrss / 1024.0
-                break
-            if time.time() - t0 > timeout:
-                p.kill(); pid, status, ru = os.wait4(p.pid, 0); rc = "timeout"; rss = ru.ru_maxrss / 1024.0
-                break
-            time.sleep(0.05)
-        p.returncode = 0          # (reaped here: Popen must not wait again)
-        fo.seek(0); fe.seek(0)
-        out, err = fo.read(), fe.read()
+    tf = tempfile.NamedTemporaryFile("w+", delete=False); tf.close()
+    wrapped = ["/usr/bin/time", "-f", "%M", "-o", tf.name] + cmd if os.path.exists("/usr/bin/time") else cmd
+    try:
+        with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
+            p = subprocess.Popen(wrapped, stdout=fo, stderr=fe, text=True, env=env, start_new_session=True)
+            try:
+                p.wait(timeout=timeout); rc = p.returncode
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, 9); p.wait(); rc = "timeout"
+            fo.seek(0); fe.seek(0)
+            out, err = fo.read(), fe.read()
+        try:
+            kb = [l for l in open(tf.name).read().split() if l.isdigit()]
+            rss = float(kb[-1]) / 1024.0 if kb else None
+        except OSError:
+            rss = None
+    finally:
+        os.unlink(tf.name)
     return rc, out, err, time.time() - t0, rss
 
 def ours(mesh_path, mode, fraction, out_path, timeout, variant):
@@ -40,7 +44,7 @@ def ours(mesh_path, mode, fraction, out_path, timeout, variant):
     for l in (out or "").splitlines():
         if l.startswith("{"):
             row = json.loads(l)
-    info = {"seconds": round(s, 2), "peak_mb": round(rss)}
+    info = {"seconds": round(s, 2), "peak_mb": round(rss) if rss is not None else None}
     if rc == "timeout":
         return "timeout", info, None
     if row is None:
@@ -54,7 +58,7 @@ def ours(mesh_path, mode, fraction, out_path, timeout, variant):
 
 def openvdb(in_g3m1, signed_d, h, out_path, timeout):
     rc, out, err, s, rss = run_child([SYSTEM_PYTHON, os.path.join(HERE, "ob_openvdb.py"), in_g3m1, out_path, repr(signed_d), repr(h)], timeout)
-    info = {"seconds": round(s, 2), "peak_mb": round(rss), "note": (err or "").strip()[-160:]}
+    info = {"seconds": round(s, 2), "peak_mb": round(rss) if rss is not None else None, "note": (err or "").strip()[-160:]}
     if rc == "timeout":
         return "timeout", info, None
     if rc != 0:
@@ -62,34 +66,15 @@ def openvdb(in_g3m1, signed_d, h, out_path, timeout):
     V, F = oc.read_g3m1(out_path)
     return ("empty", info, None) if len(F) == 0 else ("output", info, (V, F))
 
-def igl_tool(V0, F0, signed_d, h):
-    """libigl signed distance on a dense grid of spacing h + libigl marching cubes at the level signed_d -> ('output'|'empty'|'no-output', info, (V, F))"""
-    import igl
-    t0 = time.time()
-    pad = abs(signed_d) + 2.3719 * h          # (not a multiple of h: the grid must not put nodes exactly on the faces of an axis aligned input, where marching cubes degenerates)
-    lo = V0.min(axis=0) - pad; hi = V0.max(axis=0) + pad
-    n = np.maximum(np.ceil((hi - lo) / h).astype(np.int64) + 1, 2)
-    nodes = int(n[0]) * int(n[1]) * int(n[2])
-    if nodes > IGL_MAX_NODES:
-        return "no-output", {"note": "grid over the node limit", "nodes": nodes, "seconds": round(time.time() - t0, 2)}, None
-    xs, ys, zs = (lo[0] + h * np.arange(n[0]), lo[1] + h * np.arange(n[1]), lo[2] + h * np.arange(n[2]))
-    X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
-    # index = x + nx * (y + ny * z): the x index runs fastest, so the arrays are flattened in the order (z, y, x)
-    GV = np.stack([X.transpose(2, 1, 0).ravel(), Y.transpose(2, 1, 0).ravel(), Z.transpose(2, 1, 0).ravel()], axis=1)
-    S = np.empty(len(GV))
-    for s in range(0, len(GV), 1_000_000):
-        r = _sd(GV[s:s + 1_000_000], V0, F0)
-        S[s:s + 1_000_000] = r
-    Vo, Fo, _ = igl.marching_cubes(S, GV, int(n[0]), int(n[1]), int(n[2]), float(signed_d))
-    info = {"nodes": nodes, "seconds": round(time.time() - t0, 2)}
-    if len(Fo) == 0:
-        return "empty", info, None
-    return "output", info, oc.outward(np.asarray(Vo), np.asarray(Fo, dtype=np.int64))
-
-def _sd(P, V0, F0):
-    import igl
-    try:
-        r = igl.signed_distance(P, V0, F0)
-    except TypeError:
-        r = igl.signed_distance(P, V0, F0, igl.SIGNED_DISTANCE_TYPE_PSEUDONORMAL)
-    return np.asarray(r[0], dtype=float)
+def igl_tool(in_g3m1, signed_d, h, out_path, timeout):
+    """libigl signed distance on a dense grid + libigl marching cubes (ob_igl.py in a child Python of the pip environment): 'output', 'empty', 'no-output' (grid over the node limit), 'error', 'timeout'"""
+    rc, out, err, s, rss = run_child([sys.executable, os.path.join(HERE, "ob_igl.py"), in_g3m1, out_path, repr(signed_d), repr(h), str(IGL_MAX_NODES)], timeout)
+    info = {"seconds": round(s, 2), "peak_mb": round(rss) if rss is not None else None, "note": (err or "").strip()[-160:]}
+    if rc == "timeout":
+        return "timeout", info, None
+    if rc == 4:
+        return "no-output", info, None
+    if rc != 0:
+        return "error", info, None
+    V, F = oc.read_g3m1(out_path)
+    return ("empty", info, None) if len(F) == 0 else ("output", info, (V, F))
