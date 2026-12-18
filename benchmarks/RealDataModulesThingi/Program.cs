@@ -52,6 +52,7 @@ static partial class Program
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
+                case "reduce_ext": ReduceExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
@@ -504,7 +505,17 @@ static partial class Program
                     continue;
                 }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
-                row[k + "_area_ratio"] = fillArea / removedArea;
+                // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
+                // took away with it (SmoothedHoleFill remeshes the ring around the hole unless ConstrainToHoleInterior is set; against the removed area alone every small hole "blew up", about 10x at 20 triangles).
+                // The raw ratio stays in the row as _area_ratio_raw)
+                double replacedOld = 0;
+                {
+                    var now = new HashSet<(int, int, int)>(); foreach (int t in m.TriangleIndices()) now.Add(Key(m.GetTriangle(t)));
+                    foreach (int t in punched.TriangleIndices()) if (!now.Contains(Key(punched.GetTriangle(t)))) replacedOld += punched.GetTriArea(t);
+                }
+                row[k + "_area_ratio_raw"] = fillArea / removedArea;
+                row[k + "_replaced_old_area_over_removed"] = replacedOld / removedArea;
+                row[k + "_area_ratio"] = fillArea / (removedArea + replacedOld);
                 // patch -> original, original removed part -> filled mesh
                 double a = 0, b = 0;
                 var filled = new DMeshAABBTree3(m, true);
@@ -519,7 +530,7 @@ static partial class Program
                 row[k + "_patch_to_orig"] = a / holeDiam; row[k + "_orig_to_patch"] = b / holeDiam;
                 // a patch must stay near the surface it replaces: over the hole diameter (the documented use is holes of small and medium size)
                 if (Math.Max(a, b) / holeDiam > 0.5) Defect(filler + "_far_from_original", Math.Max(a, b) / holeDiam);
-                if (fillArea / removedArea > 4) Defect(filler + "_area_blowup", fillArea / removedArea);
+                if (fillArea / (removedArea + replacedOld) > 4) Defect(filler + "_area_blowup", fillArea / (removedArea + replacedOld));
             }
         }
         BulkHoleFill(mesh, seed);
@@ -605,7 +616,7 @@ static partial class Program
     // ---------------------------------------------------------------- tpms
     // The model is the DomainMesh of a lattice: a closed manifold solid with positive volume. Two lattices (gyroid sheet at 30 %, Schwarz D skeletal at 40 %) on the cell size
     // diag / 6 (12 cubes per cell). Oracles: Status Ok (or NotResolved: refused with the message, counted separately; any other status is a defect), the mesh passes
-    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most a quarter cube, the linear interpolation of the marching cubes edges),
+    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most half a cube plus the sliver guard (2/256 cube; proof in docs/guides/contouring-and-offsets.md), the linear interpolation of the marching cubes edges),
     // volume of the lattice over the volume of the domain equals RealizedVolumeFraction, a second Compute on the same instance and a fresh instance give the same bits.
     // The realized fraction against the target is reported (in the domain it depends on the cell count: ratio and domain size in cells are in the row).
     static void Tpms(DMesh3 mesh, double diag, ulong seed)
@@ -625,7 +636,9 @@ static partial class Program
             row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_status"] = t.Status.ToString();
             row[name + "_realized"] = t.RealizedVolumeFraction; row[name + "_target"] = frac; row[name + "_wall"] = t.MeanWallThickness; row[name + "_cubes"] = t.CellsEvaluated;
             if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
-            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
+            // a domain that holds no lattice at all (thinner than a cube: no cube of the grid inside) is a documented refusal (#2658), not a defect
+            bool emptyDomain = t.Status == TpmsStatus.ContouringFailed && t.Message == "the lattice is empty in this domain";
+            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge || emptyDomain) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
             if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
             DMesh3 res = t.Mesh;
             row[name + "_tris"] = res.TriangleCount;
@@ -645,7 +658,7 @@ static partial class Program
                 if (tree.IsInside(p)) continue;
                 tree.FindNearestTriangle(p, out double d2);
                 double dist = Math.Sqrt(d2) / cube;
-                if (dist > 0.25) { ++outside; worst = Math.Max(worst, dist); }
+                if (dist > 0.5 + 2.0 / 256) { ++outside; worst = Math.Max(worst, dist); }   // the proven bound: half a cube plus the two Snap of the sliver guard (PR 2928, #2658; was a quarter cube, an assumption)
             }
             row[name + "_outside_domain_vertices"] = outside; row[name + "_outside_worst_cubes"] = worst;
             if (outside > 0) Defect(name + "_outside_domain", worst);

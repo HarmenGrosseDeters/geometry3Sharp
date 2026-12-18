@@ -24,7 +24,7 @@ from check_pilot_obligations import check_expr, main, report, source_contract
 
 SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 ANCHORS = [
-    ('double ratio = offset > 0 && alpha > 0', 'UsedAlpha = alpha; UsedOffset = offset;', '3ff84595d15b7c127be117f7564b608f99828a107de51f9b545d0294f2bceeb1'),
+    ('double ratio = offset > 0 && alpha > 0', 'UsedAlpha = alpha; UsedOffset = offset;', '6e0c5ab673ecbd667b3a7d16ce07a2289227ebd87f7f72007fc75090e25a12f7'),
     ('public const double EstimateDensity =', 'public bool RefineNonManifold', '487c31f84f20d538cc19c2f8bdcdfe5205007c1dc165b94ea8c89cbd42b38955'),
     ('double area = 0;', 'double ratio = offset > 0 && alpha > 0', 'bb525b44a01c8e3df904a3c10383ea115cce56f7eddce26c7bd30a94040235db'),
     ('const double RangeMin =', 'WrapStatus setup()', '4cae1cfbd34534ffed19767f64de9272eba3f378fb65b5f72abe14418d6710b6'),

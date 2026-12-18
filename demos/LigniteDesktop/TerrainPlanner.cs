@@ -8,38 +8,155 @@ using gs;
 namespace LigniteDesktop
 {
     /// <summary>
-    /// Terrain-aware route planning for the crawler undercarriage: A* over an 8 m grid on the 1 m DGM with a hard limit on the gradient (a Raupenfahrwerk of
-    /// 12 tracks climbs only about 1:10 to 1:20), then line-of-sight shortening and corner rounding (the machine turns on a radius of 50 m and more).
+    /// Terrain-aware route planning for the crawler undercarriage: A* over an 8 m grid on the 1 m DGM with a hard limit on the gradient (sourced: 1:18, see <see cref="G3Demos.Demos.ExcavatorSpec.MaxTravelGradeDeg"/>), then line-of-sight shortening and corner rounding (the machine turns on a radius of 50 m and more).
     /// </summary>
     public static class TerrainPlanner
     {
-        public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status)
+        /// <summary>
+        /// Horizontal run per metre of height of the batters of roads, stand planums and belt trenches (named parameter). Public figures: the general inclination of the existing
+        /// operating edge slopes of the Hambach pit is 1:3, the planned filled slopes 1:5 (Hambach Vorhabenbeschreibung, Kap. 3.1; the 1:3 north slope is also given at
+        /// peter-zenker.de, "Standsicher bis in alle Ewigkeit"); wave-zone slopes 1:20 to 1:30. No public figure exists for the local batter of a road cut or a planum; 1:3 is the
+        /// steepest published general inclination of an operating slope and is used here for lack of a better one. Range of the sources: 1:3 to 1:5.
+        /// </summary>
+        public static double EarthworkBatterHperV { get; set; } = 3.0;
+        public static double EarthworkTanBatter => 1.0 / Math.Max(0.5, EarthworkBatterHperV);
+        /// <summary>
+        /// Batter of a belt trench or embankment (named parameter), ASSUMED 1:2: no public figure for it. It is kept steeper than <see cref="EarthworkBatterHperV"/> because the
+        /// belt corridors of one network overlap, and a flat batter of a later belt cuts into the graded line of an earlier one (measured: 1:3 gave 21 degrees on a belt graded to 16).
+        /// </summary>
+        public static double BeltBatterHperV { get; set; } = 2.0;
+        /// <summary>
+        /// Most earthwork (m3, estimated before carving) one access road may move; a longer or higher road is refused and the station counts as unreachable. ASSUMED (no public figure):
+        /// the demo builds a road instantly, so without a cap a relocation of kilometres would silently move tens of millions of m3 (measured: 135 million m3 of fill for 8 legs).
+        /// </summary>
+        public static double MaxRoadEarthworkM3 { get; set; } = 250_000.0;
+
+        /// <summary> Steepest cross slope (degrees) of the ground across the machine's width (<paramref name="widthM"/>) along a path, sampled every 1.5 m. </summary>
+        public static double MaxCrossSlopeDeg(DgmTileStore store, IReadOnlyList<Vector2> path, double widthM)
+        {
+            double worst = 0.0;
+            for (int i = 1; i < path.Count; ++i) {
+                Vector2 a = path[i - 1], b = path[i]; float len = Vector2.Distance(a, b);
+                if (len < 1e-3f) continue;
+                Vector2 d = (b - a) / len, n = new Vector2(-d.Y, d.X);
+                for (float t = 0; t <= len; t += 1.5f) {
+                    Vector2 p = a + d * t;
+                    worst = Math.Max(worst, CrossSlopeDegAt(store, p, n, widthM));
+                }
+            }
+            return worst;
+        }
+
+        public static double CrossSlopeDegAt(DgmTileStore store, Vector2 p, Vector2 unitNormal, double widthM)
+        {
+            float h = (float)(widthM * 0.5);
+            double z1 = store.SampleHeight(p.X + unitNormal.X * h, p.Y + unitNormal.Y * h), z0 = store.SampleHeight(p.X - unitNormal.X * h, p.Y - unitNormal.Y * h);
+            return Math.Atan(Math.Abs(z1 - z0) / Math.Max(1e-6, widthM)) * 180.0 / Math.PI;
+        }
+
+        /// <summary> Baseline (m) over which a route's gradient is measured: about the length of a crawler track, so 1 m DEM noise is not a gradient. </summary>
+        public const double GradeBaselineM = 6.0;
+
+        /// <summary>
+        /// Largest gradient (degrees) of <paramref name="path"/> measured over <see cref="GradeBaselineM"/> of arc length, sampling the terrain every 1.5 m.
+        /// This is the one number a route's contract ("max. grade") is judged by, in the planner, in the machines' travel and in the tests.
+        /// </summary>
+        public static double MaxGradeDeg(DgmTileStore s, IList<Vector2> path, double baselineM = GradeBaselineM)
+        {
+            if (s == null || path == null || path.Count < 2) return 0.0;
+            var pts = new List<(double d, double z)>();
+            double acc = 0.0, next = 0.0;
+            pts.Add((0.0, s.SampleHeight(path[0].X, path[0].Y)));
+            next = 1.5;
+            for (int i = 1; i < path.Count; ++i) {
+                Vector2 a = path[i - 1], b = path[i];
+                double len = Vector2.Distance(a, b);
+                while (len > 1e-6 && next <= acc + len + 1e-9) {
+                    double t = (next - acc) / len;
+                    var p = Vector2.Lerp(a, b, (float)t);
+                    pts.Add((next, s.SampleHeight(p.X, p.Y)));
+                    next += 1.5;
+                }
+                acc += len;
+            }
+            if (pts[pts.Count - 1].d < acc - 1e-6) pts.Add((acc, s.SampleHeight(path[path.Count - 1].X, path[path.Count - 1].Y)));
+            double worst = 0.0;
+            int j = 0;
+            for (int i = 0; i < pts.Count; ++i) {
+                while (j < i && pts[i].d - pts[j].d > baselineM + 1e-9) ++j;
+                for (int k = j; k < i; ++k) {
+                    double ds = pts[i].d - pts[k].d;
+                    if (ds < baselineM * 0.5) break;   // a window shorter than half the baseline is noise, not a gradient
+                    worst = Math.Max(worst, Math.Abs(pts[i].z - pts[k].z) / ds);
+                }
+            }
+            return Math.Atan(worst) * 180.0 / Math.PI;
+        }
+
+        /// <summary> Tolerance (degrees) above the stated limit that the grade check accepts: the 1.5 m sampling of a bilinear DEM. </summary>
+        public const double GradeToleranceDeg = 0.75;
+
+        /// <summary> <see cref="Plan"/> returns the straight line when it keeps the grade contract, before the grid search (default on; off = the old search only, kept for the A/B canary). </summary>
+        public static bool StraightLineFirst { get; set; } = true;
+        /// <summary> the window (m) around the start-goal box that <see cref="Plan"/> searches (non-wide); the background planner watches the tiles of this window </summary>
+        public const float SearchMarginM = 1500f;
+        /// <summary>
+        /// Plans a crawler route that keeps <paramref name="maxSlopeDeg"/>: A* on an 8 m grid, then shortening and corner rounding. The finished route is measured
+        /// (<see cref="MaxGradeDeg"/>): if the smoothed route exceeds the limit the less smoothed routes are tried, and if none keeps it the result is null. A route that
+        /// is returned always keeps the grade stated in its status; there is no fallback that ignores the terrain.
+        /// </summary>
+        public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status, bool wide = true)
         {
             status = "";
             if (Vector2.Distance(from, to) < 3f) return new List<Vector2> { from, to };
-            double tanMax = Math.Tan(maxSlopeDeg * Math.PI / 180.0);
-            float margin = 1500f;
-            for (int attempt = 0; attempt < 2; ++attempt) {
-                var nodes = Search(s, from, to, tanMax, margin);
-                if (nodes != null) {
-                    var path = new List<Vector2> { from };
-                    foreach (var n in nodes) path.Add(n);
-                    path.Add(to);
-                    path = Shorten(s, path, tanMax);
-                    path = Chaikin(path, 2);
-                    path = Resample(path, 6f);
-                    status = $"Route {PathLength(path):F0} m, max. Steigung {maxSlopeDeg:F0}°";
-                    return path;
+            double limit = maxSlopeDeg + GradeToleranceDeg;
+            if (StraightLineFirst) {
+                // the straight line first, judged by the route contract itself (MaxGradeDeg): the grid search below snaps to 8 m nodes and drops a node
+                // whose 16 m cell gradient sees a face beside it, so a crawler standing at a face toe found no route for a level 22 m station step and
+                // waited a day for an access road (lignite 72 h runs, doc 9.13c)
+                var straight = Resample(new List<Vector2> { from, to }, 6f);
+                double gs = MaxGradeDeg(s, straight);
+                if (gs <= limit) {
+                    status = $"Route {PathLength(straight):F0} m, max. grade {gs:F1}° (limit {maxSlopeDeg:F0}°)";
+                    return straight;
                 }
+            }
+            float margin = SearchMarginM;
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                // the search keeps a safety factor below the limit: the finer sampling of the contract can see steeper ground between the 8 m cells
+                foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
+                    double tanMax = Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
+                    var nodes = Search(s, from, to, tanMax, margin);
+                    if (nodes == null) continue;
+                    var raw = new List<Vector2> { from };
+                    foreach (var n in nodes) raw.Add(n);
+                    raw.Add(to);
+                    var candidates = new List<List<Vector2>>();
+                    var shortened = Shorten(s, raw, tanMax);
+                    candidates.Add(Resample(Chaikin(shortened, 2), 6f));
+                    candidates.Add(Resample(Chaikin(shortened, 1), 6f));
+                    candidates.Add(Resample(shortened, 6f));
+                    candidates.Add(Resample(Chaikin(raw, 1), 6f));
+                    candidates.Add(Resample(raw, 6f));
+                    foreach (var path in candidates) {
+                        double g = MaxGradeDeg(s, path);
+                        if (g <= limit) {
+                            status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
+                            return path;
+                        }
+                    }
+                }
+                if (!wide) break;
                 margin = 100000f;
             }
-            status = $"Kein befahrbarer Weg (Steigung über {maxSlopeDeg:F0}°): Zielpunkt liegt hinter einer Böschung ohne Rampe.";
+            status = $"No route within {maxSlopeDeg:F0}° (target behind a slope without a ramp).";
             return null;
         }
 
         /// <summary>
-        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/>, automatically synthesizing
-        /// a grade-limited switchback inter-bench ramp when no existing ramp connects two benches within <paramref name="maxSlopeDeg"/>.
+        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/> that keeps <paramref name="maxSlopeDeg"/>, or returns null with the reason.
+        /// <paramref name="usedRamp"/> is false and <paramref name="rampSegment"/> empty: the planner no longer invents a ramp over the terrain. A ramp is a designed,
+        /// carved object (<see cref="DesignAccessRoad"/>); a route is only ever returned if it satisfies its stated grade on the terrain as it is.
         /// </summary>
         public static List<Vector2> PlanWithRamp(
             DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg,
@@ -51,63 +168,176 @@ namespace LigniteDesktop
                 status = "No terrain loaded.";
                 return null;
             }
-            var direct = Plan(s, from, to, maxSlopeDeg, out status);
-            if (direct != null) return direct;
+            return Plan(s, from, to, maxSlopeDeg, out status);
+        }
 
-            float w = (float)s.WidthMetres, h = (float)s.HeightMetres;
-            Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 25f, w - 25f), Math.Clamp(p.Y, 25f, h - 25f));
-            from = ClampPt(from);
-            to = ClampPt(to);
+        /// <summary> A graded access road: the route, its width and the earthworks that built it. </summary>
+        public sealed class AccessRoad
+        {
+            public List<Vector2> Route { get; set; }
+            public double TargetZ { get; set; }
+            public double MaxGradeDeg { get; set; }
+            public double CutM3 { get; set; }
+            public double FillM3 { get; set; }
+            public List<int> TouchedTiles { get; set; } = new List<int>();
+        }
 
-            float z0 = s.SampleHeight(from.X, from.Y);
-            float z1 = s.SampleHeight(to.X, to.Y);
-            float dz = MathF.Abs(z1 - z0);
-            float tanMax = MathF.Max(0.03f, MathF.Tan(Math.Clamp(maxSlopeDeg, 2f, 20f) * MathF.PI / 180f));
-            float minRampLen = MathF.Max(dz / tanMax * 1.15f, 120f);
-
-            Vector2 span = to - from;
-            float directDist = span.Length();
-            if (directDist < 5f) return new List<Vector2> { from, to };
-            Vector2 fwd = span / directDist;
-            Vector2 right = new Vector2(fwd.Y, -fwd.X);
-
-            // Place the switchback ramp across the central inter-bench transition zone
-            Vector2 rStart = Vector2.Lerp(from, to, 0.25f);
-            Vector2 rEnd = Vector2.Lerp(from, to, 0.75f);
-            float transDist = MathF.Max(30f, Vector2.Distance(rStart, rEnd));
-
-            // Allow switchbacks up to 42% of domain width/height along the perpendicular direction (clamped cleanly by ClampPt)
-            float maxSwing = MathF.Max(140f, MathF.Min(w, h) * 0.42f);
-
-            List<Vector2> smoothed = null;
-            List<Vector2> rampPts = null;
-            for (int legs = 3; legs <= 15; legs += 2) {
-                float reqLegLen = (minRampLen * 1.35f) / legs; // compensate for Chaikin corner smoothing
-                float alongPerLeg = transDist / legs;
-                float lateralSwing = MathF.Sqrt(MathF.Max(80f * 80f, reqLegLen * reqLegLen - alongPerLeg * alongPerLeg)) * 0.65f;
-                lateralSwing = MathF.Min(lateralSwing, maxSwing);
-
-                var raw = new List<Vector2> { from, rStart };
-                rampPts = new List<Vector2> { rStart };
-                for (int k = 1; k < legs; ++k) {
-                    float t = (float)k / legs;
-                    float sign = (k % 2 == 1) ? 1f : -1f;
-                    Vector2 wp = ClampPt(Vector2.Lerp(rStart, rEnd, t) + right * (sign * lateralSwing));
-                    raw.Add(wp);
-                    rampPts.Add(wp);
-                }
-                raw.Add(rEnd);
-                rampPts.Add(rEnd);
-                raw.Add(to);
-
-                smoothed = Resample(Chaikin(raw, 1), 6f);
-                if (PathLength(smoothed) >= minRampLen) break;
+        /// <summary>
+        /// Designs and builds (carves) a straight access road from <paramref name="from"/> (the ground it starts on keeps its height) to <paramref name="to"/>,
+        /// with a constant gradient below <paramref name="maxGradeDeg"/>, and grades a level stand planum of radius <paramref name="standRadiusM"/> at its end.
+        /// The end level is the median ground height around <paramref name="to"/>, moved no further than the grade allows. Returns null (nothing is carved)
+        /// when the road would leave the terrain or the batters would not meet the ground within the batter limit; the caller treats that as "no route".
+        /// The earthworks are booked in the store (<see cref="DgmTileStore.EarthworkCutM3"/>).
+        /// </summary>
+        public static AccessRoad DesignAccessRoad(DgmTileStore s, Vector2 from, Vector2 to, double maxGradeDeg, double standRadiusM, double roadHalfWidthM = 14.0, double? fromZ = null)
+        {
+            if (s == null || s.Tiles == null) return null;
+            double len = Vector2.Distance(from, to);
+            double w = s.WidthMetres, h = s.HeightMetres;
+            double edge = standRadiusM + 20.0;
+            if (to.X < edge || to.Y < edge || to.X > w - edge || to.Y > h - edge || from.X < roadHalfWidthM || from.Y < roadHalfWidthM || from.X > w - roadHalfWidthM || from.Y > h - roadHalfWidthM) return null;
+            double z0 = fromZ ?? s.SampleHeight(from.X, from.Y);
+            // median ground level of the stand footprint
+            var zs = new List<double>();
+            for (int i = 0; i < 16; ++i) {
+                double a = i * Math.PI / 8.0;
+                zs.Add(s.SampleHeight(to.X + Math.Cos(a) * standRadiusM * 0.5, to.Y + Math.Sin(a) * standRadiusM * 0.5));
+                zs.Add(s.SampleHeight(to.X + Math.Cos(a) * standRadiusM, to.Y + Math.Sin(a) * standRadiusM));
             }
+            zs.Add(s.SampleHeight(to.X, to.Y));
+            zs.Sort();
+            double zWish = zs[zs.Count / 2];
+            double tanLimit = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);   // the build keeps 20 % margin below the contract (batter intersections, quantisation)
+            // the road climbs (or falls) on its way to the edge of the stand planum and is level on the planum, so the profile has no step at the planum edge
+            double roadLen = Math.Max(1.0, len - standRadiusM);
+            double maxDz = tanLimit * roadLen;
+            double z1 = z0 + Math.Clamp(zWish - z0, -maxDz, maxDz);
+            // the batters (1:2) must meet the ground within the batter limit of the grading (90 m): otherwise a cliff would be left at the edge
+            if (Math.Abs(zWish - z1) > 40.0) return null;
+            Vector2 dir = len > 1e-6 ? (to - from) / (float)len : Vector2.UnitX;
+            Vector2 edge1 = len > standRadiusM + 1.0 ? to - dir * (float)standRadiusM : from;
+            // estimate the earthwork before carving anything: a road that would move more than the cap is no option (it would be built instantly, so an unlimited road hides what a real relocation costs)
+            double est = 0.0;
+            for (double d = 5.0; d < len; d += 10.0) {
+                Vector2 pt = from + dir * (float)d;
+                double zr = d <= len - standRadiusM ? z0 + (z1 - z0) * Math.Min(1.0, d / roadLen) : z1;
+                double dz = Math.Abs(s.SampleHeight(pt.X, pt.Y) - zr);
+                est += dz * (2.0 * roadHalfWidthM + dz * EarthworkBatterHperV) * 10.0;
+            }
+            if (est > MaxRoadEarthworkM3) return null;
+            var centre = new List<Vector2> { from, edge1, to };
+            var zc = new List<double> { z0, z1, z1 };
+            var touched = new HashSet<int>();
+            double cut1 = 0, fill1 = 0;
+            double tanBatter = EarthworkTanBatter;
+            s.EarthworkTag = "road";
+            var tt1 = s.GradeCorridor(centre, zc, roadHalfWidthM, tanBatter, tanBatter, out double c1, out double f1);
+            foreach (int t in tt1) touched.Add(t);
+            cut1 += c1; fill1 += f1;
+            var tt2 = s.GradeCorridor(new List<Vector2> { to }, new List<double> { z1 }, standRadiusM, tanBatter, tanBatter, out double c2, out double f2);
+            foreach (int t in tt2) touched.Add(t);
+            cut1 += c2; fill1 += f2;
+            var route = Resample(new List<Vector2> { from, to }, 6f);
+            return new AccessRoad { Route = route, TargetZ = z1, MaxGradeDeg = MaxGradeDeg(s, route), CutM3 = cut1, FillM3 = fill1, TouchedTiles = new List<int>(touched) };
+        }
 
-            rampSegment = Resample(Chaikin(rampPts, 1), 8f);
-            usedRamp = true;
-            status = $"Switchback bench ramp: {PathLength(smoothed):F0} m (ramp {PathLength(rampSegment):F0} m, max {maxSlopeDeg:F0}°, dZ {dz:F1} m)";
-            return smoothed;
+        /// <summary>
+        /// Most earthwork (m3, estimated before carving) one haul ramp may move (named parameter, ASSUMED: no public figure found). The estimate prices every metre of the road for what the
+        /// design height differs from the ground; the search minimises length plus earthwork, so ramps follow existing slopes where they can.
+        /// </summary>
+        public static double MaxRampEarthworkM3 { get; set; } = 3_000_000.0;
+        /// <summary> Earthwork rate (m3 per hour) of the dozer fleet that builds roads and ramps (named parameter, ASSUMED: no public figure found). A machine that needs a new road waits for its volume divided by this rate. </summary>
+        public static double EarthworkRateM3PerHour { get; set; } = 2000.0;
+
+        /// <summary>
+        /// Designs and builds a graded haul ramp from <paramref name="from"/> to <paramref name="to"/> that changes level: a search over cells of 40 m, 8 headings (a turn of at most 45 degrees per
+        /// 40 m move, so the radius stays above about 50 m, the turning radius of the big machines) and design heights in steps of 0.75 m, with at most 80 % of the grade limit between cells.
+        /// Cost = length + 0.0015 per m3 of earthwork, so the road hugs existing slopes and gains length by bends (switchbacks) where the slope is too steep. Null when no ramp exists within
+        /// <see cref="MaxRampEarthworkM3"/> or the search limit. The corridor (width 2 x <paramref name="halfWidthM"/>) is graded to the design profile and the stand planum at the end.
+        /// </summary>
+        public static AccessRoad DesignRamp(DgmTileStore s, Vector2 from, Vector2 to, double maxGradeDeg, double standRadiusM, double halfWidthM, double? fromZ = null)
+        {
+            if (s == null || s.Tiles == null) return null;
+            const float cell = 40f; const double dzStep = 0.75; const double lambda = 0.0015; const int maxExpansions = 3_000_000;
+            double w = s.WidthMetres, h = s.HeightMetres, margin = 100.0 + halfWidthM;
+            if (to.X < margin || to.Y < margin || to.X > w - margin || to.Y > h - margin || from.X < margin * 0.5 || from.Y < margin * 0.5 || from.X > w - margin * 0.5 || from.Y > h - margin * 0.5) return null;
+            double tanD = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            double z0 = fromZ ?? s.SampleHeight(from.X, from.Y);
+            double zWish = s.SampleHeight(to.X, to.Y);
+            double bx0 = Math.Max(margin, Math.Min(from.X, to.X) - 1500), bx1 = Math.Min(w - margin, Math.Max(from.X, to.X) + 1500);
+            double by0 = Math.Max(margin, Math.Min(from.Y, to.Y) - 1500), by1 = Math.Min(h - margin, Math.Max(from.Y, to.Y) + 1500);
+            // the grid is anchored on the start point: the road leaves exactly where the machine stands (an offset start made a V turn at the start whose two legs overlapped)
+            bx0 = from.X - Math.Floor((from.X - bx0) / cell) * cell; by0 = from.Y - Math.Floor((from.Y - by0) / cell) * cell;
+            int nx = (int)((bx1 - bx0) / cell) + 1, ny = (int)((by1 - by0) / cell) + 1;
+            if (nx < 3 || ny < 3 || nx > 1000 || ny > 1000) return null;
+            int[] dxs = { 1, 1, 0, -1, -1, -1, 0, 1 }, dys = { 0, 1, 1, 1, 0, -1, -1, -1 };
+            const int zOff = 1024;
+            long Key(int ix, int iy, int hd, int lv) => (((long)ix * 1024 + iy) * 8 + hd) * 2048 + (lv + zOff);
+            Vector2 CellPos(int ix, int iy) => new Vector2((float)(bx0 + ix * cell), (float)(by0 + iy * cell));
+            int sx = (int)Math.Round((from.X - bx0) / cell), sy = (int)Math.Round((from.Y - by0) / cell);
+            sx = Math.Clamp(sx, 0, nx - 1); sy = Math.Clamp(sy, 0, ny - 1);
+            double Heur(int ix, int iy, int lv) { var p = CellPos(ix, iy); return Math.Max(Vector2.Distance(p, to), Math.Abs(z0 + lv * dzStep - zWish) / tanD); }
+            var g = new Dictionary<long, double>(); var parent = new Dictionary<long, long>();
+            var heap = new List<(double f, long key)>();
+            void Push((double f, long key) e) { heap.Add(e); int i = heap.Count - 1; while (i > 0) { int p = (i - 1) / 2; if (heap[p].f <= heap[i].f) break; (heap[p], heap[i]) = (heap[i], heap[p]); i = p; } }
+            (double f, long key) Pop() { var top = heap[0]; var last = heap[heap.Count - 1]; heap.RemoveAt(heap.Count - 1); if (heap.Count > 0) { heap[0] = last; int i = 0; while (true) { int l = 2 * i + 1, r = l + 1, m = i; if (l < heap.Count && heap[l].f < heap[m].f) m = l; if (r < heap.Count && heap[r].f < heap[m].f) m = r; if (m == i) break; (heap[m], heap[i]) = (heap[i], heap[m]); i = m; } } return top; }
+            for (int hd = 0; hd < 8; ++hd) { long k = Key(sx, sy, hd, 0); g[k] = 0.0; Push((Heur(sx, sy, 0), k)); }
+            long goal = -1; int expansions = 0;
+            while (heap.Count > 0 && expansions++ < maxExpansions) {
+                var (f, key) = Pop();
+                int lv = (int)(key % 2048) - zOff; long rest = key / 2048; int hd0 = (int)(rest % 8); rest /= 8; int iy = (int)(rest % 1024), ix = (int)(rest / 1024);
+                double gc = g[key];
+                if (f - Heur(ix, iy, lv) > gc + 1e-6) continue;   // stale entry
+                var pc = CellPos(ix, iy);
+                if (Vector2.Distance(pc, to) <= cell * 1.2f && Math.Abs(z0 + lv * dzStep - zWish) <= 2.0) { goal = key; break; }
+                for (int dh = -1; dh <= 1; ++dh) {
+                    int hd = (hd0 + dh + 8) % 8, jx = ix + dxs[hd], jy = iy + dys[hd];
+                    if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) continue;
+                    double d = (dxs[hd] != 0 && dys[hd] != 0) ? cell * 1.41421356 : cell;
+                    int maxL = (int)Math.Floor(tanD * d / dzStep);
+                    var pn = CellPos(jx, jy);
+                    for (int dl = -maxL; dl <= maxL; ++dl) {
+                        int lv2 = lv + dl; if (lv2 < -zOff + 1 || lv2 > zOff - 1) continue;
+                        double zd = z0 + lv2 * dzStep, dev = Math.Abs(s.SampleHeight(pn.X, pn.Y) - zd);
+                        if (dev > 60.0) continue;
+                        double cost = d + lambda * dev * (2.0 * halfWidthM + dev * EarthworkBatterHperV) * d;
+                        long k2 = Key(jx, jy, hd, lv2); double g2 = gc + cost;
+                        if (g.TryGetValue(k2, out var gOld) && gOld <= g2) continue;
+                        g[k2] = g2; parent[k2] = key; Push((g2 + Heur(jx, jy, lv2), k2));
+                    }
+                }
+            }
+            if (goal < 0) return null;
+            var cells = new List<(Vector2 p, double z)>();
+            for (long k = goal; ; ) {
+                int lv = (int)(k % 2048) - zOff; long rest = k / 2048; rest /= 8; int iy = (int)(rest % 1024), ix = (int)(rest / 1024);
+                cells.Add((CellPos(ix, iy), z0 + lv * dzStep));
+                if (!parent.TryGetValue(k, out long pk)) break;
+                k = pk;
+            }
+            cells.Reverse();
+            double zGoal = cells[cells.Count - 1].z;
+            var centre = new List<Vector2> { from }; var zc = new List<double> { z0 };
+            foreach (var c in cells) { if (Vector2.Distance(c.p, centre[centre.Count - 1]) < 1f) continue; centre.Add(c.p); zc.Add(c.z); }
+            centre.Add(to); zc.Add(zGoal);
+            // earthwork estimate from the profile (the search priced it per cell); refuse before carving anything
+            double est = 0.0;
+            for (int i = 1; i < centre.Count; ++i) {
+                float len = Vector2.Distance(centre[i - 1], centre[i]);
+                for (float t = 5f; t < len; t += 10f) {
+                    var p = Vector2.Lerp(centre[i - 1], centre[i], t / len); double zr = zc[i - 1] + (zc[i] - zc[i - 1]) * t / len;
+                    double dz = Math.Abs(s.SampleHeight(p.X, p.Y) - zr);
+                    est += dz * (2.0 * halfWidthM + dz * EarthworkBatterHperV) * 10.0;
+                }
+            }
+            if (est > MaxRampEarthworkM3) return null;
+            var touched = new HashSet<int>();
+            double c1, f1, c2, f2;
+            s.EarthworkTag = "ramp";
+            foreach (int t in s.GradeCorridor(centre, zc, halfWidthM, EarthworkTanBatter, EarthworkTanBatter, out c1, out f1, maxBatterM: 90.0)) touched.Add(t);
+            foreach (int t in s.GradeCorridor(new List<Vector2> { to }, new List<double> { zGoal }, standRadiusM, EarthworkTanBatter, EarthworkTanBatter, out c2, out f2)) touched.Add(t);
+            var route = Resample(centre, 6f);
+            return new AccessRoad { Route = route, TargetZ = zGoal, MaxGradeDeg = MaxGradeDeg(s, route), CutM3 = c1 + c2, FillM3 = f1 + f2, TouchedTiles = new List<int>(touched) };
         }
 
         /// <summary>
@@ -129,6 +359,88 @@ namespace LigniteDesktop
                 }
             }
             return new List<Vector2> { from, to };
+        }
+
+        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16). </summary>
+        public const double BeltMaxGradeDeg = 16.0;
+
+        static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
+        /// <summary> the point at arc length <paramref name="arc"/> back from the last point of the polyline; false if the polyline is not longer than that </summary>
+        static bool PointAtArcFromEnd(List<Vector2> pts, double arc, out Vector2 p)
+        {
+            p = default;
+            double acc = 0;
+            for (int i = pts.Count - 1; i > 0; --i) {
+                double len = Vector2.Distance(pts[i], pts[i - 1]);
+                if (acc + len >= arc && len > 1e-6) { p = Vector2.Lerp(pts[i], pts[i - 1], (float)((arc - acc) / len)); return acc + len > arc + 1.0 || i > 1; }
+                acc += len;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Lays a belt line on a planum: a grade profile is fitted to the ground along <paramref name="line"/> (every 15 m, forward and backward clamped to 80 % of
+        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
+        /// Returns the tile indices that changed (the caller reports them to the viewport).
+        /// </summary>
+        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
+        {
+            if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
+            s.EarthworkTag = "belt";
+            var dense = Resample(new List<Vector2>(line), 15f);
+            if (dense.Count < 2) return new List<int>();
+            if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);
+            double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            int n = dense.Count;
+            var z = new List<double>(n);
+            var pinned = new List<bool>(n);
+            for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
+            // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors
+            // share, so the two profiles join without a step; the pad ends 7 m from the joint, where the grade limit takes over
+            const double JointPadM = 7.0;
+            bool jStart = s.IsProtectedJoint(line, dense[0]), jEnd = s.IsProtectedJoint(line, dense[n - 1]);
+            if (jEnd && n >= 2) { double zj = z[n - 1]; pinned[n - 1] = true; if (PointAtArcFromEnd(dense, JointPadM, out Vector2 pe)) { dense.Insert(n - 1, pe); z.Insert(n - 1, zj); pinned.Insert(n - 1, true); } }
+            if (jStart && dense.Count >= 2) { double zj = z[0]; pinned[0] = true; if (PointAtArcFromEnd(Reversed(dense), JointPadM, out Vector2 ps)) { dense.Insert(1, ps); z.Insert(1, zj); pinned.Insert(1, true); } }
+            n = dense.Count;
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
+                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
+            }
+            // two pinned heights (stand levels, joints) that are further apart than the clamp allows leave the clamp passes no solution: the sequential clamp then puts the whole drop into the one
+            // step next to the first pin; the unpinned vertices between the pins take the uniform slope instead (the smallest maximum grade the pins allow)
+            for (int a = 0; a < n; ) {
+                if (!pinned[a]) { ++a; continue; }
+                int b = a + 1; while (b < n && !pinned[b]) ++b;
+                if (b < n && b > a + 1) {
+                    double len = 0.0; var arc = new double[b - a + 1];
+                    for (int i = a + 1; i <= b; ++i) { len += Vector2.Distance(dense[i], dense[i - 1]); arc[i - a] = len; }
+                    if (len > 1e-6 && Math.Abs(z[b] - z[a]) > tan * len) for (int i = a + 1; i < b; ++i) z[i] = z[a] + (z[b] - z[a]) * arc[i - a] / len;
+                }
+                a = b;
+            }
+            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
+        }
+
+        /// <summary>
+        /// Grades a corridor to a profile that follows the ground within a grade limit (every 15 m, forward and backward clamped to 80 % of <paramref name="maxGradeDeg"/>): the smallest earthwork
+        /// that makes a track traversable, instead of levelling it to a fixed height. Booked under <paramref name="tag"/>; the volumes are returned.
+        /// </summary>
+        public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, out double cutM3, out double fillM3)
+        {
+            cutM3 = 0.0; fillM3 = 0.0;
+            if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
+            var dense = Resample(new List<Vector2>(line), 15f);
+            if (dense.Count < 2) return new List<int>();
+            if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);
+            double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            int n = dense.Count; var z = new double[n];
+            for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
+                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
+            }
+            s.EarthworkTag = tag;
+            return s.GradeCorridor(dense, z, halfWidthM, EarthworkTanBatter, EarthworkTanBatter, out cutM3, out fillM3);
         }
 
         static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)
@@ -285,6 +597,7 @@ namespace LigniteDesktop
                     if (slopeMove > tanMax) continue;
                     double gr = Grad(ni, nj);
                     if (gr > tanMax * 1.5) continue;
+                    if (!FineMoveOk(s, minX + ci * cell, minY + cj * cell, minX + ni * cell, minY + nj * cell, tanMax)) continue;
                     double rel = slopeMove / tanMax, relG = gr / (tanMax * 1.5);
                     float cost = (float)(dist * (1.0 + 3.0 * rel * rel + 2.0 * relG * relG));
                     float ng = g[cur] + cost;
@@ -296,6 +609,22 @@ namespace LigniteDesktop
                 }
             }
             return null;
+        }
+
+        /// <summary> The finer check of one A* move: the 3 m gradient at 1.5 m sampling, so a small step between two cell centres is seen as the contract (<see cref="MaxGradeDeg"/>) sees it. </summary>
+        static bool FineMoveOk(DgmTileStore s, float ax, float ay, float bx, float by, double tanMax)
+        {
+            float len = MathF.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+            int n = Math.Max(2, (int)MathF.Ceiling(len / 1.5f));
+            float z2 = s.SampleHeight(ax, ay), z1 = z2, z0 = z2;
+            double lim = tanMax * 1.1;
+            for (int k = 1; k <= n; ++k) {
+                float t = (float)k / n;
+                float z = s.SampleHeight(ax + (bx - ax) * t, ay + (by - ay) * t);
+                if (k >= 2 && Math.Abs(z - z0) / (2.0 * len / n) > lim) return false;
+                z0 = z1; z1 = z;
+            }
+            return true;
         }
 
         static bool Passable(DgmTileStore s, Vector2 a, Vector2 b, double tanMax)

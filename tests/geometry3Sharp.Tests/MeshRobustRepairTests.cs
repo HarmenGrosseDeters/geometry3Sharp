@@ -496,6 +496,157 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
         }
 
+        // a closed box as a triangle soup (each triangle its own vertices) with a duplicate of two of its triangles
+        static DMesh3 BoxSoupWithDuplicates(double scale)
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(scale, scale, scale)) }.Generate().MakeDMesh();
+            var soup = new DMesh3();
+            var tris = box.TriangleIndices().ToList();
+            tris.Add(tris[0]);
+            tris.Add(tris[5]);
+            foreach (int t in tris) {
+                Index3i tri = box.GetTriangle(t);
+                int a = soup.AppendVertex(box.GetVertex(tri.a)), b = soup.AppendVertex(box.GetVertex(tri.b)), c = soup.AppendVertex(box.GetVertex(tri.c));
+                soup.AppendTriangle(a, b, c);
+            }
+            return soup;
+        }
+
+        [Fact]
+        public void RawInputReference_JudgesAgainstTheInputAsGiven_OffByDefault()
+        {
+            Assert.False(new MeshRobustRepair(new DMesh3()).RawInputReference);
+            DMesh3 input = BoxSoupWithDuplicates(1);
+            var off = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = true };
+            Assert.True(off.Apply());
+            var on = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = true, RawInputReference = true };
+            Assert.True(on.Apply());
+            // (on: the reference is the input's own triangles, duplicates included; off: the welded reading has fewer)
+            Assert.Equal(input.TriangleCount, on.VolumeReferenceTriangles);
+            Assert.True(off.VolumeReferenceTriangles < input.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(off.Mesh));
+            Assert.Equal(Volume(off.Mesh), Volume(on.Mesh), 12);
+            // every frame: the same path and result; the 2^k scales bit for bit
+            DMesh3 baseMesh = null;
+            foreach (Similarity sim in Similarity.All()) {
+                var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { ExactResolve = true, RawInputReference = true };
+                Assert.True(r.Apply(), sim.Name);
+                Assert.Equal(on.ResultPath, r.ResultPath);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                if (sim.IsExact) {
+                    DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                    if (baseMesh == null) baseMesh = back;
+                    else Assert.Equal("", Invariance.Difference(baseMesh, back));
+                }
+            }
+        }
+
+        [Fact]
+        public void RawInputReference_AResultThatLosesVolumeIsStillRefused()
+        {
+            // a repair stage that returns half of the input's box: the raw reference sees the lost volume as the welded one does (the
+            // comparison is not dropped); the result is the exact resolve or solidified input, not the half box
+            DMesh3 input = BoxSoupWithDuplicates(1);
+            DMesh3 half = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, 0, -0.5), new Vector3d(1, 1, 0.5)) }.Generate().MakeDMesh();
+            var on = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => new DMesh3(half), RawInputReference = true };
+            Assert.True(on.Apply());
+            Assert.Equal("volume differs from the input", on.FallbackReason);
+            Assert.True(MeshRepairMetrics.VolumeIoU(input, on.Mesh, out _, out _) > 0.99);
+        }
+
+        [Fact]
+        public void RawInputReference_PassThroughRest_KeepsItsOwnReference()
+        {
+            // a clean welded box (passed through) and, far away, an unwelded soup box with duplicate triangles (repaired): the check of the
+            // repaired rest judges against the rest, not the whole input
+            DMesh3 clean = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            DMesh3 soup = BoxSoupWithDuplicates(1);
+            MeshTransforms.Translate(soup, new Vector3d(40, 0, 0));
+            DMesh3 input = new DMesh3(clean);
+            MeshEditor.Append(input, soup);
+            var off = new MeshRobustRepair(new DMesh3(input));
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.True(off.PassedThroughTriangles > 0, "the clean box is passed through (off)");
+            Assert.True(on.PassedThroughTriangles > 0, "the clean box is passed through (on)");
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal(off.Mesh.TriangleCount, on.Mesh.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+            Assert.True(on.RepairVolumeIoU > 0.99 || double.IsNaN(on.RepairVolumeIoU), "IoU " + on.RepairVolumeIoU);
+        }
+
+        [Fact]
+        public void RawInputReference_AClosedComponentThatIsInsideOut_IsOrientedLikeTheDefault()
+        {
+            // two disjoint spheres, one reversed (#1548): the default keeps the repair; the option gives the same path
+            DMesh3 a = Sphere(1, Vector3d.Zero);
+            DMesh3 b = Sphere(1, new Vector3d(5, 0, 0));
+            b.ReverseOrientation(true);
+            DMesh3 input = new DMesh3(a);
+            MeshEditor.Append(input, b);
+            var off = new MeshRobustRepair(new DMesh3(input));
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal(off.Mesh.TriangleCount, on.Mesh.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+        }
+
+        [Fact]
+        public void RawInputReference_OpenOutwardSpherePlusReversedClosedSphere_ReferenceIsOrientedPerComponent()
+        {
+            // an outward sphere with one triangle missing (open) beside a closed reversed sphere: the raw reference must be oriented
+            // like the default one, else the reversed shell has winding -1, drops out of the reference and the repair is refused
+            // (IoU 0.5, Solidify); kills the mutant "raw solid built unoriented"
+            DMesh3 a = Sphere(1, Vector3d.Zero);
+            a.RemoveTriangle(a.TriangleIndices().First());
+            DMesh3 b = Sphere(1, new Vector3d(5, 0, 0));
+            b.ReverseOrientation(true);
+            DMesh3 input = new DMesh3(a, true);
+            MeshEditor.Append(input, b);
+            var off = new MeshRobustRepair(new DMesh3(input));
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            Assert.True(off.Apply());
+            Assert.True(on.Apply());
+            Assert.Equal(off.ResultPath, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, on.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+        }
+
+        [Fact]
+        public void RawInputReference_ReuseOfTheInstance_EqualsAFreshInstance()
+        {
+            DMesh3 a = BoxSoupWithDuplicates(1);
+            DMesh3 b = BoxSoupWithDuplicates(4);
+            MeshTransforms.Translate(b, new Vector3d(3, 2, 1));
+            var reused = new MeshRobustRepair(new DMesh3(a)) { ExactResolve = true, RawInputReference = true };
+            Assert.True(reused.Apply());
+            reused.Mesh = new DMesh3(b);
+            Assert.True(reused.Apply());
+            var fresh = new MeshRobustRepair(new DMesh3(b)) { ExactResolve = true, RawInputReference = true };
+            Assert.True(fresh.Apply());
+            Assert.Equal(fresh.ResultPath, reused.ResultPath);
+            Assert.Equal(fresh.Mesh.TriangleCount, reused.Mesh.TriangleCount);
+            Assert.Equal(fresh.RepairVolumeIoU, reused.RepairVolumeIoU);
+            Assert.Equal(b.TriangleCount, reused.VolumeReferenceTriangles);
+        }
+
+        [Fact]
+        public void RawInputReference_FlatCrossingSheetsAreLeftOutOfTheReference()
+        {
+            // #2010: the unit box with two crossing flat sheets through its top: the sheets read as a solid wedge in the winding number
+            // (IoU 0.94 of the box) unless the reference leaves them out, as the default one does
+            DMesh3 input = RobustRepairCrossingSheetsFrameTests.BoxWithTwoCrossingSheets();
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            Assert.True(on.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
+            Assert.Equal(12, on.Mesh.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+        }
+
         [Fact]
         public void OccupiedSolid_IsSignAgnostic_AndTheOptionKeepsAnOrientationConflictRefused()
         {

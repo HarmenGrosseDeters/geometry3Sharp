@@ -49,7 +49,7 @@ static class Program
             Wrap(System.IO.Path.GetFileName(args[1]), mesh, ra, ro);
         } else if (mode == "export") {          // export <mesh> <out.mesh|out.msh> [relativeAlpha] [relativeOffset]: the wrap's inside cells as a tet file
             double ra = args.Length > 3 ? double.Parse(args[3], Inv) : 20, ro = args.Length > 4 ? double.Parse(args[4], Inv) : 600;
-            var w = new MeshAlphaWrap(StandardMeshReader.ReadMesh(args[1])) { RelativeAlpha = ra, RelativeOffset = ro };
+            var w = new MeshAlphaWrap(StandardMeshReader.ReadMesh(args[1])) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
             if (!w.Compute()) { Console.Error.WriteLine("wrap failed: " + w.Status); return 2; }
             TetFiles.Write(w.ExtractTetMesh(), args[2]);
         } else if (mode == "eval") {            // eval <tet file .mesh|.msh> <input mesh> [name] [time_s] [threads]: a tet mesh of another mesher
@@ -61,7 +61,7 @@ static class Program
             DMesh3 input = StandardMeshReader.ReadMesh(args[1]);
             string name = System.IO.Path.GetFileName(args[1]);
             var sw = Stopwatch.StartNew();
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = ra, RelativeOffset = ro };
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
             bool ok = w.Compute();
             TetMesh3 t = ok ? w.ExtractTetMesh() : null;
             double secs = sw.Elapsed.TotalSeconds;
@@ -87,7 +87,7 @@ static class Program
                 // the separate wrap only times the wrap alone (wrap_s); G3_TET_WRAP_TIME=0 skips it (runner sample: halves the time),
                 // then wrap_s is 0 and refine_s is the whole Compute
                 if (Environment.GetEnvironmentVariable("G3_TET_WRAP_TIME") != "0") {
-                    var wrap = new MeshAlphaWrap(kv.Value) { RelativeAlpha = ra, RelativeOffset = ro };
+                    var wrap = new MeshAlphaWrap(kv.Value) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
                     if (args.Length > 5) wrap.RefineMinAngleDegrees = double.Parse(args[5], Inv);
                     wrap.Compute();
                 }
@@ -178,7 +178,7 @@ static class Program
 
     static void Wrap(string name, DMesh3 mesh, double ra, double ro)
     {
-        var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro };
+        var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro, CenterInput = false };
         var sw = Stopwatch.StartNew();
         bool ok = w.Compute();
         double wrapMs = sw.Elapsed.TotalMilliseconds;

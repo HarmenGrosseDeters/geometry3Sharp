@@ -24,7 +24,9 @@ namespace geometry3Sharp.Tests
             return (store, net, spreader);
         }
 
+        // Slow: 3.7 s alone (40000 belt steps) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void BlockedSpreader_StopsTheFeed_QueuesStayBounded_AndNothingIsLost()
         {
             var (store, net, spreader) = Chain();
@@ -92,6 +94,115 @@ namespace geometry3Sharp.Tests
                     if (s.Name.StartsWith("Verbindungsband") && s.Packets.Count + s.Queue.Count > 0) used.Add(s.Name);
             }
             Assert.Equal(6, used.Count);   // before: only 3 of 6 spreaders ever received material
+        }
+
+        /// <summary> Link belts (Verbindungsband) that received material when only the given class is fed to a two-spreader fleet </summary>
+        static HashSet<string> TwoSpreaderLinksUsed(int materialClass)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreaders = Enumerable.Range(0, 2).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            var used = new HashSet<string>();
+            var cut = new double[5];
+            cut[materialClass] = 150.0;
+            double fed = 0;
+            for (int i = 0; i < 600; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(cut); fed += cut[materialClass]; }
+                net.Step(30.0, _ => null);
+                foreach (var s in net.Segments)
+                    if (s.Name.StartsWith("Verbindungsband") && s.Packets.Count + s.Queue.Count > 0) used.Add(s.Name);
+            }
+            // routing only picks a destination: everything fed is still on the belts or delivered, nothing created or dropped
+            Assert.True(fed > 0);
+            Assert.Equal(fed, net.TotalEnqueuedBankM3, 6);
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+            return used;
+        }
+
+        [Theory]
+        [InlineData(1)]   // sand
+        [InlineData(4)]   // gravel
+        public void TwoSpreaders_ShareTheSandAndGravel_WhenOneFallsBehind(int materialClass)
+        {
+            // Nothing takes material off the dump belts here, so the first spreader's chain fills and the bulk material must move to the other one.
+            // Before: sand and gravel always went to the second spreader, so it capped the fleet at its nameplate while the first stood idle.
+            var used = TwoSpreaderLinksUsed(materialClass);
+            Assert.Equal(new[] { "Verbindungsband -> sp0", "Verbindungsband -> sp1" }, used.OrderBy(x => x, StringComparer.Ordinal));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Distributor_SwitchesClayToTheOtherSpreader_WhenItsSpreaderCannotTakeIt(bool takeover)
+        {
+            // sp0 (the clay spreader) is full and takes nothing; sp1 takes everything. Holding the clay at the distributor would stop the whole
+            // distributor belt (head-of-line); with takeover the flow goes on to sp1 and the deviation is booked.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork { TakeoverWhenFull = takeover };
+            var spreaders = Enumerable.Range(0, 2).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(850f, 120f));
+            var full = new SpreaderAgent();
+            full.ReceiveOverburden(2, full.BufferBankM3 + 1.0);
+            Assert.False(full.CanReceive);
+            double fed = 0;
+            bool sp1GotClay = false;
+            for (int i = 0; i < 600; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(new double[] { 0.0, 0.0, 150.0, 0.0, 0.0 }); fed += 150.0; }
+                net.Step(30.0, id => id == "sp0" ? full : null);
+                sp1GotClay |= net.Segments.Any(s => s.Name == "Verbindungsband -> sp1" && s.Packets.Count + s.Queue.Count > 0);
+            }
+            Assert.Equal(takeover, sp1GotClay);
+            if (takeover) {
+                Assert.True(net.TakeoverBankM3 > 0.5 * fed, $"{net.TakeoverBankM3} of {fed}");   // once sp0's chain is full, nearly all clay goes on
+                Assert.True(net.OverburdenDeliveredBankM3 > 0.5 * fed);
+            } else {
+                Assert.Equal(0.0, net.TakeoverBankM3);
+                Assert.True(fed < 10_000.0, $"{fed}");   // the held clay stops the chain: little more than the belts and buffers hold is fed
+            }
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+        }
+
+        [Fact]
+        public void Takeover_PicksTheLeastLoadedSpreaderThatIsNotFull()
+        {
+            // review of PR 2943: an alternative that is itself full is never chosen; among the others the least loaded one is; ties go to the first
+            Assert.Equal(2, ConveyorNetwork.PickTakeoverCandidate(new[] { (false, 300.0), (true, 10.0), (false, 120.0), (false, 250.0) }));
+            Assert.Equal(-1, ConveyorNetwork.PickTakeoverCandidate(new[] { (true, 0.0), (true, 5.0) }));
+            Assert.Equal(0, ConveyorNetwork.PickTakeoverCandidate(new[] { (false, 80.0), (false, 80.0) }));
+            Assert.Equal(-1, ConveyorNetwork.PickTakeoverCandidate(System.Array.Empty<(bool, double)>()));
+        }
+
+        [Fact]
+        public void Takeover_ThreeSpreaders_SkipsAFullAlternative()
+        {
+            // sp0 (the clay spreader) and sp1 take nothing; sp2 takes everything. Once sp1's chain is full too, the clay goes to sp2 only.
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork { TakeoverWhenFull = true };
+            var spreaders = Enumerable.Range(0, 3).Select(i => ($"sp{i}", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(150f + 300f * i, 200f), new Vector2(350f + 300f * i, 200f) })).ToList();
+            net.BuildMultiTopology(store, new[] { ("exc0", new Vector2(500f, 700f)) }, spreaders, new Vector2(1150f, 120f));
+            var full0 = new SpreaderAgent(); full0.ReceiveOverburden(2, full0.BufferBankM3 + 1.0);
+            var full1 = new SpreaderAgent(); full1.ReceiveOverburden(2, full1.BufferBankM3 + 1.0);
+            double fed = 0;
+            bool sp2GotClay = false;
+            for (int i = 0; i < 900; ++i) {
+                if (net.CanAcceptCut(null)) { net.EnqueueCut(new double[] { 0.0, 0.0, 150.0, 0.0, 0.0 }); fed += 150.0; }
+                net.Step(30.0, id => id == "sp0" ? full0 : id == "sp1" ? full1 : null);
+                sp2GotClay |= net.Segments.Any(s => s.Name == "Verbindungsband -> sp2" && s.Packets.Count + s.Queue.Count > 0);
+            }
+            Assert.True(sp2GotClay);
+            Assert.True(fed > 20_000.0, $"{fed}");   // the flow goes on past two spreaders that take nothing
+            Assert.True(net.OverburdenDeliveredBankM3 > 0.5 * fed, $"{net.OverburdenDeliveredBankM3} of {fed}");   // sp2 takes it
+            Assert.True(net.TakeoverBankM3 > 0.5 * fed, $"{net.TakeoverBankM3} of {fed}");
+            Assert.Equal(fed, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3, 6);
+        }
+
+        [Theory]
+        [InlineData(2, "Verbindungsband -> sp0")]   // clay stays on the deep Vorkippe
+        [InlineData(0, "Verbindungsband -> sp1")]   // topsoil stays on the recultivation spreader
+        public void TwoSpreaders_KeepClayAndTopsoilSelective(int materialClass, string onlyLink)
+        {
+            Assert.Equal(new[] { onlyLink }, TwoSpreaderLinksUsed(materialClass));
         }
 
         [Fact]
@@ -210,11 +321,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(52.0, sz, 9);
         }
 
-        static DgmTileStore PitStore()
+        static DgmTileStore PitStore(double floorZ = -40.0)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, floorZ, 80.0 - floorZ, 0.8, out _);
             return store;
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Fleet_TakesTheCitedSpreaderClassRating_OnTheSpreadersAndTheBeltsThatFeedThem(bool cited)
+        {
+            // fleet B+C (concept doc 9.12): spreaders and their connecting belts and bridges carry the cited spreader class (15,400 loose m3/h), face and
+            // collecting belts keep the excavator's 10,000; off keeps everything at 10,000 loose (8,000 bank) m3/h
+            var store = PitStore(floorZ: 60.0);
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator { CitedSpreaderClass = cited, Flow = new FlowModelOptions { UseAvailability = false } };
+            Assert.True(Start(coord, store, net) != null && coord.IsActive);
+            double spr = cited ? CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor : 8000.0;
+            Assert.Equal(12320.0, CitedRatings.SpreaderLineBankM3PerHour, 9);
+            Assert.All(coord.Spreaders, x => Assert.Equal(spr, x.agent.CapacityBankM3PerHour, 9));
+            foreach (var (sid, _, _, _) in coord.Spreaders) {
+                Assert.Equal(spr, net.BridgeBySpreaderId[sid].CapacityBankM3PerHour, 9);
+                Assert.Equal(spr, net.Segments.Single(sg => sg.From == net.Bandverteiler && sg.To == net.BswBySpreaderId[sid]).CapacityBankM3PerHour, 9);
+            }
+            foreach (var e in coord.Excavators) Assert.Equal(8000.0, net.ResolveFaceSegment(e.Id).CapacityBankM3PerHour, 9);
         }
 
         static string Start(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
@@ -225,6 +357,10 @@ namespace geometry3Sharp.Tests
             };
             return coord.BuildAndStart(store, net, 2, 1, opts);
         }
+
+        // the exact dig of the pit costs about 0.05 s a step and is done in the first hour; the books and the queue bound are the same from the first strips on
+        // (6 min = 36 steps here: spoil delivered and placed, over 934 m3 from step 30 on and 1549 m3 at most up to 6 h), the 6 h of the earlier version only added idle steps (#1928)
+        const double PitRunHours = 0.1;
 
         static (double queuedPeak, double over, double minedBank, MassBalanceReport rep, int blockedExc) Run(FlowModelOptions flow, double hours)
         {
@@ -249,13 +385,13 @@ namespace geometry3Sharp.Tests
             return (peakQueued, over, store.ExcavatedM3, rep, coord.Excavators.Count(e => e.BlockedSeconds > 0));
         }
 
-        // Slow: 6.7 s alone (the whole dig-and-convey simulation with the interlock on, #1928)
+        // Slow: two pit runs of 6 simulated minutes, about 6 s alone (the exact dig costs about 0.05 s a step, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Interlock_BoundsTheQueues_AndTheBooksClose()
         {
-            var causal = Run(new FlowModelOptions { UseAvailability = false }, 6.0);
-            var legacy = Run(FlowModelOptions.Nameplate, 6.0);
+            var causal = Run(new FlowModelOptions { UseAvailability = false }, PitRunHours);
+            var legacy = Run(FlowModelOptions.Nameplate, PitRunHours);
             Assert.True(causal.minedBank > 0 && legacy.minedBank > 0);
             Assert.True(legacy.rep.Closes());   // the old mode conserves too; it is just unbounded (see the canary)
             Assert.True(causal.over < 3000.0, "causal queue over buffer " + causal.over);   // one strip of the wheel at most
@@ -265,7 +401,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.MinedBankM3, r.CoalDeliveredBankM3 + r.SpreaderDumpedBankM3 + r.BufferedBankM3 + r.RemovedWithoutBeltBankM3 + r.DiscardedOnRebuildBankM3 + r.MinedUnbookedBankM3, 3);
         }
 
+        // Slow: 8.7 s alone (two simulated hours of the exact dig in steps of a minute, the assay is called only at the wheel on a real cut, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void CoalAssay_IsSampledAtTheWheel_OnARealCutOfTheAutoMine()
         {
             // the geological horizon is put 305 m above the ground, so the pit floor (120 m lower) lies 425 m below it: in the lignite seam of the layer table (class 3, 409-445 m)
@@ -279,8 +417,8 @@ namespace geometry3Sharp.Tests
             double rIn = MiningPlan.ClearanceRadius(coord.Excavators[0].Options);
             Assert.True(rIn > 10.0);
             var calls = new List<(double x, double y, double z, double nearestStand)>();
-            for (int i = 0; i < 720; ++i)
-                coord.Step(10.0f, 0.05f, store, net, out _, (x, y, z) => {
+            for (int i = 0; i < 120; ++i)   // 2 h in steps of a minute
+                coord.Step(60.0f, 0.05f, store, net, out _, (x, y, z) => {
                     double d = coord.Excavators.Min(e => Math.Sqrt((e.Pos.X - x) * (e.Pos.X - x) + (e.Pos.Y - y) * (e.Pos.Y - y)));
                     calls.Add((x, y, z, d));
                     return (10.0, 5.0, 0.3);
@@ -289,17 +427,19 @@ namespace geometry3Sharp.Tests
             Assert.All(calls, c => Assert.True(c.nearestStand >= 0.9 * rIn, $"sampled {c.nearestStand} m from the nearest machine (clearance {rIn})"));
         }
 
+        // Slow: 5.2 s alone (six simulated hours in steps of a minute, the dig of the face and then the dead end, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Excavators_StopWhenTheSpreadersCannotTakeMaterial_SoTheMinedVolumeStaysBounded()
         {
-            var store = PitStore();
+            var store = PitStore(floorZ: 60.0);   // a 20 m face inside the reach, so every excavator digs and then blocks (planned blocks skip a 120 m face)
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator { Flow = new FlowModelOptions { UseAvailability = false } };
             Assert.True(Start(coord, store, net) != null && coord.IsActive);
             foreach (var (_, _, agent, _) in coord.Spreaders) agent.BufferBankM3 = 0.0;   // the spreaders accept nothing: the whole chain is dead-ended
             double over = 0;
-            for (int i = 0; i < 2160; ++i) {   // 6 h
-                coord.Step(10.0f, 0.05f, store, net, out _);
+            for (int i = 0; i < 360; ++i) {   // 6 h in steps of a minute
+                coord.Step(60.0f, 0.05f, store, net, out _);
                 foreach (var s in net.Segments) over = Math.Max(over, s.QueueBankM3 - s.BufferBankM3);
             }
             Assert.All(coord.Excavators, e => Assert.True(e.IsBlockedDownstream));
@@ -316,13 +456,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Spoil_IsNeverLost_OnAPitRun()
         {
-            var r = Run(new FlowModelOptions { UseAvailability = false }, 6.0).rep;
+            var r = Run(new FlowModelOptions { UseAvailability = false }, PitRunHours).rep;
             Assert.True(r.DumpPlacedLooseM3 > 0);
             Assert.True(Math.Abs(r.DumpDeviationLooseM3) <= 0.02 * r.DumpRequestedLooseM3 + 50.0, "deviation " + r.DumpDeviationLooseM3 + " of " + r.DumpRequestedLooseM3);
             Assert.True(Math.Abs(r.TerrainSpoilRequestedLooseM3 - r.TerrainSpoilLooseM3) <= 0.02 * r.TerrainSpoilRequestedLooseM3 + 50.0);
         }
 
+        // Slow: 4 s alone (two runs of 120 steps of the exact dig) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void ExcavatorThatIsDown_DigsNothing_AndIsDeterministic()
         {
             double Mined(out double downH)
@@ -331,15 +473,15 @@ namespace geometry3Sharp.Tests
                 var net = new ConveyorNetwork();
                 var coord = new AutoMineCoordinator { Flow = new FlowModelOptions { ExcavatorMtbfHours = 0.2, ExcavatorMttrHours = 1e6, UseAvailability = true } };
                 Assert.True(Start(coord, store, net) != null);
-                double atOneHour = 0;
-                for (int i = 0; i < 720; ++i) {
-                    coord.Step(10.0f, 0.05f, store, net, out _);
-                    if (i == 359) atOneHour = store.ExcavatedM3;
+                double atHalfHour = 0;
+                for (int i = 0; i < 120; ++i) {     // 1 h in steps of 30 s: the machines (mean time between failures 12 min) are down at 30 min
+                    coord.Step(30.0f, 0.05f, store, net, out _);
+                    if (i == 59) atHalfHour = store.ExcavatedM3;
                 }
                 Assert.All(coord.Excavators, e => Assert.True(e.IsDown));
                 downH = coord.Excavators.Sum(e => e.DownSeconds) / 3600.0;
-                Assert.Equal(atOneHour, store.ExcavatedM3, 9);   // after the failure nothing is cut: stopped machines do not dig
-                return atOneHour;
+                Assert.Equal(atHalfHour, store.ExcavatedM3, 9);   // after the failure nothing is cut: stopped machines do not dig
+                return atHalfHour;
             }
             double a = Mined(out double d1);
             double b = Mined(out double d2);

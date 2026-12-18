@@ -45,7 +45,7 @@ reasons is in #2153.
 
 #### Coplanar fans: the pair stage is still quadratic (#1630, E' stages 0 to 3, 2026-11-27)
 
-E' ([design/COPLANAR_REGION_CLIPPING.md](../design/COPLANAR_REGION_CLIPPING.md), internal switch `ExactMeshBoolean.RegionClipping`, off by default) made the pieces of two
+E' ([design/COPLANAR_REGION_CLIPPING.md](../design/COPLANAR_REGION_CLIPPING.md), internal switch `ExactMeshBoolean.RegionClipping`, on by default since 2026-11-28, opt-out) made the pieces of two
 overlaid coplanar fans linear and the union of the 2 ulp pair at ring 481 20 times faster (27.5 s to 1.4 s). **Open:** the time still grows x2.6 to x3.9 per doubling
 (gate x2.5 missed; decided 2026-11-27 to accept) because the intersecting coplanar pairs grow x3.9 per doubling (the wedges of the two fans really cross at the common
 centre). Upper bound for a linear pair stage (stacks by spatial query, no clipping and recording of the pairs that cannot cut anything): about 0.9 s of the 1.4 s at ring

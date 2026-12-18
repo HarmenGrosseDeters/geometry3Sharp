@@ -147,6 +147,7 @@ Implemented from the papers and definitions (no code ported):
 | Ground filter (inverted point cloud, falling cloth) | W. Zhang, J. Qi, P. Wan, H. Wang, D. Xie, X. Wang, G. Yan, *An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation*, Remote Sensing 2016. The authors' reference implementation (CSF) is Apache-2.0 |
 | Greedy insertion TIN with a maximum vertical error | M. Garland, P. S. Heckbert, *Fast Polygonal Approximation of Terrains and Height Fields*, CMU-CS-95-181, 1995 |
 | 2.5D dual contouring of the top surface, quadtree merging | after Ju et al. 2002 (see above); the height field sampling, the 2D boundary QEF and the overlap removal are this library's own |
+| Smoothing of overlapping finest cells before the overlap removal (`TerrainDualContouring.RemoveOverlaps`, `SmoothedLeaves`, `#2984`, `#2974`): the vertex of each overlapping cell moves to the mean of its samples, up to 4 rounds | own method (the PR names no source); recorded by the sources audit of 2026-12-17 |
 | Geodesic safety lines (`AlongSurface`) | the heat method, K. Crane, C. Weischedel, M. Wardetzky, *Geodesics in Heat*, ACM TOG 2013 (via `MeshGeodesicDistance`) |
 | Offset surface, horizontal safety lines, break lines, cut and fill volumes | own methods (no external source) |
 
@@ -331,6 +332,7 @@ Desk and data study 2026-12-11. No code of any project was read. The scenario in
 | Bagger 293: 225 m long, 46 m wide, 96 m high, wheel about 21.3 m, 14,200 t, 18 buckets; a lignite excavator class of the 1950s near Cologne: over 180 m long, wheel over 16 m, 5,000 t; a 13,000 t machine with an 80 m boom | Wikipedia "Bagger 293" and "Bucket-wheel excavator" (<https://en.wikipedia.org/wiki/Bagger_293>, <https://en.wikipedia.org/wiki/Bucket-wheel_excavator>, retrieved 2026-12-11); the presets `ExcavatorSpec.Bagger293` and `Class1950s` (the second also assumes width 30 m, height 60 m, 12 buckets) |
 | Reach of the wheel boom (85, 88 and 60 m to the wheel centre), a pass one wheel diameter deep, a working bench of 1.8 wheel diameters (39 m for the 288), a berm of 1.1 chassis widths | **Model assumptions, not published figures** (reach and working height of these machines are not in the sources above; the 80 m boom of the 13,000 t class is the only hint for the reach). `ExcavatorSpec` states for each preset what is published and what is assumed; the berm of the scenario is 2.25 units = 56 m, the 288's 1.1 chassis widths rounded up. Tests: `ExcavatorSpec_DerivesTheCutFromTheMachine`, `HambachScenario_KeepsRealProportions_ExcavatorFitsOnTheBerms` |
 | Water management of the demo (wells, pit balance): RWE pumping figures, the 2022 Hambach groundwater model report (kf, recharge, volumes), Theis (1935), Thiem, Sichardt, Abramowitz and Stegun 5.1 (E1) | See the table in `docs/design/MINE_WATER_MANAGEMENT.md` (section 2), which also lists the assumed values. Prior art only, no code read: MODFLOW (USGS), FEFLOW |
+| Residual pit lake of the demo (shore design, filling, stability): Wikipedia (de) *Tagebau Hambach* and *Rheinwassertransportleitung* (lake 3.6-4.3 bn m3, filling about 40 years, up to 18 m3/s, line capacities 13.8 and 4.2 m3/s); Bezirksregierung Koeln, Braunkohlenplan Hambach amendment (target level +65 m NHN, slopes 1:5, wave zone 1:25 to 1:30 over 100-120 m); Bezirksregierung Arnsberg, stability documents for the Inden lake and Mittmann, Glueckauf 160 (2024) (1:5 general slope, 1:20 wave zone, load cases, 500 and 2500 year earthquakes); zfk.de (lake data) | See `docs/design/MINE_PIT_LAKE.md` (section 2), which lists each figure, its source and what is assumed. Bishop (1955) simplified method. No operator documents are cited; no code read |
 
 ---
 
@@ -344,3 +346,14 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 | Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
 | No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
 | Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |
+
+---
+
+## In-house binary glTF 2.0 loader (`MachineModelLoader`, `demos/LigniteDesktop/MachineModelLoader.cs`)
+
+Implemented from the public specification using only .NET BCL (`System.Text.Json`, `SHA256`), with no third-party glTF library read or referenced.
+
+| Part | Source |
+|---|---|
+| GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+| Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>, retrieved 2026-12-16, archived at <https://web.archive.org/web/20261216191541/https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |

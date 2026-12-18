@@ -73,6 +73,8 @@ namespace geometry3Sharp.Tests.Spatial
             int calls = 0;
             Assert.True(Allocations.Least(10, () => { if (++calls % 150 == 0) kept = new byte[64]; }) > 0);
             Assert.Equal(0, Allocations.Least(10, () => { }));
+            int once = 0;       // noise in one window only (the runtime allocating once): the least window is 0
+            Assert.Equal(0, Allocations.Least(10, () => { if (++once == 10 + 1000 + 5) kept = new byte[64]; }));
             GC.KeepAlive(kept);
         }
 #endif

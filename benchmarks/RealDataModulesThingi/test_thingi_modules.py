@@ -20,6 +20,11 @@ class Plan(unittest.TestCase):
         for m in ("remesh", "contour", "slice2d"):
             self.assertIn(m, t.MODULES); self.assertNotIn(m, t.DEFAULT_MODULES); self.assertIn(m, t.METRICS); self.assertIn(m, t.MODULE_CAP)
 
+    def test_every_module_has_metrics_and_a_cap(self):
+        # (a module without METRICS fails the summary job with a KeyError after the whole measure run, #3010)
+        for m in t.MODULES:
+            self.assertIn(m, t.METRICS, m); self.assertIn(m, t.MODULE_CAP, m)
+
     def test_module_caps(self):
         for c in self.cases():
             self.assertLessEqual(c["tris"], t.MODULE_CAP[c["module"]])

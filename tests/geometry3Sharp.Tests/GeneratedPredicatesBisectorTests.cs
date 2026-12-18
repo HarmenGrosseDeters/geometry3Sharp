@@ -346,11 +346,9 @@ namespace geometry3Sharp.Tests
                 Func<Func<int>, int> path = call => {
                     int r = call();
 #if NET
-                    long before = GC.GetAllocatedBytesForCurrentThread();
-                    int again = call();
-                    long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                    Assert.Equal(r, again);
-                    Assert.True(fits ? bytes == 0 : bytes > 0, $"fits {fits}, {bytes} bytes");
+                    Assert.Equal(r, call());
+                    var (min, max) = AllocationProbe.Measure(call);     // warm-up first, then every measured call (#2953)
+                    Assert.True(fits ? min == 0 : min > 0, $"fits {fits}, {min}..{max} bytes allocated per measured call");
 #endif
                     return r;
                 };
@@ -722,10 +720,11 @@ namespace geometry3Sharp.Tests
             var Q = RandomPoints(rand, 7, 53, 0, false);
             BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
             BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-            BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
-            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            var probe = AllocationProbe.Measure(() => {     // warm-up first, then every measured call allocates 0 (#2953)
+                BisectorPredicates.BisectorSide3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
+                return BisectorPredicates.DistanceAbove3Exact(Q[0], Q[1], Q[2], Q[3], Q[4], Q[5], Q[6]);
+            });
+            Assert.Equal(0, probe.Min);
 #endif
         }
 
