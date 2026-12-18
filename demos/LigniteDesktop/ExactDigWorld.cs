@@ -1660,6 +1660,23 @@ namespace LigniteDesktop
                 var free = new DMesh3(before, false, MeshComponents.None);
                 var fr = new MeshRoundingRepair(free) { SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false, AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject };
                 fr.Apply();
+                // incidence (the locked stage-2 configuration once more, with the diagnostics on): per intersecting pair left, the fixed seam vertices among its 6 corners
+                var lk = new DMesh3(before, false, MeshComponents.None);
+                var lr = new MeshRoundingRepair(lk) { SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false, FixedVertexF = v => onSeam(lk.GetVertex(v)), LockedEdgeF = (a, b) => onSeam(lk.GetVertex(a)) || onSeam(lk.GetVertex(b)), AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject, CollectDiagnostics = true };
+                lr.Apply();
+                int pairs = 0, pairsWithSeam = 0, pairsBothSeam = 0; var causes = new System.Text.StringBuilder();
+                if (lr.Diagnostics != null)
+                    foreach (var en in lr.Diagnostics.Remaining) {
+                        if (en.Kind != RepairDiagnostics.DefectKind.Intersection) continue;
+                        pairs++;
+                        int s0 = 0, s1 = 0;
+                        var ta = lk.GetTriangle(en.T0); var tb = lk.GetTriangle(en.T1);
+                        for (int k = 0; k < 3; k++) { if (onSeam(lk.GetVertex(ta[k]))) s0++; if (onSeam(lk.GetVertex(tb[k]))) s1++; }
+                        if (s0 + s1 > 0) pairsWithSeam++;
+                        if (s0 > 0 && s1 > 0) pairsBothSeam++;
+                        causes.Append(RepairDiagnostics.CauseNames[(int)en.Cause]).Append(',');
+                    }
+                Console.WriteLine($"PK incidence relocked_int={lr.RemainingIntersections} pairs={pairs} with_seam_corner={pairsWithSeam} both_seam={pairsBothSeam} causes={causes}");
                 Console.WriteLine($"PK crossings={repair.RemainingIntersections} limit={repair.EvaluationLimitReached} near1e-3 seamVerts={nearSeam}/{nearAll} initial={repair.InitialIntersections} free_remaining_int={fr.RemainingIntersections} free_remaining_deg={fr.RemainingDegenerate} free_limit={fr.EvaluationLimitReached}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
