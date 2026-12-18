@@ -171,8 +171,9 @@ namespace LigniteDesktop
         double _lastStripVol;
         double _digBudgetBankM3;
         double _pendingStripNeedBankM3;
-        /// <summary> measured volume / estimated volume of the strips cut so far (rises at once when a strip was bigger than estimated, falls slowly): the estimate samples the ground, the cut also takes the batter wedge </summary>
-        double _stripEstimateCalibration = 1.0;
+        /// <summary> measured volume per radian of the last strip cut on this terrace of this stand: the ground samples miss the batter wedge and thin faces, the neighbouring strip does not </summary>
+        double _stripDensityBankPerRad; long _stripDensityKey = long.MinValue;
+        long StripKey() => ((long)TerraceIndex << 40) ^ ((long)Math.Round(Pos.X) << 20) ^ (long)Math.Round(Pos.Y) ^ ((long)Math.Round(ActiveTerraceFloorZ * 10.0) << 50);
         /// <summary> the sampled volume estimate (without the safety factor) of the strip that was cut last, against <see cref="LastStripBankM3"/> (diagnostics) </summary>
         public double LastStripEstimateBankM3 { get; private set; }
         public double LastStripBankM3 => _lastStripVol;
@@ -515,7 +516,7 @@ namespace LigniteDesktop
 
             if (!double.IsInfinity(capBankPerSec)) {
                 double maxReserve = Math.Max(Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0), _pendingStripNeedBankM3);   // a strip that needs more than the usual reserve lets the budget grow to its volume
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
+                _digBudgetBankM3 = Math.Max(_digBudgetBankM3, Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve));   // growth is capped, a budget that was saved up for a big strip is never cut back (the capacity it stands for was not used)
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -589,7 +590,11 @@ namespace LigniteDesktop
                     halfArc = MathF.Max(MinStripHalfArcRad, 0.5f * (a1 - a0));
                     if (double.IsInfinity(_digBudgetBankM3)) break;
                     double allowed = Math.Max(0.0, _digBudgetBankM3) + capBankPerSec * StripReserveS;
-                    estNeed = StripSafety * _stripEstimateCalibration * EstimateStripBankM3(store, midWorld, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow);
+                    double sampled = EstimateStripBankM3(store, midWorld, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, columnWindow);
+                    // the neighbouring strip of the same terrace is the best predictor of this one (same face, same depth): its measured volume per radian of strip width
+                    double neighbour = _stripDensityKey == StripKey() ? _stripDensityBankPerRad * 2.0 * halfArc : 0.0;
+                    estNeed = StripSafety * Math.Max(sampled, neighbour);
+                    LastStripEstimateBankM3 = Math.Max(sampled, neighbour);
                     if (estNeed <= allowed) break;
                     if (stripThis <= MinFitStripAngleRad + 1e-6f || fit >= 10) { fits = false; break; }
                     stripThis = MathF.Max(MinFitStripAngleRad, stripThis * 0.5f);
@@ -600,7 +605,6 @@ namespace LigniteDesktop
                     break;
                 }
                 _pendingStripNeedBankM3 = 0.0;
-                LastStripEstimateBankM3 = estNeed / (StripSafety * _stripEstimateCalibration);
 
                 double[] before = (double[])store.RemovedByClass.Clone();
                 // If the outer edge of this strip reaches into ground higher than the wheel's reach, pull the outer
@@ -629,8 +633,7 @@ namespace LigniteDesktop
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 
-                if (removed > 1.0 && LastStripEstimateBankM3 > 1e-3) { double ratio = removed / LastStripEstimateBankM3; _stripEstimateCalibration = ratio > _stripEstimateCalibration ? Math.Min(ratio, 50.0) : Math.Max(1.0, 0.9 * _stripEstimateCalibration + 0.1 * ratio); }
-                else if (removed > 1.0) _stripEstimateCalibration = Math.Min(50.0, Math.Max(_stripEstimateCalibration, removed / 5.0));   // material where the samples saw none: the next estimate is scaled up
+                if (removed > 1.0) { _stripDensityKey = StripKey(); _stripDensityBankPerRad = removed / (2.0 * halfArc); }   // a strip that cut material: the next one of this terrace is predicted from it
                 if (removed > 0.05) {
                     _activeCuttingContact = true;
                     _stripStartSlew = prevFront;
