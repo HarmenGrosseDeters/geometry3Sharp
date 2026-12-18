@@ -12,16 +12,16 @@ The lignite dig repairs each chunk with `MeshRoundingRepair` where seam vertices
 - Incidence: in the locked re-run, every remaining pair has a corner of both triangles on the seam (14 of 15 cuts reproduce; one cut uses another stage than the replay). Repair causes of those pairs: `not_attempted` 107 (every edit refused at a fixed corner or locked edge), `b_no_gain` 33, no limit and no drift-room causes.
 - Trace of the 140 pairs (21 cuts with a diagnostic line: the 15 fall-backs and 6 cuts that did not fall back for this reason): 97 have all six corners on the seam planes (80 with opposite normals, 17 with equal normals: coplanar overlap), 43 have a triangle with an off-seam corner 0.08 to 0.9 m from the seam plane and nearly perpendicular normals (a seam-plane triangle crossed by an interior triangle). 12 of the 21 cuts hold only pairs of the first kind.
 
-## 3. Consequence for the design
+## 3. What the data does and does not show (after a blind cross-check)
 
-The two kinds need different tools, so one move rule will not fit both:
+- The lift test and the `not_attempted` count are weak evidence for "the lock is the cause": the repair fixes every seam vertex and locks every edge at a seam corner, so `not_attempted` is true by construction, and unlocking clears any pair once the seam may move. They show where the repair cannot act, not where the pairs come from.
+- Competing explanation for the coplanar pairs (K-a): folds made before the repair. `UnifySeams` moves seam vertices in the plane (up to four times `SeamTwinDistance`) and `SnapNearSeam` / `MergeCoincidentSeamVertices` put off-seam vertices onto seam positions; a few-ulp zigzag can turn a sliver over inside the plane. A turned-over sliver gives opposite-normal coplanar pairs, and equal-normal pairs mean the plane is covered twice. This is a better fit than a separate "zero-thickness sheet" and is not yet tested.
+- K-b (interior triangle with an off-seam corner 0.08 to 0.9 m away, nearly perpendicular normals) is far beyond any rounding drift. It may be an edge lying in a seam face that the exact test counts as a touch beyond a shared vertex, not a rounded vertex pushed across a plane. Moving the interior vertex would then not help.
+- All seam corners sit at exactly the seam coordinate, so the coplanar pairs are exactly coplanar by construction; an exact orient trace would add nothing.
+- A fix that removes a coplanar facet changes the seam face area (`SeamFace` sums absolute areas) and so fails the stage-1 acceptance and `SeamsAgree` unless the neighbour chunk makes the same change: the same two-chunk coupling that rules out unlocking.
+- The pair split counts 21 cuts, 6 of which did not fall back for this reason; the split for the 15 fall-backs alone is not yet given.
 
-| kind | what it is (hypothesis) | fix that fits |
-|---|---|---|
-| K-a: coplanar overlap, all corners on the seam plane | a zero-thickness double wall or duplicated wall facets in the seam plane; the repair counts the overlap as a crossing and cannot move a fixed corner | decide exactly (rational orient) whether the overlap is a zero-volume sheet; remove or merge it so the seam face set (vertices, area) is unchanged |
-| K-b: interior triangle crosses a seam-plane triangle | the rounding of an interior vertex put it across the plane of a triangle whose corners are fixed | move the interior vertex only (it is free); if no free move exists, move the seam vertex together with its partner on the neighbour chunk |
-
-Decision before any code: the next trace answers whether K-a pairs are exactly coplanar with exactly equal or exactly nested footprints (then removal is exact and the seam is untouched), or only coplanar after the rounding (then it is a rounding class and #1047 territory).
+No fix is chosen yet.
 
 ## 4. Prior art
 
@@ -36,6 +36,4 @@ Constrained repair with fixed boundary: ordinary practice in mesh repair (fix th
 
 ## 6. Next steps
 
-1. Trace the 97 K-a pairs with exact orient signs: exactly coplanar or not, footprint equal, nested, partial.
-2. Decide K-a and K-b fixes from that, with a pre-registered kill rule and a known-gain case.
-3. Opus cross-check of this note and the trace before any library or demo code.
+Traces before any design: (a) does each pair exist in the exact boolean result, after `UnifySeams`, after `SnapNearSeam`, at the repair's initial intersections; (b) in-plane orientation of each coplanar triangle against the chunk's outward side (turned-over triangles); (c) `UnifySeams` snap counts in fall-back cuts versus clean cuts; (d) for each K-b triangle, whether the exact intersection is a proper crossing or a segment in the plane; (e) the lift test split into fixed vertices only and locks only, with `SeamFace` compared before and after; (f) the K-a / K-b split for the 15 fall-backs alone, with the replayed stage pinned. Then a pre-registered kill rule and a known-gain case, then an Opus cross-check of the chosen design before code.
