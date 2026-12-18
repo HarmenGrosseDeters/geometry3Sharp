@@ -25,7 +25,7 @@ sealed class SprSample
     public bool Down;
     public double Pending, Buffer, ReceivedBank, PlacedLoose, DumpedLoose, StalledS, Planum;
     public int Shifts;
-    public double BenchLength, BenchDist;
+    public double BenchLength, BenchDist, StripCapacity = double.NaN;
     /// <summary> fill room (loose m3) in reach of the bench: AutoMineCoordinator.DumpRoomM3 on the current ground; NaN = not measured at this instant </summary>
     public double RoomLoose = double.NaN;
     /// <summary> ground height at the discharge tip minus the median ground height on a 35 m ring round it (cone or volcano mound: large) </summary>
@@ -79,7 +79,7 @@ sealed class Anomaly
 static class Thresholds
 {
     public const double RoomWarnLoose = 300_000, RoomCritLoose = 50_000;      // fill room within reach of a spreader bench (loose m3)
-    public const double NoShiftHours = 12, NoShiftMinPlacedLoose = 30_000;   // shift count unchanged over this time although this much was placed
+    public const double DumpStripHeightM = 25, DumpStripWidthM = 60, NoShiftStripFactor = 1.25;   // no shift although more than this factor x the bench's dump strip (FaceAdvanceModel defaults) was placed since the last one
     public const double MoundM = 10;                                          // tip ground above the 35 m ring median
     public const double BasinMinDepthM = 15;                                  // stand below the plateau, else "on unmined rim"
     public const double StripeSdM = 3, StripeGapRuns = 3;                     // track relief after a shift

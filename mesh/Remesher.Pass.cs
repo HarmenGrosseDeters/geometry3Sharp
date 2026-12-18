@@ -1,0 +1,244 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Collections;
+using System.Diagnostics;
+
+namespace g3 {
+	public partial class Remesher
+    {
+        /// <summary> sets NonFiniteVertices; true if there are any (the pass is skipped) </summary>
+        protected bool has_non_finite_vertices()
+        {
+            DVector<double> verts = mesh.VerticesBuffer;
+            RefCountVector refs = mesh.VerticesRefCounts;
+            int n = 0, NV = mesh.MaxVertexID;
+            for (int vid = 0; vid < NV; ++vid) {
+                if (refs.isValidUnsafe(vid) && (MathUtil.IsFinite(verts[3 * vid]) && MathUtil.IsFinite(verts[3 * vid + 1]) && MathUtil.IsFinite(verts[3 * vid + 2])) == false)
+                    n++;
+            }
+            NonFiniteVertices = n;
+            return n > 0;
+        }
+
+		/// <summary> smoothing step per pass, in [0,1]: each vertex moves this fraction towards its smoothed position </summary>
+		public double SmoothSpeedT = 0.1f;
+		/// <summary> weights of the smoothing: uniform (one-ring centroid), cotangent or mean-value </summary>
+		public enum SmoothTypes {
+			Uniform, Cotan, MeanValue
+		};
+		/// <summary> smoothing weights used if CustomSmoothF is not set </summary>
+		public SmoothTypes SmoothType = SmoothTypes.Uniform;
+
+        /// <summary> this overrides default smoothing if provided: (mesh, vertex id, SmoothSpeedT) -> new position </summary>
+        public Func<DMesh3, int, double, Vector3d> CustomSmoothF;
+
+        
+        // Sometimes we need to have very granular control over what happens to
+        // specific vertices. This function allows client to specify such behavior.
+        // Somewhat redundant w/ VertexConstraints, but simpler to code.
+        /// <summary> per-vertex overrides returned by VertexControlF </summary>
+        [Flags] public enum VertexControl
+        {
+            AllowAll = 0,
+            NoSmooth = 1,
+            NoProject = 2,
+            NoMovement = NoSmooth | NoProject
+        }
+        /// <summary> optional per-vertex control (vertex id -> allowed movement); null = allow all </summary>
+        public Func<int, VertexControl> VertexControlF;
+
+
+        // other options
+
+        // [RMS] this is a debugging aid, will break to debugger if these edges are touched, in debug builds
+        public List<int> DebugEdges = new List<int>();
+
+        /// <summary> if a projection target is set, we can project onto it in different ways </summary>
+        public enum TargetProjectionMode
+        {
+            NoProjection,           // disable projection
+            AfterRefinement,        // do all projection after the refine/smooth pass
+            Inline                  // project after each vertex update. Better results but more
+                                    // expensive because eg we might create a vertex with
+                                    // split, then project, then smooth, then project again.
+        }
+        /// <summary> when vertices are projected onto the projection target. Default AfterRefinement </summary>
+        public TargetProjectionMode ProjectionMode = TargetProjectionMode.AfterRefinement;
+
+        // this just lets us write more concise tests below
+        bool EnableInlineProjection { get { return ProjectionMode == TargetProjectionMode.Inline; } }
+
+        /// <summary> enable parallel projection. Only applied in AfterRefinement mode </summary>
+        public bool EnableParallelProjection = true;
+
+        /// <summary>
+        /// Enable parallel smoothing (default true). With EnableSmoothInPlace this produces slightly different
+        /// results across runs (order side-effects); with the default buffered smoothing the positions are
+        /// computed from the previous pass.
+        /// </summary>
+        public bool EnableParallelSmooth = true;
+
+        /// <summary>
+        /// if smoothing is done in-place, we don't need an extra buffer, but also 
+        /// there will some randomness introduced in results. Probably worse. Default false
+        /// </summary>
+        public bool EnableSmoothInPlace = false;
+
+		/// <summary> remesh mesh m in place </summary>
+		public Remesher(DMesh3 m) : base(m)
+        {
+		}
+        protected Remesher()        // for subclasses that extend our behavior
+        {
+        }
+
+
+
+        /// <summary> the surface vertices are projected onto, or null </summary>
+        public IProjectionTarget ProjectionTarget {
+            get { return this.target; }
+        }
+        /// <summary>
+        /// Set the surface the vertices are projected onto (see ProjectionMode), typically
+        /// MeshProjectionTarget.Auto(copy of the input mesh) to stay on the original shape. Null disables projection.
+        /// </summary>
+        public void SetProjectionTarget(IProjectionTarget target)
+        {
+            this.target = target;
+        }
+
+        
+        /// <summary>
+        /// Set min/max edge-lengths to sane values for given target edge length:
+        /// MinEdgeLength = 0.66 * fLength, MaxEdgeLength = 1.33 * fLength
+        /// </summary>
+        public void SetTargetEdgeLength(double fLength)
+        {
+            // from Botsch paper
+            //MinEdgeLength = fLength * (4.0/5.0);
+            //MaxEdgeLength = fLength * (4.0/3.0);
+            // much nicer!! makes sense as when we split, edges are both > min !
+            MinEdgeLength = fLength * 0.66;
+            MaxEdgeLength = fLength * 1.33;
+        }
+
+
+        public bool ENABLE_PROFILING = false;
+
+
+        // glboal mesh info that, if known, lets us avoid work in remesh
+        bool MeshIsClosed = false;
+
+        /// <summary>
+        /// we can vastly speed things up if we precompute some invariants. 
+        /// You need to re-run this if you are changing the mesh externally
+        /// between remesh passes, otherwise you will get weird results.
+        /// But you will probably still come out ahead, computation-time-wise.
+        /// Optional: BasicRemeshPass() detects a closed mesh (no boundary edges, which skips boundary-vertex checks in
+        /// the flip test) at the start of each pass by itself, so calling this changes no result.
+        /// </summary>
+        public virtual void Precompute()
+        {
+            detect_closed_mesh();
+        }
+
+        // if we know mesh is closed, we can skip is-boundary checks, which makes
+        // the flip-valence tests much faster! (The result is the same either way: no vertex of a closed mesh is a
+        // boundary vertex, and splits, flips and collapses keep it closed.)
+        protected void detect_closed_mesh()
+        {
+            MeshIsClosed = true;
+            foreach (int eid in mesh.EdgeIndices()) {
+                if (mesh.IsBoundaryEdge(eid)) {
+                    MeshIsClosed = false;
+                    break;
+                }
+            }
+        }
+
+
+
+        /// <summary>
+        /// Number of edges that were modified in previous Remesh pass.
+        /// If this number gets small relative to edge count, you have probably converged (ish)
+        /// </summary>
+        public int ModifiedEdgesLastPass = 0;
+
+
+
+
+
+        /// <summary>
+        /// Linear edge-refinement pass, followed by smoothing and projection
+        /// - Edges are processed in prime-modulo-order to break symmetry
+        /// - smoothing is done in parallel if EnableParallelSmooth = true
+        /// - Projection pass if ProjectionMode == AfterRefinement
+        /// - number of modified edges returned in ModifiedEdgesLastPass
+        /// Modifies the mesh in place; returns early (leaving a valid mesh) if Progress is cancelled,
+        /// and does nothing for an empty mesh.
+        /// </summary>
+		public virtual void BasicRemeshPass() {
+            if (mesh.TriangleCount == 0)    // badness if we don't catch this...
+                return;
+            if (has_non_finite_vertices())
+                return;
+
+            begin_pass();
+            if (MaxDeviation > 0)
+                ensure_deviation_reference();       // the default reference: the mesh before the pass changes it
+            detect_closed_mesh();       // (the mesh may have been changed since the last pass)
+            object inversionGuard = begin_inversion_guard();
+
+            // Iterate over all edges in the mesh at start of pass.
+            // Some may be removed, so we skip those.
+            // However, some old eid's may also be re-used, so we will touch
+            // some new edges. Can't see how we could efficiently prevent this.
+            //
+            begin_ops();
+
+            int cur_eid = start_edges();
+            bool done = false;
+            ModifiedEdgesLastPass = 0;
+            do {
+                if (mesh.IsEdge(cur_eid)) {
+                    ProcessResult result = ProcessEdge(cur_eid);
+                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
+                        ModifiedEdgesLastPass++;
+                }
+                if (Cancelled())        // expensive to check every iter?
+                    return;
+                cur_eid = next_edge(cur_eid, out done);
+            } while (done == false);
+            end_ops();
+
+            if (Cancelled())
+                return;
+
+            begin_smooth();
+            if (EnableSmoothing && SmoothSpeedT > 0) {
+                if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)
+                    FullSmoothPass_InPlace(EnableParallelSmooth);
+                else
+                    FullSmoothPass_Buffer(EnableParallelSmooth);
+                DoDebugChecks();
+            }
+            end_smooth();
+
+            if (Cancelled())
+                return;
+
+            begin_project();
+            if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
+                FullProjectionPass();
+                DoDebugChecks();
+            }
+            end_project();
+
+            if (Cancelled())
+                return;
+
+            end_inversion_guard(inversionGuard);
+            end_pass();
+		}
+    }
+}

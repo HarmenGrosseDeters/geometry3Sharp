@@ -117,7 +117,7 @@ result if it is handed one exact result (the one case with "several results" in 
 ### 3.3 `MeshRoundingRepair`: the first diverging stage in general
 
 The repair gets the same triangles with other ids: `assemble` takes the pieces in the order of the input triangles
-(`ExactMeshBoolean.cs:5832`) and numbers the vertices in the order of their first corner (`:5878`). The repair on **one**
+(`ExactMeshBoolean*.cs`) and numbers the vertices in the order of their first corner (`:5878`). The repair on **one**
 mesh with only its ids reversed gives another mesh (`Repair_OfOneMesh_DependsOnItsNumbering_Today`), so the dependence is
 in the repair, not in what the boolean hands it. Where ids enter:
 

@@ -40,7 +40,7 @@
     "approved_in": "#594"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.cs",
     "text": "wm = threshold_generalized(front_generalized_winding(i, m, stack));",
     "after": [
       "} else {",
@@ -50,7 +50,7 @@
     "approved_in": "#883"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.Winding.cs",
     "text": "throw new InvalidOperationException(\"ExactMeshBoolean: no fast-winding tree was built for open mesh \" + mesh);",
     "after": [
       "if (tree == null)",
@@ -479,7 +479,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh_ops/SolidBooleanPipeline.cs",
+    "file": "mesh_ops/SolidBooleanPipeline.Compute.cs",
     "text": "return fail(PipelineStatus.OpenInput, op.Error, total);",
     "after": [
       "if (!anyOpen)",
@@ -489,7 +489,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Setup.cs",
     "text": "return false;",
     "after": [
       "if (et.a == DMesh3.InvalidID)",
@@ -499,7 +499,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Collapse.cs",
     "text": "throw new InvalidOperationException(\"Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)\");",
     "after": [
       "if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)",
