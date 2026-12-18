@@ -1,0 +1,629 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Numerics;
+
+namespace g3
+{
+    public sealed partial class ExactMeshMinkowskiSum
+    {
+        sealed class CoplanarPatch
+        {
+            public List<int> LoopUniqueIds; // CCW loop of unique local vertex ids in G
+            public Int3[] LoopPoints;
+        }
+
+        sealed class PatchHullEntry
+        {
+            public DMesh3 Mesh;
+            public Int3 Center2; // sum of bbox min and max (twice the center, exact integer)
+            public int CanonicalIndex;
+        }
+
+        bool ComputeBoundaryPatchSweep(
+            OperandData genOp,
+            GridMesh genGrid,
+            Int3 centerG,
+            ConvexHullResult convexHull,
+            Int3 centerC,
+            int scaleExp,
+            Stopwatch sw)
+        {
+            List<CoplanarPatch> patches = PartitionCoplanarConvexPatches(genOp);
+            Counts["raw_triangles_g"] = genOp.Triangles.Length;
+            Counts["patch_count"] = patches.Count;
+            Counts["convex_hull_vertices_tool"] = convexHull.LocalVertices.Length;
+
+            if (patches.Count == 0)
+                return fail(MinkowskiStatus.InvalidInput, "general operand produced no non-degenerate boundary patches");
+            if (patches.Count > MaxPatchHulls)
+                return fail(MinkowskiStatus.BudgetExceeded,
+                    "coplanar patch count " + patches.Count + " exceeds MaxPatchHulls " + MaxPatchHulls);
+
+            // Check total vertex-sum pairs across all patches before building hulls.
+            long totalPairs = 0;
+            int toolVertCount = convexHull.LocalVertices.Length;
+            for (int i = 0; i < patches.Count; ++i)
+                totalPairs += (long)patches[i].LoopPoints.Length * toolVertCount;
+            if (totalPairs > MaxConvexPointPairs)
+                return fail(MinkowskiStatus.BudgetExceeded,
+                    "patch vertex sum count " + totalPairs + " exceeds MaxConvexPointPairs " + MaxConvexPointPairs);
+
+            PhaseMilliseconds["partition"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            // Canonical anchor b0 in convexHull minimizing exact squared distance to centerC (= 0 in local coords).
+            Int3 anchorB0 = convexHull.LocalVertices[0];
+            BigInteger bestDist2 = anchorB0.LengthSquared;
+            for (int i = 1; i < convexHull.LocalVertices.Length; ++i) {
+                Int3 cand = convexHull.LocalVertices[i];
+                BigInteger d2 = cand.LengthSquared;
+                if (d2 < bestDist2 || (d2 == bestDist2 && cand.CompareTo(anchorB0) < 0)) {
+                    bestDist2 = d2;
+                    anchorB0 = cand;
+                }
+            }
+
+            Int3 totalShift = centerG + centerC;
+            bool exactInputs = true;
+            double maxInputErr = 0.0;
+
+            // Build base solid G0 = G + b0 in world coordinates.
+            DMesh3 g0 = BuildShiftedMesh(genGrid, anchorB0 + totalShift, scaleExp, ref exactInputs, ref maxInputErr);
+            if (g0 == null)
+                return fail(MinkowskiStatus.InvalidInput, "Minkowski sum vertex overflows finite double range");
+
+            // Build exact convex hull H_k = patch_k ⊕ C for every coplanar convex patch.
+            var patchHulls = new List<PatchHullEntry>(patches.Count);
+            long totalHullTris = 0;
+            for (int k = 0; k < patches.Count; ++k) {
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
+
+                Int3[] loopPts = patches[k].LoopPoints;
+                var sums = new Int3[loopPts.Length * toolVertCount];
+                int idx = 0;
+                for (int i = 0; i < loopPts.Length; ++i) {
+                    Int3 a = loopPts[i];
+                    for (int j = 0; j < toolVertCount; ++j)
+                        sums[idx++] = a + convexHull.LocalVertices[j];
+                }
+
+                ConvexHullResult h;
+                try {
+                    h = BuildExactConvexHull(sums, Cancellation);
+                } catch (OperationCanceledException) {
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
+                }
+                if (h == null || h.Volume6.Sign <= 0)
+                    return fail(MinkowskiStatus.InvalidInput, "patch hull " + k + " is degenerate (zero volume)");
+
+                DMesh3 hm = BuildHullMesh(h, totalShift, scaleExp, out Int3 center2, ref exactInputs, ref maxInputErr);
+                if (hm == null)
+                    return fail(MinkowskiStatus.InvalidInput, "Minkowski sum vertex overflows finite double range");
+                totalHullTris += hm.TriangleCount;
+                patchHulls.Add(new PatchHullEntry {
+                    Mesh = hm,
+                    Center2 = center2,
+                    CanonicalIndex = k
+                });
+            }
+
+            ExactInputsToUnion = exactInputs;
+            MaxInputSumRoundingError = maxInputErr;
+            Counts["patch_hull_triangles"] = totalHullTris;
+
+            PhaseMilliseconds["patch_hulls"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            bool useTree = UnionMode == UnionModes.HierarchicalTree
+                || (UnionMode == UnionModes.Auto && patchHulls.Count > SingleArrangementPatchLimit);
+
+            int unionCalls = 0;
+            int treeLevels = 0;
+            long cumulativeEdits = 0;
+            long cumulativeRemovedComps = 0;
+            long cumulativeRemovedTris = 0;
+            double maxDrift = 0.0;
+
+            DMesh3 hullsUnion;
+            if (!useTree || patchHulls.Count == 1) {
+                hullsUnion = ConcatenateMeshes(patchHulls);
+                treeLevels = 0;
+            } else {
+                hullsUnion = ExecuteHierarchicalTreeUnion(
+                    patchHulls,
+                    ref unionCalls,
+                    ref treeLevels,
+                    ref cumulativeEdits,
+                    ref cumulativeRemovedComps,
+                    ref cumulativeRemovedTris,
+                    ref maxDrift,
+                    out MinkowskiStatus treeStatus,
+                    out string treeError);
+                if (treeStatus != MinkowskiStatus.Success)
+                    return fail(treeStatus, treeError);
+            }
+
+            if (Cancellation.IsCancellationRequested)
+                return fail(MinkowskiStatus.Cancelled, "cancelled before final exact union");
+
+            // Final exact union: G0 ∪ hullsUnion, capturing pre-rounding topology & exact vertices.
+            ExactMeshBoolean rootOp = RunBooleanUnion(g0, hullsUnion, captureExact: true, forceSafeRounding: false);
+            unionCalls++;
+            if (rootOp.Status != ExactMeshBoolean.BooleanStatus.Success)
+                return fail(MapBooleanStatus(rootOp.Status), "root union failed: " + rootOp.Error);
+
+            if (rootOp.Result == null || rootOp.Result.TriangleCount == 0)
+                return fail(MinkowskiStatus.InvalidInput, "union produced an empty mesh");
+
+            // Accumulate rounding diagnostics.
+            if (rootOp.Rounding != null) {
+                long edits = rootOp.Rounding.Collapses + rootOp.Rounding.Flips + rootOp.Rounding.Moves
+                    + rootOp.Rounding.Zips + rootOp.Rounding.VertexRemovals;
+                cumulativeEdits += edits;
+                cumulativeRemovedComps += rootOp.Rounding.RemovedComponents;
+                cumulativeRemovedTris += rootOp.Rounding.RemovedTriangles;
+                if (rootOp.Rounding.MaxDrift > maxDrift)
+                    maxDrift = rootOp.Rounding.MaxDrift;
+            }
+
+            PhaseMilliseconds["union"] = sw.ElapsedMilliseconds;
+            sw.Restart();
+
+            // Pre-rounding exact rational volume from CertificateAssembled + ResultExactVertices.
+            if (rootOp.CertificateAssembled == null || rootOp.ResultExactVertices == null)
+                throw new InvalidOperationException("ExactMeshBoolean did not retain CertificateAssembled / ResultExactVertices");
+            if (rootOp.CertificateAssembled.MaxVertexID > rootOp.ResultExactVertices.Length)
+                throw new InvalidOperationException("CertificateAssembled vertex ID exceeds ResultExactVertices length");
+
+            HasSingleExactVolume = ExactInputsToUnion && unionCalls == 1;
+            ExactRational preVol = ComputeExactVolumeFromPoints(rootOp.CertificateAssembled, rootOp.ResultExactVertices);
+            SetExactVolume(preVol);
+            PreRoundingTopology = rootOp.CertificateAssembled;
+            ResultExactVertices = rootOp.ResultExactVertices;
+
+            DMesh3 finalMesh = rootOp.Result;
+            bool clean = rootOp.RoundingClean && IsRoundedMeshClean(finalMesh);
+            RoundingClean = clean;
+            MaxRoundingDrift = maxDrift;
+            Result = finalMesh;
+            SetRoundedVolume(ComputeExactMeshVolume(finalMesh));
+
+            Counts["union_calls"] = unionCalls;
+            Counts["tree_levels"] = treeLevels;
+            Counts["union_mode_tree"] = useTree ? 1 : 0;
+            Counts["rounding_edits"] = cumulativeEdits;
+            Counts["rounding_removed_components"] = cumulativeRemovedComps;
+            Counts["rounding_removed_triangles"] = cumulativeRemovedTris;
+            Counts["result_vertices"] = finalMesh.VertexCount;
+            Counts["result_triangles"] = finalMesh.TriangleCount;
+
+            PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
+            Status = MinkowskiStatus.Success;
+            return true;
+        }
+
+        DMesh3 ExecuteHierarchicalTreeUnion(
+            List<PatchHullEntry> entries,
+            ref int unionCalls,
+            ref int treeLevels,
+            ref long cumulativeEdits,
+            ref long cumulativeRemovedComps,
+            ref long cumulativeRemovedTris,
+            ref double maxDrift,
+            out MinkowskiStatus status,
+            out string error)
+        {
+            status = MinkowskiStatus.Success;
+            error = null;
+
+            // Sort patch hulls by exact integer 3D Morton code (10 bits per axis -> 30-bit Z-order curve, 2^k bit-identical).
+            int[] order = SortByExactMorton(entries);
+            int groupSize = TreeGroupSize < 2 ? 2 : TreeGroupSize;
+
+            var currentLevel = new List<DMesh3>((entries.Count + groupSize - 1) / groupSize);
+            for (int start = 0; start < order.Length; start += groupSize) {
+                if (Cancellation.IsCancellationRequested) {
+                    status = MinkowskiStatus.Cancelled;
+                    error = "cancelled during hierarchical union leaf batching";
+                    return null;
+                }
+                int end = Math.Min(start + groupSize, order.Length);
+                int count = end - start;
+                if (count == 1) {
+                    currentLevel.Add(entries[order[start]].Mesh);
+                    continue;
+                }
+                int mid = start + count / 2;
+                DMesh3 left = ConcatenateRange(entries, order, start, mid);
+                DMesh3 right = ConcatenateRange(entries, order, mid, end);
+                ExactMeshBoolean op = RunBooleanUnion(left, right, captureExact: false, forceSafeRounding: true);
+                unionCalls++;
+                if (op.Status != ExactMeshBoolean.BooleanStatus.Success || op.Result == null) {
+                    status = MapBooleanStatus(op.Status);
+                    error = "tree leaf batch union failed: " + op.Error;
+                    return null;
+                }
+                RecordRoundingStats(op, ref cumulativeEdits, ref cumulativeRemovedComps, ref cumulativeRemovedTris, ref maxDrift);
+                currentLevel.Add(op.Result);
+            }
+            treeLevels = 1;
+
+            while (currentLevel.Count > 1) {
+                var nextLevel = new List<DMesh3>((currentLevel.Count + 1) / 2);
+                for (int i = 0; i < currentLevel.Count; i += 2) {
+                    if (Cancellation.IsCancellationRequested) {
+                        status = MinkowskiStatus.Cancelled;
+                        error = "cancelled during hierarchical union reduction";
+                        return null;
+                    }
+                    if (i + 1 == currentLevel.Count) {
+                        nextLevel.Add(currentLevel[i]);
+                        continue;
+                    }
+                    ExactMeshBoolean op = RunBooleanUnion(currentLevel[i], currentLevel[i + 1], captureExact: false, forceSafeRounding: true);
+                    unionCalls++;
+                    if (op.Status != ExactMeshBoolean.BooleanStatus.Success || op.Result == null) {
+                        status = MapBooleanStatus(op.Status);
+                        error = "tree internal union failed: " + op.Error;
+                        return null;
+                    }
+                    RecordRoundingStats(op, ref cumulativeEdits, ref cumulativeRemovedComps, ref cumulativeRemovedTris, ref maxDrift);
+                    nextLevel.Add(op.Result);
+                }
+                currentLevel = nextLevel;
+                treeLevels++;
+            }
+
+            return currentLevel[0];
+        }
+
+        static void RecordRoundingStats(
+            ExactMeshBoolean op,
+            ref long edits,
+            ref long removedComps,
+            ref long removedTris,
+            ref double maxDrift)
+        {
+            if (op.Rounding == null) return;
+            edits += op.Rounding.Collapses + op.Rounding.Flips + op.Rounding.Moves
+                + op.Rounding.Zips + op.Rounding.VertexRemovals;
+            removedComps += op.Rounding.RemovedComponents;
+            removedTris += op.Rounding.RemovedTriangles;
+            if (op.Rounding.MaxDrift > maxDrift)
+                maxDrift = op.Rounding.MaxDrift;
+        }
+
+        ExactMeshBoolean RunBooleanUnion(DMesh3 left, DMesh3 right, bool captureExact, bool forceSafeRounding)
+        {
+            var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) {
+                AllowOpenMeshes = false,
+                Orientation = ExactMeshBoolean.OrientationModes.Refuse,
+                SafeRounding = forceSafeRounding || SafeRounding,
+                StrictRounding = StrictRounding,
+                RoundingMaxDisplacement = RoundingMaxDisplacement,
+                MaxPieces = MaxArrangementPieces,
+                Cancellation = Cancellation,
+                ComputeExactVertices = captureExact,
+                RecordCertificate = captureExact
+            };
+            op.Compute();
+            return op;
+        }
+
+        static MinkowskiStatus MapBooleanStatus(ExactMeshBoolean.BooleanStatus bs)
+        {
+            switch (bs) {
+                case ExactMeshBoolean.BooleanStatus.Success: return MinkowskiStatus.Success;
+                case ExactMeshBoolean.BooleanStatus.OpenInput: return MinkowskiStatus.OpenInput;
+                case ExactMeshBoolean.BooleanStatus.InconsistentOrientation:
+                case ExactMeshBoolean.BooleanStatus.SelfIntersectingInconsistent:
+                    return MinkowskiStatus.InconsistentOrientation;
+                case ExactMeshBoolean.BooleanStatus.RoundingNotClean: return MinkowskiStatus.RoundingNotClean;
+                case ExactMeshBoolean.BooleanStatus.BudgetExceeded: return MinkowskiStatus.BudgetExceeded;
+                case ExactMeshBoolean.BooleanStatus.Cancelled: return MinkowskiStatus.Cancelled;
+                default: return MinkowskiStatus.InvalidInput;
+            }
+        }
+
+        // Exact integer 3D Morton code (10 bits per axis) over patch hull box centers.
+        // Scale-invariant under 2^k because all coordinates and extents live on the common integer grid.
+        static int[] SortByExactMorton(List<PatchHullEntry> entries)
+        {
+            int n = entries.Count;
+            Int3 minC = entries[0].Center2;
+            Int3 maxC = entries[0].Center2;
+            BigInteger minX = minC.X, minY = minC.Y, minZ = minC.Z;
+            BigInteger maxX = maxC.X, maxY = maxC.Y, maxZ = maxC.Z;
+            for (int i = 1; i < n; ++i) {
+                Int3 c = entries[i].Center2;
+                if (c.X < minX) minX = c.X;
+                if (c.X > maxX) maxX = c.X;
+                if (c.Y < minY) minY = c.Y;
+                if (c.Y > maxY) maxY = c.Y;
+                if (c.Z < minZ) minZ = c.Z;
+                if (c.Z > maxZ) maxZ = c.Z;
+            }
+            BigInteger span = maxX - minX;
+            BigInteger spanY = maxY - minY;
+            BigInteger spanZ = maxZ - minZ;
+            if (spanY > span) span = spanY;
+            if (spanZ > span) span = spanZ;
+
+            var codes = new uint[n];
+            if (!span.IsZero) {
+                BigInteger scale = new BigInteger(1023);
+                for (int i = 0; i < n; ++i) {
+                    Int3 c = entries[i].Center2;
+                    uint qx = (uint)(((c.X - minX) * scale) / span);
+                    uint qy = (uint)(((c.Y - minY) * scale) / span);
+                    uint qz = (uint)(((c.Z - minZ) * scale) / span);
+                    codes[i] = InterleaveBits10(qx) | (InterleaveBits10(qy) << 1) | (InterleaveBits10(qz) << 2);
+                }
+            }
+
+            var order = new int[n];
+            for (int i = 0; i < n; ++i) order[i] = i;
+            Array.Sort(order, (a, b) => {
+                int c = codes[a].CompareTo(codes[b]);
+                if (c != 0) return c;
+                return entries[a].CanonicalIndex.CompareTo(entries[b].CanonicalIndex);
+            });
+            return order;
+        }
+
+        static uint InterleaveBits10(uint v)
+        {
+            v &= 0x3FFu;
+            v = (v | (v << 16)) & 0x030000FFu;
+            v = (v | (v << 8)) & 0x0300F00Fu;
+            v = (v | (v << 4)) & 0x030C30C3u;
+            v = (v | (v << 2)) & 0x09249249u;
+            return v;
+        }
+
+        static DMesh3 BuildShiftedMesh(
+            GridMesh gm, Int3 shift, int scaleExp, ref bool exactInputs, ref double maxErr)
+        {
+            var mesh = new DMesh3();
+            int nv = gm.UniqueLocalVertices.Length;
+            for (int u = 0; u < nv; ++u) {
+                Int3 w = gm.UniqueLocalVertices[u] + shift;
+                double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
+                double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
+                double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
+                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz))
+                    return null;
+                UpdateInputRoundingError(w, dx, dy, dz, scaleExp, ref exactInputs, ref maxErr);
+                mesh.AppendVertex(new Vector3d(dx, dy, dz));
+            }
+            for (int i = 0; i < gm.Triangles.Length; ++i) {
+                Index3i f = gm.Triangles[i];
+                mesh.AppendTriangle(f.a, f.b, f.c);
+            }
+            return mesh;
+        }
+
+        static DMesh3 BuildHullMesh(
+            ConvexHullResult h, Int3 totalShift, int scaleExp, out Int3 center2, ref bool exactInputs, ref double maxErr)
+        {
+            center2 = Int3.Zero;
+            var mesh = new DMesh3();
+            Int3[] lv = h.LocalVertices;
+            BigInteger minX = lv[0].X, minY = lv[0].Y, minZ = lv[0].Z;
+            BigInteger maxX = minX, maxY = minY, maxZ = minZ;
+            for (int i = 0; i < lv.Length; ++i) {
+                Int3 p = lv[i];
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+                if (p.Z < minZ) minZ = p.Z;
+                if (p.Z > maxZ) maxZ = p.Z;
+                Int3 w = p + totalShift;
+                double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
+                double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
+                double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
+                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz))
+                    return null;
+                UpdateInputRoundingError(w, dx, dy, dz, scaleExp, ref exactInputs, ref maxErr);
+                mesh.AppendVertex(new Vector3d(dx, dy, dz));
+            }
+            for (int i = 0; i < h.Triangles.Length; ++i) {
+                Index3i f = h.Triangles[i];
+                mesh.AppendTriangle(f.a, f.b, f.c);
+            }
+            center2 = new Int3(minX + maxX, minY + maxY, minZ + maxZ);
+            return mesh;
+        }
+
+        static DMesh3 ConcatenateMeshes(List<PatchHullEntry> entries)
+        {
+            var combined = new DMesh3();
+            for (int i = 0; i < entries.Count; ++i)
+                AppendDisconnected(combined, entries[i].Mesh);
+            return combined;
+        }
+
+        static DMesh3 ConcatenateRange(List<PatchHullEntry> entries, int[] order, int start, int end)
+        {
+            var combined = new DMesh3();
+            for (int i = start; i < end; ++i)
+                AppendDisconnected(combined, entries[order[i]].Mesh);
+            return combined;
+        }
+
+        // Appends source with fresh vertex IDs so overlapping closed hulls remain valid 2-manifold components.
+        static void AppendDisconnected(DMesh3 target, DMesh3 src)
+        {
+            var map = new int[src.MaxVertexID];
+            for (int i = 0; i < map.Length; ++i) map[i] = -1;
+            foreach (int vid in src.VertexIndices())
+                map[vid] = target.AppendVertex(src.GetVertex(vid));
+            foreach (int tid in src.TriangleIndices()) {
+                Index3i f = src.GetTriangle(tid);
+                target.AppendTriangle(map[f.a], map[f.b], map[f.c]);
+            }
+        }
+
+        // Exact coplanar convex patch partitioning of ∂G.
+        // Triangles sharing an exact outward ExactPlaneKey are sorted canonically and greedily merged
+        // across single shared directed boundary edges whenever exact 2D convexity is preserved.
+        List<CoplanarPatch> PartitionCoplanarConvexPatches(OperandData op)
+        {
+            Int3[] verts = op.LocalVertices;
+            var planeGroups = new Dictionary<ExactPlaneKey, List<Index3i>>();
+
+            for (int i = 0; i < op.Triangles.Length; ++i) {
+                Index3i f = RotateTriMin(op.Triangles[i]);
+                Int3 a = verts[f.a];
+                Int3 b = verts[f.b];
+                Int3 c = verts[f.c];
+                Int3 n = Int3.Cross(b - a, c - a);
+                if (n.IsZero) continue;
+                ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, Int3.Dot(n, a));
+                if (!planeGroups.TryGetValue(key, out List<Index3i> list)) {
+                    list = new List<Index3i>();
+                    planeGroups[key] = list;
+                }
+                list.Add(f);
+            }
+
+            // Order plane groups canonically by exact plane coefficients so patch order is input-order independent.
+            var keys = new List<ExactPlaneKey>(planeGroups.Keys);
+            keys.Sort((p, q) => {
+                int c = p.NX.CompareTo(q.NX); if (c != 0) return c;
+                c = p.NY.CompareTo(q.NY); if (c != 0) return c;
+                c = p.NZ.CompareTo(q.NZ); if (c != 0) return c;
+                return p.D.CompareTo(q.D);
+            });
+
+            var result = new List<CoplanarPatch>();
+            for (int gi = 0; gi < keys.Count; ++gi) {
+                ExactPlaneKey key = keys[gi];
+                List<Index3i> gtris = planeGroups[key];
+                gtris.Sort((x, y) => {
+                    int c = x.a.CompareTo(y.a); if (c != 0) return c;
+                    c = x.b.CompareTo(y.b); if (c != 0) return c;
+                    return x.c.CompareTo(y.c);
+                });
+
+                // Map each directed edge u -> v in this plane group to incident triangle index.
+                var triByEdge = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
+                for (int ti = 0; ti < gtris.Count; ++ti) {
+                    Index3i f = gtris[ti];
+                    AddDirectedTriRef(triByEdge, f.a, f.b, ti);
+                    AddDirectedTriRef(triByEdge, f.b, f.c, ti);
+                    AddDirectedTriRef(triByEdge, f.c, f.a, ti);
+                }
+
+                // Projection axes (uAxis, vAxis) such that cross((b-a), (c-a)) along DomAxis has sign DomSign.
+                int uAxis, vAxis;
+                if (key.DomAxis == 0) { uAxis = 1; vAxis = 2; }
+                else if (key.DomAxis == 1) { uAxis = 2; vAxis = 0; }
+                else { uAxis = 0; vAxis = 1; }
+                int orientSign = key.DomSign;
+
+                var used = new bool[gtris.Count];
+                for (int seedTi = 0; seedTi < gtris.Count; ++seedTi) {
+                    if (used[seedTi]) continue;
+                    used[seedTi] = true;
+                    Index3i st = gtris[seedTi];
+                    var loop = new List<int> { st.a, st.b, st.c };
+                    var loopVerts = new HashSet<int> { st.a, st.b, st.c };
+
+                    bool merged;
+                    do {
+                        merged = false;
+                        int m = loop.Count;
+                        for (int e = 0; e < m && !merged; ++e) {
+                            int u = loop[e];
+                            int v = loop[(e + 1) % m];
+                            // Adjacent coplanar triangle shares opposite directed edge v -> u.
+                            if (!triByEdge.TryGetValue(DirectedEdgeKey(v, u), out List<int> cands))
+                                continue;
+                            for (int ci = 0; ci < cands.Count; ++ci) {
+                                int nti = cands[ci];
+                                if (used[nti]) continue;
+                                Index3i nt = gtris[nti];
+                                int w = nt.a != u && nt.a != v ? nt.a : (nt.b != u && nt.b != v ? nt.b : nt.c);
+                                // Require strictly one shared edge (w not already on boundary loop) to avoid holes/pinches.
+                                if (loopVerts.Contains(w))
+                                    continue;
+
+                                Int3 pu = verts[u], pv = verts[v], pw = verts[w];
+                                Int3 pPrev = verts[loop[(e + m - 1) % m]];
+                                Int3 pNext = verts[loop[(e + 2) % m]];
+
+                                // Check convexity at both splice corners (prev -> u -> w) and (w -> v -> next) and tip (u -> w -> v).
+                                if (ExactOrient2dProj(pPrev, pu, pw, uAxis, vAxis, orientSign) >= 0 &&
+                                    ExactOrient2dProj(pw, pv, pNext, uAxis, vAxis, orientSign) >= 0 &&
+                                    ExactOrient2dProj(pu, pw, pv, uAxis, vAxis, orientSign) >= 0) {
+                                    used[nti] = true;
+                                    loop.Insert(e + 1, w);
+                                    loopVerts.Add(w);
+                                    merged = true;
+                                    break;
+                                }
+                            }
+                        }
+                    } while (merged);
+
+                    // Drop exact collinear vertices along the finished convex patch loop.
+                    bool dropped;
+                    do {
+                        dropped = false;
+                        if (loop.Count <= 3) break;
+                        var kept = new List<int>(loop.Count);
+                        int m = loop.Count;
+                        for (int i = 0; i < m; ++i) {
+                            Int3 prev = verts[loop[(i + m - 1) % m]];
+                            Int3 curr = verts[loop[i]];
+                            Int3 next = verts[loop[(i + 1) % m]];
+                            if (Int3.Cross(curr - prev, next - curr).IsZero) {
+                                dropped = true;
+                                continue;
+                            }
+                            kept.Add(loop[i]);
+                        }
+                        if (kept.Count >= 3)
+                            loop = kept;
+                        else
+                            dropped = false;
+                    } while (dropped);
+
+                    var pts = new Int3[loop.Count];
+                    for (int i = 0; i < loop.Count; ++i)
+                        pts[i] = verts[loop[i]];
+                    result.Add(new CoplanarPatch {
+                        LoopUniqueIds = loop,
+                        LoopPoints = pts
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        static void AddDirectedTriRef(Dictionary<long, List<int>> map, int u, int v, int triIdx)
+        {
+            long key = DirectedEdgeKey(u, v);
+            if (!map.TryGetValue(key, out List<int> list)) {
+                list = new List<int>(1);
+                map[key] = list;
+            }
+            list.Add(triIdx);
+        }
+
+        // Exact 2D orientation sign of (a, b, c) projected onto (uAxis, vAxis), multiplied by orientSign.
+        // Cyclic axis choices (1,2), (2,0), (0,1) ensure positive cross corresponds directly to positive DomAxis normal.
+        static int ExactOrient2dProj(Int3 a, Int3 b, Int3 c, int uAxis, int vAxis, int orientSign)
+        {
+            BigInteger det = (b[uAxis] - a[uAxis]) * (c[vAxis] - a[vAxis])
+                           - (b[vAxis] - a[vAxis]) * (c[uAxis] - a[uAxis]);
+            return det.Sign * orientSign;
+        }
+    }
+}
