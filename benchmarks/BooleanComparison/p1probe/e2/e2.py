@@ -396,8 +396,19 @@ def search_group(d, a, group, k, max_movable=24, node_limit=2_000_000):
                 checks_at[last].extend(lst)
         nodes = [0]
         sol = [None]
+        def tri_collinear(t):
+            td = tuple(Ex.d(p_of(v)) for v in T[t])
+            s = max(td[0][3], td[1][3], td[2][3])
+            tq = tuple((p[0] << (s - p[3]), p[1] << (s - p[3]), p[2] << (s - p[3])) for p in td)
+            return area2_q(tq) == 0
         def bt(i):
             if i == len(order):
+                if any(tri_collinear(t) for t in group):
+                    return False
+                for (ti_idx, tj_idx) in rel:
+                    pi = tuple(p_of(v) for v in T[ti_idx]); pj = tuple(p_of(v) for v in T[tj_idx])
+                    if pair_defect_d(tuple(Ex.d(p) for p in pi), tuple(Ex.d(p) for p in pj), pi, pj):
+                        return False
                 sol[0] = dict(cur); return True
             v = order[i]
             for cand in dom[v]:
@@ -419,187 +430,200 @@ def search_group(d, a, group, k, max_movable=24, node_limit=2_000_000):
         else:
             info['nz'] = 'infeasible'; info['nz_reason'] = 'search'
         if found:
-            # NC of the found NZ solution on the relevant pairs (crossings from zero terms, degenerate triangles)
+            # NC of the found NZ solution on the relevant pairs (degenerate triangles below area_lim)
             cur.clear(); cur.update(sol[0])
-            bad = 0
-            for (i, j) in rel:
-                pi = tuple(p_of(v) for v in T[i]); pj = tuple(p_of(v) for v in T[j])
-                if pair_defect_d(tuple(Ex.d(p) for p in pi), tuple(Ex.d(p) for p in pj), pi, pj):
-                    bad += 1
-            deg = sum(1 for t in group if tri_degen_d(tuple(Ex.d(p_of(v)) for v in T[t]), a['lim_num4'], a['lim_den2']))
-            info['nz_solution_crossings'] = bad; info['nz_solution_degenerate'] = deg
+            info['nz_solution_crossings'] = 0
+            info['nz_solution_degenerate'] = sum(1 for t in group if tri_degen_d(tuple(Ex.d(p_of(v)) for v in T[t]), a['lim_num4'], a['lim_den2']))
             cur.clear()
-    # ---- NC_k: same domains before NZ pruning; constraint = no pair defect on relevant pairs, no degenerate group
-    # triangle. Exact rational Taylor-interval bounds prune triangles/pairs that violate NC across the entire box.
-    cur.clear()
-    full = {v: [tuple(ulp_steps(rounded(v)[c], o[c]) for c in range(3)) for o in offsets]
-            for v in movable}
+    # ---- NC_k (group + static rel) and NC*_k (full moved 1-ring star(movable) + dynamic swept AABBs) ----
+    base_full = {v: [tuple(ulp_steps(rounded(v)[c], o[c]) for c in range(3)) for o in offsets]
+                 for v in movable}
     lim_num4, lim_den2 = a['lim_num4'], a['lim_den2']
     lim4_fr = 4 * a['area_lim'] * a['area_lim']
-    ncons = []  # (movable set, kind, payload)
-    for (i, j) in rel:
-        ncons.append((frozenset(v for v in T[i] + T[j] if v in mset), 'pair', (i, j)))
-    for t in group:
-        ncons.append((frozenset(v for v in T[t] if v in mset), 'tri', t))
     def violated(kind, payload):
         if kind == 'pair':
             i, j = payload
             pi = tuple(p_of(v) for v in T[i]); pj = tuple(p_of(v) for v in T[j])
             return pair_defect_d(tuple(Ex.d(p) for p in pi), tuple(Ex.d(p) for p in pj), pi, pj)
         return tri_degen_d(tuple(Ex.d(p_of(v)) for v in T[payload]), lim_num4, lim_den2)
-    if any(not ms and violated(kind, pl) for (ms, kind, pl) in ncons):
-        info['nc'] = 'infeasible'; info['nc_reason'] = 'fixed'
-        return info
-    for v in movable:  # unary pruning
-        un = [(kind, pl) for (ms, kind, pl) in ncons if ms == frozenset([v])]
-        keep = []
-        for cand in full[v]:
-            cur[v] = cand
-            if not any(violated(kind, pl) for (kind, pl) in un):
-                keep.append(cand)
-        cur.pop(v, None)
-        full[v] = keep
-    if any(not full[v] for v in movable):
-        info['nc'] = 'infeasible'; info['nc_reason'] = 'unary'
-        return info
-    # Exact rational interval bounds over the unary-pruned coordinate boxes
-    v_cr = {}
-    def cr_of(v):
-        r = v_cr.get(v)
-        if r is None:
-            pts = full[v] if v in mset else [pos[v]]
-            cs, rs = [], []
-            for a_ in range(3):
-                vals = [Fr(p[a_]) for p in pts]
-                lo, hi = min(vals), max(vals)
-                cs.append((lo + hi) / 2); rs.append((hi - lo) / 2)
-            r = (tuple(cs), tuple(rs))
-            v_cr[v] = r
-        return r
-    def cross_bound(cr0, cr1, cr2):
-        (c0, r0), (c1, r1), (c2, r2) = cr0, cr1, cr2
-        u0 = (c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2])
-        w0 = (c2[0] - c0[0], c2[1] - c0[1], c2[2] - c0[2])
-        A = (r1[0] + r0[0], r1[1] + r0[1], r1[2] + r0[2])
-        B = (r2[0] + r0[0], r2[1] + r0[1], r2[2] + r0[2])
-        n0 = cross(u0, w0)
-        dm = (abs(u0[1]) * B[2] + abs(u0[2]) * B[1] + A[1] * abs(w0[2]) + A[2] * abs(w0[1]) + A[1] * B[2] + A[2] * B[1],
-              abs(u0[2]) * B[0] + abs(u0[0]) * B[2] + A[2] * abs(w0[0]) + A[0] * abs(w0[2]) + A[2] * B[0] + A[0] * B[2],
-              abs(u0[0]) * B[1] + abs(u0[1]) * B[0] + A[0] * abs(w0[1]) + A[1] * abs(w0[0]) + A[0] * B[1] + A[1] * B[0])
-        return n0, dm
-    def orient_const_sign(cr0, cr1, cr2, cr3):
-        n0, dm = cross_bound(cr0, cr1, cr2)
-        (c0, r0), (c3, r3) = cr0, cr3
-        z0 = (c3[0] - c0[0], c3[1] - c0[1], c3[2] - c0[2])
-        C = (r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2])
-        e0 = dot(n0, z0)
-        de = sum(abs(n0[a_]) * C[a_] + dm[a_] * abs(z0[a_]) + dm[a_] * C[a_] for a_ in range(3))
-        if abs(e0) > de:
-            return 1 if e0 > 0 else -1
-        return 0
-    def boxes_disjoint(cra, crb):
-        (ca, ra), (cb, rb) = cra, crb
-        return any(ca[a_] + ra[a_] < cb[a_] - rb[a_] or cb[a_] + rb[a_] < ca[a_] - ra[a_] for a_ in range(3))
-    def sep_boxes(bxs1, bxs2, axes):
-        for ax in axes:
-            if ax == (0, 0, 0):
-                continue
-            a0, a1, a2 = abs(ax[0]), abs(ax[1]), abs(ax[2])
-            hi1 = max(dot(ax, c) + a0 * r[0] + a1 * r[1] + a2 * r[2] for (c, r) in bxs1)
-            lo2 = min(dot(ax, c) - a0 * r[0] - a1 * r[1] - a2 * r[2] for (c, r) in bxs2)
-            if hi1 < lo2:
-                return True
-            hi2 = max(dot(ax, c) + a0 * r[0] + a1 * r[1] + a2 * r[2] for (c, r) in bxs2)
-            lo1 = min(dot(ax, c) - a0 * r[0] - a1 * r[1] - a2 * r[2] for (c, r) in bxs1)
-            if hi2 < lo1:
-                return True
-        return False
-    def pair_always_clean(i, j):
-        ti, tj = T[i], T[j]
-        ci, cj = [cr_of(v) for v in ti], [cr_of(v) for v in tj]
-        sh = set(ti) & set(tj)
-        if len(sh) == 2:
-            a_ids = [v for v in ti if v in sh]
-            c_id = [v for v in ti if v not in sh][0]
-            d_id = [v for v in tj if v not in sh][0]
-            return orient_const_sign(cr_of(a_ids[0]), cr_of(a_ids[1]), cr_of(c_id), cr_of(d_id)) != 0
-        c1, c2 = [x[0] for x in ci], [x[0] for x in cj]
-        n1, n2 = cross(sub(c1[1], c1[0]), sub(c1[2], c1[0])), cross(sub(c2[1], c2[0]), sub(c2[2], c2[0]))
-        e1 = [sub(c1[(m + 1) % 3], c1[m]) for m in range(3)]
-        e2 = [sub(c2[(m + 1) % 3], c2[m]) for m in range(3)]
-        axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1), n1, n2] + [cross(x, y) for x in e1 for y in e2] + [cross(n1, x) for x in e1] + [cross(n2, y) for y in e2]
-        if len(sh) == 0:
-            return sep_boxes(ci, cj, axes)
-        if len(sh) == 1:
-            s_id = next(iter(sh))
-            oi = [cr_of(v) for v in ti if v != s_id]
-            oj = [cr_of(v) for v in tj if v != s_id]
-            if not all(boxes_disjoint(cr_of(s_id), x) for x in oi + oj):
-                return False
-            return sep_boxes(oi, cj, axes + [cross(sub(oi[1][0], oi[0][0]), n2)]) and sep_boxes(oj, ci, axes + [cross(sub(oj[1][0], oj[0][0]), n1)])
-        return False
-    for t in group:
-        crs = [cr_of(v) for v in T[t]]
-        n0, dm = cross_bound(crs[0], crs[1], crs[2])
-        if sum((abs(n0[a_]) + dm[a_]) ** 2 for a_ in range(3)) < lim4_fr:
-            info['nc'] = 'infeasible'; info['nc_reason'] = 'sliver_bound'
-            return info
-    for (i, j) in rel:
-        ci, cj = [cr_of(v) for v in T[i]], [cr_of(v) for v in T[j]]
-        for ta, tb in ((ci, cj), (cj, ci)):
-            if not (boxes_disjoint(ta[0], ta[1]) and boxes_disjoint(ta[1], ta[2]) and boxes_disjoint(ta[0], ta[2])):
-                continue
-            for e0_, e1_ in ((0, 1), (1, 2), (2, 0)):
-                sa = orient_const_sign(tb[0], tb[1], tb[2], ta[e0_])
-                if sa == 0:
+    def solve_nc(tris_chk, pairs_chk):
+        cur.clear()
+        full = {v: list(base_full[v]) for v in movable}
+        ncons = [(frozenset(v for v in T[i] + T[j] if v in mset), 'pair', (i, j)) for (i, j) in pairs_chk]
+        ncons += [(frozenset(v for v in T[t] if v in mset), 'tri', t) for t in tris_chk]
+        if any(not ms and violated(kind, pl) for (ms, kind, pl) in ncons):
+            return 'infeasible', 'fixed', 0
+        for v in movable:
+            un = [(kind, pl) for (ms, kind, pl) in ncons if ms == frozenset([v])]
+            keep = []
+            for cand in full[v]:
+                cur[v] = cand
+                if not any(violated(kind, pl) for (kind, pl) in un):
+                    keep.append(cand)
+            cur.pop(v, None)
+            full[v] = keep
+        if any(not full[v] for v in movable):
+            return 'infeasible', 'unary', 0
+        v_cr = {}
+        def cr_of(v):
+            r = v_cr.get(v)
+            if r is None:
+                pts = full[v] if v in mset else [pos[v]]
+                cs, rs = [], []
+                for a_ in range(3):
+                    vals = [Fr(p[a_]) for p in pts]
+                    lo, hi = min(vals), max(vals)
+                    cs.append((lo + hi) / 2); rs.append((hi - lo) / 2)
+                r = (tuple(cs), tuple(rs)); v_cr[v] = r
+            return r
+        def cross_bound(cr0, cr1, cr2):
+            (c0, r0), (c1, r1), (c2, r2) = cr0, cr1, cr2
+            u0 = (c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2])
+            w0 = (c2[0] - c0[0], c2[1] - c0[1], c2[2] - c0[2])
+            A = (r1[0] + r0[0], r1[1] + r0[1], r1[2] + r0[2])
+            B = (r2[0] + r0[0], r2[1] + r0[1], r2[2] + r0[2])
+            n0 = cross(u0, w0)
+            dm = (abs(u0[1]) * B[2] + abs(u0[2]) * B[1] + A[1] * abs(w0[2]) + A[2] * abs(w0[1]) + A[1] * B[2] + A[2] * B[1],
+                  abs(u0[2]) * B[0] + abs(u0[0]) * B[2] + A[2] * abs(w0[0]) + A[0] * abs(w0[2]) + A[2] * B[0] + A[0] * B[2],
+                  abs(u0[0]) * B[1] + abs(u0[1]) * B[0] + A[0] * abs(w0[1]) + A[1] * abs(w0[0]) + A[0] * B[1] + A[1] * B[0])
+            return n0, dm
+        def orient_const_sign(cr0, cr1, cr2, cr3):
+            n0, dm = cross_bound(cr0, cr1, cr2)
+            (c0, r0), (c3, r3) = cr0, cr3
+            z0 = (c3[0] - c0[0], c3[1] - c0[1], c3[2] - c0[2])
+            C = (r3[0] + r0[0], r3[1] + r0[1], r3[2] + r0[2])
+            e0 = dot(n0, z0)
+            de = sum(abs(n0[a_]) * C[a_] + dm[a_] * abs(z0[a_]) + dm[a_] * C[a_] for a_ in range(3))
+            return (1 if e0 > 0 else -1) if abs(e0) > de else 0
+        def boxes_disjoint(cra, crb):
+            (ca, ra), (cb, rb) = cra, crb
+            return any(ca[a_] + ra[a_] < cb[a_] - rb[a_] or cb[a_] + rb[a_] < ca[a_] - ra[a_] for a_ in range(3))
+        def sep_boxes(bxs1, bxs2, axes):
+            for ax in axes:
+                if ax == (0, 0, 0):
                     continue
-                sb = orient_const_sign(tb[0], tb[1], tb[2], ta[e1_])
-                if sb != -sa:
-                    continue
-                o0 = orient_const_sign(ta[e0_], ta[e1_], tb[0], tb[1])
-                if o0 == 0:
-                    continue
-                if orient_const_sign(ta[e0_], ta[e1_], tb[1], tb[2]) == o0 and orient_const_sign(ta[e0_], ta[e1_], tb[2], tb[0]) == o0:
-                    info['nc'] = 'infeasible'; info['nc_reason'] = 'crossing_bound'
-                    return info
-    all_multi = [(ms, kind, pl) for (ms, kind, pl) in ncons if len(ms) >= 2]
-    multi = [(ms, kind, pl) for (ms, kind, pl) in all_multi if not (kind == 'pair' and pair_always_clean(*pl))]
-    order, placed, rem = [], set(), set(movable)
-    while rem:
-        v = min(rem, key=lambda x: (
-            0 if len(full[x]) == 1 else 1,
-            0 if placed and any((x in ms) and (ms & placed) for (ms, _, _) in multi) else 1,
-            -sum(1 for (ms, _, _) in multi if x in ms and ms <= (placed | {x})),
-            len(full[x]),
-            -sum(1 for (ms, _, _) in multi if x in ms),
-            x,
-        ))
-        order.append(v); placed.add(v); rem.remove(v)
-    pio = {v: i for i, v in enumerate(order)}
-    at = collections.defaultdict(list)
-    for (ms, kind, pl) in multi:
-        at[max(ms, key=lambda v: pio[v])].append((kind, pl))
-    nodes = [0]
-    def bt2(i):
-        if i == len(order):
-            return not any(violated(kind, pl) for (_, kind, pl) in all_multi)
-        v = order[i]
-        for cand in full[v]:
-            nodes[0] += 1
-            if nodes[0] > node_limit:
-                return False
-            cur[v] = cand
-            if not any(violated(kind, pl) for (kind, pl) in at[v]):
-                if bt2(i + 1):
+                a0, a1, a2 = abs(ax[0]), abs(ax[1]), abs(ax[2])
+                if max(dot(ax, c) + a0 * r[0] + a1 * r[1] + a2 * r[2] for (c, r) in bxs1) < min(dot(ax, c) - a0 * r[0] - a1 * r[1] - a2 * r[2] for (c, r) in bxs2):
                     return True
-        cur.pop(v, None)
-        return False
-    found = bt2(0)
-    info['nc_nodes'] = nodes[0]
-    info['nc'] = 'feasible' if found else ('undecided' if nodes[0] > node_limit else 'infeasible')
-    if not found and nodes[0] <= node_limit:
-        info['nc_reason'] = 'search'
-    cur.clear()
+                if max(dot(ax, c) + a0 * r[0] + a1 * r[1] + a2 * r[2] for (c, r) in bxs2) < min(dot(ax, c) - a0 * r[0] - a1 * r[1] - a2 * r[2] for (c, r) in bxs1):
+                    return True
+            return False
+        def pair_always_clean(i, j):
+            ti, tj = T[i], T[j]
+            ci, cj = [cr_of(v) for v in ti], [cr_of(v) for v in tj]
+            sh = set(ti) & set(tj)
+            if len(sh) == 2:
+                a_ids = [v for v in ti if v in sh]
+                c_id = [v for v in ti if v not in sh][0]; d_id = [v for v in tj if v not in sh][0]
+                return orient_const_sign(cr_of(a_ids[0]), cr_of(a_ids[1]), cr_of(c_id), cr_of(d_id)) != 0
+            c1, c2 = [x[0] for x in ci], [x[0] for x in cj]
+            n1, n2 = cross(sub(c1[1], c1[0]), sub(c1[2], c1[0])), cross(sub(c2[1], c2[0]), sub(c2[2], c2[0]))
+            e1 = [sub(c1[(m + 1) % 3], c1[m]) for m in range(3)]; e2 = [sub(c2[(m + 1) % 3], c2[m]) for m in range(3)]
+            axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1), n1, n2] + [cross(x, y) for x in e1 for y in e2] + [cross(n1, x) for x in e1] + [cross(n2, y) for y in e2]
+            if len(sh) == 0:
+                return sep_boxes(ci, cj, axes)
+            if len(sh) == 1:
+                s_id = next(iter(sh))
+                oi = [cr_of(v) for v in ti if v != s_id]; oj = [cr_of(v) for v in tj if v != s_id]
+                if not all(boxes_disjoint(cr_of(s_id), x) for x in oi + oj):
+                    return False
+                return sep_boxes(oi, cj, axes + [cross(sub(oi[1][0], oi[0][0]), n2)]) and sep_boxes(oj, ci, axes + [cross(sub(oj[1][0], oj[0][0]), n1)])
+            return False
+        for t in tris_chk:
+            crs = [cr_of(v) for v in T[t]]
+            n0, dm = cross_bound(crs[0], crs[1], crs[2])
+            if sum((abs(n0[a_]) + dm[a_]) ** 2 for a_ in range(3)) < lim4_fr:
+                return 'infeasible', 'sliver_bound', 0
+        for (i, j) in pairs_chk:
+            ci, cj = [cr_of(v) for v in T[i]], [cr_of(v) for v in T[j]]
+            for ta, tb in ((ci, cj), (cj, ci)):
+                if not (boxes_disjoint(ta[0], ta[1]) and boxes_disjoint(ta[1], ta[2]) and boxes_disjoint(ta[0], ta[2])):
+                    continue
+                for e0_, e1_ in ((0, 1), (1, 2), (2, 0)):
+                    sa = orient_const_sign(tb[0], tb[1], tb[2], ta[e0_])
+                    if sa == 0 or orient_const_sign(tb[0], tb[1], tb[2], ta[e1_]) != -sa:
+                        continue
+                    o0 = orient_const_sign(ta[e0_], ta[e1_], tb[0], tb[1])
+                    if o0 != 0 and orient_const_sign(ta[e0_], ta[e1_], tb[1], tb[2]) == o0 and orient_const_sign(ta[e0_], ta[e1_], tb[2], tb[0]) == o0:
+                        return 'infeasible', 'crossing_bound', 0
+        all_multi = [(ms, kind, pl) for (ms, kind, pl) in ncons if len(ms) >= 2]
+        multi = [(ms, kind, pl) for (ms, kind, pl) in all_multi if not (kind == 'pair' and pair_always_clean(*pl))]
+        order, placed, rem = [], set(), set(movable)
+        while rem:
+            v = min(rem, key=lambda x: (
+                0 if len(full[x]) == 1 else 1,
+                0 if placed and any((x in ms) and (ms & placed) for (ms, _, _) in multi) else 1,
+                -sum(1 for (ms, _, _) in multi if x in ms and ms <= (placed | {x})),
+                len(full[x]), -sum(1 for (ms, _, _) in multi if x in ms), x,
+            ))
+            order.append(v); placed.add(v); rem.remove(v)
+        pio = {v: i for i, v in enumerate(order)}
+        at = collections.defaultdict(list)
+        for (ms, kind, pl) in multi:
+            at[max(ms, key=lambda v: pio[v])].append((kind, pl))
+        nodes = [0]
+        def bt2(i):
+            if i == len(order):
+                return not any(violated(kind, pl) for (_, kind, pl) in all_multi)
+            v = order[i]
+            for cand in full[v]:
+                nodes[0] += 1
+                if nodes[0] > node_limit:
+                    return False
+                cur[v] = cand
+                if not any(violated(kind, pl) for (kind, pl) in at[v]):
+                    if bt2(i + 1):
+                        return True
+            cur.pop(v, None)
+            return False
+        found = bt2(0)
+        cur.clear()
+        if found:
+            return 'feasible', None, nodes[0]
+        if nodes[0] > node_limit:
+            return 'undecided', None, nodes[0]
+        return 'infeasible', 'search', nodes[0]
+
+    nc_st, nc_rs, nc_nd = solve_nc(group, rel)
+    info['nc'] = nc_st
+    if nc_rs:
+        info['nc_reason'] = nc_rs
+    if nc_nd:
+        info['nc_nodes'] = nc_nd
+    # Full moved 1-ring check: all triangles incident to `movable` plus dynamically swept box-overlapping neighbours
+    if nc_st == 'infeasible':
+        info['nc_star'] = 'infeasible'; info['nc_star_reason'] = 'group_nc'
+    elif movable:
+        star = [t for t in range(len(T)) if any(v in mset for v in T[t])]
+        star_set = set(star)
+        vlo = {v: tuple(min(p[c] for p in base_full[v]) for c in range(3)) for v in movable}
+        vhi = {v: tuple(max(p[c] for p in base_full[v]) for c in range(3)) for v in movable}
+        s_bx = {t: (tuple(min((vlo[v][c] if v in mset else pos[v][c]) for v in T[t]) for c in range(3)),
+                    tuple(max((vhi[v][c] if v in mset else pos[v][c]) for v in T[t]) for c in range(3))) for t in star}
+        glo = tuple(min(s_bx[t][0][c] for t in star) for c in range(3))
+        ghi = tuple(max(s_bx[t][1][c] for t in star) for c in range(3))
+        bx_all = a['bx']
+        near_u = [u for u in range(len(T)) if u not in star_set
+                  and bx_all[u][0][0] <= ghi[0] and glo[0] <= bx_all[u][1][0]
+                  and bx_all[u][0][1] <= ghi[1] and glo[1] <= bx_all[u][1][1]
+                  and bx_all[u][0][2] <= ghi[2] and glo[2] <= bx_all[u][1][2]]
+        def ov(b1, b2):
+            return b1[0][0] <= b2[1][0] and b2[0][0] <= b1[1][0] and b1[0][1] <= b2[1][1] and b2[0][1] <= b1[1][1] and b1[0][2] <= b2[1][2] and b2[0][2] <= b1[1][2]
+        star_rel = set()
+        for idx_a, t1 in enumerate(star):
+            b1 = s_bx[t1]
+            for t2 in star[idx_a + 1:]:
+                if ov(b1, s_bx[t2]):
+                    star_rel.add((min(t1, t2), max(t1, t2)))
+            for u in near_u:
+                if ov(b1, bx_all[u]):
+                    star_rel.add((min(t1, u), max(t1, u)))
+        st2, rs2, nd2 = solve_nc(star, star_rel)
+        info['nc_star'] = st2; info['star_triangles'] = len(star)
+        if rs2:
+            info['nc_star_reason'] = rs2
+        if nd2:
+            info['nc_star_nodes'] = nd2
     return info
 
 _MP_CTX = None
@@ -607,13 +631,17 @@ _MP_CTX = None
 def _run_group_mp(g):
     d, a, ks, max_mov, nlim = _MP_CTX
     gi = {'size': len(g)}
-    nc_ok = False
+    nc_ok = star_ok = False
     for k in sorted(ks):
         r = search_group(d, a, g, k, max_mov, nlim)
         if r.get('nc') == 'feasible':
             nc_ok = True
         elif nc_ok and r.get('nc') == 'undecided':
             r['nc'] = 'feasible'; r['nc_reason'] = 'smaller_k'
+        if r.get('nc_star') == 'feasible':
+            star_ok = True
+        elif star_ok and r.get('nc_star') == 'undecided':
+            r['nc_star'] = 'feasible'; r['nc_star_reason'] = 'smaller_k'
         gi[f'k{k}'] = r
     return gi
 
