@@ -365,7 +365,6 @@ namespace LigniteDesktop
         public const double BeltMaxGradeDeg = 16.0;
 
         static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
-        /// <summary> the point at arc length <paramref name="arc"/> back from the last point of the polyline; false if the polyline is not longer than that </summary>
         /// <summary> how many samples before the last one lie within <paramref name="arc"/> (path length) of the end </summary>
         internal static int SamplesInsidePad(List<Vector2> pts, double arc)
         {
@@ -373,6 +372,7 @@ namespace LigniteDesktop
             for (int i = pts.Count - 1; i > 0; --i) { acc += Vector2.Distance(pts[i], pts[i - 1]); if (acc < arc && i - 1 > 0) ++c; else break; }
             return c;
         }
+        /// <summary> the point at arc length <paramref name="arc"/> back from the last point of the polyline; false if the polyline is not longer than that </summary>
         internal static bool PointAtArcFromEnd(List<Vector2> pts, double arc, out Vector2 p)
         {
             p = default;
