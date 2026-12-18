@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests.LigniteStress
             string msg = coord.BuildAndStart(store, net, 3, 2, opts);
             Assert.True(coord.IsActive, msg);
             { var sb = new System.Text.StringBuilder("machines: "); foreach (var e in coord.Excavators) sb.Append($"E({e.Pos.X - store.PlanningOriginX0():F4},{e.Pos.Y - store.PlanningOriginY0():F4}) "); foreach (var sp in coord.Spreaders) sb.Append($"S({sp.agent.Pos.X - store.PlanningOriginX0():F1},{sp.agent.Pos.Y - store.PlanningOriginY0():F1}) "); _out.WriteLine(sb.ToString()); }
-            { var sb = new System.Text.StringBuilder("stations/phase: "); foreach (var e in coord.Excavators) sb.Append($"[{e.Stations?.Count} st, phase {e.Phase}, z {e.Z:F1}, terraces {e.TerraceCount}] "); _out.WriteLine(sb.ToString()); }
+            { var sb = new System.Text.StringBuilder("stations/phase: "); foreach (var e in coord.Excavators) { var s0 = e.Stations[0]; var sl = e.Stations[e.Stations.Count - 1]; sb.Append($"[{e.Stations.Count} st, pos ({e.Pos.X:F0},{e.Pos.Y:F0}) z {e.Z:F1}, first pivot ({s0.Pivot.X:F0},{s0.Pivot.Y:F0}) zp {store.SampleHeight(s0.Pivot.X, s0.Pivot.Y):F1}, last pivot ({sl.Pivot.X:F0},{sl.Pivot.Y:F0}) zp {store.SampleHeight(sl.Pivot.X, sl.Pivot.Y):F1}, crest {e.StationCrestZ:F1} floor {e.ActiveTerraceFloorZ:F1} terraces {e.TerraceCount}] "); } _out.WriteLine(sb.ToString()); }
             float stepDt = 0.016667f * 40f;
             int steps = (int)Math.Round(hours * 3600.0 / stepDt);
             for (int i = 0; i < steps; ++i) coord.Step(stepDt, 0f, store, net, out _);
@@ -134,6 +134,11 @@ namespace geometry3Sharp.Tests.LigniteStress
             { var so = Layout(src, 10, 10, 0, 0, src.ZRef); var sn = Layout(src, 10, 10, 0, 0, src.ZRef); sn.PlanningOriginX = 0; sn.PlanningOriginY = 0; sn.PlanningSmoothTraceRadiusM = 100;
               foreach (var sd in new[] { new System.Numerics.Vector2(2850.357f, 6096.469f), new System.Numerics.Vector2(7088.354f, 1505.7247f), new System.Numerics.Vector2(7726.876f, 2636.232f) }) {
                 var lo = AutoMineCoordinator.TraceContourLine(so, sd, 450f, 80f); var ln = AutoMineCoordinator.TraceContourLine(sn, sd, 450f, 80f);
+                foreach (var (nm, ln_) in new[] { ("old", lo), ("new", ln) }) {
+                    var dirW = ln_[^1] - ln_[0]; var rt = System.Numerics.Vector2.Normalize(new System.Numerics.Vector2(dirW.Y, -dirW.X)); var mid = ln_[ln_.Count / 2];
+                    var d0 = ln_[1] - ln_[0]; var rt0 = System.Numerics.Vector2.Normalize(new System.Numerics.Vector2(d0.Y, -d0.X));
+                    _out.WriteLine($"FACE {nm} seed {sd}: faceRight(mid,end-start dir) {so.SampleHeight(mid.X + rt.X * 60f, mid.Y + rt.Y * 60f) >= so.SampleHeight(mid.X - rt.X * 60f, mid.Y - rt.Y * 60f)}  faceRight(at seed, first segment) {so.SampleHeight(ln_[0].X + rt0.X * 60f, ln_[0].Y + rt0.Y * 60f) >= so.SampleHeight(ln_[0].X - rt0.X * 60f, ln_[0].Y - rt0.Y * 60f)}  z right/left of seed {so.SampleHeight(ln_[0].X + rt0.X * 60f, ln_[0].Y + rt0.Y * 60f):F0}/{so.SampleHeight(ln_[0].X - rt0.X * 60f, ln_[0].Y - rt0.Y * 60f):F0}");
+                }
                 _out.WriteLine("LINE seed " + sd + " old: " + string.Join(" ", lo.Select(p => $"({p.X:F0},{p.Y:F0},{so.SampleHeight(p.X, p.Y):F0})")) + " | new: " + string.Join(" ", ln.Select(p => $"({p.X:F0},{p.Y:F0},{so.SampleHeight(p.X, p.Y):F0})")));
               } }
             foreach (double radius in new[] { 0.0, 50.0, 100.0, 150.0 }) {
