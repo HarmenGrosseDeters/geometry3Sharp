@@ -1581,6 +1581,21 @@ namespace gs
             return lost;
         }
 
+        // the state of the stages that an earlier apply_core left, so that the next one starts as the first did (what reset_apply_state does for a cluster
+        // instance, without the outputs the final check and Apply() still need)
+        void reset_for_retry()
+        {
+            lostFarRejected = false;
+            inputSolid = null;
+            inputSolidOf = null;
+            lostPartCheckedInput = null;
+            lostPartCheckedMesh = null;
+            lostPartCheckedStamp = 0;
+            rawReferenceMesh = rawReferenceFor = null;
+            if (applyCache != null)
+                applyCache = new RepairApplyCache();
+        }
+
         bool retry_wrap_coarser()
         {
             string reason = ResultReason;
@@ -1593,6 +1608,7 @@ namespace gs
                         break;
                     wrapAlphaScale = factor;
                     Mesh = original;
+                    reset_for_retry();
                     reset_outputs_keeping_attempt();
                     bool again = apply_core();
                     if (again && UsedAlphaWrap && lostPartInput != null && final_lost_part(lostPartInput, Mesh) == false) {
@@ -1603,6 +1619,7 @@ namespace gs
                 }
                 wrapAlphaScale = 1;
                 Mesh = original;
+                reset_for_retry();
                 reset_outputs_keeping_attempt();
                 apply_core();
                 ResultReason = reason;
