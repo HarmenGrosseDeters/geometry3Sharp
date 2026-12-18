@@ -1,18 +1,22 @@
 # Sign-preserving rounding of a stuck group (#1047, lane P1)
 
 Lane P1 of [#1047](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1047), 2026-12-18. Research note only: no
-library change. Pre-registration: #1047 comment `7823941114`; census and P-L2 controls: comments `7814385489`,
-`7817911042` (`NEAR_COPLANAR_ROUNDING_DESIGN.md` on PR #3001) and `7823619327`. Probe tools: branch
-`claude/p1-sign-preserving-probe`, commit `a294e27` (draft PR
+library change. Pre-registration: #1047 comment `7823941114`; census, P-L2 controls and headline summary: comments
+`7814385489`, `7817911042` (`NEAR_COPLANAR_ROUNDING_DESIGN.md` on PR #3001), `7823619327` and `7840157270`. Probe tools:
+branch `claude/p1-sign-preserving-probe`, commit `a294e27` (draft PR
 [#3058](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3058), never merged), atop P-L2 spike head
-`d1b5bd2a3ef6b392cc1feae298927ec8cf00bff6` (`claude/project-thread-j5evzx-signpotential`). Inputs and dumps stay local.
+`d1b5bd2a3ef6b392cc1feae298927ec8cf00bff6` (`claude/project-thread-j5evzx-signpotential`).
 
-**Answer in short.** No. Keeping all signs (`SP_k`) fails on three fixed-corner planes (Lemma 1). Keeping non-zero signs
-(`NZ_k`) holds in `4 / 69` `NZ_4`-decided stuck groups (`5.8 %`, H-P1) and `0 / 69` avoid degenerates, failing against
-moved *environment* vertices (`pinned_by_fixed = 0`). A scaled sandwich fails `NC_k` for `k <= 4` with escape `k = s + 1`
-(C2), and `1`-step Steiner splits fail (H-Z2 **killed**). Real groups split into exact-sliver / deep-crossing groups
-(`NC_4` infeasible) and `26 / 61` `42327` groups passing `NC_1` (`6 / 61` full 1-ring `NC*_1`, `16 / 26` clashing on the
-drifted 1-ring), all failing `NZ_4` — explaining why `S`-veto (P-L2) stalls (E2b, H-Z3).
+**Data provenance.** Mesh inputs, `BOOLCMP_P1_DUMP` state dumps and the E1/E2 detail dumps (`.jsonl` logs behind sample
+counts, timings, scaled-sandwich cell counts, canary hash pairs, flip totals and section 3.5 table counts) are local
+only and are not in the repository; the probe scripts and commands below reproduce them.
+
+**Answer in short.** No. Keeping all signs (`SP_k`) fails on three fixed planes (Lemma 1). Keeping non-zero signs (`NZ_k`)
+holds in `4 / 69` `NZ_4`-decided groups (`5.8 %`, H-P1) and `0 / 69` avoid degenerates, failing on moved *environment*
+vertices (`pinned_by_fixed = 0`). A scaled sandwich fails `NC_k` (`k <= 4`, escape `k = s + 1`, C2) and `1`-step Steiner
+splits fail (H-Z2 **killed**). Real groups split into exact-sliver / deep-crossing groups (`NC_4` infeasible) and `26 / 61`
+`42327` groups passing `NC_1` (`27 / 61` at `k <= 2`; `6 / 61` full 1-ring `NC*_1`, `16 / 26` clashing on the drifted
+1-ring), all failing `NZ_4` — explaining why `S`-veto (P-L2) stalls (E2b, H-Z3).
 
 ## 1. Question and definitions
 
@@ -42,8 +46,9 @@ vertices stay at their post-repair doubles (section 6).
 - **C2 (non-local escape).** Valid exact `1`-movable-vertex configurations exist where `NZ_k` fails for all `k`, `NC_k`
   fails for `k <= 4`, and minimum escape scales linearly with wall extent (*section 3.3*).
 - **C3 (real groups).** `NZ_4` holds in `< 20 %` of `NZ_4`-decided (`<= 24`-movable) stuck groups (`4 / 69 = 5.8 %`,
-  H-P1), and `0 / 69` satisfy `NZ_4` and `NC_4`; on `42327` (`61` `<= 24`-movable groups), `NC_1` holds on `>= 26 / 61`
-  (`27` incl. `NC*_1`) and full 1-ring `NC*_1` holds on `>= 6 / 61`, all failing `NZ_4` (*section 3.5*).
+  H-P1), and `0 / 69` satisfy `NZ_4` and `NC_4`; on `42327` (`61` `<= 24`-movable groups), `NC_k` holds on `26 / 61` at
+  `k = 1` and `27 / 61` at `k <= 2` (and `k = 4`; `+ 1` further `NC_k`-undecided group certified via `NC*_1`, `28 / 61`),
+  while full 1-ring `NC*_1` holds on `>= 6 / 61`, all failing `NZ_4` (*section 3.5*).
 - **C4 (single-vertex traps).** With two movable vertices, nearest rounding can be a strict local minimum of `S` under
   all single-vertex moves in `box_1` while a joint `box_1` move gives `S = 0` and zero crossings (*section 3.4*).
 
@@ -144,10 +149,11 @@ sliver, `2` collinear; `K = 0` cap-stopped `113 / 113`) and `107554` `12 / 12` (
 | `slab_252_61` diff, `K=0` | `3` (`0`) | `1`* | `2` (`2`/`0`) | `0` | `0/3/0` | `0` / `3` (`3+0`) / `0` | `0/3/0` |
 
 *\*Every `NZ_4`-feasible group is `NC_4`-infeasible by `sliver_bound` (exact Taylor-interval area bound), so `0 / 69`
-pass `NZ_4 + NC_4`. †`42327` `NZ_4` search at `2M` nodes (`107554` at `200k`). ‡`19` direct at `50k` nodes + `8` from
-`k <= 2` (+ `1`, group `24`, via `NC*_1`); `NC_1` `24` inf = `13` `sliver_bound` + `7` `crossing_bound` + `4` `search`.
-§`NC*_1` `47` inf = `24` `group_nc` + `23` clashing with drifted 1-ring (`18` unary, `3` sliver, `1` crossing, `1`
-search; `16 / 26` `NC_1` hits); `NC*_4` is `6 / 45 / 10`. **H-P1 confirmed** (`4 / 69 = 5.8 % < 20 %`).*
+pass `NZ_4 + NC_4`. †`42327` `NZ_4` search at `2M` nodes (`107554` at `200k`). ‡`27 / 61` `NC_k`-feasible at `k <= 2`
+and `k = 4` (`19` direct at `k = 4` at `50k` nodes + `8` from `k <= 2`; `+ 1` `NC_k`-undecided group, `24`, certified at
+`k = 1` via `NC*_1`, `28 / 61`); `NC_1` `24` inf = `13` `sliver_bound` + `7` `crossing_bound` + `4` `search`. §`NC*_1`
+`47` inf = `24` `group_nc` + `23` clashing with drifted 1-ring (`18` unary, `3` sliver, `1` crossing, `1` search;
+`16 / 26` `NC_1` hits); `NC*_4` is `6 / 45 / 10`. **H-P1 confirmed** (`4 / 69 = 5.8 % < 20 %`).*
 
 ## 4. Prior art (full texts read; papers only)
 
@@ -185,7 +191,8 @@ finer grid, or non-local motion; cf. [SNAP_ROUNDING_3D_GUARANTEE_2026-11.md](SNA
 |---|---|
 | Box bound `k <= 4` ulps | accepted; `sandwich_scaled` shows escape `k = s + 1` grows with wall extent |
 | Non-group vertices fixed at post-repair doubles (`16 / 26` `NC_1` hits clash on drifted 1-ring; joint group + 1-ring move untested) | **open** (weakest point of the local infeasibility count) |
-| `NZ` stricter than `NC` / `NC*` | addressed (`26 / 61` `NC_1`, `6 / 61` `NC*_1` feasible vs `0 / 61` `NZ+NC` on `42327`) |
+| `NZ` stricter than `NC` / `NC*` | addressed (`26 / 61` `NC_1`, `27 / 61` at `k <= 2`, `6 / 61` `NC*_1` feasible vs `0 / 61` `NZ+NC` on `42327`) |
+| Detail dumps (`BOOLCMP_P1_DUMP` JSON, E1/E2 `.jsonl` outputs) local-only and not in repo | accepted; probe scripts and commands on `a294e27`, headline figures in #1047 comment `7840157270` |
 | Small `n` (`3` survey chunks, `2` stuck Thingi models) | accepted; establishes causes and counterexamples, not corpus rates |
 | Degenerate area threshold (`1e-12 * D^2`) vs exact collinearity | addressed (`E2b`: `151 / 151` exact, `0` rounding-made) |
 | Fixed-wall pinning absent post-repair | addressed (`pinned_by_fixed = 0`; environment coupling + `sliver_bound`) |
