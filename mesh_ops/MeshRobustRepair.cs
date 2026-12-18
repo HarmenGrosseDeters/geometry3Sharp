@@ -1586,6 +1586,17 @@ namespace gs
 
         // the state of the stages that an earlier apply_core left, so that the next one starts as the first did (what reset_apply_state does for a cluster
         // instance, without the outputs the final check and Apply() still need)
+        // a fresh copy of the first attempt's input (the repair works on Mesh in place), taken the way the first attempt took it
+        void set_retry_input(DMesh3 original, bool wasGiven)
+        {
+            Mesh = new DMesh3(original);
+            applyCache?.CopyMeshEntries(original, Mesh);
+            if (wasGiven) {
+                givenFor = Mesh;
+                givenStamp = Mesh.ShapeTimestamp;
+            }
+        }
+
         void reset_for_retry()
         {
             lostFarRejected = false;
@@ -1603,6 +1614,7 @@ namespace gs
         {
             ProbeRetryTrace.Add(probe_state("first"));
             string reason = ResultReason;
+            bool wasGiven = coreInputWasGiven;
             DMesh3 original = coreInput;       // (apply_core's copy of its input: every attempt starts from it, as the first one did)
             if (original == null)
                 return false;
@@ -1611,7 +1623,7 @@ namespace gs
                     if (CancelF())
                         break;
                     wrapAlphaScale = factor;
-                    Mesh = original;
+                    set_retry_input(original, wasGiven);
                     reset_for_retry();
                     reset_outputs_keeping_attempt();
                     bool again = apply_core();
@@ -1623,7 +1635,7 @@ namespace gs
                     }
                 }
                 wrapAlphaScale = 1;
-                Mesh = original;
+                set_retry_input(original, wasGiven);
                 reset_for_retry();
                 reset_outputs_keeping_attempt();
                 apply_core();
@@ -1766,6 +1778,7 @@ namespace gs
             DMesh3 input = new DMesh3(Mesh);
             applyCache?.CopyMeshEntries(Mesh, input);
             coreInput = input;
+            coreInputWasGiven = givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp;
             // the input's solid for the volume checks and the fallbacks: an oriented, welded copy if the input is unwelded or its triangles
             // disagree in orientation (#1548), else the input itself
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
@@ -2283,6 +2296,7 @@ namespace gs
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
         DMesh3 givenWelded, givenFor;
+        bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
 
         internal static DMesh3 OrientedReference(DMesh3 input)
