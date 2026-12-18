@@ -40,8 +40,7 @@ def run_tool(name, input_path, V0, F0, mode, fraction, signed_d, h, workdir, tim
         return tools.ours(input_path, mode, fraction, out_path, timeout, "refine" if name == "ours-refine" else "plain")
     if name.startswith("openvdb"):
         in_g3m1 = os.path.join(workdir, "input.g3m1")
-        if not os.path.exists(in_g3m1):
-            oc.write_g3m1(in_g3m1, V0, F0)
+        oc.write_g3m1(in_g3m1, V0, F0)          # (always: a work directory can be shared by several meshes)
         return tools.openvdb(in_g3m1, signed_d, h / 2 if name.endswith("half") else h, out_path, timeout)
     if name.startswith("igl"):
         try:
