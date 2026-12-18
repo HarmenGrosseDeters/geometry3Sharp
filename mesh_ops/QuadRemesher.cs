@@ -25,7 +25,8 @@ namespace gs
         /// the extraction found no face (the target edge length is far above or far below the size of the mesh edges), or the input is
         /// closed and the extracted faces do not close up (a face was dropped; Result is then the open mesh, for diagnosis, and Error says so), or
         /// the extracted faces cover less than QuadRemesher.MinOpenCoverage of the input's total area (an open input, #2063; a closed one, #2227,
-        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so)
+        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so), or the input is closed and the closed
+        /// result does not match the input's Euler characteristic or connected-component count (#2535; Result is then those faces, and Error says so)
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
@@ -76,7 +77,9 @@ namespace gs
     /// whose run gives no face or a result with a boundary (eg the long triangles of a cap fan or of a Boolean result) is run once more on a copy
     /// refined by midpoint splits to edges of at most half the target. A supplied Field or Frames belongs to the input mesh and prevents the retry.
     /// If that run reports NoFaces on a closed input, use a finer mesh or leave both Field and Frames null to allow the retry. A closed input
-    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227). So Success on a closed input means a closed result over at least half of it.
+    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227)
+    /// or does not match the input's Euler characteristic or connected-component count (#2535). So Success on a closed input means a closed result
+    /// over at least half of it with the input's Euler characteristic and connected-component count.
     /// An open input (#2063) whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
     /// the same way (the run that covers more is kept); if the faces cover less than MinOpenCoverage of its total area, the status is NoFaces.
     /// So Success on an open input means faces over at least half of it (a small component may stay uncovered). An
@@ -338,10 +341,12 @@ namespace gs
         /// A closed input that is still refused after that run and after the hole fallback (QuadHoleFill) is run a last time on an isotropically
         /// remeshed copy (#2535; Remesher, edges of half the target, projected onto the input; the input's triangulation, long thin triangles of a
         /// CAD tessellation or a decimated mesh, is the usual cause of the refusal): the run is used if it closes as polygons and as triangles, has
-        /// the input's Euler characteristic and covers at least MinOpenCoverage of the input's area; otherwise nothing changes. A result that closed before is not
-        /// touched, bit for bit. Positions and the pure-quad repair then refer to the remeshed copy.
-        /// With the opt-in RetryFinerScales and RetryAdaptedEdge the input is run again after that, at finer targets and at an edge adapted to its wall
-        /// thickness (see there); the last resort is the adapted edge.
+        /// the input's Euler characteristic and connected-component count, and covers at least MinOpenCoverage of the input's area; otherwise nothing changes.
+        /// With the opt-in RetryFinerScales, RetryAdaptedEdge and RetryAlignCreases the input is run again after that when still refused (see there).
+        /// Finally, at the closed-input backstop, a closed result that covers less than MinOpenCoverage of the input's area (#2227) or does not match
+        /// the input's Euler characteristic or connected-component count (#2535; owner-decision output change from silent wrong-genus or split/dropped-component
+        /// Success to refusal, not retried) is refused as NoFaces with that mesh in Result. A result that closed with the input's topology and coverage before is not
+        /// touched, bit for bit. Positions and the pure-quad repair then refer to the remeshed copy when that tier was taken.
         /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -443,10 +448,10 @@ namespace gs
             // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; a one-entry
             // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once. At most three triangulations
             // per Compute: the first result, the refined one, and the first again when the refined one is not taken)
-            DPolyMesh judged = null; string judgedOpen = null;
+            DPolyMesh judged = null; string judgedOpen = null; int judgedEuler = 0;
             Func<DPolyMesh, string> openOf = r => {
                 if (r == null) return null;
-                if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r); }
+                if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r, out judgedEuler); }
                 return judgedOpen;
             };
             if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
@@ -526,17 +531,23 @@ namespace gs
             // and an open input whose faces cover less than MinOpenCoverage of its total area (#2063; not per component: a small component, eg
             // a scan's debris island or a narrow strip below the lattice size, may stay uncovered while the rest is remeshed)
             // (#2227: and a closed input whose closed result covers less than MinOpenCoverage of its area, eg with whole components or parts of
-            // the input missing; a Success of a closed input is closed here, by the backstop)
+            // the input missing; #2535: or whose Euler characteristic or connected-component count differs from the input's; a Success of a closed input is closed here, by the backstop)
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
-                Coverage(Result, caller, out double cover);
+                Coverage(Result, caller, out double cover, out int callerComps);
                 // (the crease ladder also takes a closed input whose result is refused for its coverage: no other tier runs for it)
                 if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && TryAlignCreasesLadder(caller, openOf)) {
                     if (Result != null) openOf(Result);
-                    Coverage(Result, caller, out cover);
+                    Coverage(Result, caller, out cover, out callerComps);
                 }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
+                string topo = ReferenceEquals(Result, judged)
+                    ? TopologyRefusal(Result, caller, judgedEuler, callerComps)
+                    : TopologyRefusal(Result, caller, PolyMeshMetrics.Compute(Result).EulerCharacteristic, callerComps);
+                if (topo != null)
+                    return Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces have the wrong topology ("
+                        + topo + ", " + Result.FaceCount + " faces); Result is those faces");
             }
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && !closed) {
                 // (the first run's total where it was measured and kept; with a given Field or Frames it was not)
@@ -573,8 +584,16 @@ namespace gs
         /// </summary>
         internal static string OpenReason(DPolyMesh r)
         {
+            return OpenReason(r, out int _);
+        }
+
+        internal static string OpenReason(DPolyMesh r, out int euler)
+        {
+            euler = 0;
             if (r == null) return null;
-            int boundary = PolyMeshMetrics.Compute(r).BoundaryVertices;
+            PolyMeshMetrics pm = PolyMeshMetrics.Compute(r);
+            euler = pm.EulerCharacteristic;
+            int boundary = pm.BoundaryVertices;
             if (boundary > 0) return boundary + " boundary vertices";
             var skipped = new List<int>();
             DMesh3 tris = r.ToDMesh3(out int[] _, skipped);
@@ -616,11 +635,18 @@ namespace gs
         /// </summary>
         internal static double Coverage(DPolyMesh r, DMesh3 mesh, out double total)
         {
+            return Coverage(r, mesh, out total, out int _);
+        }
+
+        internal static double Coverage(DPolyMesh r, DMesh3 mesh, out double total, out int inputComponents)
+        {
             total = 0;
+            inputComponents = 0;
             if (r == null) return 0;
             var mcc = new MeshConnectedComponents(mesh);
             mcc.FindConnectedT();
             int nc = mcc.Count;
+            inputComponents = nc;
             if (nc == 0) return 0;
             var compOf = new int[mesh.MaxTriangleID];
             var meshArea = new double[nc];
@@ -869,16 +895,126 @@ namespace gs
 
 
         /// <summary>
+        /// Euler characteristic of the triangles of mesh (counting only vertices incident to at least one edge, matching PolyMeshMetrics.EulerCharacteristic).
+        /// </summary>
+        internal static int UsedEulerCharacteristic(DMesh3 mesh)
+        {
+            int usedVertices = 0;
+            foreach (int v in mesh.VertexIndices())
+                if (mesh.GetVtxEdgeCount(v) > 0) ++usedVertices;
+            return usedVertices - mesh.EdgeCount + mesh.TriangleCount;
+        }
+
+        /// <summary> Edge-connected triangle component count of mesh (via MeshConnectedComponents.FindConnectedT). </summary>
+        internal static int ConnectedComponentCount(DMesh3 mesh)
+        {
+            var mcc = new MeshConnectedComponents(mesh);
+            mcc.FindConnectedT();
+            return mcc.Count;
+        }
+
+        /// <summary>
+        /// Edge-connected face component count of a polygon mesh (skipping faces with fewer than 3 vertices or invalid/duplicate vertex ids,
+        /// matching PolyMeshMetrics.Compute). Purely combinatorial, O(vertices + faces), deterministic and scale-invariant.
+        /// </summary>
+        internal static int ConnectedComponentCount(DPolyMesh mesh)
+        {
+            if (mesh == null || mesh.FaceCount == 0) return 0;
+            int nf = mesh.FaceCount, nv = mesh.VertexCount;
+            var faceVerts = new int[nf][];
+            var edgeFaces = new Dictionary<long, List<int>>(Math.Min(nf, int.MaxValue / 2) * 2, EdgeKeyComparer.Instance);
+            var vertexStamp = new int[nv];
+            for (int f = 0; f < nf; ++f) {
+                int[] fv = mesh.GetFace(f);
+                if (fv.Length < 3) continue;
+                bool ok = true;
+                int stamp = f + 1;
+                foreach (int v in fv) {
+                    if (v < 0 || v >= nv || vertexStamp[v] == stamp) { ok = false; break; }
+                    vertexStamp[v] = stamp;
+                }
+                if (!ok) continue;
+                faceVerts[f] = fv;
+                for (int k = 0; k < fv.Length; ++k) {
+                    int a = fv[k], b = fv[(k + 1) % fv.Length];
+                    long key = a < b ? (long)a * nv + b : (long)b * nv + a;
+                    List<int> list;
+                    if (!edgeFaces.TryGetValue(key, out list)) {
+                        list = new List<int>(2);
+                        edgeFaces[key] = list;
+                    }
+                    list.Add(f);
+                }
+            }
+            var visited = new bool[nf];
+            var stack = new Stack<int>();
+            int components = 0;
+            for (int seed = 0; seed < nf; ++seed) {
+                if (visited[seed] || faceVerts[seed] == null) continue;
+                ++components;
+                visited[seed] = true;
+                stack.Push(seed);
+                while (stack.Count > 0) {
+                    int f = stack.Pop();
+                    int[] fv = faceVerts[f];
+                    for (int k = 0; k < fv.Length; ++k) {
+                        int a = fv[k], b = fv[(k + 1) % fv.Length];
+                        long key = a < b ? (long)a * nv + b : (long)b * nv + a;
+                        List<int> list = edgeFaces[key];
+                        if (list.Count == 0) continue;
+                        foreach (int nb in list) {
+                            if (!visited[nb]) {
+                                visited[nb] = true;
+                                stack.Push(nb);
+                            }
+                        }
+                        // every face incident to this edge is now visited, so clearing keeps total work O(V + F) even on k-way non-manifold edges
+                        list.Clear();
+                    }
+                }
+            }
+            return components;
+        }
+
+        /// <summary>
+        /// Why the closed result does not match the closed input's topology, or null if both Euler characteristic and edge-connected
+        /// component count match (#2535). Pure integer topological invariants (no tolerance).
+        /// </summary>
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller)
+        {
+            if (result == null || result.FaceCount == 0) return "no result";
+            return TopologyRefusal(result, caller, PolyMeshMetrics.Compute(result).EulerCharacteristic);
+        }
+
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller, int resultEuler)
+        {
+            return TopologyRefusal(result, caller, resultEuler, -1);
+        }
+
+        internal static string TopologyRefusal(DPolyMesh result, DMesh3 caller, int resultEuler, int expectedComps)
+        {
+            if (result == null || result.FaceCount == 0) return "no result";
+            int expectedEuler = UsedEulerCharacteristic(caller);
+            if (resultEuler != expectedEuler)
+                return "Euler characteristic " + resultEuler + " instead of " + expectedEuler;
+            int comps = ConnectedComponentCount(result);
+            if (expectedComps < 0) expectedComps = ConnectedComponentCount(caller);
+            if (comps != expectedComps)
+                return comps + " connected components instead of " + expectedComps;
+            return null;
+        }
+
+        /// <summary>
         /// Why the run on the remeshed copy is not taken, null if it is: no result, an open result (open: OpenReason of the polygons and their
-        /// triangles), the Euler characteristic of the result is not the closed input's (a thin handle lost or a part added), or the faces cover
-        /// less than MinOpenCoverage of the input's area (measured on the input, not on the copy)
+        /// triangles), the Euler characteristic or connected-component count of the result is not the closed input's (a thin handle lost, a
+        /// component dropped, or a part split/added), or the faces cover less than MinOpenCoverage of the input's area (measured on the input, not on the copy)
         /// </summary>
         internal static string RemeshedRefusal(DPolyMesh result, DMesh3 caller, string open)
         {
             if (result == null || result.FaceCount == 0) return "no result";
             if (open != null) return "open: " + open;
-            int euler = PolyMeshMetrics.Compute(result).EulerCharacteristic, expected = caller.VertexCount - caller.EdgeCount + caller.TriangleCount;
-            if (euler != expected) return "Euler characteristic " + euler + " instead of " + expected;
+            string topo = TopologyRefusal(result, caller);
+            if (topo != null) return topo;
             Coverage(result, caller, out double cover);
             if (!CoversEnough(cover)) return "coverage " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
             return null;
