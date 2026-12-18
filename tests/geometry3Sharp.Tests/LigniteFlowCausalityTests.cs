@@ -248,7 +248,7 @@ namespace geometry3Sharp.Tests
 
             // a void opens at the discharge point: the buffered spoil is placed and the books close with zero deviation
             Vector2 tip = spreader.DischargeTip;
-            store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 120.0, 10.0, 40.0, 1.5, out _);
+            store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 120.0, 10.0, 40.0, 1.5, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
             for (int i = 0; i < 3000 && spreader.PendingBankM3 > 25.0; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _);
             rep = MassBalanceReport.Build(store, net, new[] { spreader });
             Assert.True(spreader.PlacedLooseM3 > 1000.0, "placed " + spreader.PlacedLooseM3);

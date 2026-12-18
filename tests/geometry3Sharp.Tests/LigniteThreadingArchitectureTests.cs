@@ -396,14 +396,14 @@ namespace g3.Tests
             var dumpZone = new List<Vector2> { new Vector2(220f, 120f), new Vector2(780f, 120f), new Vector2(780f, 260f), new Vector2(220f, 260f) };
 
             var storeSerial = MakeBenchedTerrain(upperHeightM: 24.0, faceSlopeDeg: 35.0);
-            storeSerial.DigMode = DigMode.ExactBoolean;
+            storeSerial.DigMode = DigMode.ExactBoolean; storeSerial.UndercutGuard = false;   // the belts of this synthetic bench scene lie in the cut zone; the test compares serial and parallel cuts, not the belt rule (#3060)
             var netSerial = new ConveyorNetwork();
             var coordSerial = new AutoMineCoordinator { ParallelExcavatorCuts = false };
             coordSerial.Flow = new FlowModelOptions { Interlocks = false, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
             coordSerial.BuildAndStart(storeSerial, netSerial, excavatorCount: 2, spreaderCount: 1, baseOpts: opts, excZone: excZone, dumpZone: dumpZone);
 
             var storePar = MakeBenchedTerrain(upperHeightM: 24.0, faceSlopeDeg: 35.0);
-            storePar.DigMode = DigMode.ExactBoolean;
+            storePar.DigMode = DigMode.ExactBoolean; storePar.UndercutGuard = false;
             var netPar = new ConveyorNetwork();
             var coordPar = new AutoMineCoordinator { ParallelExcavatorCuts = true };
             coordPar.Flow = new FlowModelOptions { Interlocks = false, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 };
