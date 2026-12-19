@@ -616,6 +616,22 @@ namespace geometry3Sharp.Tests
             Assert.True(CompareDotExactOracle(subA, subB, subDir) > 0);
             Assert.Equal(subA, hSubProd.Support(subDir));
 
+            // M15c killer: nonzero subnormal-product SupportIndex where p != 0.0 (so p == 0.0 alone misses it).
+            double e538 = ExactPoint3.ScaleB(1.0, -538);
+            var subNzA = new Vector3d(5.0 * e538, 5.0 * e538, 0.0);
+            var subNzB = new Vector3d(11.0 * e538, 0.0, 0.0);
+            var subNzDir = new Vector3d(ExactPoint3.ScaleB(1.0, -537), ExactPoint3.ScaleB(1.0, -537), 1.0);
+            var hSubNz = new ConvexHull3(new[] {
+                subNzA, subNzB,
+                new Vector3d(0, 0, -1), new Vector3d(-1, 0, -1),
+                new Vector3d(0, -1, -1), new Vector3d(-1, -1, -1)
+            });
+            Assert.True(hSubNz.Compute());
+            Assert.Contains(subNzA, hSubNz.HullVertices);
+            Assert.Contains(subNzB, hSubNz.HullVertices);
+            Assert.True(CompareDotExactOracle(subNzB, subNzA, subNzDir) > 0);
+            Assert.Equal(subNzB, hSubNz.Support(subNzDir));
+
             // Exception paths on uncomputed hull and non-finite inputs.
             var uncomputed = new ConvexHull3(cube);
             Assert.Throws<InvalidOperationException>(() => uncomputed.PointLocation(Vector3d.Zero));
@@ -1319,6 +1335,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(ConvexHull3.HullStatus.Success, eg.Status);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(h.Result, true));
 
+                // Every hull vertex must be an input point.
+                var inputSet = new HashSet<Vector3d>(pts);
+                foreach (Vector3d hv in h.HullVertices)
+                    Assert.Contains(hv, inputSet);
+
                 // Strict exact facet oracle: containment, planarity, and strict convexity.
                 foreach (int[] f in h.HullFacets) {
                     Assert.True(f.Length >= 3);
@@ -1366,11 +1387,42 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(2, h.HullVertices.Length - triEdges.Count + h.HullTriangles.Length);
 
                 var facetEdges = new HashSet<long>();
-                foreach (int[] f in h.HullFacets) {
-                    for (int k = 0; k < f.Length; ++k)
-                        facetEdges.Add(EdgeKey(f[k], f[(k + 1) % f.Length]));
+                var facetHalfEdges = new Dictionary<long, int>();
+                for (int fi = 0; fi < h.HullFacets.Length; ++fi) {
+                    int[] f = h.HullFacets[fi];
+                    for (int k = 0; k < f.Length; ++k) {
+                        int u = f[k];
+                        int v = f[(k + 1) % f.Length];
+                        facetEdges.Add(EdgeKey(u, v));
+                        long hk = ((long)u << 32) | (uint)v;
+                        Assert.False(facetHalfEdges.ContainsKey(hk));
+                        facetHalfEdges[hk] = fi;
+                    }
                 }
                 Assert.Equal(2, h.HullVertices.Length - facetEdges.Count + h.HullFacets.Length);
+
+                // Closed opposite facet half-edges and no two adjacent facets coplanar.
+                foreach (KeyValuePair<long, int> kv in facetHalfEdges) {
+                    int u = (int)(kv.Key >> 32);
+                    int v = (int)(kv.Key & 0xFFFFFFFFL);
+                    long revKey = ((long)v << 32) | (uint)u;
+                    Assert.True(facetHalfEdges.TryGetValue(revKey, out int fj));
+                    int fi = kv.Value;
+                    Assert.NotEqual(fi, fj);
+                    int[] f = h.HullFacets[fi];
+                    int[] g = h.HullFacets[fj];
+                    Vector3d a = h.HullVertices[f[0]];
+                    Vector3d b = h.HullVertices[f[1]];
+                    Vector3d c = h.HullVertices[f[2]];
+                    bool strictlyBehind = false;
+                    for (int k = 0; k < g.Length; ++k) {
+                        if (ExactPredicates.Orient3d(a, b, c, h.HullVertices[g[k]]) < 0) {
+                            strictlyBehind = true;
+                            break;
+                        }
+                    }
+                    Assert.True(strictlyBehind);
+                }
 
                 // Grid path matches double path identically.
                 Assert.Equal(h.HullTriangles, eg.Triangles);
