@@ -128,6 +128,14 @@ namespace gs
         /// <summary> minimum volume IoU of the repaired mesh with the input's winding number solid (0 = no volume checks, also not CheckLostComponents nor the lost part checks) </summary>
         public double MinVolumeIoU = 0.99;
         /// <summary>
+        /// Opt-in (0 = off, the default; #2427): for an input that is not winding-closed (an open surface), the volume check also
+        /// accepts a result whose sign-agnostic occupied space (|winding number| at least 1/2) has an IoU of at least this value with
+        /// the input's own sign-agnostic occupied space, when the check against the oriented solid (MinVolumeIoU) refuses it. The
+        /// oriented solid of an open input depends on how its patches are oriented; the exact result of such an input then differs from
+        /// it by its orientation choice, not by lost space. Between 0 and MinVolumeIoU makes sense (eg 0.95); only with MinVolumeIoU &gt; 0.
+        /// </summary>
+        public double OpenInputMinOccupiedIoU = 0;
+        /// <summary>
         /// Opt-in (false, the default; #2919): the volume checks of the whole input judge the result against the input itself (its oriented copy; which stage's mesh is the reference after a sheet capping is not pinned by a test), not against
         /// the library's reading of it (welded within a hundredth of the shortest edge, then with the nonzero union of nested shells). The
         /// reading drops duplicate and collapsing triangles and merges redundant shells, which the check then counts as lost space when the
@@ -2399,13 +2407,32 @@ namespace gs
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
             if (MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
-                return VolumeDiffers;
+            {
+                // (opt-in, open inputs only: the occupied space, whatever the patch orientation)
+                double iouOccupied = double.NaN;
+                if (OpenInputMinOccupiedIoU > 0 && inputSolid.WindingClosed == false
+                    && MeshRepairMetrics.VolumeIoUAtLeast(input_occupied_solid(input), resultSolid, OpenInputMinOccupiedIoU, out iouOccupied, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget))
+                    iou = iouOccupied;
+                else
+                    return VolumeDiffers;
+            }
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside) > 0)
                 return PartsLost;
             return "";
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
+        MeshRepairMetrics.SolidReference inputOccupied;
+        DMesh3 inputOccupiedOf;
+        // the sign-agnostic solid of the input (OpenInputMinOccupiedIoU), once per input
+        MeshRepairMetrics.SolidReference input_occupied_solid(DMesh3 input)
+        {
+            if (inputOccupied == null || inputOccupiedOf != input) {
+                inputOccupied = MeshRepairMetrics.SolidReference.Occupied(WithoutFlatSheets(input));
+                inputOccupiedOf = input;
+            }
+            return inputOccupied;
+        }
         // RawInputReference: the input copy of the apply_core() attempt (after CapCurvedSheets) and its solid, and the reference it replaces in the checks
         DMesh3 rawReferenceMesh, rawReferenceFor;
         MeshRepairMetrics.SolidReference rawReferenceSolid;

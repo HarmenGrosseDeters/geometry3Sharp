@@ -1059,6 +1059,18 @@ namespace gs
             {
                 return new SolidReference(mesh, false);
             }
+            /// <summary>
+            /// the occupied space of mesh as it is: |winding number| above 1/2, whatever the orientation of its patches (an open input of
+            /// inconsistently oriented patches has negative winding in part of its space). For OpenInputMinOccupiedIoU (#2427).
+            /// </summary>
+            internal static SolidReference Occupied(DMesh3 mesh)
+            {
+                if (mesh.TriangleCount == 0)
+                    return new SolidReference(mesh, (p) => false);
+                var t = new DMeshAABBTree3(mesh, true);
+                t.FastWindingNumber(Vector3d.Zero);    // cache before parallel use
+                return new SolidReference(mesh, (p) => Math.Abs(t.FastWindingNumber(p)) > 0.5);
+            }
             /// <summary> mesh (its components) with a given inside test (for tests) </summary>
             internal SolidReference(DMesh3 mesh, Func<Vector3d, bool> inside)
             {
