@@ -96,10 +96,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("no result", QuadRemesher.TopologyRefusal(null, sphere));
             Assert.Equal("no result", QuadRemesher.TopologyRefusal(new DPolyMesh(), sphere));
 
-            // Wrong genus with same component count (chi 2 vs -2, C = 1 — mirrors 79241)
+            // Wrong genus with same component count: both higher (chi 2 vs -2, mirrors 79241) and lower (added handle: chi 0 vs 2, chi -2 vs 0 — kills D2)
             string wrongGenus = QuadRemesher.TopologyRefusal(ToPolyMesh(sphere), genus2);
             Assert.NotNull(wrongGenus);
             Assert.StartsWith("Euler characteristic 2 instead of -2", wrongGenus);
+
+            string lowerEuler1 = QuadRemesher.TopologyRefusal(ToPolyMesh(torus), sphere);
+            Assert.NotNull(lowerEuler1);
+            Assert.StartsWith("Euler characteristic 0 instead of 2", lowerEuler1);
+
+            string lowerEuler2 = QuadRemesher.TopologyRefusal(ToPolyMesh(genus2), torus);
+            Assert.NotNull(lowerEuler2);
+            Assert.StartsWith("Euler characteristic -2 instead of 0", lowerEuler2);
 
             // Split component with cancelling Euler sum (output = sphere + genus-2 => chi = 0, C = 2 vs torus chi = 0, C = 1)
             DMesh3 splitMesh = new DMesh3(genus2);
@@ -166,6 +174,36 @@ namespace geometry3Sharp.Tests
                 book.AppendTriangle(0, 1, vi);
             }
             Assert.Equal(1, QuadRemesher.ConnectedComponentCount(book));
+        }
+
+        [Fact]
+        public void RetryFinerScales_RejectsWrongTopologyFinerRun()
+        {
+            // Torus refused at default scale, closes at a finer scale; probe substitutes a wrong-genus closed cube before TryFinerRun judges it (kills mutant G4).
+            DMesh3 torus = Torus(1.0, 0.3, 32, 8, Vector3d.Zero);
+            double edge = 0.2 * torus.GetBounds().DiagonalLength;
+            Assert.Equal(QuadRemeshStatus.NoFaces, new QuadRemesher(new DMesh3(torus)) { TargetEdgeLength = edge }.Compute());
+
+            var wrongCube = new DPolyMesh();
+            for (int i = 0; i < 8; ++i) wrongCube.AppendVertex(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            foreach (int[] f in new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } })
+                wrongCube.AppendFace(f, 0);
+
+            int probed = 0;
+            var q = new QuadRemesher(new DMesh3(torus)) {
+                TargetEdgeLength = edge,
+                RetryFinerScales = true,
+                FinerRunProbe = (second, _) => {
+                    if (second.Status == QuadRemeshStatus.Success) {
+                        ++probed;
+                        second.Result = wrongCube;
+                    }
+                }
+            };
+            Assert.Equal(QuadRemeshStatus.NoFaces, q.Compute());
+            Assert.True(probed > 0, "FinerRunProbe must observe a successful finer run");
+            Assert.Equal(1.0, q.FinerScale);
+            Assert.False(ReferenceEquals(q.Result, wrongCube), "TryFinerRun must reject the wrong-topology result instead of adopting it");
         }
     }
 }

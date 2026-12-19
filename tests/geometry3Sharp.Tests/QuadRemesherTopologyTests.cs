@@ -211,6 +211,62 @@ namespace geometry3Sharp.Tests
             Assert.Contains("1 connected components instead of 2", why);
         }
 
+        [Theory]
+        [InlineData(true, false, false)]
+        [InlineData(false, true, false)]
+        [InlineData(false, false, true)]
+        [InlineData(true, true, true)]
+        public void DefaultPath_WithRetryOptionsEnabled_StillRefusesWrongTopology(bool finer, bool adapted, bool alignCreases)
+        {
+            // Opt-in retry tiers must not disable or bypass the closed-output topology backstop (kills mutant F).
+            var qGenus = new QuadRemesher(SphereWithMicroPinhole()) {
+                TargetEdgeLength = 0.15,
+                RetryFinerScales = finer,
+                RetryAdaptedEdge = adapted,
+                RetryAlignCreases = alignCreases
+            };
+            Assert.Equal(QuadRemeshStatus.NoFaces, qGenus.Compute());
+            Assert.NotNull(qGenus.Result);
+            Assert.Contains("Euler characteristic 2 instead of 0", qGenus.Error);
+
+            var qComp = new QuadRemesher(SpherePlusTinyTorus()) {
+                TargetEdgeLength = 0.25,
+                RetryFinerScales = finer,
+                RetryAdaptedEdge = adapted,
+                RetryAlignCreases = alignCreases
+            };
+            Assert.Equal(QuadRemeshStatus.NoFaces, qComp.Compute());
+            Assert.NotNull(qComp.Result);
+            Assert.Contains("connected components", qComp.Error);
+        }
+
+        [Fact]
+        public void RemeshedRefusal_AndQuadHoleFill_RefuseLowerOutputEulerThanInput()
+        {
+            // Output Euler strictly lower than input Euler (e.g. added handle: torus chi = 0 vs sphere chi = 2; kills mutant D2: != mutated to >).
+            DMesh3 sphereInput = Sphere(1.0, Vector3d.Zero, n: 2);
+            DMesh3 torusTri = Torus(1.0, 0.3, 16, 8, Vector3d.Zero);
+            var closedTorus = new DPolyMesh();
+            var vmap = new Dictionary<int, int>();
+            foreach (int v in torusTri.VertexIndices()) vmap[v] = closedTorus.AppendVertex(torusTri.GetVertex(v));
+            foreach (int t in torusTri.TriangleIndices()) {
+                Index3i tv = torusTri.GetTriangle(t);
+                closedTorus.AppendTriangle(vmap[tv.a], vmap[tv.b], vmap[tv.c]);
+            }
+            Assert.Equal(0, PolyMeshMetrics.Compute(closedTorus).EulerCharacteristic);
+
+            string remRefusal = QuadRemesher.RemeshedRefusal(closedTorus, sphereInput, null);
+            Assert.NotNull(remRefusal);
+            Assert.Contains("Euler characteristic 0 instead of 2", remRefusal);
+
+            var openTorus = new DPolyMesh();
+            for (int v = 0; v < closedTorus.VertexCount; ++v) openTorus.AppendVertex(closedTorus.GetVertex(v));
+            for (int f = 1; f < closedTorus.FaceCount; ++f) openTorus.AppendFace(closedTorus.GetFace(f), 0);
+            DPolyMesh filled = QuadHoleFill.TryClose(openTorus, sphereInput, 6, out int _, out string why);
+            Assert.Null(filled);
+            Assert.Contains("Euler characteristic 0 instead of 2", why);
+        }
+
         [Fact]
         public void RemeshedRefusal_IgnoresIsolatedInputVertices()
         {
@@ -317,6 +373,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.NoFaces, qb.Compute());
             if (sim.IsExact || (qb.Result != null && QuadRemesher.OpenReason(qb.Result) == null))
                 Assert.Contains("connected components", qb.Error);
+            else
+                Assert.False(string.IsNullOrEmpty(qb.Error));
         }
     }
 }

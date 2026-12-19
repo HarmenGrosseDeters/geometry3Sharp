@@ -846,6 +846,9 @@ namespace gs
         /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
         internal Action<QuadRemesher> AdaptedRunProbe;
 
+        /// <summary> (tests) called with a run of RetryFinerScales and its scale factor before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, double> FinerRunProbe;
+
         /// <summary> (tests) how often AdaptedEdge ran on this thread: once per Compute() that reaches the last resort, never in the runs it makes itself </summary>
         [ThreadStatic] internal static int AdaptedEdgeCalls;
 
@@ -875,7 +878,7 @@ namespace gs
             return Math.Min(TargetEdgeLength, Math.Max(AdaptedEdgeFloor * copy.GetBounds().DiagonalLength, 2.0 * p05));
         }
 
-        /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
+        /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic and component count is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
         bool TryFinerRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             foreach (double scale in new[] { 0.85, 0.7 }) {
@@ -884,7 +887,9 @@ namespace gs
                 second.RetryFinerScales = false;     // (no further level)
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
                 second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
+                second.FinerRunProbe = null;
                 second.ComputeCore();
+                FinerRunProbe?.Invoke(second, scale);
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
                 FinerScale = scale;
