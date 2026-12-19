@@ -1,0 +1,131 @@
+# Exact 3D Convex Hull (`ConvexHull3`)
+
+Design note for PR 1 of the exact 3D Minkowski sum package ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077)).
+`g3.ConvexHull3` provides one shared, strictly additive, exact 3D convex hull in `comp_geom/` so that
+`ExactMeshMinkowskiSum`, future convex decomposition, and general callers reuse the same implementation
+rather than maintaining separate hulls.
+
+---
+
+## 1. Scope and Non-Goals
+
+- **In scope:** Public `g3.ConvexHull3` for `IReadOnlyList<Vector3d>` and `DMesh3`, internal exact-grid
+  entry point `ComputeExactGrid` for `ExactInt3` (`BigInteger` coordinates), exact volume, exact
+  point-in-hull classification, directional support queries, and exact closed-mesh convexity testing
+  (`IsClosedMeshConvex`).
+- **Non-goals:** Changing `ConvexHull2`, migrating demo hulls (`ExcavatorWheelKinematics`),
+  or implementing 3D convex decomposition or Minkowski sums in this PR.
+
+---
+
+## 2. Public API Summary
+
+All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/ConvexHull3.ExactGrid.cs`).
+
+| Member | Purpose |
+|---|---|
+| `enum HullStatus` | `NotComputed`, `Success`, `InvalidInput`, `Degenerate`, `BudgetExceeded`, `Cancelled` |
+| `Points` / `SourceMesh` | Input point list or mesh (all mesh vertices validated finite; only triangle-referenced collected) |
+| `MergeCoplanarFaces` (default `true`) | Merge adjacent coplanar triangles into convex polygons and drop collinear boundary vertices |
+| `BuildMesh` (default `true`) | Populate `Result` with a closed outward-oriented `DMesh3` |
+| `MaxInputPoints` / `MaxOrient3dCalls` (`0` = unlimited) | Optional budgets; excess returns `BudgetExceeded` |
+| `Cancellation` | Cooperative `CancellationToken`; cancellation returns `Cancelled` |
+| `Compute()` / static `Compute(...)` | Instance returns `bool` and resets all output fields on reuse; statics return `DMesh3` or throw |
+| `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid` |
+| `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false) |
+| `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume |
+| `PointLocation(Vector3d)` | Exact `-1` (inside), `0` (boundary), or `+1` (outside) via `ExactPredicates.Orient3d` |
+| `SupportIndex(Vector3d)`, `Support(Vector3d)` | Index into `HullVertices` (smallest index on ties) and vertex maximizing `dir.Dot(v)` |
+| `IsClosedMeshConvex(DMesh3, ...)` | Exact check for closed, outward-oriented, manifold, positive-volume, convex polyhedral boundary |
+
+---
+
+## 3. Shared Generic Quickhull Architecture
+
+Both double-precision inputs (`DoubleKernel`) and arbitrary-precision integer-grid inputs (`GridIntKernel`)
+run the same private generic method `RunQuickhull<TKernel>` (Barber, Dobkin & Huhdanpaa 1996) specialized
+over `where TKernel : struct, IHullKernel`:
+
+1. **Canonical deduplication and sorting:** Inputs normalize `-0.0` to `+0.0`, sort lexicographically by
+   exact coordinate order `(x, y, z)`, and deduplicate keeping the smallest original index (or mesh `vid`).
+   This makes hull topology, facet order, vertex indices, and `Orient3dCalls` invariant under input
+   permutation.
+2. **Initial simplex selection:** `i0 = 0` and `i1 = n - 1` are exact distinct extremes after sorting.
+   `i2` maximizes the heuristic cross-product area squared subject to exact non-collinearity; `i3`
+   maximizes heuristic tetrahedron volume subject to exact `Orient3d(i0, i1, i2, i) != 0`. If no such
+   `i2` or `i3` exists, `Dimension` is reported as `0`, `1`, or `2` with `Status = Degenerate`.
+   If `Orient3d(i0, i1, i2, i3) > 0`, `i1` and `i2` are swapped so `i3` lies strictly behind outward CCW
+   face `(i0, i1, i2)`.
+3. **Conflict-list Quickhull loop:** Each active face stores strictly outside points (`Orient3d > 0`).
+   For each queued face, `PickFarthestPoint` chooses the farthest strictly outside apex (lowest canonical
+   index on ties), flood-fills all strictly visible faces via twin links, chains the boundary horizon into
+   one simple directed cycle starting at the smallest vertex index, builds cone faces `(u, v, apex)`, and
+   reassigns orphaned conflict points in sorted order to the first strictly visible cone face.
+4. **Coplanar facet merging and collinear removal:** When `MergeCoplanarFaces` is true, BFS across twin
+   edges groups connected coplanar faces using `kernel.Orient3d(seed.A, seed.B, seed.C, opp) == 0`
+   (always comparing against the seed triangle). Interior directed edges cancel to yield one simple CCW
+   boundary loop. An initial simplex vertex `refVert` in `{i0, i1, i2, i3}` strictly behind the seed plane
+   (`Orient3d < 0`) lets `Orient3d(prev, curr, next, refVert) == 0` identify collinear vertices exactly
+   without cross products or `BigInteger` in `DoubleKernel`.
+5. **Canonical output:** Surviving vertices are compacted in ascending canonical order. Each facet rotates
+   to start at its smallest compact vertex index and fan-triangulates `(v0, fk, fk+1)`. Both `HullFacets`
+   and `HullTriangles` (each rotated to its smallest index) are sorted lexicographically.
+
+---
+
+## 4. Exactness, Scaling, and Error Bounds
+
+- **Zero `BigInteger` in `DoubleKernel`:** `DoubleKernel` precomputes `eScale = max(e + BitLength(|m|))`
+  from `ExactPoint3.Decompose` and scales heuristic coordinates by `ExactPoint3.ScaleB(v, -eScale)`.
+  Every scaled coordinate satisfies `|s| < 1.0` (no overflow) and shifts identically under `2^k` scaling
+  of normal coordinates. All combinatorial decisions call `ExactPredicates.Orient3d` (and
+  `ExactPredicates.Orient2d` on `(x, y)`, `(y, z)`, `(z, x)` for collinearity) on the original unscaled
+  `Vector3d` coordinates, so extreme mixed exponents (even where scaled heuristics underflow to `0.0`)
+  keep exact signs.
+- **Exact volume:** `ComputeExactVolume` maps surviving hull vertices onto their common `2^eMin` integer
+  grid (shifted by `HullVertices[0]`), sums exact `ExactPoint3.Det3` signed volumes, scales by
+  `2^(3 * eMin) / 6`, reduces by gcd, and rounds once to `double` via `ExactPoint3.ToDouble`.
+- **Exact-grid core (`ConvexHull3.ExactGrid.cs`):** `ComputeExactGrid` accepts `ExactInt3`
+  (`BigInteger X, Y, Z`) and uses an exact 53-bit fast path to `ExactPredicates.Orient3d` when all four
+  points have `BitLength <= 53` on every coordinate, falling back to `ExactPoint3.Det3` (counted in
+  `BigIntCalls`) otherwise. It returns `ExactGridHull` with `LocalVertices`, `Triangles`, `Facets`,
+  `Volume6`, and `ExactPlaneKey` facet planes for downstream exact CSG and Minkowski code.
+- **Closed-mesh convexity (`IsClosedMeshConvex`):** Validates finiteness on all vertices, welds exact
+  duplicate coordinates, forbids duplicate identical triangles, checks manifold edge count `2` with
+  opposite orientations and `Orient3d <= 0` at every dihedral edge, verifies `vol6(M) > 0`, runs
+  `ConvexHull3` (`BuildMesh = false`), enforces exact `vol6(M) == vol6(H)`, and confirms every
+  non-degenerate triangle plane belongs to the hull's exact `ExactPlaneKey` set.
+
+---
+
+## 5. Complexity and Weakest Points
+
+- **Expected vs. worst-case cost:** Quickhull runs in `O(n log r)` expected time on well-distributed
+  inputs with `r` output vertices, but can reach `O(n^2)` in worst-case coplanar or nearly-degenerate
+  configurations where conflict lists stay large. Callers processing untrusted clouds should set
+  `MaxOrient3dCalls` and pass a `CancellationToken`.
+- **Linear point location:** `PointLocation` scans `HullFacets` linearly (`O(|F|)` exact `Orient3d`
+  calls per query) rather than building a Dobkin-Kirkpatrick hierarchy.
+- **Exact sliver facets:** Exact convex hulls of noisy float32 meshes can contain genuine
+  exact-nonzero sliver facets whose area falls below floating-point thresholds (such as
+  `NotCleanReason`'s `1e-12 * diag^2`).
+- **Determinism:** Single-threaded, zero `float`, zero libm, zero FMA, `EdgeKeyComparer.Instance` on
+  all `long` hash sets and dictionaries, and canonical sorting throughout.
+
+---
+
+## 6. Downstream Reuse
+
+- **`ExactMeshMinkowskiSum` (#3077):** Switches from its internal Quickhull to
+  `ConvexHull3.ComputeExactGrid` and `ConvexHull3.IsClosedMeshConvex` after this PR merges.
+- **Convex decomposition (planned):** Calls `ConvexHull3` directly on `Vector3d` / `DMesh3` and
+  `IsClosedMeshConvex` for exact hull construction and convexity tests.
+
+---
+
+## 7. References
+
+- C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*,
+  ACM Transactions on Mathematical Software 22(4), 469–483, 1996.
+- J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*,
+  Discrete & Computational Geometry 18(3), 305–363, 1997.

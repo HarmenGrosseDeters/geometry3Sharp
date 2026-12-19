@@ -1,0 +1,1374 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Threading;
+
+namespace g3
+{
+    /// <summary>
+    /// Exact 3D convex hull via Quickhull with conflict lists (Barber, Dobkin &amp; Huhdanpaa 1996)
+    /// and exact orientation predicates (Shewchuk 1997, <see cref="ExactPredicates"/>).
+    /// Produces a deterministic, closed, outward-oriented manifold hull with optional exact coplanar
+    /// facet merging and collinear boundary-vertex removal.
+    /// </summary>
+    public sealed partial class ConvexHull3
+    {
+        /// <summary>Outcome status of <see cref="Compute()"/>.</summary>
+        public enum HullStatus
+        {
+            /// <summary><see cref="Compute()"/> has not been called yet.</summary>
+            NotComputed = 0,
+            /// <summary>A full 3D convex hull with strictly positive volume was computed.</summary>
+            Success = 1,
+            /// <summary>Input was null, empty, had no triangles, or contained non-finite coordinates.</summary>
+            InvalidInput = 2,
+            /// <summary>Input had affine dimension 0, 1, or 2 (single point, collinear, or coplanar).</summary>
+            Degenerate = 3,
+            /// <summary>An input-size or predicate-call budget (<see cref="MaxInputPoints"/> or <see cref="MaxOrient3dCalls"/>) was exceeded.</summary>
+            BudgetExceeded = 4,
+            /// <summary>Execution was cancelled via <see cref="Cancellation"/>.</summary>
+            Cancelled = 5
+        }
+
+        /// <summary>Input point list (when constructed from points).</summary>
+        public IReadOnlyList<Vector3d> Points;
+
+        /// <summary>Input mesh (when constructed from a <see cref="DMesh3"/>).</summary>
+        public DMesh3 SourceMesh;
+
+        /// <summary>When true (default), merge adjacent coplanar hull triangles into convex polygonal facets and drop collinear boundary vertices.</summary>
+        public bool MergeCoplanarFaces = true;
+
+        /// <summary>When true (default), populate <see cref="Result"/> with a closed outward-oriented <see cref="DMesh3"/>.</summary>
+        public bool BuildMesh = true;
+
+        /// <summary>Optional cap on input points (0 = unlimited). For <see cref="SourceMesh"/>, counts triangle-referenced vertices.</summary>
+        public int MaxInputPoints = 0;
+
+        /// <summary>Optional cap on exact <c>Orient3d</c> calls (0 = unlimited).</summary>
+        public long MaxOrient3dCalls = 0;
+
+        /// <summary>Optional cooperative cancellation token checked during initial simplex search, Quickhull iterations, and facet merging.</summary>
+        public CancellationToken Cancellation = default(CancellationToken);
+
+        /// <summary>Status produced by the most recent <see cref="Compute()"/> call.</summary>
+        public HullStatus Status { get; private set; } = HullStatus.NotComputed;
+
+        /// <summary>Human-readable failure or degeneracy message when <see cref="Status"/> is not <see cref="HullStatus.Success"/>.</summary>
+        public string Error { get; private set; } = string.Empty;
+
+        /// <summary>Exact affine dimension of the input points (-1 if not computed or invalid, else 0, 1, 2, or 3).</summary>
+        public int Dimension { get; private set; } = -1;
+
+        /// <summary>Resulting closed outward-oriented hull mesh when <see cref="BuildMesh"/> is true and <see cref="Status"/> is <see cref="HullStatus.Success"/>.</summary>
+        public DMesh3 Result { get; private set; }
+
+        /// <summary>Canonical lexicographically sorted hull vertices (with <c>-0.0</c> normalized to <c>+0.0</c>).</summary>
+        public Vector3d[] HullVertices { get; private set; } = EmptyVectors;
+
+        /// <summary>Smallest original input index (or mesh vertex id for <see cref="SourceMesh"/>) corresponding to each entry of <see cref="HullVertices"/>.</summary>
+        public int[] HullVertexIndices { get; private set; } = EmptyInts;
+
+        /// <summary>Canonical outward-oriented triangles indexed into <see cref="HullVertices"/>.</summary>
+        public Index3i[] HullTriangles { get; private set; } = EmptyTris;
+
+        /// <summary>Canonical outward-oriented CCW polygonal facets (or 3-vertex triangles when <see cref="MergeCoplanarFaces"/> is false) indexed into <see cref="HullVertices"/>.</summary>
+        public int[][] HullFacets { get; private set; } = EmptyFacets;
+
+        /// <summary>Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>.</summary>
+        public double Volume { get; private set; }
+
+        /// <summary>Surface area summed over <see cref="HullTriangles"/> in double precision.</summary>
+        public double SurfaceArea { get; private set; }
+
+        /// <summary>Number of exact <c>Orient3d</c> evaluations performed during the most recent <see cref="Compute()"/> call.</summary>
+        public long Orient3dCalls { get; private set; }
+
+        /// <summary>Number of arbitrary-precision <see cref="BigInteger"/> fallback evaluations (always 0 for double-precision hulls).</summary>
+        public long BigIntFallbackCalls { get; private set; }
+
+        static readonly Vector3d[] EmptyVectors = new Vector3d[0];
+        static readonly int[] EmptyInts = new int[0];
+        static readonly Index3i[] EmptyTris = new Index3i[0];
+        static readonly int[][] EmptyFacets = new int[0][];
+
+        BigInteger exactVolNum = BigInteger.Zero;
+        BigInteger exactVolDen = BigInteger.One;
+        bool hasExactVolume;
+
+        /// <summary>Construct a 3D convex hull builder for a list of 3D points.</summary>
+        public ConvexHull3(IReadOnlyList<Vector3d> points)
+        {
+            Points = points;
+        }
+
+        /// <summary>Construct a 3D convex hull builder for the triangle-referenced vertices of a mesh. Finiteness is validated on all vertices of the mesh.</summary>
+        public ConvexHull3(DMesh3 mesh)
+        {
+            SourceMesh = mesh;
+        }
+
+        /// <summary>Compute and return the 3D convex hull mesh for <paramref name="points"/>, or throw <see cref="InvalidOperationException"/> if computation fails.</summary>
+        public static DMesh3 Compute(IReadOnlyList<Vector3d> points)
+        {
+            var hull = new ConvexHull3(points);
+            if (!hull.Compute())
+                throw new InvalidOperationException("ConvexHull3.Compute failed (" + hull.Status + "): " + hull.Error);
+            return hull.Result;
+        }
+
+        /// <summary>Compute and return the 3D convex hull mesh for <paramref name="mesh"/>, or throw <see cref="InvalidOperationException"/> if computation fails.</summary>
+        public static DMesh3 Compute(DMesh3 mesh)
+        {
+            var hull = new ConvexHull3(mesh);
+            if (!hull.Compute())
+                throw new InvalidOperationException("ConvexHull3.Compute failed (" + hull.Status + "): " + hull.Error);
+            return hull.Result;
+        }
+
+        /// <summary>
+        /// Execute exact 3D Quickhull on the configured <see cref="Points"/> or <see cref="SourceMesh"/>.
+        /// Safe to call repeatedly on the same instance; all previous output state is reset at the start of every call.
+        /// Returns true iff <see cref="Status"/> is <see cref="HullStatus.Success"/>.
+        /// </summary>
+        public bool Compute()
+        {
+            reset();
+            try {
+                Cancellation.ThrowIfCancellationRequested();
+
+                Vector3d[] uniquePts;
+                int[] uniqueOrigIdx;
+                if (SourceMesh != null) {
+                    if (Points != null)
+                        return fail(HullStatus.InvalidInput, "both Points and SourceMesh are set");
+                    if (!collectFromMesh(SourceMesh, out uniquePts, out uniqueOrigIdx, out HullStatus errStatus, out string errMsg))
+                        return fail(errStatus, errMsg);
+                } else {
+                    if (Points == null)
+                        return fail(HullStatus.InvalidInput, "Points is null");
+                    if (!collectFromPoints(Points, out uniquePts, out uniqueOrigIdx, out HullStatus errStatus, out string errMsg))
+                        return fail(errStatus, errMsg);
+                }
+
+                if (uniquePts.Length == 0)
+                    return fail(HullStatus.InvalidInput, "input has no vertices");
+
+                var kernel = new DoubleKernel(uniquePts, MaxOrient3dCalls, Cancellation);
+                try {
+                    RawHull raw = RunQuickhull(ref kernel, MergeCoplanarFaces, Cancellation);
+                    Orient3dCalls = kernel.Orient3dCalls;
+                    BigIntFallbackCalls = kernel.BigIntCalls;
+                    Dimension = raw.Dimension;
+
+                    if (raw.Dimension < 3) {
+                        Status = HullStatus.Degenerate;
+                        Error = "input points have affine dimension " + raw.Dimension + " (expected 3)";
+                        return false;
+                    }
+
+                    int vCount = raw.CompactToInput.Length;
+                    var hullVerts = new Vector3d[vCount];
+                    var hullOrigIdx = new int[vCount];
+                    for (int i = 0; i < vCount; ++i) {
+                        int ui = raw.CompactToInput[i];
+                        hullVerts[i] = uniquePts[ui];
+                        hullOrigIdx[i] = uniqueOrigIdx[ui];
+                    }
+
+                    HullVertices = hullVerts;
+                    HullVertexIndices = hullOrigIdx;
+                    HullTriangles = raw.Triangles;
+                    HullFacets = raw.Facets;
+
+                    computeExactVolumeAndArea(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen, out double area);
+                    hasExactVolume = true;
+                    Volume = ExactPoint3.ToDouble(exactVolNum, exactVolDen, 0);
+                    SurfaceArea = area;
+
+                    if (BuildMesh)
+                        Result = buildMeshFromArrays(hullVerts, raw.Triangles);
+
+                    Status = HullStatus.Success;
+                    return true;
+                } catch (OperationCanceledException) {
+                    Orient3dCalls = kernel.Orient3dCalls;
+                    BigIntFallbackCalls = kernel.BigIntCalls;
+                    return fail(HullStatus.Cancelled, "convex hull computation cancelled");
+                } catch (BudgetExceededException ex) {
+                    Orient3dCalls = kernel.Orient3dCalls;
+                    BigIntFallbackCalls = kernel.BigIntCalls;
+                    return fail(HullStatus.BudgetExceeded, ex.Message);
+                }
+            } catch (OperationCanceledException) {
+                return fail(HullStatus.Cancelled, "convex hull computation cancelled");
+            } catch (BudgetExceededException ex) {
+                return fail(HullStatus.BudgetExceeded, ex.Message);
+            }
+        }
+
+        /// <summary>Build and return a fresh closed outward-oriented <see cref="DMesh3"/> from the last successful hull, or null if <see cref="Status"/> is not <see cref="HullStatus.Success"/>.</summary>
+        public DMesh3 ToDMesh()
+        {
+            if (Status != HullStatus.Success)
+                return null;
+            return buildMeshFromArrays(HullVertices, HullTriangles);
+        }
+
+        /// <summary>
+        /// Output the exact reduced rational volume <c>numerator / denominator</c> (<c>denominator &gt; 0</c>, <c>gcd = 1</c>)
+        /// of the last successful hull. Returns false and outputs <c>0 / 1</c> if <see cref="Status"/> is not <see cref="HullStatus.Success"/>.
+        /// </summary>
+        public bool ComputeExactVolume(out BigInteger numerator, out BigInteger denominator)
+        {
+            if (Status != HullStatus.Success || !hasExactVolume) {
+                numerator = BigInteger.Zero;
+                denominator = BigInteger.One;
+                return false;
+            }
+            numerator = exactVolNum;
+            denominator = exactVolDen;
+            return true;
+        }
+
+        /// <summary>
+        /// Exact point-versus-hull classification: returns <c>-1</c> if strictly inside all hull faces,
+        /// <c>0</c> if on the boundary (coplanar with at least one face and behind/on all others),
+        /// or <c>+1</c> if strictly outside at least one face. Uses exact <see cref="ExactPredicates.Orient3d"/>.
+        /// </summary>
+        public int PointLocation(Vector3d p)
+        {
+            if (Status != HullStatus.Success)
+                throw new InvalidOperationException("ConvexHull3.PointLocation requires Status == Success (got " + Status + ")");
+            if (!isFinite(p.x) || !isFinite(p.y) || !isFinite(p.z))
+                throw new ArgumentException("ConvexHull3.PointLocation: point contains non-finite coordinates", nameof(p));
+            Vector3d pn = normalizeVector(p);
+            bool onBoundary = false;
+            for (int i = 0; i < HullFacets.Length; ++i) {
+                int[] f = HullFacets[i];
+                int s = ExactPredicates.Orient3d(HullVertices[f[0]], HullVertices[f[1]], HullVertices[f[2]], pn);
+                if (s > 0)
+                    return 1;
+                if (s == 0)
+                    onBoundary = true;
+            }
+            return onBoundary ? 0 : -1;
+        }
+
+        /// <summary>
+        /// Return the index into <see cref="HullVertices"/> (and <see cref="HullVertexIndices"/>) maximizing
+        /// <c>dir.Dot(HullVertices[i])</c>. Ties are broken deterministically by smallest index.
+        /// </summary>
+        public int SupportIndex(Vector3d dir)
+        {
+            if (Status != HullStatus.Success)
+                throw new InvalidOperationException("ConvexHull3.SupportIndex requires Status == Success (got " + Status + ")");
+            if (!isFinite(dir.x) || !isFinite(dir.y) || !isFinite(dir.z))
+                throw new ArgumentException("ConvexHull3.SupportIndex: direction contains non-finite coordinates", nameof(dir));
+            int bestIdx = 0;
+            double bestDot = HullVertices[0].x * dir.x + HullVertices[0].y * dir.y + HullVertices[0].z * dir.z;
+            for (int i = 1; i < HullVertices.Length; ++i) {
+                Vector3d v = HullVertices[i];
+                double d = v.x * dir.x + v.y * dir.y + v.z * dir.z;
+                if (d > bestDot) {
+                    bestDot = d;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
+
+        /// <summary>Return the hull vertex maximizing <c>dir.Dot(v)</c>.</summary>
+        public Vector3d Support(Vector3d dir)
+        {
+            return HullVertices[SupportIndex(dir)];
+        }
+
+        /// <summary>
+        /// Exact test deciding whether <paramref name="mesh"/> is a closed, consistently outward-oriented,
+        /// strictly positive-volume, manifold convex polyhedral boundary with finite vertices.
+        /// Returns false if invalid, non-convex, degenerate, or cancelled.
+        /// </summary>
+        public static bool IsClosedMeshConvex(DMesh3 mesh, CancellationToken cancellation = default(CancellationToken))
+        {
+            return IsClosedMeshConvex(mesh, out _, cancellation);
+        }
+
+        /// <summary>
+        /// Exact test deciding whether <paramref name="mesh"/> is a closed, consistently outward-oriented,
+        /// strictly positive-volume, manifold convex polyhedral boundary with finite vertices.
+        /// When the check reaches the hull step, <paramref name="hull"/> receives the computed <see cref="ConvexHull3"/>
+        /// instance (with <see cref="BuildMesh"/> set to false); on earlier topological, finiteness, or dihedral
+        /// rejections <paramref name="hull"/> is null.
+        /// </summary>
+        public static bool IsClosedMeshConvex(DMesh3 mesh, out ConvexHull3 hull, CancellationToken cancellation = default(CancellationToken))
+        {
+            hull = null;
+            if (mesh == null || mesh.TriangleCount < 4)
+                return false;
+            if (cancellation.IsCancellationRequested)
+                return false;
+
+            int finIter = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if ((finIter++ & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                Vector3d v = mesh.GetVertex(vid);
+                if (!isFinite(v.x) || !isFinite(v.y) || !isFinite(v.z))
+                    return false;
+            }
+
+            // Weld exact duplicate triangle-referenced vertices (normalizing -0.0 to +0.0).
+            var coordToLocal = new Dictionary<Vector3dExactKey, int>();
+            var uniquePts = new List<Vector3d>();
+            var vidToLocal = new int[mesh.MaxVertexID];
+            var usedVid = new bool[mesh.MaxVertexID];
+            var activeTris = new List<Index3i>(mesh.TriangleCount);
+
+            int triIter = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                if ((triIter++ & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                Index3i f = mesh.GetTriangle(tid);
+                int a = mapOrAddLocal(mesh, f.a, usedVid, vidToLocal, coordToLocal, uniquePts);
+                int b = mapOrAddLocal(mesh, f.b, usedVid, vidToLocal, coordToLocal, uniquePts);
+                int c = mapOrAddLocal(mesh, f.c, usedVid, vidToLocal, coordToLocal, uniquePts);
+                if (a == b || b == c || c == a)
+                    return false;
+                activeTris.Add(RotateTriMin(new Index3i(a, b, c)));
+            }
+
+            if (activeTris.Count < 4 || uniquePts.Count < 4)
+                return false;
+
+            // Require closed manifold edges (exact count 2, opposite half-edge orientations) with no duplicate identical triangles.
+            var seenTris = new HashSet<Index3i>();
+            var edgeAdj = new Dictionary<long, DihedralEdge>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < activeTris.Count; ++i) {
+                if ((i & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                Index3i f = activeTris[i];
+                if (!seenTris.Add(f))
+                    return false;
+                if (!recordDihedralEdge(edgeAdj, f.a, f.b, f.c) ||
+                    !recordDihedralEdge(edgeAdj, f.b, f.c, f.a) ||
+                    !recordDihedralEdge(edgeAdj, f.c, f.a, f.b))
+                    return false;
+            }
+
+            // Require consistent outward orientation and no strictly reflex dihedral edges.
+            int edgeIter = 0;
+            foreach (var kv in edgeAdj) {
+                if ((edgeIter++ & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                DihedralEdge e = kv.Value;
+                if (e.Count != 2 || e.FwdOpp < 0 || e.RevOpp < 0)
+                    return false;
+                int u = (int)(kv.Key >> 32);
+                int v = (int)(kv.Key & 0xFFFFFFFFL);
+                if (ExactPredicates.Orient3d(uniquePts[u], uniquePts[v], uniquePts[e.FwdOpp], uniquePts[e.RevOpp]) > 0)
+                    return false;
+            }
+
+            // Build exact common 2^eMin integer grid over uniquePts (shifted by gridPts[0]).
+            ExactInt3[] gridPts = buildShiftedIntegerGrid(uniquePts, out _);
+            BigInteger vol6Mesh = computeVolume6(gridPts, activeTris);
+            if (vol6Mesh.Sign <= 0)
+                return false;
+
+            // Compute exact convex hull over the input mesh so out hull exposes SourceMesh and real vertex IDs.
+            var candidate = new ConvexHull3(mesh) {
+                MergeCoplanarFaces = true,
+                BuildMesh = false,
+                Cancellation = cancellation
+            };
+            bool ok = candidate.Compute();
+            hull = candidate;
+            if (!ok)
+                return false;
+
+            // Require exact volume equality (rejects double-wrapped shells with edge midpoints, interior cavities, etc.).
+            var hullTrisMapped = new Index3i[candidate.HullTriangles.Length];
+            for (int i = 0; i < hullTrisMapped.Length; ++i) {
+                Index3i ht = candidate.HullTriangles[i];
+                hullTrisMapped[i] = new Index3i(
+                    vidToLocal[candidate.HullVertexIndices[ht.a]],
+                    vidToLocal[candidate.HullVertexIndices[ht.b]],
+                    vidToLocal[candidate.HullVertexIndices[ht.c]]);
+            }
+            BigInteger vol6Hull = computeVolume6(gridPts, hullTrisMapped);
+            if (vol6Mesh != vol6Hull)
+                return false;
+
+            // Require every non-degenerate mesh triangle to lie on one of the hull facet supporting planes.
+            var hullPlanes = new HashSet<ExactPlaneKey>();
+            for (int i = 0; i < candidate.HullFacets.Length; ++i) {
+                int[] facet = candidate.HullFacets[i];
+                ExactInt3 a = gridPts[vidToLocal[candidate.HullVertexIndices[facet[0]]]];
+                ExactInt3 b = gridPts[vidToLocal[candidate.HullVertexIndices[facet[1]]]];
+                ExactInt3 c = gridPts[vidToLocal[candidate.HullVertexIndices[facet[2]]]];
+                ExactInt3 n = ExactInt3.Cross(b - a, c - a);
+                if (!n.IsZero)
+                    hullPlanes.Add(ExactPlaneKey.Create(n.X, n.Y, n.Z, ExactInt3.Dot(n, a)));
+            }
+
+            for (int i = 0; i < activeTris.Count; ++i) {
+                if ((i & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                Index3i f = activeTris[i];
+                ExactInt3 a = gridPts[f.a];
+                ExactInt3 b = gridPts[f.b];
+                ExactInt3 c = gridPts[f.c];
+                ExactInt3 n = ExactInt3.Cross(b - a, c - a);
+                if (n.IsZero)
+                    continue;
+                ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, ExactInt3.Dot(n, a));
+                if (!hullPlanes.Contains(key))
+                    return false;
+            }
+
+            return true;
+        }
+
+        void reset()
+        {
+            Status = HullStatus.NotComputed;
+            Error = string.Empty;
+            Dimension = -1;
+            Result = null;
+            HullVertices = EmptyVectors;
+            HullVertexIndices = EmptyInts;
+            HullTriangles = EmptyTris;
+            HullFacets = EmptyFacets;
+            Volume = 0.0;
+            SurfaceArea = 0.0;
+            Orient3dCalls = 0;
+            BigIntFallbackCalls = 0;
+            exactVolNum = BigInteger.Zero;
+            exactVolDen = BigInteger.One;
+            hasExactVolume = false;
+        }
+
+        bool fail(HullStatus status, string message)
+        {
+            Status = status;
+            Error = message;
+            return false;
+        }
+
+        bool collectFromPoints(IReadOnlyList<Vector3d> pts, out Vector3d[] uniquePts, out int[] uniqueOrigIdx, out HullStatus errStatus, out string errMsg)
+        {
+            uniquePts = EmptyVectors;
+            uniqueOrigIdx = EmptyInts;
+            errStatus = HullStatus.InvalidInput;
+            errMsg = string.Empty;
+
+            int count = pts.Count;
+            if (count == 0) {
+                errMsg = "Points is empty";
+                return false;
+            }
+            if (MaxInputPoints > 0 && count > MaxInputPoints) {
+                errStatus = HullStatus.BudgetExceeded;
+                errMsg = "input point count " + count + " exceeds MaxInputPoints " + MaxInputPoints;
+                return false;
+            }
+
+            var items = new IndexedPoint[count];
+            for (int i = 0; i < count; ++i) {
+                if ((i & 1023) == 0)
+                    Cancellation.ThrowIfCancellationRequested();
+                Vector3d v = pts[i];
+                if (!isFinite(v.x) || !isFinite(v.y) || !isFinite(v.z)) {
+                    errMsg = "point " + i + " contains non-finite coordinates";
+                    return false;
+                }
+                items[i] = new IndexedPoint(normalizeVector(v), i);
+            }
+
+            deduplicateAndSort(items, out uniquePts, out uniqueOrigIdx);
+            return true;
+        }
+
+        bool collectFromMesh(DMesh3 mesh, out Vector3d[] uniquePts, out int[] uniqueOrigIdx, out HullStatus errStatus, out string errMsg)
+        {
+            uniquePts = EmptyVectors;
+            uniqueOrigIdx = EmptyInts;
+            errStatus = HullStatus.InvalidInput;
+            errMsg = string.Empty;
+
+            // Validate finiteness on ALL vertices of the mesh (including unreferenced ones).
+            int vi = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if ((vi++ & 1023) == 0)
+                    Cancellation.ThrowIfCancellationRequested();
+                Vector3d v = mesh.GetVertex(vid);
+                if (!isFinite(v.x) || !isFinite(v.y) || !isFinite(v.z)) {
+                    errMsg = "mesh vertex " + vid + " contains non-finite coordinates";
+                    return false;
+                }
+            }
+
+            if (mesh.TriangleCount == 0) {
+                errMsg = "SourceMesh has no triangles";
+                return false;
+            }
+
+            // Collect ONLY triangle-referenced vertices.
+            var used = new bool[mesh.MaxVertexID];
+            var items = new List<IndexedPoint>(mesh.VertexCount);
+            int ti = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                if ((ti++ & 1023) == 0)
+                    Cancellation.ThrowIfCancellationRequested();
+                Index3i f = mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int vid = f[k];
+                    if (used[vid]) continue;
+                    used[vid] = true;
+                    items.Add(new IndexedPoint(normalizeVector(mesh.GetVertex(vid)), vid));
+                }
+            }
+
+            if (MaxInputPoints > 0 && items.Count > MaxInputPoints) {
+                errStatus = HullStatus.BudgetExceeded;
+                errMsg = "referenced vertex count " + items.Count + " exceeds MaxInputPoints " + MaxInputPoints;
+                return false;
+            }
+
+            deduplicateAndSort(items.ToArray(), out uniquePts, out uniqueOrigIdx);
+            return true;
+        }
+
+        static void deduplicateAndSort(IndexedPoint[] items, out Vector3d[] uniquePts, out int[] uniqueOrigIdx)
+        {
+            Array.Sort(items, compareIndexedPoint);
+            int n = items.Length;
+            var pts = new List<Vector3d>(n);
+            var idxs = new List<int>(n);
+            for (int i = 0; i < n; ++i) {
+                if (i == 0 || compareVectorExact(items[i].P, items[i - 1].P) != 0) {
+                    pts.Add(items[i].P);
+                    idxs.Add(items[i].OrigIndex);
+                }
+            }
+            uniquePts = pts.ToArray();
+            uniqueOrigIdx = idxs.ToArray();
+        }
+
+        static int compareIndexedPoint(IndexedPoint a, IndexedPoint b)
+        {
+            int c = compareVectorExact(a.P, b.P);
+            if (c != 0) return c;
+            return a.OrigIndex.CompareTo(b.OrigIndex);
+        }
+
+        static int compareVectorExact(Vector3d a, Vector3d b)
+        {
+            int c = a.x.CompareTo(b.x);
+            if (c != 0) return c;
+            c = a.y.CompareTo(b.y);
+            if (c != 0) return c;
+            return a.z.CompareTo(b.z);
+        }
+
+        static bool isFinite(double v)
+        {
+            return !double.IsNaN(v) && !double.IsInfinity(v);
+        }
+
+        static Vector3d normalizeVector(Vector3d v)
+        {
+            return new Vector3d(v.x == 0.0 ? 0.0 : v.x, v.y == 0.0 ? 0.0 : v.y, v.z == 0.0 ? 0.0 : v.z);
+        }
+
+        static int mapOrAddLocal(
+            DMesh3 mesh,
+            int vid,
+            bool[] usedVid,
+            int[] vidToLocal,
+            Dictionary<Vector3dExactKey, int> coordToLocal,
+            List<Vector3d> uniquePts)
+        {
+            if (usedVid[vid])
+                return vidToLocal[vid];
+            usedVid[vid] = true;
+            Vector3d v = normalizeVector(mesh.GetVertex(vid));
+            var key = new Vector3dExactKey(v);
+            if (!coordToLocal.TryGetValue(key, out int localId)) {
+                localId = uniquePts.Count;
+                coordToLocal[key] = localId;
+                uniquePts.Add(v);
+            }
+            vidToLocal[vid] = localId;
+            return localId;
+        }
+
+        static bool recordDihedralEdge(Dictionary<long, DihedralEdge> adj, int u, int v, int opp)
+        {
+            long key = u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
+            if (!adj.TryGetValue(key, out DihedralEdge e))
+                e = new DihedralEdge(-1, -1, 0);
+            if (e.Count >= 2)
+                return false;
+            if (u < v) {
+                if (e.FwdOpp >= 0) return false;
+                e.FwdOpp = opp;
+            } else {
+                if (e.RevOpp >= 0) return false;
+                e.RevOpp = opp;
+            }
+            e.Count++;
+            adj[key] = e;
+            return true;
+        }
+
+        static DMesh3 buildMeshFromArrays(Vector3d[] verts, Index3i[] tris)
+        {
+            var mesh = new DMesh3();
+            for (int i = 0; i < verts.Length; ++i)
+                mesh.AppendVertex(verts[i]);
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i t = tris[i];
+                mesh.AppendTriangle(t.a, t.b, t.c);
+            }
+            return mesh;
+        }
+
+        static void computeExactVolumeAndArea(
+            Vector3d[] verts,
+            Index3i[] tris,
+            out BigInteger num,
+            out BigInteger den,
+            out double area)
+        {
+            ExactInt3[] gridPts = buildShiftedIntegerGrid(verts, out int eMin);
+            BigInteger vol6 = computeVolume6(gridPts, tris);
+            BigInteger rawNum;
+            BigInteger rawDen;
+            if (eMin >= 0) {
+                rawNum = vol6 << (3 * eMin);
+                rawDen = new BigInteger(6);
+            } else {
+                rawNum = vol6;
+                rawDen = new BigInteger(6) << (-3 * eMin);
+            }
+            BigInteger g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(rawNum), rawDen);
+            if (!g.IsOne && !g.IsZero) {
+                rawNum /= g;
+                rawDen /= g;
+            }
+            num = rawNum;
+            den = rawDen;
+
+            int eScale = int.MinValue;
+            for (int i = 0; i < verts.Length; ++i) {
+                Vector3d v = verts[i];
+                updateMaxTopExp(v.x, ref eScale);
+                updateMaxTopExp(v.y, ref eScale);
+                updateMaxTopExp(v.z, ref eScale);
+            }
+            if (eScale == int.MinValue)
+                eScale = 0;
+
+            double sumArea = 0.0;
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i f = tris[i];
+                Vector3d a = scaleVector(verts[f.a], -eScale);
+                Vector3d b = scaleVector(verts[f.b], -eScale);
+                Vector3d c = scaleVector(verts[f.c], -eScale);
+                sumArea += 0.5 * (b - a).Cross(c - a).Length;
+            }
+            area = ExactPoint3.ScaleB(sumArea, 2 * eScale);
+        }
+
+        static void updateMaxTopExp(double v, ref int eScale)
+        {
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (m.IsZero)
+                return;
+            int top = e + (int)ExactPoint3.BitLength(m);
+            if (top > eScale)
+                eScale = top;
+        }
+
+        static Vector3d scaleVector(Vector3d v, int exp)
+        {
+            return new Vector3d(
+                ExactPoint3.ScaleB(v.x, exp),
+                ExactPoint3.ScaleB(v.y, exp),
+                ExactPoint3.ScaleB(v.z, exp));
+        }
+
+        static ExactInt3[] buildShiftedIntegerGrid(IReadOnlyList<Vector3d> verts, out int eMin)
+        {
+            eMin = int.MaxValue;
+            for (int i = 0; i < verts.Count; ++i) {
+                Vector3d v = verts[i];
+                updateMinExp(v.x, ref eMin);
+                updateMinExp(v.y, ref eMin);
+                updateMinExp(v.z, ref eMin);
+            }
+            if (eMin == int.MaxValue)
+                eMin = 0;
+
+            var grid = new ExactInt3[verts.Count];
+            ExactInt3 p0 = new ExactInt3(
+                toGridInt(verts[0].x, eMin),
+                toGridInt(verts[0].y, eMin),
+                toGridInt(verts[0].z, eMin));
+            grid[0] = ExactInt3.Zero;
+            for (int i = 1; i < verts.Count; ++i) {
+                Vector3d v = verts[i];
+                grid[i] = new ExactInt3(
+                    toGridInt(v.x, eMin) - p0.X,
+                    toGridInt(v.y, eMin) - p0.Y,
+                    toGridInt(v.z, eMin) - p0.Z);
+            }
+            return grid;
+        }
+
+        static void updateMinExp(double v, ref int eMin)
+        {
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (!m.IsZero && e < eMin)
+                eMin = e;
+        }
+
+        static BigInteger toGridInt(double v, int eMin)
+        {
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (m.IsZero)
+                return BigInteger.Zero;
+            return m << (e - eMin);
+        }
+
+        static BigInteger computeVolume6(ExactInt3[] pts, IReadOnlyList<Index3i> tris)
+        {
+            BigInteger sum = BigInteger.Zero;
+            for (int i = 0; i < tris.Count; ++i) {
+                Index3i f = tris[i];
+                ExactInt3 a = pts[f.a];
+                ExactInt3 b = pts[f.b];
+                ExactInt3 c = pts[f.c];
+                sum += ExactPoint3.Det3(a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z);
+            }
+            return sum;
+        }
+
+        internal static Index3i RotateTriMin(Index3i f)
+        {
+            if (f.a <= f.b && f.a <= f.c) return f;
+            if (f.b <= f.a && f.b <= f.c) return new Index3i(f.b, f.c, f.a);
+            return new Index3i(f.c, f.a, f.b);
+        }
+
+        static long directedEdgeKey(int u, int v)
+        {
+            return ((long)u << 32) | (uint)v;
+        }
+
+        static void addOrCancelDirectedEdge(HashSet<long> edges, int u, int v)
+        {
+            long rev = directedEdgeKey(v, u);
+            if (edges.Contains(rev))
+                edges.Remove(rev);
+            else
+                edges.Add(directedEdgeKey(u, v));
+        }
+
+        readonly struct IndexedPoint
+        {
+            public readonly Vector3d P;
+            public readonly int OrigIndex;
+
+            public IndexedPoint(Vector3d p, int origIndex)
+            {
+                P = p;
+                OrigIndex = origIndex;
+            }
+        }
+
+        readonly struct Vector3dExactKey : IEquatable<Vector3dExactKey>
+        {
+            readonly long bx, by, bz;
+
+            public Vector3dExactKey(Vector3d v)
+            {
+                bx = BitConverter.DoubleToInt64Bits(v.x);
+                by = BitConverter.DoubleToInt64Bits(v.y);
+                bz = BitConverter.DoubleToInt64Bits(v.z);
+            }
+
+            public bool Equals(Vector3dExactKey other) => bx == other.bx && by == other.by && bz == other.bz;
+            public override bool Equals(object obj) => obj is Vector3dExactKey && Equals((Vector3dExactKey)obj);
+
+            public override int GetHashCode()
+            {
+                unchecked {
+                    int h = bx.GetHashCode();
+                    h = h * 31 + by.GetHashCode();
+                    return h * 31 + bz.GetHashCode();
+                }
+            }
+        }
+
+        struct DihedralEdge
+        {
+            public int FwdOpp;
+            public int RevOpp;
+            public int Count;
+
+            public DihedralEdge(int fwdOpp, int revOpp, int count)
+            {
+                FwdOpp = fwdOpp;
+                RevOpp = revOpp;
+                Count = count;
+            }
+        }
+
+        internal sealed class BudgetExceededException : Exception
+        {
+            public BudgetExceededException(string message) : base(message) { }
+        }
+
+        internal interface IHullKernel
+        {
+            int Count { get; }
+            long Orient3dCalls { get; }
+            long BigIntCalls { get; }
+            int Orient3d(int a, int b, int c, int d);
+            int SelectInitialSimplex(out int i0, out int i1, out int i2, out int i3);
+            int PickFarthestPoint(int fa, int fb, int fc, List<int> outside);
+        }
+
+        struct DoubleKernel : IHullKernel
+        {
+            readonly Vector3d[] pts;
+            readonly Vector3d[] scaled;
+            readonly long maxOrient3dCalls;
+            readonly CancellationToken ct;
+            long orient3dCalls;
+
+            public int Count => pts.Length;
+            public long Orient3dCalls => orient3dCalls;
+            public long BigIntCalls => 0;
+
+            public DoubleKernel(Vector3d[] uniqueSortedPts, long maxOrient3dCalls, CancellationToken ct)
+            {
+                pts = uniqueSortedPts;
+                this.maxOrient3dCalls = maxOrient3dCalls;
+                this.ct = ct;
+                orient3dCalls = 0;
+
+                // Scale heuristics by 2^-eScale so |scaled| < 1.0 (zero overflow and exact 2^k scaling invariance).
+                int eScale = int.MinValue;
+                for (int i = 0; i < pts.Length; ++i) {
+                    Vector3d v = pts[i];
+                    updateMaxTopExp(v.x, ref eScale);
+                    updateMaxTopExp(v.y, ref eScale);
+                    updateMaxTopExp(v.z, ref eScale);
+                }
+                if (eScale == int.MinValue)
+                    eScale = 0;
+
+                scaled = new Vector3d[pts.Length];
+                for (int i = 0; i < pts.Length; ++i)
+                    scaled[i] = scaleVector(pts[i], -eScale);
+            }
+
+            public int Orient3d(int a, int b, int c, int d)
+            {
+                orient3dCalls++;
+                if (maxOrient3dCalls > 0 && orient3dCalls > maxOrient3dCalls)
+                    throw new BudgetExceededException("Orient3d call count exceeded MaxOrient3dCalls " + maxOrient3dCalls);
+                return ExactPredicates.Orient3d(pts[a], pts[b], pts[c], pts[d]);
+            }
+
+            bool isNonCollinear(int a, int b, int c)
+            {
+                Vector3d pa = pts[a];
+                Vector3d pb = pts[b];
+                Vector3d pc = pts[c];
+                return ExactPredicates.Orient2d(new Vector2d(pa.x, pa.y), new Vector2d(pb.x, pb.y), new Vector2d(pc.x, pc.y)) != 0
+                    || ExactPredicates.Orient2d(new Vector2d(pa.y, pa.z), new Vector2d(pb.y, pb.z), new Vector2d(pc.y, pc.z)) != 0
+                    || ExactPredicates.Orient2d(new Vector2d(pa.z, pa.x), new Vector2d(pb.z, pb.x), new Vector2d(pc.z, pc.x)) != 0;
+            }
+
+            public int SelectInitialSimplex(out int i0, out int i1, out int i2, out int i3)
+            {
+                int n = pts.Length;
+                i0 = 0;
+                i1 = n - 1;
+                i2 = -1;
+                i3 = -1;
+                if (n <= 1)
+                    return 0;
+
+                // Points are canonically sorted, so i0 = 0 and i1 = n - 1 are distinct exact extremes.
+                Vector3d s0 = scaled[i0];
+                Vector3d e01 = scaled[i1] - s0;
+                double bestArea2 = -1.0;
+                for (int i = 0; i < n; ++i) {
+                    if ((i & 255) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    if (i == i0 || i == i1) continue;
+                    Vector3d cross = e01.Cross(scaled[i] - s0);
+                    double a2 = cross.LengthSquared;
+                    if (a2 > bestArea2 && isNonCollinear(i0, i1, i)) {
+                        bestArea2 = a2;
+                        i2 = i;
+                    }
+                }
+                if (i2 < 0)
+                    return 1;
+
+                Vector3d n012 = e01.Cross(scaled[i2] - s0);
+                double bestVol = -1.0;
+                for (int i = 0; i < n; ++i) {
+                    if ((i & 255) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    if (i == i0 || i == i1 || i == i2) continue;
+                    double vol = Math.Abs(n012.Dot(scaled[i] - s0));
+                    if (vol > bestVol && Orient3d(i0, i1, i2, i) != 0) {
+                        bestVol = vol;
+                        i3 = i;
+                    }
+                }
+                if (i3 < 0)
+                    return 2;
+
+                if (Orient3d(i0, i1, i2, i3) > 0) {
+                    int tmp = i1; i1 = i2; i2 = tmp;
+                }
+                return 3;
+            }
+
+            public int PickFarthestPoint(int fa, int fb, int fc, List<int> outside)
+            {
+                Vector3d sa = scaled[fa];
+                Vector3d normal = (scaled[fb] - sa).Cross(scaled[fc] - sa);
+                int apex = -1;
+                double bestDist = -1.0;
+                for (int k = 0; k < outside.Count; ++k) {
+                    if ((k & 255) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    int pi = outside[k];
+                    if (Orient3d(fa, fb, fc, pi) <= 0)
+                        continue;
+                    double d = normal.Dot(scaled[pi] - sa);
+                    double score = d > 0.0 ? d : 0.0;
+                    if (score > bestDist || (score == bestDist && (apex < 0 || pi < apex))) {
+                        bestDist = score;
+                        apex = pi;
+                    }
+                }
+                return apex;
+            }
+        }
+
+        sealed class HullFace
+        {
+            public int Id;
+            public int A, B, C;
+            public int Twin0, Twin1, Twin2;
+            public int TwinEdge0, TwinEdge1, TwinEdge2;
+            public bool Alive = true;
+            public List<int> Outside = new List<int>();
+
+            public int Vert(int e) => e == 0 ? A : (e == 1 ? B : C);
+            public int Twin(int e) => e == 0 ? Twin0 : (e == 1 ? Twin1 : Twin2);
+            public int TwinEdge(int e) => e == 0 ? TwinEdge0 : (e == 1 ? TwinEdge1 : TwinEdge2);
+
+            public void SetTwin(int e, int fId, int fEdge)
+            {
+                if (e == 0) { Twin0 = fId; TwinEdge0 = fEdge; }
+                else if (e == 1) { Twin1 = fId; TwinEdge1 = fEdge; }
+                else { Twin2 = fId; TwinEdge2 = fEdge; }
+            }
+        }
+
+        internal sealed class RawHull
+        {
+            public int Dimension;
+            public int[] CompactToInput;
+            public Index3i[] Triangles;
+            public int[][] Facets;
+        }
+
+        // Exact 3D Quickhull with conflict lists (Barber, Dobkin & Huhdanpaa 1996),
+        // shared by DoubleKernel and GridIntKernel. Input points must be deduplicated and canonically sorted.
+        internal static RawHull RunQuickhull<TKernel>(ref TKernel kernel, bool mergeCoplanarFaces, CancellationToken ct)
+            where TKernel : struct, IHullKernel
+        {
+            int n = kernel.Count;
+            int dim = kernel.SelectInitialSimplex(out int i0, out int i1, out int i2, out int i3);
+            if (dim < 3) {
+                return new RawHull {
+                    Dimension = dim,
+                    CompactToInput = EmptyInts,
+                    Triangles = EmptyTris,
+                    Facets = EmptyFacets
+                };
+            }
+
+            var faces = new List<HullFace>(n * 2);
+            HullFace f0 = new HullFace { Id = 0, A = i0, B = i1, C = i2 };
+            HullFace f1 = new HullFace { Id = 1, A = i0, B = i3, C = i1 };
+            HullFace f2 = new HullFace { Id = 2, A = i1, B = i3, C = i2 };
+            HullFace f3 = new HullFace { Id = 3, A = i2, B = i3, C = i0 };
+            f0.SetTwin(0, 1, 2); f1.SetTwin(2, 0, 0);
+            f0.SetTwin(1, 2, 2); f2.SetTwin(2, 0, 1);
+            f0.SetTwin(2, 3, 2); f3.SetTwin(2, 0, 2);
+            f1.SetTwin(0, 3, 1); f3.SetTwin(1, 1, 0);
+            f1.SetTwin(1, 2, 0); f2.SetTwin(0, 1, 1);
+            f2.SetTwin(1, 3, 0); f3.SetTwin(0, 2, 1);
+            faces.Add(f0); faces.Add(f1); faces.Add(f2); faces.Add(f3);
+
+            for (int pi = 0; pi < n; ++pi) {
+                if ((pi & 255) == 0)
+                    ct.ThrowIfCancellationRequested();
+                if (pi == i0 || pi == i1 || pi == i2 || pi == i3) continue;
+                for (int fi = 0; fi < 4; ++fi) {
+                    HullFace f = faces[fi];
+                    if (kernel.Orient3d(f.A, f.B, f.C, pi) > 0) {
+                        f.Outside.Add(pi);
+                        break;
+                    }
+                }
+            }
+
+            var activeWithOutside = new Queue<int>();
+            for (int fi = 0; fi < 4; ++fi) {
+                if (faces[fi].Outside.Count > 0)
+                    activeWithOutside.Enqueue(fi);
+            }
+
+            var bfsQueue = new Queue<int>();
+            var visibleSet = new HashSet<int>();
+            var visibleList = new List<int>();
+            var horizonEdges = new List<(int u, int v, int twinFace, int twinEdge)>();
+            var orphanPts = new List<int>();
+            var orphanSeen = new HashSet<int>();
+
+            while (activeWithOutside.Count > 0) {
+                ct.ThrowIfCancellationRequested();
+                int seedId = activeWithOutside.Dequeue();
+                HullFace seed = faces[seedId];
+                if (!seed.Alive || seed.Outside.Count == 0)
+                    continue;
+
+                int apex = kernel.PickFarthestPoint(seed.A, seed.B, seed.C, seed.Outside);
+                if (apex < 0) {
+                    seed.Outside.Clear();
+                    continue;
+                }
+
+                // Flood-fill all faces strictly visible from apex.
+                bfsQueue.Clear();
+                visibleSet.Clear();
+                visibleList.Clear();
+                bfsQueue.Enqueue(seedId);
+                visibleSet.Add(seedId);
+                while (bfsQueue.Count > 0) {
+                    ct.ThrowIfCancellationRequested();
+                    int fid = bfsQueue.Dequeue();
+                    HullFace f = faces[fid];
+                    visibleList.Add(fid);
+                    for (int e = 0; e < 3; ++e) {
+                        int nid = f.Twin(e);
+                        if (visibleSet.Contains(nid)) continue;
+                        HullFace nf = faces[nid];
+                        if (!nf.Alive) continue;
+                        if (kernel.Orient3d(nf.A, nf.B, nf.C, apex) > 0) {
+                            visibleSet.Add(nid);
+                            bfsQueue.Enqueue(nid);
+                        }
+                    }
+                }
+
+                // Collect horizon edges (u, v) whose twin is not visible.
+                horizonEdges.Clear();
+                for (int k = 0; k < visibleList.Count; ++k) {
+                    HullFace f = faces[visibleList[k]];
+                    for (int e = 0; e < 3; ++e) {
+                        int nid = f.Twin(e);
+                        if (!visibleSet.Contains(nid)) {
+                            int u = f.Vert(e);
+                            int v = f.Vert((e + 1) % 3);
+                            horizonEdges.Add((u, v, nid, f.TwinEdge(e)));
+                        }
+                    }
+                }
+                if (horizonEdges.Count < 3)
+                    throw new InvalidOperationException("ConvexHull3: horizon loop has fewer than 3 edges");
+
+                var nextEdgeMap = new Dictionary<int, int>(horizonEdges.Count);
+                for (int k = 0; k < horizonEdges.Count; ++k) {
+                    int u = horizonEdges[k].u;
+                    if (nextEdgeMap.ContainsKey(u))
+                        throw new InvalidOperationException("ConvexHull3: non-simple horizon loop");
+                    nextEdgeMap[u] = k;
+                }
+
+                int startIdx = 0;
+                for (int k = 1; k < horizonEdges.Count; ++k) {
+                    if (horizonEdges[k].u < horizonEdges[startIdx].u)
+                        startIdx = k;
+                }
+
+                int m = horizonEdges.Count;
+                var orderedHorizon = new (int u, int v, int twinFace, int twinEdge)[m];
+                int curEdgeIdx = startIdx;
+                for (int k = 0; k < m; ++k) {
+                    var he = horizonEdges[curEdgeIdx];
+                    orderedHorizon[k] = he;
+                    if (!nextEdgeMap.TryGetValue(he.v, out curEdgeIdx))
+                        throw new InvalidOperationException("ConvexHull3: broken horizon loop");
+                }
+                if (curEdgeIdx != startIdx)
+                    throw new InvalidOperationException("ConvexHull3: horizon did not close into one cycle");
+
+                orphanPts.Clear();
+                orphanSeen.Clear();
+                for (int k = 0; k < visibleList.Count; ++k) {
+                    HullFace f = faces[visibleList[k]];
+                    f.Alive = false;
+                    for (int j = 0; j < f.Outside.Count; ++j) {
+                        int pi = f.Outside[j];
+                        if (pi != apex && orphanSeen.Add(pi))
+                            orphanPts.Add(pi);
+                    }
+                    f.Outside.Clear();
+                }
+                orphanPts.Sort();
+
+                int baseFaceId = faces.Count;
+                var newFaces = new HullFace[m];
+                for (int k = 0; k < m; ++k) {
+                    var he = orderedHorizon[k];
+                    int fid = baseFaceId + k;
+                    var nf = new HullFace { Id = fid, A = he.u, B = he.v, C = apex };
+                    nf.SetTwin(0, he.twinFace, he.twinEdge);
+                    faces[he.twinFace].SetTwin(he.twinEdge, fid, 0);
+                    newFaces[k] = nf;
+                    faces.Add(nf);
+                }
+                for (int k = 0; k < m; ++k) {
+                    int prev = (k + m - 1) % m;
+                    int next = (k + 1) % m;
+                    newFaces[k].SetTwin(1, newFaces[next].Id, 2);
+                    newFaces[k].SetTwin(2, newFaces[prev].Id, 1);
+                }
+
+                for (int j = 0; j < orphanPts.Count; ++j) {
+                    if ((j & 255) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    int pi = orphanPts[j];
+                    for (int k = 0; k < m; ++k) {
+                        HullFace nf = newFaces[k];
+                        if (kernel.Orient3d(nf.A, nf.B, nf.C, pi) > 0) {
+                            nf.Outside.Add(pi);
+                            break;
+                        }
+                    }
+                }
+                for (int k = 0; k < m; ++k) {
+                    if (newFaces[k].Outside.Count > 0)
+                        activeWithOutside.Enqueue(newFaces[k].Id);
+                }
+            }
+
+            return mergeCoplanarAndCanonicalize(ref kernel, faces, i0, i1, i2, i3, mergeCoplanarFaces, ct);
+        }
+
+        static RawHull mergeCoplanarAndCanonicalize<TKernel>(
+            ref TKernel kernel,
+            List<HullFace> faces,
+            int i0, int i1, int i2, int i3,
+            bool mergeCoplanarFaces,
+            CancellationToken ct)
+            where TKernel : struct, IHullKernel
+        {
+            var rawFacets = new List<List<int>>();
+            if (mergeCoplanarFaces) {
+                var visited = new bool[faces.Count];
+                var patchQueue = new Queue<int>();
+                var patchFaces = new List<int>();
+                var directedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+                int[] refCandidates = new int[4] { i0, i1, i2, i3 };
+
+                for (int i = 0; i < faces.Count; ++i) {
+                    if ((i & 255) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    HullFace seed = faces[i];
+                    if (!seed.Alive || visited[i]) continue;
+
+                    // BFS across twin edges whose opposite vertex is exactly coplanar with the seed triangle.
+                    patchQueue.Clear();
+                    patchFaces.Clear();
+                    visited[i] = true;
+                    patchQueue.Enqueue(i);
+                    while (patchQueue.Count > 0) {
+                        int fid = patchQueue.Dequeue();
+                        HullFace f = faces[fid];
+                        patchFaces.Add(fid);
+                        for (int e = 0; e < 3; ++e) {
+                            int nid = f.Twin(e);
+                            if (visited[nid]) continue;
+                            HullFace nf = faces[nid];
+                            if (!nf.Alive) continue;
+                            int opp = nf.Vert((f.TwinEdge(e) + 2) % 3);
+                            if (kernel.Orient3d(seed.A, seed.B, seed.C, opp) == 0) {
+                                visited[nid] = true;
+                                patchQueue.Enqueue(nid);
+                            }
+                        }
+                    }
+
+                    // Cancel interior directed edges within this coplanar facet.
+                    directedEdges.Clear();
+                    for (int k = 0; k < patchFaces.Count; ++k) {
+                        HullFace pf = faces[patchFaces[k]];
+                        addOrCancelDirectedEdge(directedEdges, pf.A, pf.B);
+                        addOrCancelDirectedEdge(directedEdges, pf.B, pf.C);
+                        addOrCancelDirectedEdge(directedEdges, pf.C, pf.A);
+                    }
+
+                    var nextOf = new Dictionary<int, int>(directedEdges.Count);
+                    int firstU = int.MaxValue;
+                    foreach (long ek in directedEdges) {
+                        int u = (int)(ek >> 32);
+                        int v = (int)(ek & 0xFFFFFFFFL);
+                        if (nextOf.ContainsKey(u))
+                            throw new InvalidOperationException("ConvexHull3: coplanar facet boundary is not a simple loop");
+                        nextOf[u] = v;
+                        if (u < firstU) firstU = u;
+                    }
+                    if (nextOf.Count < 3)
+                        throw new InvalidOperationException("ConvexHull3: coplanar facet boundary has fewer than 3 vertices");
+
+                    var loop = new List<int>(nextOf.Count);
+                    int cur = firstU;
+                    for (int k = 0; k < nextOf.Count; ++k) {
+                        loop.Add(cur);
+                        if (!nextOf.TryGetValue(cur, out cur))
+                            throw new InvalidOperationException("ConvexHull3: broken coplanar facet loop");
+                    }
+                    if (cur != firstU)
+                        throw new InvalidOperationException("ConvexHull3: coplanar facet boundary has multiple loops");
+
+                    // Pick an initial simplex vertex strictly behind the facet plane so Orient3d(prev, curr, next, refVert) == 0 iff collinear.
+                    int refVert = -1;
+                    for (int r = 0; r < 4; ++r) {
+                        if (kernel.Orient3d(seed.A, seed.B, seed.C, refCandidates[r]) < 0) {
+                            refVert = refCandidates[r];
+                            break;
+                        }
+                    }
+                    if (refVert < 0)
+                        throw new InvalidOperationException("ConvexHull3: failed to locate off-plane reference vertex");
+
+                    bool dropped;
+                    do {
+                        dropped = false;
+                        if (loop.Count <= 3) break;
+                        int count = loop.Count;
+                        var kept = new List<int>(count);
+                        for (int k = 0; k < count; ++k) {
+                            int prev = loop[(k + count - 1) % count];
+                            int curr = loop[k];
+                            int next = loop[(k + 1) % count];
+                            if (kernel.Orient3d(prev, curr, next, refVert) == 0) {
+                                dropped = true;
+                                continue;
+                            }
+                            kept.Add(curr);
+                        }
+                        if (kept.Count >= 3)
+                            loop = kept;
+                        else
+                            dropped = false;
+                    } while (dropped);
+
+                    rawFacets.Add(loop);
+                }
+            } else {
+                for (int i = 0; i < faces.Count; ++i) {
+                    HullFace f = faces[i];
+                    if (!f.Alive) continue;
+                    rawFacets.Add(new List<int>(3) { f.A, f.B, f.C });
+                }
+            }
+
+            // Collect unique surviving input indices in ascending canonical order.
+            var used = new bool[kernel.Count];
+            for (int i = 0; i < rawFacets.Count; ++i) {
+                List<int> loop = rawFacets[i];
+                for (int k = 0; k < loop.Count; ++k)
+                    used[loop[k]] = true;
+            }
+            var inputToCompact = new int[kernel.Count];
+            var compactToInputList = new List<int>();
+            for (int i = 0; i < used.Length; ++i) {
+                if (used[i]) {
+                    inputToCompact[i] = compactToInputList.Count;
+                    compactToInputList.Add(i);
+                } else {
+                    inputToCompact[i] = -1;
+                }
+            }
+
+            var facets = new int[rawFacets.Count][];
+            var tris = new List<Index3i>(rawFacets.Count * 2);
+            for (int i = 0; i < rawFacets.Count; ++i) {
+                List<int> loop = rawFacets[i];
+                int count = loop.Count;
+                int minIdx = 0;
+                for (int k = 1; k < count; ++k) {
+                    if (loop[k] < loop[minIdx])
+                        minIdx = k;
+                }
+                var fArr = new int[count];
+                for (int k = 0; k < count; ++k)
+                    fArr[k] = inputToCompact[loop[(minIdx + k) % count]];
+                facets[i] = fArr;
+
+                int v0 = fArr[0];
+                for (int k = 1; k < count - 1; ++k)
+                    tris.Add(RotateTriMin(new Index3i(v0, fArr[k], fArr[k + 1])));
+            }
+
+            Array.Sort(facets, compareFacetArrays);
+            Index3i[] triArr = tris.ToArray();
+            Array.Sort(triArr, compareTris);
+
+            return new RawHull {
+                Dimension = 3,
+                CompactToInput = compactToInputList.ToArray(),
+                Triangles = triArr,
+                Facets = facets
+            };
+        }
+
+        static int compareFacetArrays(int[] a, int[] b)
+        {
+            int len = a.Length < b.Length ? a.Length : b.Length;
+            for (int i = 0; i < len; ++i) {
+                int c = a[i].CompareTo(b[i]);
+                if (c != 0) return c;
+            }
+            return a.Length.CompareTo(b.Length);
+        }
+
+        static int compareTris(Index3i x, Index3i y)
+        {
+            int c = x.a.CompareTo(y.a);
+            if (c != 0) return c;
+            c = x.b.CompareTo(y.b);
+            if (c != 0) return c;
+            return x.c.CompareTo(y.c);
+        }
+    }
+}
