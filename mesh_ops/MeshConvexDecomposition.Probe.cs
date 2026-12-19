@@ -652,11 +652,20 @@ namespace gs
         /// and deterministic area-stratified R2 sampling.
         /// </summary>
         internal static ProbeConcavityResult ComputeProbeConcavity(
-            ProbePiece piece, double volumeWeight, int sampleCount, bool computeHb = true, bool computeDir2 = true)
+            ProbePiece piece, double volumeWeight, int sampleCount, bool computeHb = true, bool computeDir2 = true, ConvexHull3 hullOverride = null)
         {
-            var hull = new ConvexHull3(piece.Vertices) { BuildMesh = false, MergeCoplanarFaces = true };
-            if (!hull.Compute())
-                return new ProbeConcavityResult(0.0, 0.0, 0.0, piece.Volume, piece.Volume);
+            ConvexHull3 hull = hullOverride;
+            if (hull == null) {
+                hull = new ConvexHull3(piece.Vertices) { BuildMesh = false, MergeCoplanarFaces = true };
+                if (!hull.Compute())
+                    return new ProbeConcavityResult(
+                        double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
+                        piece.Volume, piece.Volume);
+            } else if (hull.Status != ConvexHull3.HullStatus.Success) {
+                return new ProbeConcavityResult(
+                    double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
+                    piece.Volume, piece.Volume);
+            }
 
             double hVol = hull.Volume;
             double pVol = piece.Volume;

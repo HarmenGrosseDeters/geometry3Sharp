@@ -553,7 +553,7 @@ namespace gs
                     continue;
                 // Reflex dihedral > pi + 10° <=> angle between outward normals > 10° <=> dot(n0, n1) < cos(10°).
                 double nd = n0.Dot(n1);
-                if (nd > cos10 || nd < cos170 - 0.02)
+                if (nd > cos10 || nd < cos170)
                     continue;
 
                 double edgeLen = a.Distance(b);

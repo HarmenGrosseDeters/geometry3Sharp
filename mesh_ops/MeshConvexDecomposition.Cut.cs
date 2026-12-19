@@ -25,8 +25,8 @@ namespace gs
             out DMesh3 pos,
             out bool nonSplitting,
             out string error,
-            double roundingMaxDisplacement = 1e-5,
-            double roundingDegenerateArea = 1e-12)
+            double roundingMaxDisplacement = double.NaN,
+            double roundingDegenerateArea = double.NaN)
         {
             neg = null;
             pos = null;
@@ -334,7 +334,7 @@ namespace gs
             if (negCapBag.Count > 0 || posCapBag.Count > 0) {
                 bool exactOpposite = BagsAreExactReverse(negCapBag, posCapBag);
                 if (exactOpposite) {
-                    if (!TriangulateCapBagExact(negCapBag, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> capTris, out error))
+                    if (!TriangulateCapBagExact(negCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> capTris, out error))
                         return false;
                     for (int i = 0; i < capTris.Count; ++i) {
                         Index3i ct = capTris[i];
@@ -343,12 +343,12 @@ namespace gs
                     }
                 } else {
                     if (negCapBag.Count > 0) {
-                        if (!TriangulateCapBagExact(negCapBag, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> negCap, out error))
+                        if (!TriangulateCapBagExact(negCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, projSign, out List<Index3i> negCap, out error))
                             return false;
                         negTris.AddRange(negCap);
                     }
                     if (posCapBag.Count > 0) {
-                        if (!TriangulateCapBagExact(posCapBag, GetNodeExact, GetNodeDouble, axU, axV, -projSign, out List<Index3i> posCap, out error))
+                        if (!TriangulateCapBagExact(posCapBag, maxVertId, GetNodeExact, GetNodeDouble, axU, axV, -projSign, out List<Index3i> posCap, out error))
                             return false;
                         posTris.AddRange(posCap);
                     }
@@ -356,14 +356,22 @@ namespace gs
             }
 
             // 5. Assemble compact meshes (preserving original double positions) & verify / repair single shell.
+            double pieceDiag = UsedBounds(piece).DiagonalLength;
+            double effMaxDisp = IsFinite(roundingMaxDisplacement) && roundingMaxDisplacement >= 0.0
+                ? roundingMaxDisplacement
+                : 1e-5 * pieceDiag;
+            double effDegenArea = IsFinite(roundingDegenerateArea) && roundingDegenerateArea >= 0.0
+                ? roundingDegenerateArea
+                : 1e-12 * pieceDiag * pieceDiag;
+
             neg = BuildHalfMesh(negTris, maxVertId, GetNodeDouble, out bool[] negOrig);
             pos = BuildHalfMesh(posTris, maxVertId, GetNodeDouble, out bool[] posOrig);
 
-            if (!EnsureCleanHalf(neg, negOrig, roundingMaxDisplacement, roundingDegenerateArea, out error)) {
+            if (!EnsureCleanHalf(neg, negOrig, effMaxDisp, effDegenArea, out error)) {
                 error = "neg half not clean: " + error;
                 return false;
             }
-            if (!EnsureCleanHalf(pos, posOrig, roundingMaxDisplacement, roundingDegenerateArea, out error)) {
+            if (!EnsureCleanHalf(pos, posOrig, effMaxDisp, effDegenArea, out error)) {
                 error = "pos half not clean: " + error;
                 return false;
             }
@@ -506,6 +514,7 @@ namespace gs
 
         static bool TriangulateCapBagExact(
             DirectedEdgeBag bag,
+            int maxVertId,
             Func<int, ExactPoint3> getExact,
             Func<int, Vector3d> getDouble,
             int axU, int axV, int projSign,
@@ -525,9 +534,11 @@ namespace gs
             var ptsV = new List<BigInteger>();
             var ptsW = new List<BigInteger>();
             var ptsDbl = new List<Vector2d>();
+            var isExactDouble = new List<bool>();
 
             int MapCapPoint(int nodeId)
             {
+                bool origExact = nodeId < maxVertId;
                 if (nodeToLocal.TryGetValue(nodeId, out int li))
                     return li;
                 ExactPoint3 ep = getExact(nodeId);
@@ -537,6 +548,13 @@ namespace gs
                 ExactPoint2Key k = Reduce2D(u, v, w);
                 if (keyToLocal.TryGetValue(k, out li)) {
                     nodeToLocal[nodeId] = li;
+                    if (origExact && !isExactDouble[li]) {
+                        Vector3d dOrig = getDouble(nodeId);
+                        ptsDbl[li] = new Vector2d(
+                            axU == 0 ? dOrig.x : (axU == 1 ? dOrig.y : dOrig.z),
+                            axV == 0 ? dOrig.x : (axV == 1 ? dOrig.y : dOrig.z));
+                        isExactDouble[li] = true;
+                    }
                     return li;
                 }
                 li = localToNode.Count;
@@ -550,6 +568,7 @@ namespace gs
                 double du = axU == 0 ? d.x : (axU == 1 ? d.y : d.z);
                 double dv = axV == 0 ? d.x : (axV == 1 ? d.y : d.z);
                 ptsDbl.Add(new Vector2d(du, dv));
+                isExactDouble.Add(origExact);
                 return li;
             }
 
@@ -616,7 +635,9 @@ namespace gs
                 // | u_a  v_a  w_a |
                 // | u_b  v_b  w_b |
                 // | u_c  v_c  w_c |
-                if (a < nIn && b < nIn && c < nIn && ptsW[a].IsOne && ptsW[b].IsOne && ptsW[c].IsOne) {
+                // Only use the double filter when all three points are original exact double vertices;
+                // edge-plane intersections can reduce to W == 1 with >53-bit numerators whose double is rounded.
+                if (a < nIn && b < nIn && c < nIn && isExactDouble[a] && isExactDouble[b] && isExactDouble[c]) {
                     int fo = ExactPredicates.Orient2dFilter(
                         ptsDbl[b].x - ptsDbl[a].x, ptsDbl[b].y - ptsDbl[a].y,
                         ptsDbl[c].x - ptsDbl[a].x, ptsDbl[c].y - ptsDbl[a].y);
@@ -679,13 +700,15 @@ namespace gs
                 List<int> interior = null;
                 for (int p = 0; p < nIn; ++p) {
                     if (p == u || p == v) continue;
-                    // Quick double AABB reject
+                    // Quick scale-relative double AABB reject
                     double minPx = Math.Min(ptsDbl[u].x, ptsDbl[v].x);
                     double maxPx = Math.Max(ptsDbl[u].x, ptsDbl[v].x);
                     double minPy = Math.Min(ptsDbl[u].y, ptsDbl[v].y);
                     double maxPy = Math.Max(ptsDbl[u].y, ptsDbl[v].y);
-                    double epsX = 1e-12 * Math.Max(1.0, Math.Max(Math.Abs(minPx), Math.Abs(maxPx)));
-                    double epsY = 1e-12 * Math.Max(1.0, Math.Max(Math.Abs(minPy), Math.Abs(maxPy)));
+                    double magX = Math.Max(Math.Abs(minPx), Math.Max(Math.Abs(maxPx), Math.Abs(ptsDbl[p].x)));
+                    double magY = Math.Max(Math.Abs(minPy), Math.Max(Math.Abs(maxPy), Math.Abs(ptsDbl[p].y)));
+                    double epsX = 1e-12 * magX;
+                    double epsY = 1e-12 * magY;
                     if (ptsDbl[p].x < minPx - epsX || ptsDbl[p].x > maxPx + epsX ||
                         ptsDbl[p].y < minPy - epsY || ptsDbl[p].y > maxPy + epsY)
                         continue;

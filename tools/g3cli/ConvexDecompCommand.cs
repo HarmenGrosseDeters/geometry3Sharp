@@ -26,7 +26,7 @@ namespace g3cli
             c.Params.Add(new Param("concavity", ParamType.Number, "relative concavity threshold as a fraction of root convex-hull diameter (ignored when abs_concavity > 0)") { Default = 0.05 });
             c.Params.Add(new Param("abs_concavity", ParamType.Number, "absolute concavity threshold in input world units (0 = use relative concavity)") { Default = 0.0 });
             c.Params.Add(new Param("max_hulls", ParamType.Integer, "maximum number of output convex hulls (>= 1)") { Default = 64 });
-            c.Params.Add(new Param("max_depth", ParamType.Integer, "maximum binary cut recursion depth (>= 1)") { Default = 16 });
+            c.Params.Add(new Param("max_depth", ParamType.Integer, "maximum binary cut recursion depth (>= 0)") { Default = 16 });
             c.Params.Add(new Param("max_vertices", ParamType.Integer, "outward-conservative max vertices per convex hull (0 = unlimited, or >= 4)") { Default = 0 });
             c.Params.Add(new Param("strategy", ParamType.String, "cutting-plane search strategy") { Default = "mcts", Enum = new[] { "mcts", "greedy" } });
             c.Params.Add(new Param("plane_mode", ParamType.String, "candidate cutting-plane frame mode") { Default = "auto", Enum = new[] { "auto", "pca_axes", "world_axes" } });
@@ -51,8 +51,8 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'abs_concavity' must be finite and >= 0");
                 if (maxHulls < 1)
                     throw new CommandException(ResultCodes.InvalidArguments, "'max_hulls' must be >= 1");
-                if (maxDepth < 1)
-                    throw new CommandException(ResultCodes.InvalidArguments, "'max_depth' must be >= 1");
+                if (maxDepth < 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'max_depth' must be >= 0");
                 if (maxVertices != 0 && maxVertices < 4)
                     throw new CommandException(ResultCodes.InvalidArguments, "'max_vertices' must be 0 (unlimited) or >= 4");
                 if (maxThreads < 0)

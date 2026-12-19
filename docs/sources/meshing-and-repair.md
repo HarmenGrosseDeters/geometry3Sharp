@@ -567,7 +567,7 @@ Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.
 
 ## Approximate convex decomposition (`MeshConvexDecomposition`, issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084))
 
-Implemented from published papers only; **no external code read or ported**. Reuses `g3.ConvexHull3` (`#3081`), `ExactMeshPartition`, `ExactMeshBoolean`, `MeshRobustRepair`, and `MeshHausdorffDistance`.
+Implemented from published papers only; **no external code read or ported**. Reuses `g3.ConvexHull3` (`#3081`), `ExactMeshBoolean`, `MeshRobustRepair`, and `MeshHausdorffDistance` (with dedicated Option 1B `ExactPlaneCut`).
 
 | Part | Source |
 |---|---|

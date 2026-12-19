@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -159,11 +160,11 @@ namespace gs
             var scores = new double[n];
             var valid = new bool[n];
             int sampleN = Math.Min(SamplePointCount, 512);
-            bool cancelHit = false;
+            int cancelHit = 0;
 
             void EvalOne(int i)
             {
-                if (IsCancelled()) { cancelHit = true; return; }
+                if (Volatile.Read(ref cancelHit) != 0 || IsCancelled()) { Interlocked.Exchange(ref cancelHit, 1); return; }
                 CuttingPlane cp = candidates[i];
                 if (!SplitProbe(probe, cp.Normal, cp.Offset, out ProbePiece neg, out ProbePiece pos)) {
                     scores[i] = double.PositiveInfinity;
@@ -182,11 +183,11 @@ namespace gs
             else {
                 for (int i = 0; i < n; ++i) {
                     EvalOne(i);
-                    if (cancelHit) break;
+                    if (Volatile.Read(ref cancelHit) != 0) break;
                 }
             }
 
-            if (cancelHit || IsCancelled()) {
+            if (Volatile.Read(ref cancelHit) != 0 || IsCancelled()) {
                 cancelled = true;
                 return new List<CuttingPlane>();
             }
@@ -239,11 +240,11 @@ namespace gs
             var rootParts = new List<ProbePiece>[nRoot];
             var rootConcs = new double[nRoot][];
             var rootImmediate = new double[nRoot];
-            bool cancelHit = false;
+            int cancelHit = 0;
 
             void EvalRoot(int i)
             {
-                if (IsCancelled()) { cancelHit = true; return; }
+                if (Volatile.Read(ref cancelHit) != 0 || IsCancelled()) { Interlocked.Exchange(ref cancelHit, 1); return; }
                 CuttingPlane cp = rootCandidates[i];
                 if (!SplitProbeMulti(rootProbe, cp.Normal, cp.Offset, out List<ProbePiece> parts))
                     return;
@@ -265,11 +266,11 @@ namespace gs
             else {
                 for (int i = 0; i < nRoot; ++i) {
                     EvalRoot(i);
-                    if (cancelHit) break;
+                    if (Volatile.Read(ref cancelHit) != 0) break;
                 }
             }
 
-            if (cancelHit || IsCancelled()) {
+            if (Volatile.Read(ref cancelHit) != 0 || IsCancelled()) {
                 cancelled = true;
                 return new List<CuttingPlane>();
             }
@@ -411,7 +412,7 @@ namespace gs
                         break;
 
                     // Select best child via UCB1 with max-value tracking (CoACD Algorithm 2).
-                    double logN = Math.Log(Math.Max(1, cur.Visits));
+                    double logN = g3.CoreMathPort.CoreMath.Log(Math.Max(1, cur.Visits));
                     MctsNode bestChild = cur.Children[0];
                     double bestUcb = double.NegativeInfinity;
                     for (int ci = 0; ci < cur.Children.Count; ++ci) {

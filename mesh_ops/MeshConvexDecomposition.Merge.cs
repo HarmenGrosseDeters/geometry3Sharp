@@ -134,15 +134,33 @@ namespace gs
                 Vector3d da = a.HullVertices[edgesA[i].b] - a.HullVertices[edgesA[i].a];
                 for (int j = 0; j < edgesB.Count; ++j) {
                     Vector3d db = b.HullVertices[edgesB[j].b] - b.HullVertices[edgesB[j].a];
-                    Vector3d axis = da.Cross(db);
-                    double len = axis.Length;
-                    if (len <= 1e-12)
+                    double sinTheta = ScaleNormalizedCross(da, db, out Vector3d sAxis);
+                    if (sinTheta <= 1e-12)
                         continue;
-                    if (IsSeparatedOnUnitAxis(a.HullVertices, b.HullVertices, axis / len, contactTol))
+                    double sLen = sAxis.Length;
+                    if (sLen <= 0.0)
+                        continue;
+                    if (IsSeparatedOnUnitAxis(a.HullVertices, b.HullVertices, sAxis / sLen, contactTol))
                         return false;
                 }
             }
             return true;
+        }
+
+        static double ScaleNormalizedCross(Vector3d a, Vector3d b, out Vector3d cross)
+        {
+            double ma = Math.Max(Math.Abs(a.x), Math.Max(Math.Abs(a.y), Math.Abs(a.z)));
+            double mb = Math.Max(Math.Abs(b.x), Math.Max(Math.Abs(b.y), Math.Abs(b.z)));
+            if (ma == 0.0 || mb == 0.0 || !IsFinite(ma) || !IsFinite(mb)) {
+                cross = Vector3d.Zero;
+                return 0.0;
+            }
+            Vector3d sa = a / ma;
+            Vector3d sb = b / mb;
+            cross = sa.Cross(sb);
+            double len = cross.Length;
+            double prodLen = sa.Length * sb.Length;
+            return prodLen > 0.0 ? len / prodLen : 0.0;
         }
 
         static bool HasSeparatingFacetTol(ConvexHull3 src, ConvexHull3 other, double contactTol)
@@ -152,11 +170,13 @@ namespace gs
             for (int fi = 0; fi < src.HullFacets.Length; ++fi) {
                 int[] f = src.HullFacets[fi];
                 Vector3d p0 = sv[f[0]], p1 = sv[f[1]], p2 = sv[f[2]];
-                Vector3d n = (p1 - p0).Cross(p2 - p0);
-                double len = n.Length;
-                if (len <= 1e-18)
+                double sinTheta = ScaleNormalizedCross(p1 - p0, p2 - p0, out Vector3d sNormal);
+                if (sinTheta <= 1e-15)
                     continue;
-                Vector3d un = n / len;
+                double len = sNormal.Length;
+                if (len <= 0.0)
+                    continue;
+                Vector3d un = sNormal / len;
                 double d = un.Dot(p0);
                 bool allFront = true;
                 for (int vi = 0; vi < ov.Length; ++vi) {
@@ -523,7 +543,9 @@ namespace gs
             }
 
             AxisAlignedBox3d bb = PointsBounds(hull.HullVertices);
-            double diag = Math.Max(bb.DiagonalLength, 1e-12);
+            double diag = bb.DiagonalLength;
+            if (diag <= 0.0 || !IsFinite(diag))
+                return hull;
             double padEps = 1e-6 * diag;
             bb.Expand(0.5 * diag);
 
@@ -545,7 +567,8 @@ namespace gs
                 rawPlanes.Add((n, Math.Max(d, maxDot) + padEps));
             }
 
-            // Deduplicate near-parallel planes keeping the tighter (still outward-padded) offset.
+            // Deduplicate near-parallel planes keeping the first plane's already outward-padded offset
+            // so containment against that normal is strictly preserved.
             var planes = new List<(Vector3d N, double D)>(rawPlanes.Count);
             for (int i = 0; i < rawPlanes.Count; ++i) {
                 var rp = rawPlanes[i];
@@ -558,8 +581,6 @@ namespace gs
                 }
                 if (dupIdx < 0)
                     planes.Add(rp);
-                else if (rp.D < planes[dupIdx].D)
-                    planes[dupIdx] = (planes[dupIdx].N, rp.D);
             }
 
             ConvexHull3 current = hull;
@@ -651,34 +672,42 @@ namespace gs
             return current;
         }
 
+        static double ScaledDistSq(Vector3d a, Vector3d b, double diag)
+        {
+            double dx = (a.x - b.x) / diag;
+            double dy = (a.y - b.y) / diag;
+            double dz = (a.z - b.z) / diag;
+            return dx * dx + dy * dy + dz * dz;
+        }
+
         // Compute the vertices of the bounded intersection of planes (skipping skipIdx) inside bounding box bb.
-        // Uses exact 3-plane intersections verified against all remaining half-spaces (conservative containment).
         static bool TryIntersectHalfSpaces(
             List<(Vector3d N, double D)> planes, int skipIdx, AxisAlignedBox3d bb, out List<Vector3d> vertices)
         {
             vertices = new List<Vector3d>();
+            double diag = bb.DiagonalLength;
+            if (diag <= 0.0 || !IsFinite(diag))
+                return false;
+
             int m = planes.Count;
-            // Start with 6 box planes as bounding safety? Actually check half-space boundedness using bb corners first:
-            // Clip the box mesh sequentially by each active plane using a lightweight polygon clipper!
             var polyFaces = BoxToPolygons(bb);
             for (int i = 0; i < m; ++i) {
                 if (i == skipIdx) continue;
                 var pl = planes[i];
-                polyFaces = ClipConvexPolyhedron(polyFaces, pl.N, pl.D);
+                polyFaces = ClipConvexPolyhedron(polyFaces, pl.N, pl.D, diag);
                 if (polyFaces.Count < 4)
                     return false;
             }
 
             // Collect unique vertices from clipped faces
             var seen = new List<Vector3d>();
-            double tolSq = 1e-20 * Math.Max(1.0, bb.DiagonalLength * bb.DiagonalLength);
             for (int fi = 0; fi < polyFaces.Count; ++fi) {
                 List<Vector3d> f = polyFaces[fi];
                 for (int vi = 0; vi < f.Count; ++vi) {
                     Vector3d p = f[vi];
                     bool dup = false;
                     for (int k = 0; k < seen.Count; ++k) {
-                        if (seen[k].DistanceSquared(p) <= tolSq) { dup = true; break; }
+                        if (ScaledDistSq(seen[k], p, diag) <= 1e-20) { dup = true; break; }
                     }
                     if (!dup) seen.Add(p);
                 }
@@ -710,9 +739,9 @@ namespace gs
         }
 
         // Sutherland-Hodgman clip of a convex polyhedron against n·x <= d, keeping cap polygon.
-        static List<List<Vector3d>> ClipConvexPolyhedron(List<List<Vector3d>> faces, Vector3d n, double d)
+        static List<List<Vector3d>> ClipConvexPolyhedron(List<List<Vector3d>> faces, Vector3d n, double d, double diag)
         {
-            const double eps = 1e-12;
+            double eps = 1e-12 * diag;
             var kept = new List<List<Vector3d>>(faces.Count + 1);
             var capPts = new List<Vector3d>();
 
@@ -750,7 +779,7 @@ namespace gs
                     Vector3d p = capPts[i];
                     bool dup = false;
                     for (int k = 0; k < uniq.Count; ++k) {
-                        if (uniq[k].DistanceSquared(p) <= 1e-22) { dup = true; break; }
+                        if (ScaledDistSq(uniq[k], p, diag) <= 1e-22) { dup = true; break; }
                     }
                     if (!dup) { uniq.Add(p); c += p; }
                 }

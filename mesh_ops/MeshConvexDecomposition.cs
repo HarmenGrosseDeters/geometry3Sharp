@@ -214,9 +214,18 @@ namespace gs
             Mesh = mesh;
         }
 
+        readonly object cancelLock = new object();
+
         bool IsCancelled()
         {
-            return Cancellation.IsCancellationRequested || (CancelF != null && CancelF());
+            if (Cancellation.IsCancellationRequested)
+                return true;
+            var cf = CancelF;
+            if (cf == null)
+                return false;
+            lock (cancelLock) {
+                return cf();
+            }
         }
 
         bool ShouldRunParallel(int itemCount)
@@ -357,7 +366,7 @@ namespace gs
                 int depth = cur.Depth;
                 double partVol = SignedVolume(pieceMesh);
                 if (partVol <= 0.0)
-                    continue;
+                    return Fail(ConvexDecompositionStatus.CutFailed, $"encountered non-positive piece volume ({partVol:G6})");
 
                 // Early exit: strictly convex piece => concavity 0, certified leaf.
                 if (ConvexHull3.IsClosedMeshConvex(pieceMesh)) {
@@ -408,7 +417,7 @@ namespace gs
                     if (!ok && IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
                     if (ok) {
-                        certified = true;
+                        certified = IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5;
                         acceptLeaf = within;
                     } else {
                         acceptLeaf = false;
@@ -446,7 +455,7 @@ namespace gs
                         HbLow = hbLow,
                         HbHigh = hbHigh,
                         Rv = rv,
-                        Certified = certified,
+                        Certified = certified && IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5,
                         Depth = depth,
                         Bounds = PointsBounds(pieceHull.HullVertices)
                     });
@@ -481,6 +490,27 @@ namespace gs
                 cutMs += swCut.ElapsedMilliseconds;
                 if (!cutOk)
                     return Fail(ConvexDecompositionStatus.CutFailed, "exact cut failed on all candidate planes: " + cutErr);
+
+                // Multi-component splits can emit >= 3 pieces from one cut; never exceed MaxHulls silently (F4).
+                if (leaves.Count + queue.Count + negComps.Count + posComps.Count > MaxHulls) {
+                    budgetHit = true;
+                    leaves.Add(new WorkingPiece {
+                        Part = pieceMesh,
+                        HullObj = pieceHull,
+                        HullMesh = pieceHull.Result,
+                        PartVolume = partVol,
+                        HullVolume = pieceHull.Volume,
+                        Concavity = conc,
+                        HbLow = hbLow,
+                        HbHigh = hbHigh,
+                        Rv = rv,
+                        Certified = certified && IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5,
+                        Depth = depth,
+                        Bounds = PointsBounds(pieceHull.HullVertices)
+                    });
+                    continue;
+                }
+
                 cutsCommitted++;
                 if (fallbackIdx > 0)
                     cutFallbacks++;
@@ -528,9 +558,13 @@ namespace gs
             // apply optional outward-conservative vertex cap in caller frame, and verify cleanliness & convexity.
             var outPieces = new List<ConvexDecompositionPiece>(finalLeaves.Count);
             var outHulls = new DMesh3[finalLeaves.Count];
+            var outHullObjs = new ConvexHull3[finalLeaves.Count];
             var outParts = EmitParts ? new DMesh3[finalLeaves.Count] : new DMesh3[0];
             bool allPartsClean = true;
             bool allHullsValid = true;
+            bool simplifiedAny = false;
+            bool simplifyConcavityExceeded = false;
+            int maxHullVertsObserved = 0;
             double maxConcWork = 0.0;
             double sumPartVol = 0.0;
             double sumHullVol = 0.0;
@@ -540,14 +574,17 @@ namespace gs
             for (int i = 0; i < finalLeaves.Count; ++i) {
                 WorkingPiece wp = finalLeaves[i];
                 DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
+                bool ranCallerRepair = false;
                 if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true))) {
+                    double partDiag = UsedBounds(partOut).DiagonalLength;
                     var repair = new MeshRoundingRepair(partOut) {
                         SharedPositionsTouch = true,
                         UlpFactor = 256,
-                        MaxDisplacement = 1e-5,
-                        DegenerateArea = 1e-12
+                        MaxDisplacement = 1e-5 * partDiag,
+                        DegenerateArea = 1e-12 * partDiag * partDiag
                     };
                     repair.Apply();
+                    ranCallerRepair = true;
                 }
 
                 bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
@@ -555,12 +592,8 @@ namespace gs
                     allPartsClean = false;
 
                 var callerHull = new ConvexHull3(partOut) { BuildMesh = true, MergeCoplanarFaces = true };
-                if (!callerHull.Compute() || callerHull.Result == null) {
-                    allHullsValid = false;
-                    outHulls[i] = null;
-                    if (EmitParts) outParts[i] = partOut;
-                    continue;
-                }
+                if (!callerHull.Compute() || callerHull.Result == null)
+                    return Fail(ConvexDecompositionStatus.CutFailed, "failed to compute caller-frame convex hull: " + callerHull.Error);
 
                 double concWork = wp.Concavity;
                 double hbLowWorld = ExactPoint3.ScaleB(wp.HbLow, frameExp);
@@ -569,41 +602,71 @@ namespace gs
                 double concWorld = ExactPoint3.ScaleB(concWork, frameExp);
                 bool certified = wp.Certified;
                 double pVolWorld = SignedVolume(partOut);
+                bool needRecomputeConcavity = ranCallerRepair && partClean;
 
+                bool simplifiedThis = false;
                 if (MaxVerticesPerHull >= 4 && callerHull.HullVertices.Length > MaxVerticesPerHull) {
                     swSimp.Start();
                     ConvexHull3 simp = SimplifyHullOutward(partOut, callerHull, MaxVerticesPerHull);
                     if (simp != callerHull && simp.Result != null) {
                         callerHull = simp;
-                        if (CertifyConcavity) {
-                            VerifyConcavityCertified(
-                                partOut, callerHull.Result, callerHull.Volume, pVolWorld,
-                                VolumeWeight, tauWorld, ReferenceScale,
-                                out hbLowWorld, out hbHighWorld, out rvWorld, out concWorld, out _, IsCancelled);
-                            certified = true;
-                        } else {
-                            ProbeConcavityResult pr = ComputeProbeConcavity(ProbePiece.FromDMesh(partOut), VolumeWeight, SamplePointCount);
-                            hbLowWorld = pr.BoundaryHausdorff;
-                            hbHighWorld = pr.BoundaryHausdorff;
-                            rvWorld = pr.VolumeConcavityRv;
-                            concWorld = pr.Concavity;
-                            certified = false;
-                        }
-                        concWork = ExactPoint3.ScaleB(concWorld, -frameExp);
+                        simplifiedAny = true;
+                        simplifiedThis = true;
+                        needRecomputeConcavity = true;
                     }
                     swSimp.Stop();
                 }
+
+                if (needRecomputeConcavity) {
+                    if (CertifyConcavity) {
+                        bool ok = VerifyConcavityCertified(
+                            partOut, callerHull.Result, callerHull.Volume, pVolWorld,
+                            VolumeWeight, tauWorld, ReferenceScale,
+                            out hbLowWorld, out hbHighWorld, out rvWorld, out concWorld, out bool within, IsCancelled);
+                        if (!ok) {
+                            if (IsCancelled())
+                                return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                            return Fail(ConvexDecompositionStatus.CutFailed, "certified concavity verification failed in caller frame");
+                        }
+                        certified = IsFinite(hbHighWorld) && hbHighWorld < double.MaxValue * 0.5;
+                        if (!within) {
+                            if (simplifiedThis) simplifyConcavityExceeded = true;
+                            else budgetHit = true;
+                        }
+                    } else {
+                        ProbeConcavityResult pr = ComputeProbeConcavity(
+                            ProbePiece.FromDMesh(partOut), VolumeWeight, SamplePointCount,
+                            computeHb: true, computeDir2: true, hullOverride: callerHull);
+                        hbLowWorld = pr.BoundaryHausdorff;
+                        hbHighWorld = pr.BoundaryHausdorff;
+                        rvWorld = pr.VolumeConcavityRv;
+                        concWorld = pr.Concavity;
+                        certified = false;
+                        if (!IsFinite(concWorld))
+                            return Fail(ConvexDecompositionStatus.CutFailed, "probe concavity evaluation failed in caller frame");
+                        if (concWorld > tauWorld) {
+                            if (simplifiedThis) simplifyConcavityExceeded = true;
+                            else budgetHit = true;
+                        }
+                    }
+                    concWork = ExactPoint3.ScaleB(concWorld, -frameExp);
+                }
+
+                if (callerHull.HullVertices.Length > maxHullVertsObserved)
+                    maxHullVertsObserved = callerHull.HullVertices.Length;
 
                 DMesh3 hullOut = callerHull.Result;
                 if (!IsHullConvexAndClean(hullOut))
                     allHullsValid = false;
 
                 double hVolWorld = SignedVolume(hullOut);
-                if (concWork > maxConcWork) maxConcWork = concWork;
+                if (IsFinite(concWork) && concWork > maxConcWork) maxConcWork = concWork;
+                else if (!IsFinite(concWork)) maxConcWork = double.PositiveInfinity;
                 sumPartVol += pVolWorld;
                 sumHullVol += hVolWorld;
 
                 outHulls[i] = hullOut;
+                outHullObjs[i] = callerHull;
                 if (EmitParts) outParts[i] = partOut;
                 outPieces.Add(new ConvexDecompositionPiece {
                     Hull = hullOut,
@@ -622,6 +685,20 @@ namespace gs
 
             if (MaxVerticesPerHull >= 4)
                 PhaseMilliseconds["simplify_hulls"] = swSimp.ElapsedMilliseconds;
+
+            bool vertexCapMissed = MaxVerticesPerHull >= 4 && maxHullVertsObserved > MaxVerticesPerHull;
+            bool overlapAfterSimplify = false;
+            if (PreventHullOverlap && simplifiedAny) {
+                double contactTol = 1e-8 * ReferenceScale;
+                for (int i = 0; i < outHullObjs.Length && !overlapAfterSimplify; ++i) {
+                    for (int j = i + 1; j < outHullObjs.Length; ++j) {
+                        if (HullsOverlapInterior(outHullObjs[i], outHullObjs[j], contactTol)) {
+                            overlapAfterSimplify = true;
+                            break;
+                        }
+                    }
+                }
+            }
 
             Pieces = outPieces;
             Hulls = outHulls;
@@ -645,9 +722,20 @@ namespace gs
             if (!allHullsValid || (EmitParts && !allPartsClean))
                 return Fail(ConvexDecompositionStatus.CutFailed, "output failed cleanliness or convexity verification in caller frame");
 
-            if (budgetHit) {
+            if (overlapAfterSimplify) {
+                Status = ConvexDecompositionStatus.CutFailed;
+                Error = "outward hull simplification (MaxVerticesPerHull) introduced interior hull overlap with PreventHullOverlap enabled";
+                return false;
+            }
+
+            if (budgetHit || outPieces.Count > MaxHulls || vertexCapMissed || simplifyConcavityExceeded) {
                 Status = ConvexDecompositionStatus.BudgetExceeded;
-                Error = $"reached MaxHulls ({MaxHulls}) or MaxDepth ({MaxDepth}) with MaxConcavity = {MaxConcavity:G6} (threshold = {ExactPoint3.ScaleB(tauWork, frameExp):G6})";
+                if (vertexCapMissed)
+                    Error = $"could not satisfy MaxVerticesPerHull ({MaxVerticesPerHull}); largest hull has {maxHullVertsObserved} vertices";
+                else if (simplifyConcavityExceeded)
+                    Error = $"outward hull simplification (MaxVerticesPerHull={MaxVerticesPerHull}) raised MaxConcavity to {MaxConcavity:G6} (threshold = {tauWorld:G6})";
+                else
+                    Error = $"reached MaxHulls ({MaxHulls}) or MaxDepth ({MaxDepth}) with MaxConcavity = {MaxConcavity:G6} (threshold = {tauWorld:G6})";
                 return false;
             }
 

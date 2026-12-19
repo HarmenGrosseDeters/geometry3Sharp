@@ -52,9 +52,9 @@ namespace geometry3Sharp.Tests
                         double hVol = ComputeSignedVolume(piece.Hull);
                         double rv = MeshConvexDecomposition.DeterministicCbrt(3.0 * Math.Max(0.0, hVol - pVol) / (4.0 * Math.PI));
                         if (maxConcavityTol >= 0.0) {
-                            Assert.True(hd.LowerBound <= maxConcavityTol * 1.001 + 1e-9 * Math.Max(1.0, decomp.ReferenceScale),
+                            Assert.True(hd.LowerBound <= maxConcavityTol * 1.001 + 1e-9 * decomp.ReferenceScale,
                                 $"piece[{i}] independent H_b lower bound {hd.LowerBound} > threshold {maxConcavityTol}");
-                            Assert.True(decomp.VolumeWeight * rv <= maxConcavityTol * 1.001 + 1e-9 * Math.Max(1.0, decomp.ReferenceScale),
+                            Assert.True(decomp.VolumeWeight * rv <= maxConcavityTol * 1.001 + 1e-9 * decomp.ReferenceScale,
                                 $"piece[{i}] independent k*R_v {decomp.VolumeWeight * rv} > threshold {maxConcavityTol}");
                         }
                     }
@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
             }
 
             if (checkNoOverlap && decomp.PreventHullOverlap) {
-                double contactTol = 1e-8 * Math.Max(1.0, decomp.ReferenceScale);
+                double contactTol = 1e-8 * decomp.ReferenceScale;
                 for (int i = 0; i < decomp.Hulls.Count; ++i) {
                     var ha = new ConvexHull3(decomp.Hulls[i]) { BuildMesh = false };
                     Assert.True(ha.Compute());

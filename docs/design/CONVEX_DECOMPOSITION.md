@@ -1,6 +1,6 @@
 # Approximate Convex Decomposition (`gs.MeshConvexDecomposition`)
 
-**Status:** Design & Milestone-0 Probe (issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084), depends on PR `#3081` `g3.ConvexHull3` / `#3077`).
+**Status:** Implemented (PR draft, issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084), depends on PR `#3081` `g3.ConvexHull3` / `#3077`).
 **Namespace / Files:** `gs.MeshConvexDecomposition` (`mesh_ops/MeshConvexDecomposition*.cs`).
 
 ---
@@ -11,7 +11,7 @@ Decomposes a clean, closed, manifold 3D solid into a small set of strictly conve
 
 | Decision | Choice | Summary |
 |---|---|---|
-| Tier-2 committed cutter | **1C** | Probe `ExactMeshPartition([piece, halfBox])` over a 15-cut tree first. Keep it if ~10k tris complete 15 cuts in `<= 3,000 ms` with 100% clean parts; else escalate to Option 1B (exact symbolic BSP slicer). |
+| Tier-2 committed cutter | **1C → 1B** | Milestone-0 probe of `ExactMeshPartition` failed the `<= 3,000 ms` gate (`Torus_12k = 7,316.8 ms`). Escalated to **Option 1B (`ExactPlaneCut`)**, which passed (`Torus_12k = 1,246.4 ms`, `96/96` clean). |
 | Relative concavity scale | **2A** | Convex-hull diameter (`ReferenceScale`), rotation/translation invariant and exact under `2^k` scaling, plus `AbsoluteConcavityThreshold > 0` real-metric mode. |
 | Candidate cutting planes | **3A** | Canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus top concave-edge supporting and bisector planes. |
 | Input preprocessing | **4B** | `Off`. Accepts clean closed manifold solids only (`MeshRobustRepair.NotCleanReason == ""`). Refuses non-clean inputs with `NotCleanInput`; no silent auto-repair. |

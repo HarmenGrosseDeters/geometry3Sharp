@@ -454,17 +454,31 @@ namespace geometry3Sharp.Tests
             Assert.True(dAbs.Compute(), dAbs.Error);
             MeshConvexDecompositionOracleTests.AssertValidDecomposition(torus, dAbs, 0.25);
 
-            // Outward-conservative hull vertex cap on a sphere (many vertices -> capped <= 16)
+            // Outward-conservative hull vertex cap on a sphere (many vertices -> capped <= 16).
+            // Default ConcavityThreshold=0.05 (~0.1 world) is exceeded by the 16-vertex cap => BudgetExceeded (F2).
             DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
             var dCap = new MeshConvexDecomposition(sphere) {
                 MaxVerticesPerHull = 16,
                 CertifyConcavity = false
             };
-            Assert.True(dCap.Compute(), dCap.Error);
+            Assert.False(dCap.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, dCap.Status);
             Assert.Single(dCap.Hulls);
             Assert.True(dCap.Hulls[0].VertexCount <= 16, $"expected <= 16 hull verts, got {dCap.Hulls[0].VertexCount}");
             MeshConvexDecompositionOracleTests.AssertHullValidAndConvex(dCap.Hulls[0], "capped-sphere-hull");
             MeshConvexDecompositionOracleTests.AssertContainment(dCap.Hulls[0], sphere, "capped-sphere");
+
+            // With a threshold large enough for the 16-vertex outer hull, Compute() returns Success.
+            var dCapLoose = new MeshConvexDecomposition(sphere) {
+                ConcavityThreshold = 0.4,
+                MaxVerticesPerHull = 16,
+                CertifyConcavity = false
+            };
+            Assert.True(dCapLoose.Compute(), dCapLoose.Error);
+            Assert.Single(dCapLoose.Hulls);
+            Assert.True(dCapLoose.Hulls[0].VertexCount <= 16, $"expected <= 16 hull verts, got {dCapLoose.Hulls[0].VertexCount}");
+            MeshConvexDecompositionOracleTests.AssertHullValidAndConvex(dCapLoose.Hulls[0], "capped-sphere-hull-loose");
+            MeshConvexDecompositionOracleTests.AssertContainment(dCapLoose.Hulls[0], sphere, "capped-sphere-loose");
         }
 
         [Fact]
@@ -583,6 +597,124 @@ namespace geometry3Sharp.Tests
             var leavesOff = new List<MeshConvexDecomposition.WorkingPiece> { MakeLeaf(boxL), MakeLeaf(boxM), MakeLeaf(boxR) };
             var dOff = new MeshConvexDecomposition(boxL) { PreventHullOverlap = false, CertifyConcavity = false, VolumeWeight = 0.3 };
             Assert.Equal(1, dOff.MergePass(leavesOff, 0.6, 5.0, out _));
+        }
+
+        [Fact]
+        public void ReviewRegressions_F2_F4_F5_F6_AndOracleScale()
+        {
+            // F5: ComputeProbeConcavity must return +Infinity when ConvexHull3 fails (not 0.0).
+            var flat = new DMesh3();
+            int v0 = flat.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = flat.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = flat.AppendVertex(new Vector3d(0, 1, 0));
+            flat.AppendTriangle(v0, v1, v2);
+            var flatProbe = MeshConvexDecomposition.ProbePiece.FromDMesh(flat);
+            var badRes = MeshConvexDecomposition.ComputeProbeConcavity(flatProbe, 0.3, 64);
+            Assert.True(double.IsPositiveInfinity(badRes.Concavity), $"Expected +Infinity on failed hull, got {badRes.Concavity}");
+
+            // F6: HullsOverlapInterior must stay separated at 1e-7 scale (no unscaled 1e-12/1e-18 skip).
+            var smallA = new ConvexHull3(MakeBox(0.0, 0.0, 0.0, 1e-7, 1e-7, 1e-7)) { BuildMesh = false };
+            var smallB = new ConvexHull3(MakeBox(2e-7, 0.0, 0.0, 3e-7, 1e-7, 1e-7)) { BuildMesh = false };
+            Assert.True(smallA.Compute());
+            Assert.True(smallB.Compute());
+            Assert.False(MeshConvexDecomposition.HullsOverlapInterior(smallA, smallB, 1e-15));
+
+            // F6: SimplifyHullOutward handles 2^-30 and 2^30 scales cleanly with containment preserved.
+            var sphereGen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 3 };
+            DMesh3 unitSphere = sphereGen.Generate().MakeDMesh();
+            var unitHull = new ConvexHull3(unitSphere) { BuildMesh = true, MergeCoplanarFaces = true };
+            Assert.True(unitHull.Compute());
+            foreach (double scale in new[] { ExactPoint3.ScaleB(1.0, -30), ExactPoint3.ScaleB(1.0, 30) }) {
+                DMesh3 sMesh = new DMesh3(unitHull.Result);
+                foreach (int vid in sMesh.VertexIndices())
+                    sMesh.SetVertex(vid, sMesh.GetVertex(vid) * scale);
+                var sHull = new ConvexHull3(sMesh) { BuildMesh = true, MergeCoplanarFaces = true };
+                Assert.True(sHull.Compute());
+                var simp = MeshConvexDecomposition.SimplifyHullOutward(sMesh, sHull, 12);
+                Assert.True(simp.HullVertices.Length <= 12);
+                MeshConvexDecompositionOracleTests.AssertHullValidAndConvex(simp.Result, $"simp-scale-{scale:G2}");
+                MeshConvexDecompositionOracleTests.AssertContainment(simp.Result, sMesh, $"simp-scale-{scale:G2}");
+            }
+
+            // F2: MaxVerticesPerHull=5 on a sphere cannot be met by 8-vertex fallback => BudgetExceeded.
+            var dCap5 = new MeshConvexDecomposition(unitHull.Result) {
+                ConcavityThreshold = 0.5,
+                MaxVerticesPerHull = 5,
+                CertifyConcavity = true
+            };
+            Assert.False(dCap5.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, dCap5.Status);
+            Assert.Contains("MaxVerticesPerHull", dCap5.Error);
+
+            // F2: MaxVerticesPerHull=8 on a sphere inflates concavity beyond 0.001 => BudgetExceeded (both certified and probe).
+            foreach (bool cert in new[] { true, false }) {
+                var dInfl = new MeshConvexDecomposition(unitHull.Result) {
+                    ConcavityThreshold = 0.001,
+                    MaxVerticesPerHull = 8,
+                    CertifyConcavity = cert
+                };
+                Assert.False(dInfl.Compute());
+                Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, dInfl.Status);
+                Assert.True(dInfl.MaxConcavity > 0.001, $"Expected inflated concavity > 0.001 (cert={cert}), got {dInfl.MaxConcavity}");
+                Assert.Single(dInfl.Hulls);
+                Assert.True(dInfl.Hulls[0].VertexCount <= 8);
+            }
+
+            // F4: Multi-component split on HollowOpenBox with MaxHulls=2 must never return Success with > MaxHulls pieces.
+            DMesh3 hollowBox = BuildHollowOpenBox();
+            var dCap2 = new MeshConvexDecomposition(hollowBox) {
+                ConcavityThreshold = 0.01,
+                MaxHulls = 2,
+                MctsIterations = 12
+            };
+            bool ok2 = dCap2.Compute();
+            Assert.False(ok2);
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, dCap2.Status);
+            Assert.True(dCap2.Pieces.Count <= 2, $"Expected <= 2 pieces, got {dCap2.Pieces.Count}");
+
+            // Class 10a / F6: 1e-3-scale hulls overlapping by 1e-9 (100x above 1e-8*1e-3, 10x below 1e-8*1.0).
+            DMesh3 sBox1 = MakeBox(0.0, 0.0, 0.0, 1e-3, 1e-3, 1e-3);
+            DMesh3 sBox2 = MakeBox(1e-3 - 1e-9, 0.0, 0.0, 2e-3 - 1e-9, 1e-3, 1e-3);
+            var h1 = new ConvexHull3(sBox1) { BuildMesh = false }.LetCompute();
+            var h2 = new ConvexHull3(sBox2) { BuildMesh = false }.LetCompute();
+            Assert.True(MeshConvexDecomposition.HullsOverlapInterior(h1, h2, 1e-8 * 1e-3));
+            Assert.False(MeshConvexDecomposition.HullsOverlapInterior(h1, h2, 1e-8 * 1.0));
+        }
+
+        [Fact]
+        public void ExactPlaneCut_ScaleRelativeDefaults_AndSmallScaleOverlapOracle()
+        {
+            // F3: ExactPlaneCut at 1e-3 scale with default rounding tolerances keeps clean, volume-conserving halves.
+            DMesh3 smallBox = MakeBox(0.0, 0.0, 0.0, 1e-3, 1e-3, 1e-3);
+            bool cutOk = MeshConvexDecomposition.ExactPlaneCut(
+                smallBox, new Vector3d(1, 1, 0).Normalized, 0.4e-3 * Math.Sqrt(2.0),
+                out DMesh3 neg, out DMesh3 pos, out bool nonSplit, out string err);
+            Assert.True(cutOk, err);
+            Assert.False(nonSplit);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(neg, checkSelfIntersections: true)));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(pos, checkSelfIntersections: true)));
+            double vIn = MeshConvexDecomposition.SignedVolume(smallBox);
+            double vSum = MeshConvexDecomposition.SignedVolume(neg) + MeshConvexDecomposition.SignedVolume(pos);
+            Assert.True(Math.Abs(vSum - vIn) / vIn < 1e-6);
+
+            // F1: Cut with a non-dyadic oblique plane exercising exact rational intersection vertices (isExactDouble=false).
+            DMesh3 l = BuildLBracket();
+            bool lOk = MeshConvexDecomposition.ExactPlaneCut(
+                l, new Vector3d(1.0, 0.3333333333333333, 0.14285714285714285).Normalized, 0.85,
+                out DMesh3 lNeg, out DMesh3 lPos, out bool lNonSplit, out string lErr);
+            Assert.True(lOk, lErr);
+            Assert.False(lNonSplit);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(lNeg, checkSelfIntersections: true)));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(lPos, checkSelfIntersections: true)));
+        }
+    }
+
+    static class ConvexHull3TestExt
+    {
+        public static ConvexHull3 LetCompute(this ConvexHull3 ch)
+        {
+            Assert.True(ch.Compute());
+            return ch;
         }
     }
 }
