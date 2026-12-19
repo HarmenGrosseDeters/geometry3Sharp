@@ -65,6 +65,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOOLEAN_PROPERTY_TESTS.md](BOOLEAN_PROPERTY_TESTS.md) | Metamorphic and property-based tests (CsCheck) for booleans |
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
+| [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 
 ---

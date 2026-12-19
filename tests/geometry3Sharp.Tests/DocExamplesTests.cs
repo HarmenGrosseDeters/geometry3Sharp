@@ -1835,6 +1835,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SweptVolumeExample_SweepsAndSubtractsCleanly()
+        {
+            var r = SweptVolumeExample.Run();
+            Assert.Equal(SweepStatus.Success, r.SweepStatus);
+            Assert.True(r.CancelledPairs > 0);
+            Assert.NotNull(r.Swept);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Swept, checkSelfIntersections: true));
+            Assert.Equal(7.5, Volume(r.Swept), 10);
+
+            Assert.Equal(SweepStatus.Success, r.CycleStatus);
+            Assert.Null(r.CutError);
+            Assert.NotNull(r.CutWorkpiece);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.CutWorkpiece, checkSelfIntersections: true));
+            Assert.Equal(52.5, Volume(r.CutWorkpiece), 10);
+        }
+
+        [Fact]
         public void ConvexHull3Example_ComputesExactHullAndQueries()
         {
             var r = ConvexHull3Example.Run();
