@@ -1,0 +1,113 @@
+# Approximate Convex Decomposition (`gs.MeshConvexDecomposition`)
+
+**Status:** Design & Milestone-0 Probe (issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084), depends on PR `#3081` `g3.ConvexHull3` / `#3077`).
+**Namespace / Files:** `gs.MeshConvexDecomposition` (`mesh_ops/MeshConvexDecomposition*.cs`).
+
+---
+
+## 1. Purpose & Locked Owner Decisions (2026-12-18)
+
+Decomposes a clean, closed, manifold 3D solid into a small set of strictly convex bounding hulls (and matching watertight, clean solid cut parts) for physics and collision detection.
+
+| Decision | Choice | Summary |
+|---|---|---|
+| Tier-2 committed cutter | **1C** | Probe `ExactMeshPartition([piece, halfBox])` over a 15-cut tree first. Keep it if ~10k tris complete 15 cuts in `<= 3,000 ms` with 100% clean parts; else escalate to Option 1B (exact symbolic BSP slicer). |
+| Relative concavity scale | **2A** | Convex-hull diameter (`ReferenceScale`), rotation/translation invariant and exact under `2^k` scaling, plus `AbsoluteConcavityThreshold > 0` real-metric mode. |
+| Candidate cutting planes | **3A** | Canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus top concave-edge supporting and bisector planes. |
+| Input preprocessing | **4B** | `Off`. Accepts clean closed manifold solids only (`MeshRobustRepair.NotCleanReason == ""`). Refuses non-clean inputs with `NotCleanInput`; no silent auto-repair. |
+| Hull cap & overlap | **5A** | Outward-conservative half-space simplification for `MaxVerticesPerHull` (`P_i ⊆ H_i`) and `PreventHullOverlap = true` by default during greedy merge. |
+| Shared exact hull | `#3081` | Reuses `g3.ConvexHull3` from `comp_geom/ConvexHull3.cs` without duplicating Quickhull code. |
+
+---
+
+## 2. Two-Tier Architecture
+
+Running exact boolean cuts inside tree search is far too slow (hundreds to thousands of candidates per committed split), while floating-point cutting creates open seams and inverted caps that corrupt subsequent cuts and volumes.
+
+1. **Exact working frame:** Bounds are computed over triangle-referenced vertices only. The mesh is centered at the bounding-box midpoint and scaled by an exact power of two (`ExactPoint3.ScaleB(..., -exp)`) into extent `[1, 2)`. Under `Pow2Small` and `Pow2Large`, `exp` shifts by `k` and working coordinates are bit-identical.
+2. **Clean-solid gate & cavity-aware splitting:** Non-clean inputs return `NotCleanInput` naming `NotCleanReason`. Edge-connected shells are separated into independent positive-volume solids, while negative-volume inner cavities stay attached to their smallest enclosing positive-volume shell (via exact ray parity) so hollow shells never detach inside-out pieces.
+3. **Convex early exit:** Any piece passing `ConvexHull3.IsClosedMeshConvex` is accepted immediately as a certified leaf with concavity `0`.
+4. **Tier-1 fast uncapped probe cutter (inside MCTS & refinement):** Splits triangles along a candidate plane without triangulating the cut cap. Exact hull vertices lie on `T` and the cut boundary, exact volume uses the plane-anchored divergence theorem plus 2D Green's theorem on prior cut openings, and boundary Hausdorff uses exact half-space distances from `C` to `∂CH(C)` and AABB + opening-parity distances from `∂CH(C)` to `∂C`.
+5. **Tier-2 exact watertight committed cutter (`K - 1` times):** Cuts only along the winning refined plane (with deterministic offset nudges / runner-up fallback if a plane grazes a face at sub-ULP precision), producing clean, closed, 2-manifold, self-intersection-free `DMesh3` halves.
+6. **Certified leaf & merge acceptance:** Before finalizing a leaf or accepting a merge, `MeshHausdorffDistance` with `CertifiedUpper = true` and `StopAboveLowerBound = tauWork` certifies `H_b(P_i, CH(P_i))`.
+7. **Post-merge & outward-conservative hull simplification:** Greedy pairwise merge keeps concavity `<= tauWork` and optionally enforces pairwise interior disjointness (`PreventHullOverlap`). `MaxVerticesPerHull >= 4` drops/merges half-space planes outward-conservatively so `P_i ⊆ H_i` always holds.
+8. **No silent success:** Hitting `MaxHulls` or `MaxDepth` before all pieces satisfy `tauWork` returns `false` with `Status = BudgetExceeded` while populating the clean, convex best-effort `Pieces`.
+
+---
+
+## 3. Exact Mathematical Identities
+
+### 3.1 Exact Distance from Interior Points to `∂CH(C)`
+
+Let `C ⊆ CH(C)` be a closed solid inside its convex hull `H = CH(C)` written as an intersection of supporting half-spaces `H = { x ∈ ℝ³ : n_f · x <= d_f }` with unit outward normals `n_f`. For any point `x ∈ H`, every face plane lies at signed distance `s_f(x) = d_f - n_f · x >= 0`.
+
+- **Upper bound:** For every face `f`, let `q_f = x + s_f(x) n_f` be the orthogonal projection onto the plane of `f`. If `q_f` lies on `∂H`, then `d(x, ∂H) <= s_f(x)`.
+- **Lower bound:** Every point `y ∈ ∂H` belongs to at least one face `f`, so `n_f · y = d_f`. By Cauchy–Schwarz, `|y - x| >= n_f · (y - x) = d_f - n_f · x = s_f(x) >= min_g s_g(x)`.
+- **Tightness:** Let `q*` be a closest point to `x` on `∂H`, lying on some face `f*`. Since `x` is inside `H`, the open ball `B(x, |q* - x|)` lies strictly inside `H`. Therefore `q*` cannot move tangentially along face `f*` toward `x`, so `q* - x` is parallel to `n_{f*}`, giving `|q* - x| = s_{f*}(x) = min_f (d_f - n_f · x)`.
+
+Thus, for every surface sample `x ∈ ∂C ⊆ H`, the one-sided distance `d(x, ∂H)` equals `min_f (d_f - n_f · x)` **exactly** without building a spatial tree on `H`.
+
+### 3.2 Exact Uncapped Multi-Plane Volume Identity
+
+Let `C_0` be a closed solid bounded by triangles `T`, and let `C` be obtained by cutting `C_0` with planes `Π_1, ..., Π_m`, producing retained surface triangles `T_C` and planar cut openings `K_j ⊂ Π_j` (`n_j · x = d_j`, outward normal `n_j`, directed 1D boundary `∂K_j`). By the divergence theorem anchored at any origin `p_0`:
+
+$$6 \operatorname{Vol}(C) = \sum_{t=(a,b,c) \in T_C} \det(a - p_0, b - p_0, c - p_0) + \sum_{j=1}^{m} 2 \big(n_j \cdot (x_j - p_0)\big) \operatorname{Area}_{2D}(\partial K_j)$$
+
+where `x_j ∈ Π_j` and `Area_{2D}(∂K_j) = (1/2) Σ_{(u→v) ∈ ∂K_j} (u × v) · n_j` is the exact signed 2D area computed from the 1D boundary segments alone via Green's theorem (no cap triangulation required). Choosing `p_0 ∈ Π_1` vanishes the newest cut plane's term identically.
+
+---
+
+## 4. Deterministic PCA & Concave-Edge Planes (`3A`)
+
+All computations use pure algebraic IEEE-754 operations (no platform libm `Acos`/`Pow`) in the centered `2^e`-scaled working frame.
+
+1. **Tessellation-invariant covariance:** Triangles are sorted canonically by rounded centroid key before accumulation. Exact surface-area-weighted centroid `μ = (1/A) Σ A_t p̄_t` and covariance `Σ = (1/A) Σ (A_t/12)(aaᵀ + bbᵀ + ccᵀ + (a+b+c)(a+b+c)ᵀ)` with `a, b, c = v_k - μ`.
+2. **Eigensolve:** Fixed-order cyclic 3×3 Jacobi stopping at `max_{p≠q} |a_{pq}| <= 1e-15 tr(Σ)` (max 50 sweeps), sorted `λ_0 >= λ_1 >= λ_2 >= 0`.
+3. **3-regime spectral symmetry resolution (`δ_eig = 0.02 tr(Σ)`):**
+   - *Regime 1 (3 distinct):* keep `(u_0, u_1, u_2)`.
+   - *Regime 2 (1 distinct + degenerate 2D plane `Π_⊥`):* keep `u_uniq`. Try area-weighted face-normal clustering projected onto `Π_⊥` (projection length `>= 0.5`, antipodal merge within `1°`, largest cluster `>= 10%` of projected area and `>= 5%` lead over the second non-orthogonal cluster); else `ContMinBox2` on projected hull vertices (aspect `>= 1.02`); else smallest `|e_k · u_uniq|` world axis Gram-Schmidt (lexicographic tie-break `x < y < z`).
+   - *Regime 3 (3D isotropic):* try dominant orthogonal face-normal triad (antipodal merge within `1°`, both clusters `>= 10%` total area, within `5°` of orthogonal); else world axes `(e_x, e_y, e_z)`.
+4. **Deterministic sign:** Exact analytic area-weighted third central moment `m_3(u_i) = (1/A) Σ (A_t/10)((s_a+s_b+s_c)(s_a²+s_b²+s_c²) + s_a s_b s_c)`. If `|m_3(u_i)| > 1e-3 λ_i^(3/2)`, orient `m_3(u_i) > 0`; else orient the largest-magnitude coordinate component positive (`1e-12` lexicographic tie-break `x, y, z`). Always `u_2 = u_0 × u_1`.
+5. **Concave-edge planes:** Interior edges with dihedral `> π + 10°` (reflex sign certified via `ExactPredicates.Orient3d`) propose both incident face planes and the dihedral bisector plane, deduplicated within `(2°, 1e-3 * rootDiameter)`, ranked by summed reflex-edge length, keeping the top 12.
+
+---
+
+## 5. Pre-Registered Benchmark & Verdict Protocol
+
+Full hypotheses and kill rules are frozen in issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084). Summary:
+
+- **Strata (local Thingi10K, no meshes committed):** A (`<= 2k` tris, `n=50`), B (`2k–10k` tris, `n=50`), C (`10k–30k` tris, `n=20`, `60 s` cap), plus `n=10` convex controls.
+- **Black-box baseline:** CoACD (MIT, pinned commit/tag) with `--preprocess off`, interleaved A/B at matched thread count.
+- **Kill rules:** Any canary oracle failure, any non-clean `Success` output, any `2^k` or serial/parallel bit difference, any silent acceptance of non-clean input, any test `> 5 s` (`10 s` with `Slow`), `< 99%` clean watertight parts on `Success` outputs, median hull count `> 1.25x` CoACD at matched certified concavity, or median wall time `> 15 s` on `<= 10k` tris (`> 4x` CoACD).
+
+---
+
+## 6. Milestone-0 Cut-Cost Probe Results (Option 1C vs Option 1B Gate)
+
+Command: `dotnet run --project benchmarks/ConvexDecompositionBenchmark -c Release -- --probe-partition` (1C) and `--probe-cut` (1B), Linux `net10.0` Release.
+
+### Option 1C (`ExactMeshPartition([piece, halfBox])`) — FAIL (`Torus_12k = 7,316.8 ms > 3,000 ms`)
+
+| Fixture | Tris | Cuts | Pieces | TotalCutMs | MedianCutMs | MaxCutMs | Clean | Fail | RelVolErr | HullMs | TotalHullVerts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `LBracket` | 28 | 15 | 16 | 363.1 | 9.8 | 216.4 | 16/16 | 0 | 4.81E-013 | 18.5 | 209 |
+| `HollowOpenBox` | 32 | 15 | 16 | 354.5 | 8.3 | 162.0 | 16/16 | 0 | 3.97E-012 | 18.9 | 228 |
+| `SlottedToaster` | 44 | 15 | 16 | 675.9 | 15.2 | 252.5 | 16/16 | 0 | 3.81E-012 | 31.0 | 260 |
+| `Torus_2k` | 1920 | 15 | 16 | 3205.7 | 56.1 | 2391.2 | 16/16 | 0 | 1.95E-011 | 192.1 | 1429 |
+| `Torus_12k` | 12000 | 15 | 16 | 7316.8 | 87.8 | 5787.2 | 16/16 | 0 | 1.10E-011 | 238.4 | 5103 |
+| `NestedHollowSphere` | 12696 | 15 | 16 | 1295.5 | 61.6 | 251.5 | 16/16 | 0 | 4.81E-014 | 141.8 | 5020 |
+
+Phase breakdown (`--probe-cut-detail`) isolated `policy_r2` as 85-95% of every slow cut (`Torus_12k` cut 0: `partMs=5800.4`, `policy_r2=5247`; `Torus_2k` cut 0: `partMs=2302.5`, `policy_r2=1969`). Escalated to Option 1B per pre-registered gate.
+
+### Option 1B (`MeshConvexDecomposition.ExactPlaneCut`) — PASS (`Torus_12k = 1,246.4 ms <= 3,000 ms`)
+
+| Fixture | Tris | Cuts | Pieces | TotalCutMs | MedianCutMs | MaxCutMs | Clean | Fail | RelVolErr | HullMs | TotalHullVerts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `LBracket` | 28 | 15 | 16 | 59.0 | 3.1 | 12.0 | 16/16 | 0 | 1.27E-016 | 14.1 | 193 |
+| `HollowOpenBox` | 32 | 15 | 16 | 56.3 | 2.9 | 8.1 | 16/16 | 0 | 8.71E-016 | 13.0 | 206 |
+| `SlottedToaster` | 44 | 15 | 16 | 107.9 | 5.5 | 21.3 | 16/16 | 0 | 2.28E-016 | 20.4 | 229 |
+| `Torus_2k` | 1920 | 15 | 16 | 629.7 | 25.4 | 261.9 | 16/16 | 0 | 1.49E-015 | 171.3 | 1361 |
+| `Torus_12k` | 12000 | 15 | 16 | 1246.4 | 32.7 | 643.1 | 16/16 | 0 | 8.47E-015 | 400.4 | 4957 |
+| `NestedHollowSphere` | 12696 | 15 | 16 | 953.4 | 55.7 | 150.7 | 16/16 | 0 | 4.82E-014 | 393.1 | 5019 |
+
+Option 1B delivers 5.1x-6.3x faster cutting on the CAD and torus fixtures, 96/96 clean parts, 0 failures, and machine-epsilon volume conservation (`1.27E-16` to `4.82E-14`).

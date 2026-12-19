@@ -66,6 +66,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
+| [CONVEX_DECOMPOSITION.md](CONVEX_DECOMPOSITION.md) | Approximate convex decomposition (`gs.MeshConvexDecomposition`): two-tier cutting, deterministic PCA + concave-edge planes, certified concavity, clean-solid-only contract, and pre-registered Thingi10K vs CoACD verdict (#3084) |
 
 ---
 

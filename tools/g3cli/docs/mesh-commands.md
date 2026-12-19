@@ -305,3 +305,18 @@ g3cli sheet_extend sheet.obj workpiece.obj extended_sheet.obj --max-extension 0.
 - **Key outputs:** `extension_status`, `diagnosed`, `extended`, `max_depth_relative`, `u_relative_to_workpiece`, `witness_point`, `runs[]`, `report`, and `frame_limit_note`.
 - **Known frame-dependence limit (`#1704`):** `MeshSheetExtension` measures `max_extension` against the sheet's bounding-box diagonal and subdivides outer strip edges in the input coordinate frame, so boundary cases near the depth limit or an exit-wall obstacle (`depth_above_limit`, `outer_edge_inside`, `inverted_quad`) can depend on orientation; no accepted cut is wrong. Refusals for those statuses include this note in `message` and `frame_limit_note`.
 
+---
+
+## `convex_decomp`
+
+Wraps `MeshConvexDecomposition` (`mesh_ops/MeshConvexDecomposition.cs`) to decompose a clean, closed, self-intersection-free solid into strictly convex collision hulls and matching watertight solid cut parts.
+
+```bash
+g3cli convex_decomp part.obj --output-dir out_hulls --concavity 0.02
+g3cli convex_decomp part.obj --output-dir out_hulls --strategy greedy --plane-mode world_axes --max-vertices 32
+```
+
+- **Clean solids only:** Non-clean inputs fail with `operation_failed` (`decomp_status: "NotCleanInput"`) without auto-repair; run `g3cli repair` explicitly first.
+- **Budget refusal:** When `--max-hulls` or `--max-depth` prevents reaching the target concavity, the command fails with `operation_failed` (`decomp_status: "BudgetExceeded"`) and writes no files, while still returning the summary fields in the error JSON.
+- **Key outputs:** `decomp_status`, `hull_count`, `reference_scale`, `max_concavity`, `all_parts_clean`, `all_hulls_convex_and_clean`, `input_volume`, `total_part_volume`, `total_hull_volume`, and `pieces[]` (`index`, `hull_vertices`, `hull_triangles`, `hull_volume`, `part_volume`, `concavity`, `relative_concavity`, `certified`, `depth`, plus `hull_file`/`part_file` when `--output-dir` is given).
+- **Options:** `--concavity` (`0.05`), `--abs-concavity` (`0`), `--max-hulls` (`64`), `--max-depth` (`16`), `--max-vertices` (`0` or `>= 4`), `--strategy` (`mcts` | `greedy`), `--plane-mode` (`auto` | `pca_axes` | `world_axes`), `--certify`, `--merge`, `--prevent-overlap`, `--emit-parts`, `--format` (`obj`), `--binary`, `--max-threads` (`0`), `--timeout-ms` (`0`).

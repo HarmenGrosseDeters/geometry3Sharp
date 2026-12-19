@@ -258,6 +258,16 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 ---
 
+## Approximate Convex Decomposition (`MeshConvexDecomposition`)
+
+- **Namespace & class:** `gs.MeshConvexDecomposition` (`ConvexDecompositionPiece`, `ConvexDecompositionStatus`, `ConvexSearchStrategy`, `ConvexPlaneSearchMode`).
+- **Input contract:** Clean, closed, consistently oriented, self-intersection-free solid (`MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true) == ""`). Non-clean inputs are refused with `NotCleanInput` without silent auto-repair; call `MeshRobustRepair` explicitly beforehand.
+- **Algorithm & guarantees:** Centered exact power-of-two working frame (`2^k` bit-identical), deterministic area-weighted PCA (3-regime spectral symmetry + skewness sign) plus top concave-edge planes, fast uncapped Tier-1 plane probing inside CoACD-style MCTS, direct exact Tier-2 general-plane cutting (`ExactPlaneCut`), certified `MeshHausdorffDistance` leaf/merge acceptance, overlap-free greedy merge (`PreventHullOverlap`), and outward-conservative `MaxVerticesPerHull` simplification. Exceeding `MaxHulls` or `MaxDepth` returns `BudgetExceeded` with clean best-effort pieces.
+- **Example:** [ConvexDecompositionExample.cs](../examples/ConvexDecompositionExample.cs)
+- **Design & pre-registration:** [CONVEX_DECOMPOSITION.md](../design/CONVEX_DECOMPOSITION.md), issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084).
+
+---
+
 ## End-to-End Showcase
 
 - [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.

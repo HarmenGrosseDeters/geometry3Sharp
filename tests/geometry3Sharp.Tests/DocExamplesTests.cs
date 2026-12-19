@@ -1851,5 +1851,16 @@ namespace geometry3Sharp.Tests
             Assert.True(r.HullIsConvex);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.HullMesh, true));
         }
+
+        [Fact]
+        public void ConvexDecompositionExample_DecomposesLBracketCleanly()
+        {
+            var r = ConvexDecompositionExample.Run();
+            Assert.Equal(ConvexDecompositionStatus.Success, r.Status);
+            Assert.Equal(2, r.Pieces.Count);
+            Assert.True(r.AllPartsClean);
+            Assert.True(r.AllHullsConvexAndClean);
+            Assert.True(r.MaxConcavity <= 0.01 * r.ReferenceScale);
+        }
     }
 }

@@ -1,0 +1,1092 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using g3;
+
+namespace gs
+{
+    /// <summary>Execution status of <see cref="MeshConvexDecomposition.Compute()"/>.</summary>
+    public enum ConvexDecompositionStatus
+    {
+        /// <summary><see cref="MeshConvexDecomposition.Compute()"/> has not been called yet.</summary>
+        NotComputed = 0,
+        /// <summary>All output pieces satisfy the concavity threshold, with clean watertight parts and clean strictly convex hulls.</summary>
+        Success = 1,
+        /// <summary>Invalid input mesh or options (null, empty, non-finite coordinates, or out-of-range thresholds/caps).</summary>
+        InvalidInput = 2,
+        /// <summary>Input mesh is not a clean closed manifold solid (<see cref="MeshRobustRepair.NotCleanReason"/> is non-empty); no auto-repair is performed.</summary>
+        NotCleanInput = 3,
+        /// <summary>Exact plane cutting or final cleanliness verification failed on all candidate planes.</summary>
+        CutFailed = 4,
+        /// <summary>
+        /// <see cref="MeshConvexDecomposition.MaxHulls"/> or <see cref="MeshConvexDecomposition.MaxDepth"/> prevented reaching the target concavity on all pieces.
+        /// Best-effort clean convex <see cref="MeshConvexDecomposition.Pieces"/> are still populated.
+        /// </summary>
+        BudgetExceeded = 5,
+        /// <summary>Computation was cancelled via <see cref="MeshConvexDecomposition.Cancellation"/> or <see cref="MeshConvexDecomposition.CancelF"/>.</summary>
+        Cancelled = 6
+    }
+
+    /// <summary>Cutting-plane search strategy for <see cref="MeshConvexDecomposition"/>.</summary>
+    public enum ConvexSearchStrategy
+    {
+        /// <summary>Multi-step Monte Carlo tree search with look-ahead rollouts (CoACD Algorithm 2; default).</summary>
+        Mcts = 0,
+        /// <summary>One-step greedy search minimizing <c>max(concavity(L), concavity(R))</c>.</summary>
+        Greedy = 1
+    }
+
+    /// <summary>Candidate cutting-plane orientation frame for <see cref="MeshConvexDecomposition"/>.</summary>
+    public enum ConvexPlaneSearchMode
+    {
+        /// <summary>Canonical area-weighted PCA frame (with deterministic symmetry/sign resolution) plus top concave-edge planes (default, decision 3A).</summary>
+        Auto = 0,
+        /// <summary>Canonical area-weighted PCA frame axes only (no concave-edge planes).</summary>
+        PcaAxes = 1,
+        /// <summary>World coordinate axes (<c>X, Y, Z</c>) only.</summary>
+        WorldAxes = 2
+    }
+
+    /// <summary>One output convex hull and its corresponding watertight cut part from <see cref="MeshConvexDecomposition"/>.</summary>
+    public sealed class ConvexDecompositionPiece
+    {
+        /// <summary>Closed, outward-oriented, strictly convex bounding hull mesh (in caller coordinates).</summary>
+        public DMesh3 Hull { get; internal set; }
+
+        /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>.</summary>
+        public DMesh3 Part { get; internal set; }
+
+        /// <summary>Collision-aware concavity <c>max(H_b, k * R_v)</c> in caller world units.</summary>
+        public double Concavity { get; internal set; }
+
+        /// <summary><see cref="Concavity"/> divided by <see cref="MeshConvexDecomposition.ReferenceScale"/>.</summary>
+        public double RelativeConcavity { get; internal set; }
+
+        /// <summary>Lower bound on bidirectional boundary Hausdorff distance <c>H_b(Part, Hull)</c> in caller world units.</summary>
+        public double BoundaryHausdorffLow { get; internal set; }
+
+        /// <summary>Upper bound on bidirectional boundary Hausdorff distance <c>H_b(Part, Hull)</c> in caller world units (certified when <see cref="ConcavityCertified"/> is <c>true</c>).</summary>
+        public double BoundaryHausdorffHigh { get; internal set; }
+
+        /// <summary>Volumetric concavity surrogate <c>R_v = cbrt(3 * (Vol(Hull) - Vol(Part)) / (4 * π))</c> in caller world units.</summary>
+        public double VolumeConcavityRv { get; internal set; }
+
+        /// <summary>Signed volume of <see cref="Part"/> in caller world units.</summary>
+        public double PartVolume { get; internal set; }
+
+        /// <summary>Volume of <see cref="Hull"/> in caller world units.</summary>
+        public double HullVolume { get; internal set; }
+
+        /// <summary><c>true</c> when <see cref="BoundaryHausdorffHigh"/> was certified by <see cref="MeshHausdorffDistance"/> with <c>CertifiedUpper = true</c>.</summary>
+        public bool ConcavityCertified { get; internal set; }
+
+        /// <summary>Split recursion depth of this piece.</summary>
+        public int Depth { get; internal set; }
+    }
+
+    /// <summary>
+    /// Approximate convex decomposition (ACD) for physics and collision (issue #3084).
+    /// Decomposes a clean, closed, consistently oriented, self-intersection-free solid mesh into strictly convex
+    /// bounding hulls and matching watertight, clean solid cut parts using:
+    /// <list type="bullet">
+    /// <item>a centered exact power-of-two working frame for <c>2^k</c> bit-identity and UTM precision,</item>
+    /// <item>canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus concave-edge planes,</item>
+    /// <item>fast uncapped Tier-1 plane probing inside CoACD-style MCTS look-ahead search,</item>
+    /// <item>direct exact Tier-2 general-plane cutting (<c>ExactPlaneCut</c>, Option 1B) with <see cref="ExactTriangulation2"/> caps,</item>
+    /// <item>certified <see cref="MeshHausdorffDistance"/> leaf/merge acceptance,</item>
+    /// <item>greedy overlap-free merging and outward-conservative half-space hull vertex capping.</item>
+    /// </list>
+    /// Input must already be clean (<see cref="MeshRobustRepair.NotCleanReason"/> == <c>""</c>); call <see cref="MeshRobustRepair"/>
+    /// explicitly beforehand for broken or self-intersecting meshes.
+    /// </summary>
+    public partial class MeshConvexDecomposition
+    {
+        /// <summary>Input mesh (must be a clean closed manifold solid; not modified).</summary>
+        public DMesh3 Mesh { get; set; }
+
+        /// <summary>Relative concavity threshold as a fraction of the root convex hull diameter (default <c>0.05</c>). Ignored when <see cref="AbsoluteConcavityThreshold"/> &gt; 0.</summary>
+        public double ConcavityThreshold { get; set; } = 0.05;
+
+        /// <summary>Optional absolute world-unit concavity threshold (real-metric mode when &gt; 0; default <c>0.0</c> = use <see cref="ConcavityThreshold"/>).</summary>
+        public double AbsoluteConcavityThreshold { get; set; } = 0.0;
+
+        /// <summary>Weight <c>k</c> on the volumetric concavity surrogate <c>R_v</c> in <c>max(H_b, k * R_v)</c> (default <c>0.3</c>).</summary>
+        public double VolumeWeight { get; set; } = 0.3;
+
+        /// <summary>Maximum number of output convex hulls (default <c>64</c>). Exceeding this returns <see cref="ConvexDecompositionStatus.BudgetExceeded"/>.</summary>
+        public int MaxHulls { get; set; } = 64;
+
+        /// <summary>Maximum binary cut recursion depth (default <c>16</c>). Exceeding this returns <see cref="ConvexDecompositionStatus.BudgetExceeded"/>.</summary>
+        public int MaxDepth { get; set; } = 16;
+
+        /// <summary>Optional outward-conservative cap on vertices per convex hull (0 = unlimited; when &gt;= 4, simplifies via half-space plane removal preserving <c>Part ⊆ Hull</c>).</summary>
+        public int MaxVerticesPerHull { get; set; } = 0;
+
+        /// <summary>Plane search strategy (default <see cref="ConvexSearchStrategy.Mcts"/>).</summary>
+        public ConvexSearchStrategy SearchStrategy { get; set; } = ConvexSearchStrategy.Mcts;
+
+        /// <summary>Candidate plane frame mode (default <see cref="ConvexPlaneSearchMode.Auto"/>).</summary>
+        public ConvexPlaneSearchMode PlaneSearchMode { get; set; } = ConvexPlaneSearchMode.Auto;
+
+        /// <summary>Number of evenly spaced candidate cutting planes sampled per frame axis (default <c>20</c>).</summary>
+        public int CandidatePlanesPerAxis { get; set; } = 20;
+
+        /// <summary>Number of MCTS iterations per split (default <c>100</c>).</summary>
+        public int MctsIterations { get; set; } = 100;
+
+        /// <summary>Maximum look-ahead depth of MCTS rollouts (default <c>3</c>).</summary>
+        public int MctsMaxDepth { get; set; } = 3;
+
+        /// <summary>Number of ternary search plane-offset refinement iterations (default <c>10</c>).</summary>
+        public int RefinementIterations { get; set; } = 10;
+
+        /// <summary>Target deterministic surface sample count used during Tier-1 probe concavity evaluation (default <c>2000</c>).</summary>
+        public int SamplePointCount { get; set; } = 2000;
+
+        /// <summary>When <c>true</c> (default), verify every accepted leaf and merge with certified <see cref="MeshHausdorffDistance"/> (<c>CertifiedUpper = true</c>).</summary>
+        public bool CertifyConcavity { get; set; } = true;
+
+        /// <summary>When <c>true</c> (default), greedily merge adjacent piece pairs whose combined hull stays within the concavity threshold.</summary>
+        public bool MergeHulls { get; set; } = true;
+
+        /// <summary>When <c>true</c> (default), reject greedy merges whose combined convex hull penetrates any third hull's interior.</summary>
+        public bool PreventHullOverlap { get; set; } = true;
+
+        /// <summary>When <c>true</c> (default), populate <see cref="ConvexDecompositionPiece.Part"/> and <see cref="Parts"/> with clean watertight solid cut parts.</summary>
+        public bool EmitParts { get; set; } = true;
+
+        /// <summary>Maximum worker threads (<c>0</c> = automatic parallel, <c>1</c> = strictly serial; results are bit-identical).</summary>
+        public int MaxThreads { get; set; } = 0;
+
+        /// <summary>Optional cooperative cancellation token.</summary>
+        public CancellationToken Cancellation { get; set; } = default(CancellationToken);
+
+        /// <summary>Optional cooperative cancellation predicate.</summary>
+        public Func<bool> CancelF { get; set; }
+
+        /// <summary>Outcome status of the most recent <see cref="Compute()"/> call.</summary>
+        public ConvexDecompositionStatus Status { get; private set; } = ConvexDecompositionStatus.NotComputed;
+
+        /// <summary>Human-readable failure or refusal diagnostic when <see cref="Status"/> is not <see cref="ConvexDecompositionStatus.Success"/>.</summary>
+        public string Error { get; private set; } = string.Empty;
+
+        /// <summary>Output decomposition pieces (populated on <see cref="ConvexDecompositionStatus.Success"/> and best-effort <see cref="ConvexDecompositionStatus.BudgetExceeded"/>).</summary>
+        public List<ConvexDecompositionPiece> Pieces { get; private set; } = new List<ConvexDecompositionPiece>();
+
+        /// <summary>Convenience view of output convex hull meshes in caller coordinates.</summary>
+        public IReadOnlyList<DMesh3> Hulls { get; private set; } = new DMesh3[0];
+
+        /// <summary>Convenience view of output watertight solid cut parts in caller coordinates (empty when <see cref="EmitParts"/> is <c>false</c>).</summary>
+        public IReadOnlyList<DMesh3> Parts { get; private set; } = new DMesh3[0];
+
+        /// <summary>Root convex-hull diameter in caller world units used to normalize relative concavity.</summary>
+        public double ReferenceScale { get; private set; }
+
+        /// <summary>Maximum concavity across all output <see cref="Pieces"/> in caller world units.</summary>
+        public double MaxConcavity { get; private set; }
+
+        /// <summary>Signed volume of the input mesh in caller world units.</summary>
+        public double InputVolume { get; private set; }
+
+        /// <summary>Summed signed volume of all output solid cut parts in caller world units.</summary>
+        public double TotalPartVolume { get; private set; }
+
+        /// <summary>Summed volume of all output convex hulls in caller world units.</summary>
+        public double TotalHullVolume { get; private set; }
+
+        /// <summary><c>true</c> iff every emitted cut part passes <see cref="MeshRobustRepair.NotCleanReason"/> with self-intersection checks enabled.</summary>
+        public bool AllPartsClean { get; private set; }
+
+        /// <summary><c>true</c> iff every emitted hull passes <see cref="ConvexHull3.IsClosedMeshConvex(DMesh3, CancellationToken)"/> and <see cref="MeshRobustRepair.FindDefects"/> with no empty, open, bowtie, inconsistent-orientation, inside-out, or self-intersection defects.</summary>
+        public bool AllHullsConvexAndClean { get; private set; }
+
+        /// <summary>Diagnostic counters from the most recent <see cref="Compute()"/> call.</summary>
+        public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
+
+        /// <summary>Per-phase wall-clock timings (milliseconds) from the most recent <see cref="Compute()"/> call.</summary>
+        public Dictionary<string, long> PhaseMilliseconds { get; private set; } = new Dictionary<string, long>();
+
+        /// <summary>Create an approximate convex decomposition operator for <paramref name="mesh"/>.</summary>
+        public MeshConvexDecomposition(DMesh3 mesh)
+        {
+            Mesh = mesh;
+        }
+
+        bool IsCancelled()
+        {
+            return Cancellation.IsCancellationRequested || (CancelF != null && CancelF());
+        }
+
+        bool ShouldRunParallel(int itemCount)
+        {
+            return MaxThreads != 1 && itemCount >= 4;
+        }
+
+        void ResetState()
+        {
+            Status = ConvexDecompositionStatus.NotComputed;
+            Error = string.Empty;
+            Pieces = new List<ConvexDecompositionPiece>();
+            Hulls = new DMesh3[0];
+            Parts = new DMesh3[0];
+            ReferenceScale = 0.0;
+            MaxConcavity = 0.0;
+            InputVolume = 0.0;
+            TotalPartVolume = 0.0;
+            TotalHullVolume = 0.0;
+            AllPartsClean = false;
+            AllHullsConvexAndClean = false;
+            Counts = new Dictionary<string, long>();
+            PhaseMilliseconds = new Dictionary<string, long>();
+        }
+
+        bool Fail(ConvexDecompositionStatus status, string message)
+        {
+            Status = status;
+            Error = message ?? string.Empty;
+            return false;
+        }
+
+        /// <summary>
+        /// Execute approximate convex decomposition on <see cref="Mesh"/>.
+        /// Safe to call repeatedly on the same instance; all previous outputs are reset at the start of every call.
+        /// Returns <c>true</c> iff <see cref="Status"/> is <see cref="ConvexDecompositionStatus.Success"/>.
+        /// </summary>
+        public bool Compute()
+        {
+            ResetState();
+            var swTotal = Stopwatch.StartNew();
+
+            if (!ValidateOptions(out string optErr))
+                return Fail(ConvexDecompositionStatus.InvalidInput, optErr);
+            if (Mesh == null || Mesh.TriangleCount == 0)
+                return Fail(ConvexDecompositionStatus.InvalidInput, "input mesh is null or has no triangles");
+            if (IsCancelled())
+                return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (!IsFinite(Mesh.GetVertex(vid)))
+                    return Fail(ConvexDecompositionStatus.InvalidInput, "input mesh contains non-finite vertex coordinates");
+            }
+
+            // Decision 4B: strict clean-solid-only precondition (no silent auto-repair).
+            var sw = Stopwatch.StartNew();
+            string cleanReason = MeshRobustRepair.NotCleanReason(Mesh, checkSelfIntersections: true);
+            sw.Stop();
+            PhaseMilliseconds["validate_input"] = sw.ElapsedMilliseconds;
+            if (!string.IsNullOrEmpty(cleanReason))
+                return Fail(ConvexDecompositionStatus.NotCleanInput, "input mesh is not a clean closed solid: " + cleanReason);
+
+            // Build exact centered power-of-two working frame over triangle-referenced vertices only.
+            AxisAlignedBox3d bounds = UsedBounds(Mesh);
+            if (bounds.Max.x < bounds.Min.x || !IsFinite(bounds.Min) || !IsFinite(bounds.Max))
+                return Fail(ConvexDecompositionStatus.InvalidInput, "invalid mesh bounds");
+
+            Vector3d center = new Vector3d(
+                ExactPoint3.ScaleB(bounds.Min.x, -1) + ExactPoint3.ScaleB(bounds.Max.x, -1),
+                ExactPoint3.ScaleB(bounds.Min.y, -1) + ExactPoint3.ScaleB(bounds.Max.y, -1),
+                ExactPoint3.ScaleB(bounds.Min.z, -1) + ExactPoint3.ScaleB(bounds.Max.z, -1));
+            Vector3d ext = new Vector3d(bounds.Max.x - bounds.Min.x, bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z);
+            double maxDim = Math.Max(ext.x, Math.Max(ext.y, ext.z));
+            if (maxDim <= 0.0 || !IsFinite(maxDim))
+                return Fail(ConvexDecompositionStatus.InvalidInput, "degenerate mesh extent");
+
+            int frameExp = BinaryExponent(maxDim);
+            DMesh3 workMesh = ToWorkingFrame(Mesh, center, frameExp);
+            foreach (int vid in UsedVertexIdsSorted(workMesh)) {
+                if (!IsFinite(workMesh.GetVertex(vid)))
+                    return Fail(ConvexDecompositionStatus.InvalidInput, "working frame overflowed double range");
+            }
+
+            InputVolume = SignedVolume(Mesh);
+            double inputVolWork = SignedVolume(workMesh);
+            if (inputVolWork <= 0.0)
+                return Fail(ConvexDecompositionStatus.NotCleanInput, "input mesh has non-positive signed volume");
+
+            // Compute root convex hull & rotation-invariant diameter scale (decision 2A).
+            var rootHull = new ConvexHull3(workMesh) { BuildMesh = true, MergeCoplanarFaces = true };
+            if (!rootHull.Compute() || rootHull.Result == null)
+                return Fail(ConvexDecompositionStatus.InvalidInput, "failed to compute root convex hull: " + rootHull.Error);
+
+            double rootDiamWork = ComputeHullDiameter(rootHull.HullVertices);
+            if (rootDiamWork <= 0.0 || !IsFinite(rootDiamWork))
+                return Fail(ConvexDecompositionStatus.InvalidInput, "degenerate root convex hull diameter");
+
+            ReferenceScale = ExactPoint3.ScaleB(rootDiamWork, frameExp);
+            double tauWork = AbsoluteConcavityThreshold > 0.0
+                ? ExactPoint3.ScaleB(AbsoluteConcavityThreshold, -frameExp)
+                : ConcavityThreshold * rootDiamWork;
+            if (!IsFinite(tauWork) || tauWork < 0.0)
+                return Fail(ConvexDecompositionStatus.InvalidInput, "invalid effective concavity threshold");
+
+            // Split input into cavity-aware solid components.
+            var initialSolids = SplitCavityAwareSolids(workMesh);
+            if (initialSolids.Count == 0)
+                return Fail(ConvexDecompositionStatus.NotCleanInput, "no positive-volume solid components found");
+
+            // Determine global PCA frame on the root solid once? Wait: compute per-piece deterministic PCA frame
+            // (for root piece it matches global PCA; for children it adapts to local part orientation).
+            var leaves = new List<WorkingPiece>();
+            var queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey)>();
+            for (int i = 0; i < initialSolids.Count; ++i)
+                queue.Add((initialSolids[i], 0, double.PositiveInfinity, CanonicalMeshKey(initialSolids[i])));
+
+            long searchMs = 0, cutMs = 0, certifyMs = 0;
+            long cutsCommitted = 0, cutFallbacks = 0, convexEarlyExits = 0, certifiedChecks = 0;
+            bool budgetHit = false;
+
+            while (queue.Count > 0) {
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+
+                // Deterministic pop: highest estimated concavity first, tie-break by Depth then canonical mesh key.
+                int bestQi = 0;
+                for (int i = 1; i < queue.Count; ++i) {
+                    var a = queue[i];
+                    var b = queue[bestQi];
+                    int c = a.EstConc.CompareTo(b.EstConc);
+                    if (c > 0 || (c == 0 && (a.Depth < b.Depth || (a.Depth == b.Depth && string.CompareOrdinal(a.CanonKey, b.CanonKey) < 0))))
+                        bestQi = i;
+                }
+                var cur = queue[bestQi];
+                queue.RemoveAt(bestQi);
+
+                DMesh3 pieceMesh = cur.Mesh;
+                int depth = cur.Depth;
+                double partVol = SignedVolume(pieceMesh);
+                if (partVol <= 0.0)
+                    continue;
+
+                // Early exit: strictly convex piece => concavity 0, certified leaf.
+                if (ConvexHull3.IsClosedMeshConvex(pieceMesh)) {
+                    var ch = new ConvexHull3(pieceMesh) { BuildMesh = true, MergeCoplanarFaces = true };
+                    if (ch.Compute() && ch.Result != null) {
+                        convexEarlyExits++;
+                        leaves.Add(new WorkingPiece {
+                            Part = pieceMesh,
+                            HullObj = ch,
+                            HullMesh = ch.Result,
+                            PartVolume = partVol,
+                            HullVolume = ch.Volume,
+                            Concavity = 0.0,
+                            HbLow = 0.0,
+                            HbHigh = 0.0,
+                            Rv = 0.0,
+                            Certified = true,
+                            Depth = depth,
+                            Bounds = PointsBounds(ch.HullVertices)
+                        });
+                        continue;
+                    }
+                }
+
+                // Compute piece convex hull & Tier-1 probe concavity.
+                var pieceHull = new ConvexHull3(pieceMesh) { BuildMesh = true, MergeCoplanarFaces = true };
+                if (!pieceHull.Compute() || pieceHull.Result == null)
+                    return Fail(ConvexDecompositionStatus.CutFailed, "failed to compute convex hull of piece: " + pieceHull.Error);
+
+                ProbePiece probe = ProbePiece.FromDMesh(pieceMesh);
+                ProbeConcavityResult pr = ComputeProbeConcavity(probe, VolumeWeight, SamplePointCount, computeHb: true);
+                double hbLow = pr.BoundaryHausdorff;
+                double hbHigh = pr.BoundaryHausdorff;
+                double rv = pr.VolumeConcavityRv;
+                double conc = pr.Concavity;
+                bool certified = false;
+                bool acceptLeaf = conc <= tauWork;
+
+                if (acceptLeaf && CertifyConcavity) {
+                    var swC = Stopwatch.StartNew();
+                    certifiedChecks++;
+                    bool ok = VerifyConcavityCertified(
+                        pieceMesh, pieceHull.Result, pieceHull.Volume, partVol,
+                        VolumeWeight, tauWork, rootDiamWork,
+                        out hbLow, out hbHigh, out rv, out conc, out bool within, IsCancelled);
+                    swC.Stop();
+                    certifyMs += swC.ElapsedMilliseconds;
+                    if (!ok && IsCancelled())
+                        return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                    if (ok) {
+                        certified = true;
+                        acceptLeaf = within;
+                    } else {
+                        acceptLeaf = false;
+                    }
+                }
+
+                if (acceptLeaf) {
+                    leaves.Add(new WorkingPiece {
+                        Part = pieceMesh,
+                        HullObj = pieceHull,
+                        HullMesh = pieceHull.Result,
+                        PartVolume = partVol,
+                        HullVolume = pieceHull.Volume,
+                        Concavity = conc,
+                        HbLow = hbLow,
+                        HbHigh = hbHigh,
+                        Rv = rv,
+                        Certified = certified,
+                        Depth = depth,
+                        Bounds = PointsBounds(pieceHull.HullVertices)
+                    });
+                    continue;
+                }
+
+                // Check budgets BEFORE splitting further: never silently return Success when capped!
+                if (leaves.Count + queue.Count + 1 >= MaxHulls || depth >= MaxDepth) {
+                    budgetHit = true;
+                    leaves.Add(new WorkingPiece {
+                        Part = pieceMesh,
+                        HullObj = pieceHull,
+                        HullMesh = pieceHull.Result,
+                        PartVolume = partVol,
+                        HullVolume = pieceHull.Volume,
+                        Concavity = conc,
+                        HbLow = hbLow,
+                        HbHigh = hbHigh,
+                        Rv = rv,
+                        Certified = certified,
+                        Depth = depth,
+                        Bounds = PointsBounds(pieceHull.HullVertices)
+                    });
+                    continue;
+                }
+
+                // Compute canonical cutting-plane frame (decision 3A).
+                Vector3d a0, a1, a2;
+                if (PlaneSearchMode == ConvexPlaneSearchMode.WorldAxes) {
+                    a0 = Vector3d.AxisX; a1 = Vector3d.AxisY; a2 = Vector3d.AxisZ;
+                } else {
+                    PcaFrameResult pca = ComputeDeterministicPcaFrame(pieceMesh, pieceHull.HullVertices);
+                    a0 = pca.Axis0; a1 = pca.Axis1; a2 = pca.Axis2;
+                }
+
+                var swS = Stopwatch.StartNew();
+                var ranked = SearchRankedPlanes(pieceMesh, probe, conc, a0, a1, a2, tauWork, rootDiamWork, depth, out bool searchCancel);
+                swS.Stop();
+                searchMs += swS.ElapsedMilliseconds;
+                if (searchCancel || IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                if (ranked.Count == 0)
+                    return Fail(ConvexDecompositionStatus.CutFailed, "no valid cutting plane found for non-convex piece");
+
+                // Tier-2 exact committed cut with deterministic offset nudges & runner-up fallback.
+                var swCut = Stopwatch.StartNew();
+                bool cutOk = TryCommitExactCut(
+                    pieceMesh, ranked, VolumeWeight,
+                    out List<DMesh3> negComps, out List<DMesh3> posComps,
+                    out int fallbackIdx, out string cutErr);
+                swCut.Stop();
+                cutMs += swCut.ElapsedMilliseconds;
+                if (!cutOk)
+                    return Fail(ConvexDecompositionStatus.CutFailed, "exact cut failed on all candidate planes: " + cutErr);
+                cutsCommitted++;
+                if (fallbackIdx > 0)
+                    cutFallbacks++;
+
+                for (int i = 0; i < negComps.Count; ++i)
+                    queue.Add((negComps[i], depth + 1, conc, CanonicalMeshKey(negComps[i])));
+                for (int i = 0; i < posComps.Count; ++i)
+                    queue.Add((posComps[i], depth + 1, conc, CanonicalMeshKey(posComps[i])));
+            }
+
+            PhaseMilliseconds["search"] = searchMs;
+            PhaseMilliseconds["cut"] = cutMs;
+            PhaseMilliseconds["certify"] = certifyMs;
+
+            // Post-processing greedy merge pass.
+            long mergeCount = 0;
+            if (MergeHulls && leaves.Count > 1) {
+                var swM = Stopwatch.StartNew();
+                mergeCount = MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel);
+                swM.Stop();
+                PhaseMilliseconds["merge"] = swM.ElapsedMilliseconds;
+                if (mergeCancel || IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
+
+            // Collect surviving leaves deterministically.
+            var finalLeaves = new List<WorkingPiece>();
+            for (int i = 0; i < leaves.Count; ++i) {
+                if (leaves[i].Alive)
+                    finalLeaves.Add(leaves[i]);
+            }
+
+            // Deterministic canonical ordering of output pieces by hull centroid key.
+            finalLeaves.Sort((x, y) => {
+                Vector3d cx = x.Bounds.Center;
+                Vector3d cy = y.Bounds.Center;
+                int c = cx.x.CompareTo(cy.x);
+                if (c != 0) return c;
+                c = cx.y.CompareTo(cy.y);
+                if (c != 0) return c;
+                return cx.z.CompareTo(cy.z);
+            });
+
+            // Transform outputs back to caller frame, build hulls directly in caller frame (no +center drift),
+            // apply optional outward-conservative vertex cap in caller frame, and verify cleanliness & convexity.
+            var outPieces = new List<ConvexDecompositionPiece>(finalLeaves.Count);
+            var outHulls = new DMesh3[finalLeaves.Count];
+            var outParts = EmitParts ? new DMesh3[finalLeaves.Count] : new DMesh3[0];
+            bool allPartsClean = true;
+            bool allHullsValid = true;
+            double maxConcWork = 0.0;
+            double sumPartVol = 0.0;
+            double sumHullVol = 0.0;
+            double tauWorld = ExactPoint3.ScaleB(tauWork, frameExp);
+            var swSimp = new Stopwatch();
+
+            for (int i = 0; i < finalLeaves.Count; ++i) {
+                WorkingPiece wp = finalLeaves[i];
+                DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
+                if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true))) {
+                    var repair = new MeshRoundingRepair(partOut) {
+                        SharedPositionsTouch = true,
+                        UlpFactor = 256,
+                        MaxDisplacement = 1e-5,
+                        DegenerateArea = 1e-12
+                    };
+                    repair.Apply();
+                }
+
+                bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
+                if (EmitParts && !partClean)
+                    allPartsClean = false;
+
+                var callerHull = new ConvexHull3(partOut) { BuildMesh = true, MergeCoplanarFaces = true };
+                if (!callerHull.Compute() || callerHull.Result == null) {
+                    allHullsValid = false;
+                    outHulls[i] = null;
+                    if (EmitParts) outParts[i] = partOut;
+                    continue;
+                }
+
+                double concWork = wp.Concavity;
+                double hbLowWorld = ExactPoint3.ScaleB(wp.HbLow, frameExp);
+                double hbHighWorld = double.IsNaN(wp.HbHigh) ? double.NaN : ExactPoint3.ScaleB(wp.HbHigh, frameExp);
+                double rvWorld = ExactPoint3.ScaleB(wp.Rv, frameExp);
+                double concWorld = ExactPoint3.ScaleB(concWork, frameExp);
+                bool certified = wp.Certified;
+                double pVolWorld = SignedVolume(partOut);
+
+                if (MaxVerticesPerHull >= 4 && callerHull.HullVertices.Length > MaxVerticesPerHull) {
+                    swSimp.Start();
+                    ConvexHull3 simp = SimplifyHullOutward(partOut, callerHull, MaxVerticesPerHull);
+                    if (simp != callerHull && simp.Result != null) {
+                        callerHull = simp;
+                        if (CertifyConcavity) {
+                            VerifyConcavityCertified(
+                                partOut, callerHull.Result, callerHull.Volume, pVolWorld,
+                                VolumeWeight, tauWorld, ReferenceScale,
+                                out hbLowWorld, out hbHighWorld, out rvWorld, out concWorld, out _, IsCancelled);
+                            certified = true;
+                        } else {
+                            ProbeConcavityResult pr = ComputeProbeConcavity(ProbePiece.FromDMesh(partOut), VolumeWeight, SamplePointCount);
+                            hbLowWorld = pr.BoundaryHausdorff;
+                            hbHighWorld = pr.BoundaryHausdorff;
+                            rvWorld = pr.VolumeConcavityRv;
+                            concWorld = pr.Concavity;
+                            certified = false;
+                        }
+                        concWork = ExactPoint3.ScaleB(concWorld, -frameExp);
+                    }
+                    swSimp.Stop();
+                }
+
+                DMesh3 hullOut = callerHull.Result;
+                if (!IsHullConvexAndClean(hullOut))
+                    allHullsValid = false;
+
+                double hVolWorld = SignedVolume(hullOut);
+                if (concWork > maxConcWork) maxConcWork = concWork;
+                sumPartVol += pVolWorld;
+                sumHullVol += hVolWorld;
+
+                outHulls[i] = hullOut;
+                if (EmitParts) outParts[i] = partOut;
+                outPieces.Add(new ConvexDecompositionPiece {
+                    Hull = hullOut,
+                    Part = EmitParts ? partOut : null,
+                    Concavity = concWorld,
+                    RelativeConcavity = ReferenceScale > 0.0 ? concWorld / ReferenceScale : 0.0,
+                    BoundaryHausdorffLow = hbLowWorld,
+                    BoundaryHausdorffHigh = hbHighWorld,
+                    VolumeConcavityRv = rvWorld,
+                    PartVolume = pVolWorld,
+                    HullVolume = hVolWorld,
+                    ConcavityCertified = certified,
+                    Depth = wp.Depth
+                });
+            }
+
+            if (MaxVerticesPerHull >= 4)
+                PhaseMilliseconds["simplify_hulls"] = swSimp.ElapsedMilliseconds;
+
+            Pieces = outPieces;
+            Hulls = outHulls;
+            Parts = outParts;
+            MaxConcavity = ExactPoint3.ScaleB(maxConcWork, frameExp);
+            TotalPartVolume = sumPartVol;
+            TotalHullVolume = sumHullVol;
+            AllPartsClean = allPartsClean;
+            AllHullsConvexAndClean = allHullsValid;
+
+            Counts["cuts_committed"] = cutsCommitted;
+            Counts["cut_fallbacks"] = cutFallbacks;
+            Counts["merges"] = mergeCount;
+            Counts["convex_early_exits"] = convexEarlyExits;
+            Counts["certified_checks"] = certifiedChecks;
+            Counts["hull_count"] = outPieces.Count;
+
+            swTotal.Stop();
+            PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
+
+            if (!allHullsValid || (EmitParts && !allPartsClean))
+                return Fail(ConvexDecompositionStatus.CutFailed, "output failed cleanliness or convexity verification in caller frame");
+
+            if (budgetHit) {
+                Status = ConvexDecompositionStatus.BudgetExceeded;
+                Error = $"reached MaxHulls ({MaxHulls}) or MaxDepth ({MaxDepth}) with MaxConcavity = {MaxConcavity:G6} (threshold = {ExactPoint3.ScaleB(tauWork, frameExp):G6})";
+                return false;
+            }
+
+            Status = ConvexDecompositionStatus.Success;
+            return true;
+        }
+
+        bool ValidateOptions(out string error)
+        {
+            error = null;
+            if (!IsFinite(ConcavityThreshold) || ConcavityThreshold < 0.0) {
+                error = "ConcavityThreshold must be finite and >= 0";
+                return false;
+            }
+            if (!IsFinite(AbsoluteConcavityThreshold) || AbsoluteConcavityThreshold < 0.0) {
+                error = "AbsoluteConcavityThreshold must be finite and >= 0";
+                return false;
+            }
+            if (!IsFinite(VolumeWeight) || VolumeWeight < 0.0) {
+                error = "VolumeWeight must be finite and >= 0";
+                return false;
+            }
+            if (MaxHulls < 1) {
+                error = "MaxHulls must be >= 1";
+                return false;
+            }
+            if (MaxDepth < 0) {
+                error = "MaxDepth must be >= 0";
+                return false;
+            }
+            if (MaxVerticesPerHull != 0 && MaxVerticesPerHull < 4) {
+                error = "MaxVerticesPerHull must be 0 (unlimited) or >= 4";
+                return false;
+            }
+            if (CandidatePlanesPerAxis < 2) {
+                error = "CandidatePlanesPerAxis must be >= 2";
+                return false;
+            }
+            if (MctsIterations < 0 || MctsMaxDepth < 1 || RefinementIterations < 0 || SamplePointCount < 0) {
+                error = "search iteration and sample counts must be valid non-negative integers (MctsMaxDepth >= 1)";
+                return false;
+            }
+            if (MaxThreads < 0) {
+                error = "MaxThreads must be >= 0";
+                return false;
+            }
+            return true;
+        }
+
+        static bool TryCommitExactCut(
+            DMesh3 piece,
+            List<CuttingPlane> ranked,
+            double volumeWeight,
+            out List<DMesh3> negComps,
+            out List<DMesh3> posComps,
+            out int usedIndex,
+            out string lastError)
+        {
+            negComps = null;
+            posComps = null;
+            usedIndex = -1;
+            lastError = "no candidate planes";
+            double diag = Math.Max(UsedBounds(piece).DiagonalLength, 1e-12);
+            double pieceVol = SignedVolume(piece);
+            double minSolidVol = 1e-7 * Math.Max(pieceVol, 1e-30);
+            double[] mags = { 1e-6, 1e-5, 1e-4 };
+
+            for (int i = 0; i < ranked.Count; ++i) {
+                CuttingPlane cp = ranked[i];
+
+                // On rotated concave-edge face planes with grazing float rounding, step toward the void side first
+                // so the coplanar face is cleared cleanly instead of slicing a thin wafer off the adjacent wall.
+                if (cp.IsConcaveEdge && cp.VoidSide != 0 && HasGrazingVertex(piece, cp.Normal, cp.Offset, diag)) {
+                    double voidOff = cp.Offset + cp.VoidSide * 1e-6 * diag;
+                    if (TryNudgedCut(piece, cp.Normal, voidOff, minSolidVol, out var ncV, out var pcV, out string errV)) {
+                        negComps = ncV;
+                        posComps = pcV;
+                        usedIndex = i;
+                        lastError = null;
+                        return true;
+                    }
+                    lastError = errV;
+                }
+
+                // First try the exact un-nudged plane (zero change on exact/axis-aligned cuts).
+                if (ExactPlaneCut(piece, cp.Normal, cp.Offset, out DMesh3 neg0, out DMesh3 pos0, out bool nonSplit, out string err0)) {
+                    var nc0 = SplitCavityAwareSolids(neg0);
+                    var pc0 = SplitCavityAwareSolids(pos0);
+                    if (ValidateCutSides(nc0, pc0, minSolidVol, out lastError)) {
+                        if (cp.IsConcaveEdge) {
+                            double sc0 = ScoreCutComponents(nc0, pc0, volumeWeight);
+                            if (sc0 > 1e-4 * diag) {
+                                double delta = 1e-6 * diag;
+                                bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out _);
+                                bool okM = TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out var ncM, out var pcM, out _);
+                                double bestSc = double.PositiveInfinity;
+                                List<DMesh3> bestNc = null, bestPc = null;
+                                if (okP) {
+                                    double scP = ScoreCutComponents(ncP, pcP, volumeWeight);
+                                    if (scP < bestSc) { bestSc = scP; bestNc = ncP; bestPc = pcP; }
+                                }
+                                if (okM) {
+                                    double scM = ScoreCutComponents(ncM, pcM, volumeWeight);
+                                    if (scM < bestSc) { bestSc = scM; bestNc = ncM; bestPc = pcM; }
+                                }
+                                if (bestNc != null && bestSc < 0.92 * sc0) {
+                                    negComps = bestNc;
+                                    posComps = bestPc;
+                                    usedIndex = i;
+                                    lastError = null;
+                                    return true;
+                                }
+                            }
+                        }
+                        negComps = nc0;
+                        posComps = pc0;
+                        usedIndex = i;
+                        lastError = null;
+                        return true;
+                    }
+                } else {
+                    lastError = err0;
+                    if (nonSplit)
+                        continue; // non-splitting plane; try next ranked candidate immediately
+                }
+
+                // Compare symmetric (+mag, -mag) nudges so grazing rotated coplanar cuts step to the convex side.
+                for (int mi = 0; mi < mags.Length; ++mi) {
+                    double delta = mags[mi] * diag;
+                    bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out string errP);
+                    bool okM = TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out var ncM, out var pcM, out string errM);
+                    if (okP && okM) {
+                        double scP = ScoreCutComponents(ncP, pcP, volumeWeight);
+                        double scM = ScoreCutComponents(ncM, pcM, volumeWeight);
+                        int cmp = scP.CompareTo(scM);
+                        bool pickPlus = cmp < 0 || (cmp == 0 && (ncP.Count + pcP.Count) <= (ncM.Count + pcM.Count));
+                        negComps = pickPlus ? ncP : ncM;
+                        posComps = pickPlus ? pcP : pcM;
+                        usedIndex = i;
+                        lastError = null;
+                        return true;
+                    }
+                    if (okP) {
+                        negComps = ncP;
+                        posComps = pcP;
+                        usedIndex = i;
+                        lastError = null;
+                        return true;
+                    }
+                    if (okM) {
+                        negComps = ncM;
+                        posComps = pcM;
+                        usedIndex = i;
+                        lastError = null;
+                        return true;
+                    }
+                    lastError = errM ?? errP;
+                }
+            }
+            return false;
+        }
+
+        static bool TryNudgedCut(
+            DMesh3 piece, Vector3d normal, double offset, double minSolidVol,
+            out List<DMesh3> nc, out List<DMesh3> pc, out string error)
+        {
+            nc = null;
+            pc = null;
+            if (!ExactPlaneCut(piece, normal, offset, out DMesh3 neg, out DMesh3 pos, out _, out error))
+                return false;
+            var negList = SplitCavityAwareSolids(neg);
+            var posList = SplitCavityAwareSolids(pos);
+            if (!ValidateCutSides(negList, posList, minSolidVol, out error))
+                return false;
+            nc = negList;
+            pc = posList;
+            return true;
+        }
+
+        static bool ValidateCutSides(List<DMesh3> nc, List<DMesh3> pc, double minSolidVol, out string error)
+        {
+            if (nc.Count == 0 || pc.Count == 0) {
+                error = "exact cut produced an empty solid half";
+                return false;
+            }
+            for (int k = 0; k < nc.Count; ++k)
+                if (!ValidateCutComponent(nc[k], minSolidVol, out error)) return false;
+            for (int k = 0; k < pc.Count; ++k)
+                if (!ValidateCutComponent(pc[k], minSolidVol, out error)) return false;
+            error = null;
+            return true;
+        }
+
+        static double ScoreCutComponents(List<DMesh3> nc, List<DMesh3> pc, double volumeWeight)
+        {
+            double worst = 0.0;
+            double sum = 0.0;
+            for (int k = 0; k < nc.Count; ++k) {
+                double c = ComputeProbeConcavity(ProbePiece.FromDMesh(nc[k]), volumeWeight, 128, computeHb: true, computeDir2: false).Concavity;
+                if (c > worst) worst = c;
+                sum += c;
+            }
+            for (int k = 0; k < pc.Count; ++k) {
+                double c = ComputeProbeConcavity(ProbePiece.FromDMesh(pc[k]), volumeWeight, 128, computeHb: true, computeDir2: false).Concavity;
+                if (c > worst) worst = c;
+                sum += c;
+            }
+            return worst + 0.5 * sum;
+        }
+
+        static bool HasGrazingVertex(DMesh3 piece, Vector3d normal, double offset, double diag)
+        {
+            double tol = 1e-11 * diag;
+            foreach (int vid in UsedVertexIdsSorted(piece)) {
+                double d = Math.Abs(piece.GetVertex(vid).Dot(normal) - offset);
+                if (d > 0.0 && d < tol)
+                    return true;
+            }
+            return false;
+        }
+
+        internal static bool IsHullConvexAndClean(DMesh3 hull)
+        {
+            if (hull == null || hull.TriangleCount < 4)
+                return false;
+            if (!ConvexHull3.IsClosedMeshConvex(hull))
+                return false;
+            var defects = MeshRobustRepair.FindDefects(hull, checkSelfIntersections: true);
+            return (defects & ~MeshRobustRepair.Defects.DegenerateTriangles) == MeshRobustRepair.Defects.None;
+        }
+
+        static bool ValidateCutComponent(DMesh3 comp, double minSolidVol, out string error)
+        {
+            double v = SignedVolume(comp);
+            if (v < minSolidVol) {
+                error = $"grazing cut produced dust component (volume {v:G3} < {minSolidVol:G3})";
+                return false;
+            }
+            var ch = new ConvexHull3(comp) { BuildMesh = true, MergeCoplanarFaces = true };
+            if (!ch.Compute() || ch.Result == null) {
+                error = "component convex hull failed: " + ch.Error;
+                return false;
+            }
+            if (!IsHullConvexAndClean(ch.Result)) {
+                var defects = MeshRobustRepair.FindDefects(ch.Result, checkSelfIntersections: true) & ~MeshRobustRepair.Defects.DegenerateTriangles;
+                error = "component hull not convex/clean: " + defects;
+                return false;
+            }
+            error = null;
+            return true;
+        }
+
+        // Separate edge-connected shells; keep negative-volume inner cavities attached to their smallest
+        // enclosing positive-volume shell (exact ray parity via DMeshAABBTree3 winding number).
+        internal static List<DMesh3> SplitCavityAwareSolids(DMesh3 mesh)
+        {
+            var shells = ExtractConnectedShells(mesh);
+            if (shells.Count <= 1)
+                return shells;
+
+            var posShells = new List<(DMesh3 Mesh, double Vol, AxisAlignedBox3d Bounds, DMeshAABBTree3 Tree)>();
+            var negShells = new List<(DMesh3 Mesh, double Vol, Vector3d SamplePt)>();
+
+            for (int i = 0; i < shells.Count; ++i) {
+                DMesh3 s = shells[i];
+                double v = SignedVolume(s);
+                if (v > 0.0) {
+                    posShells.Add((s, v, UsedBounds(s), null));
+                } else if (v < 0.0) {
+                    int firstVid = UsedVertexIdsSorted(s)[0];
+                    negShells.Add((s, v, s.GetVertex(firstVid)));
+                }
+            }
+
+            if (negShells.Count == 0) {
+                var result = new List<DMesh3>(posShells.Count);
+                for (int i = 0; i < posShells.Count; ++i)
+                    result.Add(posShells[i].Mesh);
+                return result;
+            }
+
+            // Attach each cavity to its smallest-volume enclosing positive shell.
+            for (int ni = 0; ni < negShells.Count; ++ni) {
+                Vector3d q = negShells[ni].SamplePt;
+                int bestOwner = -1;
+                double bestVol = double.PositiveInfinity;
+                for (int pi = 0; pi < posShells.Count; ++pi) {
+                    var ps = posShells[pi];
+                    if (ps.Vol >= bestVol || !ps.Bounds.Contains(q))
+                        continue;
+                    if (ps.Tree == null) {
+                        ps.Tree = new DMeshAABBTree3(ps.Mesh, autoBuild: true);
+                        posShells[pi] = ps;
+                    }
+                    if (ps.Tree.WindingNumber(q) > 0.5) {
+                        bestVol = ps.Vol;
+                        bestOwner = pi;
+                    }
+                }
+                if (bestOwner >= 0) {
+                    MeshEditor.Append(posShells[bestOwner].Mesh, negShells[ni].Mesh);
+                }
+            }
+
+            var outSolids = new List<DMesh3>(posShells.Count);
+            for (int i = 0; i < posShells.Count; ++i)
+                outSolids.Add(posShells[i].Mesh);
+            return outSolids;
+        }
+
+        static List<DMesh3> ExtractConnectedShells(DMesh3 mesh)
+        {
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            int n = comps.Count;
+            var list = new List<DMesh3>(n);
+            if (n <= 1) {
+                if (mesh.TriangleCount > 0)
+                    list.Add(new DMesh3(mesh));
+                return list;
+            }
+            for (int i = 0; i < n; ++i) {
+                int[] tris = comps[i].Indices;
+                var sub = new DMesh3();
+                var map = new Dictionary<int, int>();
+                for (int k = 0; k < tris.Length; ++k) {
+                    Index3i t = mesh.GetTriangle(tris[k]);
+                    int a = MapSub(t.a), b = MapSub(t.b), c = MapSub(t.c);
+                    sub.AppendTriangle(a, b, c);
+                }
+                list.Add(sub);
+
+                int MapSub(int v)
+                {
+                    if (map.TryGetValue(v, out int nv)) return nv;
+                    nv = sub.AppendVertex(mesh.GetVertex(v));
+                    map[v] = nv;
+                    return nv;
+                }
+            }
+            return list;
+        }
+
+        static double ComputeHullDiameter(Vector3d[] hullVerts)
+        {
+            double maxDistSq = 0.0;
+            for (int i = 0; i < hullVerts.Length; ++i) {
+                Vector3d a = hullVerts[i];
+                for (int j = i + 1; j < hullVerts.Length; ++j) {
+                    double dSq = a.DistanceSquared(hullVerts[j]);
+                    if (dSq > maxDistSq)
+                        maxDistSq = dSq;
+                }
+            }
+            return Math.Sqrt(maxDistSq);
+        }
+
+        // Exact IEEE-754 base-2 exponent (netstandard2.0 compatible replacement for Math.ILogB).
+        static int BinaryExponent(double x)
+        {
+            double ax = Math.Abs(x);
+            long bits = BitConverter.DoubleToInt64Bits(ax);
+            int expBits = (int)((bits >> 52) & 0x7FFL);
+            if (expBits == 0) {
+                // Subnormal: normalize by multiplying by 2^64
+                bits = BitConverter.DoubleToInt64Bits(ax * 18446744073709551616.0);
+                return (int)((bits >> 52) & 0x7FFL) - 1023 - 64;
+            }
+            return expBits - 1023;
+        }
+
+        static DMesh3 ToWorkingFrame(DMesh3 src, Vector3d center, int frameExp)
+        {
+            var dst = new DMesh3();
+            var map = new Dictionary<int, int>(src.VertexCount);
+            foreach (int tid in src.TriangleIndices()) {
+                Index3i t = src.GetTriangle(tid);
+                dst.AppendTriangle(MapV(t.a), MapV(t.b), MapV(t.c));
+            }
+            return dst;
+
+            int MapV(int vid)
+            {
+                if (map.TryGetValue(vid, out int nv)) return nv;
+                Vector3d p = src.GetVertex(vid);
+                nv = dst.AppendVertex(new Vector3d(
+                    ExactPoint3.ScaleB(p.x - center.x, -frameExp),
+                    ExactPoint3.ScaleB(p.y - center.y, -frameExp),
+                    ExactPoint3.ScaleB(p.z - center.z, -frameExp)));
+                map[vid] = nv;
+                return nv;
+            }
+        }
+
+        static DMesh3 FromWorkingFrame(DMesh3 src, Vector3d center, int frameExp)
+        {
+            var dst = new DMesh3();
+            var map = new Dictionary<int, int>(src.VertexCount);
+            foreach (int tid in src.TriangleIndices()) {
+                Index3i t = src.GetTriangle(tid);
+                dst.AppendTriangle(MapV(t.a), MapV(t.b), MapV(t.c));
+            }
+            return dst;
+
+            int MapV(int vid)
+            {
+                if (map.TryGetValue(vid, out int nv)) return nv;
+                Vector3d p = src.GetVertex(vid);
+                nv = dst.AppendVertex(new Vector3d(
+                    ExactPoint3.ScaleB(p.x, frameExp) + center.x,
+                    ExactPoint3.ScaleB(p.y, frameExp) + center.y,
+                    ExactPoint3.ScaleB(p.z, frameExp) + center.z));
+                map[vid] = nv;
+                return nv;
+            }
+        }
+
+        static string CanonicalMeshKey(DMesh3 m)
+        {
+            AxisAlignedBox3d b = UsedBounds(m);
+            Vector3d c = b.Center;
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0:D8}:{1:R}:{2:R}:{3:R}", m.TriangleCount, c.x, c.y, c.z);
+        }
+
+        internal static double SignedVolume(DMesh3 mesh)
+        {
+            AxisAlignedBox3d b = UsedBounds(mesh);
+            if (b.Max.x < b.Min.x) return 0.0;
+            Vector3d o = b.Center;
+            double v6 = 0.0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(t.a) - o;
+                Vector3d c = mesh.GetVertex(t.b) - o;
+                Vector3d d = mesh.GetVertex(t.c) - o;
+                v6 += a.Dot(c.Cross(d));
+            }
+            return v6 / 6.0;
+        }
+    }
+}
