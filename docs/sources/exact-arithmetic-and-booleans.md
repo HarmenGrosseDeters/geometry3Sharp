@@ -304,3 +304,12 @@ Implemented from published papers and the library's own exact 2-chain cancellati
 |---|---|
 | Translational swept volume as an exact positive 2-cycle of 3-tet face prisms with canonical diagonals, bit-exact shared-wall and cross-step cap cancellation, and winding-number extraction ($w > 0$, preserving internal voids) | J. D. Weld, M. C. Leu, *Geometric representation of swept volumes with application to polyhedral objects*, Computers & Graphics 14(2), 1990 (boundary inclusion); S. Abrams, P. K. Allen, *Computing swept volumes*, J. Visualization and Computer Animation 11, 2000 (swept boundary patches); Q. Zhou, E. Grinspun, D. Zorin, A. Jacobson, *Mesh Arrangements for Solid Geometry*, ACM TOG (SIGGRAPH 2016) (winding classification); Z. Cao et al., *Robust and Feature-Preserving Offset Meshing*, arXiv:2412.15564 / ACM TOG (SIGGRAPH 2026) (positive per-element polyhedra pattern as in `MeshMiteredOffset`) |
 | Related work compared and intentionally **not** used | M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5) (SGP 2010) (outer-boundary flood fill drops internal voids without witnesses; paper only); S. Sellán, N. Aigerman, A. Jacobson, *Swept Volumes via Spacetime Numerical Continuation*, ACM TOG (SIGGRAPH 2021) (not used: public repository notes a pending US patent filed in 2021 by Adobe Inc., and implicit grid extraction loses sharp faces; no code read) |
+
+## Exact 3D convex hull (`comp_geom/ConvexHull3.cs`, `comp_geom/ConvexHull3.ExactGrid.cs`, [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md))
+
+Implemented from the published papers; no external code read or ported (no Qhull or CGAL code read).
+
+| Part | Source |
+|---|---|
+| Incremental 3D Quickhull with conflict lists, horizon cycle construction, and coplanar facet merging (`RunQuickhull<TKernel>`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM Transactions on Mathematical Software 22(4), 469–483, 1996 (paper only; no code read) |
+| Exact orientation predicates (`ExactPredicates.Orient3d`, `Orient2d`) for `DoubleKernel` and the 53-bit exact fast path of `GridIntKernel` | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 305–363, 1997 (existing predicates in `math/ExactPredicates.cs`) |
