@@ -31,7 +31,7 @@ All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/Conv
 | `MaxInputPoints` / `MaxOrient3dCalls` (`0` = unlimited) | Optional budgets; excess returns `BudgetExceeded` |
 | `Cancellation` | Cooperative `CancellationToken`; cancellation returns `Cancelled` |
 | `Compute()` / static `Compute(...)` | Instance returns `bool` and resets all output fields on reuse; statics return `DMesh3` or throw |
-| `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid` |
+| `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid`; with `MergeCoplanarFaces = false`, may include non-extreme coplanar boundary/edge vertices |
 | `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false) |
 | `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume |
 | `PointLocation(Vector3d)` | Exact `-1` (inside), `0` (boundary), or `+1` (outside) via `ExactPredicates.Orient3d` |
@@ -102,11 +102,12 @@ over `where TKernel : struct, IHullKernel`:
 
 ## 5. Complexity and Weakest Points
 
-- **Expected vs. worst-case cost:** Quickhull runs in `O(n log r)` expected time on well-distributed
-  inputs with `r` output vertices, but can reach `O(n^2)` in worst-case coplanar or nearly-degenerate
-  configurations where conflict lists stay large. `DoubleKernel.SelectInitialSimplex` performs up to
-  `3n` `Orient2d` calls (not counted in `Orient3dCalls`). Callers processing untrusted clouds should
-  set `MaxOrient3dCalls` and pass a `CancellationToken`.
+- **Expected vs. worst-case cost:** Quickhull has `O(n log r)` expected complexity in Barber et al.
+  (1996) on well-distributed inputs with `r` output vertices (not benchmarked in this PR), and can
+  reach `O(n^2)` in worst-case coplanar or nearly-degenerate configurations where conflict lists stay
+  large. `DoubleKernel.SelectInitialSimplex` performs up to `3n` `Orient2d` calls (not counted in
+  `Orient3dCalls`). Callers processing untrusted clouds should set `MaxOrient3dCalls` and pass a
+  `CancellationToken`.
 - **Linear point location:** `PointLocation` scans `HullFacets` linearly (`O(|F|)` exact `Orient3d`
   calls per query) rather than building a Dobkin-Kirkpatrick hierarchy.
 - **Exact sliver facets:** Exact convex hulls of noisy float32 meshes can contain genuine
@@ -121,7 +122,7 @@ over `where TKernel : struct, IHullKernel`:
 
 ## 6. Downstream Reuse
 
-- **`ExactMeshMinkowskiSum` (#3077):** Switches from its internal Quickhull to
+- **`ExactMeshMinkowskiSum` (planned PR #3080, not yet on `master`, #3077):** Will switch onto
   `ConvexHull3.ComputeExactGrid` and `ConvexHull3.IsClosedMeshConvex` after this PR merges.
 - **Convex decomposition (planned):** Calls `ConvexHull3` directly on `Vector3d` / `DMesh3` and
   `IsClosedMeshConvex` for exact hull construction and convexity tests.

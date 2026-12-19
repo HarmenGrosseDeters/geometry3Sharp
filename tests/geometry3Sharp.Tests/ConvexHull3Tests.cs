@@ -423,17 +423,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, h.PointLocation(new Vector3d(onePlus, 0, 0)));
             Assert.Equal(-1, h.PointLocation(new Vector3d(oneMinus, 0, 0)));
 
-            // 64 deterministic directions for Support / SupportIndex vs brute force.
+            // 64 deterministic directions for Support / SupportIndex vs exact brute-force oracle.
             List<Vector3d> dirs = FibonacciSphere(64, 1.0);
             foreach (Vector3d d in dirs) {
                 int idx = h.SupportIndex(d);
                 Vector3d sv = h.Support(d);
                 Assert.Equal(h.HullVertices[idx], sv);
-                double maxDot = double.NegativeInfinity;
-                int expectedIdx = -1;
-                for (int i = 0; i < h.HullVertices.Length; ++i) {
-                    double dot = d.Dot(h.HullVertices[i]);
-                    if (dot > maxDot) { maxDot = dot; expectedIdx = i; }
+                int expectedIdx = 0;
+                for (int i = 1; i < h.HullVertices.Length; ++i) {
+                    if (CompareDotExactOracle(h.HullVertices[i], h.HullVertices[expectedIdx], d) > 0)
+                        expectedIdx = i;
                 }
                 Assert.Equal(expectedIdx, idx);
             }
@@ -590,6 +589,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(eps600, hMixSup.Support(new Vector3d(ExactPoint3.ScaleB(1.0, -1000), ExactPoint3.ScaleB(1.0, 300), 0.0)).y);
             Assert.Equal(0, h.SupportIndex(Vector3d.Zero));
 
+            // M14 killer: near-tie SupportIndex where plain double dot products coincide/flip.
+            var nearA = new Vector3d(1.0, ExactPoint3.ScaleB(1.0, -53), ExactPoint3.ScaleB(1.0, -53));
+            var nearB = new Vector3d(1.0, ExactPoint3.ScaleB(3.0, -54), 0.0);
+            var hNearTie = new ConvexHull3(new[] {
+                nearA, nearB,
+                new Vector3d(-1, 0, 0), new Vector3d(-1, 1, 0),
+                new Vector3d(-1, 0, 1), new Vector3d(-1, -1, -1)
+            });
+            Assert.True(hNearTie.Compute());
+            Assert.True(CompareDotExactOracle(nearA, nearB, new Vector3d(1, 1, 1)) > 0);
+            Assert.Equal(nearA, hNearTie.Support(new Vector3d(1, 1, 1)));
+
+            // M15 killer: subnormal-product SupportIndex where scaled products underflow to 0.0 vs 2^-1074 with err == 0.0.
+            var subA = new Vector3d(ExactPoint3.ScaleB(1.0, -536), ExactPoint3.ScaleB(1.0, -536), 0.0);
+            var subB = new Vector3d(ExactPoint3.ScaleB(3.0, -537), 0.0, 0.0);
+            var subDir = new Vector3d(ExactPoint3.ScaleB(1.0, -537), ExactPoint3.ScaleB(1.0, -537), 1.0);
+            var hSubProd = new ConvexHull3(new[] {
+                subA, subB,
+                new Vector3d(0, 0, -1), new Vector3d(-1, 0, -1),
+                new Vector3d(0, -1, -1), new Vector3d(-1, -1, -1)
+            });
+            Assert.True(hSubProd.Compute());
+            Assert.Contains(subA, hSubProd.HullVertices);
+            Assert.Contains(subB, hSubProd.HullVertices);
+            Assert.True(CompareDotExactOracle(subA, subB, subDir) > 0);
+            Assert.Equal(subA, hSubProd.Support(subDir));
+
             // Exception paths on uncomputed hull and non-finite inputs.
             var uncomputed = new ConvexHull3(cube);
             Assert.Throws<InvalidOperationException>(() => uncomputed.PointLocation(Vector3d.Zero));
@@ -623,6 +649,21 @@ namespace geometry3Sharp.Tests
             Assert.False(hDim0.Compute());
             Assert.Equal(ConvexHull3.HullStatus.Degenerate, hDim0.Status);
             Assert.Equal(0, hDim0.Dimension);
+
+            // M9 killer: 3D tetrahedron with -0.0 coordinates must normalize every -0.0 bit pattern to +0.0.
+            long negZeroBits = BitConverter.DoubleToInt64Bits(-0.0);
+            var hNegZero = new ConvexHull3(new[] {
+                new Vector3d(-0.0, -0.0, -0.0),
+                new Vector3d(1.0, -0.0, -0.0),
+                new Vector3d(-0.0, 1.0, -0.0),
+                new Vector3d(-0.0, -0.0, 1.0)
+            });
+            Assert.True(hNegZero.Compute());
+            foreach (Vector3d v in hNegZero.HullVertices) {
+                Assert.NotEqual(negZeroBits, BitConverter.DoubleToInt64Bits(v.x));
+                Assert.NotEqual(negZeroBits, BitConverter.DoubleToInt64Bits(v.y));
+                Assert.NotEqual(negZeroBits, BitConverter.DoubleToInt64Bits(v.z));
+            }
 
             // Dimension 1 (collinear).
             var hDim1 = new ConvexHull3(new[] {
@@ -955,6 +996,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(6, h53.Facets.Length);
             Assert.Equal(6 * max53 * max53 * max53, h53.Volume6);
 
+            // M10 killer: Exact53 guard must check ALL THREE axes (X, Y, and Z), not X alone.
+            BigInteger half53 = BigInteger.One << 52;
+            BigInteger qtr53 = BigInteger.One << 51;
+            BigInteger expectedAxisVol6 = 6 * base53 * half53 * half53 + 2 * half53 * half53;
+            for (int axis = 0; axis < 3; ++axis) {
+                var axisPts = new ConvexHull3.ExactInt3[9];
+                int idx = 0;
+                for (int a = 0; a <= 1; ++a) {
+                    for (int b = 0; b <= 1; ++b) {
+                        for (int c = 0; c <= 1; ++c) {
+                            BigInteger w = a == 0 ? BigInteger.Zero : base53;
+                            BigInteger u = b == 0 ? BigInteger.Zero : half53;
+                            BigInteger v = c == 0 ? BigInteger.Zero : half53;
+                            axisPts[idx++] = axis == 0
+                                ? new ConvexHull3.ExactInt3(w, u, v)
+                                : (axis == 1 ? new ConvexHull3.ExactInt3(u, w, v) : new ConvexHull3.ExactInt3(u, v, w));
+                        }
+                    }
+                }
+                axisPts[8] = axis == 0
+                    ? new ConvexHull3.ExactInt3(base53 + 1, qtr53, qtr53)
+                    : (axis == 1 ? new ConvexHull3.ExactInt3(qtr53, base53 + 1, qtr53) : new ConvexHull3.ExactInt3(qtr53, qtr53, base53 + 1));
+                ConvexHull3.ExactGridHull axisHull = ConvexHull3.ComputeExactGrid(axisPts, mergeCoplanarFaces: true);
+                Assert.Equal(ConvexHull3.HullStatus.Success, axisHull.Status);
+                Assert.Equal(9, axisHull.LocalVertices.Length);
+                Assert.Equal(expectedAxisVol6, axisHull.Volume6);
+            }
+
             // mergeCoplanarFaces: false keeps 12 triangle facets.
             ConvexHull3.ExactGridHull egUnmerged = ConvexHull3.ComputeExactGrid(intPts, mergeCoplanarFaces: false);
             Assert.Equal(ConvexHull3.HullStatus.Success, egUnmerged.Status);
@@ -1143,6 +1212,192 @@ namespace geometry3Sharp.Tests
                 }
                 return apex;
             }
+        }
+
+        // Exact BigInteger sign of (a - b) . dir for brute-force Support verification (no double rounding).
+        static int CompareDotExactOracle(Vector3d a, Vector3d b, Vector3d dir)
+        {
+            ExactPoint3.Decompose(dir.x, out BigInteger dxm, out int dxe);
+            ExactPoint3.Decompose(dir.y, out BigInteger dym, out int dye);
+            ExactPoint3.Decompose(dir.z, out BigInteger dzm, out int dze);
+            ExactPoint3.Decompose(a.x, out BigInteger axm, out int axe);
+            ExactPoint3.Decompose(a.y, out BigInteger aym, out int aye);
+            ExactPoint3.Decompose(a.z, out BigInteger azm, out int aze);
+            ExactPoint3.Decompose(b.x, out BigInteger bxm, out int bxe);
+            ExactPoint3.Decompose(b.y, out BigInteger bym, out int bye);
+            ExactPoint3.Decompose(b.z, out BigInteger bzm, out int bze);
+
+            BigInteger t0 = dxm * axm; int e0 = dxe + axe;
+            BigInteger t1 = -(dxm * bxm); int e1 = dxe + bxe;
+            BigInteger t2 = dym * aym; int e2 = dye + aye;
+            BigInteger t3 = -(dym * bym); int e3 = dye + bye;
+            BigInteger t4 = dzm * azm; int e4 = dze + aze;
+            BigInteger t5 = -(dzm * bzm); int e5 = dze + bze;
+
+            int minE = int.MaxValue;
+            if (!t0.IsZero && e0 < minE) minE = e0;
+            if (!t1.IsZero && e1 < minE) minE = e1;
+            if (!t2.IsZero && e2 < minE) minE = e2;
+            if (!t3.IsZero && e3 < minE) minE = e3;
+            if (!t4.IsZero && e4 < minE) minE = e4;
+            if (!t5.IsZero && e5 < minE) minE = e5;
+            if (minE == int.MaxValue)
+                return 0;
+
+            BigInteger sum = BigInteger.Zero;
+            if (!t0.IsZero) sum += t0 << (e0 - minE);
+            if (!t1.IsZero) sum += t1 << (e1 - minE);
+            if (!t2.IsZero) sum += t2 << (e2 - minE);
+            if (!t3.IsZero) sum += t3 << (e3 - minE);
+            if (!t4.IsZero) sum += t4 << (e4 - minE);
+            if (!t5.IsZero) sum += t5 << (e5 - minE);
+            return sum.Sign;
+        }
+
+        [Fact]
+        public void DegenerateSmallLattice_StrictOracle_MatchesExactGridAndPermutations()
+        {
+            var rng = new Random(3081);
+            int dim0 = 0, dim1 = 0, dim2 = 0, dim3 = 0;
+
+            for (int trial = 0; trial < 600; ++trial) {
+                var pts = new List<Vector3d>();
+                var intPts = new List<ConvexHull3.ExactInt3>();
+
+                if (trial < 10) {
+                    // Explicit dim 0 (duplicates).
+                    int x = rng.Next(-2, 3), y = rng.Next(-2, 3), z = rng.Next(-2, 3);
+                    int n = 1 + rng.Next(4);
+                    for (int i = 0; i < n; ++i) {
+                        pts.Add(new Vector3d(x, y, z));
+                        intPts.Add(new ConvexHull3.ExactInt3(x, y, z));
+                    }
+                } else if (trial < 30) {
+                    // Explicit dim 1 (collinear with duplicates).
+                    int n = 2 + rng.Next(8);
+                    for (int i = 0; i < n; ++i) {
+                        int k = rng.Next(-4, 5);
+                        pts.Add(new Vector3d(k, -k, 2 * k));
+                        intPts.Add(new ConvexHull3.ExactInt3(k, -k, 2 * k));
+                    }
+                } else if (trial < 60) {
+                    // Explicit dim 2 (coplanar with duplicates).
+                    int n = 3 + rng.Next(12);
+                    for (int i = 0; i < n; ++i) {
+                        int u = rng.Next(-3, 4), v = rng.Next(-3, 4);
+                        pts.Add(new Vector3d(u, v, u - v));
+                        intPts.Add(new ConvexHull3.ExactInt3(u, v, u - v));
+                    }
+                } else {
+                    int r = 1 + rng.Next(4);
+                    int n = 1 + rng.Next(28);
+                    for (int i = 0; i < n; ++i) {
+                        int x = rng.Next(-r, r + 1);
+                        int y = rng.Next(-r, r + 1);
+                        int z = rng.Next(-r, r + 1);
+                        pts.Add(new Vector3d(x, y, z));
+                        intPts.Add(new ConvexHull3.ExactInt3(x, y, z));
+                    }
+                }
+
+                var h = new ConvexHull3(pts);
+                bool ok = h.Compute();
+                ConvexHull3.ExactGridHull eg = ConvexHull3.ComputeExactGrid(intPts, mergeCoplanarFaces: true);
+
+                Assert.Equal(h.Dimension, eg.Dimension);
+                if (!ok) {
+                    Assert.Equal(ConvexHull3.HullStatus.Degenerate, h.Status);
+                    Assert.Equal(ConvexHull3.HullStatus.Degenerate, eg.Status);
+                    if (h.Dimension == 0) dim0++;
+                    else if (h.Dimension == 1) dim1++;
+                    else if (h.Dimension == 2) dim2++;
+                    continue;
+                }
+
+                dim3++;
+                Assert.Equal(3, h.Dimension);
+                Assert.Equal(ConvexHull3.HullStatus.Success, eg.Status);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(h.Result, true));
+
+                // Strict exact facet oracle: containment, planarity, and strict convexity.
+                foreach (int[] f in h.HullFacets) {
+                    Assert.True(f.Length >= 3);
+                    Vector3d a = h.HullVertices[f[0]];
+                    Vector3d b = h.HullVertices[f[1]];
+                    Vector3d c = h.HullVertices[f[2]];
+                    for (int i = 0; i < pts.Count; ++i)
+                        Assert.True(ExactPredicates.Orient3d(a, b, c, pts[i]) <= 0);
+                    for (int k = 3; k < f.Length; ++k)
+                        Assert.Equal(0, ExactPredicates.Orient3d(a, b, c, h.HullVertices[f[k]]));
+
+                    int refIdx = -1;
+                    for (int vi = 0; vi < h.HullVertices.Length; ++vi) {
+                        if (ExactPredicates.Orient3d(a, b, c, h.HullVertices[vi]) < 0) {
+                            refIdx = vi;
+                            break;
+                        }
+                    }
+                    Assert.True(refIdx >= 0);
+                    Vector3d refV = h.HullVertices[refIdx];
+                    for (int k = 0; k < f.Length; ++k) {
+                        Vector3d prev = h.HullVertices[f[(k + f.Length - 1) % f.Length]];
+                        Vector3d curr = h.HullVertices[f[k]];
+                        Vector3d next = h.HullVertices[f[(k + 1) % f.Length]];
+                        Assert.True(ExactPredicates.Orient3d(prev, curr, next, refV) < 0);
+                    }
+                }
+
+                // Closed oriented manifold edges and Euler V - E + F == 2 on both triangles and facets.
+                var directedEdges = new HashSet<long>();
+                var triEdges = new HashSet<long>();
+                foreach (Index3i t in h.HullTriangles) {
+                    Assert.True(directedEdges.Add(((long)t.a << 32) | (uint)t.b));
+                    Assert.True(directedEdges.Add(((long)t.b << 32) | (uint)t.c));
+                    Assert.True(directedEdges.Add(((long)t.c << 32) | (uint)t.a));
+                    triEdges.Add(EdgeKey(t.a, t.b));
+                    triEdges.Add(EdgeKey(t.b, t.c));
+                    triEdges.Add(EdgeKey(t.c, t.a));
+                }
+                foreach (long ek in directedEdges) {
+                    int u = (int)(ek >> 32);
+                    int v = (int)(ek & 0xFFFFFFFFL);
+                    Assert.Contains(((long)v << 32) | (uint)u, directedEdges);
+                }
+                Assert.Equal(2, h.HullVertices.Length - triEdges.Count + h.HullTriangles.Length);
+
+                var facetEdges = new HashSet<long>();
+                foreach (int[] f in h.HullFacets) {
+                    for (int k = 0; k < f.Length; ++k)
+                        facetEdges.Add(EdgeKey(f[k], f[(k + 1) % f.Length]));
+                }
+                Assert.Equal(2, h.HullVertices.Length - facetEdges.Count + h.HullFacets.Length);
+
+                // Grid path matches double path identically.
+                Assert.Equal(h.HullTriangles, eg.Triangles);
+                Assert.Equal(h.HullFacets.Length, eg.Facets.Length);
+                for (int i = 0; i < h.HullFacets.Length; ++i)
+                    Assert.Equal(h.HullFacets[i], eg.Facets[i]);
+                Assert.True(h.ComputeExactVolume(out BigInteger volNum, out BigInteger volDen));
+                Assert.Equal(eg.Volume6 * volDen, volNum * 6);
+
+                // Permutation invariance.
+                var perm = new List<Vector3d>(pts);
+                for (int i = perm.Count - 1; i > 0; --i) {
+                    int j = rng.Next(i + 1);
+                    Vector3d tmp = perm[i]; perm[i] = perm[j]; perm[j] = tmp;
+                }
+                var hPerm = new ConvexHull3(perm);
+                Assert.True(hPerm.Compute());
+                Assert.Equal(h.Orient3dCalls, hPerm.Orient3dCalls);
+                Assert.Equal(h.HullTriangles, hPerm.HullTriangles);
+                Assert.Equal(h.HullFacets.Length, hPerm.HullFacets.Length);
+                for (int i = 0; i < h.HullFacets.Length; ++i)
+                    Assert.Equal(h.HullFacets[i], hPerm.HullFacets[i]);
+                Assert.Equal(h.HullVertices, hPerm.HullVertices);
+            }
+
+            Assert.True(dim0 > 0 && dim1 > 0 && dim2 > 0 && dim3 >= 300,
+                $"unexpected dimension counts: d0={dim0} d1={dim1} d2={dim2} d3={dim3}");
         }
     }
 }
