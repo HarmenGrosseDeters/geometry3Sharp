@@ -71,6 +71,11 @@ namespace g3
                 errMsg = "MaxPieces must not be negative";
                 return false;
             }
+            if (MaxCycleEntries < 0) {
+                errStatus = SweepStatus.InvalidParameters;
+                errMsg = "MaxCycleEntries must not be negative";
+                return false;
+            }
             if (BatchSegments < 0) {
                 errStatus = SweepStatus.InvalidParameters;
                 errMsg = "BatchSegments must not be negative";
@@ -608,6 +613,11 @@ namespace g3
             int segCount = pathArr.Length - 1;
             DMesh3 cycle;
             if (segCount == 0) {
+                if (MaxCycleEntries > 0 && trisOrig.Count > MaxCycleEntries) {
+                    status = SweepStatus.BudgetExceeded;
+                    error = "sweep 2-cycle exceeded MaxCycleEntries (" + MaxCycleEntries + ")";
+                    return null;
+                }
                 cycle = build_unwelded_mesh_shifted(worldVerts, trisOrig, pathArr[0], TrackSegmentGroups ? 0 : -1);
             } else {
                 int unusedCancelled;
@@ -685,12 +695,6 @@ namespace g3
                 return null;
             }
 
-            if (!left.CachedBounds.Intersects(right.CachedBounds)) {
-                DMesh3 combined = append_disjoint(left, right, TrackSegmentGroups);
-                roundingClean = cleanLeft && cleanRight;
-                return combined;
-            }
-
             ExactMeshBoolean mergeOp = run_union_boolean(left, right, TrackSegmentGroups);
             if (mergeOp == null) {
                 roundingClean = false;
@@ -698,30 +702,6 @@ namespace g3
             }
             roundingClean = mergeOp.RoundingClean && cleanLeft && cleanRight;
             return mergeOp.Result;
-        }
-
-        static DMesh3 append_disjoint(DMesh3 a, DMesh3 b, bool preserveGroups)
-        {
-            var merged = new DMesh3();
-            if (preserveGroups)
-                merged.EnableTriangleGroups();
-            append_mesh_copy(merged, a, preserveGroups);
-            append_mesh_copy(merged, b, preserveGroups);
-            return merged;
-        }
-
-        static void append_mesh_copy(DMesh3 dst, DMesh3 src, bool preserveGroups)
-        {
-            var vmap = new int[src.MaxVertexID];
-            for (int i = 0; i < vmap.Length; ++i)
-                vmap[i] = -1;
-            foreach (int vid in src.VertexIndices())
-                vmap[vid] = dst.AppendVertex(src.GetVertex(vid));
-            foreach (int tid in src.TriangleIndices()) {
-                Index3i t = src.GetTriangle(tid);
-                int gid = preserveGroups && src.HasTriangleGroups ? src.GetTriangleGroup(tid) : 0;
-                dst.AppendTriangle(vmap[t.a], vmap[t.b], vmap[t.c], gid);
-            }
         }
 
         DMesh3 build_segment_range_cycle(
@@ -757,6 +737,12 @@ namespace g3
             int steps = segEnd - segStart;
             int nv = verts.Length;
             int nt = tris.Count;
+            long maxEntries = MaxCycleEntries;
+            if (maxEntries > 0 && nt > maxEntries) {
+                status = SweepStatus.BudgetExceeded;
+                error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
+                return null;
+            }
             var p0 = new Vector3d[nv];
             var p1 = new Vector3d[nv];
             Vector3d startOffset = path[segStart];
@@ -764,16 +750,24 @@ namespace g3
                 p0[i] = canon_pos(verts[i] + startOffset);
 
             bool trackGroups = TrackSegmentGroups;
-            int estVerts = (int)Math.Min((long)nv * ((long)steps + 1), 1000000L);
-            int estBalance = (int)Math.Min((long)nt * 4, 1000000L);
-            int estEntries = (int)Math.Min((long)nt * ((long)steps * 4 + 1), 1000000L);
+            long capHint = maxEntries > 0 ? Math.Min(maxEntries, 1000000L) : 1000000L;
+            int estVerts = (int)Math.Min((long)nv * ((long)steps + 1), capHint);
+            int estBalance = (int)Math.Min((long)nt * 4, capHint);
+            int estEntries = (int)Math.Min((long)nt * ((long)steps * 4 + 1), capHint);
             var posMap = new Dictionary<ExactPosKey, int>(estVerts);
             var balance = new Dictionary<OrientedTriKey, int>(estBalance);
             var entries = new List<CycleTriEntry>(estEntries);
             int nextPosId = 0;
+            bool budgetExceeded = false;
 
             void EmitTri(Vector3d va, Vector3d vb, Vector3d vc, int gid)
             {
+                if (budgetExceeded)
+                    return;
+                if (maxEntries > 0 && entries.Count >= maxEntries) {
+                    budgetExceeded = true;
+                    return;
+                }
                 var ka = new ExactPosKey(va);
                 int pa;
                 if (!posMap.TryGetValue(ka, out pa)) { pa = nextPosId++; posMap[ka] = pa; }
@@ -816,6 +810,11 @@ namespace g3
             for (int ti = 0; ti < nt; ++ti) {
                 Index3i f = tris[ti];
                 EmitTri(p0[f.a], p0[f.b], p0[f.c], baseGroup);
+                if (budgetExceeded) {
+                    status = SweepStatus.BudgetExceeded;
+                    error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
+                    return null;
+                }
             }
 
             for (int r = 0; r < steps; ++r) {
@@ -888,6 +887,11 @@ namespace g3
                             if (s2 > 0) EmitTet(u0, w1, v0, v1, gid);
                             if (s3 > 0) EmitTet(u0, w1, v1, u1, gid);
                         }
+                    }
+                    if (budgetExceeded) {
+                        status = SweepStatus.BudgetExceeded;
+                        error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
+                        return null;
                     }
                 }
                 Vector3d[] swap = p0;

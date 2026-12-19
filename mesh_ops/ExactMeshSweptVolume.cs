@@ -18,9 +18,9 @@ namespace g3
         NotClosed = 3,
         /// <summary> Tool mesh contains an inside-out closed shell (negative winding) or its orientation ray could not decide. </summary>
         InsideOut = 4,
-        /// <summary> Invalid option value (negative MaxPieces or BatchSegments, or RepairRetryOrders outside 0..3). </summary>
+        /// <summary> Invalid option value (negative MaxPieces, MaxCycleEntries, or BatchSegments, or RepairRetryOrders outside 0..3). </summary>
         InvalidParameters = 5,
-        /// <summary> Exact arrangement exceeded <see cref="ExactMeshSweptVolume.MaxPieces"/> before triangulation. </summary>
+        /// <summary> Exact arrangement exceeded <see cref="ExactMeshSweptVolume.MaxPieces"/> or cycle construction exceeded <see cref="ExactMeshSweptVolume.MaxCycleEntries"/>. </summary>
         BudgetExceeded = 6,
         /// <summary> Exact boolean, strict SafeRounding, or world-coordinate cleanliness verification failed. </summary>
         Failed = 7,
@@ -65,6 +65,13 @@ namespace g3
         /// only to the tool pre-check and self-overlap resolve calls.
         /// </summary>
         public long MaxPieces = 0;
+
+        /// <summary>
+        /// Optional upper bound on raw triangle entries emitted into a single sweep 2-cycle before cancellation
+        /// (0 = unlimited). When exceeded, <see cref="Compute"/>, <see cref="BuildExactSweepCycle"/>, and
+        /// <see cref="ToExactMesh"/> fail with <see cref="SweepStatus.BudgetExceeded"/> without allocating further cycle storage.
+        /// </summary>
+        public long MaxCycleEntries = 0;
 
         /// <summary>
         /// Segment count threshold for chunked balanced-tree evaluation (default 16). Set to 0 to force a single exact

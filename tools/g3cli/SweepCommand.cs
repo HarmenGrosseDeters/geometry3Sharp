@@ -18,6 +18,8 @@ namespace g3cli
         const int MaxSweepWaypoints = 50000;
         const int MaxSweepPathBytes = 4 * 1024 * 1024;
         const double MaxSweepCoord = 1e100;
+        const long MaxCliCycleEntries = 2_000_000;
+        const long MaxSubtractTriangleSegments = 250_000;
 
         static List<Vector3d> ParseSweepPath(string spec)
         {
@@ -165,11 +167,18 @@ namespace g3cli
                     TrackSegmentGroups = trackSegments,
                     BatchSegments = batchSegments,
                     MaxPieces = maxPieces,
+                    MaxCycleEntries = MaxCliCycleEntries,
                     RepairRetryOrders = retryOrders,
                     Cancellation = args.Cancellation,
                 };
 
                 if (hasSubtract) {
+                    int distinctSegs = CountDistinctSegments(waypoints);
+                    if ((long)tool.TriangleCount * distinctSegs > MaxSubtractTriangleSegments) {
+                        throw new CommandException(ResultCodes.OperationFailed,
+                            $"sweep subtract input exceeds CLI memory limit ({tool.TriangleCount} triangles x {distinctSegs} segments > {MaxSubtractTriangleSegments})",
+                            new JsonObject() { ["sweep_status"] = "budget_exceeded" });
+                    }
                     DMesh3 workpiece = MeshFiles.Read(subtractPath, warnings);
                     args.Cancellation.ThrowIfCancellationRequested();
 

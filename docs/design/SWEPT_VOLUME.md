@@ -67,8 +67,14 @@ $$6 \operatorname{Vol}(T_1) = 6 \operatorname{Vol}(T_2) = 6 \operatorname{Vol}(T
 In IEEE-754 double arithmetic, computing realized pose vertices $u_k = \operatorname{fl}(u + p_k)$ can introduce up to $0.5\text{ ulp}$ of shear per coordinate between $u_1 - u_0$, $v_1 - v_0$, and $w_1 - w_0$. If the prism is evaluated on the *realized* pose vertices (the exact vertices passed into `ExactMeshArrangement`):
 
 - **Fast path:** If `Orient3d(T_1) > 0 && Orient3d(T_2) > 0 && Orient3d(T_3) > 0`, all three tetrahedra are strictly positively oriented and share their two internal diagonal faces with opposite orientations. Their internal diagonals cancel algebraically, so the union of their 12 faces equals the **8 outer faces** of the prism $P_k(f)$ with winding number $w_{P_k(f)} \in \{0, 1\}$ everywhere (never negative).
-- **1-ULP grazing shear fallback:** If some $T_j$ has `Orient3d(T_j) <= 0` while another has `Orient3d(T_i) > 0`, emit the 4 outward faces $(p, r, q), (p, q, s), (q, r, s), (r, p, s)$ of **only** the individual tetrahedra $T_j$ with `Orient3d(T_j) > 0`. Zero-volume and inverted tetrahedra are never emitted, so every emitted primitive remains closed with $w \in \{0, 1\}$ everywhere (never negative); note that on sheared floating-point vertices this guarantees closure and non-negative winding rather than exact containment $M_{k+1} \subseteq S_k$ (cf. §3.4's exact-translation premise).
+- **1-ULP grazing shear fallback:** If some $T_j$ has `Orient3d(T_j) <= 0` while another has `Orient3d(T_i) > 0`, emit the 4 outward faces $(p, r, q), (p, q, s), (q, r, s), (r, p, s)$ of **only** the individual tetrahedra $T_j$ with `Orient3d(T_j) > 0`. Zero-volume and inverted tetrahedra are never emitted.
 - **Trailing faces:** If all three tetrahedra have `Orient3d(T_j) <= 0`, emit nothing for $f$ at step $k$.
+
+**Short rounded-case proof (realized IEEE-754 pose vertices):** For each face $f$ at step $k$, the 3-tet sum $T_1(f) + T_2(f) + T_3(f)$ equals the prism 3-chain on the realized double pose vertices $M_k$ and $M_{k+1}$. Summing over all faces $f$ of $M$, every shared side-wall quad $(i_k, j_k, j_{k+1}, i_{k+1})$ uses the canonical diagonal $(i_k, j_{k+1})$ determined solely by canonical vertex indices $i < j$; because $M$ is winding-closed (`IsWindingClosed`), every directed edge $(i, j)$ is balanced by $(j, i)$, so all side walls cancel identically by exact position, leaving:
+$$\sum_f \bigl(T_1(f) + T_2(f) + T_3(f)\bigr) = [M_{k+1}] - [M_k].$$
+Emitting exactly the strictly positive tetrahedra ($\text{Orient3d}(T_j) > 0$) therefore yields the step chain:
+$$C_k = [M_k] + \sum_{T_j > 0} [T_j] = [M_{k+1}] + \sum_{T_j \le 0} \bigl(-[T_j]\bigr).$$
+Because every $[T_j]$ with $T_j > 0$ has $w \in \{0, 1\}$ and every $-[T_j]$ with $T_j \le 0$ has $w \in \{0, 1\}$ (zero when degenerate, $+1$ inside the negated inverted tetrahedron), both equalities give $w(C_k) \ge \max(w(M_k), w(M_{k+1})) \ge 0$ everywhere off $\partial C_k$. Hence the realized rounded pose $M_{k+1}$ remains contained in $S_k$, and by induction over $k = 0, \dots, N-1$ the full multi-step cycle satisfies $w(C) \ge \max_k w(M_k) \ge 0$ everywhere on the realized rounded pose vertices.
 
 *(Note on `even == true` vs `even == false` shared internal faces: for `even == true`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, v_1, w_1)$ in $T_2$ and $(u_0, w_1, v_1)$ in $T_3$. For `even == false`, `EmitTet(u0, w0, v0, w1)` emits $(v_0, u_0, w_1) \equiv (u_0, w_1, v_0)$ and `EmitTet(u0, w1, v0, v1)` emits $(u_0, v_0, w_1)$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, w_1, v_1)$ in $T_2$ and $(u_0, v_1, w_1)$ in $T_3$. Both match the exact 8 outer faces listed in the implementation.)*
 
@@ -121,7 +127,9 @@ A CNC simulator or chunked dig engine can then compute `new ExactMeshBoolean(wor
 
 For short trajectories (`BatchSegments == 0 || SegmentCount <= BatchSegments`), the whole cancelled 2-cycle runs in a single `ExactMeshBoolean` call (empty second mesh keeps `CellGraphMinMeshes = 2` active, matching `MeshMiteredOffset`).
 
-For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree with an $O(V)$ disjoint-AABB append fast path. `MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve).
+For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree (contiguous chunk ranges always share a pose, so every merge invokes `ExactMeshBoolean.Union`).
+
+`MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve). `MaxCycleEntries` optionally caps raw triangle entries emitted into any single sweep 2-cycle before cancellation (`0` = unlimited; returning `SweepStatus.BudgetExceeded`); `g3cli sweep` sets a safe default cap for both sweep and `--subtract` modes.
 
 ---
 
@@ -142,10 +150,10 @@ The proof in §3.4 holds **strictly for pure translations**. For rigid motions $
 
 ## 7. Real-Data Verdict Gate
 
-Procedural shapes (boxes, L-brackets, U-channels, hollow boxes, figure-8 loops) are unit-test canaries only. Before declaring `ExactMeshSweptVolume` production-ready, run and pre-register on a GitHub issue (with an explicit kill rule):
+Procedural shapes (boxes, L-brackets, U-channels, hollow boxes, figure-8 loops) are unit-test canaries only. The PR 1 translational real-data verdict is pre-registered on issue #3083 (with explicit canary, oracles, and kill rule):
 
-- real CAD/mesh cutters from Thingi10K swept along multi-segment self-overlapping trajectories, and
-- the real bucket-wheel excavator trajectory from the lignite demo (once PR 2 lands; `demos/LigniteDesktop` stays untouched until a separate demo PR after benchmark numbers are recorded).
+- real CAD/mesh cutters from Thingi10K (`benchmarks/RealDataModulesThingi`, module `sweep`) swept along multi-segment self-overlapping paths, and
+- the real Bagger 288 bucket-wheel translational hub trajectory derived from `ExcavatorWheelKinematics` (standalone sweep and direct unrounded terrain-block subtraction; `demos/LigniteDesktop` stays untouched until a separate demo PR after PR 2 rotation lands).
 
 ---
 

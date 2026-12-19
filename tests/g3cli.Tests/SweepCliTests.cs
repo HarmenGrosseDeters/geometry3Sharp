@@ -254,5 +254,24 @@ namespace g3cli.Tests
             Assert.Equal("invalid_input", S(rCol["sweep_status"]));
             Assert.False(File.Exists(never));
         }
+
+        [Fact]
+        public void SubtractMode_ExceedingMemoryLimit_ReturnsBudgetExceeded()
+        {
+            var sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 10 }.Generate().MakeDMesh();
+            Assert.True(sphere.TriangleCount >= 480);
+            string tool = m.Path_("sw_big_tool.obj");
+            StandardMeshWriter.WriteMesh(tool, sphere, WriteOptions.Defaults);
+            string stock = MakeBoxFile("sw_big_stock.obj", -2, -2, -2, 2, 2, 2);
+            string pathFile = m.Path_("sw_big_path.json");
+            var pts = Enumerable.Range(0, 600).Select(i => (i % 2 == 0) ? "[0,0,0]" : "[1,0,0]");
+            File.WriteAllText(pathFile, "[" + string.Join(",", pts) + "]");
+            string never = m.Path_("sw_big_never.obj");
+
+            var (exit, r) = Run("sweep", tool, never, "--path", "@" + pathFile, "--subtract", stock);
+            AssertError(exit, r, ResultCodes.OperationFailed);
+            Assert.Equal("budget_exceeded", S(r["sweep_status"]));
+            Assert.False(File.Exists(never));
+        }
     }
 }

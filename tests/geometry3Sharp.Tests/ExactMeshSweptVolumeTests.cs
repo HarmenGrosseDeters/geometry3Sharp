@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Threading;
 using g3;
 using gs;
@@ -1045,6 +1046,316 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             Assert.Equal(SweepStatus.Cancelled, op.Status);
             Assert.Null(op.Result);
+        }
+
+        // ---------- 7. Review regression & exactness coverage ----------
+
+        static void DecomposeDouble(double x, out BigInteger mant, out int exp)
+        {
+            if (x == 0.0) {
+                mant = BigInteger.Zero;
+                exp = 0;
+                return;
+            }
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            bool neg = (bits < 0);
+            int rawExp = (int)((bits >> 52) & 0x7FFL);
+            long frac = bits & ((1L << 52) - 1);
+            if (rawExp == 0) {
+                mant = new BigInteger(frac);
+                exp = -1074;
+            } else {
+                mant = new BigInteger((1L << 52) | frac);
+                exp = rawExp - 1075;
+            }
+            if (neg) mant = -mant;
+        }
+
+        static BigInteger ScaledInt(double x, int minExp)
+        {
+            DecomposeDouble(x, out BigInteger m, out int e);
+            return m.IsZero ? BigInteger.Zero : (m << (e - minExp));
+        }
+
+        static BigInteger ExactDet3(Vector3d a, Vector3d b, Vector3d c, int minExp)
+        {
+            BigInteger ax = ScaledInt(a.x, minExp), ay = ScaledInt(a.y, minExp), az = ScaledInt(a.z, minExp);
+            BigInteger bx = ScaledInt(b.x, minExp), by = ScaledInt(b.y, minExp), bz = ScaledInt(b.z, minExp);
+            BigInteger cx = ScaledInt(c.x, minExp), cy = ScaledInt(c.y, minExp), cz = ScaledInt(c.z, minExp);
+            return ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+        }
+
+        static BigInteger ExactTetVol6(Vector3d a, Vector3d b, Vector3d c, Vector3d d, int minExp)
+        {
+            BigInteger ux = ScaledInt(b.x, minExp) - ScaledInt(a.x, minExp);
+            BigInteger uy = ScaledInt(b.y, minExp) - ScaledInt(a.y, minExp);
+            BigInteger uz = ScaledInt(b.z, minExp) - ScaledInt(a.z, minExp);
+            BigInteger vx = ScaledInt(c.x, minExp) - ScaledInt(a.x, minExp);
+            BigInteger vy = ScaledInt(c.y, minExp) - ScaledInt(a.y, minExp);
+            BigInteger vz = ScaledInt(c.z, minExp) - ScaledInt(a.z, minExp);
+            BigInteger wx = ScaledInt(d.x, minExp) - ScaledInt(a.x, minExp);
+            BigInteger wy = ScaledInt(d.y, minExp) - ScaledInt(a.y, minExp);
+            BigInteger wz = ScaledInt(d.z, minExp) - ScaledInt(a.z, minExp);
+            BigInteger cx = uy * vz - uz * vy;
+            BigInteger cy = uz * vx - ux * vz;
+            BigInteger cz = ux * vy - uy * vx;
+            return cx * wx + cy * wy + cz * wz;
+        }
+
+        static int CommonMinExp(IEnumerable<Vector3d> pts)
+        {
+            int minExp = int.MaxValue;
+            foreach (Vector3d p in pts) {
+                if (p.x != 0.0) { DecomposeDouble(p.x, out _, out int e); if (e < minExp) minExp = e; }
+                if (p.y != 0.0) { DecomposeDouble(p.y, out _, out int e); if (e < minExp) minExp = e; }
+                if (p.z != 0.0) { DecomposeDouble(p.z, out _, out int e); if (e < minExp) minExp = e; }
+            }
+            return minExp == int.MaxValue ? 0 : minExp;
+        }
+
+        static BigInteger ExactMeshVol6(DMesh3 mesh, int minExp)
+        {
+            BigInteger sum = BigInteger.Zero;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                sum += ExactDet3(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), minExp);
+            }
+            return sum;
+        }
+
+        [Fact]
+        public void GrazingShearMixedSign_EmitsOnlyPositiveTets_KillsM3AndM15()
+        {
+            // Mirrored outward tetrahedron whose canonicalized faces hit mixed-sign Orient3d on BOTH even==true and even==false branches.
+            var verts = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(0.0, -0.5, 0.0),
+                new Vector3d(0.5, 0.0, 0.5),
+                new Vector3d(-0.5, 0.5, 0.5)
+            };
+            var rawTris = new[] {
+                new Index3i(0, 2, 1),
+                new Index3i(0, 3, 2),
+                new Index3i(0, 1, 3),
+                new Index3i(1, 2, 3)
+            };
+            var tool = new DMesh3();
+            foreach (Vector3d v in verts) tool.AppendVertex(v);
+            foreach (Index3i t in rawTris) tool.AppendTriangle(t);
+
+            // Canonicalize identically to ExactMeshSweptVolume to compute exact theorem reference vol6 on realized pose vertices.
+            var order = Enumerable.Range(0, verts.Length).ToArray();
+            Array.Sort(order, (i, j) => {
+                int c = verts[i].x.CompareTo(verts[j].x);
+                if (c != 0) return c;
+                c = verts[i].y.CompareTo(verts[j].y);
+                if (c != 0) return c;
+                return verts[i].z.CompareTo(verts[j].z);
+            });
+            var remap = new int[verts.Length];
+            var p0 = new Vector3d[verts.Length];
+            for (int i = 0; i < order.Length; ++i) {
+                remap[order[i]] = i;
+                p0[i] = verts[order[i]];
+            }
+            var ctris = rawTris.Select(t => new Index3i(remap[t.a], remap[t.b], remap[t.c])).ToArray();
+
+            double ulp = ExactPoint3.ScaleB(1.0, -53);
+            var deltas = new[] {
+                new Vector3d(0.5 + ulp, 0.0, 0.5 + 2.0 * ulp),
+                new Vector3d(0.5 + 2.0 * ulp, 0.0, 0.5 + ulp)
+            };
+
+            foreach (Vector3d d in deltas) {
+                var op = new ExactMeshSweptVolume(tool, d);
+                DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus st, out string err);
+                Assert.Equal(SweepStatus.Success, st);
+                Assert.Null(err);
+                Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
+
+                var p1 = p0.Select(v => v + d).ToArray();
+                var allPts = p0.Concat(p1).Concat(cycle.VertexIndices().Select(vid => cycle.GetVertex(vid))).ToList();
+                int minExp = CommonMinExp(allPts);
+
+                BigInteger expectedVol6 = BigInteger.Zero;
+                bool sawMixedEven = false, sawMixedOdd = false;
+                foreach (Index3i f in ctris) {
+                    expectedVol6 += ExactDet3(p0[f.a], p0[f.b], p0[f.c], minExp);
+                    int u = f.a, v = f.b, w = f.c;
+                    if (u > v) { int tmp = u; u = v; v = tmp; }
+                    if (v > w) { int tmp = v; v = w; w = tmp; }
+                    if (u > v) { int tmp = u; u = v; v = tmp; }
+                    bool even = (f.a == u && f.b == v) || (f.b == u && f.c == v) || (f.c == u && f.a == v);
+
+                    BigInteger v1, v2, v3;
+                    int s1, s2, s3;
+                    if (even) {
+                        s1 = ExactPredicates.Orient3d(p0[u], p0[v], p0[w], p1[w]);
+                        s2 = ExactPredicates.Orient3d(p0[u], p0[v], p1[w], p1[v]);
+                        s3 = ExactPredicates.Orient3d(p0[u], p1[v], p1[w], p1[u]);
+                        v1 = ExactTetVol6(p0[u], p0[v], p0[w], p1[w], minExp);
+                        v2 = ExactTetVol6(p0[u], p0[v], p1[w], p1[v], minExp);
+                        v3 = ExactTetVol6(p0[u], p1[v], p1[w], p1[u], minExp);
+                    } else {
+                        s1 = ExactPredicates.Orient3d(p0[u], p0[w], p0[v], p1[w]);
+                        s2 = ExactPredicates.Orient3d(p0[u], p1[w], p0[v], p1[v]);
+                        s3 = ExactPredicates.Orient3d(p0[u], p1[w], p1[v], p1[u]);
+                        v1 = ExactTetVol6(p0[u], p0[w], p0[v], p1[w], minExp);
+                        v2 = ExactTetVol6(p0[u], p1[w], p0[v], p1[v], minExp);
+                        v3 = ExactTetVol6(p0[u], p1[w], p1[v], p1[u], minExp);
+                    }
+                    bool hasPos = s1 > 0 || s2 > 0 || s3 > 0;
+                    bool hasNeg = s1 < 0 || s2 < 0 || s3 < 0;
+                    if (hasPos && hasNeg) {
+                        if (even) sawMixedEven = true;
+                        else sawMixedOdd = true;
+                    }
+                    if (s1 > 0) expectedVol6 += v1;
+                    if (s2 > 0) expectedVol6 += v2;
+                    if (s3 > 0) expectedVol6 += v3;
+                }
+                Assert.True(sawMixedEven, $"expected mixed-sign even==true face for d={d}");
+                Assert.True(sawMixedOdd, $"expected mixed-sign even==false face for d={d}");
+
+                BigInteger actualVol6 = ExactMeshVol6(cycle, minExp);
+                Assert.Equal(expectedVol6, actualVol6);
+
+                Assert.True(op.Compute(), op.Error);
+                Assert.Equal(SweepStatus.Success, op.Status);
+                Assert.True(op.RoundingClean);
+                AssertCleanResult(op.Result);
+            }
+        }
+
+        [Fact]
+        public void SelfTouchingSweep_ProducesCleanContactsPositive()
+        {
+            // Two unit boxes sharing the vertical edge (1,1,0)-(1,1,1) swept along +Z by 1.0.
+            // Output keeps a touching pinch along (1,1,z) with Contacts > 0 and clean exact volume 4.0.
+            DMesh3 tool = MakeBox(0, 0, 0, 1, 1, 1);
+            MeshEditor.Append(tool, MakeBox(1, 1, 0, 2, 2, 1));
+            var op = new ExactMeshSweptVolume(tool, new Vector3d(0.0, 0.0, 1.0));
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(SweepStatus.Success, op.Status);
+            Assert.True(op.RoundingClean);
+            Assert.True(op.Contacts > 0, $"expected Contacts > 0 on self-touching sweep, got {op.Contacts}");
+            AssertCleanResult(op.Result);
+            Assert.Equal(4.0, VolumeOf(op.Result), 10);
+        }
+
+        [Fact]
+        public void NonBoxConvexOctahedron_MatchesAnalyticalVolumeFormula()
+        {
+            // Skewed convex octahedron: V(M + [0, d]) = V(M) + 0.5 * sum_f |A_f . d|
+            var verts = new[] {
+                new Vector3d(0.0, 0.0, -0.8),
+                new Vector3d(0.0, 0.0, 1.3),
+                new Vector3d(1.1, 0.1, 0.0),
+                new Vector3d(-0.2, 1.2, 0.1),
+                new Vector3d(-0.9, -0.1, 0.05),
+                new Vector3d(0.15, -1.0, -0.05)
+            };
+            var faces = new[] {
+                // Upper cap around v1 (+Z)
+                new Index3i(1, 2, 3), new Index3i(1, 3, 4), new Index3i(1, 4, 5), new Index3i(1, 5, 2),
+                // Lower cap around v0 (-Z)
+                new Index3i(0, 3, 2), new Index3i(0, 4, 3), new Index3i(0, 5, 4), new Index3i(0, 2, 5)
+            };
+            var oct = new DMesh3();
+            foreach (Vector3d v in verts) oct.AppendVertex(v);
+            foreach (Index3i f in faces) oct.AppendTriangle(f);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(oct));
+
+            double vBase = VolumeOf(oct);
+            Assert.True(vBase > 0.0);
+            Vector3d[] dirs = {
+                new Vector3d(0.73, -1.17, 0.59),
+                new Vector3d(0.0, 0.0, 2.5),
+                // Near-parallel to face (1, 2, 3)
+                new Vector3d(0.9, -0.7, 0.45)
+            };
+            foreach (Vector3d d in dirs) {
+                double sweptArea = 0.0;
+                foreach (int tid in oct.TriangleIndices()) {
+                    Index3i t = oct.GetTriangle(tid);
+                    Vector3d a = oct.GetVertex(t.a), b = oct.GetVertex(t.b), c = oct.GetVertex(t.c);
+                    Vector3d areaVec = 0.5 * (b - a).Cross(c - a);
+                    sweptArea += Math.Abs(areaVec.Dot(d));
+                }
+                double expected = vBase + 0.5 * sweptArea;
+                var op = new ExactMeshSweptVolume(oct, d);
+                Assert.True(op.Compute(), op.Error);
+                Assert.Equal(SweepStatus.Success, op.Status);
+                Assert.True(op.RoundingClean);
+                AssertCleanResult(op.Result);
+                double actual = VolumeOf(op.Result);
+                double relErr = Math.Abs(actual - expected) / expected;
+                Assert.True(relErr < 1e-12, $"Octahedron dir={d}: expected={expected:R}, actual={actual:R}, relErr={relErr:E3}");
+            }
+        }
+
+        [Fact]
+        public void GenericNonAxisAlignedDirection_MatchesInversePolylineOracle()
+        {
+            DMesh3 tool = MakeLShape();
+            var path = new[] {
+                Vector3d.Zero,
+                new Vector3d(1.37, -0.83, 0.61),
+                new Vector3d(0.41, 1.29, -0.47),
+                new Vector3d(-0.79, 0.31, 1.13)
+            };
+            var op = new ExactMeshSweptVolume(tool, path);
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(SweepStatus.Success, op.Status);
+            Assert.True(op.RoundingClean);
+            AssertCleanResult(op.Result);
+
+            var probes = new List<Vector3d> {
+                new Vector3d(0.5, 0.5, 0.5),
+                new Vector3d(1.37 + 0.5, -0.83 + 0.5, 0.61 + 0.5),
+                new Vector3d(0.41 + 0.5, 1.29 + 0.5, -0.47 + 0.5),
+                new Vector3d(-0.79 + 0.5, 0.31 + 0.5, 1.13 + 0.5),
+                // Concave pockets shifted along path waypoints
+                new Vector3d(1.6, 1.6, 0.5),
+                new Vector3d(1.37 + 1.6, -0.83 + 1.6, 0.61 + 0.5),
+                new Vector3d(-0.79 + 1.6, 0.31 + 1.6, 1.13 + 0.5),
+                // Segment midpoints (interior)
+                new Vector3d(0.685 + 0.4, -0.415 + 0.4, 0.305 + 0.5),
+                new Vector3d(0.89 + 0.4, 0.23 + 0.4, 0.07 + 0.5),
+                new Vector3d(-0.19 + 0.4, 0.8 + 0.4, 0.33 + 0.5),
+                // Clear exteriors
+                new Vector3d(5.0, 5.0, 5.0),
+                new Vector3d(-4.0, -3.0, -2.0),
+                new Vector3d(0.5, -3.0, 0.5)
+            };
+            AssertMatchesOracle(tool, path, op.Result, probes);
+        }
+
+        [Fact]
+        public void MaxCycleEntries_ExactBoundaryAndNegativeRefused()
+        {
+            DMesh3 tool = MakeUnitBox();
+            var neg = new ExactMeshSweptVolume(tool, new Vector3d(2.0, 0.0, 0.0)) { MaxCycleEntries = -1 };
+            Assert.False(neg.Compute());
+            Assert.Equal(SweepStatus.InvalidParameters, neg.Status);
+            Assert.Null(neg.BuildExactSweepCycle(out SweepStatus stNeg, out _));
+            Assert.Equal(SweepStatus.InvalidParameters, stNeg);
+
+            // Unit box along +X: 12 base faces + 2 forward faces * 8 prism faces = 28 raw entries.
+            var atLimit = new ExactMeshSweptVolume(tool, new Vector3d(2.0, 0.0, 0.0)) { MaxCycleEntries = 28 };
+            Assert.NotNull(atLimit.BuildExactSweepCycle(out SweepStatus stOk, out string errOk));
+            Assert.Equal(SweepStatus.Success, stOk);
+            Assert.Null(errOk);
+            Assert.True(atLimit.Compute(), atLimit.Error);
+            Assert.Equal(SweepStatus.Success, atLimit.Status);
+
+            var underLimit = new ExactMeshSweptVolume(tool, new Vector3d(2.0, 0.0, 0.0)) { MaxCycleEntries = 27 };
+            Assert.Null(underLimit.BuildExactSweepCycle(out SweepStatus stUnder, out _));
+            Assert.Equal(SweepStatus.BudgetExceeded, stUnder);
+            Assert.Null(underLimit.ToExactMesh(out SweepStatus stExactUnder, out _));
+            Assert.Equal(SweepStatus.BudgetExceeded, stExactUnder);
+            Assert.False(underLimit.Compute());
+            Assert.Equal(SweepStatus.BudgetExceeded, underLimit.Status);
         }
     }
 }
