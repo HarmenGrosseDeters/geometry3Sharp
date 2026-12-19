@@ -717,12 +717,16 @@ namespace LigniteDesktop
         public static bool IsGroundBelt(ConveyorSegment seg)
             => seg.From != seg.To && seg.Points != null && seg.Points.Count >= 2 && !seg.Name.StartsWith("Beladegeraet") && !seg.Name.StartsWith("BSW ->");
 
+        readonly List<IReadOnlyList<Vector2>> _registeredLines = new List<IReadOnlyList<Vector2>>();
         /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
         public void RegisterProtectedBelts(DgmTileStore store)
         {
             if (store == null) return;
+            var current = new HashSet<IReadOnlyList<Vector2>>();
             foreach (var seg in Segments)
-                if (IsGroundBelt(seg)) store.ProtectLine(seg.Points, seg.Name);
+                if (IsGroundBelt(seg)) { store.ProtectLine(seg.Points, seg.Name); current.Add(seg.Points); }
+            foreach (var old in _registeredLines) if (!current.Contains(old)) store.UnprotectLine(old);   // a belt that was moved got a new line: the old one is not a belt any more (#3060: it would refuse cuts where the belt no longer is)
+            _registeredLines.Clear(); _registeredLines.AddRange(current);
             store.RepairAllProtectedLines();
         }
 
