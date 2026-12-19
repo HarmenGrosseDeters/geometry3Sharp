@@ -8,6 +8,9 @@
 // in the absolute frame; default master = both off); --perm N (N > 0) lists the triangles of the input in a seeded random order (the same solid, N = 0: the file's
 // order), to measure how often the outcome depends on the order. N >= 50: the work mesh is renumbered by coordinates first (CanonicalInputOrderEnabled, #2764) after the
 // permutation N - 50 (50: the file's order), so two such orders of one case must give the identical row. The row names both.
+// N = 90 to 94 (#2764 frame check): the canonical order, the file's triangle order, and the input rotated by one of five fixed rotations about an axis through the origin
+// (seeded, 10 to 350 degrees); N = 95: mirrored at x = 0 (winding flipped). The distance is that of the unrotated input (a fraction of its bounding box diagonal), so all
+// frames offset the same solid by the same distance; a flip of the outcome between N = 50 and N = 90 to 95 is a dependence on the coordinate frame.
 //
 // verdict: ok (Success, clean, oracle passed), empty (an Inward inset that consumed the solid: Compute() true, no result),
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
@@ -49,10 +52,18 @@ static class Program
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
-        bool canonical = perm >= 50;
-        int shuffleSeed = canonical ? perm - 50 : perm;
+        bool canonical = perm >= 50;  // (70..76 too)
+        int shuffleSeed = perm >= 70 || (perm >= 40 && perm <= 45) ? 0 : canonical ? perm - 50 : perm;
+        // perm 40..45 (#2764 retro): the file order (no canonical order) in frame 0..5, the old default seen in the frames of 90..95
+        // perm 80..84 (#2641 probe): canonical order in the original frame with the rounding drift bound times 1.01, 1.02, 1.05, 1.1, 1.5
+        if (perm >= 80 && perm <= 84) { double bf = new[] { 1.01, 1.02, 1.05, 1.1, 1.5 }[perm - 80]; MiteredOffsetHooks.SetProbeBoundFactor(bf); row["bound_factor"] = bf; }
         if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
-        double diag = mesh.CachedBounds.DiagonalLength;
+        double diag = mesh.CachedBounds.DiagonalLength;          // (of the input as it is in the file, also where the frame is changed below)
+        if (perm >= 90) mesh = Framed(mesh, perm - 90);
+        if (perm >= 40 && perm <= 45) mesh = Framed(mesh, perm - 40);
+        // perm 70..76 (#2641): canonical order with RepairRetryOrders = 3, in the original frame (70) or in frame 0..5 (71..76)
+        int retryOrders = perm >= 70 && perm <= 76 ? 3 : 0;
+        if (perm >= 71 && perm <= 76) mesh = Framed(mesh, perm - 71);
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
@@ -60,14 +71,22 @@ static class Program
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
-                SafeRounding = true, SimplifyFlatRegions = true
+                SafeRounding = true, SimplifyFlatRegions = true, RepairRetryOrders = retryOrders
             };
             MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
-            bool ok = op.Compute();
+            var stages = MiteredOffsetHooks.StageProbe.Attach(op);
+            var repairLog = new List<string>();
+            MiteredOffsetHooks.SetRepairLog(l => repairLog.Add(l));
+            bool ok;
+            try { ok = op.Compute(); } finally { MiteredOffsetHooks.SetRepairLog(null); }
+            row["repair_log"] = repairLog;
+            row["stage_partition"] = stages.Partition; row["stage_normals"] = stages.Normals; row["stage_flags"] = stages.PlaneFlags; row["stage_pieces"] = stages.Pieces;
+            row["patches"] = stages.Patches; row["active_patches"] = stages.ActivePatches; row["piece_tris"] = stages.PieceTriangles;
+            { var c = MiteredOffsetHooks.RunCounters(op); row["boolean_pieces"] = c.pieces; row["convex_fell_back"] = c.convexFellBack; row["small_runs"] = c.smallRuns; row["thin_runs"] = c.thinRuns; }
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
@@ -77,6 +96,66 @@ static class Program
                     // 0.9 copies the verifier's bound (verify_result_distances_core minFactor)
                     var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
                     if (below.Count > 0) row["below"] = below;
+                }
+                try { var loc = DegenerateLocation(op.Error ?? "", stages, mesh, d); if (loc != null) row["degenerate_at"] = loc; } catch (Exception) { }
+                // #2763: a refusal that stopped on the pair-test budget is run again with 4 times the budget and, if it is still refused, with 16 times (the same input,
+                // the same order); a rescued result gets the same checks as an ordinary success (closed, finite, clean, distance of the vertices, sampled oracle)
+                if (repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
+                    var probes = new List<string>();
+                    foreach (long b in new[] { 20000000L, 80000000L }) {
+                        var sw2 = Stopwatch.StartNew();
+                        var log2 = new List<string>();
+                        MiteredOffsetHooks.SetProbeBudget(b);
+                        MiteredOffsetHooks.SetRepairLog(l => log2.Add(l));
+                        var op2 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                        MiteredOffsetHooks.SetCanonicalInputOrder(op2, canonical);
+                        string outcome; bool rescued = false;
+                        try {
+                            if (op2.Compute()) {
+                                rescued = true;
+                                DMesh3 r2 = op2.Result;
+                                string nc = !r2.IsClosed() ? "not closed" : !Invariance.AllFinite(r2) ? "non-finite" : MeshRobustRepair.NotCleanReason(r2, checkSelfIntersections: true);
+                                var rep2 = MiteredOffsetOracle.CheckSampledContainment(mesh, r2, mode, d, miter);
+                                var vt2 = new DMeshAABBTree3(mesh, autoBuild: true);
+                                double vmin2 = double.MaxValue; int below2 = 0;
+                                foreach (int vid in r2.VertexIndices()) { vt2.FindNearestTriangle(r2.GetVertex(vid), out double dq); double q = Math.Sqrt(dq) / d; if (q < vmin2) vmin2 = q; if (q < 0.9) ++below2; }
+                                outcome = $"Success res_tris={r2.TriangleCount} clean={(string.IsNullOrEmpty(nc) ? "yes" : nc)} oracle={(rep2.Passed ? "ok" : "FAIL")} in_viol={rep2.MustBeInsideViolations} out_viol={rep2.MustBeOutsideViolations} dist_viol={rep2.SurfaceDistanceViolations} min_vertex_dist_over_d={vmin2:F6} below_0_9={below2}";
+                            }
+                            else outcome = "refused: " + Head(op2.Error ?? "", 160);
+                        } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
+                        finally { MiteredOffsetHooks.SetProbeBudget(0); MiteredOffsetHooks.SetRepairLog(null); }
+                        probes.Add($"budget {b}: {outcome} ({sw2.ElapsedMilliseconds} ms); " + string.Join(" | ", log2));
+                        if (rescued) break;
+                    }
+                    row["budget_probe"] = probes;
+                }
+                // #2641 retry probe: a RoundingNotClean refusal without a budget stop is run again with the repair edit order variants 1, 2, 3 (same input, same order)
+                if (retryOrders == 0 && (op.Error ?? "").Contains("RoundingNotClean") && !repairLog.Exists(l => l.Contains("by_pair_tests=True"))) {
+                    var tries = new List<string>();
+                    foreach (int vr in new[] { 1, 2, 3 }) {
+                        var sw3 = Stopwatch.StartNew();
+                        MiteredOffsetHooks.SetProbeVariant(vr);
+                        var op3 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                        MiteredOffsetHooks.SetCanonicalInputOrder(op3, canonical);
+                        string outcome; bool rescued = false;
+                        try {
+                            if (op3.Compute()) {
+                                rescued = true;
+                                DMesh3 r3 = op3.Result;
+                                string nc = !r3.IsClosed() ? "not closed" : !Invariance.AllFinite(r3) ? "non-finite" : MeshRobustRepair.NotCleanReason(r3, checkSelfIntersections: true);
+                                var rep3 = MiteredOffsetOracle.CheckSampledContainment(mesh, r3, mode, d, miter);
+                                var vt3 = new DMeshAABBTree3(mesh, autoBuild: true);
+                                double vmin3 = double.MaxValue; int below3 = 0;
+                                foreach (int vid in r3.VertexIndices()) { vt3.FindNearestTriangle(r3.GetVertex(vid), out double dq); double q = Math.Sqrt(dq) / d; if (q < vmin3) vmin3 = q; if (q < 0.9) ++below3; }
+                                outcome = $"Success res_tris={r3.TriangleCount} clean={(string.IsNullOrEmpty(nc) ? "yes" : nc)} oracle={(rep3.Passed ? "ok" : "FAIL")} min_vertex_dist_over_d={vmin3:F6} below_0_9={below3}";
+                            }
+                            else outcome = "refused: " + Head(op3.Error ?? "", 120);
+                        } catch (Exception e) { outcome = "error: " + e.GetType().Name; }
+                        finally { MiteredOffsetHooks.SetProbeVariant(0); }
+                        tries.Add($"variant {vr}: {outcome} ({sw3.ElapsedMilliseconds} ms)");
+                        if (rescued) break;
+                    }
+                    row["retry_probe"] = tries;
                 }
                 Emit(row, "refused");
                 return 0;
@@ -88,6 +167,19 @@ static class Program
                 : !Invariance.AllFinite(res) ? "non-finite"
                 : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
             if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Emit(row, "not-clean"); return 0; }
+            // #2740: the distance of every result vertex to the input, in units of d: the minimum and the count in the band the 0.9 d verification does not see
+            // (0.9 d <= dist < 1 - 1e-5 of d); DoubleSided rim vertices are exempt in the verifier up to 1.1 d from open edges, so that mode is only reported
+            {
+                var vtree = new DMeshAABBTree3(mesh, autoBuild: true);
+                double vmin = double.MaxValue; int band = 0, below = 0, nv = 0;
+                foreach (int vid in res.VertexIndices()) {
+                    vtree.FindNearestTriangle(res.GetVertex(vid), out double dsq);
+                    double r = Math.Sqrt(dsq) / d; ++nv;
+                    if (r < vmin) vmin = r;
+                    if (r < 0.9) ++below; else if (r < 1 - 1e-5) ++band;
+                }
+                row["min_vertex_dist_over_d"] = vmin; row["vertices_in_band"] = band; row["vertices_below_0_9"] = below; row["result_vertices"] = nv;
+            }
             var rep = MiteredOffsetOracle.CheckSampledContainment(mesh, res, mode, d, miter);
             row["samples"] = rep.SamplesChecked;
             row["surface_samples"] = rep.SurfaceSamplesChecked;
@@ -110,6 +202,50 @@ static class Program
             Emit(row, "error");
         }
         return 0;
+    }
+
+
+    // #2764 frame check: the same solid in another coordinate frame: k = 0 to 4 rotations about seeded axes through the origin (10 to 350 degrees), k = 5 a mirror at x = 0
+    // (the winding is flipped, so the solid stays outward)
+    static DMesh3 Framed(DMesh3 m, int k)
+    {
+        var rnd = new Random(7000 + k);
+        Matrix3d rot = Matrix3d.Identity;
+        if (k < 5) {
+            var axis = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+            rot = Matrix3d.AxisAngleD(axis, 10 + 340 * rnd.NextDouble());
+        }
+        var r = new DMesh3();
+        var map = new int[m.MaxVertexID];
+        foreach (int v in m.VertexIndices()) {
+            Vector3d p = m.GetVertex(v);
+            map[v] = r.AppendVertex(k < 5 ? rot * p : new Vector3d(-p.x, p.y, p.z));
+        }
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tr = m.GetTriangle(t);
+            if (k < 5) r.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]);
+            else r.AppendTriangle(map[tr.a], map[tr.c], map[tr.b]);
+        }
+        return r;
+    }
+
+    // #2764 cause analysis: the rounding repair's message names where a degenerate triangle is left ("eg at x y z", work frame). One coordinate-free line: the kind of input
+    // feature nearest to it (as NotchDiagnostics) and the nearest triangle's patch (size, shifted-plane flag, spread in units of d).
+    static List<string> DegenerateLocation(string error, MiteredOffsetHooks.StageProbe st, DMesh3 input, double d)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(error, @"eg at (\S+) (\S+) (\S+?)[;,]");
+        if (!m.Success || st.WorkMesh == null) return null;
+        var p = new Vector3d(double.Parse(m.Groups[1].Value, ci), double.Parse(m.Groups[2].Value, ci), double.Parse(m.Groups[3].Value, ci));
+        double ratio = st.WorkMesh.CachedBounds.DiagonalLength / input.CachedBounds.DiagonalLength;      // (2^-scaleExp)
+        double dw = d * ratio;
+        var probe = new DMesh3(); probe.AppendVertex(p);
+        var lines = NotchDiagnostics(st.WorkMesh, probe, dw, 1e9);
+        var tree = new DMeshAABBTree3(st.WorkMesh, autoBuild: true);
+        int tid = tree.FindNearestTriangle(p, out double dsq);
+        int pid = st.TriPatch != null && tid >= 0 && tid < st.TriPatch.Length ? st.TriPatch[tid] : -1;
+        string patch = pid < 0 ? "no patch" : $"patch_tris={st.PatchSize.GetValueOrDefault(pid)} active={st.PatchActive(pid)} spread_over_d={st.PatchSpread(pid) / dw:E2}";
+        for (int i = 0; i < lines.Count; ++i) lines[i] = lines[i] + $" | dist_over_d={Math.Sqrt(dsq) / dw:F3} {patch}";
+        return lines;
     }
 
     // Where the result is closer than 0.98 d to the input: one coordinate-free line per vertex (worst first, at most 12): the deficit
@@ -177,7 +313,7 @@ static class Program
         Index2i ov = m.GetEdgeOpposingV(eid);
         Vector3d p0 = m.GetVertex(m.GetEdgeV(eid).a);
         bool convex = (m.GetVertex(ov.b) - p0).Dot(n1) < 0;
-        return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
+        return ang < 1 ? "flat " + ang.ToString("0.000", ci) : (convex ? "convex " : "concave ") + Math.Round(ang, ang < 10 ? 2 : 0);
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)

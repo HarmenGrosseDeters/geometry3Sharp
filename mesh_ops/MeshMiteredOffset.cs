@@ -601,7 +601,7 @@ namespace gs
             for (int i = 0; i < nv; ++i)
                 workVerts[i] = scale_vec(vertsOrig[i] - origin, -scaleExp);
 
-            if (CanonicalInputOrderEnabled && ArrangementProvenanceHook == null)
+            if (CanonicalInputOrderEnabled)
                 canonicalize_input_order(ref workVerts, ref tris);
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
