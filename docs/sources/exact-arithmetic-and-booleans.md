@@ -295,3 +295,12 @@ Implemented from published papers and public standards as a standalone consumer 
 | Set intervals $[X^-, X^+]$, $\epsilon$-solidity, and interval solid modeling | J. Qi, V. Shapiro, *Geometric Interoperability With Epsilon Solidity*, ASME JCISE 6(3), 2006; C.-Y. Hu, N. M. Patrikalakis, X. Ye, *Robust Interval Solid Modeling Parts I & II*, CAD 28(10), 1996 |
 | Strong 3-valued logic $K_3$ and pointwise supervaluation (eliminating interval dependency) | S. C. Kleene, *Introduction to Metamathematics*, 1952; B. C. van Fraassen, *Singular Terms, Truth-Value Gaps, and Free Logic*, J. Philosophy 63(17), 1966; R. E. Moore, *Interval Analysis*, 1966 |
 | Kinematic / datum-frame tolerance models (cited strictly to contrast out-of-scope rigid-body stack-up) | J. K. Davidson, A. Mujezinović, J. J. Shah, *A New Mathematical Model for Geometric Tolerances as Applied to Round Faces (T-Maps)*, ASME JMD 2002; A. Desrochers et al., *Unified Jacobian–Torsor Model*, 2003; E. Sacks, L. Joskowicz, *Parametric Kinematic Tolerance Analysis*, CAD 1998 |
+
+## Exact 3D convex hull (`comp_geom/ConvexHull3.cs`, `comp_geom/ConvexHull3.ExactGrid.cs`, [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md))
+
+Implemented from the published papers; no external code read or ported (no Qhull or CGAL code read).
+
+| Part | Source |
+|---|---|
+| Incremental 3D Quickhull with conflict lists, horizon cycle construction, and coplanar facet merging (`RunQuickhull<TKernel>`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM Transactions on Mathematical Software 22(4), 469–483, 1996 (paper only; no code read) |
+| Exact orientation predicates (`ExactPredicates.Orient3d`, `Orient2d`) for `DoubleKernel` and the 53-bit exact fast path of `GridIntKernel` | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 305–363, 1997 (existing predicates in `math/ExactPredicates.cs`) |
