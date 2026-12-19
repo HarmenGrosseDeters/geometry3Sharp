@@ -3351,6 +3351,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
         }
 
+        [Theory]
+        [InlineData(400_000.0)]
+        [InlineData(64_000.0)]
+        public void HighDumpMove_OverWavyGround_IsGradedUsable_AndBoundedByDozerTime(double bound)
+        {
+            // doc 9.14: a high-dump bench move over ground waving 8 m (period ~94 m) was graded to the grade limit only, then judged too rough, so the
+            // real ground was graded and no move followed (the earthwork was charged to a later move: the -23 % case of 9.6). Now the track is graded
+            // to the roughness contract on a copy first; it is usable, and the R3 bound refuses it without touching the real ground when too costly
+            var store = MineTestTerrain.FromFunction(2, (x, y) => Math.Abs(y - 300.0) < 6.0 ? 40.0 : 40.0 + 8.0 * Math.Max(0.0, Math.Sin(x / 15.0)));
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            var sp = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, MaxShiftEarthworkM3 = bound };
+            sp.ResetToConveyor(store, net.DumpBenchSegment);
+            Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));   // the ground as it is is too rough
+            var probe = new Vector2(500f, 300f + 24f);
+            double before = store.SampleHeight(probe.X, probe.Y);
+            bool ok = sp.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>());
+            if (bound > 100_000.0) {
+                Assert.True(ok, sp.SelfBuiltReason);
+                Assert.True(sp.LastShiftEarthworkM3 > SpreaderAgent.ShiftEarthworkBoundM3, $"{sp.LastShiftEarthworkM3:F0}");   // the case the bound is for
+                Assert.True(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f), sp.SelfBuiltReason);
+            } else {
+                Assert.False(ok);
+                Assert.Equal(1, sp.ShiftsRefusedByBound);
+                Assert.True(sp.LastRefusedShiftEarthworkM3 > bound);
+                Assert.Equal(before, store.SampleHeight(probe.X, probe.Y), 9);   // refused on the copy: the real ground is untouched
+            }
+        }
+
         [Fact]
         public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
         {
@@ -4169,6 +4198,72 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut0, store.EarthworkCutM3);
         }
 
+    
+        // Dump plan layout rule (concept doc 9.2, amendment): a dump bench is laid only over the stretch its spreader can travel. Scene: flat 50 m, a 440 m
+        // belt along y = 500 from x = 300 to 740, dump side -y, so the crawler line runs at y = 455; a 6 m step on the crawler line at x = 355..365 cuts the
+        // track 60 m after the start. The belt line itself stays level (the old layout accepted it).
+        [Fact]
+        public void DumpLayout_LaysTheBenchOnlyWhereTheSpreaderCanTravel()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            void SetZ(int x, int y, double z)
+            {
+                int tx = x / DgmTileStore.TileSize, ty = y / DgmTileStore.TileSize;
+                int lx = x - tx * DgmTileStore.TileSize, ly = DgmTileStore.TileSize - 1 - (y - ty * DgmTileStore.TileSize);
+                store.Tiles[ty * store.TilesX + tx][ly * DgmTileStore.TileSize + lx] = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+            }
+            for (int y = 435; y <= 475; ++y)
+                for (int x = 355; x <= 365; ++x) SetZ(x, y, 56.0);
+            var a = new Vector2(300f, 500f); var b = new Vector2(740f, 500f);
+            // canary: from the default start (20 m) the spreader is stuck before the step
+            var (d0, d1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: true, startD: 20.0);
+            Assert.True(d1 < 55.0 + 1e-6, $"{d0} {d1}");
+            // the old dump side (+y, crawler line at y = 545 on flat ground) travels the whole bench
+            var (e0, e1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight: false, startD: 20.0);
+            Assert.True(e0 <= 20.0 + 1e-6 && e1 >= 420.0 - 1e-6, $"{e0} {e1}");
+            // the layout keeps the long stretch beyond the step, and a spreader on it can travel all of it
+            var line = AutoMineCoordinator.TrimDumpLineToTrack(store, new List<Vector2> { a, b }, dumpRight: true);
+            Assert.True(line[0].X > 345f && line[0].X < 380f, $"{line[0]}");   // the travelled stretch starts beyond the step; the line keeps the spreader's 20 m end margin before it
+            Assert.True(line[1].X > 735f, $"{line[1]}");
+            float len = Vector2.Distance(line[0], line[1]);
+            double margin = Math.Min(20.0, len * 0.1);
+            var (t0, t1) = SpreaderAgent.TraversableRange(store, line[0], line[1], dumpRight: true, startD: Math.Min(40.0, len * 0.2));
+            Assert.True(t0 <= margin + 1e-6 && t1 >= len - margin - 1e-6, $"{t0} {t1} of {len}");
+            // and the auto layout uses it (switch on by default)
+            Assert.True(new AutoMineCoordinator().LevelSpreaderTrack);
+        }
+
+        [Fact]
+        public void DumpLayout_PutsTheRecultivationSpreaderInsideThePit_NotOnThePlateau()
+        {
+            // Hambach in small: an 80 m plateau, a pit, and an outer dump crown high enough to lift ZRef (90th percentile) far above the plateau. With the
+            // old rule (recultivation stands at z >= ZRef - 140, dump candidates below ZRef - 30) the high-dump spreader stood on the unmined plateau.
+            const int T = DgmTileStore.TileSize;
+            var raw = new float[4][];   // 2 x 2 tiles, index ty * 2 + tx with ty from the south, rows north first
+            for (int t = 0; t < 4; ++t) {
+                raw[t] = new float[T * T];
+                for (int row = 0; row < T; ++row)
+                    for (int col = 0; col < T; ++col)
+                {
+                    int x = (t % 2) * T + col, y = (t / 2) * T + (T - 1 - row);
+                    bool innerDump = x >= 600 && x < 1600 && y >= 700 && y < 1500;   // the pit, partly refilled: an inner dump surface 50 m below the plateau
+                    raw[t][row * T + col] = y < 400 ? 140f : innerDump ? 30f : 80f;  // the outer dump crown: the south 400 m, 20 % of the block
+                }
+            }
+            raw[2][(T - 1 - 100) * T + 850] = -45f;   // height range for the pit floor (at 850, 1100, carved below anyway)
+            var store = DgmTileStore.FromRasterTiles(2, 2, raw, 0, 0, "test");
+            store.CarveSector(850.0, 1100.0, 0.0, Math.PI, Math.PI, 0.0, 200.0, -40.0, 120.0, 0.8, out _);   // the working pit
+            Assert.True(store.ZRef > 130.0, $"canary: ZRef {store.ZRef} must lie on the crown, not on the plateau");
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            string msg = coord.BuildAndStart(store, new ConveyorNetwork(), 2, 2, opts);
+            Assert.True(coord.IsActive, msg);
+            var (_, _, recult, _) = coord.Spreaders[1];
+            Assert.Equal(DumpMode.Hochschuettung, recult.Mode);
+            float z = store.SampleHeight(recult.Pos.X, recult.Pos.Y);
+            Assert.True(z <= 60f, $"recultivation spreader at {recult.Pos} z {z:F1}: on the 80 m plateau");
+            Assert.Equal(81f, AutoMineCoordinator.PlateauZ(store, recult.Pos));   // the plateau, not the crown (ZRef)
+        }
 
         /// <summary>
         /// I10 for made ground at a belt keep-out: spoil is never dumped within BeltKeepOutM of a protected belt, so the heap must still fall away to the

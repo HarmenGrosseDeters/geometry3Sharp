@@ -2291,6 +2291,7 @@ namespace LigniteDesktop
                 } else {
                     float bestScore = float.MinValue;
                     foreach (var d in dumpCandidates) {
+                        if (recult && !IsRecultStand(store, d.pos)) continue;
                         if (opt.SelectedBenches.Any(b => Vector2.Distance(b.BenchLine[0], d.pos) < minBenchDumpSep)) continue;
                         if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(550f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
@@ -2307,6 +2308,7 @@ namespace LigniteDesktop
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
                     bool dumpRight = ChooseBenchDumpSide(store, line, ChooseLevelDumpSide(store, mid, rightSide, recult), recult, out _);   // I2b at the choice
+                    if (LevelSpreaderTrack) line = TrimDumpLineToTrack(store, line, dumpRight);
                     chosenDumps.Add((line, recult, dumpRight));
                 }
             }
@@ -2332,7 +2334,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -2517,6 +2519,7 @@ namespace LigniteDesktop
                     bool lIn = PointInPolygon(midDump - rightSide * 75f, dumpZone);
                     bool dumpRight = rIn != lIn ? rIn : (store.SampleHeight(midDump.X + rightSide.X * 90f, midDump.Y + rightSide.Y * 90f)
                                                        <= store.SampleHeight(midDump.X - rightSide.X * 90f, midDump.Y - rightSide.Y * 90f));
+                    if (LevelSpreaderTrack) straightLine = TrimDumpLineToTrack(store, straightLine, dumpRight);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
             } else {
@@ -2538,7 +2541,7 @@ namespace LigniteDesktop
 
                         float score;
                         if (recult) {
-                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
+                            if (MathF.Abs(dropTowardPit) > 12f || !IsRecultStand(store, d.pos)) continue;
                             score = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
                         } else {
                             if (dropTowardPit < 8f) continue;
@@ -2556,6 +2559,7 @@ namespace LigniteDesktop
                         Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                         bool right = ChooseLevelDumpSide(store, 0.5f * (line[0] + line[1]), rightSide, recult);
                         right = ChooseBenchDumpSide(store, line, right, recult, out double room);   // I2b at the choice
+                        if (LevelSpreaderTrack) { line = TrimDumpLineToTrack(store, line, right); room = DumpRoomM3(store, line, right, recult); }   // the room is measured over the stretch the spreader can travel
                         return (line, right, room);
                     });
                     List<Vector2> straightLine = choice.line;
@@ -2594,7 +2598,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -2760,6 +2764,7 @@ namespace LigniteDesktop
             using (SimPerfCensus.Measure("ConveyorStep"))
                 net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
+            _simSeconds += simDt;
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
                     _spreaderFlowApplied.Add(agent);
@@ -2773,6 +2778,12 @@ namespace LigniteDesktop
                 foreach (int t in dt) touched.Add(t);
                 if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
+                // canary hook: every ForceShiftEveryHours a spreader tries to move its bench (the move is priced and bounded as any other), so
+                // later moves run onto rougher ground; the clock restarts at each move
+                if (!double.IsNaN(ForceShiftEveryHours)) {
+                    if (!_lastForcedMoveS.TryGetValue(sid, out double t0) || GetSpreaderShiftCount(sid) != _forcedMoveCount.GetValueOrDefault(sid)) { _lastForcedMoveS[sid] = _simSeconds; _forcedMoveCount[sid] = GetSpreaderShiftCount(sid); t0 = _simSeconds; }
+                    if (_simSeconds - t0 >= ForceShiftEveryHours * 3600.0) planned = true;
+                }
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -2856,6 +2867,15 @@ namespace LigniteDesktop
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
         /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
         public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> R3 (concept doc 9.14): a dump bench move is refused when its dozer earthwork is above one shift of the crew (<see cref="SpreaderAgent.ShiftEarthworkBoundM3"/>); off = the old 400,000 m3 cap. </summary>
+        public bool BoundShiftEarthwork { get; set; } = true;
+        /// <summary> Doc 9.14: a moved track is graded to its roughness contract, on a copy first (SpreaderAgent.GradeToChord). False: the old grading (before 9.14). </summary>
+        public bool ShiftGradeToChord { get; set; } = true;
+        /// <summary> Test/canary hook: a spreader tries to move its bench once this many simulated hours passed since its last move (NaN = never). </summary>
+        public double ForceShiftEveryHours { get; set; } = double.NaN;
+        readonly Dictionary<string, double> _lastForcedMoveS = new Dictionary<string, double>();
+        readonly Dictionary<string, int> _forcedMoveCount = new Dictionary<string, int>();
+        double _simSeconds;
         /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
         internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
             => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;
@@ -3041,6 +3061,7 @@ namespace LigniteDesktop
             Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
             Vector2 mid = 0.5f * (straightLine[0] + straightLine[1]);
             bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, mode == DumpMode.Hochschuettung);
+            if (LevelSpreaderTrack) straightLine = TrimDumpLineToTrack(store, straightLine, dumpRight);
 
             if (HasMachines && Spreaders.Count > 0 && net != null) {
                 var (sid, label, agent, _) = Spreaders[0];
@@ -3160,12 +3181,80 @@ namespace LigniteDesktop
             return new List<Vector2> { res.a, res.b };
         }
 
+        /// <summary>
+        /// Dump plan layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
+        /// spreader can travel by its own step test (<see cref="SpreaderAgent.TraversableRange"/>), so a spreader can never be laid where it cannot move
+        /// along its belt. Off: the old layout (the belt line level, the crawler line 45 m beside it on whatever ground is there).
+        /// </summary>
+        public bool LevelSpreaderTrack { get; set; } = true;
+
+        /// <summary>
+        /// The longest stretch of the straight dump line <paramref name="line"/> that a spreader can travel along by its own step test, over start points every
+        /// 30 m; the returned line runs over that stretch only (the spreader starts inside it). The line itself if it is shorter than 2 m.
+        /// </summary>
+        public static List<Vector2> TrimDumpLineToTrack(DgmTileStore store, List<Vector2> line, bool dumpRight)
+        {
+            if (store == null || line == null || line.Count < 2) return line;
+            Vector2 a = line[0], b = line[line.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 2f) return line;
+            Vector2 dir = (b - a) / len;
+            double bestD0 = 0, bestD1 = 0;
+            for (double st = Math.Min(20.0, len * 0.1); st <= len - Math.Min(20.0, len * 0.1) + 1e-6; st += 30.0) {
+                var (d0, d1) = SpreaderAgent.TraversableRange(store, a, b, dumpRight, st);
+                if (d1 - d0 > bestD1 - bestD0) { bestD0 = d0; bestD1 = d1; }
+            }
+            // the spreader keeps an end margin of min(20 m, a tenth of the bench) inside its belt: widen the line by that margin so the travelled stretch is the whole range
+            double m = Math.Min(20.0, Math.Max(0.0, bestD1 - bestD0) * 0.125);
+            double s0 = Math.Max(0.0, bestD0 - m), s1 = Math.Min(len, bestD1 + m);
+            if (s1 - s0 < 2.0) return line;
+            return new List<Vector2> { a + dir * (float)s0, a + dir * (float)s1 };
+        }
+
         /// <summary> loose m3 of fill room a dump bench must offer to be chosen before a better-scored one without it (about two weeks of one spreader's share) </summary>
         public const double MinDumpRoomM3 = 1.5e6;
         /// <summary> how many of the best-scored dump candidates get their room measured </summary>
         public const int DumpCandidatesMeasured = 16;
         /// <summary> measured fill room (loose m3) of each spreader's dump bench when Auto Mode started (<see cref="DumpRoomM3"/>) </summary>
         public List<double> DumpRoomAtStartM3 { get; } = new List<double>();
+
+        /// <summary> a recultivation (high-dump) spreader stands on dumped or mined ground at least this far below the plateau (<see cref="PlateauZ"/>) </summary>
+        public const float RecultMinBelowPlateauM = 25f;
+        /// <summary> ... and at most this far below it (deeper ground belongs to the low-dump spreaders) </summary>
+        public const float RecultMaxBelowPlateauM = 150f;
+        /// <summary> half size of the square window <see cref="PlateauZ"/> looks at </summary>
+        public const float PlateauWindowM = 3000f;
+
+        /// <summary>
+        /// Height of the unmined plateau around <paramref name="p"/>: the most common height (2 m bins, 50 m sample grid) in a window of
+        /// +-<see cref="PlateauWindowM"/> clipped to the block. Unmined plateau is the one level that covers much ground; the pit's heights spread over
+        /// hundreds of metres and an outer dump is small. Local, because the Hambach plateau falls ~40 m across the block; not
+        /// <see cref="DgmTileStore.ZRef"/> (90th percentile), which lies on the outer dump's crown there (211 m vs a ~80-115 m plateau); and not the highest
+        /// ground nearby, which next to an outer dump makes plateau look like pit.
+        /// </summary>
+        public static float PlateauZ(DgmTileStore store, Vector2 p)
+        {
+            if (store == null || store.Tiles == null) return 0f;
+            float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
+            float x0 = MathF.Max(0f, p.X - PlateauWindowM), x1 = MathF.Min(w - 1f, p.X + PlateauWindowM);
+            float y0 = MathF.Max(0f, p.Y - PlateauWindowM), y1 = MathF.Min(h - 1f, p.Y + PlateauWindowM);
+            var counts = new Dictionary<int, int>();
+            for (float y = y0; y <= y1; y += 50f)
+                for (float x = x0; x <= x1; x += 50f) {
+                    int bin = (int)MathF.Floor(store.SampleHeight(x, y) / 2f);
+                    counts[bin] = counts.TryGetValue(bin, out int c) ? c + 1 : 1;
+                }
+            int best = 0, bestN = -1;
+            foreach (var kv in counts) if (kv.Value > bestN || (kv.Value == bestN && kv.Key > best)) { best = kv.Key; bestN = kv.Value; }
+            return best * 2f + 1f;
+        }
+
+        /// <summary> whether <paramref name="p"/> is a stand for the recultivation spreader: inside the pit (on mined or dumped ground), not on unmined plateau </summary>
+        internal static bool IsRecultStand(DgmTileStore store, Vector2 p)
+        {
+            float d = PlateauZ(store, p) - store.SampleHeight(p.X, p.Y);
+            return d >= RecultMinBelowPlateauM && d <= RecultMaxBelowPlateauM;
+        }
 
         /// <summary>
         /// Picks a dump bench from scored candidates: the <see cref="DumpCandidatesMeasured"/> best-scored candidates are measured in score order (ties keep
