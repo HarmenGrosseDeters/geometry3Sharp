@@ -39,6 +39,7 @@ namespace g3
         /// (unless it was already worse before). Quality is 4*sqrt(3)*area / sum of squared edge lengths:
         /// 1 for equilateral, 0 for degenerate. Without this, collapses can create near-zero-area
         /// triangles, which only pass the normal flip test because they do not flip.
+        /// Default 0 in MeshRefinerBase and Remesher; 1e-4 in Reducer (#2229; set to 0 for upstream 1.0.324 behaviour).
         /// </summary>
         public double MinCollapseTriangleQuality = 0;
 

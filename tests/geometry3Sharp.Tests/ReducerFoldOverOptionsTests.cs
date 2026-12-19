@@ -94,9 +94,9 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(b, new Vector3d(20, 0, 0));
             new MeshEditor(a).AppendMesh(b);
             DMesh3 guarded = new DMesh3(a), unguarded = new DMesh3(a), off = new DMesh3(a);
-            new Reducer(guarded) { PreventSelfIntersections = true }.ReduceToTriangleCount(194);
-            new Reducer(unguarded) { PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
-            new Reducer(off) { PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
+            new Reducer(guarded) { MinCollapseTriangleQuality = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(unguarded) { MinCollapseTriangleQuality = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
+            new Reducer(off) { MinCollapseTriangleQuality = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
             Assert.Equal(off.TriangleCount, guarded.TriangleCount);
             Assert.True(unguarded.TriangleCount > guarded.TriangleCount, $"{unguarded.TriangleCount} vs {guarded.TriangleCount}");
         }

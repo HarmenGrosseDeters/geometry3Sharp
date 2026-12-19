@@ -31,11 +31,11 @@ namespace geometry3Sharp.Tests
             DMesh3 input = ThinSlab();
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain).ReduceToTriangleCount(120);
+            new Reducer(plain) { MinCollapseTriangleQuality = 0 }.ReduceToTriangleCount(120);
             Assert.True(MeshRepairMetrics.SelfIntersections(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);
-            new Reducer(safe) { PreventSelfIntersections = true }.ReduceToTriangleCount(120);
+            new Reducer(safe) { MinCollapseTriangleQuality = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(120);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(safe));
             Assert.True(safe.IsClosed());
             Assert.True(safe.TriangleCount < 0.2 * input.TriangleCount, $"{safe.TriangleCount} of {input.TriangleCount} triangles");

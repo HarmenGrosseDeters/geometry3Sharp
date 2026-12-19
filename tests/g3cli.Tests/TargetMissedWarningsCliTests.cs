@@ -46,6 +46,23 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Simplify_NeedleBox_IsCleanByDefault()
+        {
+            DMesh3 box = new GridBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5)),
+                EdgeVertices = 12,
+                NoSharedVertices = false,
+            }.Generate().MakeDMesh();
+            string input = m.Path_("needle_box.obj"), output = m.Path_("needle_box_s.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, box, WriteOptions.Defaults).code);
+            var (exit, r) = Run("simplify", input, output, "--ratio", "0.25", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal((box.TriangleCount / 4) & ~1, I(r["mesh"]["triangles"]));
+            Assert.True(B(r["mesh"]["clean"]));
+            Assert.Empty(Warn(r));
+        }
+
+        [Fact]
         public void TetMesh_TargetsNotMet_AreWarnedAbout_AndMetOnesAreNot()
         {
             var (exit, r) = Run("tetmesh", m.Sphere, m.Path_("sph_t.mesh"), "--min-dihedral", "20", "--relative-alpha", "10", "--compact");
