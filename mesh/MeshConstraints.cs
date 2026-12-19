@@ -212,6 +212,15 @@ namespace g3
         }
 
 
+        /// <summary> a signature of these constraints (the constrained edges with their flags and tracking ids, the constrained vertices with fixed flag, set id and whether they have a target), sorted by id: equal signatures on the same mesh give the same remeshing (QuadRemesher copy reuse) </summary>
+        internal int[] Signature()
+        {
+            var sig = new List<int>();
+            foreach (int e in Edges.Keys.OrderBy(k => k)) { EdgeConstraint ec = Edges[e]; sig.Add(0); sig.Add(e); sig.Add((ec.CanFlip ? 1 : 0) | (ec.CanSplit ? 2 : 0) | (ec.CanCollapse ? 4 : 0)); sig.Add(ec.TrackingSetID); sig.Add(ec.Target != null ? 1 : 0); }
+            foreach (int v in Vertices.Keys.OrderBy(k => k)) { VertexConstraint vc = Vertices[v]; sig.Add(1); sig.Add(v); sig.Add(vc.Fixed ? 1 : 0); sig.Add(vc.FixedSetID); sig.Add(vc.Target != null ? 1 : 0); }
+            return sig.ToArray();
+        }
+
         /// <summary> a copy of these constraints (Remesher.RejectInvertingPasses) </summary>
         internal MeshConstraints Copy()
         {

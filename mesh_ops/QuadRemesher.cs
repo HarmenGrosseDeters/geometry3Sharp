@@ -237,6 +237,38 @@ namespace gs
         /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45; 75 closed none of 72 unseen failures and 1 of 163 in sample) </summary>
         public double[] AlignCreasesLadder = { 60, 45 };
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
+        /// <summary>
+        /// Opt-in work cap of the failure tiers of Compute() (#2809), default 0 (off). The work of a Compute() is counted in triangle passes, the same at every 2^k scale
+        /// and on every machine: the triangles of each run of the stages (including the refined copy of a run) plus 20 passes over the triangles of each remeshed copy that is made
+        /// (RemeshRetry, RetryFinerScales, RetryAdaptedEdge, RetryAlignCreases). With a cap above 0, a failure tier (a further run, or a remeshed copy whose size estimate
+        /// would take the total above the cap) is not started once the work used reaches the cap; the first run of the input is never limited, and a run that has started is
+        /// finished. The result of a cap that is not reached is the same as without it, bit for bit. Capped: the status is that of the last run, with RetryCapReached true
+        /// and a note in Error. See <see cref="WorkUsed"/>.
+        /// </summary>
+        public long MaxRetryWork = 0;
+        /// <summary> of the last Compute(): the work in triangle passes (see MaxRetryWork) of all runs and copies, whether or not a cap was set </summary>
+        public long WorkUsed => meter == null ? 0 : meter.Used;
+        /// <summary> of the last Compute(): true if MaxRetryWork stopped a failure tier </summary>
+        public bool RetryCapReached => meter != null && meter.CapReached;
+        /// <summary> of the last Compute(): the remeshed copies made and the copies that were taken from an earlier identical one (the same input, edge and feature constraints), (tests and benchmarks) </summary>
+        internal int CopiesMade => meter == null ? 0 : meter.Made;
+        internal int CopiesReused => meter == null ? 0 : meter.Reused;
+        /// <summary> (tests) false: every remeshed copy is made again, never taken from an earlier identical one (the results must be the same) </summary>
+        internal bool ReuseCopies = true;
+        sealed class WorkMeter
+        {
+            public long Used, Max; public bool CapReached; public int Made, Reused;
+            public readonly List<CopyEntry> Copies = new List<CopyEntry>();
+        }
+        sealed class CopyEntry { public double MaxEdge; public int[] Signature; public DMesh3 Mesh; }
+        WorkMeter meter;
+        // a failure tier may start only while the work used is below the cap, and (if a size is given) its estimated work still fits
+        bool TierAllowed(long estimate = 0)
+        {
+            if (!(MaxRetryWork > 0) || meter == null) return true;
+            if (meter.Used >= MaxRetryWork || meter.Used + estimate > MaxRetryWork) { meter.CapReached = true; return false; }
+            return true;
+        }
         public bool FeaturePreservingRemeshedCopy = false;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
         public double AlignCreasesRung { get; private set; }
@@ -351,6 +383,7 @@ namespace gs
         /// </summary>
         public QuadRemeshStatus Compute()
         {
+            meter = null;
             if (Mesh != null && Mesh.TriangleCount > 0 && Field == null && Frames == null && TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength)) {
                 if (IntrinsicTriangulation.HasEdgeDisparity(Mesh)) {
                     ResetResults();
@@ -431,6 +464,7 @@ namespace gs
             // whose first run is closed is not touched (the same result bit for bit as without the refinement)
             DMesh3 caller = Mesh;
             bool closed = caller.IsClosed();
+            if (meter == null) meter = new WorkMeter { Max = MaxRetryWork };
             ComputeStages();
             // (#2063: an open input whose faces do not cover it, the same cause, is run once more the same way)
             bool suppliedFieldOrFrames = Field != null || Frames != null;
@@ -457,6 +491,7 @@ namespace gs
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 int splits;
                 DMesh3 fine = RefinedCopy(caller, 0.5 * TargetEdgeLength, out splits);
+                if (fine != null && meter != null) meter.Used += fine.TriangleCount;
                 double refineSeconds = sw.Elapsed.TotalSeconds;
                 if (fine != null) {
                     // the second run on a copy of this instance (the same settings), so that the first run's results stay if it is not better
@@ -729,10 +764,11 @@ namespace gs
         /// </summary>
         bool TryRemeshedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
+            if (!TierAllowed()) return false;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double featureAngle = RemeshedCopyFeatureAngle;
             RemeshedCopyAngleProbe?.Invoke(featureAngle);
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
+            DMesh3 copy = MakeCopy(caller, 0.5 * TargetEdgeLength, featureAngle);
             double remeshSeconds = sw.Elapsed.TotalSeconds;
             if (copy == null) return false;
             var second = (QuadRemesher)MemberwiseClone();
@@ -774,6 +810,7 @@ namespace gs
         /// </summary>
         bool TryAdaptedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
+            if (!TierAllowed()) return false;
             double edge = AdaptedEdge(caller);
             if (!(edge > 0) || !(edge <= 0.97 * TargetEdgeLength)) return false;
             var second = (QuadRemesher)MemberwiseClone();
@@ -794,6 +831,7 @@ namespace gs
             if (AlignCreasesLadder == null) return false;
             foreach (double angle in AlignCreasesLadder) {
                 if (!(angle > 0) || double.IsInfinity(angle)) continue;
+                if (!TierAllowed()) return false;
                 var second = (QuadRemesher)MemberwiseClone();
                 second.AlignCreases = true;
                 second.CreaseAngleDegrees = angle;
@@ -853,6 +891,7 @@ namespace gs
         bool TryFinerRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             foreach (double scale in new[] { 0.85, 0.7 }) {
+                if (!TierAllowed()) return false;
                 var second = (QuadRemesher)MemberwiseClone();
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
@@ -891,6 +930,36 @@ namespace gs
         /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
         /// normalized copy of the mesh.
         /// </summary>
+        // the remeshed copy of a tier (see RemeshedCopy): taken from an earlier identical one of this Compute() (the same input, edge and feature constraints, so the same
+        // copy bit for bit), else made; null if it is not made (not closed, over the size budget, or the work cap of MaxRetryWork)
+        internal DMesh3 MakeCopy(DMesh3 input, double maxEdge, double featureAngle)
+        {
+            if (meter == null) meter = new WorkMeter { Max = MaxRetryWork };
+            if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !input.IsClosed()) return null;
+            double area = 0;
+            foreach (int t in input.TriangleIndices()) area += input.GetTriArea(t);
+            if (!TierAllowed(20L * (long)Math.Min(8 * (area / (maxEdge * maxEdge)), 1e15))) return null;
+            int[] sig = null;
+            if (ReuseCopies && meter != null) {
+                if (featureAngle > 0) {
+                    var cons = new MeshConstraints();
+                    MeshConstraintUtil.PreserveBoundaryAndFeatures(cons, input, featureAngle);
+                    sig = cons.Signature();
+                    // (constraints that are empty are kept apart from no constraints: the remesher may take another path with them)
+                    var withSet = new int[sig.Length + 1]; withSet[0] = 1; sig.CopyTo(withSet, 1); sig = withSet;
+                } else sig = new int[] { 0 };
+                foreach (CopyEntry c in meter.Copies)
+                    if (c.MaxEdge == maxEdge && c.Signature.SequenceEqual(sig)) { ++meter.Reused; return c.Mesh == null ? null : new DMesh3(c.Mesh); }
+            }
+            DMesh3 copy = RemeshedCopy(input, maxEdge, featureAngle);
+            if (meter != null) {
+                ++meter.Made;
+                if (copy != null) meter.Used += 20L * copy.TriangleCount;
+                if (sig != null) meter.Copies.Add(new CopyEntry { MaxEdge = maxEdge, Signature = sig, Mesh = copy == null ? null : new DMesh3(copy) });
+            }
+            return copy;
+        }
+
         internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
@@ -928,6 +997,7 @@ namespace gs
         // the stages of a run on Mesh, after the checks of the settings
         QuadRemeshStatus ComputeStages()
         {
+            if (meter != null) meter.Used += Mesh.TriangleCount;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CrossField cf = Field;
             if (cf == null) {
