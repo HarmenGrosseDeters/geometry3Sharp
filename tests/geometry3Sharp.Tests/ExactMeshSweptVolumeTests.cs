@@ -1204,6 +1204,9 @@ namespace geometry3Sharp.Tests
                         v2 = ExactTetVol6(p0[u], p1[w], p0[v], p1[v], minExp);
                         v3 = ExactTetVol6(p0[u], p1[w], p1[v], p1[u], minExp);
                     }
+                    Assert.Equal(s1, v1.Sign);
+                    Assert.Equal(s2, v2.Sign);
+                    Assert.Equal(s3, v3.Sign);
                     bool hasPos = s1 > 0 || s2 > 0 || s3 > 0;
                     bool hasNeg = s1 < 0 || s2 < 0 || s3 < 0;
                     if (hasPos && hasNeg) {
@@ -1356,6 +1359,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(SweepStatus.BudgetExceeded, stExactUnder);
             Assert.False(underLimit.Compute());
             Assert.Equal(SweepStatus.BudgetExceeded, underLimit.Status);
+
+            // Zero-segment (stationary) path: unit box has 12 triangles (kills M24).
+            var zeroOk = new ExactMeshSweptVolume(tool, new[] { Vector3d.Zero }) { MaxCycleEntries = 12 };
+            Assert.NotNull(zeroOk.BuildExactSweepCycle(out SweepStatus stZOk, out string errZOk));
+            Assert.Equal(SweepStatus.Success, stZOk);
+            Assert.Null(errZOk);
+            Assert.True(zeroOk.Compute(), zeroOk.Error);
+            Assert.Equal(SweepStatus.Success, zeroOk.Status);
+
+            var zeroUnder = new ExactMeshSweptVolume(tool, new[] { Vector3d.Zero }) { MaxCycleEntries = 11 };
+            Assert.Null(zeroUnder.BuildExactSweepCycle(out SweepStatus stZUnder, out _));
+            Assert.Equal(SweepStatus.BudgetExceeded, stZUnder);
+            Assert.Null(zeroUnder.ToExactMesh(out SweepStatus stZExactUnder, out _));
+            Assert.Equal(SweepStatus.BudgetExceeded, stZExactUnder);
+            Assert.False(zeroUnder.Compute());
+            Assert.Equal(SweepStatus.BudgetExceeded, zeroUnder.Status);
         }
     }
 }

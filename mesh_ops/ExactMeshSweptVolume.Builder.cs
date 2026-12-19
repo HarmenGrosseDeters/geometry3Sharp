@@ -419,6 +419,8 @@ namespace g3
             int totalCancelled = 0;
 
             if (SegmentCount == 0) {
+                if (MaxCycleEntries > 0 && trisOrig.Count > MaxCycleEntries)
+                    return fail(SweepStatus.BudgetExceeded, "sweep 2-cycle exceeded MaxCycleEntries (" + MaxCycleEntries + ")");
                 DMesh3 placed = build_unwelded_mesh_shifted(workVerts, trisOrig, workPath[0], TrackSegmentGroups ? 0 : -1);
                 ExactMeshBoolean op = run_union_boolean(placed, new DMesh3(), TrackSegmentGroups);
                 if (op == null)

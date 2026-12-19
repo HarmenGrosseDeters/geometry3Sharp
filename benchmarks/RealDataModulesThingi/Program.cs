@@ -61,6 +61,7 @@ static partial class Program
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
+            FlushPendingSweepRows();
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
             Emit("exception");

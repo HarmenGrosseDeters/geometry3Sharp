@@ -74,7 +74,9 @@ In IEEE-754 double arithmetic, computing realized pose vertices $u_k = \operator
 $$\sum_f \bigl(T_1(f) + T_2(f) + T_3(f)\bigr) = [M_{k+1}] - [M_k].$$
 Emitting exactly the strictly positive tetrahedra ($\text{Orient3d}(T_j) > 0$) therefore yields the step chain:
 $$C_k = [M_k] + \sum_{T_j > 0} [T_j] = [M_{k+1}] + \sum_{T_j \le 0} \bigl(-[T_j]\bigr).$$
-Because every $[T_j]$ with $T_j > 0$ has $w \in \{0, 1\}$ and every $-[T_j]$ with $T_j \le 0$ has $w \in \{0, 1\}$ (zero when degenerate, $+1$ inside the negated inverted tetrahedron), both equalities give $w(C_k) \ge \max(w(M_k), w(M_{k+1})) \ge 0$ everywhere off $\partial C_k$. Hence the realized rounded pose $M_{k+1}$ remains contained in $S_k$, and by induction over $k = 0, \dots, N-1$ the full multi-step cycle satisfies $w(C) \ge \max_k w(M_k) \ge 0$ everywhere on the realized rounded pose vertices.
+Because every $[T_j]$ with $T_j > 0$ has $w \in \{0, 1\}$ and every $-[T_j]$ with $T_j \le 0$ has $w \in \{0, 1\}$ (zero when degenerate, $+1$ inside the negated inverted tetrahedron), both equalities give $w(C_k) \ge \max(w(M_k), w(M_{k+1}))$ everywhere off $\partial C_k$. By induction over $k = 0, \dots, N-1$, the full multi-step cycle satisfies $w(C) \ge \max_k w(M_k)$ on the realized rounded pose vertices.
+
+Non-negativity ($w(C) \ge 0$) additionally requires every realized rounded pose to satisfy $w(M_k) \ge 0$: this holds for exact translations (or non-inverted poses), whereas coordinate-wise rounding of a thin tool does not guarantee $w(M_k) \ge 0$ in general. `ExactMeshBoolean` runs with `Orientation = OrientationModes.Refuse`, so any negative cell fails loudly instead of silently producing inverted geometry.
 
 *(Note on `even == true` vs `even == false` shared internal faces: for `even == true`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, v_1, w_1)$ in $T_2$ and $(u_0, w_1, v_1)$ in $T_3$. For `even == false`, `EmitTet(u0, w0, v0, w1)` emits $(v_0, u_0, w_1) \equiv (u_0, w_1, v_0)$ and `EmitTet(u0, w1, v0, v1)` emits $(u_0, v_0, w_1)$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, w_1, v_1)$ in $T_2$ and $(u_0, v_1, w_1)$ in $T_3$. Both match the exact 8 outer faces listed in the implementation.)*
 
@@ -129,7 +131,7 @@ For short trajectories (`BatchSegments == 0 || SegmentCount <= BatchSegments`), 
 
 For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree (contiguous chunk ranges always share a pose, so every merge invokes `ExactMeshBoolean.Union`).
 
-`MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve). `MaxCycleEntries` optionally caps raw triangle entries emitted into any single sweep 2-cycle before cancellation (`0` = unlimited; returning `SweepStatus.BudgetExceeded`); `g3cli sweep` sets a safe default cap for both sweep and `--subtract` modes.
+`MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve). `MaxCycleEntries` caps raw triangle entries per sweep 2-cycle before cancellation (`0` = unlimited; returning `SweepStatus.BudgetExceeded`). In batched `Compute()`, `MaxCycleEntries` applies per chunk and all chunk solids stay resident until merged, so normal CLI `sweep` runs (up to 50k waypoints) are bounded by timeout rather than `MaxCycleEntries`. `g3cli sweep` sets a default cap for both sweep and `--subtract` modes.
 
 ---
 

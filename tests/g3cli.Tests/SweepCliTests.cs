@@ -259,18 +259,23 @@ namespace g3cli.Tests
         public void SubtractMode_ExceedingMemoryLimit_ReturnsBudgetExceeded()
         {
             var sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 10 }.Generate().MakeDMesh();
-            Assert.True(sphere.TriangleCount >= 480);
+            Assert.True(sphere.TriangleCount >= 900 && sphere.TriangleCount <= 1200, $"unexpected sphere tris: {sphere.TriangleCount}");
             string tool = m.Path_("sw_big_tool.obj");
             StandardMeshWriter.WriteMesh(tool, sphere, WriteOptions.Defaults);
-            string stock = MakeBoxFile("sw_big_stock.obj", -2, -2, -2, 2, 2, 2);
+            // Non-existent workpiece proves the early tris * segments guard fires BEFORE reading --subtract.
+            string missingStock = m.Path_("sw_does_not_exist.obj");
             string pathFile = m.Path_("sw_big_path.json");
-            var pts = Enumerable.Range(0, 600).Select(i => (i % 2 == 0) ? "[0,0,0]" : "[1,0,0]");
+            // 301 alternating waypoints => 300 segments; tris * segs in (250k, 450k), below the 2M raw entry cap.
+            var pts = Enumerable.Range(0, 301).Select(i => (i % 2 == 0) ? "[0,0,0]" : "[1,0,0]");
+            long product = (long)sphere.TriangleCount * 300;
+            Assert.True(product > 250_000 && product < 450_000, $"expected tris*segs in (250k,450k), got {product}");
             File.WriteAllText(pathFile, "[" + string.Join(",", pts) + "]");
             string never = m.Path_("sw_big_never.obj");
 
-            var (exit, r) = Run("sweep", tool, never, "--path", "@" + pathFile, "--subtract", stock);
+            var (exit, r) = Run("sweep", tool, never, "--path", "@" + pathFile, "--subtract", missingStock);
             AssertError(exit, r, ResultCodes.OperationFailed);
             Assert.Equal("budget_exceeded", S(r["sweep_status"]));
+            Assert.Contains("CLI memory limit", S(r["message"]));
             Assert.False(File.Exists(never));
         }
     }

@@ -128,11 +128,12 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
                 got = [{"verdict": "timeout", "timeout_s": timeout}]
             except FileNotFoundError:
                 got = [{"verdict": "load-failed", "error": "model file missing"}]
-        r = got[0]
-        r.update({"case": c["case"], "id": c["id"], "module": c["module"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
-        with open(out, "a") as f:
-            f.write(json.dumps(r) + "\n")
-        print("row| " + json.dumps(r), flush=True)
+        for i, r in enumerate(got):
+            case_name = c["case"] if i == 0 else (f"{c['case']}-{r['variant']}" if r.get("variant") else f"{c['case']}-{i}")
+            r.update({"case": case_name, "id": c["id"], "module": c["module"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+            with open(out, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            print("row| " + json.dumps(r), flush=True)
 
 def num(r, k):
     try:
@@ -212,6 +213,19 @@ def summary(paths):
                 if xs:
                     print(f"| {k} | {len(xs)} | {pct(xs, .5):.3g} | {pct(xs, .9):.3g} | {pct(xs, .99):.3g} | {max(xs):.3g} |")
             print()
+        if m == "sweep":
+            c_rows = [r for r in mr if (num(r, "contacts") or 0) > 0]
+            if c_rows:
+                ok_c = sum(1 for r in c_rows if r.get("verdict") == "ok")
+                pure_c = sum(1 for r in c_rows if r.get("pure_touch"))
+                cr_zero = sum(1 for r in c_rows if r.get("crossings") == 0)
+                cr_chk = sum(1 for r in c_rows if (num(r, "crossings") if r.get("crossings") is not None else -1) >= 0)
+                mis_c = sum(int(num(r, "oracle_mismatches") or 0) for r in c_rows)
+                chk_c = sum(int(num(r, "oracle_checked") or 0) for r in c_rows)
+                max_c = int(max(num(r, "contacts") or 0 for r in c_rows))
+                print("| subset | cases | ok | max contacts | pure_touch | crossings=0 | oracle mismatches |")
+                print("|---|---:|---:|---:|---:|---:|---:|")
+                print(f"| contacts > 0 | {len(c_rows)} | {ok_c} | {max_c} | {pure_c} | {cr_zero}/{cr_chk} | {mis_c}/{chk_c} |\n")
     return 0
 
 def main():

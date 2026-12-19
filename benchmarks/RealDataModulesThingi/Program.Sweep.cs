@@ -146,6 +146,183 @@ static partial class Program
         var path = new[] { Vector3d.Zero, u, u + 0.4 * v, 0.2 * u + 0.4 * v };
 
         RunSweepAndVerify(mesh, path, diag, seed, volIn, 48, checkDeterminism: true);
+
+        // Queue the 4 self-touching variants so the primary row stays first and each variant emits its own row.
+        pendingTouchRows = BuildTouchVariantRows(mesh, diag, seed, id, volIn);
+    }
+
+    static List<Dictionary<string, object>> pendingTouchRows = null;
+
+    static void FlushPendingSweepRows()
+    {
+        if (pendingTouchRows == null) return;
+        foreach (var r in pendingTouchRows) {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(r));
+            Console.Out.Flush();
+        }
+        pendingTouchRows = null;
+    }
+
+    static List<Dictionary<string, object>> BuildTouchVariantRows(DMesh3 mesh, double diag, ulong seed, string id, double volIn)
+    {
+        var list = new List<Dictionary<string, object>>(4);
+        AxisAlignedBox3d bb = mesh.GetBounds();
+        Vector3d vMinX = Vector3d.Zero, vMaxX = Vector3d.Zero;
+        double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
+        foreach (int vid in mesh.VertexIndices()) {
+            Vector3d p = mesh.GetVertex(vid);
+            if (p.x < minX) { minX = p.x; vMinX = p; }
+            if (p.x > maxX) { maxX = p.x; vMaxX = p; }
+        }
+        Vector3d dVert = vMaxX - vMinX;
+        bool exactCoinc = (vMinX + dVert) == vMaxX;
+        double h = 1.5 * Math.Max(bb.Depth, 0.1 * diag);
+
+        if (dVert.Length > 1e-6 * diag && exactCoinc) {
+            list.Add(RunTouchVariantRow(id, "touch-cbridge-vert", mesh, new[] {
+                Vector3d.Zero,
+                new Vector3d(0, 0, h),
+                new Vector3d(dVert.x, dVert.y, h),
+                dVert
+            }, diag, volIn, seed ^ 1UL));
+
+            var twin = new DMesh3(mesh);
+            var shifted = new DMesh3(mesh);
+            MeshTransforms.Translate(shifted, dVert);
+            MeshEditor.Append(twin, shifted);
+            double volTwin = MeshMeasurements.VolumeArea(twin, twin.TriangleIndices(), twin.GetVertex).x;
+            double dz = 0.5 * Math.Max(bb.Depth, 0.1 * diag);
+            list.Add(RunTouchVariantRow(id, "touch-twin-extrude", twin, new[] {
+                Vector3d.Zero,
+                new Vector3d(0, 0, dz)
+            }, diag, volTwin, seed ^ 2UL));
+        }
+
+        if (bb.Width > 1e-6 * diag) {
+            list.Add(RunTouchVariantRow(id, "touch-cbridge-aabb", mesh, new[] {
+                Vector3d.Zero,
+                new Vector3d(0, 0, h),
+                new Vector3d(bb.Width, 0, h),
+                new Vector3d(bb.Width, 0, 0)
+            }, diag, volIn, seed ^ 3UL));
+        }
+
+        if (bb.Width > 1e-6 * diag && bb.Height > 1e-6 * diag) {
+            var twinBox = new DMesh3(mesh);
+            var sBox = new DMesh3(mesh);
+            MeshTransforms.Translate(sBox, new Vector3d(bb.Width, 0, 0));
+            MeshEditor.Append(twinBox, sBox);
+            double volTwinBox = MeshMeasurements.VolumeArea(twinBox, twinBox.TriangleIndices(), twinBox.GetVertex).x;
+            list.Add(RunTouchVariantRow(id, "touch-twin-aabb-slide", twinBox, new[] {
+                Vector3d.Zero,
+                new Vector3d(0, 0.35 * bb.Height, 0)
+            }, diag, volTwinBox, seed ^ 4UL));
+        }
+
+        int touchGt0 = 0, touchPure = 0, touchOk = 0;
+        foreach (var tr in list) {
+            if (tr.TryGetValue("verdict", out object vo) && (string)vo == "ok") touchOk++;
+            if (tr.TryGetValue("contacts_gt0", out object cg) && cg is bool b && b) touchGt0++;
+            if (tr.TryGetValue("pure_touch", out object pt) && pt is bool bp && bp) touchPure++;
+        }
+        row["touch_variants_run"] = list.Count;
+        row["touch_variants_ok"] = touchOk;
+        row["touch_contacts_gt0"] = touchGt0;
+        row["touch_pure_contacts"] = touchPure;
+        return list;
+    }
+
+    static Dictionary<string, object> RunTouchVariantRow(string id, string variant, DMesh3 mesh, Vector3d[] path, double diag, double volIn, ulong seed)
+    {
+        var r = new Dictionary<string, object> {
+            ["id"] = id,
+            ["module"] = "sweep",
+            ["row_kind"] = "touch",
+            ["variant"] = variant,
+            ["tris_in"] = mesh.TriangleCount,
+            ["verts_in"] = mesh.VertexCount,
+            ["diag"] = diag,
+            ["vol_in"] = volIn
+        };
+        var defs = new Dictionary<string, double>();
+        try {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1.0, budgetS)));
+            var sw = Stopwatch.StartNew();
+            var op = new ExactMeshSweptVolume(mesh, path) {
+                SafeRounding = true,
+                SimplifyFlatRegions = true,
+                BatchSegments = 16,
+                MaxCycleEntries = SweepMaxCycleEntries,
+                Cancellation = cts.Token
+            };
+            bool ok = op.Compute();
+            long ms = sw.ElapsedMilliseconds;
+            r["sweep_ms"] = ms;
+            r["sweep_status"] = op.Status.ToString();
+            if (ms > 20000) defs["sweep_over_20s"] = ms / 1000.0;
+
+            if (!ok) {
+                r["sweep_error"] = Head(op.Error);
+                bool isRefusal = op.Status == SweepStatus.BudgetExceeded || op.Status == SweepStatus.Cancelled
+                    || op.Status == SweepStatus.NotClosed || op.Status == SweepStatus.InsideOut
+                    || op.Status == SweepStatus.InvalidInput;
+                if (!isRefusal) defs["sweep_failed"] = 1;
+                r["defects"] = defs;
+                r["verdict"] = defs.Count > 0 ? "defects" : "refused";
+                if (isRefusal) r["refused"] = Head(op.Status + ": " + (op.Error ?? ""));
+                return r;
+            }
+
+            DMesh3 res = op.Result;
+            double volOut = MeshMeasurements.VolumeArea(res, res.TriangleIndices(), res.GetVertex).x;
+            r["tris_out"] = res.TriangleCount;
+            r["verts_out"] = res.VertexCount;
+            r["cancelled_pairs"] = op.CancelledTrianglePairs;
+            r["contacts"] = op.Contacts;
+            r["contacts_gt0"] = op.Contacts > 0;
+            r["rounding_clean"] = op.RoundingClean;
+            r["vol_out"] = volOut;
+            r["vol_ratio"] = volOut / Math.Max(1e-300, volIn);
+
+            string notClean = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+            r["not_clean"] = Head(notClean);
+            int crossings = -1;
+            bool pureTouch = false;
+            if (!string.IsNullOrEmpty(notClean)) {
+                if (notClean == "self-intersections" || notClean.Contains("self-intersection")) {
+                    crossings = SolidBooleanPipeline.CrossingTrianglesOfAll(res).Count;
+                    pureTouch = op.RoundingClean && op.Contacts > 0 && ExactMeshBoolean.IsWindingClosed(res) && crossings == 0;
+                }
+                if (!pureTouch) defs["not_clean"] = 1;
+            }
+            r["crossings"] = crossings;
+            r["pure_touch"] = pureTouch;
+            if (volOut < volIn * (1.0 - 1e-6)) defs["volume_decreased"] = (volIn - volOut) / volIn;
+
+            int mismatches = CheckInversePolylineOracle(mesh, path, res, diag, seed ^ 0x51A7BEEFUL, 48, out int checkedCount);
+            r["oracle_checked"] = checkedCount;
+            r["oracle_mismatches"] = mismatches;
+            if (mismatches > 0) defs["oracle_mismatch"] = mismatches;
+
+            if (ms < 2000) {
+                var op2 = new ExactMeshSweptVolume(mesh, path) {
+                    SafeRounding = true,
+                    SimplifyFlatRegions = true,
+                    BatchSegments = 16,
+                    MaxCycleEntries = SweepMaxCycleEntries
+                };
+                if (!op2.Compute() || res.TriangleCount != op2.Result.TriangleCount || !SamePositions(res, op2.Result))
+                    defs["not_deterministic"] = 1;
+            }
+            r["defects"] = defs;
+            r["verdict"] = defs.Count > 0 ? "defects" : "ok";
+            return r;
+        } catch (Exception e) {
+            r["error"] = Head(e.GetType().Name + ": " + e.Message);
+            r["defects"] = defs;
+            r["verdict"] = "exception";
+            return r;
+        }
     }
 
     static void RunSweepCanary(DMesh3 cube, double diag)
