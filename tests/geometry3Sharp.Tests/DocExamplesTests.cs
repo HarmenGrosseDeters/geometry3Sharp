@@ -1835,6 +1835,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ConvexHull3Example_ComputesExactHullAndQueries()
+        {
+            var r = ConvexHull3Example.Run();
+            Assert.Equal(ConvexHull3.HullStatus.Success, r.Status);
+            Assert.Equal(8, r.VertexCount);
+            Assert.Equal(6, r.FacetCount);
+            Assert.Equal(12, r.TriangleCount);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ExactVolumeDen);
+            Assert.Equal(-1, r.InsideLoc);
+            Assert.Equal(0, r.BoundaryLoc);
+            Assert.Equal(1, r.OutsideLoc);
+            Assert.Equal(new Vector3d(1, 1, 1), r.SupportCorner);
+            Assert.True(r.HullIsConvex);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.HullMesh, true));
+        }
+
+        [Fact]
         public void Tutorial05VoxelsWindingAndSolidifyExample_SolidifiesCrackedSoupNestedAndInsideOut()
         {
             var r = Tutorial05VoxelsWindingAndSolidifyExample.CompareVoxelizationVsSolidify();
