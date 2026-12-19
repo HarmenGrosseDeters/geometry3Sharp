@@ -156,6 +156,33 @@ namespace DocRender
                 if (paintedPipe <= paintedSpace)
                     throw new InvalidOperationException("'|' glyph was not visibly rendered.");
 
+                // 4. Verify PointLayer renders deterministic non-background pixels
+                var cloudPts = new[] {
+                    new Vector3d(0.0, 0.0, 0.0),
+                    new Vector3d(1.0, 0.0, 0.0),
+                    new Vector3d(0.0, 1.0, 0.0),
+                    new Vector3d(1.0, 1.0, 1.0)
+                };
+                var ptPanel = new RenderPanel {
+                    Title = "Points",
+                    Subtitle = "4 pts",
+                    Layers = { new PointLayer(cloudPts, RgbColor.Amber, radius: 4) }
+                };
+                var ptEmpty = new RenderPanel {
+                    Title = "Points",
+                    Subtitle = "4 pts"
+                };
+                string pt1 = Path.Combine(tmp, "pt1.png");
+                string pt2 = Path.Combine(tmp, "pt2.png");
+                string ptE = Path.Combine(tmp, "pte.png");
+                int paintedPt1 = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(240, 180, 1, new[] { ptPanel }, "Test", pt1);
+                int paintedPt2 = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(240, 180, 1, new[] { ptPanel }, "Test", pt2);
+                int paintedPtEmpty = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(240, 180, 1, new[] { ptEmpty }, "Test", ptE);
+                if (paintedPt1 != paintedPt2 || !File.ReadAllBytes(pt1).AsSpan().SequenceEqual(File.ReadAllBytes(pt2)))
+                    throw new InvalidOperationException("PointLayer PNG output was not deterministic.");
+                if (paintedPt1 <= paintedPtEmpty + 40)
+                    throw new InvalidOperationException("PointLayer rasterization produced insufficient non-background pixels.");
+
                 Console.WriteLine("DocRender self-test OK.");
                 return 0;
             } finally {
