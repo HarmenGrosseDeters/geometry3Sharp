@@ -1,0 +1,17 @@
+# Open retro items (ledger)
+One line per item: id, owner, raised, status. The daily retro reads this first and posts only new items plus items older than 3 days with no owner. Owners: ops = the operational coordinator thread (process items); other owners are package threads for their module. Harmen picks owners where marked "no owner".
+
+| id | item | owner | raised | status |
+|---|---|---|---|---|
+| R1218-1 | #2764: canonical order gives numbering independence only; ask Harmen whether it is worth the 4/320 refusals (post "bit identical over N orders; frame flips 59 vs 49; 4/320 refusals") | ops (post), Harmen (decide) | 2026-12-18 | open, no trace |
+| R1218-2 | #2988 allocation guard "least of 5" is weaker than the PR text; add a test or reword | test/CI hygiene thread | 2026-12-18 | open |
+| R1218-3 | #3012 Track 3 stop: report the n = 10 interval; try one noisy scan set or word the stop "no gain on smooth photogrammetry scans" | medial-axis (track 3) thread | 2026-12-18 | open |
+| R1218-4 | `20s-rule` label on the trackers that folded 13 not_planned issues, table row per folded defect, spot-check 3 | ops | 2026-12-18 | open |
+| R1218-5 | #2751 comment: classification of the 17 non-bit-identical AlphaWrap frame cases and the cause of 113863 | repair thread | 2026-12-18 | open |
+| R1218-6 | MeshOffset opt-ins (RefineUncertified, FallbackToFinerCell, AllowCoarserCell, MaxStoredNodesForRetry): one benchmark row per combination on the same 300 models and a "which option when" guide section; consider one Quality option | MeshOffset thread | 2026-12-18 | open |
+| R1219-1 | HANDOVER entry for 12-18 and a watchdog line "no HANDOVER commit for 12 h while PRs merged"; entry at every merge batch from now on | ops | 2026-12-19 | entry written 2026-12-19 07:15 Berlin; watchdog line open |
+| R1219-2 | this ledger | ops | 2026-12-19 | done (this file) |
+| R1219-3 | #3068 evidence: rerun the 13 cap-hit cases on master before and after the #3068 merge (full SHAs, canary logged), count shared-cap map hits on the 900 rows, one pipeline test that reaches the map-hit path | ops (rerun), MiteredOffset thread (counter, test) | 2026-12-19 | rerun being dispatched |
+| R1219-4 | #1047 P1: pre-register `clean` mode and the same bar on two more models (118230, 107554) before any promotion | boolean / P1 lane | 2026-12-19 | open |
+| R1219-5 | #3008: PR body links the run id of the runner A/B on both refs | G1 lane (SnapRounding2) | 2026-12-19 | open (timing numbers were removed from the docs) |
+| R1219-6 | script or test that greps each constant named in an algorithm document against the source line it cites (check_docs name check of #3033 is a start) | test/CI hygiene thread | 2026-12-19 | open |
