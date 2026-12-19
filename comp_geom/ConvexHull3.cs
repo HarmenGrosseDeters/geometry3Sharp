@@ -10,7 +10,9 @@ namespace g3
     /// Exact 3D convex hull via Quickhull with conflict lists (Barber, Dobkin &amp; Huhdanpaa 1996)
     /// and exact orientation predicates (Shewchuk 1997, <see cref="ExactPredicates"/>).
     /// Produces a deterministic, closed, outward-oriented manifold hull with optional exact coplanar
-    /// facet merging and collinear boundary-vertex removal.
+    /// facet merging and collinear boundary-vertex removal. Expected runtime is <c>O(n log r)</c> with
+    /// <c>O(n^2)</c> worst case on coplanar/degenerate clouds (use <see cref="MaxOrient3dCalls"/> and
+    /// <see cref="Cancellation"/> on untrusted inputs); <see cref="PointLocation"/> is <c>O(|F|)</c>.
     /// </summary>
     public sealed partial class ConvexHull3
     {
@@ -266,17 +268,137 @@ namespace g3
                 throw new InvalidOperationException("ConvexHull3.SupportIndex requires Status == Success (got " + Status + ")");
             if (!isFinite(dir.x) || !isFinite(dir.y) || !isFinite(dir.z))
                 throw new ArgumentException("ConvexHull3.SupportIndex: direction contains non-finite coordinates", nameof(dir));
-            int bestIdx = 0;
-            double bestDot = HullVertices[0].x * dir.x + HullVertices[0].y * dir.y + HullVertices[0].z * dir.z;
-            for (int i = 1; i < HullVertices.Length; ++i) {
+            Vector3d dn = normalizeVector(dir);
+            if (dn.x == 0.0 && dn.y == 0.0 && dn.z == 0.0)
+                return 0;
+
+            int eDir = int.MinValue;
+            int minDir = int.MaxValue;
+            updateExpRange(dn.x, ref minDir, ref eDir);
+            updateExpRange(dn.y, ref minDir, ref eDir);
+            updateExpRange(dn.z, ref minDir, ref eDir);
+
+            int eVert = int.MinValue;
+            int minVert = int.MaxValue;
+            for (int i = 0; i < HullVertices.Length; ++i) {
                 Vector3d v = HullVertices[i];
-                double d = v.x * dir.x + v.y * dir.y + v.z * dir.z;
-                if (d > bestDot) {
-                    bestDot = d;
+                updateExpRange(v.x, ref minVert, ref eVert);
+                updateExpRange(v.y, ref minVert, ref eVert);
+                updateExpRange(v.z, ref minVert, ref eVert);
+            }
+            if (eVert == int.MinValue)
+                return 0;
+
+            bool extremeRange = (minDir - eDir < -1022) || (minVert - eVert < -1022);
+            if (extremeRange) {
+                int bestExact = 0;
+                for (int i = 1; i < HullVertices.Length; ++i) {
+                    if (compareDotExact(HullVertices[i], HullVertices[bestExact], dn) > 0)
+                        bestExact = i;
+                }
+                return bestExact;
+            }
+
+            Vector3d dS = scaleVector(dn, -eDir);
+            Vector3d v0S = scaleVector(HullVertices[0], -eVert);
+            double bestDot = v0S.x * dS.x + v0S.y * dS.y + v0S.z * dS.z;
+            double bestAbs = Math.Abs(v0S.x * dS.x) + Math.Abs(v0S.y * dS.y) + Math.Abs(v0S.z * dS.z);
+            bool bestSub = isProductSubnormal(v0S.x, dS.x) || isProductSubnormal(v0S.y, dS.y) || isProductSubnormal(v0S.z, dS.z);
+            int bestIdx = 0;
+            for (int i = 1; i < HullVertices.Length; ++i) {
+                Vector3d vS = scaleVector(HullVertices[i], -eVert);
+                double tx = vS.x * dS.x;
+                double ty = vS.y * dS.y;
+                double tz = vS.z * dS.z;
+                double d = tx + ty + tz;
+                double absSum = Math.Abs(tx) + Math.Abs(ty) + Math.Abs(tz);
+                bool sub = isProductSubnormal(vS.x, dS.x) || isProductSubnormal(vS.y, dS.y) || isProductSubnormal(vS.z, dS.z);
+                if (bestSub || sub) {
+                    if (compareDotExact(HullVertices[i], HullVertices[bestIdx], dn) > 0) {
+                        bestIdx = i;
+                        bestDot = d;
+                        bestAbs = absSum;
+                        bestSub = sub;
+                    }
+                    continue;
+                }
+                double err = 16.0 * ExactPredicates.Epsilon * (absSum + bestAbs);
+                if (d > bestDot + err) {
                     bestIdx = i;
+                    bestDot = d;
+                    bestAbs = absSum;
+                    bestSub = false;
+                } else if (d >= bestDot - err) {
+                    if (compareDotExact(HullVertices[i], HullVertices[bestIdx], dn) > 0) {
+                        bestIdx = i;
+                        bestDot = d;
+                        bestAbs = absSum;
+                        bestSub = false;
+                    }
                 }
             }
             return bestIdx;
+        }
+
+        static bool isProductSubnormal(double a, double b)
+        {
+            if (a == 0.0 || b == 0.0)
+                return false;
+            double p = a * b;
+            return p == 0.0 || Math.Abs(p) < 1e-200;
+        }
+
+        static void updateExpRange(double v, ref int eMin, ref int eMax)
+        {
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (m.IsZero)
+                return;
+            if (e < eMin)
+                eMin = e;
+            int top = e + (int)ExactPoint3.BitLength(m);
+            if (top > eMax)
+                eMax = top;
+        }
+
+        static int compareDotExact(Vector3d a, Vector3d b, Vector3d dir)
+        {
+            ExactPoint3.Decompose(dir.x, out BigInteger dxm, out int dxe);
+            ExactPoint3.Decompose(dir.y, out BigInteger dym, out int dye);
+            ExactPoint3.Decompose(dir.z, out BigInteger dzm, out int dze);
+
+            ExactPoint3.Decompose(a.x, out BigInteger axm, out int axe);
+            ExactPoint3.Decompose(a.y, out BigInteger aym, out int aye);
+            ExactPoint3.Decompose(a.z, out BigInteger azm, out int aze);
+
+            ExactPoint3.Decompose(b.x, out BigInteger bxm, out int bxe);
+            ExactPoint3.Decompose(b.y, out BigInteger bym, out int bye);
+            ExactPoint3.Decompose(b.z, out BigInteger bzm, out int bze);
+
+            BigInteger t0 = dxm * axm; int e0 = dxe + axe;
+            BigInteger t1 = -(dxm * bxm); int e1 = dxe + bxe;
+            BigInteger t2 = dym * aym; int e2 = dye + aye;
+            BigInteger t3 = -(dym * bym); int e3 = dye + bye;
+            BigInteger t4 = dzm * azm; int e4 = dze + aze;
+            BigInteger t5 = -(dzm * bzm); int e5 = dze + bze;
+
+            int minE = int.MaxValue;
+            if (!t0.IsZero && e0 < minE) minE = e0;
+            if (!t1.IsZero && e1 < minE) minE = e1;
+            if (!t2.IsZero && e2 < minE) minE = e2;
+            if (!t3.IsZero && e3 < minE) minE = e3;
+            if (!t4.IsZero && e4 < minE) minE = e4;
+            if (!t5.IsZero && e5 < minE) minE = e5;
+            if (minE == int.MaxValue)
+                return 0;
+
+            BigInteger sum = BigInteger.Zero;
+            if (!t0.IsZero) sum += t0 << (e0 - minE);
+            if (!t1.IsZero) sum += t1 << (e1 - minE);
+            if (!t2.IsZero) sum += t2 << (e2 - minE);
+            if (!t3.IsZero) sum += t3 << (e3 - minE);
+            if (!t4.IsZero) sum += t4 << (e4 - minE);
+            if (!t5.IsZero) sum += t5 << (e5 - minE);
+            return sum.Sign;
         }
 
         /// <summary>Return the hull vertex maximizing <c>dir.Dot(v)</c>.</summary>
@@ -351,11 +473,15 @@ namespace g3
                 Index3i f = activeTris[i];
                 if (!seenTris.Add(f))
                     return false;
-                if (!recordDihedralEdge(edgeAdj, f.a, f.b, f.c) ||
-                    !recordDihedralEdge(edgeAdj, f.b, f.c, f.a) ||
-                    !recordDihedralEdge(edgeAdj, f.c, f.a, f.b))
+                if (!recordDihedralEdge(edgeAdj, f.a, f.b, f.c, i) ||
+                    !recordDihedralEdge(edgeAdj, f.b, f.c, f.a, i) ||
+                    !recordDihedralEdge(edgeAdj, f.c, f.a, f.b, i))
                     return false;
             }
+
+            // Require genus-0 closed sphere Euler characteristic V - E + F = 2.
+            if (uniquePts.Count - edgeAdj.Count + activeTris.Count != 2)
+                return false;
 
             // Require consistent outward orientation and no strictly reflex dihedral edges.
             int edgeIter = 0;
@@ -363,11 +489,63 @@ namespace g3
                 if ((edgeIter++ & 255) == 0 && cancellation.IsCancellationRequested)
                     return false;
                 DihedralEdge e = kv.Value;
-                if (e.Count != 2 || e.FwdOpp < 0 || e.RevOpp < 0)
+                if (e.Count != 2 || e.FwdOpp < 0 || e.RevOpp < 0 || e.FwdTri < 0 || e.RevTri < 0)
                     return false;
                 int u = (int)(kv.Key >> 32);
                 int v = (int)(kv.Key & 0xFFFFFFFFL);
                 if (ExactPredicates.Orient3d(uniquePts[u], uniquePts[v], uniquePts[e.FwdOpp], uniquePts[e.RevOpp]) > 0)
+                    return false;
+            }
+
+            // Require a single edge-connected component (rejects disjoint shells and bowtie-attached degenerate components).
+            var visitedTri = new bool[activeTris.Count];
+            var triQueue = new Queue<int>();
+            visitedTri[0] = true;
+            triQueue.Enqueue(0);
+            int visitedCount = 0;
+            while (triQueue.Count > 0) {
+                if ((visitedCount & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                int tidx = triQueue.Dequeue();
+                visitedCount++;
+                Index3i f = activeTris[tidx];
+                enqueueTwinTri(edgeAdj, f.a, f.b, tidx, visitedTri, triQueue);
+                enqueueTwinTri(edgeAdj, f.b, f.c, tidx, visitedTri, triQueue);
+                enqueueTwinTri(edgeAdj, f.c, f.a, tidx, visitedTri, triQueue);
+            }
+            if (visitedCount != activeTris.Count)
+                return false;
+
+            // Require every vertex link to be a single triangle fan cycle (rejects bowtie vertices).
+            var vTriCount = new int[uniquePts.Count];
+            var vAnyTri = new int[uniquePts.Count];
+            for (int i = 0; i < vAnyTri.Length; ++i)
+                vAnyTri[i] = -1;
+            for (int i = 0; i < activeTris.Count; ++i) {
+                Index3i f = activeTris[i];
+                vTriCount[f.a]++; if (vAnyTri[f.a] < 0) vAnyTri[f.a] = i;
+                vTriCount[f.b]++; if (vAnyTri[f.b] < 0) vAnyTri[f.b] = i;
+                vTriCount[f.c]++; if (vAnyTri[f.c] < 0) vAnyTri[f.c] = i;
+            }
+            for (int v = 0; v < uniquePts.Count; ++v) {
+                if ((v & 255) == 0 && cancellation.IsCancellationRequested)
+                    return false;
+                int startTri = vAnyTri[v];
+                int curTri = startTri;
+                int steps = 0;
+                while (true) {
+                    Index3i f = activeTris[curTri];
+                    int nextV = (f.a == v) ? f.b : ((f.b == v) ? f.c : f.a);
+                    long key = v < nextV ? ((long)v << 32) | (uint)nextV : ((long)nextV << 32) | (uint)v;
+                    DihedralEdge e = edgeAdj[key];
+                    curTri = (e.FwdTri == curTri) ? e.RevTri : e.FwdTri;
+                    steps++;
+                    if (steps > vTriCount[v])
+                        return false;
+                    if (curTri == startTri)
+                        break;
+                }
+                if (steps != vTriCount[v])
                     return false;
             }
 
@@ -401,7 +579,7 @@ namespace g3
             if (vol6Mesh != vol6Hull)
                 return false;
 
-            // Require every non-degenerate mesh triangle to lie on one of the hull facet supporting planes.
+            // Require every mesh triangle to lie on one of the hull facet supporting planes.
             var hullPlanes = new HashSet<ExactPlaneKey>();
             for (int i = 0; i < candidate.HullFacets.Length; ++i) {
                 int[] facet = candidate.HullFacets[i];
@@ -421,8 +599,20 @@ namespace g3
                 ExactInt3 b = gridPts[f.b];
                 ExactInt3 c = gridPts[f.c];
                 ExactInt3 n = ExactInt3.Cross(b - a, c - a);
-                if (n.IsZero)
+                if (n.IsZero) {
+                    bool onPlane = false;
+                    foreach (ExactPlaneKey pk in hullPlanes) {
+                        if (pk.NX * a.X + pk.NY * a.Y + pk.NZ * a.Z == pk.D &&
+                            pk.NX * b.X + pk.NY * b.Y + pk.NZ * b.Z == pk.D &&
+                            pk.NX * c.X + pk.NY * c.Y + pk.NZ * c.Z == pk.D) {
+                            onPlane = true;
+                            break;
+                        }
+                    }
+                    if (!onPlane)
+                        return false;
                     continue;
+                }
                 ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, ExactInt3.Dot(n, a));
                 if (!hullPlanes.Contains(key))
                     return false;
@@ -605,23 +795,36 @@ namespace g3
             return localId;
         }
 
-        static bool recordDihedralEdge(Dictionary<long, DihedralEdge> adj, int u, int v, int opp)
+        static bool recordDihedralEdge(Dictionary<long, DihedralEdge> adj, int u, int v, int opp, int triIdx)
         {
             long key = u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
             if (!adj.TryGetValue(key, out DihedralEdge e))
-                e = new DihedralEdge(-1, -1, 0);
+                e = new DihedralEdge(-1, -1, -1, -1, 0);
             if (e.Count >= 2)
                 return false;
             if (u < v) {
                 if (e.FwdOpp >= 0) return false;
                 e.FwdOpp = opp;
+                e.FwdTri = triIdx;
             } else {
                 if (e.RevOpp >= 0) return false;
                 e.RevOpp = opp;
+                e.RevTri = triIdx;
             }
             e.Count++;
             adj[key] = e;
             return true;
+        }
+
+        static void enqueueTwinTri(Dictionary<long, DihedralEdge> adj, int u, int v, int curTri, bool[] visited, Queue<int> queue)
+        {
+            long key = u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
+            DihedralEdge e = adj[key];
+            int twin = (e.FwdTri == curTri) ? e.RevTri : e.FwdTri;
+            if (twin >= 0 && !visited[twin]) {
+                visited[twin] = true;
+                queue.Enqueue(twin);
+            }
         }
 
         static DMesh3 buildMeshFromArrays(Vector3d[] verts, Index3i[] tris)
@@ -631,7 +834,9 @@ namespace g3
                 mesh.AppendVertex(verts[i]);
             for (int i = 0; i < tris.Length; ++i) {
                 Index3i t = tris[i];
-                mesh.AppendTriangle(t.a, t.b, t.c);
+                int tid = mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0)
+                    throw new InvalidOperationException("ConvexHull3: failed to append hull triangle " + i + " (code " + tid + ")");
             }
             return mesh;
         }
@@ -662,25 +867,103 @@ namespace g3
             num = rawNum;
             den = rawDen;
 
-            int eScale = int.MinValue;
-            for (int i = 0; i < verts.Length; ++i) {
-                Vector3d v = verts[i];
-                updateMaxTopExp(v.x, ref eScale);
-                updateMaxTopExp(v.y, ref eScale);
-                updateMaxTopExp(v.z, ref eScale);
-            }
-            if (eScale == int.MinValue)
-                eScale = 0;
-
-            double sumArea = 0.0;
+            // Compute each triangle's area scale-safely (with exact BigInteger cross product on wide/cancelling triangles),
+            // normalize each term to (m in [0.5, 1), exp), and sum relative to maxExp for 2^k bit-identity.
+            var triMant = new double[tris.Length];
+            var triExp = new int[tris.Length];
+            int maxExp = int.MinValue;
             for (int i = 0; i < tris.Length; ++i) {
                 Index3i f = tris[i];
-                Vector3d a = scaleVector(verts[f.a], -eScale);
-                Vector3d b = scaleVector(verts[f.b], -eScale);
-                Vector3d c = scaleVector(verts[f.c], -eScale);
-                sumArea += 0.5 * (b - a).Cross(c - a).Length;
+                computeTriangleAreaTerm(verts[f.a], verts[f.b], verts[f.c], out double tm, out int te);
+                triMant[i] = tm;
+                triExp[i] = te;
+                if (tm > 0.0 && te > maxExp)
+                    maxExp = te;
             }
-            area = ExactPoint3.ScaleB(sumArea, 2 * eScale);
+            if (maxExp == int.MinValue) {
+                area = 0.0;
+                return;
+            }
+            double sum = 0.0;
+            for (int i = 0; i < tris.Length; ++i) {
+                if (triMant[i] > 0.0)
+                    sum += ExactPoint3.ScaleB(triMant[i], triExp[i] - maxExp);
+            }
+            area = ExactPoint3.ScaleB(sum, maxExp);
+        }
+
+        static void computeTriangleAreaTerm(Vector3d va, Vector3d vb, Vector3d vc, out double normMant, out int exp)
+        {
+            int eMinT = int.MaxValue;
+            int eMaxT = int.MinValue;
+            updateExpRange(va.x, ref eMinT, ref eMaxT);
+            updateExpRange(va.y, ref eMinT, ref eMaxT);
+            updateExpRange(va.z, ref eMinT, ref eMaxT);
+            updateExpRange(vb.x, ref eMinT, ref eMaxT);
+            updateExpRange(vb.y, ref eMinT, ref eMaxT);
+            updateExpRange(vb.z, ref eMinT, ref eMaxT);
+            updateExpRange(vc.x, ref eMinT, ref eMaxT);
+            updateExpRange(vc.y, ref eMinT, ref eMaxT);
+            updateExpRange(vc.z, ref eMinT, ref eMaxT);
+            if (eMaxT == int.MinValue) {
+                normMant = 0.0;
+                exp = 0;
+                return;
+            }
+
+            if (eMaxT - eMinT <= 40) {
+                Vector3d a = scaleVector(va, -eMaxT);
+                Vector3d b = scaleVector(vb, -eMaxT);
+                Vector3d c = scaleVector(vc, -eMaxT);
+                Vector3d u = b - a;
+                Vector3d v = c - a;
+                double clen = u.Cross(v).Length;
+                double ul = u.Length;
+                double vl = v.Length;
+                if (clen > 1e-6 * ul * vl) {
+                    normalizeDoublePow2(0.5 * clen, 2 * eMaxT, out normMant, out exp);
+                    return;
+                }
+            }
+
+            // Exact BigInteger cross product on the triangle's local 2^eMinT grid (no overflow or cancellation).
+            BigInteger ax = toGridInt(va.x, eMinT), ay = toGridInt(va.y, eMinT), az = toGridInt(va.z, eMinT);
+            BigInteger ux = toGridInt(vb.x, eMinT) - ax, uy = toGridInt(vb.y, eMinT) - ay, uz = toGridInt(vb.z, eMinT) - az;
+            BigInteger vx = toGridInt(vc.x, eMinT) - ax, vy = toGridInt(vc.y, eMinT) - ay, vz = toGridInt(vc.z, eMinT) - az;
+            BigInteger cx = uy * vz - uz * vy;
+            BigInteger cy = uz * vx - ux * vz;
+            BigInteger cz = ux * vy - uy * vx;
+
+            long bx = ExactPoint3.BitLength(cx);
+            long by = ExactPoint3.BitLength(cy);
+            long bz = ExactPoint3.BitLength(cz);
+            long maxB = bx > by ? (bx > bz ? bx : bz) : (by > bz ? by : bz);
+            if (maxB == 0) {
+                normMant = 0.0;
+                exp = 0;
+                return;
+            }
+            int drop = maxB > 500 ? (int)(maxB - 500) : 0;
+            double fx = ExactPoint3.ToDoubleNearest(drop > 0 ? cx >> drop : cx);
+            double fy = ExactPoint3.ToDoubleNearest(drop > 0 ? cy >> drop : cy);
+            double fz = ExactPoint3.ToDoubleNearest(drop > 0 ? cz >> drop : cz);
+            double maxF = Math.Max(Math.Abs(fx), Math.Max(Math.Abs(fy), Math.Abs(fz)));
+            double nx = fx / maxF, ny = fy / maxF, nz = fz / maxF;
+            double areaScaled = 0.5 * maxF * Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            normalizeDoublePow2(areaScaled, drop + 2 * eMinT, out normMant, out exp);
+        }
+
+        static void normalizeDoublePow2(double v, int baseExp, out double normMant, out int exp)
+        {
+            if (v == 0.0) {
+                normMant = 0.0;
+                exp = 0;
+                return;
+            }
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            int top = e + (int)ExactPoint3.BitLength(m);
+            normMant = ExactPoint3.ScaleB(v, -top);
+            exp = baseExp + top;
         }
 
         static void updateMaxTopExp(double v, ref int eScale)
@@ -818,12 +1101,16 @@ namespace g3
         {
             public int FwdOpp;
             public int RevOpp;
+            public int FwdTri;
+            public int RevTri;
             public int Count;
 
-            public DihedralEdge(int fwdOpp, int revOpp, int count)
+            public DihedralEdge(int fwdOpp, int revOpp, int fwdTri, int revTri, int count)
             {
                 FwdOpp = fwdOpp;
                 RevOpp = revOpp;
+                FwdTri = fwdTri;
+                RevTri = revTri;
                 Count = count;
             }
         }
@@ -1211,6 +1498,7 @@ namespace g3
                     visited[i] = true;
                     patchQueue.Enqueue(i);
                     while (patchQueue.Count > 0) {
+                        ct.ThrowIfCancellationRequested();
                         int fid = patchQueue.Dequeue();
                         HullFace f = faces[fid];
                         patchFaces.Add(fid);
@@ -1272,6 +1560,7 @@ namespace g3
 
                     bool dropped;
                     do {
+                        ct.ThrowIfCancellationRequested();
                         dropped = false;
                         if (loop.Count <= 3) break;
                         int count = loop.Count;

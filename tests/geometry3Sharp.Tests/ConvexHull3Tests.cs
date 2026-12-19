@@ -287,6 +287,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new BigInteger(8), num);
             Assert.Equal(BigInteger.One, den);
             Assert.Equal(24.0, hCube.SurfaceArea, 12);
+            Assert.Equal(84, hCube.Orient3dCalls);
 
             // MergeCoplanarFaces = false keeps 12 triangle facets.
             var hUnmerged = new ConvexHull3(cubePts) { MergeCoplanarFaces = false };
@@ -368,9 +369,13 @@ namespace geometry3Sharp.Tests
                 new Vector3d(8, 0, -6)
             };
             var colPts = new List<Vector3d>(colBase);
-            for (int i = 0; i < colBase.Length; ++i)
-                for (int j = i + 1; j < colBase.Length; ++j)
+            for (int i = 0; i < colBase.Length; ++i) {
+                for (int j = i + 1; j < colBase.Length; ++j) {
+                    colPts.Add(colBase[i] * 0.75 + colBase[j] * 0.25);
                     colPts.Add((colBase[i] + colBase[j]) * 0.5);
+                    colPts.Add(colBase[i] * 0.25 + colBase[j] * 0.75);
+                }
+            }
             var hColBase = new ConvexHull3(colBase);
             Assert.True(hColBase.Compute());
             Assert.True(hColBase.ComputeExactVolume(out BigInteger cbNum, out BigInteger cbDen));
@@ -382,7 +387,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cbNum, num);
             Assert.Equal(cbDen, den);
 
-            // Capped cylinder -> clean hull and ToDMesh() produces an independent clean mesh.
+            // Capped cylinder -> clean hull and ToDMesh() produces an independent clean mesh (no trig-pinned exact count).
             var cylGen = new CappedCylinderGenerator { BaseRadius = 1.0f, TopRadius = 1.0f, Height = 2.0f, Slices = 16 };
             DMesh3 cyl = cylGen.Generate().MakeDMesh();
             var hCyl = new ConvexHull3(cyl) { BuildMesh = false };
@@ -392,7 +397,12 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(built);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(built, true));
             Assert.True(hCyl.Volume > 0 && hCyl.Volume < Math.PI * 2.0 * 1.01);
-            Assert.Equal(2, hCyl.HullFacets.Length - 16 * 3 + hCyl.HullVertices.Length); // V-E+F = 2 (16 side quads + 2 caps = 18 facets, 32 verts, 48 edges)
+            var cylFacetEdges = new HashSet<long>();
+            foreach (int[] f in hCyl.HullFacets) {
+                for (int k = 0; k < f.Length; ++k)
+                    cylFacetEdges.Add(EdgeKey(f[k], f[(k + 1) % f.Length]));
+            }
+            Assert.Equal(2, hCyl.HullVertices.Length - cylFacetEdges.Count + hCyl.HullFacets.Length);
         }
 
         [Fact]
@@ -494,6 +504,7 @@ namespace geometry3Sharp.Tests
             inconsistent.AppendTriangle(t0.a, t0.c, t0.b);
             Assert.False(ConvexHull3.IsClosedMeshConvex(inconsistent));
 
+            // Rejects zero-volume sheet, non-finite vertex, null, and pre-cancelled token.
             DMesh3 sheet = new DMesh3();
             int sa = sheet.AppendVertex(new Vector3d(0, 0, 0));
             int sb = sheet.AppendVertex(new Vector3d(1, 0, 0));
@@ -509,6 +520,82 @@ namespace geometry3Sharp.Tests
             nanMesh.AppendVertex(new Vector3d(double.NaN, 0, 0));
             Assert.False(ConvexHull3.IsClosedMeshConvex(nanMesh));
             Assert.False(ConvexHull3.IsClosedMeshConvex(null));
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                Assert.False(ConvexHull3.IsClosedMeshConvex(cube, out _, cts.Token));
+            }
+
+            // F1: Rejects cube union disjoint 4-vertex collinear tetrahedron strictly inside the cube.
+            DMesh3 cubeWithDisjointCol = MakeCube(-2, -2, -2, 2, 2, 2);
+            int da = cubeWithDisjointCol.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            int db = cubeWithDisjointCol.AppendVertex(new Vector3d(0.25, 0.0, 0.0));
+            int dc = cubeWithDisjointCol.AppendVertex(new Vector3d(0.5, 0.0, 0.0));
+            int dd = cubeWithDisjointCol.AppendVertex(new Vector3d(0.75, 0.0, 0.0));
+            cubeWithDisjointCol.AppendTriangle(da, dc, db);
+            cubeWithDisjointCol.AppendTriangle(da, db, dd);
+            cubeWithDisjointCol.AppendTriangle(db, dc, dd);
+            cubeWithDisjointCol.AppendTriangle(dc, da, dd);
+            Assert.False(ConvexHull3.IsClosedMeshConvex(cubeWithDisjointCol));
+
+            // F1: Rejects cube union bowtie-attached 4-vertex collinear tetrahedron sharing corner (-2,-2,-2).
+            DMesh3 cubeWithBowtieCol = MakeCube(-2, -2, -2, 2, 2, 2);
+            int cornerVid = -1;
+            foreach (int vid in cubeWithBowtieCol.VertexIndices()) {
+                Vector3d v = cubeWithBowtieCol.GetVertex(vid);
+                if (v.x == -2.0 && v.y == -2.0 && v.z == -2.0) { cornerVid = vid; break; }
+            }
+            Assert.True(cornerVid >= 0);
+            int bb = cubeWithBowtieCol.AppendVertex(new Vector3d(-1.5, -2.0, -2.0));
+            int bc = cubeWithBowtieCol.AppendVertex(new Vector3d(-1.0, -2.0, -2.0));
+            int bd = cubeWithBowtieCol.AppendVertex(new Vector3d(-0.5, -2.0, -2.0));
+            cubeWithBowtieCol.AppendTriangle(cornerVid, bc, bb);
+            cubeWithBowtieCol.AppendTriangle(cornerVid, bb, bd);
+            cubeWithBowtieCol.AppendTriangle(bb, bc, bd);
+            cubeWithBowtieCol.AppendTriangle(bc, cornerVid, bd);
+            Assert.False(ConvexHull3.IsClosedMeshConvex(cubeWithBowtieCol));
+
+            // F2: SupportIndex at extreme scales (NaN cancellation, +Inf overflow tie, underflow, mixed exponents, zero dir).
+            double p200 = 1e200;
+            var hHuge = new ConvexHull3(MakeCube(-p200, -p200, -p200, p200, p200, p200));
+            Assert.True(hHuge.Compute());
+            Vector3d sHuge = hHuge.Support(new Vector3d(p200, -p200, 0));
+            Assert.Equal(p200, sHuge.x);
+            Assert.Equal(-p200, sHuge.y);
+
+            var hOverflowTie = new ConvexHull3(new[] {
+                new Vector3d(1e300, 1e300, 0),
+                new Vector3d(1e300, -1e300, 0),
+                new Vector3d(0, 0, 1e300),
+                new Vector3d(0, 0, -1e300)
+            });
+            Assert.True(hOverflowTie.Compute());
+            Vector3d sTie = hOverflowTie.Support(new Vector3d(1e308, 1e300, 0));
+            Assert.Equal(1e300, sTie.x);
+            Assert.Equal(1e300, sTie.y);
+
+            double eps600 = ExactPoint3.ScaleB(1.0, -600);
+            var hTiny = new ConvexHull3(MakeCube(-eps600, -eps600, -eps600, eps600, eps600, eps600));
+            Assert.True(hTiny.Compute());
+            Assert.Equal(eps600, hTiny.Support(new Vector3d(eps600, 0, 0)).x);
+
+            double big600 = ExactPoint3.ScaleB(1.0, 600);
+            var hMixSup = new ConvexHull3(new[] {
+                new Vector3d(0, 0, 0),
+                new Vector3d(big600, 0, 0),
+                new Vector3d(0, eps600, 0),
+                new Vector3d(0, 0, eps600)
+            });
+            Assert.True(hMixSup.Compute());
+            // (2^600, 0, 0) . (2^-1000, 2^300, 0) = 2^-400 < 2^-300 = (0, 2^-600, 0) . (2^-1000, 2^300, 0).
+            Assert.Equal(eps600, hMixSup.Support(new Vector3d(ExactPoint3.ScaleB(1.0, -1000), ExactPoint3.ScaleB(1.0, 300), 0.0)).y);
+            Assert.Equal(0, h.SupportIndex(Vector3d.Zero));
+
+            // Exception paths on uncomputed hull and non-finite inputs.
+            var uncomputed = new ConvexHull3(cube);
+            Assert.Throws<InvalidOperationException>(() => uncomputed.PointLocation(Vector3d.Zero));
+            Assert.Throws<InvalidOperationException>(() => uncomputed.SupportIndex(Vector3d.AxisX));
+            Assert.Throws<ArgumentException>(() => h.PointLocation(new Vector3d(double.NaN, 0, 0)));
+            Assert.Throws<ArgumentException>(() => h.SupportIndex(new Vector3d(double.PositiveInfinity, 0, 0)));
         }
 
         [Fact]
@@ -612,6 +699,24 @@ namespace geometry3Sharp.Tests
             var hUnusedNan = new ConvexHull3(withNanUnused);
             Assert.False(hUnusedNan.Compute());
             Assert.Equal(ConvexHull3.HullStatus.InvalidInput, hUnusedNan.Status);
+
+            // Extreme mixed-exponent SurfaceArea (F3): [(0,0,0), (2^600,0,0), (0,2^-600,0), (0,0,2^-600)].
+            // Two faces have area 0.5, slanted face has area 0.5 * sqrt(2), tiny face has area 0.5 * 2^-1200.
+            double big600 = ExactPoint3.ScaleB(1.0, 600);
+            var hMixArea = new ConvexHull3(new[] {
+                new Vector3d(0, 0, 0),
+                new Vector3d(big600, 0, 0),
+                new Vector3d(0, eps600, 0),
+                new Vector3d(0, 0, eps600)
+            });
+            Assert.True(hMixArea.Compute());
+            double expectedMixArea = 1.0 + Math.Sqrt(0.5);
+            Assert.True(
+                Math.Abs(hMixArea.SurfaceArea - expectedMixArea) < 1e-12,
+                "mixed-exponent SurfaceArea got " + hMixArea.SurfaceArea + ", expected " + expectedMixArea);
+            Assert.True(hMixArea.ComputeExactVolume(out sn, out sd));
+            Assert.Equal(BigInteger.One, sn);
+            Assert.Equal(new BigInteger(6) << 600, sd);
         }
 
         [Fact]
@@ -691,6 +796,46 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(hS0.HullVertices[i].z), BitConverter.DoubleToInt64Bits(hPerm.HullVertices[i].z));
                 }
             }
+
+            // Similarity.All() on a coplanar-merging subdivided cube (rotated frames may bend quad diagonals by 1 ulp).
+            DMesh3 subCube = MakeSubdividedCubeWithMidpoints();
+            var scPts = new List<Vector3d>();
+            foreach (int vid in subCube.VertexIndices()) scPts.Add(subCube.GetVertex(vid));
+            var hScBase = new ConvexHull3(scPts);
+            Assert.True(hScBase.Compute());
+            Assert.Equal(8, hScBase.HullVertices.Length);
+            Assert.Equal(6, hScBase.HullFacets.Length);
+            foreach (Similarity sim in Similarity.All()) {
+                var txSc = new List<Vector3d>(scPts.Count);
+                foreach (Vector3d p in scPts) txSc.Add(sim.Apply(p));
+                var hScTx = new ConvexHull3(txSc);
+                Assert.True(hScTx.Compute(), "subdivided cube failed for " + sim.Name);
+                if (sim.IsExact) {
+                    AssertValidHullOracle(hScTx, txSc);
+                    Assert.Equal(hScBase.Orient3dCalls, hScTx.Orient3dCalls);
+                    Assert.Equal(8, hScTx.HullVertices.Length);
+                    Assert.Equal(6, hScTx.HullFacets.Length);
+                    Assert.Equal(hScBase.HullTriangles, hScTx.HullTriangles);
+                    int log2S = (int)Math.Round(Math.Log(sim.Scale, 2));
+                    Assert.Equal(
+                        BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(hScBase.SurfaceArea, 2 * log2S)),
+                        BitConverter.DoubleToInt64Bits(hScTx.SurfaceArea));
+                } else {
+                    // Non-exact irrational rotation bends coplanar midpoints by ~1 ulp, which can produce genuine
+                    // exact-nonzero sliver facets below NotCleanReason's 1e-12 * diag^2 float threshold.
+                    Assert.Equal(ConvexHull3.HullStatus.Success, hScTx.Status);
+                    Assert.Equal(3, hScTx.Dimension);
+                    string r = MeshRobustRepair.NotCleanReasons(hScTx.Result, true);
+                    Assert.True(r == "" || r == "degenerate triangles", sim.Name + ": " + r);
+                    foreach (int[] f in hScTx.HullFacets) {
+                        for (int i = 0; i < txSc.Count; ++i)
+                            Assert.True(ExactPredicates.Orient3d(hScTx.HullVertices[f[0]], hScTx.HullVertices[f[1]], hScTx.HullVertices[f[2]], txSc[i]) <= 0);
+                    }
+                    double expectedVol = hScBase.Volume * sim.Scale * sim.Scale * sim.Scale;
+                    double relTol = Math.Max(1e-10, 10.0 * sim.Resolution(2.0) / 2.0);
+                    Assert.True(Math.Abs(hScTx.Volume - expectedVol) <= expectedVol * relTol);
+                }
+            }
         }
 
         [Fact]
@@ -755,8 +900,8 @@ namespace geometry3Sharp.Tests
             // Bottom triangle 1: (0,0)-(baseX,0)-(baseX+1,1) => 2A = baseX.
             // Bottom triangle 2: (0,0)-(baseX+1,1)-(baseX+2,1) => 2A = 1.
             // Wait: (0,0)-(baseX,0)-(baseX+2,1)-(baseX+1,1) is strictly convex iff (baseX+2,1) lies right of (baseX,0)-(baseX+1,1),
-            // cross((1,1), (2,1)) = -1 < 0 -> YES, CCW! Total 2A = baseX + 1 -> wait:
-            // Actually triangle (0,0),(baseX,0),(baseX+2,1) has 2A = baseX; (0,0),(baseX+2,1),(baseX+1,1) has 2A = 1 -> 2A = baseX + 1.
+            // cross((1,1), (2,1)) = 1*1 - 1*2 = -1 < 0 -> YES, CCW!
+            // Triangle (0,0),(baseX,0),(baseX+2,1) has 2A = baseX; (0,0),(baseX+2,1),(baseX+1,1) has 2A = 1 -> 2A = baseX + 1.
             Assert.Equal(baseX + 1, nw.Volume6);
             Assert.Equal(5, nw.LocalVertices.Length);
 
@@ -778,9 +923,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(9, wideBox.LocalVertices.Length);
             Assert.Equal(12 * baseX * baseX * baseX + 4 * baseX * baseX, wideBox.Volume6);
 
-            // Budget accounting in GridIntKernel.SelectInitialSimplex.
-            ConvexHull3.ExactGridHull budgeted = ConvexHull3.ComputeExactGrid(wideBoxPts, mergeCoplanarFaces: true, maxOrient3dCalls: 1);
-            Assert.Equal(ConvexHull3.HullStatus.BudgetExceeded, budgeted.Status);
+            // Exact 54-bit boundary (F5): base53 = 2^53 (BitLength 54), so ALL 9 points satisfy BitLength <= 54,
+            // and base53 + 1 collapses to base53 in IEEE-754 double. Kills M10_exact_grid_exact53_to_54 (<= 53 -> <= 54).
+            BigInteger base53 = BigInteger.One << 53;
+            var wide54Pts = new[] {
+                new ConvexHull3.ExactInt3(BigInteger.Zero, BigInteger.Zero, BigInteger.Zero),
+                new ConvexHull3.ExactInt3(base53, BigInteger.Zero, BigInteger.Zero),
+                new ConvexHull3.ExactInt3(BigInteger.Zero, base53, BigInteger.Zero),
+                new ConvexHull3.ExactInt3(base53, base53, BigInteger.Zero),
+                new ConvexHull3.ExactInt3(BigInteger.Zero, BigInteger.Zero, base53),
+                new ConvexHull3.ExactInt3(base53, BigInteger.Zero, base53),
+                new ConvexHull3.ExactInt3(BigInteger.Zero, base53, base53),
+                new ConvexHull3.ExactInt3(base53, base53, base53),
+                new ConvexHull3.ExactInt3(base53 / 2, base53 + 1, base53 / 2)
+            };
+            ConvexHull3.ExactGridHull wide54 = ConvexHull3.ComputeExactGrid(wide54Pts, mergeCoplanarFaces: true);
+            Assert.Equal(ConvexHull3.HullStatus.Success, wide54.Status);
+            Assert.Equal(9, wide54.LocalVertices.Length);
+            Assert.Equal(6 * base53 * base53 * base53 + 2 * base53 * base53, wide54.Volume6);
+
+            // Exact 53-bit upper boundary cube [0, 2^53 - 1]^3 uses the Exact53 fast path in Orient3d cleanly.
+            BigInteger max53 = (BigInteger.One << 53) - 1;
+            var exact53Cube = new[] {
+                new ConvexHull3.ExactInt3(0, 0, 0), new ConvexHull3.ExactInt3(max53, 0, 0),
+                new ConvexHull3.ExactInt3(0, max53, 0), new ConvexHull3.ExactInt3(max53, max53, 0),
+                new ConvexHull3.ExactInt3(0, 0, max53), new ConvexHull3.ExactInt3(max53, 0, max53),
+                new ConvexHull3.ExactInt3(0, max53, max53), new ConvexHull3.ExactInt3(max53, max53, max53)
+            };
+            ConvexHull3.ExactGridHull h53 = ConvexHull3.ComputeExactGrid(exact53Cube, mergeCoplanarFaces: true);
+            Assert.Equal(ConvexHull3.HullStatus.Success, h53.Status);
+            Assert.Equal(6, h53.Facets.Length);
+            Assert.Equal(6 * max53 * max53 * max53, h53.Volume6);
+
+            // mergeCoplanarFaces: false keeps 12 triangle facets.
+            ConvexHull3.ExactGridHull egUnmerged = ConvexHull3.ComputeExactGrid(intPts, mergeCoplanarFaces: false);
+            Assert.Equal(ConvexHull3.HullStatus.Success, egUnmerged.Status);
+            Assert.Equal(12, egUnmerged.Facets.Length);
+            Assert.Equal(new BigInteger(6 * 64), egUnmerged.Volume6);
+
+            // Degenerate dimensions 0, 1, 2.
+            Assert.Equal(0, ConvexHull3.ComputeExactGrid(new[] { ConvexHull3.ExactInt3.Zero }).Dimension);
+            Assert.Equal(1, ConvexHull3.ComputeExactGrid(new[] {
+                new ConvexHull3.ExactInt3(0, 0, 0), new ConvexHull3.ExactInt3(1, 2, 3), new ConvexHull3.ExactInt3(2, 4, 6)
+            }).Dimension);
+            Assert.Equal(2, ConvexHull3.ComputeExactGrid(new[] {
+                new ConvexHull3.ExactInt3(0, 0, 0), new ConvexHull3.ExactInt3(2, 0, 0),
+                new ConvexHull3.ExactInt3(0, 2, 0), new ConvexHull3.ExactInt3(2, 2, 0)
+            }).Dimension);
+
+            // Exact K / K - 1 budget boundary in GridIntKernel.
+            long egCalls = wideBox.Orient3dCalls;
+            Assert.Equal(ConvexHull3.HullStatus.Success, ConvexHull3.ComputeExactGrid(wideBoxPts, true, maxOrient3dCalls: egCalls).Status);
+            Assert.Equal(ConvexHull3.HullStatus.BudgetExceeded, ConvexHull3.ComputeExactGrid(wideBoxPts, true, maxOrient3dCalls: egCalls - 1).Status);
         }
 
         [Fact]
@@ -829,16 +1023,34 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(ConvexHull3.HullStatus.Cancelled, h.Status);
             }
 
-            // Mid-run cancellation on 2000-point sphere returns Cancelled, then reuse matches fresh instance bit-for-bit.
-            List<Vector3d> sphere2k = FibonacciSphere(2000, 1.0);
+            // Deterministic mid-run cancellation via CancellingKernel (zero timing dependence; kills removed loop checks).
+            List<Vector3d> sphere50 = FibonacciSphere(50, 1.0);
+            sphere50.Sort((a, b) => {
+                int c = a.x.CompareTo(b.x);
+                if (c != 0) return c;
+                c = a.y.CompareTo(b.y);
+                if (c != 0) return c;
+                return a.z.CompareTo(b.z);
+            });
             using (var cts = new CancellationTokenSource()) {
-                h.Points = sphere2k;
-                h.Cancellation = cts.Token;
-                cts.CancelAfter(1);
-                bool finished = h.Compute();
-                if (!finished)
-                    Assert.Equal(ConvexHull3.HullStatus.Cancelled, h.Status);
+                var ck = new CancellingKernel(sphere50.ToArray(), 25, cts);
+                Assert.Throws<OperationCanceledException>(() => ConvexHull3.RunQuickhull(ref ck, true, cts.Token));
+                Assert.True(cts.IsCancellationRequested);
             }
+
+            // SourceMesh MaxInputPoints ignores unreferenced vertices, and setting both Points & SourceMesh is InvalidInput.
+            DMesh3 cubeWithUnused = MakeCube(-1, -1, -1, 1, 1, 1);
+            cubeWithUnused.AppendVertex(new Vector3d(10, 10, 10));
+            cubeWithUnused.AppendVertex(new Vector3d(20, 20, 20));
+            var hMeshBudget = new ConvexHull3(cubeWithUnused) { MaxInputPoints = 8 };
+            Assert.True(hMeshBudget.Compute());
+            hMeshBudget.Points = pts;
+            Assert.False(hMeshBudget.Compute());
+            Assert.Equal(ConvexHull3.HullStatus.InvalidInput, hMeshBudget.Status);
+            hMeshBudget.Points = null;
+            hMeshBudget.MaxInputPoints = 7;
+            Assert.False(hMeshBudget.Compute());
+            Assert.Equal(ConvexHull3.HullStatus.BudgetExceeded, hMeshBudget.Status);
 
             // Reuse across Degenerate and InvalidInput, then recover to bit-identical Success vs fresh instance.
             h.Cancellation = default(CancellationToken);
@@ -865,6 +1077,71 @@ namespace geometry3Sharp.Tests
                 if (prevCalls > 0)
                     Assert.True(hs.Orient3dCalls < prevCalls * 6, "Orient3dCalls grew too fast: " + prevCalls + " -> " + hs.Orient3dCalls);
                 prevCalls = hs.Orient3dCalls;
+            }
+        }
+
+        struct CancellingKernel : ConvexHull3.IHullKernel
+        {
+            readonly Vector3d[] pts;
+            readonly int cancelAtCall;
+            readonly CancellationTokenSource cts;
+            long calls;
+
+            public int Count => pts.Length;
+            public long Orient3dCalls => calls;
+            public long BigIntCalls => 0;
+
+            public CancellingKernel(Vector3d[] sortedPts, int cancelAtCall, CancellationTokenSource cts)
+            {
+                pts = sortedPts;
+                this.cancelAtCall = cancelAtCall;
+                this.cts = cts;
+                calls = 0;
+            }
+
+            public int Orient3d(int a, int b, int c, int d)
+            {
+                calls++;
+                if (calls == cancelAtCall)
+                    cts.Cancel();
+                return ExactPredicates.Orient3d(pts[a], pts[b], pts[c], pts[d]);
+            }
+
+            public int SelectInitialSimplex(out int i0, out int i1, out int i2, out int i3)
+            {
+                i0 = 0;
+                i1 = pts.Length - 1;
+                i2 = -1;
+                i3 = -1;
+                double bestA = -1.0;
+                Vector3d e01 = pts[i1] - pts[i0];
+                for (int i = 1; i < pts.Length - 1; ++i) {
+                    double a2 = e01.Cross(pts[i] - pts[i0]).LengthSquared;
+                    if (a2 > bestA) { bestA = a2; i2 = i; }
+                }
+                double bestV = -1.0;
+                Vector3d n012 = e01.Cross(pts[i2] - pts[i0]);
+                for (int i = 1; i < pts.Length - 1; ++i) {
+                    if (i == i2) continue;
+                    double v = Math.Abs(n012.Dot(pts[i] - pts[i0]));
+                    if (v > bestV && Orient3d(i0, i1, i2, i) != 0) { bestV = v; i3 = i; }
+                }
+                if (Orient3d(i0, i1, i2, i3) > 0) { int t = i1; i1 = i2; i2 = t; }
+                return 3;
+            }
+
+            public int PickFarthestPoint(int fa, int fb, int fc, List<int> outside)
+            {
+                Vector3d n = (pts[fb] - pts[fa]).Cross(pts[fc] - pts[fa]);
+                int apex = -1;
+                double bestD = -1.0;
+                for (int k = 0; k < outside.Count; ++k) {
+                    int pi = outside[k];
+                    if (Orient3d(fa, fb, fc, pi) <= 0) continue;
+                    double d = n.Dot(pts[pi] - pts[fa]);
+                    if (d > bestD) { bestD = d; apex = pi; }
+                }
+                return apex;
             }
         }
     }

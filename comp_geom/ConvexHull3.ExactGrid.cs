@@ -107,12 +107,17 @@ namespace g3
                 cancellation.ThrowIfCancellationRequested();
 
                 var sorted = new ExactInt3[points.Count];
-                for (int i = 0; i < points.Count; ++i)
+                for (int i = 0; i < points.Count; ++i) {
+                    if ((i & 255) == 0)
+                        cancellation.ThrowIfCancellationRequested();
                     sorted[i] = points[i];
+                }
                 Array.Sort(sorted);
 
                 var uniqueList = new List<ExactInt3>(sorted.Length);
                 for (int i = 0; i < sorted.Length; ++i) {
+                    if ((i & 255) == 0)
+                        cancellation.ThrowIfCancellationRequested();
                     if (i == 0 || !sorted[i].Equals(sorted[i - 1]))
                         uniqueList.Add(sorted[i]);
                 }
@@ -144,6 +149,8 @@ namespace g3
                     ExactInt3 p0 = localVerts[0];
                     BigInteger vol6 = BigInteger.Zero;
                     for (int i = 0; i < raw.Triangles.Length; ++i) {
+                        if ((i & 255) == 0)
+                            cancellation.ThrowIfCancellationRequested();
                         Index3i f = raw.Triangles[i];
                         ExactInt3 a = localVerts[f.a] - p0;
                         ExactInt3 b = localVerts[f.b] - p0;
@@ -154,6 +161,8 @@ namespace g3
 
                     var planeKeys = new HashSet<ExactPlaneKey>();
                     for (int i = 0; i < raw.Facets.Length; ++i) {
+                        if ((i & 255) == 0)
+                            cancellation.ThrowIfCancellationRequested();
                         int[] facet = raw.Facets[i];
                         ExactInt3 a = localVerts[facet[0]];
                         ExactInt3 b = localVerts[facet[1]];

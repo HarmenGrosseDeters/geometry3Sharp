@@ -92,9 +92,11 @@ over `where TKernel : struct, IHullKernel`:
   `Volume6`, and `ExactPlaneKey` facet planes for downstream exact CSG and Minkowski code.
 - **Closed-mesh convexity (`IsClosedMeshConvex`):** Validates finiteness on all vertices, welds exact
   duplicate coordinates, forbids duplicate identical triangles, checks manifold edge count `2` with
-  opposite orientations and `Orient3d <= 0` at every dihedral edge, verifies `vol6(M) > 0`, runs
-  `ConvexHull3` (`BuildMesh = false`), enforces exact `vol6(M) == vol6(H)`, and confirms every
-  non-degenerate triangle plane belongs to the hull's exact `ExactPlaneKey` set.
+  opposite orientations, single edge-connected component, Euler characteristic `V - E + F = 2`,
+  single-cycle vertex links (no bowties), and `Orient3d <= 0` at every dihedral edge, verifies
+  `vol6(M) > 0`, runs `ConvexHull3` (`BuildMesh = false`), enforces exact `vol6(M) == vol6(H)`, and
+  confirms every triangle lies on a supporting plane of the hull's exact `ExactPlaneKey` set (for
+  zero-area triangles, all three vertices must satisfy the same supporting plane equation).
 
 ---
 
@@ -102,15 +104,18 @@ over `where TKernel : struct, IHullKernel`:
 
 - **Expected vs. worst-case cost:** Quickhull runs in `O(n log r)` expected time on well-distributed
   inputs with `r` output vertices, but can reach `O(n^2)` in worst-case coplanar or nearly-degenerate
-  configurations where conflict lists stay large. Callers processing untrusted clouds should set
-  `MaxOrient3dCalls` and pass a `CancellationToken`.
+  configurations where conflict lists stay large. `DoubleKernel.SelectInitialSimplex` performs up to
+  `3n` `Orient2d` calls (not counted in `Orient3dCalls`). Callers processing untrusted clouds should
+  set `MaxOrient3dCalls` and pass a `CancellationToken`.
 - **Linear point location:** `PointLocation` scans `HullFacets` linearly (`O(|F|)` exact `Orient3d`
   calls per query) rather than building a Dobkin-Kirkpatrick hierarchy.
 - **Exact sliver facets:** Exact convex hulls of noisy float32 meshes can contain genuine
   exact-nonzero sliver facets whose area falls below floating-point thresholds (such as
   `NotCleanReason`'s `1e-12 * diag^2`).
 - **Determinism:** Single-threaded, zero `float`, zero libm, zero FMA, `EdgeKeyComparer.Instance` on
-  all `long` hash sets and dictionaries, and canonical sorting throughout.
+  all `long` hash sets and dictionaries, and canonical sorting throughout. `SupportIndex` and
+  `SurfaceArea` scale coordinates by exact powers of two and fall back to exact `BigInteger` dot/cross
+  arithmetic when scaling would underflow or leave a near-tie.
 
 ---
 
