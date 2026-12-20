@@ -52,7 +52,7 @@ def main() -> int:
     print(f"- Manifest SHA-256: `{records[0]['manifest_sha256']}`")
     print()
 
-    cols = ["Pass", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
+    cols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
     print("## Stage & Check Counts")
     print()
     print("| Metric | " + " | ".join(cols) + " |")

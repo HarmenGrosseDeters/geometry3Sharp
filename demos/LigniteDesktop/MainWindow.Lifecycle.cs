@@ -32,7 +32,7 @@ namespace LigniteDesktop
             if (_init) {
                 if (PitLakeYearLabelText != null)
                     PitLakeYearLabelText.Text = UiStrings.Format("PitLakeYearFmt", PitLakeYearSlider.Value);
-                if (ShowPitLakeCheck?.IsChecked == true) RefreshLifecycleOverlays();
+                if (ShowPitLakeCheck?.IsChecked == true || ShowPitLakeBackfillCheck?.IsChecked == true) RefreshLifecycleOverlays();
             }
         }
 
@@ -40,10 +40,12 @@ namespace LigniteDesktop
         {
             if (_store == null) {
                 Viewport.ShowPitLake = false;
+                Viewport.ShowPitLakeBackfill = false;
                 Viewport.ShowSubsidenceMap = false;
                 return;
             }
             bool showLake = ShowPitLakeCheck?.IsChecked == true;
+            bool showBackfill = ShowPitLakeBackfillCheck?.IsChecked == true && showLake;
             bool showSub = ShowSubsidenceCheck?.IsChecked == true;
             if ((showLake || showSub) && _lastLifecycleReport == null) {
                 _lastLifecycleReport = MineLifecycleEvaluator.Evaluate(_store, EnsureWater(), _lastDarcyResult);
@@ -51,13 +53,25 @@ namespace LigniteDesktop
             }
             if (showLake && _lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0) {
                 int yr = Math.Clamp((int)Math.Round(PitLakeYearSlider?.Value ?? 40.0), 0, _lastLifecycleReport.LakeSteps.Count);
-                double levelZ = yr == 0
-                    ? _lastLifecycleReport.PitFloorZ
-                    : _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ;
-                Viewport.SetPitLake(MineLifecycleEvaluator.BuildPitLakeSurface(_store, levelZ));
+                var step = yr == 0 ? null : _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)];
+                double levelZ = step?.LakeLevelZ ?? _lastLifecycleReport.PitFloorZ;
+                double wedgeZ = step?.WedgeLevelZ ?? _lastLifecycleReport.PitFloorZ;
+                double finalZ = _lastLifecycleReport.Lake?.FinalLevelZ ?? _lastLifecycleReport.EquilibriumLakeZ;
+                if (PitLakeYearLabelText != null)
+                    PitLakeYearLabelText.Text = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiStrings.Get("PitLakeYearDetailFmt"), yr, levelZ, wedgeZ, (step?.WedgeVolumePlacedM3 ?? 0.0) / 1e6);
+                Viewport.SetPitLake(MineLifecycleEvaluator.BuildPitLakeSurface(_store, levelZ, gridN: 160));
                 Viewport.ShowPitLake = true;
+                if (showBackfill) {
+                    Viewport.SetPitLakeBackfill(MineLifecycleEvaluator.BuildPitLakeBackfillSurface(
+                        _store, _lastLifecycleReport.PitRimZ, finalZ, wedgeZ, levelZ, new ShoreDesign(), gridN: 160));
+                    Viewport.ShowPitLakeBackfill = true;
+                } else {
+                    Viewport.ShowPitLakeBackfill = false;
+                }
             } else {
                 Viewport.ShowPitLake = false;
+                Viewport.ShowPitLakeBackfill = false;
             }
 
             if (showSub) {
@@ -75,18 +89,27 @@ namespace LigniteDesktop
                 PitLakeYearSlider.Value = Math.Clamp(args["lakeYear"].GetValue<int>(), 0, 80);
             if (args["showPitLake"] != null && ShowPitLakeCheck != null)
                 ShowPitLakeCheck.IsChecked = args["showPitLake"].GetValue<bool>();
+            if (args["showBackfill"] != null && ShowPitLakeBackfillCheck != null)
+                ShowPitLakeBackfillCheck.IsChecked = args["showBackfill"].GetValue<bool>();
             if (args["showSubsidence"] != null && ShowSubsidenceCheck != null)
                 ShowSubsidenceCheck.IsChecked = args["showSubsidence"].GetValue<bool>();
             RefreshLifecycleOverlays();
             int yr = (int)Math.Round(PitLakeYearSlider?.Value ?? 40.0);
-            double lakeZ = (_lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0 && yr > 0)
-                ? _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ
-                : (_lastLifecycleReport?.PitFloorZ ?? _store.ZRef);
+            var step = (_lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0 && yr > 0)
+                ? _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)]
+                : null;
+            double lakeZ = step?.LakeLevelZ ?? (_lastLifecycleReport?.PitFloorZ ?? _store.ZRef);
+            double wedgeZ = step?.WedgeLevelZ ?? (_lastLifecycleReport?.PitFloorZ ?? _store.ZRef);
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
                     showPitLake = Viewport.ShowPitLake,
+                    showPitLakeBackfill = Viewport.ShowPitLakeBackfill,
                     lakeYear = yr,
+                    pitFloorZ = _lastLifecycleReport?.PitFloorZ ?? 0.0,
+                    pitRimZ = _lastLifecycleReport?.PitRimZ ?? 0.0,
                     lakeLevelZ = lakeZ,
+                    wedgeLevelZ = wedgeZ,
+                    wedgeVolumePlacedM3 = step?.WedgeVolumePlacedM3 ?? 0.0,
                     showSubsidence = Viewport.ShowSubsidenceMap,
                     peakSubsidenceM = _lastLifecycleReport?.PeakSubsidenceM ?? 0.0
                 }, MetricsJson)

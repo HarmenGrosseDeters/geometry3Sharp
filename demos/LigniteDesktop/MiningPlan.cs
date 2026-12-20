@@ -40,6 +40,14 @@ namespace LigniteDesktop
         /// can leave a roof and none is pulled back; an unreachable terrace is skipped whole at plan time. Off: the reactive per-strip pullback.
         /// </summary>
         public bool PlannedBlocks = true;
+        /// <summary>
+        /// Optional cut-to-design target surface elevation (m). When set, each strip's cutter floor is clipped up to
+        /// <c>max(sliceFloor, max targetZ in footprint)</c> and strips already at or below the target (+ tolerance) are skipped as air.
+        /// Null by default: existing heuristic/bench modes are unchanged.
+        /// </summary>
+        public Func<double, double, double> TargetSurfaceZ;
+        /// <summary> Vertical tolerance (m) for treating a cut-to-design strip as already at/below target (air). </summary>
+        public double TargetFloorToleranceM = 0.05;
         public float DeepWindow = 8f;         // cut depth below the standing level (m)
         public float BatterDeg = 38f;         // Arbeitsboeschung (Rhenish overburden 35-42 deg; coal up to 48-55 deg)
         public int Terraces = 0;              // 0 = automatic from the wheel diameter
@@ -315,9 +323,37 @@ namespace LigniteDesktop
             ["EvalLifecycleBtn"] = ("Evaluate sequencing, subsidence & pit lake", "Sequenz, Senkung & Restsee berechnen"),
             ["EvalCoupledBtn"] = ("Evaluate coupled hydro-slope schedule", "Gekoppelten Hydro-Böschungs-Zeitplan prüfen"),
             ["ShowPitLakeCheck"] = ("Show 3D pit lake surface", "3D-Restsee-Oberfläche anzeigen"),
+            ["ShowPitLakeBackfillCheck"] = ("Show shore backfill (Verkippung)", "Uferverkippung anzeigen"),
             ["PitLakeYearFmt"] = ("Pit lake year: {0:F0} yr", "Restsee-Jahr: {0:F0} J."),
+            ["PitLakeYearDetailFmt"] = ("Year {0} · Water {1:F1} m · Backfill {2:F1} m NHN ({3:F0} Mm³)", "Jahr {0} · Wasser {1:F1} m · Verkippung {2:F1} m NHN ({3:F0} Mio. m³)"),
             ["ShowSubsidenceCheck"] = ("Show subsidence contour drape", "Senkungs-Overlay anzeigen"),
             ["LifecycleEmptyText"] = ("No mine lifecycle evaluation yet.", "Noch keine Lebenszyklus-Auswertung."),
+
+            ["TexturesCheck"] = ("Aerial photo overlay (NRW DOP)", "Luftbild-Overlay (NRW DOP)"),
+            ["MaterialsCheck"] = ("Material textures (sand, gravel, soil, clay, coal)", "Materialtexturen (Sand, Kies, Boden, Ton, Kohle)"),
+            ["DeriveMaterialsFromOrthoCheck"] = ("Derive materials from aerial photo (instead of CC0)", "Materialien aus Luftbild ableiten (statt CC0)"),
+            ["ClipOsmCheck"] = ("Clip terrain to OSM Hambach outline (+250 m)", "Gelände auf OSM-Umring Hambach begrenzen (+250 m)"),
+            ["ScanLidarBtn"] = ("Scan NRW 3D LiDAR (real tile)", "NRW 3D-LiDAR scannen (echte Kachel)"),
+            ["ShowScanCheck"] = ("Show 3D LiDAR surface", "3D-LiDAR-Fläche anzeigen"),
+            ["ScanWireCheck"] = ("Wireframe", "Drahtgitter"),
+            ["FocusScanBtn"] = ("Focus scan", "Scan fokussieren"),
+            ["ClearScanBtn"] = ("Clear scan", "Scan leeren"),
+
+            ["MultiStoreyDarcyCheck"] = ("Multi-storey stratified mesh (3 clay aquitards)", "Mehrstockwerk-Netz (3 Ton-Grundwasserhemmer)"),
+            ["Post2030ReboundCheck"] = ("Post-2030 rebound (pump ramp-down)", "Nach-2030-Wiederanstieg (Pumpenrückbau)"),
+            ["ShowNrwGaugesCheck"] = ("Show NRW gauges (3D pins)", "NRW-Pegel anzeigen (3D-Nadeln)"),
+            ["LoadNrwGaugesBtn"] = ("Load NRW gauges (OpenHygrisC)", "NRW-Pegel laden (OpenHygrisC)"),
+            ["OsmWellGalleryBtn"] = ("OSM Rim Gallery (20 wells)", "OSM-Randgalerie (20 Brunnen)"),
+            ["RunGwSweepBtn"] = ("Run 7-Scenario Sweep", "7-Szenarien-Sensitivität"),
+            ["RunHydroEconBtn"] = ("Hydro-Economics (EUR/kWh)", "Hydro-Ökonomie (EUR/kWh)"),
+            ["RunLakeFillBtn"] = ("Coupled Lake Fill (40 yr)", "Gekoppelte Seeflutung (40 J.)"),
+            ["RankWellDispatchBtn"] = ("Rank Well Dispatch", "Brunnen-Effizienz-Ranking"),
+            ["ApplyCurtailBtn"] = ("Curtail Bottom 20% (A/B)", "Untere 20% abschalten (A/B)"),
+            ["RunEpexDispatchBtn"] = ("EPEX Tariff Dispatch", "EPEX-Stromtarif-Fahrplan"),
+            ["RunSulfateTransportBtn"] = ("Sulfate Transport (40 yr)", "Sulfat-/Eisentransport (40 J.)"),
+            ["ImportWellsCsvBtn"] = ("Import Wells (CSV)", "Brunnen importieren (CSV)"),
+            ["ExportWellsBtn"] = ("Export Wells (CSV/.wel)", "Brunnen exportieren (CSV/.wel)"),
+            ["ShowLakeFillBackfillCheck"] = ("Show 3D shore backfill (Verkippung)", "3D-Uferverkippung anzeigen"),
 
             ["CertTerrainExpander"] = ("Slope Geometry Design (geometry certified, not a stability proof)", "Böschungsgeometrie (Geometrie zertifiziert, kein Standsicherheitsnachweis)"),
             ["CertDirLabel"] = ("Operation", "Betriebsart"),

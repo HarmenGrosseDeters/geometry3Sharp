@@ -217,6 +217,10 @@ namespace LigniteDesktop
 
             return new JsonArray {
                 Tool("get_simulation_state", "Get loaded DGM bounds, ZRef, machine poses, conveyor throughput, and excavated/dumped material volumes.", Schema(new JsonObject())),
+                Tool("load_hambach", "Load the Hambach 1 m DGM region (km: 6, 10, or 20) and its cached NRW aerial + CC0 material textures.",
+                    Schema(new JsonObject {
+                        ["km"] = new JsonObject { ["type"] = "integer", ["default"] = 6 }
+                    })),
                 Tool("sample_terrain_and_geology", "Sample elevation, slope, 3D tilted horizon depth, and predicted material class over a grid.",
                     Schema(new JsonObject {
                         ["x0"] = new JsonObject { ["type"] = "number" },
@@ -225,8 +229,15 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours, 3=cut/fill difference to the original DGM, 4=slope angle classes.",
-                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 4 } }, "mode")),
+                Tool("set_view_mode", "Switch DX11 shader view mode (0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours, 3=cut/fill difference to the original DGM, 4=slope angle classes) and/or toggle aerial photo, material textures, aerial-derived materials, and OSM boundary clip.",
+                    Schema(new JsonObject {
+                        ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 4 },
+                        ["texturesEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["orthoPhotoEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["materialsEnabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["aerialDerivedMaterials"] = new JsonObject { ["type"] = "boolean" },
+                        ["clipToOsm"] = new JsonObject { ["type"] = "boolean" }
+                    })),
                 Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
                         ["preset"] = new JsonObject { ["type"] = "string" },
@@ -239,6 +250,13 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "exact", "grid" } } }, "mode")),
                 Tool("get_dig_log", "The last cuts with mode, fall-back reason, time, triangles and removed volumes (exact Boolean, analytic sweep, grid), plus the running totals.",
                     Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),
+                Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window or set the time scale (for repeatable frame-time measurements with get_perf_trace).",
+                    Schema(new JsonObject {
+                        ["terrainShadowsAndAo"] = new JsonObject { ["type"] = "boolean" },
+                        ["showExactCutAtlas"] = new JsonObject { ["type"] = "boolean" },
+                        ["maximize"] = new JsonObject { ["type"] = "boolean" },
+                        ["timeScale"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 3000 }
+                    })),
                 Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
                     Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
                 Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window, set time scale, or reset the rolling frame-time window.",
@@ -320,9 +338,10 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 0 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..80), engineered shore backfill (Verkippung), and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showBackfill"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 80, ["default"] = 40 },
                         ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
@@ -343,8 +362,70 @@ namespace LigniteDesktop
                         ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
                         ["useFaultBarrier"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["post2030Rebound"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("load_nrw_gauges", "Download/load official NRW OpenHygrisC groundwater monitoring gauges (dl-de/zero-2.0) in the loaded terrain block, render 3D pins, and report Darcy residuals.", Schema(new JsonObject())),
+                Tool("generate_rim_well_gallery", "Place distributed replacement dewatering wells along the OSM Tagebau Hambach outline.", Schema(new JsonObject {
+                    ["wellCount"] = new JsonObject { ["type"] = "integer", ["default"] = 20 },
+                    ["totalRateM3PerH"] = new JsonObject { ["type"] = "number", ["default"] = 28000 }
+                })),
+                Tool("run_groundwater_sweep", "Run a 7-scenario hydrogeological sensitivity sweep (K_sand, K_clay, Erftsprung fault, shallow infiltration rim, post-2030 pumping) against loaded NRW gauges (NON-CERTIFIED / synthetic demo estimate only).", Schema(new JsonObject())),
+                Tool("evaluate_hydro_economics", "Compute indicative multi-phase pumping energy (GWh/yr), electricity cost band (0.10-0.20 EUR/kWh), Post-2030 transition rebound, and Rhine pipeline lake-filling cost directly from solved 3D stratified Darcy heads. NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 },
+                        ["rhineFeeEurPerM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.08 },
+                        ["erftaueMm3PerYr"] = new JsonObject { ["type"] = "number", ["default"] = 90.0 },
+                        ["erftaueLiftM"] = new JsonObject { ["type"] = "number", ["default"] = 45.0 },
+                        ["pitLakeTargetZ"] = new JsonObject { ["type"] = "number", ["default"] = 65.0 }
+                    })),
+                Tool("run_coupled_lake_filling", "Simulate coupled multi-decade pit-lake filling with rising hydrostatic backpressure on submerged pit nodes, after-care dewatering ramp-down, power cost, and coupled 3D slope stability Fs(t). NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["targetLakeZ"] = new JsonObject { ["type"] = "number", ["default"] = 65.0 },
+                        ["rhineInflowMm3PerYr"] = new JsonObject { ["type"] = "number", ["default"] = 100.0 },
+                        ["totalYears"] = new JsonObject { ["type"] = "number", ["default"] = 40.0 },
+                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["default"] = 16 },
+                        ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 },
+                        ["rhineFeeEurPerM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.08 }
+                    })),
+                Tool("rank_well_dispatch", "Compute exact linearized 3D FEM marginal sensitivity for every active dewatering well (pit-seepage prevented per kWh) to rank wells into Essential, Flexible (EPEX shift), and Curtail/Retire tiers. NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 }
+                    })),
+                Tool("apply_optimal_dispatch", "Run full nonlinear 3D stratified Darcy, 80-gauge RMSE, and 3D slope stability A/B verification of curtailing the lowest-efficiency fraction of dewatering wells (default bottom 20%), optionally applying curtailment to live pumps. NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["curtailFraction"] = new JsonObject { ["type"] = "number", ["default"] = 0.20 },
+                        ["applyToPumps"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["electricityEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 }
+                    })),
+                Tool("set_lake_fill_step", "Scrub the 3D viewport (pit lake surface + 3D shore backfill + 3D Darcy water table) to a specific step index from the last Coupled Lake Fill (40 yr) run.",
+                    Schema(new JsonObject {
+                        ["stepIndex"] = new JsonObject { ["type"] = "integer", ["default"] = 16 },
+                        ["showBackfill"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("simulate_sulfate_transport", "Simulate 40-year sulfate (SO4) and iron (Fe) leaching from spoil dumps into the filling pit lake, Rhine dilution, EU 250 mg/L benchmark, and indicative lime neutralization cost. NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["rhineSulfateMgPerL"] = new JsonObject { ["type"] = "number", ["default"] = 60.0 },
+                        ["spoilSeepSulfateMgPerL"] = new JsonObject { ["type"] = "number", ["default"] = 1400.0 }
+                    })),
+                Tool("optimize_epex_dispatch", "Optimize 24-hour pumping across a German wind+solar EPEX Spot hourly tariff curve using the 3D FEM well-dispatch tiers (Essential flat 24/7, Flexible shifted out of 6 peak hours with 100% volume conserved, Curtail peak-shaved). NON-CERTIFIED.",
+                    Schema(new JsonObject {
+                        ["meanTariffEurPerKWh"] = new JsonObject { ["type"] = "number", ["default"] = 0.14 }
+                    })),
+                Tool("export_well_schedule", "Export active dewatering wells to portable CSV (UTM32 + local coords) and a standard MODFLOW .wel stress-period package.",
+                    Schema(new JsonObject {
+                        ["format"] = new JsonObject { ["type"] = "string", ["default"] = "both" }
+                    })),
+                Tool("import_well_schedule", "Import dewatering wells and pumps from CSV text (local_x/local_y or UTM32 easting/northing, depth, screens, q_m3_per_h) into the live water model.",
+                    Schema(new JsonObject {
+                        ["csv"] = new JsonObject { ["type"] = "string" }
+                    }, "csv")),
+                Tool("inspect_nrw_gauge", "Inspect the nearest loaded NRW OpenHygrisC piezometer pin to (x, y) (or by station name) plus any co-located multi-storey wells (e.g. Schloss Paffendorf Stw 1/5/6).",
+                    Schema(new JsonObject {
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["name"] = new JsonObject { ["type"] = "string" }
                     })),
                 Tool("scan_surface", "Point cloud to surface: simulate a drone scan of the current ground in real UTM coordinates (or read a thinned NRW laser-scan file made by demos/LigniteDesktop/tools/lidar_ground_points.py), then run the surface paths on it (wrap = closed alpha wrap solid on a datum base, dual = 2.5D dual contouring from the points, greedy = Garland-Heckbert TIN, gridtin = error-bounded constrained Delaunay TIN) and compare each volume above the datum with an independent volume of the ground. Returns triangles, seconds, volume, volume vs reference, vertical error against the points, and the area of cells without scan points. With a file the reference is the grid of the scan points themselves (referenceKind says so): the ratios then check the paths against each other, they do not validate against the ground. Stops on stop_simulation. NON-CERTIFIED. At most 250,000 cells (sizeM / cellM squared).",
                     Schema(new JsonObject {
@@ -356,6 +437,7 @@ namespace LigniteDesktop
                         ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 1 },
                         ["paths"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
                         ["file"] = new JsonObject { ["type"] = "string" },
+                        ["nrwLidar"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
                         ["windowEasting"] = new JsonObject { ["type"] = "number" },
                         ["windowNorthing"] = new JsonObject { ["type"] = "number" }
                     })),

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -158,7 +158,16 @@ namespace LigniteDesktop
 
         Vector3 P3(Vector2 p, float lift) => new Vector3(p.X, p.Y, (_store?.SampleHeight(p.X, p.Y) ?? 0f) + lift);
 
-        void Say(string s) => StatusText.Text = s;
+        readonly Queue<string> _recentStatusLog = new Queue<string>(40);
+        string[] SnapshotRecentStatusLog() { lock (_recentStatusLog) return _recentStatusLog.ToArray(); }
+        void Say(string s)
+        {
+            StatusText.Text = s;
+            lock (_recentStatusLog) {
+                if (_recentStatusLog.Count >= 40) _recentStatusLog.Dequeue();
+                _recentStatusLog.Enqueue(s ?? "");
+            }
+        }
 
         // ------------------------------------------------------------------ loading
 
@@ -168,15 +177,19 @@ namespace LigniteDesktop
             await LoadRegionAsync(km);
         }
 
-        async Task LoadRegionAsync(int km)
+        async Task<(bool ok, string error)> LoadRegionAsync(int km)
         {
-            if (_loading || _running) return;
+            if (_loading || _running) return (false, "Busy: terrain loading or simulation is already running.");
             _loading = true;
             LoadNrwBtn.IsEnabled = false;
             try {
-                InstallStore(await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg))));
+                var loaded = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
+                InstallStore(loaded);
+                _ = LoadSurfaceTexturesAsync(loaded);
+                return (true, null);
             } catch (Exception ex) {
                 Say("Fehler: " + ex.Message);
+                return (false, ex.Message);
             } finally {
                 _loading = false;
                 LoadNrwBtn.IsEnabled = true;
@@ -240,8 +253,15 @@ namespace LigniteDesktop
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
+                _osmHambachRings = null; _nrwGauges = null; _lastGaugeCalibration = null;
+                _lastStratifiedDarcy = null; _lastLakeFillReport = null; _lastScanReport = null;
+                _aerialDerivedMaterials = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
+                Viewport.ShowPitLake = false; Viewport.ShowPitLakeBackfill = false; Viewport.ShowSubsidenceMap = false;
+                Viewport.ShowCertifiedSlope = false; Viewport.ShowScanSurface = false;
+                if (LakeFillScrubPanel != null) LakeFillScrubPanel.Visibility = Visibility.Collapsed;
+                if (ShowScanCheck != null) ShowScanCheck.IsChecked = false;
+                if (GwCalibrationText != null) GwCalibrationText.Text = "";
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
                 _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
@@ -258,6 +278,8 @@ namespace LigniteDesktop
         async void Viewport_OnTerrainClicked(Vector3 hit)
         {
             if (_store == null || _running || _loading) return;
+            // Allow clicking any NRW piezometer pin in the 3D scene to inspect observed vs simulated head
+            if ((_mode == Mode.Drive || _mode == Mode.Well) && TryInspectNrwGaugeAtClick(hit)) return;
             var p = new Vector2(hit.X, hit.Y);
             switch (_mode) {
                 case Mode.Drive: await DriveToAsync(p); break;
@@ -682,6 +704,26 @@ namespace LigniteDesktop
                 float screenBotZ = surfZ - (float)Math.Max(w.ScreenTopM + 2.0, w.ScreenBottomM);
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, surfZ + 2f), new Vector3(wp.X, wp.Y, screenTopZ), 1.6f, col));
                 rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, screenTopZ), new Vector3(wp.X, wp.Y, screenBotZ), 3.0f, new Vector3(0.15f, 0.85f, 0.55f)));
+            }
+            var gauges = ui.NrwGauges ?? Array.Empty<GaugePinInfo>();
+            for (int i = 0; i < gauges.Length; ++i) {
+                var g = gauges[i];
+                float gx = (float)g.X, gy = (float)g.Y;
+                float surfZ = store.SampleHeight(Math.Clamp(gx, 0f, (float)store.WidthMetres - 1f), Math.Clamp(gy, 0f, (float)store.HeightMetres - 1f));
+                Vector3 capCol;
+                if (!double.IsFinite(g.ResidualM))
+                    capCol = new Vector3(0.15f, 0.92f, 0.78f); // loaded gauge, not yet solved
+                else if (Math.Abs(g.ResidualM) <= 5.0)
+                    capCol = new Vector3(0.18f, 0.92f, 0.35f); // green: within +/- 5 m
+                else if (Math.Abs(g.ResidualM) <= 15.0)
+                    capCol = new Vector3(0.96f, 0.80f, 0.16f); // amber: within +/- 15 m
+                else if (g.ResidualM < 0.0)
+                    capCol = new Vector3(0.20f, 0.48f, 0.98f); // blue: model head too low
+                else
+                    capCol = new Vector3(0.96f, 0.24f, 0.16f); // red: model head too high
+                float mastH = 85f;
+                rods.Add(new OverlayRod(new Vector3(gx, gy, (float)g.ObservedHeadZ), new Vector3(gx, gy, surfZ + mastH), 3.5f, new Vector3(0.85f, 0.92f, 0.96f)));
+                boxes.Add(new OverlayBox(new Vector3(gx, gy, surfZ + mastH + 14f), new Vector3(26f, 26f, 28f), capCol));
             }
             if (ui.WaterContour == null) return;
             var cyan = new Vector3(0.1f, 0.9f, 0.95f);
@@ -1314,6 +1356,10 @@ namespace LigniteDesktop
             if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
             if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
             if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.Content = UiStrings.Get("TerrainAoShadowCheck");
+            if (TexturesCheck != null) TexturesCheck.Content = UiStrings.Get("TexturesCheck");
+            if (MaterialsCheck != null) MaterialsCheck.Content = UiStrings.Get("MaterialsCheck");
+            if (DeriveMaterialsFromOrthoCheck != null) DeriveMaterialsFromOrthoCheck.Content = UiStrings.Get("DeriveMaterialsFromOrthoCheck");
+            if (ClipOsmCheck != null) ClipOsmCheck.Content = UiStrings.Get("ClipOsmCheck");
             if (CutAtlasCheck != null) CutAtlasCheck.Content = UiStrings.Get("CutAtlasCheck");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
@@ -1332,6 +1378,11 @@ namespace LigniteDesktop
             if (AutoStartBtn != null) AutoStartBtn.Content = UiStrings.Get("AutoStartBtn");
             if (SemiAutoStartBtn != null) SemiAutoStartBtn.Content = UiStrings.Get("SemiAutoStartBtn");
             if (OptimizeCoalBtn != null) OptimizeCoalBtn.Content = UiStrings.Get("OptimizeCoalBtn");
+            if (ScanLidarBtn != null) ScanLidarBtn.Content = UiStrings.Get("ScanLidarBtn");
+            if (ShowScanCheck != null) ShowScanCheck.Content = UiStrings.Get("ShowScanCheck");
+            if (ScanWireCheck != null) ScanWireCheck.Content = UiStrings.Get("ScanWireCheck");
+            if (FocusScanBtn != null) FocusScanBtn.Content = UiStrings.Get("FocusScanBtn");
+            if (ClearScanBtn != null) ClearScanBtn.Content = UiStrings.Get("ClearScanBtn");
             if (AutoStopBtn != null) AutoStopBtn.Content = UiStrings.Get("AutoStopBtn");
             if (ClearZonesBtn != null) ClearZonesBtn.Content = UiStrings.Get("ClearZonesBtn");
             UpdateZoneInfo();
@@ -1415,8 +1466,24 @@ namespace LigniteDesktop
             if (EvaluateLifecycleBtn != null) EvaluateLifecycleBtn.Content = UiStrings.Get("EvalLifecycleBtn");
             if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.Content = UiStrings.Get("EvalCoupledBtn");
             if (ShowPitLakeCheck != null) ShowPitLakeCheck.Content = UiStrings.Get("ShowPitLakeCheck");
+            if (ShowPitLakeBackfillCheck != null) ShowPitLakeBackfillCheck.Content = UiStrings.Get("ShowPitLakeBackfillCheck");
             if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
             if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
+            if (MultiStoreyDarcyCheck != null) MultiStoreyDarcyCheck.Content = UiStrings.Get("MultiStoreyDarcyCheck");
+            if (Post2030ReboundCheck != null) Post2030ReboundCheck.Content = UiStrings.Get("Post2030ReboundCheck");
+            if (ShowNrwGaugesCheck != null) ShowNrwGaugesCheck.Content = UiStrings.Get("ShowNrwGaugesCheck");
+            if (LoadNrwGaugesBtn != null) LoadNrwGaugesBtn.Content = UiStrings.Get("LoadNrwGaugesBtn");
+            if (OsmWellGalleryBtn != null) OsmWellGalleryBtn.Content = UiStrings.Get("OsmWellGalleryBtn");
+            if (RunGwSweepBtn != null) RunGwSweepBtn.Content = UiStrings.Get("RunGwSweepBtn");
+            if (RunHydroEconBtn != null) RunHydroEconBtn.Content = UiStrings.Get("RunHydroEconBtn");
+            if (RunLakeFillBtn != null) RunLakeFillBtn.Content = UiStrings.Get("RunLakeFillBtn");
+            if (RankWellDispatchBtn != null) RankWellDispatchBtn.Content = UiStrings.Get("RankWellDispatchBtn");
+            if (ApplyCurtailBtn != null) ApplyCurtailBtn.Content = UiStrings.Get("ApplyCurtailBtn");
+            if (RunEpexDispatchBtn != null) RunEpexDispatchBtn.Content = UiStrings.Get("RunEpexDispatchBtn");
+            if (RunSulfateTransportBtn != null) RunSulfateTransportBtn.Content = UiStrings.Get("RunSulfateTransportBtn");
+            if (ImportWellsCsvBtn != null) ImportWellsCsvBtn.Content = UiStrings.Get("ImportWellsCsvBtn");
+            if (ExportWellsBtn != null) ExportWellsBtn.Content = UiStrings.Get("ExportWellsBtn");
+            if (ShowLakeFillBackfillCheck != null) ShowLakeFillBackfillCheck.Content = UiStrings.Get("ShowLakeFillBackfillCheck");
 
             if (CertTerrainExpander != null) CertTerrainExpander.Header = UiStrings.Get("CertTerrainExpander");
             if (CertDirLabelText != null) CertDirLabelText.Text = UiStrings.Get("CertDirLabel");
@@ -1640,6 +1707,9 @@ namespace LigniteDesktop
             Viewport.ShowExactCutAtlas = atlasOn;
             System.Threading.Volatile.Write(ref _cutAtlasEnabled, atlasOn);
             if (atlasOn) _simWorker?.RequestOverlayRefresh();
+            Viewport.OrthoPhotoEnabled = TexturesCheck?.IsChecked != false;
+            Viewport.MaterialsEnabled = MaterialsCheck?.IsChecked != false;
+            Viewport.ClipToOsmBoundary = ClipOsmCheck?.IsChecked == true;
         }
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
@@ -1667,6 +1737,159 @@ namespace LigniteDesktop
             if (name == "solve_groundwater_transient") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteTransientDarcyMcpToolAsync(args));
             }
+            if (name == "load_nrw_gauges") {
+                var cal = await await Dispatcher.InvokeAsync(() => LoadNrwGaugesAsync());
+                if (cal == null) return new McpToolResult { Text = "Failed to load NRW gauges.", IsError = true };
+                bool hasSim = cal.Count > 0 && _lastDarcyResult?.HeadM != null;
+                var worst = hasSim
+                    ? cal.Residuals.OrderByDescending(r => Math.Abs(r.ResidualM)).Take(8).Select(r => new {
+                        name = r.Gauge.Name, stockwerk = r.Gauge.Stockwerk,
+                        localX = Math.Round(r.Gauge.LocalX), localY = Math.Round(r.Gauge.LocalY),
+                        filterMidZ = Math.Round(r.Gauge.FilterMidZ, 1),
+                        obsZ = Math.Round(r.Gauge.ObservedHeadZ, 1),
+                        simZ = Math.Round(r.SimulatedHeadZ, 1),
+                        errM = Math.Round(r.ResidualM, 1)
+                    }).ToList()
+                    : null;
+                var paff = hasSim
+                    ? cal.Residuals.Where(r => r.Gauge.Name.IndexOf("Paffendorf", StringComparison.OrdinalIgnoreCase) >= 0)
+                        .OrderBy(r => r.Gauge.Stockwerk, StringComparer.Ordinal).Select(r => new {
+                            name = r.Gauge.Name, stockwerk = r.Gauge.Stockwerk,
+                            filterMidZ = Math.Round(r.Gauge.FilterMidZ, 1),
+                            obsZ = Math.Round(r.Gauge.ObservedHeadZ, 1),
+                            simZ = Math.Round(r.SimulatedHeadZ, 1),
+                            errM = Math.Round(r.ResidualM, 1)
+                        }).ToList()
+                    : null;
+                return new McpToolResult { Text = JsonSerializer.Serialize(new {
+                    count = _nrwGauges?.Count ?? 0,
+                    observedMinZ = cal.ObservedMinZ,
+                    observedMedianZ = cal.ObservedMedianZ,
+                    observedMaxZ = cal.ObservedMaxZ,
+                    outerRimMedianHeadZ = cal.OuterRimMedianHeadZ,
+                    rmseM = hasSim ? cal.RmseM : (double?)null,
+                    maeM = hasSim ? cal.MaeM : (double?)null,
+                    biasM = hasSim ? cal.MeanBiasM : (double?)null,
+                    shallow = hasSim ? cal.Shallow : null,
+                    mid = hasSim ? cal.Mid : null,
+                    deep = hasSim ? cal.Deep : null,
+                    paffendorfStack = paff,
+                    worstGauges = worst
+                }) };
+            }
+            if (name == "generate_rim_well_gallery") {
+                int wc = args["wellCount"]?.GetValue<int>() ?? 20;
+                double qTot = args["totalRateM3PerH"]?.GetValue<double>() ?? 28000.0;
+                var (nW, rate) = await await Dispatcher.InvokeAsync(() => GenerateOsmRimWellGalleryAsync(wc, qTot));
+                return new McpToolResult { Text = JsonSerializer.Serialize(new { wells = nW, totalRateM3PerH = rate, approxMm3PerYr = rate * 8766.0 / 1e6 }) };
+            }
+            if (name == "run_groundwater_sweep") {
+                var rep = await await Dispatcher.InvokeAsync(() => RunGroundwaterSweepAsync());
+                if (rep == null) return new McpToolResult { Text = "Sweep failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "evaluate_hydro_economics") {
+                double elec = args["electricityEurPerKWh"]?.GetValue<double>() ?? 0.14;
+                double rf = args["rhineFeeEurPerM3"]?.GetValue<double>() ?? 0.08;
+                double erfQ = args["erftaueMm3PerYr"]?.GetValue<double>() ?? 90.0;
+                double erfH = args["erftaueLiftM"]?.GetValue<double>() ?? 45.0;
+                double lakeZ = args["pitLakeTargetZ"]?.GetValue<double>() ?? 65.0;
+                var rep = await await Dispatcher.InvokeAsync(() => EvaluateHydroEconomicsAsync(elec, rf, erfQ, erfH, lakeZ));
+                if (rep == null) return new McpToolResult { Text = "Hydro-economics evaluation failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "run_coupled_lake_filling") {
+                double targetZ = args["targetLakeZ"]?.GetValue<double>() ?? 65.0;
+                double rhine = args["rhineInflowMm3PerYr"]?.GetValue<double>() ?? 100.0;
+                double yrs = args["totalYears"]?.GetValue<double>() ?? 40.0;
+                int steps = args["timeSteps"]?.GetValue<int>() ?? 16;
+                double elec = args["electricityEurPerKWh"]?.GetValue<double>() ?? 0.14;
+                double rf = args["rhineFeeEurPerM3"]?.GetValue<double>() ?? 0.08;
+                var rep = await await Dispatcher.InvokeAsync(() => RunCoupledLakeFillingAsync(targetZ, rhine, yrs, steps, elec, rf));
+                if (rep == null) return new McpToolResult { Text = "Coupled lake filling failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "rank_well_dispatch") {
+                double elec = args["electricityEurPerKWh"]?.GetValue<double>() ?? 0.14;
+                var rep = await await Dispatcher.InvokeAsync(() => RankWellDispatchAsync(elec));
+                if (rep == null) return new McpToolResult { Text = "Well dispatch ranking failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "apply_optimal_dispatch") {
+                double frac = args["curtailFraction"]?.GetValue<double>() ?? 0.20;
+                bool apply = args["applyToPumps"]?.GetValue<bool>() ?? false;
+                double elec = args["electricityEurPerKWh"]?.GetValue<double>() ?? 0.14;
+                var rep = await await Dispatcher.InvokeAsync(() => ApplyOptimalDispatchAsync(frac, apply, elec));
+                if (rep == null) return new McpToolResult { Text = "Optimal dispatch A/B failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "set_lake_fill_step") {
+                int idx = args["stepIndex"]?.GetValue<int>() ?? 16;
+                bool? showBf = args["showBackfill"]?.GetValue<bool>();
+                string summary = await Dispatcher.InvokeAsync(() => {
+                    if (_lastLakeFillReport == null || _lastLakeFillReport.Steps.Count == 0) return "No coupled lake filling run yet.";
+                    if (showBf.HasValue && ShowLakeFillBackfillCheck != null) ShowLakeFillBackfillCheck.IsChecked = showBf.Value;
+                    int c = Math.Clamp(idx, 0, _lastLakeFillReport.Steps.Count - 1);
+                    if (LakeFillSlider != null) LakeFillSlider.Value = c;
+                    ApplyLakeFillStepVisual(c);
+                    var s = _lastLakeFillReport.Steps[c];
+                    return $"Set lake fill step {c} (Yr {s.Year:F1}): LakeZ={s.LakeLevelZ:F1}m ({s.FillPercent:F0}%), SteepFs={s.SlopeBishopFs:F2}, ReslopedFs={s.ReslopedBishopFs:F2}";
+                });
+                return new McpToolResult { Text = summary };
+            }
+            if (name == "simulate_sulfate_transport") {
+                double rh = args["rhineSulfateMgPerL"]?.GetValue<double>() ?? 60.0;
+                double sp = args["spoilSeepSulfateMgPerL"]?.GetValue<double>() ?? 1400.0;
+                var rep = await await Dispatcher.InvokeAsync(() => RunSulfateTransportAsync(rh, sp));
+                if (rep == null) return new McpToolResult { Text = "Sulfate transport simulation failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "optimize_epex_dispatch") {
+                double mean = args["meanTariffEurPerKWh"]?.GetValue<double>() ?? 0.14;
+                var rep = await await Dispatcher.InvokeAsync(() => RunEpexDispatchAsync(mean));
+                if (rep == null) return new McpToolResult { Text = "EPEX dispatch optimization failed.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(rep) };
+            }
+            if (name == "export_well_schedule") {
+                string fmt = args["format"]?.GetValue<string>() ?? "both";
+                string payload = await Dispatcher.InvokeAsync(() => {
+                    var w = EnsureWater();
+                    return JsonSerializer.Serialize(new {
+                        wellCount = w.Wells.Count,
+                        csv = (fmt == "csv" || fmt == "both") ? NrwGroundwaterCalibration.ExportWellsToCsv(_store, w) : null,
+                        modflowWel = (fmt == "wel" || fmt == "both") ? NrwGroundwaterCalibration.ExportModflowWelPackage(_store, w) : null
+                    });
+                });
+                return new McpToolResult { Text = payload };
+            }
+            if (name == "import_well_schedule") {
+                string csv = args["csv"]?.GetValue<string>() ?? "";
+                if (csv.Length > 2 * 1024 * 1024)
+                    return new McpToolResult { Text = "CSV payload exceeds 2 MB safety limit.", IsError = true };
+                var (loaded, cnt, trunc, skip) = await Dispatcher.InvokeAsync(() => {
+                    if (_store == null) return (false, 0, 0, 0);
+                    int c = ImportWellScheduleCsv(csv, out int tr, out int sk);
+                    return (true, c, tr, sk);
+                });
+                if (!loaded) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                return new McpToolResult { Text = JsonSerializer.Serialize(new { importedWells = cnt, truncatedWells = trunc, skippedRows = skip }) };
+            }
+            if (name == "inspect_nrw_gauge") {
+                string qName = args["name"]?.GetValue<string>();
+                double? qx = args["x"]?.GetValue<double>();
+                double? qy = args["y"]?.GetValue<double>();
+                string payload = await Dispatcher.InvokeAsync(() => {
+                    if (_nrwGauges == null || _nrwGauges.Count == 0) return JsonSerializer.Serialize(new { count = 0, gauges = Array.Empty<InspectedGaugeInfo>() });
+                    double tx = qx ?? 0.0, ty = qy ?? 0.0;
+                    if (!string.IsNullOrWhiteSpace(qName)) {
+                        var hitG = _nrwGauges.FirstOrDefault(g => g.Name.IndexOf(qName, StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (hitG != null) { tx = hitG.LocalX; ty = hitG.LocalY; }
+                    }
+                    var list = NrwGroundwaterCalibration.InspectNearestGauge(_store, _lastDarcyResult, _lastStratifiedDarcy, _nrwGauges, tx, ty, maxDistM: 1000.0);
+                    return JsonSerializer.Serialize(new { count = list.Count, gauges = list });
+                });
+                return new McpToolResult { Text = payload };
+            }
             if (name == "evaluate_slope_stability") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteSlopeMcpToolAsync(args));
             }
@@ -1681,6 +1904,16 @@ namespace LigniteDesktop
             }
             if (name == "scan_surface") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteScanMcpToolAsync(args));
+            }
+            if (name == "load_hambach") {
+                int km = args["km"]?.GetValue<int>() ?? 6;
+                if (km != 6 && km != 10 && km != 20) km = 6;
+                var (ok, err) = await await Dispatcher.InvokeAsync(async () => {
+                    if (RegionCombo != null) RegionCombo.SelectedIndex = km == 20 ? 2 : km == 10 ? 1 : 0;
+                    return await LoadRegionAsync(km);
+                });
+                if (!ok) return new McpToolResult { Text = "Failed to load Hambach region: " + (err ?? "unknown error"), IsError = true };
+                return new McpToolResult { Text = $"Loaded Hambach {km}x{km} km region." };
             }
             if (name == "reconcile_survey") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteSurveyMcpToolAsync());
@@ -1704,10 +1937,38 @@ namespace LigniteDesktop
                 return new McpToolResult { Text = $"Captured {png.Length} bytes PNG", PngBytes = png };
             }
             if (name == "set_view_mode") {
-                int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
-                Viewport.ViewMode = mode;
-                if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
-                return new McpToolResult { Text = $"ViewMode set to {mode}" };
+                if (args["mode"] != null) {
+                    int mode = Math.Clamp(args["mode"].GetValue<int>(), 0, 4);
+                    Viewport.ViewMode = mode;
+                    if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
+                }
+                if (args["texturesEnabled"] != null) {
+                    bool texOn = args["texturesEnabled"].GetValue<bool>();
+                    Viewport.TexturesEnabled = texOn;
+                    if (TexturesCheck != null) TexturesCheck.IsChecked = texOn;
+                    if (MaterialsCheck != null) MaterialsCheck.IsChecked = texOn;
+                }
+                if (args["orthoPhotoEnabled"] != null) {
+                    bool orthoOn = args["orthoPhotoEnabled"].GetValue<bool>();
+                    Viewport.OrthoPhotoEnabled = orthoOn;
+                    if (TexturesCheck != null) TexturesCheck.IsChecked = orthoOn;
+                }
+                if (args["materialsEnabled"] != null) {
+                    bool matOn = args["materialsEnabled"].GetValue<bool>();
+                    Viewport.MaterialsEnabled = matOn;
+                    if (MaterialsCheck != null) MaterialsCheck.IsChecked = matOn;
+                }
+                if (args["aerialDerivedMaterials"] != null) {
+                    bool useAerial = args["aerialDerivedMaterials"].GetValue<bool>();
+                    if (DeriveMaterialsFromOrthoCheck != null) DeriveMaterialsFromOrthoCheck.IsChecked = useAerial;
+                    ApplySelectedMaterialSource();
+                }
+                if (args["clipToOsm"] != null) {
+                    bool clipOsm = args["clipToOsm"].GetValue<bool>();
+                    Viewport.ClipToOsmBoundary = clipOsm;
+                    if (ClipOsmCheck != null) ClipOsmCheck.IsChecked = clipOsm;
+                }
+                return new McpToolResult { Text = $"ViewMode={Viewport.ViewMode}, OrthoPhoto={Viewport.OrthoPhotoEnabled}, Materials={Viewport.MaterialsEnabled}, AerialDerivedMaterials={Viewport.AerialDerivedMaterials}, ClipToOsm={Viewport.ClipToOsmBoundary}" };
             }
             using (AcquireSimExclusive()) {
                 return ExecuteMcpToolExclusive(name, args);
@@ -1726,6 +1987,9 @@ namespace LigniteDesktop
                         zRef = _store?.ZRef ?? 0,
                         autoModeActive = _auto.IsActive,
                         viewMode = Viewport.ViewMode,
+                        texturesEnabled = Viewport.TexturesEnabled,
+                        statusText = StatusText?.Text ?? "",
+                        recentStatusLog = SnapshotRecentStatusLog(),
                         workerError = _simWorker?.LastError,
                         workerErrorCount = _simWorker?.ErrorCount ?? 0,
                         effectiveTimeScale = _simWorker?.LastEffectiveTimeScale ?? _requestedTimeScale,
@@ -1843,6 +2107,33 @@ namespace LigniteDesktop
                         }
                     }
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { stepM, count = samples.Count, samples }) };
+                }
+
+                case "set_visual_options": {
+                    if (args["terrainShadowsAndAo"] != null) {
+                        bool v = args["terrainShadowsAndAo"].GetValue<bool>();
+                        Viewport.EnableTerrainShadowsAndAo = v;
+                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = v;
+                    }
+                    if (args["showExactCutAtlas"] != null) {
+                        bool v = args["showExactCutAtlas"].GetValue<bool>();
+                        Viewport.ShowExactCutAtlas = v;
+                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = v;
+                    }
+                    if (args["maximize"]?.GetValue<bool>() == true)
+                        WindowState = WindowState.Maximized;
+                    if (args["timeScale"] != null) {
+                        float ts = Math.Clamp(args["timeScale"].GetValue<float>(), 1f, 3000f);
+                        Viewport.TimeScale = ts;
+                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(ts, TimeSlider.Minimum, TimeSlider.Maximum);
+                    }
+                    return new McpToolResult {
+                        Text = JsonSerializer.Serialize(new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            timeScale = Viewport.TimeScale
+                        })
+                    };
                 }
 
                 case "set_view_mode": {

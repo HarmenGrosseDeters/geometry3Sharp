@@ -51,16 +51,44 @@ def summary(paths, mitered=()):
         c = Counter(r["verdict"] for r in x)
         brk = sum(c[v] for v in BROKEN)
         den = max(1, len(x) - c["empty"])
-        ms = [r["ms"] for r in x if "ms" in r]
-        tr = [r["res_tris"] for r in x if "res_tris" in r]
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
+        tr = [r["res_tris"] for r in x if r.get("res_tris") is not None]
         bd = [r["band_deviation_over_d"] for r in x if r.get("band_deviation_over_d") is not None]      # (null: not finite)
+        ref = c["refused"] + c["repair-failed"]
         p = lambda n: f"{100 * n / den:.1f}"
-        print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {c['defect']} | {c['refused-input']} | {c['refused']} | {brk} | "
-              f"{p(c['ok'])} | {p(c['defect'])} | {p(c['refused-input'])} | {p(c['refused'])} | {p(brk)} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} | {pct(tr, .5):.0f} | {pct(bd, .5):.3f} |")
-    unknown = [r for r in rs if r["verdict"] not in OK + BROKEN + ("defect", "refused-input", "refused")]
+        print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {c['defect']} | {c['refused-input']} | {ref} | {brk} | "
+              f"{p(c['ok'])} | {p(c['defect'])} | {p(c['refused-input'])} | {p(ref)} | {p(brk)} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} | {pct(tr, .5):.0f} | {pct(bd, .5):.3f} |")
+    print("\n### Census pass-line metrics (#3134; non-refused % incl. broken/wrong, reported, not gated)\n")
+    print("| mode | fraction | non-refused % | band-certified % of Success | >= 20 s | max ms | repair-failed |")
+    print("|---|---|---|---|---|---|---|")
+    for (m, f), x in sorted(g.items()):
+        c = Counter(r["verdict"] for r in x)
+        non_empty = len(x) - c["empty"]
+        if non_empty > 0:
+            non_ref = non_empty - c["refused"] - c["refused-input"] - c["repair-failed"]
+            non_ref_pct = f"{100 * non_ref / non_empty:.1f}"
+        else:
+            non_ref_pct = "-"
+        succ = [r for r in x if r.get("status") == "Success"]
+        cert = sum(1 for r in succ if r.get("band_certified") is True)
+        cert_pct = f"{100 * cert / len(succ):.1f}" if succ else "-"
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
+        slow = sum(1 for r in x if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout")
+        max_ms = f"{max(ms):.0f}" if ms else "0"
+        print(f"| {m} | {f} | {non_ref_pct} | {cert_pct} | {slow} | {max_ms} | {c['repair-failed']} |")
+    unknown = [r for r in rs if r["verdict"] not in OK + BROKEN + ("defect", "refused-input", "refused", "repair-failed")]
     if unknown:
         print(f"\n{len(unknown)} rows with an unknown verdict: {Counter(r['verdict'] for r in unknown)}")
     bad = [r for r in rs if r["verdict"] not in OK]
+    slow_rows = [r for r in rs if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout"]
+    if slow_rows:
+        print("\n### Cases >= 20 s (CLAUDE.md time rule)\n")
+        print("| id | tris | mode | fraction | verdict | ms | rep_repair_ms |")
+        print("|---|---|---|---|---|---|---|")
+        for r in sorted(slow_rows, key=lambda r: -(r.get("ms") or r.get("rep_repair_ms") or (r.get("timeout_s") or 0) * 1000)):
+            ms_cell = "" if r.get("ms") is None else r["ms"]
+            rep_cell = "" if r.get("rep_repair_ms") is None else r["rep_repair_ms"]
+            print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {r['verdict']} | {ms_cell} | {rep_cell} |")
     print("\n### Classes of the cases that are not ok\n")
     print("| mode | class | cases |")
     print("|---|---|---|")

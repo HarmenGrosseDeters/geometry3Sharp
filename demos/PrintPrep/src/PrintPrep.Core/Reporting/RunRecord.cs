@@ -7,6 +7,8 @@ public static class CheckStatus
 {
     public const string Pass = "Pass";
     public const string Uncertified = "Uncertified";
+    /// <summary>All stages pass, but only with a fraction of the requested wall (the part is thinner than twice the wall, #3126).</summary>
+    public const string PassReducedWall = "Pass:ReducedWall";
     public const string Fail = "Fail";
     public const string Skip = "Skip";
     public const string RefusedTooThin = "Refused:TooThin";
