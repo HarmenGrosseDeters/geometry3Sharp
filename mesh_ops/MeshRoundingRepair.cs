@@ -1312,7 +1312,7 @@ namespace g3
                     }
                 }
             }
-            PrQueries = PrHits = PrTests = 0; PrPath = localNonExactTids != null ? "local" : "full"; PrNonExact = localNonExactTids != null ? localNonExactTids.Count : -1;
+            PrAllTreeMs = 0; PrTreeBuilds = 0; PrQueries = PrHits = PrTests = 0; PrPath = localNonExactTids != null ? "local" : "full"; PrNonExact = localNonExactTids != null ? localNonExactTids.Count : -1;
             var prSw = System.Diagnostics.Stopwatch.StartNew();
             if (localNonExactTids == null)
                 rebuild_tree();
@@ -1750,6 +1750,12 @@ namespace g3
 
         [MethodImpl(JitHints.Optimize)]
         void rebuild_tree()
+        {
+            var prT = System.Diagnostics.Stopwatch.StartNew();
+            try { rebuild_tree_inner(); } finally { PrAllTreeMs += prT.Elapsed.TotalMilliseconds; PrTreeBuilds++; }
+        }
+        internal double PrAllTreeMs; internal int PrTreeBuilds;
+        void rebuild_tree_inner()
         {
             treeTids = new List<int>(Mesh.TriangleCount);
             foreach (int tid in Mesh.TriangleIndices())

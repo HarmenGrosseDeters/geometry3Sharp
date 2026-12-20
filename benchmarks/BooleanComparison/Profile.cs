@@ -255,7 +255,7 @@ static class Profile
                             + " tree_ms=" + (prLast?.PrTreeMs ?? -1).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                             + " first_ms=" + (prLast?.PrFirstMs ?? -1).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
                             + " queries=" + (prLast?.PrQueries ?? -1) + " hits=" + (prLast?.PrHits ?? -1) + " tests=" + (prLast?.PrTests ?? -1)
-                            + " apart=" + (prLast?.AxisApartPairs ?? -1) + " search_med_ms=" + prMed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+                            + " apart=" + (prLast?.AxisApartPairs ?? -1) + " search_med_ms=" + prMed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " d0=" + (prLast?.InitialDegenerate ?? -1) + " i0=" + (prLast?.InitialIntersections ?? -1) + " edits=" + (prLast != null ? prLast.Collapses + prLast.Flips + prLast.Moves + prLast.Zips : -1) + " tree_builds=" + (prLast?.PrTreeBuilds ?? -1) + " all_tree_ms=" + (prLast?.PrAllTreeMs ?? -1).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " full_searches=" + (prLast?.FullPairSearches ?? -1));
                     }
                 }
             }
