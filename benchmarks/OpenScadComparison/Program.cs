@@ -28,26 +28,64 @@ namespace OpenScadComparison
             if (args[0] == "--selftest") return CanaryAndSelfTest.RunSelfTest();
 
             if (args[0] == "--compare" && args.Length >= 3) {
-                string jsonOut = GetOpt(args, "--json");
+                if (!TryGetOpt(args, 3, "--json", out string jsonOut, out string err)) {
+                    Console.Error.WriteLine(err);
+                    return 2;
+                }
+                if (!File.Exists(args[1]) || !File.Exists(args[2])) {
+                    Console.Error.WriteLine("Comparison mesh file not found.");
+                    return 2;
+                }
                 DMesh3 a = ReadMesh(args[1]);
                 DMesh3 b = ReadMesh(args[2]);
-                JsonObject report = CompareMeshes(a, b);
+                JsonObject report = CompareMeshes(a, b, CancellationToken.None);
                 EmitJson(report, jsonOut);
                 return 0;
             }
 
             if (args[0] == "--eval" && args.Length >= 2) {
                 string csgPath = args[1];
-                string leavesDir = GetOpt(args, "--leaves");
-                string baseDir = GetOpt(args, "--base");
-                string outMesh = GetOpt(args, "--output");
-                string compareRef = GetOpt(args, "--compare");
-                string jsonOut = GetOpt(args, "--json");
-                int fn = int.TryParse(GetOpt(args, "--fn"), out int f) && f >= 3 ? f : CsgEvaluator.DefaultSlices;
-                int timeoutMs = int.TryParse(GetOpt(args, "--timeout-ms"), out int t) && t >= 0 ? t : 120_000;
+                string leavesDir = null, baseDir = null, outMesh = null, compareRef = null, jsonOut = null;
+                int fn = CsgEvaluator.DefaultSlices;
+                int timeoutMs = 120_000;
+
+                for (int i = 2; i < args.Length; ++i) {
+                    string flag = args[i];
+                    if (i + 1 >= args.Length) {
+                        Console.Error.WriteLine($"Missing value for option '{flag}'.");
+                        return 2;
+                    }
+                    string val = args[++i];
+                    switch (flag) {
+                        case "--leaves": leavesDir = val; break;
+                        case "--base": baseDir = val; break;
+                        case "--output": outMesh = val; break;
+                        case "--compare": compareRef = val; break;
+                        case "--json": jsonOut = val; break;
+                        case "--fn":
+                            if (!int.TryParse(val, out fn) || fn < 3 || fn > CsgEvaluator.MaxFn) {
+                                Console.Error.WriteLine($"Invalid '--fn' value '{val}' (must be integer in 3..{CsgEvaluator.MaxFn}).");
+                                return 2;
+                            }
+                            break;
+                        case "--timeout-ms":
+                            if (!int.TryParse(val, out timeoutMs) || timeoutMs < 0) {
+                                Console.Error.WriteLine($"Invalid '--timeout-ms' value '{val}' (must be integer >= 0).");
+                                return 2;
+                            }
+                            break;
+                        default:
+                            Console.Error.WriteLine($"Unknown option '{flag}'.");
+                            return 2;
+                    }
+                }
 
                 if (!File.Exists(csgPath)) {
                     Console.Error.WriteLine("CSG file not found.");
+                    return 2;
+                }
+                if (compareRef != null && !File.Exists(compareRef)) {
+                    Console.Error.WriteLine("Comparison reference mesh file not found.");
                     return 2;
                 }
 
@@ -100,9 +138,16 @@ namespace OpenScadComparison
                 if (outMesh != null && r.Status == EvalStatus.Ok && r.Mesh != null)
                     StandardMeshWriter.WriteMesh(outMesh, r.Mesh, WriteOptions.Defaults);
 
-                if (compareRef != null && r.Status == EvalStatus.Ok && r.Mesh != null && File.Exists(compareRef)) {
-                    DMesh3 refMesh = ReadMesh(compareRef);
-                    j["comparison"] = CompareMeshes(r.Mesh, refMesh);
+                if (compareRef != null && r.Status == EvalStatus.Ok && r.Mesh != null) {
+                    try {
+                        DMesh3 refMesh = ReadMesh(compareRef);
+                        j["comparison"] = CompareMeshes(r.Mesh, refMesh, cts.Token);
+                    } catch (OperationCanceledException) {
+                        j["status"] = "cancelled";
+                        j["message"] = "comparison cancelled";
+                        EmitJson(j, jsonOut);
+                        return 1;
+                    }
                 }
 
                 EmitJson(j, jsonOut);
@@ -113,26 +158,32 @@ namespace OpenScadComparison
             return 2;
         }
 
-        static JsonObject CompareMeshes(DMesh3 g3Mesh, DMesh3 refMesh)
+        static JsonObject CompareMeshes(DMesh3 g3Mesh, DMesh3 refMesh, CancellationToken cancel)
         {
+            cancel.ThrowIfCancellationRequested();
             string g3Reason = MeshRobustRepair.NotCleanReason(g3Mesh, true);
+            cancel.ThrowIfCancellationRequested();
             string refReason = MeshRobustRepair.NotCleanReason(refMesh, true);
+            cancel.ThrowIfCancellationRequested();
 
             double g3Vol = CenteredVolume(g3Mesh);
             double refVol = CenteredVolume(refMesh);
             double volRelDiff = double.IsFinite(g3Vol) && double.IsFinite(refVol)
-                ? Math.Abs(g3Vol - refVol) / Math.Max(Math.Abs(refVol), 1e-12)
+                ? (refVol != 0.0 ? Math.Abs(g3Vol - refVol) / Math.Abs(refVol) : (g3Vol == 0.0 ? 0.0 : double.NaN))
                 : double.NaN;
 
             double hLower = double.NaN, hUpper = double.NaN;
             bool hConverged = false;
             if (g3Mesh.TriangleCount > 0 && refMesh.TriangleCount > 0) {
-                var h = new MeshHausdorffDistance(g3Mesh, refMesh);
+                var h = new MeshHausdorffDistance(g3Mesh, refMesh) {
+                    CancelF = () => cancel.IsCancellationRequested,
+                };
                 if (h.Compute()) {
                     hLower = h.LowerBound;
                     hUpper = h.UpperBound;
                     hConverged = h.Converged;
                 }
+                cancel.ThrowIfCancellationRequested();
             }
 
             return new JsonObject {
@@ -175,13 +226,22 @@ namespace OpenScadComparison
             return combined;
         }
 
-        static string GetOpt(string[] args, string flag)
+        static bool TryGetOpt(string[] args, int startIdx, string flag, out string value, out string error)
         {
-            for (int i = 0; i + 1 < args.Length; ++i) {
-                if (args[i] == flag)
-                    return args[i + 1];
+            value = null;
+            error = null;
+            for (int i = startIdx; i < args.Length; ++i) {
+                if (args[i] != flag) {
+                    error = $"Unknown option '{args[i]}'.";
+                    return false;
+                }
+                if (i + 1 >= args.Length) {
+                    error = $"Missing value for option '{flag}'.";
+                    return false;
+                }
+                value = args[++i];
             }
-            return null;
+            return true;
         }
 
         static JsonNode Num(double d) => double.IsFinite(d) ? JsonValue.Create(d) : null;

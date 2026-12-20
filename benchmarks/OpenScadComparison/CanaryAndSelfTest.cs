@@ -142,34 +142,53 @@ difference() {{
                 Check("singular_multmatrix_rejected", r.Status == EvalStatus.Failed, $"status={r.Status} msg={r.Message}");
             }
 
-            // 12. 2^k scale invariance on difference
+            // 12. 2^k scale invariance across difference, minkowski, offset, linear_extrude, and rotate_extrude
             {
-                double baseRelVol = double.NaN;
-                int baseTris = -1;
+                string[] templates = {
+                    "difference() { cube([{s},{s},{s}], center=true); cylinder(h={h2}, r={r}, center=true, $fn=32); }",
+                    "minkowski() { cube([{s},{s},{s}], center=false); cube([{r},{r},{r}], center=false); }",
+                    "linear_extrude(height={s}) { offset(delta={r}) { square([{s},{s}], center=true); } }",
+                    "rotate_extrude($fn=24) { multmatrix([[1,0,0,{s}],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) { square([{r},{s}]); } }",
+                };
                 bool invOk = true;
-                foreach (int k in new[] { -10, -3, 0, 3, 10 }) {
-                    double s = Math.Pow(2.0, k);
-                    string sStr = s.ToString("R", CultureInfo.InvariantCulture);
-                    string hStr = (2.0 * s).ToString("R", CultureInfo.InvariantCulture);
-                    string rStr = (0.25 * s).ToString("R", CultureInfo.InvariantCulture);
-                    string csg = $"difference() {{ cube([{sStr},{sStr},{sStr}], center=true); cylinder(h={hStr}, r={rStr}, center=true, $fn=32); }}";
-                    EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
-                    double normVol = r.Volume / (s * s * s);
-                    if (double.IsNaN(baseRelVol)) { baseRelVol = normVol; baseTris = r.Triangles; }
-                    else if (r.Status != EvalStatus.Ok || !r.Clean || r.Triangles != baseTris || Math.Abs(normVol - baseRelVol) > 1e-12) {
-                        invOk = false;
-                        break;
+                string invDetail = "";
+                for (int ti = 0; ti < templates.Length && invOk; ++ti) {
+                    double baseRelVol = double.NaN;
+                    int baseTris = -1;
+                    foreach (int k in new[] { -10, -3, 0, 3, 10 }) {
+                        double s = Math.Pow(2.0, k);
+                        string sStr = s.ToString("R", CultureInfo.InvariantCulture);
+                        string hStr = (2.0 * s).ToString("R", CultureInfo.InvariantCulture);
+                        string rStr = (0.25 * s).ToString("R", CultureInfo.InvariantCulture);
+                        string csg = templates[ti].Replace("{s}", sStr).Replace("{h2}", hStr).Replace("{r}", rStr);
+                        EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                        double normVol = r.Volume / (s * s * s);
+                        if (double.IsNaN(baseRelVol)) { baseRelVol = normVol; baseTris = r.Triangles; }
+                        else if (r.Status != EvalStatus.Ok || !r.Clean || r.Triangles != baseTris || Math.Abs(normVol - baseRelVol) / Math.Abs(baseRelVol) > 1e-6) {
+                            invOk = false;
+                            invDetail = $"tpl={ti} k={k} status={r.Status} clean={r.Clean} tris={r.Triangles}/{baseTris} normVol={normVol}/{baseRelVol}";
+                            break;
+                        }
                     }
                 }
-                Check("scale_invariance_2k", invOk, $"baseTris={baseTris} normVol={baseRelVol}");
+                Check("scale_invariance_2k", invOk, invDetail == "" ? "4 ops x 5 scales" : invDetail);
             }
 
-            // 13. Determinism
+            // 13. Determinism (exact vertex and triangle equality)
             {
                 string csg = "difference() { cube([20,20,20], center=true); cylinder(h=30, r=5, center=true, $fn=48); }";
                 EvalResult r1 = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
                 EvalResult r2 = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
-                Check("determinism", r1.Status == r2.Status && r1.Triangles == r2.Triangles && r1.Vertices == r2.Vertices && r1.Volume == r2.Volume, $"tris={r1.Triangles} vol={r1.Volume}");
+                bool exactEq = r1.Status == r2.Status && r1.Triangles == r2.Triangles && r1.Vertices == r2.Vertices && r1.Volume == r2.Volume;
+                if (exactEq && r1.Mesh != null && r2.Mesh != null) {
+                    foreach (int vid in r1.Mesh.VertexIndices()) {
+                        if (r1.Mesh.GetVertex(vid) != r2.Mesh.GetVertex(vid)) { exactEq = false; break; }
+                    }
+                    foreach (int tid in r1.Mesh.TriangleIndices()) {
+                        if (r1.Mesh.GetTriangle(tid) != r2.Mesh.GetTriangle(tid)) { exactEq = false; break; }
+                    }
+                }
+                Check("determinism", exactEq, $"tris={r1.Triangles} vol={r1.Volume}");
             }
 
             // 14. linear_extrude straight square
@@ -250,6 +269,95 @@ difference() {{
                 string csg = "rotate_extrude($fn=16) { square([4, 2], center=true); }";
                 EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
                 Check("rotate_extrude_negative_x_unsupported", r.Status == EvalStatus.Unsupported && r.UnsupportedCounts.ContainsKey("rotate_extrude_negative_x"), $"status={r.Status} msg={r.Message}");
+            }
+
+            // 23. F1: translated minkowski applies translation once (not k times)
+            {
+                string csg = "multmatrix([[1,0,0,10],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) { minkowski() { cube([2, 2, 2], center = false); cube([1, 1, 1], center = false); } }";
+                EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                AxisAlignedBox3d bb = r.Mesh != null ? MeshRepairMetrics.TriangleBounds(r.Mesh) : AxisAlignedBox3d.Zero;
+                Check("minkowski_translated_bounds",
+                    r.Status == EvalStatus.Ok && r.Clean && Math.Abs(r.Volume - 27.0) < 1e-9
+                    && Math.Abs(bb.Min.x - 10.0) < 1e-9 && Math.Abs(bb.Max.x - 13.0) < 1e-9,
+                    $"status={r.Status} vol={r.Volume} minX={bb.Min.x} maxX={bb.Max.x}");
+            }
+
+            // 24. F2.1: offset(r = undef, delta = 2, chamfer = false) still offsets square(4) to 8x8
+            {
+                string csg = "linear_extrude(height=1) { offset(r = undef, delta = 2, chamfer = false) { square([4, 4], center=true); } }";
+                EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                Check("offset_r_undef_uses_delta", r.Status == EvalStatus.Ok && r.Clean && Math.Abs(r.Volume - 64.0) < 1e-6, $"status={r.Status} vol={r.Volume}");
+            }
+
+            // 25. F2.2: scale([2,2,1]) offset(delta=1) square(10) -> offset local 12x12 then scale -> 24x24x1 = 576 (not 22x22 = 484)
+            {
+                string csg = "linear_extrude(height=1) { multmatrix([[2,0,0,0],[0,2,0,0],[0,0,1,0],[0,0,0,1]]) { offset(delta = 1) { square([10, 10], center=true); } } }";
+                EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                Check("offset_local_before_multmatrix", r.Status == EvalStatus.Ok && r.Clean && Math.Abs(r.Volume - 576.0) < 1e-4, $"status={r.Status} vol={r.Volume}");
+            }
+
+            // 26. F2.1: cylinder(d=undef, r=2) and polyhedron(faces=undef, triangles=...) work cleanly
+            {
+                string csgCyl = "cylinder(h=5, d=undef, r=2, $fn=32);";
+                double expected = 0.5 * 32 * 4.0 * Math.Sin(2.0 * Math.PI / 32) * 5.0;
+                EvalResult rc = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csgCyl));
+                string csgPoly = "polyhedron(points=[[0,0,0],[1,0,0],[0,1,0],[0,0,1]], faces=undef, triangles=[[0,1,2],[0,3,1],[1,3,2],[2,3,0]]);";
+                EvalResult rp = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csgPoly));
+                Check("undef_fallback_cylinder_polyhedron",
+                    rc.Status == EvalStatus.Ok && Math.Abs(rc.Volume - expected) / expected < 1e-6
+                    && rp.Status == EvalStatus.Ok && Math.Abs(rp.Volume - (1.0 / 6.0)) < 1e-12,
+                    $"cyl={rc.Status}/{rc.Volume} poly={rp.Status}/{rp.Volume}");
+            }
+
+            // 27. F3.1 & F3.4: short-circuited intersection does not desync leaf IDs, and missing leaf fails closed
+            {
+                string tmpDir = Path.Combine(Path.GetTempPath(), "g3_csg_leaf_sync_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tmpDir);
+                try {
+                    // Pre-order leaves: leaf_0=1x1x1, leaf_1=1x1x1 (difference is empty -> intersection short-circuits leaf_2!),
+                    // leaf_2=9x9x9 (decoy if desynced), leaf_3=3x4x5 (volume 60).
+                    StandardMeshWriter.WriteMesh(Path.Combine(tmpDir, "leaf_0.g3mesh"), CsgEvaluator.MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)), WriteOptions.Defaults);
+                    StandardMeshWriter.WriteMesh(Path.Combine(tmpDir, "leaf_1.g3mesh"), CsgEvaluator.MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)), WriteOptions.Defaults);
+                    StandardMeshWriter.WriteMesh(Path.Combine(tmpDir, "leaf_2.g3mesh"), CsgEvaluator.MakeBox(Vector3d.Zero, new Vector3d(9, 9, 9)), WriteOptions.Defaults);
+                    StandardMeshWriter.WriteMesh(Path.Combine(tmpDir, "leaf_3.g3mesh"), CsgEvaluator.MakeBox(Vector3d.Zero, new Vector3d(3, 4, 5)), WriteOptions.Defaults);
+                    string csg = "union() { intersection() { difference() { cube([1,1,1]); cube([1,1,1]); } cube([1,1,1]); } cube([2,2,2]); }";
+                    EvalResult r = new CsgEvaluator { LeafDirectory = tmpDir }.Evaluate(CsgParser.ParseAll(csg));
+                    bool okSync = r.Status == EvalStatus.Ok && Math.Abs(r.Volume - 60.0) < 1e-9;
+
+                    // Remove leaf_3 -> must fail closed (never silently fall back to procedural cube([2,2,2])!)
+                    File.Delete(Path.Combine(tmpDir, "leaf_3.g3mesh"));
+                    EvalResult rMiss = new CsgEvaluator { LeafDirectory = tmpDir }.Evaluate(CsgParser.ParseAll(csg));
+                    Check("leaf_sync_and_missing_fail_closed",
+                        okSync && rMiss.Status == EvalStatus.Failed && rMiss.MissingLeaves == 1,
+                        $"sync={r.Status}/{r.Volume} miss={rMiss.Status}/{rMiss.MissingLeaves}");
+                } finally {
+                    Directory.Delete(tmpDir, recursive: true);
+                }
+            }
+
+            // 28. F5.1: small-scale rotate_extrude (2^-45) does not collapse onto Z-axis
+            {
+                double s = Math.Pow(2.0, -45);
+                string sStr = s.ToString("R", CultureInfo.InvariantCulture);
+                string csg = $"rotate_extrude($fn=24) {{ multmatrix([[1,0,0,{sStr}],[0,1,0,0],[0,0,1,0],[0,0,0,1]]) {{ square([{sStr},{sStr}]); }} }}";
+                EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                Check("rotate_extrude_tiny_scale_2m45", r.Status == EvalStatus.Ok && r.Clean && r.Volume > 0.0, $"status={r.Status} clean={r.Clean} vol={r.Volume:E3}");
+            }
+
+            // 29. F5.2 & F5.3: non-finite dimensions and excessive $fn rejected cleanly
+            {
+                EvalResult rFn = new CsgEvaluator().Evaluate(CsgParser.ParseAll("sphere(r=1, $fn=1000000000);"));
+                DMesh3 rNan = CsgEvaluator.MakeCylinderZ(double.NaN, 1, 1, 16, false);
+                Check("bounds_and_fn_cap_guards", rFn.Status == EvalStatus.Failed && rNan == null, $"fnStatus={rFn.Status} nanCylNull={rNan == null}");
+            }
+
+            // 30. F5.4: concave L-shaped polyhedron prism (ear clipping gives exact volume 3.0)
+            {
+                string csg = "polyhedron(" +
+                    "points=[[0,0,0],[2,0,0],[2,1,0],[1,1,0],[1,2,0],[0,2,0],[0,0,1],[2,0,1],[2,1,1],[1,1,1],[1,2,1],[0,2,1]]," +
+                    "faces=[[0,1,2,3,4,5],[11,10,9,8,7,6],[0,6,7,1],[1,7,8,2],[2,8,9,3],[3,9,10,4],[4,10,11,5],[5,11,6,0]]);";
+                EvalResult r = new CsgEvaluator().Evaluate(CsgParser.ParseAll(csg));
+                Check("polyhedron_concave_l_prism", r.Status == EvalStatus.Ok && r.Clean && Math.Abs(r.Volume - 3.0) < 1e-9, $"status={r.Status} clean={r.Clean} reason={r.NotCleanReason} vol={r.Volume} msg={r.Message}");
             }
 
             Console.WriteLine($"SELFTEST OVERALL: {(failures.Count == 0 ? "PASS" : $"FAIL ({failures.Count})")}");

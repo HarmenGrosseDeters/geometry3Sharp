@@ -61,6 +61,8 @@ namespace OpenScadComparison
     {
         public const int MaxMinkowskiPoints = 250_000;
         public const int DefaultSlices = 32;
+        public const int MaxFn = 4096;
+        public const int MaxSlices = 4096;
 
         static readonly HashSet<string> SupportedContainers = new HashSet<string>(StringComparer.Ordinal) {
             "group", "union", "difference", "intersection", "hull", "minkowski", "multmatrix",
@@ -77,13 +79,13 @@ namespace OpenScadComparison
         public bool SafeRounding = true;
         public CancellationToken Cancellation = CancellationToken.None;
 
-        int nextLeafIndex;
+        Dictionary<CsgNode, int> leafIds;
         EvalResult current;
 
         public EvalResult Evaluate(IReadOnlyList<CsgNode> roots)
         {
             var sw = Stopwatch.StartNew();
-            nextLeafIndex = 0;
+            leafIds = new Dictionary<CsgNode, int>();
             current = new EvalResult();
 
             if (roots == null || roots.Count == 0) {
@@ -104,9 +106,13 @@ namespace OpenScadComparison
                     activeRoots = roots;
                 }
 
-                // Pre-scan the entire active tree so unsupported node counts are always complete.
-                foreach (CsgNode r in activeRoots)
+                // Pre-scan the entire active tree so unsupported node counts and leaf IDs are deterministic
+                // and independent of runtime short-circuits in difference()/intersection().
+                int nextId = 0;
+                foreach (CsgNode r in activeRoots) {
                     ScanUnsupported(r);
+                    AssignLeafIds(r, ref nextId);
+                }
 
                 if (current.UnsupportedCounts.Count > 0) {
                     current.Status = EvalStatus.Unsupported;
@@ -213,6 +219,20 @@ namespace OpenScadComparison
 
             foreach (CsgNode child in node.Children)
                 ScanUnsupported(child);
+        }
+
+        void AssignLeafIds(CsgNode node, ref int nextId)
+        {
+            if (node.Modifier == CsgModifier.Disable || node.Modifier == CsgModifier.Background)
+                return;
+            if (node.Name == "linear_extrude" || node.Name == "rotate_extrude")
+                return; // 2D subtrees are evaluated directly through Csg2dEvaluator without 3D leaf meshes.
+            if (SupportedLeaves.Contains(node.Name) && !node.IsBlock) {
+                leafIds[node] = nextId++;
+                return;
+            }
+            foreach (CsgNode child in node.Children)
+                AssignLeafIds(child, ref nextId);
         }
 
         void AddUnsupported(string key)
@@ -385,9 +405,10 @@ namespace OpenScadComparison
 
         DMesh3 EvalMinkowski(IReadOnlyList<CsgNode> children, in CsgMatrix4 xform)
         {
-            List<DMesh3> meshes = EvalChildren(children, xform);
+            // Evaluate children in local space so translations in xform are applied once, not summed k times.
+            List<DMesh3> meshes = EvalChildren(children, CsgMatrix4.Identity);
             if (meshes == null || meshes.Count == 0) return null;
-            if (meshes.Count == 1) return meshes[0];
+            if (meshes.Count == 1) return ApplyTransform(meshes[0], xform);
 
             // Verify every operand is closed and convex before computing exact polytope Minkowski sum.
             var convexVerts = new List<List<Vector3d>>(meshes.Count);
@@ -427,7 +448,7 @@ namespace OpenScadComparison
                 }
                 acc = accMesh.VertexIndices().Where(v => accMesh.GetVtxEdgeCount(v) > 0).Select(v => accMesh.GetVertex(v)).ToList();
             }
-            return accMesh;
+            return ApplyTransform(accMesh, xform);
         }
 
         List<GeneralPolygon2d> Eval2dSubtree(CsgNode parent)
@@ -458,12 +479,19 @@ namespace OpenScadComparison
             double twist = node.GetNumber("twist", -1, 0.0);
             double sx = 1.0, sy = 1.0;
             CsgValue scVal = node.GetArg("scale");
-            if (scVal != null) {
+            if (scVal != null && scVal.Kind != CsgValueKind.Undef) {
                 if (scVal.Kind == CsgValueKind.Number) {
                     sx = sy = scVal.NumberValue;
                 } else if (scVal.Kind == CsgValueKind.Array && scVal.ArrayValue.Count == 2) {
+                    if (scVal.ArrayValue[0].Kind != CsgValueKind.Number || scVal.ArrayValue[1].Kind != CsgValueKind.Number) {
+                        Fail("linear_extrude scale array elements must be numbers");
+                        return null;
+                    }
                     sx = scVal.ArrayValue[0].NumberValue;
                     sy = scVal.ArrayValue[1].NumberValue;
+                } else {
+                    Fail("linear_extrude scale must be a number or 2-element array");
+                    return null;
                 }
             }
             if (!double.IsFinite(twist) || !double.IsFinite(sx) || !double.IsFinite(sy)) {
@@ -484,12 +512,17 @@ namespace OpenScadComparison
             double z0 = center ? -0.5 * height : 0.0;
             double z1 = center ? 0.5 * height : height;
             bool straight = twist == 0.0 && sx == 1.0 && sy == 1.0;
-            int fn = (int)Math.Round(node.GetNumber("$fn", -1, DefaultFn));
-            if (fn < 3) fn = DefaultFn;
-            int explicitSlices = (int)Math.Round(node.GetNumber("slices", -1, 0));
+            if (!node.TryGetSegments("$fn", DefaultFn, 3, MaxFn, out int fn, out string fnErr)) {
+                Fail("linear_extrude: " + fnErr);
+                return null;
+            }
+            if (!node.TryGetSegments("slices", 0, 1, MaxSlices, out int explicitSlices, out string slErr)) {
+                Fail("linear_extrude: " + slErr);
+                return null;
+            }
             int slices = explicitSlices >= 1
                 ? explicitSlices
-                : (twist != 0.0 ? Math.Max(1, (int)Math.Ceiling(Math.Abs(twist) / (360.0 / Math.Max(fn, 12)))) : 1);
+                : (twist != 0.0 ? Math.Min(MaxSlices, Math.Max(1, (int)Math.Ceiling(Math.Abs(twist) / (360.0 / Math.Max(fn, 12))))) : 1);
 
             current.ExtrudeOps++;
             var solids = new List<DMesh3>(polys.Count);
@@ -561,9 +594,9 @@ namespace OpenScadComparison
             if (Cancellation.IsCancellationRequested)
                 throw new OperationCanceledException();
             if (res.Status != ContourLoftStackStatus.Success || res.Mesh == null || res.Mesh.TriangleCount == 0) {
-                AddUnsupported($"linear_extrude_loft_{res.Status}");
-                current.Status = EvalStatus.Unsupported;
-                current.Message = $"ContourLoftStack failed: {res.Status} ({res.Reason})";
+                // Solver failure on a supported linear_extrude node must count as Failed (not Unsupported)
+                // so it stays in the supported-subset denominator.
+                Fail($"ContourLoftStack failed: {res.Status} ({res.Reason})");
                 return null;
             }
             return res.Mesh;
@@ -596,15 +629,18 @@ namespace OpenScadComparison
                 current.Message = "rotate_extrude with angle < 360 is not supported by Curve3Axis3RevolveGenerator";
                 return null;
             }
-            int fn = (int)Math.Round(node.GetNumber("$fn", -1, DefaultFn));
-            if (fn < 3) fn = DefaultFn;
+            if (!node.TryGetSegments("$fn", DefaultFn, 3, MaxFn, out int fn, out string fnErr)) {
+                Fail("rotate_extrude: " + fnErr);
+                return null;
+            }
 
             List<GeneralPolygon2d> polys = Eval2dSubtree(node);
             if (polys == null || polys.Count == 0)
                 return null;
 
             foreach (GeneralPolygon2d gp in polys) {
-                if (HasNegativeX(gp.Outer) || gp.Holes.Any(HasNegativeX)) {
+                double tol = ComputeAxisTolerance(gp);
+                if (HasNegativeX(gp.Outer, tol) || gp.Holes.Any(h => HasNegativeX(h, tol))) {
                     AddUnsupported("rotate_extrude_negative_x");
                     current.Status = EvalStatus.Unsupported;
                     current.Message = "rotate_extrude cross-section extends into x < 0";
@@ -616,13 +652,14 @@ namespace OpenScadComparison
             var solids = new List<DMesh3>(polys.Count);
             foreach (GeneralPolygon2d gp in polys) {
                 Cancellation.ThrowIfCancellationRequested();
-                DMesh3 outerSolid = RevolveRing(gp.Outer, fn);
+                double tol = ComputeAxisTolerance(gp);
+                DMesh3 outerSolid = RevolveRing(gp.Outer, fn, tol);
                 if (outerSolid == null || outerSolid.TriangleCount == 0) continue;
                 EnsurePositiveVolume(outerSolid);
                 if (gp.Holes.Count > 0) {
                     var holeSolids = new List<DMesh3>(gp.Holes.Count);
                     foreach (Polygon2d hole in gp.Holes) {
-                        DMesh3 hm = RevolveRing(hole, fn);
+                        DMesh3 hm = RevolveRing(hole, fn, tol);
                         if (hm != null && hm.TriangleCount > 0) {
                             EnsurePositiveVolume(hm);
                             holeSolids.Add(hm);
@@ -644,16 +681,32 @@ namespace OpenScadComparison
             return ApplyTransform(combined, xform);
         }
 
-        static bool HasNegativeX(Polygon2d ring)
+        static double ComputeAxisTolerance(GeneralPolygon2d gp)
+        {
+            double maxExtent = 0.0;
+            for (int i = 0; i < gp.Outer.VertexCount; ++i) {
+                Vector2d p = gp.Outer[i];
+                maxExtent = Math.Max(maxExtent, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+            }
+            foreach (Polygon2d h in gp.Holes) {
+                for (int i = 0; i < h.VertexCount; ++i) {
+                    Vector2d p = h[i];
+                    maxExtent = Math.Max(maxExtent, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+                }
+            }
+            return maxExtent > 0.0 && double.IsFinite(maxExtent) ? 1e-12 * maxExtent : 0.0;
+        }
+
+        static bool HasNegativeX(Polygon2d ring, double tol)
         {
             for (int i = 0; i < ring.VertexCount; ++i) {
-                if (ring[i].x < -1e-12)
+                if (ring[i].x < -tol)
                     return true;
             }
             return false;
         }
 
-        static DMesh3 RevolveRing(Polygon2d ring, int slices)
+        static DMesh3 RevolveRing(Polygon2d ring, int slices, double tol)
         {
             int n = ring.VertexCount;
             if (n < 3) return null;
@@ -661,7 +714,7 @@ namespace OpenScadComparison
             var profile = new Vector2d[n];
             for (int i = 0; i < n; ++i) {
                 double x = ring[i].x;
-                if (Math.Abs(x) <= 1e-12) { x = 0.0; touchesAxis = true; }
+                if (Math.Abs(x) <= tol) { x = 0.0; touchesAxis = true; }
                 profile[i] = new Vector2d(x, ring[i].y);
             }
 
@@ -755,7 +808,10 @@ namespace OpenScadComparison
 
         DMesh3 EvalLeaf(CsgNode node, in CsgMatrix4 xform)
         {
-            int leafId = nextLeafIndex++;
+            if (!leafIds.TryGetValue(node, out int leafId)) {
+                Fail($"internal error: leaf '{node.Name}' was not assigned a deterministic leaf ID");
+                return null;
+            }
             current.LeafCount++;
 
             DMesh3 mesh = null;
@@ -763,7 +819,8 @@ namespace OpenScadComparison
                 mesh = TryLoadLeafByIndex(LeafDirectory, leafId);
                 if (mesh == null) {
                     current.MissingLeaves++;
-                    current.Warnings.Add($"leaf_{leafId} not found in leaf directory for '{node.Name}'; falling back to procedural primitive");
+                    Fail($"leaf_{leafId} missing in leaf directory for '{node.Name}'");
+                    return null;
                 }
             }
 
@@ -865,17 +922,31 @@ namespace OpenScadComparison
             return combined;
         }
 
-        static DMesh3 BuildCube(CsgNode node)
+        DMesh3 BuildCube(CsgNode node)
         {
             Vector3d size = new Vector3d(1, 1, 1);
             CsgValue sv = node.GetArg("size", 0);
-            if (sv != null) {
-                if (sv.Kind == CsgValueKind.Number)
+            if (sv != null && sv.Kind != CsgValueKind.Undef) {
+                if (sv.Kind == CsgValueKind.Number) {
                     size = new Vector3d(sv.NumberValue, sv.NumberValue, sv.NumberValue);
-                else if (sv.Kind == CsgValueKind.Array && sv.ArrayValue.Count == 3)
+                } else if (sv.Kind == CsgValueKind.Array && sv.ArrayValue.Count == 3) {
+                    if (sv.ArrayValue[0].Kind != CsgValueKind.Number
+                        || sv.ArrayValue[1].Kind != CsgValueKind.Number
+                        || sv.ArrayValue[2].Kind != CsgValueKind.Number) {
+                        Fail("cube size elements must be numbers");
+                        return null;
+                    }
                     size = new Vector3d(sv.ArrayValue[0].NumberValue, sv.ArrayValue[1].NumberValue, sv.ArrayValue[2].NumberValue);
+                } else {
+                    Fail("cube size must be a number or 3-element array");
+                    return null;
+                }
             }
-            if (!double.IsFinite(size.x) || !double.IsFinite(size.y) || !double.IsFinite(size.z) || size.x <= 0 || size.y <= 0 || size.z <= 0)
+            if (!double.IsFinite(size.x) || !double.IsFinite(size.y) || !double.IsFinite(size.z)) {
+                Fail("cube has non-finite size");
+                return null;
+            }
+            if (size.x <= 0 || size.y <= 0 || size.z <= 0)
                 return null;
             bool center = node.GetBool("center", 1, false);
             Vector3d min = center ? -0.5 * size : Vector3d.Zero;
@@ -904,26 +975,42 @@ namespace OpenScadComparison
             return m;
         }
 
+        static bool HasNonFiniteNumberArg(CsgNode node, string name, int pos = -1)
+        {
+            CsgValue v = node.GetArg(name, pos);
+            return v != null && v.Kind == CsgValueKind.Number && !double.IsFinite(v.NumberValue);
+        }
+
         DMesh3 BuildCylinder(CsgNode node)
         {
-            double h = node.GetNumber("h", 0, 1.0);
-            double r1 = node.GetArg("d1") != null ? 0.5 * node.GetNumber("d1", -1, 2.0)
-                : node.GetArg("r1") != null ? node.GetNumber("r1", -1, 1.0)
-                : node.GetArg("d") != null ? 0.5 * node.GetNumber("d", -1, 2.0)
-                : node.GetNumber("r", 1, 1.0);
-            double r2 = node.GetArg("d2") != null ? 0.5 * node.GetNumber("d2", -1, 2.0)
-                : node.GetArg("r2") != null ? node.GetNumber("r2", -1, 1.0)
-                : node.GetArg("d") != null ? 0.5 * node.GetNumber("d", -1, 2.0)
-                : node.GetNumber("r", 1, 1.0);
+            if (HasNonFiniteNumberArg(node, "h", 0)
+                || HasNonFiniteNumberArg(node, "d1") || HasNonFiniteNumberArg(node, "r1")
+                || HasNonFiniteNumberArg(node, "d2") || HasNonFiniteNumberArg(node, "r2")
+                || HasNonFiniteNumberArg(node, "d") || HasNonFiniteNumberArg(node, "r", 1)) {
+                Fail("cylinder has non-finite dimension argument");
+                return null;
+            }
+            double h = node.TryGetNumber("h", 0, out double hVal) ? hVal : 1.0;
+            double r1 = node.TryGetNumber("d1", -1, out double d1) ? 0.5 * d1
+                : node.TryGetNumber("r1", -1, out double rv1) ? rv1
+                : node.TryGetNumber("d", -1, out double d) ? 0.5 * d
+                : node.TryGetNumber("r", 1, out double rv) ? rv : 1.0;
+            double r2 = node.TryGetNumber("d2", -1, out double d2) ? 0.5 * d2
+                : node.TryGetNumber("r2", -1, out double rv2) ? rv2
+                : node.TryGetNumber("d", -1, out double dAlt) ? 0.5 * dAlt
+                : node.TryGetNumber("r", 1, out double rvAlt) ? rvAlt : 1.0;
             bool center = node.GetBool("center", -1, false);
-            int fn = (int)Math.Round(node.GetNumber("$fn", -1, DefaultFn));
-            if (fn < 3) fn = DefaultFn;
+            if (!node.TryGetSegments("$fn", DefaultFn, 3, MaxFn, out int fn, out string fnErr)) {
+                Fail("cylinder: " + fnErr);
+                return null;
+            }
             return MakeCylinderZ(h, r1, r2, fn, center);
         }
 
         public static DMesh3 MakeCylinderZ(double h, double r1, double r2, int slices, bool center)
         {
-            if (h <= 0 || r1 < 0 || r2 < 0 || (r1 == 0 && r2 == 0) || slices < 3)
+            if (!double.IsFinite(h) || !double.IsFinite(r1) || !double.IsFinite(r2)
+                || h <= 0 || r1 < 0 || r2 < 0 || (r1 == 0 && r2 == 0) || slices < 3 || slices > MaxFn)
                 return null;
             double z0 = center ? -0.5 * h : 0.0;
             double z1 = center ? 0.5 * h : h;
@@ -958,11 +1045,18 @@ namespace OpenScadComparison
 
         DMesh3 BuildSphere(CsgNode node)
         {
-            double r = node.GetArg("d") != null ? 0.5 * node.GetNumber("d", -1, 2.0) : node.GetNumber("r", 0, 1.0);
-            int fn = (int)Math.Round(node.GetNumber("$fn", -1, DefaultFn));
-            if (fn < 4) fn = DefaultFn;
+            if (HasNonFiniteNumberArg(node, "d") || HasNonFiniteNumberArg(node, "r", 0)) {
+                Fail("sphere has non-finite radius or diameter");
+                return null;
+            }
+            double r = node.TryGetNumber("d", -1, out double dVal) ? 0.5 * dVal
+                : node.TryGetNumber("r", 0, out double rVal) ? rVal : 1.0;
+            if (!node.TryGetSegments("$fn", DefaultFn, 4, MaxFn, out int fn, out string fnErr)) {
+                Fail("sphere: " + fnErr);
+                return null;
+            }
             int rings = Math.Max(2, (fn + 1) / 2);
-            if (r <= 0) return null;
+            if (!double.IsFinite(r) || r <= 0) return null;
             var m = new DMesh3();
             int south = m.AppendVertex(new Vector3d(0, 0, -r));
             int north = m.AppendVertex(new Vector3d(0, 0, r));
@@ -993,37 +1087,163 @@ namespace OpenScadComparison
 
         DMesh3 BuildPolyhedron(CsgNode node)
         {
-            CsgValue ptsVal = node.GetArg("points", 0);
-            CsgValue facesVal = node.GetArg("faces") ?? node.GetArg("triangles", 1);
-            if (ptsVal == null || ptsVal.Kind != CsgValueKind.Array || facesVal == null || facesVal.Kind != CsgValueKind.Array) {
-                Fail("polyhedron missing points or faces");
+            if (!node.TryGetArray("points", 0, out List<CsgValue> ptsArr)) {
+                Fail("polyhedron missing points");
+                return null;
+            }
+            List<CsgValue> facesArr = null;
+            if (!node.TryGetArray("faces", -1, out facesArr) && !node.TryGetArray("triangles", 1, out facesArr)) {
+                Fail("polyhedron missing faces");
                 return null;
             }
             var m = new DMesh3();
-            var vids = new List<int>(ptsVal.ArrayValue.Count);
-            foreach (CsgValue pv in ptsVal.ArrayValue) {
+            var pts3 = new List<Vector3d>(ptsArr.Count);
+            var vids = new List<int>(ptsArr.Count);
+            foreach (CsgValue pv in ptsArr) {
                 if (pv.Kind != CsgValueKind.Array || pv.ArrayValue.Count != 3) {
                     Fail("polyhedron point must have 3 coordinates");
                     return null;
                 }
-                vids.Add(m.AppendVertex(new Vector3d(pv.ArrayValue[0].NumberValue, pv.ArrayValue[1].NumberValue, pv.ArrayValue[2].NumberValue)));
+                if (pv.ArrayValue[0].Kind != CsgValueKind.Number
+                    || pv.ArrayValue[1].Kind != CsgValueKind.Number
+                    || pv.ArrayValue[2].Kind != CsgValueKind.Number) {
+                    Fail("polyhedron point coordinates must be numbers");
+                    return null;
+                }
+                double x = pv.ArrayValue[0].NumberValue;
+                double y = pv.ArrayValue[1].NumberValue;
+                double z = pv.ArrayValue[2].NumberValue;
+                if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)) {
+                    Fail("polyhedron point coordinate is non-finite");
+                    return null;
+                }
+                var p = new Vector3d(x, y, z);
+                pts3.Add(p);
+                vids.Add(m.AppendVertex(p));
             }
-            foreach (CsgValue fv in facesVal.ArrayValue) {
+            foreach (CsgValue fv in facesArr) {
                 if (fv.Kind != CsgValueKind.Array || fv.ArrayValue.Count < 3)
                     continue;
-                int a = (int)Math.Round(fv.ArrayValue[0].NumberValue);
-                for (int i = 1; i + 1 < fv.ArrayValue.Count; ++i) {
-                    int b = (int)Math.Round(fv.ArrayValue[i].NumberValue);
-                    int c = (int)Math.Round(fv.ArrayValue[i + 1].NumberValue);
-                    if (a < 0 || a >= vids.Count || b < 0 || b >= vids.Count || c < 0 || c >= vids.Count) {
+                int count = fv.ArrayValue.Count;
+                int[] faceIdx = new int[count];
+                for (int i = 0; i < count; ++i) {
+                    CsgValue idxVal = fv.ArrayValue[i];
+                    if (idxVal.Kind != CsgValueKind.Number || !double.IsFinite(idxVal.NumberValue)) {
+                        Fail("polyhedron face index must be a finite number");
+                        return null;
+                    }
+                    double rounded = Math.Round(idxVal.NumberValue);
+                    if (rounded < 0 || rounded >= vids.Count) {
                         Fail("polyhedron face index out of range");
                         return null;
                     }
-                    // OpenSCAD polyhedron faces are clockwise when viewed from outside; reverse to outward CCW.
-                    m.AppendTriangle(vids[a], vids[c], vids[b]);
+                    faceIdx[i] = (int)rounded;
+                }
+
+                // OpenSCAD polyhedron faces are clockwise when viewed from outside; reverse to outward CCW.
+                if (count == 3) {
+                    if (m.AppendTriangle(vids[faceIdx[0]], vids[faceIdx[2]], vids[faceIdx[1]]) < 0) {
+                        Fail("polyhedron AppendTriangle failed (non-manifold or duplicate triangle)");
+                        return null;
+                    }
+                } else {
+                    if (!TriangulatePolyhedronFace(m, pts3, vids, faceIdx))
+                        return null;
                 }
             }
             return m;
+        }
+
+        bool TriangulatePolyhedronFace(DMesh3 m, List<Vector3d> pts3, List<int> vids, int[] faceIdx)
+        {
+            // Reverse to outward CCW before Newell normal calculation and ear clipping.
+            int n = faceIdx.Length;
+            var ccw = new List<int>(n);
+            for (int i = n - 1; i >= 0; --i)
+                ccw.Add(faceIdx[i]);
+
+            Vector3d normal = Vector3d.Zero;
+            for (int i = 0; i < n; ++i) {
+                Vector3d a = pts3[ccw[i]];
+                Vector3d b = pts3[ccw[(i + 1) % n]];
+                normal.x += (a.y - b.y) * (a.z + b.z);
+                normal.y += (a.z - b.z) * (a.x + b.x);
+                normal.z += (a.x - b.x) * (a.y + b.y);
+            }
+            double nLen = normal.Length;
+            if (!double.IsFinite(nLen) || nLen == 0.0) {
+                Fail("polyhedron face has zero-area or non-finite normal");
+                return false;
+            }
+            normal /= nLen;
+
+            Vector3d refAxis = Math.Abs(normal.x) < 0.9 ? Vector3d.AxisX : Vector3d.AxisY;
+            Vector3d u = normal.Cross(refAxis).Normalized;
+            Vector3d v = normal.Cross(u);
+            Vector3d origin = pts3[ccw[0]];
+
+            var proj = new List<Vector2d>(n);
+            for (int i = 0; i < n; ++i) {
+                Vector3d d = pts3[ccw[i]] - origin;
+                proj.Add(new Vector2d(d.Dot(u), d.Dot(v)));
+            }
+
+            // Simple ear clipping handles convex and concave planar faces without vertex-0 fan inversions.
+            var remaining = new List<int>(n);
+            for (int i = 0; i < n; ++i) remaining.Add(i);
+
+            int guard = n * n;
+            while (remaining.Count > 3 && guard-- > 0) {
+                bool clipped = false;
+                int mCount = remaining.Count;
+                for (int i = 0; i < mCount; ++i) {
+                    int iPrev = remaining[(i - 1 + mCount) % mCount];
+                    int iCurr = remaining[i];
+                    int iNext = remaining[(i + 1) % mCount];
+                    Vector2d a = proj[iPrev], b = proj[iCurr], c = proj[iNext];
+                    double cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                    if (cross <= 0.0)
+                        continue;
+
+                    bool hasInside = false;
+                    for (int k = 0; k < mCount; ++k) {
+                        int ik = remaining[k];
+                        if (ik == iPrev || ik == iCurr || ik == iNext) continue;
+                        if (PointInOrOnTriangle2d(proj[ik], a, b, c)) {
+                            hasInside = true;
+                            break;
+                        }
+                    }
+                    if (hasInside) continue;
+
+                    if (m.AppendTriangle(vids[ccw[iPrev]], vids[ccw[iCurr]], vids[ccw[iNext]]) < 0) {
+                        Fail("polyhedron AppendTriangle failed (non-manifold or duplicate triangle)");
+                        return false;
+                    }
+                    remaining.RemoveAt(i);
+                    clipped = true;
+                    break;
+                }
+                if (!clipped) {
+                    Fail("polyhedron face triangulation failed (non-simple or self-intersecting face)");
+                    return false;
+                }
+            }
+            if (remaining.Count == 3) {
+                if (m.AppendTriangle(vids[ccw[remaining[0]]], vids[ccw[remaining[1]]], vids[ccw[remaining[2]]]) < 0) {
+                    Fail("polyhedron AppendTriangle failed (non-manifold or duplicate triangle)");
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static bool PointInOrOnTriangle2d(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
+        {
+            double c1 = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            double c2 = (c.x - b.x) * (p.y - b.y) - (c.y - b.y) * (p.x - b.x);
+            double c3 = (a.x - c.x) * (p.y - c.y) - (a.y - c.y) * (p.x - c.x);
+            return c1 >= 0.0 && c2 >= 0.0 && c3 >= 0.0;
         }
 
         void Fail(string msg)

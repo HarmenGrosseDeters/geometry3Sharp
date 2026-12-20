@@ -26,7 +26,8 @@ SUPPORTED_2D_CONTAINERS = {
     "group", "union", "difference", "intersection", "multmatrix", "offset", "color", "render"
 }
 SUPPORTED_2D_LEAVES = {"circle", "square", "polygon"}
-SUPPORTED_LEAVES = {"cube", "cylinder", "sphere", "polyhedron"}
+SUPPORTED_LEAVES = {"cube", "cylinder", "sphere", "polyhedron", "import", "mesh"}
+IDENT_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 
 
 def get_git_sha(repo_root: pathlib.Path) -> str:
@@ -43,12 +44,10 @@ def get_openscad_version(openscad_bin: str) -> str:
 def extract_leaf_calls_from_csg(csg_text: str):
     """Find pre-order 3D leaf primitive calls matching CsgEvaluator's active traversal.
 
-    Skips subtrees marked with '*' (disable) or '%' (background). Inside linear_extrude /
-    rotate_extrude, validates 2D nodes without exporting 3D leaf meshes (evaluated directly
-    through Csg2dEvaluator).
+    Honors the first non-disabled/non-background '!' root modifier, skips subtrees marked
+    with '*' (disable) or '%' (background), and treats linear_extrude/rotate_extrude children
+    as 2D nodes (evaluated directly through Csg2dEvaluator without 3D leaf meshes).
     """
-    leaves = []
-    unsupported = []
     i = 0
     n = len(csg_text)
 
@@ -92,8 +91,9 @@ def extract_leaf_calls_from_csg(csg_text: str):
             i += 1
         return csg_text[start:i]
 
-    def parse_stmts(stop_brace: bool, skip_subtree: bool, in_2d: bool):
+    def parse_stmts(stop_brace: bool):
         nonlocal i
+        nodes = []
         while True:
             skip_ws()
             if i >= n:
@@ -110,52 +110,90 @@ def extract_leaf_calls_from_csg(csg_text: str):
                 mod = csg_text[i]
                 i += 1
                 skip_ws()
-            m = re.match(r"[A-Za-z_$][A-Za-z0-9_$]*", csg_text[i:])
+            m = IDENT_RE.match(csg_text, i)
             if not m:
                 break
             name = m.group(0)
-            i += len(name)
+            i = m.end()
             skip_ws()
             if i >= n or csg_text[i] != "(":
                 break
             args_src = read_balanced("(", ")")
             skip_ws()
             is_block = i < n and csg_text[i] == "{"
-            child_skip = skip_subtree or mod in ("*", "%")
+            children = []
             if is_block:
                 i += 1
-                if not child_skip:
-                    allowed = SUPPORTED_2D_CONTAINERS if in_2d else SUPPORTED_CONTAINERS
-                    if name not in allowed:
-                        unsupported.append(name)
-                next_2d = in_2d or name in ("linear_extrude", "rotate_extrude")
-                parse_stmts(stop_brace=True, skip_subtree=child_skip, in_2d=next_2d)
-            else:
-                if i < n and csg_text[i] == ";":
-                    i += 1
-                if not child_skip:
-                    if in_2d:
-                        if name not in SUPPORTED_2D_LEAVES and name not in SUPPORTED_2D_CONTAINERS:
-                            unsupported.append(name)
-                    else:
-                        if name in SUPPORTED_LEAVES:
-                            leaves.append((name, f"{name}{args_src};"))
-                        elif name not in SUPPORTED_CONTAINERS:
-                            unsupported.append(name)
+                children = parse_stmts(stop_brace=True)
+            elif i < n and csg_text[i] == ";":
+                i += 1
+            nodes.append((mod, name, args_src, is_block, children))
+        return nodes
 
-    parse_stmts(stop_brace=False, skip_subtree=False, in_2d=False)
+    def find_first_root(nodes):
+        for node in nodes:
+            mod, name, args_src, is_block, children = node
+            if mod in ("*", "%"):
+                continue
+            if mod == "!":
+                return node
+            found = find_first_root(children)
+            if found is not None:
+                return found
+        return None
+
+    leaves = []
+    unsupported = []
+
+    def walk(node, in_2d: bool):
+        mod, name, args_src, is_block, children = node
+        if mod in ("*", "%"):
+            return
+        if is_block:
+            allowed = SUPPORTED_2D_CONTAINERS if in_2d else SUPPORTED_CONTAINERS
+            if name not in allowed:
+                unsupported.append(name)
+            next_2d = in_2d or name in ("linear_extrude", "rotate_extrude")
+            for ch in children:
+                walk(ch, next_2d)
+        else:
+            if in_2d:
+                if name not in SUPPORTED_2D_LEAVES and name not in SUPPORTED_2D_CONTAINERS:
+                    unsupported.append(name)
+            else:
+                if name in SUPPORTED_LEAVES:
+                    leaves.append((name, f"{name}{args_src};"))
+                elif name not in SUPPORTED_CONTAINERS:
+                    unsupported.append(name)
+
+    roots = parse_stmts(stop_brace=False)
+    root_override = find_first_root(roots)
+    active_roots = [root_override] if root_override is not None else roots
+    for r in active_roots:
+        walk(r, in_2d=False)
     return leaves, unsupported
 
 
-def run_openscad(openscad_bin: str, args: list, timeout_s: int):
+def run_openscad(openscad_bin: str, args: list, timeout_s: int, cwd=None):
     t0 = time.monotonic()
     try:
-        r = subprocess.run([openscad_bin, *args], capture_output=True, text=True, timeout=timeout_s)
+        r = subprocess.run([openscad_bin, *args], capture_output=True, text=True, timeout=timeout_s, cwd=cwd)
         dt_ms = round((time.monotonic() - t0) * 1000)
         return r.returncode == 0, dt_ms, r.returncode, None
     except subprocess.TimeoutExpired:
         dt_ms = round((time.monotonic() - t0) * 1000)
         return False, dt_ms, None, "timeout"
+
+
+def run_dotnet(cmd: list, timeout_s: int):
+    t0 = time.monotonic()
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+        dt_ms = round((time.monotonic() - t0) * 1000)
+        return r.returncode, r.stdout, dt_ms, None
+    except subprocess.TimeoutExpired:
+        dt_ms = round((time.monotonic() - t0) * 1000)
+        return None, "", dt_ms, "timeout"
 
 
 def fetch_github_scad(repo: str, sha: str, path: str, dst: pathlib.Path) -> bool:
@@ -230,14 +268,18 @@ def main():
 
             if pre_unsupported:
                 # Run evaluator solely to record exact unsupported counts without exporting leaf meshes.
-                eval_proc = subprocess.run(
+                _, stdout, g3_wall_ms, err = run_dotnet(
                     ["dotnet", args.dll, "--eval", str(csg_file), "--fn", str(args.fn), "--timeout-ms", str(args.timeout * 1000)],
-                    capture_output=True, text=True, timeout=args.timeout + 15,
+                    args.timeout + 15,
                 )
-                try:
-                    ev = json.loads(eval_proc.stdout)
-                except Exception:
-                    ev = {"status": "failed", "unsupported_counts": {}}
+                rec["g3_wall_ms"] = g3_wall_ms
+                if err == "timeout":
+                    ev = {"status": "cancelled", "unsupported_counts": {}}
+                else:
+                    try:
+                        ev = json.loads(stdout)
+                    except Exception:
+                        ev = {"status": "failed", "unsupported_counts": {}}
                 rec["g3_status"] = ev.get("status", "unsupported")
                 rec["unsupported_counts"] = ev.get("unsupported_counts", {})
                 results.append(rec)
@@ -247,11 +289,23 @@ def main():
             # Export every leaf primitive via OpenSCAD with identical $fn -> shared tessellation.
             leaf_dir = work / "leaves"
             leaf_dir.mkdir(exist_ok=True)
-            for li, (_, snippet) in enumerate(leaves):
+            missing_leaves = []
+            for li, (lname, snippet) in enumerate(leaves):
                 lscad = leaf_dir / f"leaf_{li}.scad"
                 loff = leaf_dir / f"leaf_{li}.off"
                 lscad.write_text(f"$fn={args.fn};\n{snippet}\n", encoding="utf-8")
-                run_openscad(args.openscad, ["--backend=Manifold", "-o", str(loff), str(lscad)], args.timeout)
+                ok_leaf, _, _, err_leaf = run_openscad(
+                    args.openscad, ["--backend=Manifold", "-o", str(loff), str(lscad)], args.timeout, cwd=str(work)
+                )
+                if not ok_leaf or not loff.exists():
+                    missing_leaves.append({"index": li, "name": lname, "error": err_leaf or "export_failed"})
+            rec["missing_leaves"] = len(missing_leaves)
+            if missing_leaves:
+                rec["g3_status"] = "leaf_export_failed"
+                rec["missing_leaf_details"] = missing_leaves
+                results.append(rec)
+                print(f"[{idx:02d}/{len(rows)}] {mid}: leaf_export_failed ({len(missing_leaves)}/{len(leaves)})", flush=True)
+                continue
 
             ref_m = work / "ref_manifold.off"
             ok_m, t_m, _, err_m = run_openscad(args.openscad, ["--backend=Manifold", "-D", f"$fn={args.fn}", "-o", str(ref_m), str(scad_file)], args.timeout)
@@ -260,6 +314,7 @@ def main():
             rec["manifold_err"] = err_m
 
             ref_c = work / "ref_cgal.off"
+            ok_c = False
             if not args.skip_cgal:
                 ok_c, t_c, _, err_c = run_openscad(args.openscad, ["--backend=CGAL", "-D", f"$fn={args.fn}", "-o", str(ref_c), str(scad_file)], args.timeout)
                 rec["cgal_ok"] = ok_c
@@ -272,11 +327,15 @@ def main():
             if ok_m and ref_m.exists():
                 eval_cmd += ["--compare", str(ref_m)]
 
-            eval_proc = subprocess.run(eval_cmd, capture_output=True, text=True, timeout=args.timeout + 15)
-            try:
-                ev = json.loads(eval_proc.stdout)
-            except Exception:
-                ev = {"status": "failed"}
+            _, stdout, g3_wall_ms, err_eval = run_dotnet(eval_cmd, args.timeout + 15)
+            rec["g3_wall_ms"] = g3_wall_ms
+            if err_eval == "timeout":
+                ev = {"status": "cancelled"}
+            else:
+                try:
+                    ev = json.loads(stdout)
+                except Exception:
+                    ev = {"status": "failed"}
 
             rec["g3_status"] = ev.get("status")
             rec["g3_clean"] = ev.get("clean")
@@ -287,19 +346,24 @@ def main():
             rec["manifold_clean"] = cmp_m.get("ref_clean")
             rec["manifold_vol_rel_diff"] = cmp_m.get("volume_rel_diff")
             rec["manifold_hausdorff_upper"] = cmp_m.get("hausdorff_upper")
+            rec["manifold_hausdorff_converged"] = cmp_m.get("hausdorff_converged")
 
             if not args.skip_cgal and ok_c and ref_c.exists() and g3_mesh.exists():
-                cp = subprocess.run(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], capture_output=True, text=True, timeout=args.timeout + 15)
-                try:
-                    cj = json.loads(cp.stdout)
-                    rec["cgal_clean"] = cj.get("ref_clean")
-                    rec["cgal_vol_rel_diff"] = cj.get("volume_rel_diff")
-                    rec["cgal_hausdorff_upper"] = cj.get("hausdorff_upper")
-                except Exception:
-                    pass
+                _, cp_out, _, err_cp = run_dotnet(["dotnet", args.dll, "--compare", str(g3_mesh), str(ref_c)], args.timeout + 15)
+                if err_cp == "timeout":
+                    rec["cgal_compare_err"] = "timeout"
+                else:
+                    try:
+                        cj = json.loads(cp_out)
+                        rec["cgal_clean"] = cj.get("ref_clean")
+                        rec["cgal_vol_rel_diff"] = cj.get("volume_rel_diff")
+                        rec["cgal_hausdorff_upper"] = cj.get("hausdorff_upper")
+                        rec["cgal_hausdorff_converged"] = cj.get("hausdorff_converged")
+                    except Exception:
+                        rec["cgal_compare_err"] = "parse_error"
 
             results.append(rec)
-            print(f"[{idx:02d}/{len(rows)}] {mid}: g3={rec.get('g3_status')} clean={rec.get('g3_clean')} ({rec.get('g3_ms')}ms) vs M={rec.get('manifold_ok')} ({rec.get('manifold_ms')}ms) vol_rel={rec.get('manifold_vol_rel_diff')}", flush=True)
+            print(f"[{idx:02d}/{len(rows)}] {mid}: g3={rec.get('g3_status')} clean={rec.get('g3_clean')} ({rec.get('g3_ms')}ms eval / {rec.get('g3_wall_ms')}ms wall) vs M={rec.get('manifold_ok')} ({rec.get('manifold_ms')}ms) vol_rel={rec.get('manifold_vol_rel_diff')}", flush=True)
 
     with open(args.out_jsonl, "w", encoding="utf-8") as f:
         for r in results:
@@ -311,9 +375,10 @@ def main():
         f"- **geometry3Sharp SHA:** `{sha}`",
         f"- **OpenSCAD version:** `{scad_ver}`",
         f"- **Shared `$fn`:** `{args.fn}`, **timeout:** `{args.timeout} s`",
+        f"- **Timing boundaries:** `M ms` / `C ms` measure full OpenSCAD subprocess wall time (startup, `.scad` parse, evaluate, `.off` write); `g3 eval ms` measures in-process `Evaluate()` (including `leaf_i.off` reads, excluding `.NET` startup, `.csg` parse, and output/compare); `g3 wall ms` measures full `dotnet` subprocess wall time.",
         "",
-        "| ID | License | Stratum | g3 status | g3 clean | M clean | C clean | Vol rel diff (M) | Hausdorff upper (M) | g3 ms | M ms | C ms | Unsupported |",
-        "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| ID | License | Stratum | g3 status | g3 clean | M clean | C clean | Vol rel diff (M) | Hausdorff upper (M) | H conv | g3 eval ms | g3 wall ms | M ms | C ms | Unsupported |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|---|",
     ]
     for r in results:
         unsup = ",".join(f"{k}:{v}" for k, v in (r.get("unsupported_counts") or {}).items()) or "—"
@@ -321,7 +386,8 @@ def main():
             f"| {r['id']} | {r['license']} | {r.get('stratum','')} | {r.get('g3_status', r.get('status',''))} | "
             f"{r.get('g3_clean','—')} | {r.get('manifold_clean','—')} | {r.get('cgal_clean','—')} | "
             f"{r.get('manifold_vol_rel_diff','—')} | {r.get('manifold_hausdorff_upper','—')} | "
-            f"{r.get('g3_ms','—')} | {r.get('manifold_ms','—')} | {r.get('cgal_ms','—')} | {unsup} |"
+            f"{r.get('manifold_hausdorff_converged','—')} | {r.get('g3_ms','—')} | {r.get('g3_wall_ms','—')} | "
+            f"{r.get('manifold_ms','—')} | {r.get('cgal_ms','—')} | {unsup} |"
         )
     pathlib.Path(args.out_md).write_text("\n".join(lines) + "\n", encoding="utf-8")
 

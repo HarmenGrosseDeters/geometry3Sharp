@@ -127,19 +127,28 @@ namespace OpenScadComparison
                 }
 
                 case "offset": {
-                    List<GeneralPolygon2d> polys = EvalChildren(node.Children, xform);
+                    // Evaluate children in local space, apply offset, then transform to world space.
+                    List<GeneralPolygon2d> polys = EvalChildren(node.Children, CsgMatrix4.Identity);
                     if (polys == null || polys.Count == 0) return polys;
-                    bool hasR = node.GetArg("r") != null;
+                    bool hasR = node.TryGetNumber("r", 0, out double rVal);
+                    bool hasDelta = node.TryGetNumber("delta", -1, out double deltaVal);
+                    CsgValue rArg = node.GetArg("r", 0);
+                    CsgValue dArg = node.GetArg("delta", -1);
+                    if ((rArg != null && rArg.Kind == CsgValueKind.Number && !double.IsFinite(rArg.NumberValue))
+                        || (dArg != null && dArg.Kind == CsgValueKind.Number && !double.IsFinite(dArg.NumberValue))) {
+                        OnFail?.Invoke("non-finite offset delta");
+                        return null;
+                    }
                     bool chamfer = node.GetBool("chamfer", -1, false);
-                    double delta = hasR ? node.GetNumber("r", 0, 0.0) : node.GetNumber("delta", 0, 0.0);
+                    double delta = hasR ? rVal : (hasDelta ? deltaVal : 0.0);
                     if (!double.IsFinite(delta)) { OnFail?.Invoke("non-finite offset delta"); return null; }
-                    if (delta == 0.0) return polys;
+                    if (delta == 0.0) return TransformPolys(polys, xform);
                     var opts = new Clipper2Options {
                         JoinType = hasR ? JoinType.Round : (chamfer ? JoinType.Bevel : JoinType.Miter),
                     };
                     Clipper2Result res = Clipper2Polygons.Offset(polys, delta, opts);
                     if (!res.Ok) { OnFail?.Invoke("Clipper2 Offset failed: " + res.Error); return null; }
-                    return res.Polygons;
+                    return TransformPolys(res.Polygons, xform);
                 }
 
                 case "color":
@@ -171,9 +180,19 @@ namespace OpenScadComparison
 
         List<GeneralPolygon2d> BuildCircle(CsgNode node)
         {
-            double r = node.GetArg("d") != null ? 0.5 * node.GetNumber("d", -1, 2.0) : node.GetNumber("r", 0, 1.0);
-            int fn = (int)Math.Round(node.GetNumber("$fn", -1, DefaultFn));
-            if (fn < 3) fn = DefaultFn;
+            CsgValue dArg = node.GetArg("d", -1);
+            CsgValue rArg = node.GetArg("r", 0);
+            if ((dArg != null && dArg.Kind == CsgValueKind.Number && !double.IsFinite(dArg.NumberValue))
+                || (rArg != null && rArg.Kind == CsgValueKind.Number && !double.IsFinite(rArg.NumberValue))) {
+                OnFail?.Invoke("circle has non-finite radius or diameter");
+                return null;
+            }
+            double r = node.TryGetNumber("d", -1, out double dVal) ? 0.5 * dVal
+                : node.TryGetNumber("r", 0, out double rVal) ? rVal : 1.0;
+            if (!node.TryGetSegments("$fn", DefaultFn, 3, CsgEvaluator.MaxFn, out int fn, out string fnErr)) {
+                OnFail?.Invoke("circle: " + fnErr);
+                return null;
+            }
             if (!double.IsFinite(r) || r <= 0) return new List<GeneralPolygon2d>();
             var verts = new Vector2d[fn];
             for (int i = 0; i < fn; ++i) {
@@ -187,13 +206,25 @@ namespace OpenScadComparison
         {
             Vector2d size = new Vector2d(1, 1);
             CsgValue sv = node.GetArg("size", 0);
-            if (sv != null) {
-                if (sv.Kind == CsgValueKind.Number)
+            if (sv != null && sv.Kind != CsgValueKind.Undef) {
+                if (sv.Kind == CsgValueKind.Number) {
                     size = new Vector2d(sv.NumberValue, sv.NumberValue);
-                else if (sv.Kind == CsgValueKind.Array && sv.ArrayValue.Count == 2)
+                } else if (sv.Kind == CsgValueKind.Array && sv.ArrayValue.Count == 2) {
+                    if (sv.ArrayValue[0].Kind != CsgValueKind.Number || sv.ArrayValue[1].Kind != CsgValueKind.Number) {
+                        OnFail?.Invoke("square size elements must be numbers");
+                        return null;
+                    }
                     size = new Vector2d(sv.ArrayValue[0].NumberValue, sv.ArrayValue[1].NumberValue);
+                } else {
+                    OnFail?.Invoke("square size must be a number or 2-element array");
+                    return null;
+                }
             }
-            if (!double.IsFinite(size.x) || !double.IsFinite(size.y) || size.x <= 0 || size.y <= 0)
+            if (!double.IsFinite(size.x) || !double.IsFinite(size.y)) {
+                OnFail?.Invoke("square has non-finite size");
+                return null;
+            }
+            if (size.x <= 0 || size.y <= 0)
                 return new List<GeneralPolygon2d>();
             bool center = node.GetBool("center", 1, false);
             double x0 = center ? -0.5 * size.x : 0.0;
@@ -209,37 +240,49 @@ namespace OpenScadComparison
 
         List<GeneralPolygon2d> BuildPolygon(CsgNode node)
         {
-            CsgValue ptsVal = node.GetArg("points", 0);
-            if (ptsVal == null || ptsVal.Kind != CsgValueKind.Array || ptsVal.ArrayValue.Count < 3)
+            if (!node.TryGetArray("points", 0, out List<CsgValue> ptsArr) || ptsArr.Count < 3)
                 return new List<GeneralPolygon2d>();
-            var pts = new List<Vector2d>(ptsVal.ArrayValue.Count);
-            foreach (CsgValue pv in ptsVal.ArrayValue) {
+            var pts = new List<Vector2d>(ptsArr.Count);
+            foreach (CsgValue pv in ptsArr) {
                 if (pv.Kind != CsgValueKind.Array || pv.ArrayValue.Count < 2) {
                     OnFail?.Invoke("polygon point must have at least 2 coordinates");
                     return null;
                 }
-                pts.Add(new Vector2d(pv.ArrayValue[0].NumberValue, pv.ArrayValue[1].NumberValue));
+                if (pv.ArrayValue[0].Kind != CsgValueKind.Number || pv.ArrayValue[1].Kind != CsgValueKind.Number) {
+                    OnFail?.Invoke("polygon point coordinates must be numbers");
+                    return null;
+                }
+                double px = pv.ArrayValue[0].NumberValue;
+                double py = pv.ArrayValue[1].NumberValue;
+                if (!double.IsFinite(px) || !double.IsFinite(py)) {
+                    OnFail?.Invoke("polygon point coordinate is non-finite");
+                    return null;
+                }
+                pts.Add(new Vector2d(px, py));
             }
 
-            CsgValue pathsVal = node.GetArg("paths", 1);
             var loops = new List<GeneralPolygon2d>();
-            if (pathsVal == null || pathsVal.Kind != CsgValueKind.Array || pathsVal.ArrayValue.Count == 0) {
+            if (!node.TryGetArray("paths", 1, out List<CsgValue> pathsArr) || pathsArr.Count == 0) {
                 var poly = new Polygon2d(pts);
                 if (poly.IsClockwise) poly.Reverse();
                 loops.Add(new GeneralPolygon2d(poly));
                 return RunUnion(loops, FillRule.EvenOdd);
             }
 
-            foreach (CsgValue path in pathsVal.ArrayValue) {
+            foreach (CsgValue path in pathsArr) {
                 if (path.Kind != CsgValueKind.Array || path.ArrayValue.Count < 3) continue;
                 var ring = new List<Vector2d>(path.ArrayValue.Count);
                 foreach (CsgValue iv in path.ArrayValue) {
-                    int idx = (int)Math.Round(iv.NumberValue);
-                    if (idx < 0 || idx >= pts.Count) {
+                    if (iv.Kind != CsgValueKind.Number || !double.IsFinite(iv.NumberValue)) {
+                        OnFail?.Invoke("polygon path index must be a finite number");
+                        return null;
+                    }
+                    double rounded = Math.Round(iv.NumberValue);
+                    if (rounded < 0 || rounded >= pts.Count) {
                         OnFail?.Invoke("polygon path index out of range");
                         return null;
                     }
-                    ring.Add(pts[idx]);
+                    ring.Add(pts[(int)rounded]);
                 }
                 var poly = new Polygon2d(ring);
                 if (poly.IsClockwise) poly.Reverse();

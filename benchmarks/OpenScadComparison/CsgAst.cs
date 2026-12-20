@@ -84,6 +84,56 @@ namespace OpenScadComparison
             return v != null && v.Kind == CsgValueKind.Bool ? v.BoolValue : defaultValue;
         }
 
+        public bool TryGetNumber(string name, int positionalIndex, out double value)
+        {
+            CsgValue v = GetArg(name, positionalIndex);
+            if (v != null && v.Kind == CsgValueKind.Number && double.IsFinite(v.NumberValue)) {
+                value = v.NumberValue;
+                return true;
+            }
+            value = 0.0;
+            return false;
+        }
+
+        public bool TryGetArray(string name, int positionalIndex, out List<CsgValue> value)
+        {
+            CsgValue v = GetArg(name, positionalIndex);
+            if (v != null && v.Kind == CsgValueKind.Array && v.ArrayValue != null) {
+                value = v.ArrayValue;
+                return true;
+            }
+            value = null;
+            return false;
+        }
+
+        public bool TryGetSegments(string name, int defaultValue, int minValid, int maxAllowed, out int value, out string error)
+        {
+            CsgValue v = GetArg(name, -1);
+            if (v == null || v.Kind == CsgValueKind.Undef) {
+                value = defaultValue;
+                error = null;
+                return true;
+            }
+            if (v.Kind != CsgValueKind.Number || !double.IsFinite(v.NumberValue)) {
+                value = 0;
+                error = $"'{name}' must be a finite number";
+                return false;
+            }
+            if (v.NumberValue > maxAllowed) {
+                value = 0;
+                error = $"'{name}' value {v.NumberValue} exceeds cap {maxAllowed}";
+                return false;
+            }
+            if (v.NumberValue < minValid) {
+                value = defaultValue;
+                error = null;
+                return true;
+            }
+            value = (int)Math.Round(v.NumberValue);
+            error = null;
+            return true;
+        }
+
         public string GetString(string name, int positionalIndex, string defaultValue = null)
         {
             CsgValue v = GetArg(name, positionalIndex);
