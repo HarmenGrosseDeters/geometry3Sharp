@@ -9,13 +9,14 @@
 Detailed flags, input schemas, additive JSON fields, and worked examples are organized by domain:
 
 - **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `offset`, `wrap`, `passage_wrap`, `sweep`, `quad`, `tetmesh`, `uv`, `convert`
-- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `geodesic`, `query3d`
+- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `qa`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `geodesic`, `query3d`
 - **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `dgm`, `dgm_tin`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
 |---|---|---|---|
 | `measure` | Counts, components, closedness, volume, area, genus, self-intersections, Hausdorff | `MeshMeasurements`, `MeshRepairMetrics`, `MeshHausdorffDistance` | [Analysis](docs/analysis-commands.md#measure) |
+| `qa` | Pre-check, repair, mandatory signed deviation & volume delta, failing components/faces (`qa_report.json`) | `MeshRobustRepair`, `MeshAutoRepair`, `MeshDeviation`, `MeshRepairMetrics`, `MeshPostRepairCleanup` | [Analysis](docs/analysis-commands.md#qa) |
 | `repair` | Robust (`--method robust`, default) or auto mesh repair into a clean solid | `MeshRobustRepair`, `MeshAutoRepair` | [Mesh](docs/mesh-commands.md#repair) |
 | `boolean` | Exact binary/n-ary union, intersection, difference, `at_least`, `xor` + SafeRounding | `ExactMeshBoolean`, `MeshRoundingRepair` | [Mesh](docs/mesh-commands.md#boolean--resolve) |
 | `boolean --volume-gradient` | Gradient of the exact result's volume per input vertex, with bounds and flush contacts (.csv / .json) | `BooleanVolumeGradient` | [Mesh](docs/mesh-commands.md#volume-gradient---volume-gradient) |

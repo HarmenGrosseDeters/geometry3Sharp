@@ -18,6 +18,22 @@ With `--compare`, `distance` equals the certified upper bound within `--toleranc
 
 ---
 
+## `qa`
+
+Runs end-to-end geometry QA on a mesh, optionally repairs it (`--repair-mode robust|auto|none`), compares the result against the input, and emits `qa_report.json` (on stdout / MCP `structuredContent`, and optionally to `--report`).
+
+```bash
+g3cli qa part.stl --report qa_report.json
+g3cli qa broken.stl --output fixed.g3mesh --report qa_report.json --repair-mode robust
+g3cli qa scan.obj --repair-mode none --max-failures 50
+```
+
+- **Mandatory report fields:** `pre_check`, `post_check`, `repair_actions`, `signed_deviation` (`MeshDeviation` + optional certified `MeshHausdorffDistance`), `volume_delta` (closed signed volume delta + `MeshRepairMetrics.VolumeIoU` missing/extra), and `failures` (exact counts and capped ID lists of failing components and faces: boundary, bowtie, degenerate, inconsistent orientation, inverted components, exact self-intersection pairs, and high-deviation faces).
+- **Verdict semantics:** `pass`, `fail`, or `refused` (when `MeshRobustRepair.Apply()` returns `false`). A `fail` or `refused` verdict still returns `code: "ok"` (exit `0`, MCP `isError: false`) so callers receive the diagnostic report; read/format/argument/write/cancellation errors return their standard error codes.
+- **Default pass line:** `max_deviation_ratio = 0.02` (fraction of input diagonal), `max_volume_delta_ratio = 0.05` (relative closed volume delta, or `1 - volume_iou` when the input is not a reliably oriented closed solid), `min_volume_iou = 0.99`, `deviation_sign = winding_number`, `certified_deviation = true`, `self_intersections = true`.
+
+---
+
 ## `fidelity`, `quality` & `curvature`
 
 ### `fidelity` (`MeshFidelityMetrics`)
