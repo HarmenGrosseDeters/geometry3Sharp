@@ -199,8 +199,9 @@ namespace geometry3Sharp.Tests
         {
             string dir = Environment.GetEnvironmentVariable("G3_EPOCH_DIR");
             Assert.False(string.IsNullOrEmpty(dir), "G3_EPOCH_DIR is not set (tools/epoch_rasters.py writes the rasters)");
-            int km = 6, e0Km = 324 - km / 2, n0Km = 5642 - km / 2;
-            var e0 = DgmTileStore.DownloadHambach1mAsync(km).GetAwaiter().GetResult();
+            // Centre on the full unclipped Hambach pit (deepest floor ~-325 m near 328 E, 5642 N; 6x6 km at 324 E cuts the pit edge)
+            int km = 10, cxKm = 327, cyKm = 5642, e0Km = cxKm - km / 2, n0Km = cyKm - km / 2;
+            var e0 = DgmTileStore.DownloadHambach1mAsync(km, centreEastingKm: cxKm, centreNorthingKm: cyKm).GetAwaiter().GetResult();
             var tr = new LigniteEpochDig.TileRasters(dir, "bdom2025", e0Km, n0Km, km, km);
             Assert.True(tr.Loaded > 0, "no E2 tiles in " + dir);
 
@@ -215,12 +216,24 @@ namespace geometry3Sharp.Tests
                 FinalWallBermM = 48.0
             };
             var d = DesignSurface.FromTerrainRules(e0, dp, cellM: 25.0, narrowDown: false, baseEpochName: "E0");
-            _out.WriteLine($"Design valid={d.Valid} source={d.Provenance.Source} base={d.Provenance.BaseEpochName} note={d.Provenance.Note}");
+            _out.WriteLine($"Design valid={d.Valid} source={d.Provenance.Source} base={d.Provenance.BaseEpochName} floorZ={d.Provenance.FloorZ:F1} benches={d.Provenance.BenchCount} topZ={d.TopZ:F1} workBerm={d.WorkingBermM:F1} finalBerm={d.FinalWallBermM:F1} note={d.Provenance.Note}");
             Assert.True(d.Valid, string.Join("; ", d.Issues));
 
             // Report D vs E2 first (with S = E0 as pre-dig baseline, so S vs D = full planned cut)
             var rep = DesignSurfaceEpochComparison.Compare(e0Fn, d, e0Fn, e2Fn, 0.0, 0.0, e0.WidthMetres, e0.HeightMetres, cellM: 25.0);
             _out.WriteLine(rep.Summary());
+
+            // Diagnostic sensitivity only (does NOT change the pre-registered primary verdict above)
+            foreach (var (label, rad) in new[] { ("E(0)", 0.0), ("N(+90)", Math.PI * 0.5), ("W(180)", Math.PI), ("S(-90)", -Math.PI * 0.5) }) {
+                var dpi = new DirectionalPitParameters {
+                    Base = new PitDesignParameters { BenchHeightM = 30.0, BatterDeg = 26.0, FloorZ = -280.0, BenchCount = 12 },
+                    MiningDirectionRad = rad,
+                    FinalWallBermM = 48.0
+                };
+                var di = DesignSurface.FromTerrainRules(e0, dpi, cellM: 25.0, narrowDown: false, baseEpochName: "E0");
+                var ri = DesignSurfaceEpochComparison.Compare(e0Fn, di, e0Fn, e2Fn, 0.0, 0.0, e0.WidthMetres, e0.HeightMetres, cellM: 25.0);
+                _out.WriteLine($"  [sensitivity {label}] predCut={ri.DesignCutE0VsD.CutM3:F0} m3, IoU={ri.DesignCutIoU:F3}, D-vs-E2 RMS={ri.DesignVsE2Dz.RmsM:F2} m (gain {ri.DesignRmsImprovementOverE0 * 100.0:F1}%), verdict={ri.Verdict}");
+            }
             Assert.True(rep.NonCircular);
             Assert.True(rep.BaselineDz.Count > 0);
             Assert.True(rep.DesignVsE2Dz.Count > 0);
