@@ -38,6 +38,7 @@ namespace MinkowskiSumBenchmark
             public long RawTris;
             public long OutTris;
             public long UnionCalls;
+            public long ArrPieces;
             public double ExactVol;
             public double RoundedVol;
             public double RelDiff;
@@ -92,8 +93,8 @@ namespace MinkowskiSumBenchmark
             Console.WriteLine();
             Console.WriteLine($"## Real-data run ({loaded.Count} models <= {opt.MaxTris} triangles)");
             Console.WriteLine();
-            Console.WriteLine("| Model | Tris | Patches | Tool | Mode | Status | ms (part/hull/union) | OutTris | Clean | RelDiff | VsSingle | SupErr | Mem | ExactIn | SingleEx |");
-            Console.WriteLine("|---|---:|---:|---|---|---|---:|---:|---|---:|---:|---:|---|---|---|");
+            Console.WriteLine("| Model | Tris | Patches | ArrPieces | Tool | Mode | Status | ms (part/hull/union) | OutTris | Clean | RelDiff | VsSingle | SupErr | Mem | ExactIn | SingleEx |");
+            Console.WriteLine("|---|---:|---:|---:|---|---|---|---:|---:|---|---:|---:|---:|---|---|---|");
 
             var singleMs = new List<long>();
             var tree2Ms = new List<long>();
@@ -130,7 +131,7 @@ namespace MinkowskiSumBenchmark
                         if (mode == "tree2") tree2VolDiffs.Add(vd);
                         else if (mode == "tree8") tree8VolDiffs.Add(vd);
                     }
-                    Console.WriteLine($"| {item.name} | {item.tris} | {r.Patches} | {opt.Tool} | {mode} | {r.Status} | {r.Ms} ({r.PartitionMs}/{r.HullsMs}/{r.UnionMs}) | {r.OutTris} | {r.Clean} | {r.RelDiff:E2} | {vsSingleStr} | {r.MaxSupErr:E2} | {r.MemMismatch}/{r.MemChecked} | {r.ExactInputs} | {r.SingleExact} |");
+                    Console.WriteLine($"| {item.name} | {item.tris} | {r.Patches} | {r.ArrPieces} | {opt.Tool} | {mode} | {r.Status} | {r.Ms} ({r.PartitionMs}/{r.HullsMs}/{r.UnionMs}) | {r.OutTris} | {r.Clean} | {r.RelDiff:E2} | {vsSingleStr} | {r.MaxSupErr:E2} | {r.MemMismatch}/{r.MemChecked} | {r.ExactInputs} | {r.SingleExact} |");
                     Console.Out.Flush();
 
                     if (r.Status == "OpenInput") { openSkipped++; skipRest = true; continue; }
@@ -233,7 +234,8 @@ namespace MinkowskiSumBenchmark
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
             var op = new ExactMeshMinkowskiSum(a, b) {
                 Cancellation = cts.Token,
-                MaxPatchHulls = 20000
+                MaxPatchHulls = 20000,
+                MaxArrangementPieces = 0
             };
             if (mode == "single") {
                 op.UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement;
@@ -255,6 +257,7 @@ namespace MinkowskiSumBenchmark
             long patches = op.Counts.TryGetValue("patch_count", out long pc) ? pc : 0;
             long rawTris = op.Counts.TryGetValue("raw_triangles_g", out long rt) ? rt : a.TriangleCount;
             long unionCalls = op.Counts.TryGetValue("union_calls", out long uc) ? uc : 0;
+            long arrPieces = op.Counts.TryGetValue("arrangement_pieces", out long ap) ? ap : 0;
 
             var rr = new RunResult {
                 Status = ok ? "Success" : op.Status.ToString(),
@@ -265,6 +268,7 @@ namespace MinkowskiSumBenchmark
                 Patches = patches,
                 RawTris = rawTris,
                 UnionCalls = unionCalls,
+                ArrPieces = arrPieces,
                 PathName = op.ExecutionPath.ToString(),
                 ExactInputs = op.ExactInputsToUnion,
                 SingleExact = op.HasSingleExactVolume,
@@ -324,6 +328,7 @@ namespace MinkowskiSumBenchmark
             var op = new ExactMeshMinkowskiSum(a, b) {
                 Cancellation = cts.Token,
                 MaxPatchHulls = 20000,
+                MaxArrangementPieces = 0,
                 UnionMode = mode == "single"
                     ? ExactMeshMinkowskiSum.UnionModes.SingleArrangement
                     : ExactMeshMinkowskiSum.UnionModes.HierarchicalTree

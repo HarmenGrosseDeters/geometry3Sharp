@@ -71,9 +71,9 @@ namespace g3
             double maxInputErr = 0.0;
 
             // Build base solid G0 = G + b0 in world coordinates.
-            DMesh3 g0 = BuildShiftedMesh(genGrid, anchorB0 + totalShift, scaleExp, ref exactInputs, ref maxInputErr);
+            DMesh3 g0 = BuildShiftedMesh(genGrid, anchorB0 + totalShift, scaleExp, ref exactInputs, ref maxInputErr, out string g0Error);
             if (g0 == null)
-                return fail(MinkowskiStatus.InvalidInput, "Minkowski sum vertex overflows finite double range");
+                return fail(MinkowskiStatus.InvalidInput, g0Error);
 
             // Build exact convex hull H_k = patch_k ⊕ C for every coplanar convex patch.
             var patchHulls = new List<PatchHullEntry>(patches.Count);
@@ -100,9 +100,9 @@ namespace g3
                 if (h == null || h.Volume6.Sign <= 0)
                     return fail(MinkowskiStatus.InvalidInput, "patch hull " + k + " is degenerate (zero volume)");
 
-                DMesh3 hm = BuildHullMesh(h, totalShift, scaleExp, out ExactInt3 center2, ref exactInputs, ref maxInputErr);
+                DMesh3 hm = BuildHullMesh(h, totalShift, scaleExp, out ExactInt3 center2, ref exactInputs, ref maxInputErr, out string hmError);
                 if (hm == null)
-                    return fail(MinkowskiStatus.InvalidInput, "Minkowski sum vertex overflows finite double range");
+                    return fail(MinkowskiStatus.InvalidInput, hmError);
                 totalHullTris += hm.TriangleCount;
                 patchHulls.Add(new PatchHullEntry {
                     Mesh = hm,
@@ -123,6 +123,7 @@ namespace g3
 
             int unionCalls = 0;
             int treeLevels = 0;
+            long cumulativePieces = 0;
             long cumulativeEdits = 0;
             long cumulativeRemovedComps = 0;
             long cumulativeRemovedTris = 0;
@@ -131,30 +132,52 @@ namespace g3
             DMesh3 hullsUnion;
             if (!useTree || patchHulls.Count == 1) {
                 hullsUnion = ConcatenateMeshes(patchHulls);
+                if (hullsUnion == null)
+                    return fail(MinkowskiStatus.InvalidInput, "failed to assemble patch hull meshes");
                 treeLevels = 0;
             } else {
                 hullsUnion = ExecuteHierarchicalTreeUnion(
                     patchHulls,
                     ref unionCalls,
                     ref treeLevels,
+                    ref cumulativePieces,
                     ref cumulativeEdits,
                     ref cumulativeRemovedComps,
                     ref cumulativeRemovedTris,
                     ref maxDrift,
                     out MinkowskiStatus treeStatus,
                     out string treeError);
-                if (treeStatus != MinkowskiStatus.Success)
+                if (treeStatus != MinkowskiStatus.Success) {
+                    Counts["arrangement_pieces"] = cumulativePieces;
+                    Counts["union_calls"] = unionCalls;
                     return fail(treeStatus, treeError);
+                }
             }
 
             if (Cancellation.IsCancellationRequested)
                 return fail(MinkowskiStatus.Cancelled, "cancelled before final exact union");
 
+            long rootPieceCap = 0;
+            if (MaxArrangementPieces > 0) {
+                rootPieceCap = MaxArrangementPieces - cumulativePieces;
+                if (rootPieceCap <= 0) {
+                    Counts["arrangement_pieces"] = cumulativePieces;
+                    Counts["union_calls"] = unionCalls;
+                    return fail(MinkowskiStatus.BudgetExceeded,
+                        "cumulative arrangement pieces " + cumulativePieces + " reached MaxArrangementPieces " + MaxArrangementPieces);
+                }
+            }
+
             // Final exact union: G0 ∪ hullsUnion, capturing pre-rounding topology & exact vertices.
-            ExactMeshBoolean rootOp = RunBooleanUnion(g0, hullsUnion, captureExact: true, forceSafeRounding: false);
+            ExactMeshBoolean rootOp = RunBooleanUnion(g0, hullsUnion, captureExact: true, forceSafeRounding: false, maxPieces: rootPieceCap);
             unionCalls++;
-            if (rootOp.Status != ExactMeshBoolean.BooleanStatus.Success)
+            if (rootOp.Counts != null && rootOp.Counts.TryGetValue("pieces", out long rootPieces))
+                cumulativePieces += rootPieces;
+            if (rootOp.Status != ExactMeshBoolean.BooleanStatus.Success) {
+                Counts["arrangement_pieces"] = cumulativePieces;
+                Counts["union_calls"] = unionCalls;
                 return fail(MapBooleanStatus(rootOp.Status), "root union failed: " + rootOp.Error);
+            }
 
             if (rootOp.Result == null || rootOp.Result.TriangleCount == 0)
                 return fail(MinkowskiStatus.InvalidInput, "union produced an empty mesh");
@@ -196,6 +219,7 @@ namespace g3
             SetRoundedVolume(ComputeExactMeshVolume(finalMesh));
 
             Counts["union_calls"] = unionCalls;
+            Counts["arrangement_pieces"] = cumulativePieces;
             Counts["tree_levels"] = treeLevels;
             Counts["union_mode_tree"] = (useTree && patchHulls.Count > 1) ? 1 : 0;
             Counts["rounding_edits"] = cumulativeEdits;
@@ -213,6 +237,7 @@ namespace g3
             List<PatchHullEntry> entries,
             ref int unionCalls,
             ref int treeLevels,
+            ref long cumulativePieces,
             ref long cumulativeEdits,
             ref long cumulativeRemovedComps,
             ref long cumulativeRemovedTris,
@@ -240,11 +265,27 @@ namespace g3
                     currentLevel.Add(entries[order[start]].Mesh);
                     continue;
                 }
+                long remaining = 0;
+                if (MaxArrangementPieces > 0) {
+                    remaining = MaxArrangementPieces - cumulativePieces;
+                    if (remaining <= 0) {
+                        status = MinkowskiStatus.BudgetExceeded;
+                        error = "cumulative arrangement pieces " + cumulativePieces + " reached MaxArrangementPieces " + MaxArrangementPieces;
+                        return null;
+                    }
+                }
                 int mid = start + count / 2;
                 DMesh3 left = ConcatenateRange(entries, order, start, mid);
                 DMesh3 right = ConcatenateRange(entries, order, mid, end);
-                ExactMeshBoolean op = RunBooleanUnion(left, right, captureExact: false, forceSafeRounding: true);
+                if (left == null || right == null) {
+                    status = MinkowskiStatus.InvalidInput;
+                    error = "failed to assemble tree batch meshes";
+                    return null;
+                }
+                ExactMeshBoolean op = RunBooleanUnion(left, right, captureExact: false, forceSafeRounding: true, maxPieces: remaining);
                 unionCalls++;
+                if (op.Counts != null && op.Counts.TryGetValue("pieces", out long pcs))
+                    cumulativePieces += pcs;
                 if (op.Status != ExactMeshBoolean.BooleanStatus.Success || op.Result == null) {
                     status = MapBooleanStatus(op.Status);
                     error = "tree leaf batch union failed: " + op.Error;
@@ -267,8 +308,19 @@ namespace g3
                         nextLevel.Add(currentLevel[i]);
                         continue;
                     }
-                    ExactMeshBoolean op = RunBooleanUnion(currentLevel[i], currentLevel[i + 1], captureExact: false, forceSafeRounding: true);
+                    long remaining = 0;
+                    if (MaxArrangementPieces > 0) {
+                        remaining = MaxArrangementPieces - cumulativePieces;
+                        if (remaining <= 0) {
+                            status = MinkowskiStatus.BudgetExceeded;
+                            error = "cumulative arrangement pieces " + cumulativePieces + " reached MaxArrangementPieces " + MaxArrangementPieces;
+                            return null;
+                        }
+                    }
+                    ExactMeshBoolean op = RunBooleanUnion(currentLevel[i], currentLevel[i + 1], captureExact: false, forceSafeRounding: true, maxPieces: remaining);
                     unionCalls++;
+                    if (op.Counts != null && op.Counts.TryGetValue("pieces", out long pcs))
+                        cumulativePieces += pcs;
                     if (op.Status != ExactMeshBoolean.BooleanStatus.Success || op.Result == null) {
                         status = MapBooleanStatus(op.Status);
                         error = "tree internal union failed: " + op.Error;
@@ -300,7 +352,7 @@ namespace g3
                 maxDrift = op.Rounding.MaxDrift;
         }
 
-        ExactMeshBoolean RunBooleanUnion(DMesh3 left, DMesh3 right, bool captureExact, bool forceSafeRounding)
+        ExactMeshBoolean RunBooleanUnion(DMesh3 left, DMesh3 right, bool captureExact, bool forceSafeRounding, long maxPieces)
         {
             var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) {
                 AllowOpenMeshes = false,
@@ -308,7 +360,8 @@ namespace g3
                 SafeRounding = forceSafeRounding || SafeRounding,
                 StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement,
-                MaxPieces = MaxArrangementPieces,
+                MaxPieces = maxPieces,
+                EnableEarlyPieceBudgetCheck = maxPieces > 0,
                 Cancellation = Cancellation,
                 ComputeExactVertices = captureExact,
                 RecordCertificate = captureExact
@@ -389,8 +442,9 @@ namespace g3
         }
 
         static DMesh3 BuildShiftedMesh(
-            GridMesh gm, ExactInt3 shift, int scaleExp, ref bool exactInputs, ref double maxErr)
+            GridMesh gm, ExactInt3 shift, int scaleExp, ref bool exactInputs, ref double maxErr, out string error)
         {
+            error = null;
             var mesh = new DMesh3();
             int nv = gm.UniqueLocalVertices.Length;
             for (int u = 0; u < nv; ++u) {
@@ -398,22 +452,33 @@ namespace g3
                 double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
                 double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
                 double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
-                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz))
+                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz)) {
+                    error = "Minkowski sum vertex overflows finite double range";
                     return null;
+                }
                 UpdateInputRoundingError(w, dx, dy, dz, scaleExp, ref exactInputs, ref maxErr);
                 mesh.AppendVertex(new Vector3d(dx, dy, dz));
             }
             for (int i = 0; i < gm.Triangles.Length; ++i) {
                 Index3i f = gm.Triangles[i];
-                mesh.AppendTriangle(f.a, f.b, f.c);
+                int tid = mesh.AppendTriangle(f.a, f.b, f.c);
+                if (tid == DMesh3.NonManifoldID) {
+                    error = "general operand contains a non-manifold edge";
+                    return null;
+                }
+                if (tid < 0) {
+                    error = "general operand failed mesh assembly (invalid or duplicate triangle)";
+                    return null;
+                }
             }
             return mesh;
         }
 
         static DMesh3 BuildHullMesh(
-            ConvexHull3.ExactGridHull h, ExactInt3 totalShift, int scaleExp, out ExactInt3 center2, ref bool exactInputs, ref double maxErr)
+            ConvexHull3.ExactGridHull h, ExactInt3 totalShift, int scaleExp, out ExactInt3 center2, ref bool exactInputs, ref double maxErr, out string error)
         {
             center2 = ExactInt3.Zero;
+            error = null;
             var mesh = new DMesh3();
             ExactInt3[] lv = h.LocalVertices;
             BigInteger minX = lv[0].X, minY = lv[0].Y, minZ = lv[0].Z;
@@ -430,14 +495,20 @@ namespace g3
                 double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
                 double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
                 double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
-                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz))
+                if (!IsFinite(dx) || !IsFinite(dy) || !IsFinite(dz)) {
+                    error = "Minkowski sum vertex overflows finite double range";
                     return null;
+                }
                 UpdateInputRoundingError(w, dx, dy, dz, scaleExp, ref exactInputs, ref maxErr);
                 mesh.AppendVertex(new Vector3d(dx, dy, dz));
             }
             for (int i = 0; i < h.Triangles.Length; ++i) {
                 Index3i f = h.Triangles[i];
-                mesh.AppendTriangle(f.a, f.b, f.c);
+                int tid = mesh.AppendTriangle(f.a, f.b, f.c);
+                if (tid < 0) {
+                    error = "patch hull contains a non-manifold or invalid triangle";
+                    return null;
+                }
             }
             center2 = new ExactInt3(minX + maxX, minY + maxY, minZ + maxZ);
             return mesh;
@@ -446,21 +517,25 @@ namespace g3
         static DMesh3 ConcatenateMeshes(List<PatchHullEntry> entries)
         {
             var combined = new DMesh3();
-            for (int i = 0; i < entries.Count; ++i)
-                AppendDisconnected(combined, entries[i].Mesh);
+            for (int i = 0; i < entries.Count; ++i) {
+                if (!AppendDisconnected(combined, entries[i].Mesh))
+                    return null;
+            }
             return combined;
         }
 
         static DMesh3 ConcatenateRange(List<PatchHullEntry> entries, int[] order, int start, int end)
         {
             var combined = new DMesh3();
-            for (int i = start; i < end; ++i)
-                AppendDisconnected(combined, entries[order[i]].Mesh);
+            for (int i = start; i < end; ++i) {
+                if (!AppendDisconnected(combined, entries[order[i]].Mesh))
+                    return null;
+            }
             return combined;
         }
 
         // Appends source with fresh vertex IDs so overlapping closed hulls remain valid 2-manifold components.
-        static void AppendDisconnected(DMesh3 target, DMesh3 src)
+        static bool AppendDisconnected(DMesh3 target, DMesh3 src)
         {
             var map = new int[src.MaxVertexID];
             for (int i = 0; i < map.Length; ++i) map[i] = -1;
@@ -468,8 +543,10 @@ namespace g3
                 map[vid] = target.AppendVertex(src.GetVertex(vid));
             foreach (int tid in src.TriangleIndices()) {
                 Index3i f = src.GetTriangle(tid);
-                target.AppendTriangle(map[f.a], map[f.b], map[f.c]);
+                if (target.AppendTriangle(map[f.a], map[f.b], map[f.c]) < 0)
+                    return false;
             }
+            return true;
         }
 
         // Exact coplanar convex patch partitioning of ∂G.

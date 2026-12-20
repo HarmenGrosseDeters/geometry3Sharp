@@ -100,10 +100,10 @@ namespace g3
         public int SingleArrangementPatchLimit = 32;
         /// <summary>Maximum exact vertex-sum pairs evaluated on a single convex hull (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded).</summary>
         public int MaxConvexPointPairs = 2000000;
-        /// <summary>Maximum coplanar convex patches allowed in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded). Defaults to 3000 because 3,528 curved patches (<c>129918.stl</c>) took 19.97 s.</summary>
+        /// <summary>Maximum coplanar convex patches allowed in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded). Note: patch count alone does not bound union time (<c>r = 0.793</c>); use <see cref="MaxArrangementPieces"/> for deterministic union work bounds and <see cref="Cancellation"/> for wall-clock limits.</summary>
         public int MaxPatchHulls = 3000;
-        /// <summary>Optional arrangement piece cap forwarded to <see cref="ExactMeshBoolean.MaxPieces"/> (<c>0</c> = unlimited).</summary>
-        public long MaxArrangementPieces = 0;
+        /// <summary>Cumulative arrangement-piece work limit across all <see cref="ExactMeshBoolean"/> union calls in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (<c>0</c> = unlimited; enables <see cref="ExactMeshBoolean.EnableEarlyPieceBudgetCheck"/>). Defaults to 900,000, calibrated across 35 Thingi10K models (<c>r = 0.987</c> with union time; median <c>12.9 µs/piece</c>, all <c>&lt;= 900,000</c> models completed in <c>&lt;= 12.7 s</c> locally). Note that wall time varies across machines, so pass <see cref="Cancellation"/> for strict wall-clock limits.</summary>
+        public long MaxArrangementPieces = 900000;
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>
         public CancellationToken Cancellation = default(CancellationToken);
 
@@ -374,6 +374,8 @@ namespace g3
                 Counts["rounding_edits"] = repair.Collapses + repair.Flips + repair.Moves + repair.Zips + repair.VertexRemovals;
                 Counts["rounding_removed_components"] = repair.RemovedComponents;
                 Counts["rounding_removed_triangles"] = repair.RemovedTriangles;
+                // Defensive double-check (N19): valid Path 1 rounded convex hulls currently repair cleanly
+                // even at MaxDisplacement = 0; retain both checks in case repair leaves a residual defect.
                 clean = repair.IsClean && IsRoundedMeshClean(mesh);
                 if (!clean && StrictRounding)
                     return fail(MinkowskiStatus.RoundingNotClean,
@@ -389,6 +391,7 @@ namespace g3
             Counts["result_vertices"] = mesh.VertexCount;
             Counts["result_triangles"] = mesh.TriangleCount;
             Counts["union_calls"] = 0;
+            Counts["arrangement_pieces"] = 0;
             Counts["patch_count"] = 0;
             PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
             Status = MinkowskiStatus.Success;

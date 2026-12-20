@@ -748,6 +748,7 @@ namespace geometry3Sharp.Tests
 
                     if (s.IsExact) {
                         Assert.Equal(10L, op.Counts["patch_count"]);
+                        Assert.Equal(baseP2.Counts["arrangement_pieces"], op.Counts["arrangement_pieces"]);
                         Assert.Equal(baseP2.Result.VertexCount, op.Result.VertexCount);
                         Assert.Equal(baseP2.Result.TriangleCount, op.Result.TriangleCount);
                         double invScale = 1.0 / s.Scale;
@@ -924,7 +925,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(32, defaults.SingleArrangementPatchLimit);
             Assert.Equal(2000000, defaults.MaxConvexPointPairs);
             Assert.Equal(3000, defaults.MaxPatchHulls);
-            Assert.Equal(0L, defaults.MaxArrangementPieces);
+            Assert.Equal(900000L, defaults.MaxArrangementPieces);
             Assert.True(defaults.SafeRounding);
             Assert.False(defaults.StrictRounding);
             Assert.Equal(1e-5, defaults.RoundingMaxDisplacement);
@@ -1311,6 +1312,129 @@ namespace geometry3Sharp.Tests
             Assert.True(opF.RoundingVolumeRelativeDifference < 0.01 * opF.RoundingVolumeDifference,
                 $"rel {opF.RoundingVolumeRelativeDifference} not scaled relative to diff {opF.RoundingVolumeDifference}");
             AssertCleanWatertightManifold(opF.Result);
+        }
+
+        [Fact]
+        public void ReviewMutantKillers_N12_N13_N17_N22_Budget_AndNonManifold()
+        {
+            DMesh3 lshape = MakeLShape();
+            DMesh3 toolQuarter = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            // N12 killer (drop uniqueList.Sort() in BuildGridMesh):
+            // 10 vertex+triangle permutations of L-shape on Path 2b SingleArrangement must stay bit-identical.
+            var opBase = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement
+            };
+            Assert.True(opBase.Compute(), opBase.Error);
+            for (int seed = 0; seed < 10; ++seed) {
+                var opPerm = new ExactMeshMinkowskiSum(PermuteMesh(lshape, seed), toolQuarter) {
+                    UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement
+                };
+                Assert.True(opPerm.Compute(), $"seed {seed}: {opPerm.Error}");
+                Assert.Equal(opBase.Result.VertexCount, opPerm.Result.VertexCount);
+                Assert.Equal(opBase.Result.TriangleCount, opPerm.Result.TriangleCount);
+                foreach (int vid in opBase.Result.VertexIndices()) {
+                    Vector3d vb = opBase.Result.GetVertex(vid);
+                    Vector3d vPerm = opPerm.Result.GetVertex(vid);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(vb.x), BitConverter.DoubleToInt64Bits(vPerm.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(vb.y), BitConverter.DoubleToInt64Bits(vPerm.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(vb.z), BitConverter.DoubleToInt64Bits(vPerm.z));
+                }
+                foreach (int tid in opBase.Result.TriangleIndices())
+                    Assert.Equal(opBase.Result.GetTriangle(tid), opPerm.Result.GetTriangle(tid));
+            }
+
+            // N13 killer (Path 2b pair budget '>' -> '>='): exact boundary is 320 pairs.
+            var opPair320 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { MaxConvexPointPairs = 320 };
+            Assert.True(opPair320.Compute(), opPair320.Error);
+            var opPair319 = new ExactMeshMinkowskiSum(lshape, toolQuarter) { MaxConvexPointPairs = 319 };
+            Assert.False(opPair319.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opPair319.Status);
+
+            // N17 killer (keep triangles that collapse after exact welding in BuildGridMesh):
+            // Unit cube plus zero-area 2-triangle component (p, q, q'), (q', q, p) with q = q' = (0,0,0) on distinct vids.
+            DMesh3 cubeWithCollapsed = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
+            int vp = cubeWithCollapsed.AppendVertex(new Vector3d(1, 1, 1));
+            int vq = cubeWithCollapsed.AppendVertex(new Vector3d(0, 0, 0));
+            int vq2 = cubeWithCollapsed.AppendVertex(new Vector3d(0, 0, 0));
+            cubeWithCollapsed.AppendTriangle(vp, vq, vq2);
+            cubeWithCollapsed.AppendTriangle(vq2, vq, vp);
+            var opN17 = new ExactMeshMinkowskiSum(cubeWithCollapsed, toolQuarter);
+            Assert.True(opN17.Compute(), opN17.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, opN17.ExecutionPath);
+            Assert.Equal(new BigInteger(125), opN17.ExactVolumeNumerator);
+            Assert.Equal(new BigInteger(64), opN17.ExactVolumeDenominator);
+            AssertCleanWatertightManifold(opN17.Result);
+
+            // N22 killer (Exact53 guard <= 53 -> <= 54 in MakeCachedPoint):
+            // Fixed exact-double slanted parallelepiped on the 2^-55 grid whose local coordinates reach
+            // 54 odd bits (rounding flips coplanar face diagonals to strictly reflex under double Orient3d).
+            long p53 = 1L << 53;
+            long[] O = { -3L * (p53 / 2), -3L * (p53 / 2), -(p53 / 2) + 1 };
+            long[] E1 = { 2L * p53 + 2, p53 / 2, p53 / 4 };
+            long[] E2 = { p53 / 4 + 2, 2L * p53 + 2, -(p53 / 8) };
+            long[] E3 = { p53 / 2 + 2, -(p53 / 4), p53 };
+            var para = new DMesh3();
+            for (int s1 = 0; s1 <= 1; ++s1) {
+                for (int s2 = 0; s2 <= 1; ++s2) {
+                    for (int s3 = 0; s3 <= 1; ++s3) {
+                        double x = ExactPoint3.ToDouble(new BigInteger(O[0] + s1 * E1[0] + s2 * E2[0] + s3 * E3[0]), BigInteger.One, -55);
+                        double y = ExactPoint3.ToDouble(new BigInteger(O[1] + s1 * E1[1] + s2 * E2[1] + s3 * E3[1]), BigInteger.One, -55);
+                        double z = ExactPoint3.ToDouble(new BigInteger(O[2] + s1 * E1[2] + s2 * E2[2] + s3 * E3[2]), BigInteger.One, -55);
+                        para.AppendVertex(new Vector3d(x, y, z));
+                    }
+                }
+            }
+            int[][] faces = {
+                new[] { 0, 2, 6, 4 }, new[] { 1, 5, 7, 3 },
+                new[] { 0, 4, 5, 1 }, new[] { 2, 3, 7, 6 },
+                new[] { 0, 1, 3, 2 }, new[] { 4, 6, 7, 5 }
+            };
+            foreach (int[] f in faces) {
+                para.AppendTriangle(f[0], f[1], f[2]);
+                para.AppendTriangle(f[0], f[2], f[3]);
+            }
+            DMesh3 toolEighth = MakeBox(Vector3d.Zero, new Vector3d(0.125, 0.125, 0.125));
+            var opN22 = new ExactMeshMinkowskiSum(para, toolEighth);
+            Assert.True(opN22.Compute(), opN22.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, opN22.ExecutionPath);
+            Assert.True(opN22.Counts["bigint_orient3d_calls"] > 0);
+            AssertCleanWatertightManifold(opN22.Result);
+
+            // Cumulative MaxArrangementPieces budget across HierarchicalTree union calls.
+            var opTreeFull = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                MaxArrangementPieces = 0
+            };
+            Assert.True(opTreeFull.Compute(), opTreeFull.Error);
+            long totalPieces = opTreeFull.Counts["arrangement_pieces"];
+            Assert.True(opTreeFull.Counts["union_calls"] > 1);
+            Assert.True(totalPieces > 0);
+
+            var opTreeExact = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                MaxArrangementPieces = totalPieces
+            };
+            Assert.True(opTreeExact.Compute(), opTreeExact.Error);
+            Assert.Equal(totalPieces, opTreeExact.Counts["arrangement_pieces"]);
+
+            var opTreeOver = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                MaxArrangementPieces = totalPieces - 1
+            };
+            Assert.False(opTreeOver.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opTreeOver.Status);
+
+            // Non-manifold edge in G: two unit cubes sharing edge x = y = 1 must return InvalidInput (not OpenInput).
+            DMesh3 edgeTouch = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            MeshEditor.Append(edgeTouch, MakeBox(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1)));
+            var opNM = new ExactMeshMinkowskiSum(edgeTouch, toolQuarter);
+            Assert.False(opNM.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InvalidInput, opNM.Status);
+            Assert.Contains("non-manifold edge", opNM.Error);
         }
     }
 }
