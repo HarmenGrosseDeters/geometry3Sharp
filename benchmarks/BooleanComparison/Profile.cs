@@ -181,6 +181,17 @@ static class Profile
                     }
                     long ms = sw.ElapsedMilliseconds;
                     times.Add(ms);
+                    if (r == 0 && boolean.MeshA != null && boolean.MeshB != null) {   // probe only (issue 2751): the cost of the scan itself, median of 5, in ms with 3 decimals
+                        var scan = new List<double>();
+                        for (int q = 0; q < 5; ++q) {
+                            var sq = Stopwatch.StartNew();
+                            bool thin = MeshRoundingRepair.IsThinOrTiny(boolean.MeshA, boolean.RoundingMaxDisplacement, 1e-12);
+                            if (thin == false) thin = MeshRoundingRepair.IsThinOrTiny(boolean.MeshB, boolean.RoundingMaxDisplacement, 1e-12);
+                            scan.Add(sq.Elapsed.TotalMilliseconds);
+                        }
+                        scan.Sort();
+                        Console.WriteLine("quality keepscan case=" + Path.GetFileName(c.TrimEnd('/')) + " op=" + run.Key + " scan_ms=" + scan[2].ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " boolean_ms=" + ms);
+                    }
                     if (repairDiag > 0 && r == 0)
                         PrintRepairDiag(c, run.Key, ab == null ? null : (sd == 0 ? "A" : "B"), boolean.Rounding, repairDiag > 1);
                     string hash = ok ? Hash(boolean.Result) : "-";
