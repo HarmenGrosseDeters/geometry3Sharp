@@ -50,34 +50,50 @@ namespace LigniteDesktop
         public double SpoilM3 { get; init; }
         /// <summary> Unmet fill demand not supplied by any cut zone (requires borrow pit). </summary>
         public double BorrowM3 { get; init; }
+        /// <summary> Pure haul work over hauled cut-to-fill flows only (excludes spoil/borrow penalties). </summary>
+        public double PureHaulWork { get; init; }
+        /// <summary> Penalty cost incurred by surplus spoil (<c>SpoilM3 * spoilPenaltyCost</c>). </summary>
+        public double SpoilCost { get; init; }
+        /// <summary> Penalty cost incurred by unmet fill (<c>BorrowM3 * borrowPenaltyCost</c>). </summary>
+        public double BorrowCost { get; init; }
+        /// <summary> Total objective cost (<c>PureHaulWork + SpoilCost + BorrowCost</c>). </summary>
         public double TotalHaulWork { get; init; }
-        public double MeanHaulDistance => AllocatedM3 > 0.0 ? TotalHaulWork / AllocatedM3 : 0.0;
+        /// <summary> Volume-weighted mean haul cost per m³ of hauled material (excludes spoil/borrow penalties). </summary>
+        public double MeanHaulDistance => AllocatedM3 > 0.0 ? PureHaulWork / AllocatedM3 : 0.0;
         public int AugmentationCount { get; init; }
+        public long TotalRelaxations { get; init; }
         public IReadOnlyList<EarthworkFlow> Flows { get; init; }
         public IReadOnlyList<BrucknerPoint> BrucknerCurve { get; init; }
         public IReadOnlyList<double> BalanceStationsM { get; init; }
 
         public string Summary()
             => string.Format(CultureInfo.InvariantCulture,
-                "MassHaul: effCut={0:F0} m3, fill={1:F0} m3, alloc={2:F0} m3, spoil={3:F0} m3, borrow={4:F0} m3, work={5:F0}, meanDist={6:F1} m, augs={7}",
-                TotalEffectiveCutM3, TotalFillM3, AllocatedM3, SpoilM3, BorrowM3, TotalHaulWork, MeanHaulDistance, AugmentationCount);
+                "MassHaul: effCut={0:F0} m3, fill={1:F0} m3, alloc={2:F0} m3, spoil={3:F0} m3, borrow={4:F0} m3, haul={5:F0}, total={6:F0}, meanDist={7:F1} m, augs={8}, relax={9}",
+                TotalEffectiveCutM3, TotalFillM3, AllocatedM3, SpoilM3, BorrowM3, PureHaulWork, TotalHaulWork, MeanHaulDistance, AugmentationCount, TotalRelaxations);
     }
 
     /// <summary>
     /// Mass haul / earthwork balance solver pairing cut zones with fill zones to minimize total haul work
-    /// (volume × distance or custom cost matrix) via successive shortest augmenting paths with a hard augmentation cap.
-    /// Also produces the 1D Bruckner cumulative mass-haul curve and balance stations.
+    /// (volume × distance or custom cost matrix) via successive shortest augmenting paths with hard augmentation
+    /// and global relaxation caps. Also produces the 1D Bruckner cumulative mass-haul curve and balance stations.
     /// Implemented from textbook network-flow theory; zero external code.
     /// </summary>
     public static class MassHaulBalance
     {
         public const int DefaultMaxAugmentations = 50_000;
+        public const long DefaultMaxTotalRelaxations = 50_000_000L;
         public const int MaxZones = 500;
         const long CapacityScaleBudget = 1L << 42;
+        const double DoubleEps = 2.220446049250313e-16;
 
         /// <summary>
         /// Computes the minimum-cost cut-to-fill allocation across <paramref name="zones"/>.
-        /// Throws <see cref="InvalidOperationException"/> loudly if <paramref name="maxAugmentations"/> is exceeded.
+        /// When both <paramref name="spoilPenaltyCost"/> and <paramref name="borrowPenaltyCost"/> are zero,
+        /// enforces a maximal cut-to-fill matching (<c>min(totCut, totFill)</c>). When either penalty is positive,
+        /// adds explicit spoil/borrow bypass edges so pairs with <c>cost &gt; spoilPenaltyCost + borrowPenaltyCost</c>
+        /// are automatically routed to spoil/borrow instead of hauled uneconomically.
+        /// Throws <see cref="InvalidOperationException"/> loudly if <paramref name="maxAugmentations"/> or
+        /// <paramref name="maxTotalRelaxations"/> is exceeded.
         /// </summary>
         public static MassHaulResult Solve(
             IReadOnlyList<EarthworkZone> zones,
@@ -85,7 +101,8 @@ namespace LigniteDesktop
             Func<EarthworkZone, EarthworkZone, double> costFn = null,
             int maxAugmentations = DefaultMaxAugmentations,
             double spoilPenaltyCost = 0.0,
-            double borrowPenaltyCost = 0.0)
+            double borrowPenaltyCost = 0.0,
+            long maxTotalRelaxations = DefaultMaxTotalRelaxations)
         {
             if (zones == null) throw new ArgumentNullException(nameof(zones));
             if (zones.Count > MaxZones)
@@ -94,15 +111,14 @@ namespace LigniteDesktop
                 throw new ArgumentOutOfRangeException(nameof(bulkingFactor));
             if (maxAugmentations < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxAugmentations));
+            if (maxTotalRelaxations < 1)
+                throw new ArgumentOutOfRangeException(nameof(maxTotalRelaxations));
             if (!double.IsFinite(spoilPenaltyCost) || spoilPenaltyCost < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(spoilPenaltyCost));
             if (!double.IsFinite(borrowPenaltyCost) || borrowPenaltyCost < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(borrowPenaltyCost));
 
-            costFn ??= (a, b) => {
-                double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
-                return Math.Sqrt(dx * dx + dy * dy + dz * dz);
-            };
+            costFn ??= ScaledEuclideanDistance;
 
             var cuts = new List<int>();
             var fills = new List<int>();
@@ -152,6 +168,8 @@ namespace LigniteDesktop
             }
 
             if (cuts.Count == 0 || fills.Count == 0) {
+                double sc = totCut * spoilPenaltyCost;
+                double bc = totFill * borrowPenaltyCost;
                 return new MassHaulResult {
                     BulkingFactor = bulkingFactor,
                     TotalEffectiveCutM3 = totCut,
@@ -159,23 +177,30 @@ namespace LigniteDesktop
                     AllocatedM3 = 0.0,
                     SpoilM3 = totCut,
                     BorrowM3 = totFill,
-                    TotalHaulWork = 0.0,
+                    PureHaulWork = 0.0,
+                    SpoilCost = sc,
+                    BorrowCost = bc,
+                    TotalHaulWork = sc + bc,
                     AugmentationCount = 0,
+                    TotalRelaxations = 0,
                     Flows = Array.Empty<EarthworkFlow>(),
                     BrucknerCurve = curve,
                     BalanceStationsM = balanceStations
                 };
             }
 
-            // Compute maximum possible flow target = min(totCut, totFill) using exact double-scaled capacities
-            // to guarantee maximal cut-to-fill matching before counting spoil/borrow.
             double maxVol = Math.Max(totCut, totFill);
             double scale = CapacityScaleBudget / maxVol;
             if (!double.IsFinite(scale) || !(scale > 0.0))
                 throw new OverflowException("Cannot scale earthwork volumes into integer flow capacities.");
 
+            bool usePenaltyBypass = spoilPenaltyCost > 0.0 || borrowPenaltyCost > 0.0;
             int nc = cuts.Count, nf = fills.Count;
-            int src = nc + nf, snk = src + 1, nNodes = snk + 1;
+            int borrowNode = usePenaltyBypass ? nc + nf : -1;
+            int spoilNode = usePenaltyBypass ? nc + nf + 1 : -1;
+            int src = usePenaltyBypass ? nc + nf + 2 : nc + nf;
+            int snk = src + 1;
+            int nNodes = snk + 1;
             var flowNet = new MinCostFlow(nNodes);
 
             var cutCaps = new long[nc];
@@ -200,26 +225,39 @@ namespace LigniteDesktop
 
             var pairEdgeIdx = new int[nc, nf];
             var pairCost = new double[nc, nf];
-            double maxCost = 0.0;
             for (int i = 0; i < nc; ++i) {
                 for (int j = 0; j < nf; ++j) {
                     double c = costFn(zones[cuts[i]], zones[fills[j]]);
                     if (!double.IsFinite(c) || c < 0.0)
                         throw new ArgumentException($"Haul cost between '{zones[cuts[i]].Name}' and '{zones[fills[j]].Name}' must be finite and non-negative (got {c}).");
                     pairCost[i, j] = c;
-                    if (c > maxCost) maxCost = c;
                     pairEdgeIdx[i, j] = flowNet.AddEdge(i, nc + j, Math.Min(cutCaps[i], fillCaps[j]), c);
                 }
             }
 
-            long targetFlow = Math.Min(sumCutCap, sumFillCap);
-            double costTol = maxCost > 0.0 ? maxCost * 1e-12 : 0.0;
-            var (pushed, augs) = flowNet.SolveMaxFlowMinCost(src, snk, targetFlow, maxAugmentations, costTol);
+            long targetFlow;
+            if (usePenaltyBypass) {
+                // Textbook balanced transportation formulation with spoil sink and borrow source:
+                //   cut_i -> spoilNode (cost spoilPenaltyCost), borrowNode -> fill_j (cost borrowPenaltyCost),
+                //   borrowNode -> spoilNode (cost 0, absorbs hauled volume H). Total pushed = sumCutCap + sumFillCap.
+                flowNet.AddEdge(src, borrowNode, sumFillCap, 0.0);
+                flowNet.AddEdge(spoilNode, snk, sumCutCap, 0.0);
+                for (int i = 0; i < nc; ++i)
+                    if (cutCaps[i] > 0) flowNet.AddEdge(i, spoilNode, cutCaps[i], spoilPenaltyCost);
+                for (int j = 0; j < nf; ++j)
+                    if (fillCaps[j] > 0) flowNet.AddEdge(borrowNode, nc + j, fillCaps[j], borrowPenaltyCost);
+                flowNet.AddEdge(borrowNode, spoilNode, Math.Min(sumCutCap, sumFillCap), 0.0);
+                targetFlow = sumCutCap + sumFillCap;
+            } else {
+                targetFlow = Math.Min(sumCutCap, sumFillCap);
+            }
+
+            var (pushed, augs, totalRelax) = flowNet.SolveMaxFlowMinCost(src, snk, targetFlow, maxAugmentations, maxTotalRelaxations);
             if (pushed != targetFlow)
                 throw new InvalidOperationException($"MassHaul flow incomplete: pushed {pushed} of {targetFlow}.");
 
             var flows = new List<EarthworkFlow>();
-            double allocated = 0.0, totalWork = 0.0;
+            double allocated = 0.0, pureHaul = 0.0;
             for (int i = 0; i < nc; ++i) {
                 for (int j = 0; j < nf; ++j) {
                     long fScaled = flowNet.GetEdgeFlow(pairEdgeIdx[i, j]);
@@ -228,15 +266,14 @@ namespace LigniteDesktop
                     double c = pairCost[i, j];
                     flows.Add(new EarthworkFlow(cuts[i], fills[j], vol, c));
                     allocated += vol;
-                    totalWork += vol * c;
+                    pureHaul += vol * c;
                 }
             }
 
-            // Reconcile tiny rounding residual (< 1 ulp * zones) with exact conservation against totCut / totFill.
             double spoil = Math.Max(0.0, totCut - allocated);
             double borrow = Math.Max(0.0, totFill - allocated);
-            if (spoil > 0.0 && spoilPenaltyCost > 0.0) totalWork += spoil * spoilPenaltyCost;
-            if (borrow > 0.0 && borrowPenaltyCost > 0.0) totalWork += borrow * borrowPenaltyCost;
+            double spoilCost = spoil * spoilPenaltyCost;
+            double borrowCost = borrow * borrowPenaltyCost;
 
             return new MassHaulResult {
                 BulkingFactor = bulkingFactor,
@@ -245,21 +282,40 @@ namespace LigniteDesktop
                 AllocatedM3 = allocated,
                 SpoilM3 = spoil,
                 BorrowM3 = borrow,
-                TotalHaulWork = totalWork,
+                PureHaulWork = pureHaul,
+                SpoilCost = spoilCost,
+                BorrowCost = borrowCost,
+                TotalHaulWork = pureHaul + spoilCost + borrowCost,
                 AugmentationCount = augs,
+                TotalRelaxations = totalRelax,
                 Flows = flows,
                 BrucknerCurve = curve,
                 BalanceStationsM = balanceStations
             };
         }
 
-        /// <summary> Aggregates a <see cref="CutFillGrid"/> into macro-zones of <paramref name="groupCells"/>×<paramref name="groupCells"/> cells and solves mass haul. </summary>
+        static double ScaledEuclideanDistance(EarthworkZone a, EarthworkZone b)
+        {
+            double ax = Math.Abs(a.X - b.X), ay = Math.Abs(a.Y - b.Y), az = Math.Abs(a.Z - b.Z);
+            double m = Math.Max(ax, Math.Max(ay, az));
+            if (m == 0.0) return 0.0;
+            ax /= m; ay /= m; az /= m;
+            return m * Math.Sqrt(ax * ax + ay * ay + az * az);
+        }
+
+        /// <summary>
+        /// Aggregates a <see cref="CutFillGrid"/> into macro-zones of <paramref name="groupCells"/>×<paramref name="groupCells"/>
+        /// cells with volume-weighted cut and fill centroids (splitting mixed macro-zones into separate cut and fill zones so
+        /// intra-zone haul is never hidden at zero cost) and solves mass haul. Subject to <see cref="MaxZones"/>.
+        /// </summary>
         public static MassHaulResult FromCutFillGrid(
             CutFillGrid grid,
             int groupCells = 4,
             double bulkingFactor = 1.0,
             Func<EarthworkZone, EarthworkZone, double> costFn = null,
-            int maxAugmentations = DefaultMaxAugmentations)
+            int maxAugmentations = DefaultMaxAugmentations,
+            double spoilPenaltyCost = 0.0,
+            double borrowPenaltyCost = 0.0)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
             if (groupCells < 1) throw new ArgumentOutOfRangeException(nameof(groupCells));
@@ -273,30 +329,43 @@ namespace LigniteDesktop
                 int yEnd = Math.Min(grid.Ny, gy + groupCells);
                 for (int gx = 0; gx < grid.Nx; gx += groupCells) {
                     int xEnd = Math.Min(grid.Nx, gx + groupCells);
-                    double cut = 0.0, fill = 0.0, sx = 0.0, sy = 0.0;
-                    int n = 0;
+                    double cut = 0.0, fill = 0.0, cutX = 0.0, cutY = 0.0, fillX = 0.0, fillY = 0.0;
                     for (int iy = gy; iy < yEnd; ++iy) {
                         double y = grid.Y0 + (iy + 0.5) * grid.CellM;
                         for (int ix = gx; ix < xEnd; ++ix) {
                             double dz = grid.DeltaZ[ix + iy * grid.Nx];
                             if (!double.IsFinite(dz)) continue;
                             double x = grid.X0 + (ix + 0.5) * grid.CellM;
-                            if (dz > grid.OnTargetTolM) cut += dz * area;
-                            else if (dz < -grid.OnTargetTolM) fill += (-dz) * area;
-                            sx += x; sy += y; n++;
+                            if (dz > grid.OnTargetTolM) {
+                                double v = dz * area;
+                                cut += v; cutX += x * v; cutY += y * v;
+                            } else if (dz < -grid.OnTargetTolM) {
+                                double v = (-dz) * area;
+                                fill += v; fillX += x * v; fillY += y * v;
+                            }
                         }
                     }
-                    if (n == 0 || (cut == 0.0 && fill == 0.0)) continue;
-                    double cx = sx / n, cy = sy / n;
-                    zones.Add(new EarthworkZone {
-                        Name = $"Z_{gx}_{gy}",
-                        X = cx, Y = cy, Z = 0.0,
-                        CutBankM3 = cut, FillM3 = fill,
-                        StationM = cx
-                    });
+                    if (cut > 0.0) {
+                        double cx = cutX / cut, cy = cutY / cut;
+                        zones.Add(new EarthworkZone {
+                            Name = $"Z_{gx}_{gy}_C",
+                            X = cx, Y = cy, Z = 0.0,
+                            CutBankM3 = cut, FillM3 = 0.0,
+                            StationM = cx
+                        });
+                    }
+                    if (fill > 0.0) {
+                        double fx = fillX / fill, fy = fillY / fill;
+                        zones.Add(new EarthworkZone {
+                            Name = $"Z_{gx}_{gy}_F",
+                            X = fx, Y = fy, Z = 0.0,
+                            CutBankM3 = 0.0, FillM3 = fill,
+                            StationM = fx
+                        });
+                    }
                 }
             }
-            return Solve(zones, bulkingFactor, costFn, maxAugmentations);
+            return Solve(zones, bulkingFactor, costFn, maxAugmentations, spoilPenaltyCost, borrowPenaltyCost);
         }
 
         sealed class MinCostFlow
@@ -324,15 +393,18 @@ namespace LigniteDesktop
                 return _g[u][idx].OrigCap - _g[u][idx].Cap;
             }
 
-            public (long flow, int augmentations) SolveMaxFlowMinCost(int s, int t, long targetFlow, int maxAugmentations, double costTol)
+            public (long flow, int augmentations, long totalRelaxations) SolveMaxFlowMinCost(
+                int s, int t, long targetFlow, int maxAugmentations, long maxTotalRelaxations)
             {
                 int n = _g.Length;
                 var dist = new double[n];
+                var pathScale = new double[n];
                 var prevV = new int[n];
                 var prevE = new int[n];
                 var inQ = new bool[n];
                 long pushed = 0;
                 int augs = 0;
+                long totalRelax = 0;
                 long perAugRelaxCap = Math.Max(64L, 4L * n * n);
 
                 while (pushed < targetFlow) {
@@ -340,8 +412,9 @@ namespace LigniteDesktop
                         throw new InvalidOperationException(
                             $"MassHaul min-cost flow exceeded hard augmentation cap ({maxAugmentations}) with {pushed}/{targetFlow} pushed.");
 
-                    // SPFA with deterministic FIFO order (handles negative residual costs directly without precision drift).
+                    // SPFA with deterministic FIFO order and path-local floating-point tolerance (immune to unrelated outlier costs).
                     Array.Fill(dist, double.PositiveInfinity);
+                    Array.Fill(pathScale, 0.0);
                     Array.Fill(prevV, -1);
                     Array.Fill(inQ, false);
                     var q = new Queue<int>();
@@ -352,18 +425,29 @@ namespace LigniteDesktop
                     while (q.Count > 0) {
                         int u = q.Dequeue();
                         inQ[u] = false;
+                        double du = dist[u];
+                        double su = pathScale[u];
                         var adj = _g[u];
                         for (int i = 0; i < adj.Count; ++i) {
                             var e = adj[i];
                             if (e.Cap <= 0) continue;
-                            double nd = dist[u] + e.Cost;
-                            if (nd + costTol < dist[e.To]) {
+                            double nd = du + e.Cost;
+                            double ns = Math.Max(su, Math.Abs(e.Cost));
+                            double cur = dist[e.To];
+                            double localScale = double.IsFinite(cur) ? Math.Max(ns, Math.Abs(cur)) : ns;
+                            double localTol = 16.0 * DoubleEps * localScale;
+                            if (nd + localTol < cur) {
                                 dist[e.To] = nd;
+                                pathScale[e.To] = ns;
                                 prevV[e.To] = u;
                                 prevE[e.To] = i;
                                 if (!inQ[e.To]) { q.Enqueue(e.To); inQ[e.To] = true; }
-                                if (++relaxCount > perAugRelaxCap)
-                                    throw new InvalidOperationException("MassHaul SPFA relaxation limit exceeded (negative-cost drift or cycle).");
+                                relaxCount++;
+                                totalRelax++;
+                                if (relaxCount > perAugRelaxCap)
+                                    throw new InvalidOperationException("MassHaul SPFA per-augmentation relaxation limit exceeded (negative-cost drift or cycle).");
+                                if (totalRelax > maxTotalRelaxations)
+                                    throw new InvalidOperationException($"MassHaul global relaxation limit ({maxTotalRelaxations}) exceeded with {pushed}/{targetFlow} pushed.");
                             }
                         }
                     }
@@ -384,7 +468,7 @@ namespace LigniteDesktop
                     pushed += add;
                     augs++;
                 }
-                return (pushed, augs);
+                return (pushed, augs, totalRelax);
             }
         }
     }

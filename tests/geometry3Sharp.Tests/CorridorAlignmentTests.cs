@@ -107,5 +107,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.9, cor.Stations[cor.Stations.Count - 1].ProfileZ, 9);
             Assert.True(cor.AchievedMaxGradeDeg <= maxDeg + 1e-9);
         }
+
+        [Fact]
+        public void StepCliff_IsSymmetricUnderReversal_SubZeroFloorZ_AndFilletBudgetGuard()
+        {
+            Func<double, double, double> cliff = (x, y) => x < 300.0 ? 0.0 : 100.0;
+            var lr = CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(600, 0) },
+                cliff, crownWidthM: 10.0, maxGradeDeg: 6.0, stationStepM: 10.0, followGround: true);
+            var rl = CorridorAlignment.Build(new[] { new Vector2d(600, 0), new Vector2d(0, 0) },
+                cliff, crownWidthM: 10.0, maxGradeDeg: 6.0, stationStepM: 10.0, followGround: true);
+
+            Assert.True(lr.AchievedMaxGradeDeg <= 6.0 + 1e-6);
+            Assert.True(rl.AchievedMaxGradeDeg <= 6.0 + 1e-6);
+            Assert.True(lr.TotalCutM3 > 0.0 && lr.TotalFillM3 > 0.0);
+            Assert.Equal(lr.TotalCutM3, rl.TotalCutM3, 6);
+            Assert.Equal(lr.TotalFillM3, rl.TotalFillM3, 6);
+
+            // followGround: false without both endpoints must throw loudly
+            Assert.Throws<ArgumentException>(() =>
+                CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(100, 0) }, cliff, 10.0, 6.0, startZ: 0.0, followGround: false));
+
+            // Large fillet radius exceeding raw point budget must throw before allocating / overflowing int
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(1e8, 0), new Vector2d(1e8, 1e8) },
+                    (x, y) => 0.0, crownWidthM: 10.0, maxGradeDeg: 6.0, stationStepM: 1.0, minBendRadiusM: 1e7));
+
+            // Sub-zero NHN pit elevations derive floorZ below min elevation (never clamped at 0)
+            var deepPit = CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(200, 0) },
+                (x, y) => -300.0, crownWidthM: 10.0, maxGradeDeg: 6.0, stationStepM: 10.0,
+                startZ: -305.0, endZ: -305.0, followGround: false);
+            var ds = deepPit.ToDesignSurface("E0");
+            Assert.Equal(-305.0, ds.TargetZ(100.0, 0.0), 9);
+            Assert.True(ds.Provenance.FloorZ < -305.0);
+        }
     }
 }

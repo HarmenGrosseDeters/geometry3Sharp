@@ -149,6 +149,19 @@ namespace LigniteDesktop
 
             int nx = model.Nx, ny = model.Ny, nz = model.Nz;
             int total = checked(nx * ny * nz);
+            int cols = checked(nx * ny);
+            if (model.ExistingZ == null || model.ExistingZ.Length != cols)
+                throw new ArgumentException("BlockModel3D.ExistingZ length must equal Nx*Ny.", nameof(model));
+            if (model.ForbiddenColumn != null && model.ForbiddenColumn.Length != cols)
+                throw new ArgumentException("BlockModel3D.ForbiddenColumn length must equal Nx*Ny.", nameof(model));
+            if (model.CoalM3 != null && model.CoalM3.Length != total)
+                throw new ArgumentException("BlockModel3D.CoalM3 length must equal Nx*Ny*Nz.", nameof(model));
+            if (model.WasteM3 != null && model.WasteM3.Length != total)
+                throw new ArgumentException("BlockModel3D.WasteM3 length must equal Nx*Ny*Nz.", nameof(model));
+            for (int k = 0; k < offsets.Count; ++k) {
+                if (offsets[k].Dk <= 0)
+                    throw new ArgumentException($"Cone offset {k} has non-positive vertical step Dk={offsets[k].Dk}.", nameof(offsets));
+            }
             double area = model.CellM * model.CellM;
             double blockVol = area * model.BenchHeightM;
             if (periodCutBudgetM3 < blockVol * 1e-6)
@@ -173,7 +186,39 @@ namespace LigniteDesktop
                 nestedMasks[s] = mask;
             }
 
-            // Precompute active block volumes and economic values across the model.
+            // Propagate forbidden flags downward through ALL cells (active, air, missing-data),
+            // matching UltimatePitShellSolver so forbidden columns block upward cones instead of acting as open air.
+            var forbidden = new bool[total];
+            if (model.ForbiddenColumn != null) {
+                var fq = new Queue<int>();
+                for (int iz = 0; iz < nz; ++iz) {
+                    for (int iy = 0; iy < ny; ++iy) {
+                        for (int ix = 0; ix < nx; ++ix) {
+                            int col = ix + iy * nx;
+                            if (!model.ForbiddenColumn[col]) continue;
+                            int idx = ix + nx * (iy + ny * iz);
+                            forbidden[idx] = true;
+                            fq.Enqueue(idx);
+                        }
+                    }
+                }
+                while (fq.Count > 0) {
+                    int idx = fq.Dequeue();
+                    int ix = idx % nx, tmp = idx / nx, iy = tmp % ny, iz = tmp / ny;
+                    for (int k = 0; k < offsets.Count; ++k) {
+                        var o = offsets[k];
+                        int px = ix - o.Dx, py = iy - o.Dy, pz = iz - o.Dk;
+                        if (px < 0 || px >= nx || py < 0 || py >= ny || pz < 0 || pz >= nz) continue;
+                        int pidx = px + nx * (py + ny * pz);
+                        if (forbidden[pidx]) continue;
+                        forbidden[pidx] = true;
+                        fq.Enqueue(pidx);
+                    }
+                }
+            }
+
+            // Precompute active block volumes matching UltimatePitShellSolver: finite ValueAt(idx, rf) and not forbidden.
+            // Use the active mask across the outer shell (where ValueAt finiteness matches every shell for valid models).
             var mined = new bool[total];
             var blkCut = new double[total];
             var blkCoal = new double[total];
@@ -190,7 +235,10 @@ namespace LigniteDesktop
                         int idx = ix + nx * (iy + ny * iz);
                         double ex = model.ExistingZ[col];
                         if (!double.IsFinite(ex) || ex <= bz0) continue;
-                        if (model.ForbiddenColumn != null && model.ForbiddenColumn[col]) continue;
+                        if (forbidden[idx]) continue;
+                        // Match UltimatePitShellSolver active criterion: NaN/Inf ValueAt cells are inactive air/missing.
+                        double vOuter = model.ValueAt(idx, shells[shells.Count - 1].RevenueFactor);
+                        if (!double.IsFinite(vOuter)) continue;
                         active[idx] = true;
                         double top = Math.Min(ex, bz1);
                         blkCut[idx] = (top - bz0) * area;
@@ -198,8 +246,7 @@ namespace LigniteDesktop
                         double w = model.WasteM3 != null ? model.WasteM3[idx] : 0.0;
                         blkCoal[idx] = double.IsFinite(c) ? c : 0.0;
                         blkWaste[idx] = double.IsFinite(w) ? w : 0.0;
-                        double v = model.ValueAt(idx, shells[shells.Count - 1].RevenueFactor);
-                        blkVal[idx] = double.IsFinite(v) ? v : 0.0;
+                        blkVal[idx] = vOuter;
                     }
                 }
             }
@@ -210,7 +257,7 @@ namespace LigniteDesktop
             double cumCut = 0.0;
             bool allFeasible = true;
 
-            // Current shell membership priority: deterministic top-down bench (iz desc), then value/m3 desc, then (iy, ix).
+            // Current shell membership priority: deterministic top-down bench (iz desc), then value/m3 desc, then index.
             int CompareBlocks(int a, int b)
             {
                 int az = a / (nx * ny), bz = b / (nx * ny);
@@ -223,26 +270,26 @@ namespace LigniteDesktop
             }
 
             for (int s = 0; s < shells.Count && phases.Count < maxPhases; ++s) {
+                double rfS = shells[s].RevenueFactor;
                 var mask = nestedMasks[s];
                 var inShell = new bool[total];
                 int remaining = 0;
                 for (int i = 0; i < total; ++i) {
-                    if (mask[i] && active[i] && !mined[i]) {
-                        inShell[i] = true;
-                        remaining++;
-                    }
+                    if (!mask[i] || !active[i] || mined[i]) continue;
+                    double vS = model.ValueAt(i, rfS);
+                    blkVal[i] = double.IsFinite(vS) ? vS : 0.0;
+                    inShell[i] = true;
+                    remaining++;
                 }
                 if (remaining == 0) continue;
 
-                // Track upward unmined active predecessors inside inShell (air cells pass through transitively).
+                // Track upward unmined active predecessors inside inShell (non-forbidden air cells pass through transitively).
                 var inDeg = new int[total];
                 var revAdj = new List<int>[total];
                 var qPass = new Queue<int>();
                 var readySet = new SortedSet<int>(Comparer<int>.Create(CompareBlocks));
 
                 // Compute exact direct active prerequisites for every block in inShell.
-                // Note: UltimatePitShellResult guarantees closure over active + air pass-through cells, so
-                // expanding through non-active cells finds all active blocking ancestors cleanly.
                 for (int i = 0; i < total; ++i) {
                     if (!inShell[i]) continue;
                     var seen = new HashSet<int>();
@@ -257,11 +304,13 @@ namespace LigniteDesktop
                             if (qx < 0 || qx >= nx || qy < 0 || qy >= ny || qz < 0 || qz >= nz) continue;
                             int v = qx + nx * (qy + ny * qz);
                             if (mined[v] || !seen.Add(v)) continue;
+                            if (forbidden[v])
+                                throw new InvalidOperationException($"Shell {s} selects block {i} whose upward cone reaches forbidden cell {v}.");
                             if (inShell[v]) {
                                 inDeg[i]++;
                                 (revAdj[v] ??= new List<int>()).Add(i);
                             } else if (!active[v]) {
-                                qPass.Enqueue(v); // pass through open air to reach higher bench active blocks
+                                qPass.Enqueue(v); // pass through open non-forbidden air to reach higher bench active blocks
                             }
                         }
                     }
@@ -293,7 +342,8 @@ namespace LigniteDesktop
                         phaseCut += cutU;
                         phaseCoal += blkCoal[u];
                         phaseWaste += blkWaste[u];
-                        phaseVal += model.ValueAt(u, shells[s].RevenueFactor);
+                        double vu = model.ValueAt(u, rfS);
+                        if (double.IsFinite(vu)) phaseVal += vu;
                         remaining--;
                         progressed = true;
 
@@ -331,14 +381,14 @@ namespace LigniteDesktop
                         }
                     }
 
-                    // Verify transitive closure feasibility across active blocks (air cells pass through).
-                    bool feas = CheckActiveClosure(nx, ny, nz, cumMask, active, offsets);
+                    // Verify transitive closure feasibility across active and forbidden blocks in O(total * |offsets|).
+                    bool feas = CheckActiveClosure(nx, ny, nz, cumMask, active, forbidden, offsets);
                     if (!feas) allFeasible = false;
 
                     phases.Add(new PushbackPhase {
                         PhaseIndex = phases.Count,
                         SourceShellIndex = s,
-                        RevenueFactor = shells[s].RevenueFactor,
+                        RevenueFactor = rfS,
                         Nx = nx, Ny = ny, Nz = nz,
                         X0 = model.X0, Y0 = model.Y0, Z0 = model.Z0,
                         CellM = model.CellM, BenchHeightM = model.BenchHeightM,
@@ -377,28 +427,30 @@ namespace LigniteDesktop
             };
         }
 
-        static bool CheckActiveClosure(int nx, int ny, int nz, bool[] mined, bool[] active, IReadOnlyList<ConeOffset> offsets)
+        internal static bool CheckActiveClosure(int nx, int ny, int nz, bool[] mined, bool[] active, bool[] forbidden, IReadOnlyList<ConeOffset> offsets)
         {
             int total = nx * ny * nz;
+            var visited = new bool[total];
             var q = new Queue<int>();
-            var seen = new HashSet<int>();
             for (int i = 0; i < total; ++i) {
                 if (!mined[i]) continue;
-                seen.Clear();
-                q.Clear();
+                if (forbidden != null && forbidden[i]) return false;
+                visited[i] = true;
                 q.Enqueue(i);
-                while (q.Count > 0) {
-                    int u = q.Dequeue();
-                    int ix = u % nx, tmp = u / nx, iy = tmp % ny, iz = tmp / ny;
-                    for (int k = 0; k < offsets.Count; ++k) {
-                        var o = offsets[k];
-                        int qx = ix + o.Dx, qy = iy + o.Dy, qz = iz + o.Dk;
-                        if (qx < 0 || qx >= nx || qy < 0 || qy >= ny || qz < 0 || qz >= nz) continue;
-                        int v = qx + nx * (qy + ny * qz);
-                        if (mined[v] || !seen.Add(v)) continue;
-                        if (active[v]) return false;
-                        q.Enqueue(v);
-                    }
+            }
+            while (q.Count > 0) {
+                int u = q.Dequeue();
+                int ix = u % nx, tmp = u / nx, iy = tmp % ny, iz = tmp / ny;
+                for (int k = 0; k < offsets.Count; ++k) {
+                    var o = offsets[k];
+                    int qx = ix + o.Dx, qy = iy + o.Dy, qz = iz + o.Dk;
+                    if (qx < 0 || qx >= nx || qy < 0 || qy >= ny || qz < 0 || qz >= nz) continue;
+                    int v = qx + nx * (qy + ny * qz);
+                    if (visited[v]) continue;
+                    visited[v] = true;
+                    if (forbidden != null && forbidden[v]) return false;
+                    if (active[v]) return false;
+                    q.Enqueue(v);
                 }
             }
             return true;

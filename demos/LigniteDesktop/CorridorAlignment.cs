@@ -102,14 +102,14 @@ namespace LigniteDesktop
                 var p = controlPoints[i];
                 if (!double.IsFinite(p.x) || !double.IsFinite(p.y))
                     throw new ArgumentException($"Control point {i} is not finite.", nameof(controlPoints));
-                double segScale = Math.Max(1.0, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
                 if (i > 0 && (p - controlPoints[i - 1]).Length <= 0.0)
                     throw new ArgumentException($"Control points {i - 1} and {i} coincide.", nameof(controlPoints));
-                _ = segScale;
             }
+            if (!followGround && (!startZ.HasValue || !endZ.HasValue))
+                throw new ArgumentException("followGround: false requires both startZ and endZ to be specified.");
 
-            // 1. Horizontal centerline with optional circular vertex fillets (clamped so adjacent arcs never overlap).
-            var rawPts = ExpandWithFillets(controlPoints, minBendRadiusM, stationStepM * 0.25);
+            // 1. Horizontal centerline with optional circular vertex fillets (bounded before allocation so large radii cannot OOM or overflow int).
+            var rawPts = ExpandWithFillets(controlPoints, minBendRadiusM, stationStepM * 0.25, MaxStations * 4L);
 
             // 2. Resample uniformly by station step.
             var cumLen = new double[rawPts.Count];
@@ -154,8 +154,8 @@ namespace LigniteDesktop
                 gzArr[i] = gz;
             }
 
-            // 3. Vertical profile: either straight constant grade between fixed endpoints, or feasible grade-envelope
-            //    around groundZ enforcing |dz/ds| <= tan(maxGradeDeg) while preserving fixed startZ/endZ.
+            // 3. Vertical profile: either straight constant grade between fixed endpoints, or symmetric feasible
+            //    grade-envelope average enforcing |dz/ds| <= tan(maxGradeDeg) while preserving fixed startZ/endZ.
             double maxSlope = Math.Tan(maxGradeDeg * Math.PI / 180.0);
             if (startZ.HasValue && endZ.HasValue) {
                 double requiredSlope = Math.Abs(endZ.Value - startZ.Value) / totalLen;
@@ -165,7 +165,7 @@ namespace LigniteDesktop
             }
 
             var pzArr = new double[nSt];
-            if (!followGround && startZ.HasValue && endZ.HasValue) {
+            if (!followGround) {
                 for (int i = 0; i < nSt; ++i)
                     pzArr[i] = startZ.Value + (endZ.Value - startZ.Value) * (sArr[i] / totalLen);
             } else {
@@ -188,26 +188,35 @@ namespace LigniteDesktop
                     if (double.IsFinite(hi[i + 1])) hi[i] = Math.Min(hi[i], hi[i + 1] + dzMax);
                 }
 
-                // Clamp ground profile into the feasible cone intersection, then enforce pairwise slope feasibility.
+                // Clamp ground profile into the feasible cone intersection, then average two independent
+                // maxSlope-Lipschitz passes (forward and backward) so the result is symmetric under reversal
+                // while remaining inside [lo, hi] and satisfying |dz/ds| <= maxSlope.
+                var clamped = new double[nSt];
                 for (int i = 0; i < nSt; ++i) {
                     double l = lo[i], h = hi[i];
                     if (l > h) { double mid = 0.5 * (l + h); l = h = mid; }
-                    pzArr[i] = Math.Clamp(gzArr[i], l, h);
+                    clamped[i] = Math.Clamp(gzArr[i], l, h);
                 }
+                var fwd = new double[nSt];
+                var bwd = new double[nSt];
+                fwd[0] = clamped[0];
                 for (int i = 1; i < nSt; ++i) {
                     double dzMax = maxSlope * (sArr[i] - sArr[i - 1]);
-                    double l = Math.Max(lo[i], pzArr[i - 1] - dzMax);
-                    double h = Math.Min(hi[i], pzArr[i - 1] + dzMax);
+                    double l = Math.Max(lo[i], fwd[i - 1] - dzMax);
+                    double h = Math.Min(hi[i], fwd[i - 1] + dzMax);
                     if (l > h) { double mid = 0.5 * (l + h); l = h = mid; }
-                    pzArr[i] = Math.Clamp(pzArr[i], l, h);
+                    fwd[i] = Math.Clamp(clamped[i], l, h);
                 }
+                bwd[nSt - 1] = clamped[nSt - 1];
                 for (int i = nSt - 2; i >= 0; --i) {
                     double dzMax = maxSlope * (sArr[i + 1] - sArr[i]);
-                    double l = Math.Max(lo[i], pzArr[i + 1] - dzMax);
-                    double h = Math.Min(hi[i], pzArr[i + 1] + dzMax);
+                    double l = Math.Max(lo[i], bwd[i + 1] - dzMax);
+                    double h = Math.Min(hi[i], bwd[i + 1] + dzMax);
                     if (l > h) { double mid = 0.5 * (l + h); l = h = mid; }
-                    pzArr[i] = Math.Clamp(pzArr[i], l, h);
+                    bwd[i] = Math.Clamp(clamped[i], l, h);
                 }
+                for (int i = 0; i < nSt; ++i)
+                    pzArr[i] = 0.5 * (fwd[i] + bwd[i]);
             }
 
             // 4. Flat-cross-slope trapezoidal end areas (using centerline groundZ) and average-end-area volume integration.
@@ -280,6 +289,9 @@ namespace LigniteDesktop
         /// Evaluates the corridor design surface elevation at (<paramref name="x"/>, <paramref name="y"/>):
         /// crown elevation inside <c>CrownWidthM / 2</c>, batter plane outside until catching <see cref="GroundZ"/>,
         /// and unchanged <see cref="GroundZ"/> beyond the daylight catch-line.
+        /// Note: runs in <c>O(Stations.Count)</c> per query, and endpoint clamping (<c>t in [0, 1]</c>) produces
+        /// semicircular end caps beyond stations 0 and <c>n - 1</c> (whereas <see cref="TotalCutM3"/> and
+        /// <see cref="TotalFillM3"/> integrate flat end areas strictly between station 0 and station <c>n - 1</c>).
         /// </summary>
         public double TargetZ(double x, double y)
         {
@@ -319,19 +331,37 @@ namespace LigniteDesktop
             return gz;
         }
 
-        /// <summary> Wraps this corridor as a cut-and-fill <see cref="DesignSurface"/>. </summary>
-        public DesignSurface ToDesignSurface(string baseEpochName = "E0")
-            => DesignSurface.FromFunction(TargetZ, DesignSurfaceKind.Mixed, GroundZ,
-                name: Name, baseEpochName: baseEpochName, floorZ: 0.0);
+        /// <summary>
+        /// Wraps this corridor as a cut-and-fill <see cref="DesignSurface"/>.
+        /// Uses <paramref name="floorZ"/> if provided, otherwise derives a datum below the lowest station profile/ground elevation
+        /// (preserving vertical translation invariance and supporting sub-zero NHN pit elevations).
+        /// </summary>
+        public DesignSurface ToDesignSurface(string baseEpochName = "E0", double? floorZ = null)
+        {
+            double fz;
+            if (floorZ.HasValue) {
+                if (!double.IsFinite(floorZ.Value)) throw new ArgumentOutOfRangeException(nameof(floorZ));
+                fz = floorZ.Value;
+            } else {
+                double minZ = double.PositiveInfinity;
+                for (int i = 0; i < Stations.Count; ++i) {
+                    if (Stations[i].ProfileZ < minZ) minZ = Stations[i].ProfileZ;
+                    if (Stations[i].GroundZ < minZ) minZ = Stations[i].GroundZ;
+                }
+                fz = double.IsFinite(minZ) ? minZ - Math.Max(1.0, CrownWidthM) : 0.0;
+            }
+            return DesignSurface.FromFunction(TargetZ, DesignSurfaceKind.Mixed, GroundZ,
+                name: Name, baseEpochName: baseEpochName, floorZ: fz);
+        }
 
         public string Summary()
             => string.Format(CultureInfo.InvariantCulture,
                 "Corridor '{0}' ({1}): len={2:F1} m, stations={3}, crown={4:F1} m, maxGrade={5:F2}/{6:F2} deg, cut={7:F0} m3, fill={8:F0} m3",
                 Name, Kind, TotalLengthM, Stations.Count, CrownWidthM, AchievedMaxGradeDeg, MaxGradeDeg, TotalCutM3, TotalFillM3);
 
-        static List<Vector2d> ExpandWithFillets(IReadOnlyList<Vector2d> pts, double radius, double arcStepM)
+        static List<Vector2d> ExpandWithFillets(IReadOnlyList<Vector2d> pts, double radius, double arcStepM, long maxRawPoints)
         {
-            var res = new List<Vector2d>(pts.Count * 4) { pts[0] };
+            var res = new List<Vector2d>(Math.Min(pts.Count * 4, 4096)) { pts[0] };
             if (!(radius > 0.0) || pts.Count < 3) {
                 for (int i = 1; i < pts.Count; ++i) res.Add(pts[i]);
                 return res;
@@ -350,7 +380,8 @@ namespace LigniteDesktop
                 double maxTanLen = 0.49 * Math.Min(l1, l2);
                 double rEff = Math.Min(radius, maxTanLen * tanHalf);
                 double tanLen = rEff / tanHalf;
-                double relEps = Math.Max(0.0, arcStepM * 1e-9);
+                double coordScale = Math.Max(1.0, Math.Max(Math.Abs(curr.x), Math.Abs(curr.y)));
+                double relEps = Math.Max(arcStepM * 1e-9, coordScale * 1e-12);
                 if (!(rEff > relEps) || !(tanLen > relEps)) { res.Add(curr); continue; }
 
                 Vector2d pA = curr + u1 * tanLen;
@@ -363,7 +394,12 @@ namespace LigniteDesktop
                 double sweep = a1 - a0;
                 while (sweep > Math.PI) sweep -= 2.0 * Math.PI;
                 while (sweep < -Math.PI) sweep += 2.0 * Math.PI;
-                int segs = Math.Max(2, (int)Math.Ceiling(Math.Abs(sweep) * rEff / arcStepM));
+                double segsD = Math.Ceiling(Math.Abs(sweep) * rEff / arcStepM);
+                long remainingBudget = maxRawPoints - res.Count - (pts.Count - i);
+                if (!double.IsFinite(segsD) || segsD < 0.0 || segsD + 1.0 > remainingBudget)
+                    throw new ArgumentOutOfRangeException(nameof(arcStepM),
+                        $"Fillet arc at vertex {i} requires {segsD:F0} segments, exceeding raw point budget ({maxRawPoints}).");
+                int segs = Math.Max(2, (int)segsD);
                 for (int k = 0; k <= segs; ++k) {
                     double a = a0 + sweep * k / segs;
                     res.Add(new Vector2d(center.x + rEff * Math.Cos(a), center.y + rEff * Math.Sin(a)));

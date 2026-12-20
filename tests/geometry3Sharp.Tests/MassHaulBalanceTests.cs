@@ -143,13 +143,82 @@ namespace geometry3Sharp.Tests
                 new EarthworkZone { Name = "F", FillM3 = 1e308 }
             }));
 
-            // Penalty cost for surplus spoil / borrow
+            // Penalty cost for surplus spoil / borrow: dist=10 < 5+20 so all 40 m3 hauled, 60 m3 spoiled.
+            // PureHaulWork = 400, MeanHaulDistance = 10.0 m (excludes spoil penalty!), TotalHaulWork = 700.
             var penZones = new[] {
                 new EarthworkZone { Name = "C", X = 0, CutBankM3 = 100 },
                 new EarthworkZone { Name = "F", X = 10, FillM3 = 40 }
             };
             var penRes = MassHaulBalance.Solve(penZones, spoilPenaltyCost: 5.0, borrowPenaltyCost: 20.0);
+            Assert.Equal(40.0, penRes.AllocatedM3, 9);
+            Assert.Equal(60.0, penRes.SpoilM3, 9);
+            Assert.Equal(40.0 * 10.0, penRes.PureHaulWork, 9);
+            Assert.Equal(60.0 * 5.0, penRes.SpoilCost, 9);
+            Assert.Equal(0.0, penRes.BorrowCost, 9);
             Assert.Equal(40.0 * 10.0 + 60.0 * 5.0, penRes.TotalHaulWork, 9);
+            Assert.Equal(10.0, penRes.MeanHaulDistance, 9);
+
+            // Uneconomic haul bypassed automatically: dist=30 > 5+20 so 0 m3 hauled, 100 spoiled, 40 borrowed!
+            var bypassZones = new[] {
+                new EarthworkZone { Name = "C", X = 0, CutBankM3 = 100 },
+                new EarthworkZone { Name = "F", X = 30, FillM3 = 40 }
+            };
+            var bypassRes = MassHaulBalance.Solve(bypassZones, spoilPenaltyCost: 5.0, borrowPenaltyCost: 20.0);
+            Assert.Equal(0.0, bypassRes.AllocatedM3, 9);
+            Assert.Equal(100.0, bypassRes.SpoilM3, 9);
+            Assert.Equal(40.0, bypassRes.BorrowM3, 9);
+            Assert.Equal(0.0, bypassRes.PureHaulWork, 9);
+            Assert.Equal(0.0, bypassRes.MeanHaulDistance, 9);
+            Assert.Equal(100.0 * 5.0 + 40.0 * 20.0, bypassRes.TotalHaulWork, 9);
+
+            // Early return (no cut zones) still charges borrow penalty
+            var onlyFill = MassHaulBalance.Solve(new[] { new EarthworkZone { Name = "F", FillM3 = 50 } }, borrowPenaltyCost: 12.0);
+            Assert.Equal(600.0, onlyFill.BorrowCost, 9);
+            Assert.Equal(600.0, onlyFill.TotalHaulWork, 9);
+            Assert.Equal(0.0, onlyFill.MeanHaulDistance, 9);
+
+            // GX F2 regression: unrelated 1e13 outlier cost must NOT corrupt local cost comparison (0.2 vs 9.1!)
+            double[,] outlierCost = {
+                { 9.0, 0.1, 1e13 },
+                { 0.1, 0.1, 1e13 },
+                { 1e13, 1e13, 1e13 }
+            };
+            var outlierZones = new[] {
+                new EarthworkZone { Name = "C0", CutBankM3 = 1 },
+                new EarthworkZone { Name = "C1", CutBankM3 = 1 },
+                new EarthworkZone { Name = "C2", CutBankM3 = 1 },
+                new EarthworkZone { Name = "F0", FillM3 = 1 },
+                new EarthworkZone { Name = "F1", FillM3 = 1 },
+                new EarthworkZone { Name = "F2", FillM3 = 1 }
+            };
+            var outRes = MassHaulBalance.Solve(outlierZones, costFn: (a, b) => outlierCost[int.Parse(a.Name[1..]), int.Parse(b.Name[1..])]);
+            double localCost = 0.0;
+            foreach (var fl in outRes.Flows) {
+                if (fl.UnitCost < 1e6) localCost += fl.VolumeM3 * fl.UnitCost;
+            }
+            Assert.Equal(0.2, localCost, 6);
+
+            // Scaled Euclidean distance avoids overflow at 1e200
+            var hugeRes = MassHaulBalance.Solve(new[] {
+                new EarthworkZone { Name = "C", X = 0, Y = 0, CutBankM3 = 1 },
+                new EarthworkZone { Name = "F", X = 3e200, Y = 4e200, FillM3 = 1 }
+            });
+            Assert.InRange(hugeRes.MeanHaulDistance / 5e200, 1.0 - 1e-12, 1.0 + 1e-12);
+
+            // Global relaxation cap triggers loudly and TotalRelaxations is reported deterministically
+            Assert.True(outRes.TotalRelaxations > 0);
+            Assert.Throws<InvalidOperationException>(() =>
+                MassHaulBalance.Solve(outlierZones,
+                    costFn: (a, b) => outlierCost[int.Parse(a.Name[1..]), int.Parse(b.Name[1..])],
+                    maxTotalRelaxations: 1));
+
+            // Mixed cut+fill macro-zone splits into separate volume-weighted centroids (no 0-cost hidden haul)
+            var mixedGrid = CutFillGrid.Compute(
+                (x, y) => x < 10.0 ? 2.0 : -2.0,
+                (x, y) => 0.0,
+                0.0, 0.0, 20.0, 10.0, cellM: 10.0, onTargetTolM: 0.01);
+            var mixedRes = MassHaulBalance.FromCutFillGrid(mixedGrid, groupCells: 4);
+            Assert.Equal(10.0, mixedRes.MeanHaulDistance, 6);
         }
     }
 }

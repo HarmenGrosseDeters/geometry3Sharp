@@ -119,6 +119,44 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => PushbackScheduler.Schedule(model, slope, rfs, double.NaN));
             Assert.Throws<ArgumentOutOfRangeException>(() => PushbackScheduler.Schedule(model, slope, rfs, 10_000.0, maxPhases: 0));
             Assert.Throws<ArgumentOutOfRangeException>(() => PushbackScheduler.Schedule(model, slope, rfs, 10_000.0, maxPhases: PushbackScheduler.MaxPhasesLimit + 1));
+            Assert.Throws<ArgumentException>(() => PushbackScheduler.ScheduleFromShells(model, r1.Shells, new[] { new ConeOffset(0, 0, 0) }, 10_000.0));
+            var badModel = new BlockModel3D {
+                Nx = 2, Ny = 2, Nz = 1, CellM = 10.0, BenchHeightM = 10.0,
+                ExistingZ = new[] { 10.0 } // wrong length (1 != 4)
+            };
+            Assert.Throws<ArgumentException>(() => PushbackScheduler.ScheduleFromShells(badModel, r1.Shells, r1.Offsets, 10_000.0));
+
+            // UTM / (X0, Y0, Z0) translation invariance
+            double ox = 327_000.0, oy = 5_642_000.0, oz = -150.0;
+            var shiftedModel = BlockModel3D.FromValues(5, 5, 3, 10.0, 10.0, w, x0: ox, y0: oy, z0: oz);
+            var shiftedRes = PushbackScheduler.Schedule(shiftedModel, slope, new[] { 1.0 }, 4000.0, maxConeLevels: 2);
+            Assert.Equal(vr.Phases.Count, shiftedRes.Phases.Count);
+            for (int p = 0; p < vr.Phases.Count; ++p) {
+                Assert.Equal(vr.Phases[p].PhaseSelected, shiftedRes.Phases[p].PhaseSelected);
+                for (int c = 0; c < vr.Phases[p].ShellZ.Length; ++c)
+                    Assert.Equal(vr.Phases[p].ShellZ[c] + oz, shiftedRes.Phases[p].ShellZ[c], 9);
+            }
+            var shDs = shiftedRes.Phases[shiftedRes.Phases.Count - 1].ToDesignSurface(name: "Shifted");
+            Assert.Equal(shiftedRes.Phases[shiftedRes.Phases.Count - 1].ShellZ[12], shDs.TargetZ(ox + 25.0, oy + 25.0), 9);
+
+            // ForbiddenColumn blocks downward cones (never treated as pass-through air)
+            var forbCol = new bool[5 * 5];
+            forbCol[2 + 5 * 2] = true; // protect center surface column
+            var forbValues = new double[5 * 5 * 3];
+            Array.Fill(forbValues, -1.0);
+            forbValues[2 + 5 * (2 + 5 * 0)] = 100.0; // rich ore directly under forbidden column
+            forbValues[1 + 5 * (2 + 5 * 0)] = 100.0; // adjacent ore whose 45-deg upward cone hits center column
+            var forbModel = BlockModel3D.FromValues(5, 5, 3, 10.0, 10.0, forbValues, forbiddenColumn: forbCol);
+            var forbRes = PushbackScheduler.Schedule(forbModel, slope, new[] { 1.0 }, 4000.0, maxConeLevels: 2);
+            Assert.True(forbRes.AllPhasesFeasible);
+            Assert.Empty(forbRes.Phases); // neither ore block can be mined because their cones touch forbidden column
+            // Direct closure check: mining below a forbidden cell returns false
+            var badMined = new bool[5 * 5 * 3];
+            var badActive = new bool[5 * 5 * 3];
+            var badForb = new bool[5 * 5 * 3];
+            badMined[2 + 5 * (2 + 5 * 0)] = true;
+            badForb[2 + 5 * (2 + 5 * 2)] = true;
+            Assert.False(PushbackScheduler.CheckActiveClosure(5, 5, 3, badMined, badActive, badForb, new[] { new ConeOffset(0, 0, 1) }));
         }
 
         [Trait("Category", "Nightly")]

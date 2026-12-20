@@ -2,7 +2,7 @@
 
 > **Status:** Study, **docs only** (no library code in `math/` or `mesh_ops/`).
 > **Issue:** #2971 (`pkg:geodesics`, feature request — not a defect).
-> **Prerequisite (#2970):** `MeshGeodesicPath` triangulation reuse is implemented in PR #3107 (up to 2,037× faster on short repeat queries on real Thingi10K meshes; 23 ms for 31 queries on the 720k-triangle Hambach mesh).
+> **Prerequisite (#2970):** `MeshGeodesicPath` triangulation reuse is proposed in PR #3107 (**still open / unmerged**; measured up to 2,037× faster on short repeat queries on real Thingi10K meshes; 23 ms for 31 queries on the 720k-triangle Hambach mesh).
 
 ---
 

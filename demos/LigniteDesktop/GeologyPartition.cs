@@ -30,14 +30,21 @@ namespace LigniteDesktop
     /// </summary>
     public static class GeologyPartition
     {
-        /// <summary> Partitions arbitrary closed solids using <see cref="ExactMeshPartition"/> (zero changes to library code). </summary>
+        /// <summary>
+        /// Partitions arbitrary closed solids using <see cref="ExactMeshPartition"/> (zero changes to library code).
+        /// Material IDs are 1-based for solid materials (<c>0</c> = void): under <see cref="PartitionMaterialRule.LowestIndexWins"/>
+        /// and <see cref="PartitionMaterialRule.HighestIndexWins"/>, input solid <c>i</c> maps to ID <c>i + 1</c>;
+        /// under <see cref="PartitionMaterialRule.ExactOccupancyMask"/>, IDs are <c>1..K</c> in lexicographic occupancy order;
+        /// under <see cref="PartitionMaterialRule.Custom"/>, pass <paramref name="materialOf"/> (must map <c>0..0</c> to <c>0</c>).
+        /// </summary>
         public static GeologyPartitionResult Compute(
             IReadOnlyList<DMesh3> solids,
             IReadOnlyList<string> materialNames = null,
             PartitionMaterialRule rule = PartitionMaterialRule.LowestIndexWins,
             bool strictRounding = true,
             bool absorbThinCells = true,
-            long maxPieces = 0)
+            long maxPieces = 0,
+            Func<int[], int> materialOf = null)
         {
             if (solids == null || solids.Count == 0)
                 throw new ArgumentException("At least one closed solid mesh is required.", nameof(solids));
@@ -52,6 +59,7 @@ namespace LigniteDesktop
 
             var part = new ExactMeshPartition(solids) {
                 Rule = rule,
+                MaterialOf = materialOf,
                 StrictRounding = strictRounding,
                 AbsorbThinCells = absorbThinCells,
                 MaxPieces = maxPieces
@@ -61,7 +69,7 @@ namespace LigniteDesktop
             var extracted = new Dictionary<int, DMesh3>();
             if (part.Status == PartitionStatus.Success) {
                 foreach (var kv in part.ExactMaterialVolumes) {
-                    if (kv.Key <= 0) continue; // 0 = void under LowestIndexWins
+                    if (kv.Key <= 0) continue; // 0 = void across all PartitionMaterialRule modes
                     var m = part.ExtractMaterial(kv.Key);
                     if (m != null && m.TriangleCount > 0)
                         extracted[kv.Key] = m;
@@ -87,7 +95,8 @@ namespace LigniteDesktop
             PartitionMaterialRule rule = PartitionMaterialRule.LowestIndexWins,
             bool strictRounding = true,
             bool absorbThinCells = true,
-            long maxPieces = 0)
+            long maxPieces = 0,
+            Func<int[], int> materialOf = null)
         {
             if (model == null) throw new ArgumentNullException(nameof(model));
             if (model.Layers == null || model.Layers.Count == 0)
@@ -98,6 +107,7 @@ namespace LigniteDesktop
             if (layerIndices == null) {
                 for (int k = 0; k < model.Layers.Count; ++k) {
                     var layer = model.Layers[k] ?? throw new ArgumentException($"Layer {k} is null.", nameof(model));
+                    if (layer.Top == null) throw new ArgumentException($"Layer {k} has null Top grid.", nameof(model));
                     solids.Add(model.BuildLayerSolid(k));
                     names.Add(layer.Name ?? $"Layer{k}");
                 }
@@ -105,11 +115,12 @@ namespace LigniteDesktop
                 foreach (int k in layerIndices) {
                     if (k < 0 || k >= model.Layers.Count) throw new ArgumentOutOfRangeException(nameof(layerIndices));
                     var layer = model.Layers[k] ?? throw new ArgumentException($"Layer {k} is null.", nameof(model));
+                    if (layer.Top == null) throw new ArgumentException($"Layer {k} has null Top grid.", nameof(model));
                     solids.Add(model.BuildLayerSolid(k));
                     names.Add(layer.Name ?? $"Layer{k}");
                 }
             }
-            return Compute(solids, names, rule, strictRounding, absorbThinCells, maxPieces);
+            return Compute(solids, names, rule, strictRounding, absorbThinCells, maxPieces, materialOf);
         }
     }
 }
