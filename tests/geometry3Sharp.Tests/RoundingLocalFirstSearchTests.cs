@@ -69,11 +69,9 @@ namespace geometry3Sharp.Tests
             var (a, b) = Pair(40, 0.95);
             var on = Run(a, b, op, noLocal: false);
             var off = Run(a, b, op, noLocal: true);
-            // (an intersection is a small result: its non-exact triangles are more than a sixteenth of it, so the full search runs)
-            if (op != ExactMeshBoolean.Operations.Intersection)
-                Assert.True(on.local, "the boolean's rounding takes the local first search");
-            else
-                Assert.False(on.local, "the intersection's non-exact triangles are above a sixteenth: the full search runs");
+            // (an intersection is a small result: its non-exact triangles are more than a sixteenth of it; since lever R1 the local search
+            // runs there too, docs/design/BOOLEAN_ROUNDING_SPEED.md section 5, and RoundingUncappedLocalSearchTests)
+            Assert.True(on.local, "the boolean's rounding takes the local first search");
             Assert.False(off.local);
             Assert.Equal(off.hash, on.hash);
             Assert.Equal(off.pairs, on.pairs);

@@ -49,6 +49,8 @@ static class Profile
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
         ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
+        // (lever R1: off = A = the 1/16 cap of the local first search as before; on = B = uncapped, with axes and the hub fallback)
+        ["local-search-cap"] = (_, on) => MeshRoundingRepair.LocalScanRatioCapOnThisThread = on == false,
     };
 
     public static int Run(string[] args)
@@ -211,6 +213,8 @@ static class Profile
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
+                        // (whether the first pair search of the (final) repair was the local one, lever R1 of BOOLEAN_ROUNDING_SPEED.md)
+                        best["rounding_local_first_search"] = boolean.Rounding.UsedLocalNonExactScan;
                     }
                     if (stats.Count > 0)
                         best["predicates"] = stats;

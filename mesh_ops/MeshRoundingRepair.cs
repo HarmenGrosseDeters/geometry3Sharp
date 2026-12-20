@@ -849,6 +849,10 @@ namespace g3
         internal bool UsedLocalNonExactScan { get; private set; }
         // for tests and the A/B of the benchmark: the local first search only with CleanUntouchedVertexF, as before the boolean path used it
         [ThreadStatic] internal static bool NoLocalFirstSearchOnThisThread;
+        // for tests and the A/B of lever R1 (docs/design/BOOLEAN_ROUNDING_SPEED.md section 5): the boolean path's local first search
+        // again only while the non-exact triangles are at most 1/LocalScanMinRatio of the mesh, and without the separating axes and the
+        // hub fallback (the behaviour before R1; the pair list, and so the result, is the same either way)
+        [ThreadStatic] internal static bool LocalScanRatioCapOnThisThread;
         // per triangle id: its vertices at the start if it is such a triangle (else -1), cleared by mark_dirty
         Index3i[] exactAtStart;
         // for tests: the triangles whose queries the last full searches skipped
@@ -1243,6 +1247,7 @@ namespace g3
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
+            localAxes = false;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
                 // (the boolean's rounding too: its exact triangles are the ones ExactVertexF certifies, and the search skips exactly their
@@ -1250,7 +1255,14 @@ namespace g3
                 bool collectLocal = Script == null && (cleanUntouchedF != null || NoLocalFirstSearchOnThisThread == false);
                 // (the boolean path has no absolute cap: its non-exact triangles are those along the intersection curve, thousands on a large
                 // result, and the local search costs one pass over the boxes of all triangles whatever their number)
-                int localCap = collectLocal ? (cleanUntouchedF != null ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
+                // (R1, docs/design/BOOLEAN_ROUNDING_SPEED.md section 5: the boolean path has no ratio cap either: the local search builds a tree of the
+                // non-exact triangles only and is cheaper than the full search's tree of all triangles also where they are a large share (half of the
+                // Thingi10K results had more than a sixteenth, run 50647680777); where a non-exact triangle has a hub corner the full search, with its
+                // hub-star decomposition, is taken below)
+                bool uncapped = cleanUntouchedF == null && LocalScanRatioCapOnThisThread == false;
+                localAxes = uncapped;
+                int localCap = collectLocal ? (cleanUntouchedF != null ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio)
+                    : uncapped ? Mesh.TriangleCount : (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
                 if (localCap > 0)
                     localNonExactTids = new List<int>();
                 // (per block of triangle ids in parallel, each block into its own slots of exactAtStart and its own list of the non-exact
@@ -1295,6 +1307,8 @@ namespace g3
                         foreach (List<int> l in nonExactIn)
                             if (l != null)
                                 localNonExactTids.AddRange(l);
+                        if (uncapped && has_hub_corner_of_full_search(localNonExactTids))
+                            localNonExactTids = null;
                     }
                 }
             }
@@ -1965,6 +1979,35 @@ namespace g3
         }
 
         const int LocalScanMaxTriangles = 4096;
+        // the local first search tests the separating axes of the non-exact triangles (R1; off for the capped path, as before R1)
+        bool localAxes;
+
+        // the local search would test too many pairs at hubs: it tests each of the k non-exact triangles of a vertex's star against the whole
+        // star (k times its degree d box pairs), where the full search decomposes the star (#2230). Below the hub degree (DefaultHubDegree, or
+        // the test override) k d is at most the hub degree times d, linear in the star; above it the local search is kept while the sum of k d
+        // over such vertices stays below the triangle count (one scan's worth of work), eg a pole of a fine sphere, and the full search is taken
+        // for a fan of thousands of slices (#1630)
+        bool has_hub_corner_of_full_search(List<int> tids)
+        {
+            int hubDegree = HubDegreeOverrideOnThisThread > 0 ? Math.Max(2, HubDegreeOverrideOnThisThread) : DefaultHubDegree;
+            if (tids.Count < hubDegree)
+                return false;
+            var count = new Dictionary<int, int>();
+            foreach (int tid in tids) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int n;
+                    count.TryGetValue(tv[k], out n);
+                    count[tv[k]] = n + 1;
+                }
+            }
+            long starPairs = 0;
+            foreach (KeyValuePair<int, int> kv in count)
+                if (kv.Value >= hubDegree)
+                    starPairs += (long)kv.Value * Mesh.GetVtxEdgeCount(kv.Key);
+            return starPairs > Mesh.TriangleCount;
+        }
+
         const int LocalScanMinRatio = 16;
 
         // (#2431) Local initial pair search when CleanUntouchedVertexF certifies that every pair of two untouched
@@ -1998,6 +2041,15 @@ namespace g3
                     if (movedDegen[i] == false)
                         movedUnion.Contain(b);
                 }
+                // (R1: the separating axes of each non-exact triangle, once; a pair apart along one of them has no common point, so its pair test
+                // would say "not intersecting": the lemma of the full search, docs/design/SNAP_ROUNDING_3D.md 5.3; one-sided, the query triangle's axes
+                // are not computed)
+                double[] movedAxes = null;
+                if (localAxes && useAxes && m <= MaxAxesTriangles) {
+                    movedAxes = new double[TriangleSeparatingAxes.Stride * m];
+                    for (int i = 0; i < m; ++i)
+                        TriangleSeparatingAxes.Compute(movedTris[i].V0, movedTris[i].V1, movedTris[i].V2, movedAxes, TriangleSeparatingAxes.Stride * i);
+                }
                 if (movedUnion.Min.x > movedUnion.Max.x) {
                     pairs = new List<Index2i>();
                 } else {
@@ -2026,6 +2078,12 @@ namespace g3
                                 int ta = nonExactTids[i];
                                 if (ta == tid || (bExact == false && ta > tid))
                                     return;
+                                if (movedAxes != null && TriangleSeparatingAxes.Apart(movedAxes, TriangleSeparatingAxes.Stride * i, B.V0, B.V1, B.V2)) {
+                                    // (CheckOnThisThread: the pair test must agree)
+                                    if (check && (ta < tid ? intersects(movedIdx[i], ref movedTris[i], ib, ref B) : intersects(ib, ref B, movedIdx[i], ref movedTris[i])))
+                                        throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                                    return;
+                                }
                                 bool hit = ta < tid
                                     ? intersects(movedIdx[i], ref movedTris[i], ib, ref B)
                                     : intersects(ib, ref B, movedIdx[i], ref movedTris[i]);
