@@ -776,6 +776,13 @@ namespace geometry3Sharp.Tests
                     BuildRegions = true
                 }.Compute();
             });
+            Assert.Throws<InvalidOperationException>(() => {
+                new ExactMeshArrangement(new List<DMesh3>(), new List<ExactMeshArrangement.RationalMesh> { rm }) {
+                    RegionClipping = false,
+                    CullOutsideOf = new[] { 0 },
+                    CullTest = (mi, ti) => false
+                }.Compute();
+            });
 
             // ScaleExp overflow: int.MaxValue vs DMesh3 vertex at 0.5 (eMin = -1) must throw, never wrap silently
             var dMesh = new DMesh3();

@@ -3007,7 +3007,15 @@ namespace g3
                 trees[mi] = new TriangleBoxTree(boxes[mi]);
             });
             clock.Lap("intersections.trees");
-            cull(boxes, trees);
+            if (hasRational) {
+                Culled = new bool[Triangles.Count];
+                CulledCount = 0;
+                CullTests = 0;
+                if (!(CullOutsideOf is null) && !(CullTest is null))
+                    throw new InvalidOperationException("ExactMeshArrangement: CullOutsideOf is not supported with rational input meshes.");
+            } else {
+                cull(boxes, trees);
+            }
             clock.Lap("intersections.cull");
             ulong[] crossMask = (TrackCrossMeshTouch && meshCount <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
@@ -3159,9 +3167,19 @@ namespace g3
             clock.Lap("intersections.planes");
             // (cancelled: the pairs left are skipped; Compute stops after this phase)
             gParallel.ForRange(pairs.Count, (k) => {
-                if (Cancellation.IsCancellationRequested == false)
-                    intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF));
+                if (Cancellation.IsCancellationRequested == false) {
+                    int ti = (int)(pairs[k] >> 32), ui = (int)(pairs[k] & 0xFFFFFFFF);
+                    if (!hasRational || (!is_rational_triangle(Triangles[ti]) && !is_rational_triangle(Triangles[ui])))
+                        intersect(ti, ui);
+                }
             });
+            if (hasRational && Cancellation.IsCancellationRequested == false) {
+                for (int k = 0; k < pairs.Count && Cancellation.IsCancellationRequested == false; ++k) {
+                    int ti = (int)(pairs[k] >> 32), ui = (int)(pairs[k] & 0xFFFFFFFF);
+                    if (is_rational_triangle(Triangles[ti]) || is_rational_triangle(Triangles[ui]))
+                        intersect_rational(ti, ui);
+                }
+            }
             if (Cancellation.IsCancellationRequested == false) {
                 if (extraPoints != null)
                     foreach (Index2i ep in extraPoints)
@@ -3284,16 +3302,15 @@ namespace g3
             var outside = new bool[Triangles.Count];
             var atPoint = new int[PointCount];
             int culled = 0, tests = 0;
-            int meshCount = total_mesh_count();
             foreach (int m0 in CullOutsideOf) {
-                if (m0 < 0 || m0 >= meshCount)
+                if (m0 < 0 || m0 >= Meshes.Count)
                     continue;
                 TriangleBoxTree tree = trees[m0];
                 AxisAlignedBox3d meshBox = AxisAlignedBox3d.Empty;
                 foreach (AxisAlignedBox3d bx in boxes[m0])
                     meshBox.Contain(bx);
                 Array.Clear(free, 0, free.Length);
-                for (int m = 0; m < meshCount; ++m) {
+                for (int m = 0; m < Meshes.Count; ++m) {
                     if (m == m0)
                         continue;
                     List<int> tris = MeshTriangles[m];
@@ -4295,39 +4312,73 @@ namespace g3
 
 
         [MethodImpl(JitHints.Optimize)]
+        void intersect_rational(int ti, int ui)
+        {
+            InputTriangle T = Triangles[ti], U = Triangles[ui];
+            int sT0 = point_side_of_triangle(U, T.Corners.a);
+            int sT1 = point_side_of_triangle(U, T.Corners.b);
+            int sT2 = point_side_of_triangle(U, T.Corners.c);
+            if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
+                return;
+            int sU0 = point_side_of_triangle(T, U.Corners.a);
+            int sU1 = point_side_of_triangle(T, U.Corners.b);
+            int sU2 = point_side_of_triangle(T, U.Corners.c);
+            if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
+                return;
+
+            if (sT0 == 0 && sT1 == 0 && sT2 == 0) {
+                intersect_coplanar(ti, ui);
+                return;
+            }
+
+            // All points where T and U meet the intersection line L = Plane(T) ∩ Plane(U) are collinear on L.
+            // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
+            // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
+            int loT, hiT, loU, hiU;
+            plane_points_min_max(T, sT0, sT1, sT2, 4 * ui, out loT, out hiT);
+            plane_points_min_max(U, sU0, sU1, sU2, 4 * ti, out loU, out hiU);
+            int lo = (ComparePoints(loT, loU) >= 0) ? loT : loU;
+            int hi = (ComparePoints(hiT, hiU) <= 0) ? hiT : hiU;
+            int c = ComparePoints(lo, hi);
+            if (c > 0)
+                return;
+            IntersectingPairs++;
+            if (c == 0) {
+                T.AddPoint(lo);
+                if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    crossMeshMask[ti] |= 1UL << U.Mesh;
+                U.AddPoint(lo);
+                if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    crossMeshMask[ui] |= 1UL << T.Mesh;
+            } else {
+                T.AddSegment(new Segment(lo, hi, 4 * ui));
+                T.AddPartner(ui);
+                if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    crossMeshMask[ti] |= 1UL << U.Mesh;
+                U.AddSegment(new Segment(lo, hi, 4 * ti));
+                U.AddPartner(ti);
+                if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    crossMeshMask[ui] |= 1UL << T.Mesh;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
         void intersect(int ti, int ui)
         {
             InputTriangle T = Triangles[ti], U = Triangles[ui];
-            bool rationalPair = has_rational_inputs() && (is_rational_triangle(T) || is_rational_triangle(U));
-            int sT0, sT1, sT2, sU0, sU1, sU2;
-            Vector3d t0 = Vector3d.Zero, t1 = Vector3d.Zero, t2 = Vector3d.Zero;
-            Vector3d u0 = Vector3d.Zero, u1 = Vector3d.Zero, u2 = Vector3d.Zero;
-            if (rationalPair) {
-                sT0 = point_side_of_triangle(U, T.Corners.a);
-                sT1 = point_side_of_triangle(U, T.Corners.b);
-                sT2 = point_side_of_triangle(U, T.Corners.c);
-                if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
-                    return;
-                sU0 = point_side_of_triangle(T, U.Corners.a);
-                sU1 = point_side_of_triangle(T, U.Corners.b);
-                sU2 = point_side_of_triangle(T, U.Corners.c);
-                if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
-                    return;
-            } else {
-                t0 = input_vertex(T, 0); t1 = input_vertex(T, 1); t2 = input_vertex(T, 2);
-                u0 = input_vertex(U, 0); u1 = input_vertex(U, 1); u2 = input_vertex(U, 2);
-                // sides with the exact double predicates (same sign as N . (v - a) on the integer grid)
-                sT0 = ExactPredicates.Orient3d(u0, u1, u2, t0);
-                sT1 = ExactPredicates.Orient3d(u0, u1, u2, t1);
-                sT2 = ExactPredicates.Orient3d(u0, u1, u2, t2);
-                if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
-                    return;
-                sU0 = ExactPredicates.Orient3d(t0, t1, t2, u0);
-                sU1 = ExactPredicates.Orient3d(t0, t1, t2, u1);
-                sU2 = ExactPredicates.Orient3d(t0, t1, t2, u2);
-                if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
-                    return;
-            }
+            Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
+            Vector3d u0 = input_vertex(U, 0), u1 = input_vertex(U, 1), u2 = input_vertex(U, 2);
+            // sides with the exact double predicates (same sign as N . (v - a) on the integer grid)
+            int sT0 = ExactPredicates.Orient3d(u0, u1, u2, t0);
+            int sT1 = ExactPredicates.Orient3d(u0, u1, u2, t1);
+            int sT2 = ExactPredicates.Orient3d(u0, u1, u2, t2);
+            if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
+                return;
+            int sU0 = ExactPredicates.Orient3d(t0, t1, t2, u0);
+            int sU1 = ExactPredicates.Orient3d(t0, t1, t2, u1);
+            int sU2 = ExactPredicates.Orient3d(t0, t1, t2, u2);
+            if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
+                return;
 
             if (sT0 == 0 && sT1 == 0 && sT2 == 0) {
                 intersect_coplanar(ti, ui);
@@ -4335,7 +4386,7 @@ namespace g3
             }
             // the proper case (no vertex in the other plane): decided by the signs alone, without the points
             // (docs/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
-            bool proper = !rationalPair && sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
+            bool proper = sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
             bool apart = proper && apart_on_the_line(t0, t1, t2, sT0, sT1, sT2, u0, u1, u2, sU0, sU1, sU2);
             if (apart) {
                 // Stryker disable once all: without the early return the construction below decides the same (slower)
