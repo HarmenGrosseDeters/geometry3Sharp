@@ -203,5 +203,64 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(baseHash, Hash(back));
             }
         }
+            [Fact]
+        public void TipOfAnExactTriangleThroughANonExactOne_IsFoundByTheLocalSearch()
+        {
+            // (review of PR 3162) the corner of a non-exact triangle 1e-5 below an exact one: the pair is found by both searches, so an axis
+            // test on a slightly wrong triangle (a shrunk or shifted corner) drops it
+            foreach (bool noLocal in new[] { false, true }) {
+                var m = new DMesh3();
+                int a0 = m.AppendVertex(new Vector3d(-1, -1, 0)), a1 = m.AppendVertex(new Vector3d(1, -1, 0)), a2 = m.AppendVertex(new Vector3d(0, 1, 0));
+                int b0 = m.AppendVertex(new Vector3d(0.1, 0.05, -1e-5)), b1 = m.AppendVertex(new Vector3d(0.3, 0.1, 1)), b2 = m.AppendVertex(new Vector3d(-0.2, 0.2, 1));
+                m.AppendTriangle(a0, a1, a2); m.AppendTriangle(b0, b1, b2);
+                bool prev = MeshRoundingRepair.NoLocalFirstSearchOnThisThread;
+                MeshRoundingRepair.NoLocalFirstSearchOnThisThread = noLocal;
+                try {
+                    var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, ExactVertexF = v => v >= b0, MaxPasses = 0 };
+                    r.Apply();
+                    Assert.Equal(noLocal == false, r.UsedLocalNonExactScan);
+                    Assert.Equal(1, r.InitialIntersections);
+                } finally { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = prev; }
+            }
+        }
+
+        [Fact]
+        public void CleanUntouchedPath_KeepsItsRatioCap()
+        {
+            // (review of PR 3162) R1 lifts the cap of the boolean's ExactVertexF path only: with CleanUntouchedVertexF (#2431) half the vertices
+            // non-exact is above min(4096, n / 16), so the full search runs; one non-exact vertex is local
+            DMesh3 m = CurvedSolids.Sphere(1.0, Vector3d.Zero, 14);
+            foreach (bool many in new[] { true, false }) {
+                int one = 0;
+                Func<int, bool> clean = many ? (v => v % 2 != 0) : (Func<int, bool>)(v => v != one);
+                var r = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true, CleanUntouchedVertexF = clean };
+                r.Apply();
+                Assert.Equal(many == false, r.UsedLocalNonExactScan);
+                Assert.True(r.IsClean);
+            }
+        }
+
+        [Fact]
+        public void ThinTriangles_TheLocalSearchCountsThePairsItsAxesTake()
+        {
+            // AxisApartPairs counts the pairs the axes of the non-exact triangles take in the local search (summed per block); with the old cap
+            // the same boolean takes the full search, whose axes count too, and the results are the same
+            var (a, b) = Pair();
+            bool prevCap = MeshRoundingRepair.LocalScanRatioCapOnThisThread;
+            try {
+                long[] apart = new long[2];
+                string[] hash = new string[2];
+                for (int i = 0; i < 2; ++i) {
+                    MeshRoundingRepair.LocalScanRatioCapOnThisThread = i == 1;
+                    var boolean = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+                    Assert.True(boolean.Compute());
+                    Assert.Equal(i == 0, boolean.Rounding.UsedLocalNonExactScan);
+                    apart[i] = boolean.Rounding.AxisApartPairs;
+                    hash[i] = Hash(boolean.Result);
+                }
+                Assert.True(apart[0] > 0, "the local search's axes took no pair");
+                Assert.Equal(hash[1], hash[0]);
+            } finally { MeshRoundingRepair.LocalScanRatioCapOnThisThread = prevCap; }
+        }
     }
 }

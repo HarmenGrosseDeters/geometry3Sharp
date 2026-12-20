@@ -2056,9 +2056,12 @@ namespace g3
                     var movedTree = new TriangleBoxTree(movedBoxes);
                     int blocks = triangle_blocks(Mesh);
                     var found = new List<Index2i>[blocks];
+                    // (the pairs the axes took, per block, summed after the loop: the threads share no counter)
+                    long[] apartIn = movedAxes != null ? new long[blocks] : null;
                     Action<int> scanBlock = (b) => {
                         int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
                         List<Index2i> local = null;
+                        long apartHere = 0;
                         for (int tid = b * TriangleBlock; tid < end; ++tid) {
                             if (Mesh.IsTriangle(tid) == false)
                                 continue;
@@ -2082,6 +2085,7 @@ namespace g3
                                     // (CheckOnThisThread: the pair test must agree)
                                     if (check && (ta < tid ? intersects(movedIdx[i], ref movedTris[i], ib, ref B) : intersects(ib, ref B, movedIdx[i], ref movedTris[i])))
                                         throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                                    apartHere++;
                                     return;
                                 }
                                 bool hit = ta < tid
@@ -2094,6 +2098,8 @@ namespace g3
                             });
                         }
                         found[b] = local;
+                        if (apartIn != null)
+                            apartIn[b] = apartHere;
                     };
                     if (blocks <= 1) {
                         if (blocks == 1)
@@ -2101,6 +2107,9 @@ namespace g3
                     } else {
                         gParallel.ForRange(blocks, scanBlock);
                     }
+                    if (apartIn != null)
+                        foreach (long n in apartIn)
+                            AxisApartPairs += n;
                     pairs = new List<Index2i>();
                     for (int b = 0; b < blocks; ++b)
                         if (found[b] != null)

@@ -15,8 +15,15 @@ namespace geometry3Sharp.Tests
     /// MeshRoundingRepair.CheckOnThisThread every pair the axes drop is tested exactly (it throws if it intersects) and
     /// the search is compared with the full one. The filter itself: TriangleSeparatingAxesTests.
     /// </summary>
-    public class RoundingSeparatingAxesTests
+    public class RoundingSeparatingAxesTests : IDisposable
     {
+        // (lever R1, docs/design/BOOLEAN_ROUNDING_SPEED.md section 5: the boolean's first search is local above a sixteenth too; these tests measure the full search's separating axes on boolean results above a sixteenth of non-exact triangles,
+        // so they keep the cap, the behaviour before R1; RoundingUncappedLocalSearchTests covers the uncapped path. xUnit runs the
+        // constructor, the test and Dispose on one thread)
+        readonly bool prevCap = MeshRoundingRepair.LocalScanRatioCapOnThisThread;
+        public RoundingSeparatingAxesTests() { MeshRoundingRepair.LocalScanRatioCapOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.LocalScanRatioCapOnThisThread = prevCap; }
+
         // a prism over a gear outline (4 corners per tooth: long thin side triangles) and its copy, rotated and shifted:
         // the rounded result has thin triangles on tilted faces, hundreds of box neighbours per query
         static (DMesh3 a, DMesh3 b) Gears(int teeth)

@@ -13,8 +13,15 @@ namespace geometry3Sharp.Tests
     /// The setup scans of MeshRoundingRepair.Apply in parallel blocks (the box of all triangles, the exact flags with the list of
     /// the non-exact triangles, the volume sums from two blocks): every result is that of one serial scan, bit for bit.
     /// </summary>
-    public class RoundingParallelScansTests
+    public class RoundingParallelScansTests : IDisposable
     {
+        // (lever R1, docs/design/BOOLEAN_ROUNDING_SPEED.md section 5: the boolean's first search is local above a sixteenth too; these tests pin the block-wise non-exact list against the 1/16 cap and its fallback to the full search,
+        // so they keep the cap, the behaviour before R1; RoundingUncappedLocalSearchTests covers the uncapped path. xUnit runs the
+        // constructor, the test and Dispose on one thread)
+        readonly bool prevCap = MeshRoundingRepair.LocalScanRatioCapOnThisThread;
+        public RoundingParallelScansTests() { MeshRoundingRepair.LocalScanRatioCapOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.LocalScanRatioCapOnThisThread = prevCap; }
+
         static string Hash(DMesh3 m)
         {
             using (var sha = SHA256.Create())
