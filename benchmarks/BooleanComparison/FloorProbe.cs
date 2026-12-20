@@ -238,6 +238,13 @@ static class FloorProbe
         // F_in, F_out: one read of every vertex and triangle into flat arrays
         f["in_ms"] = median_ms(() => { flat(a, out _, out _, out _); flat(b, out _, out _, out _); });
         f["out_ms"] = median_ms(() => flat(result, out _, out _, out _));
+        // the output as the API returns it: a DMesh3 built from the output arrays (vertices, triangles, edges)
+        flat(result, out double[] po, out int[] to, out _);
+        f["out_dmesh_ms"] = median_ms(() => {
+            var m = new DMesh3(MeshComponents.None);
+            for (int v = 0; v < po.Length / 3; ++v) m.AppendVertex(new Vector3d(po[3 * v], po[3 * v + 1], po[3 * v + 2]));
+            for (int t = 0; t < to.Length / 3; ++t) m.AppendTriangle(to[3 * t], to[3 * t + 1], to[3 * t + 2]);
+        });
 
         // F_bvh: an LBVH per input, every B triangle queried against A's tree
         int[] idsA = Enumerable.Range(0, na).ToArray(), idsB = Enumerable.Range(0, nb).ToArray();
