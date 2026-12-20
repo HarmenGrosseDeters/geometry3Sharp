@@ -251,6 +251,23 @@ def cmd_canary(args):
         sys.exit(1)
 
 
+def run_tmesh_eval(dll, mode, mesh, edge, timeout):
+    env = dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"))
+    check_scale = os.environ.get("TMESH_CHECK_SCALE", "1")
+    t0 = time.monotonic()
+    try:
+        cp = subprocess.run(
+            ["dotnet", dll, mode, mesh, str(edge), check_scale],
+            env=env, capture_output=True, text=True, timeout=timeout
+        )
+        lines = [x for x in cp.stdout.splitlines() if x.strip().startswith("{")]
+        if lines:
+            return json.loads(lines[-1])
+        return {"file": os.path.basename(mesh), "tool": "tmesh" if mode == "tmesh" else "ours", "q_status": "NoOutput", "oracle_ok": False, "q_error": (cp.stderr or cp.stdout)[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
+    except subprocess.TimeoutExpired:
+        return {"file": os.path.basename(mesh), "tool": "tmesh" if mode == "tmesh" else "ours", "q_status": "Timeout", "oracle_ok": False, "t_total_ms": timeout * 1000}
+
+
 def cmd_run(args):
     ids_file, out = args[0], args[1]
     opt = dict(zip(args[2::2], args[3::2]))
@@ -269,9 +286,17 @@ def cmd_run(args):
         if not os.path.exists(mesh):
             continue
         rows = {}
+        tmesh_dll = os.environ.get("TMESH_EVAL_DLL", "")
         if "ours" in tools:
-            rows["ours"] = bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
-        ext = [t for t in tools if t != "ours"]
+            if tmesh_dll and os.environ.get("TMESH_EVAL_STRICT") == "1":
+                rows["ours"] = run_tmesh_eval(tmesh_dll, "baseline", mesh, edge, timeout)
+            else:
+                rows["ours"] = bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
+        if "tmesh" in tools:
+            if not tmesh_dll:
+                raise RuntimeError("TMESH_EVAL_DLL must be set when running tool 'tmesh'")
+            rows["tmesh"] = run_tmesh_eval(tmesh_dll, "tmesh", mesh, edge, timeout)
+        ext = [t for t in tools if t not in ("ours", "tmesh")]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}
@@ -360,13 +385,51 @@ def table(rows, key):
 
 def cmd_report(args):
     data = load(args[0])
+    list_path = args[1] if len(args) > 1 else os.path.join(HERE, "cases", "quad_thingi_list850.txt")
+    ordered_ids = [l.strip() for l in open(list_path) if l.strip()] if os.path.exists(list_path) else []
+    preview_ids = set(ordered_ids[:120])
+    heldout_ids = set(ordered_ids[120:])
     print("# QuadRemesher against " + ", ".join(t for t in data if t != "ours") + "\n")
     print("Success = closed, manifold, the input's Euler characteristic (the same judge for every tool).\n")
     for tool, rows in data.items():
         for r in rows:
             r["_size"] = size_class(r.get("in_tris", r.get("before_tris", 0)) or 0)
             r["_genus"] = genus_class(r.get("in_euler"))
+            mid = r.get("id") or os.path.splitext(r.get("file", ""))[0]
+            r["_split"] = "preview(0:120)" if mid in preview_ids else "held-out(120:850)" if mid in heldout_ids else "other"
         print("## %s\n\n%s\n\n%s\n\n%s\n" % (tool, table(rows, lambda r: "all"), table(rows, lambda r: r["_size"]), table(rows, lambda r: "genus " + r["_genus"])))
+        if any("oracle_ok" in r for r in rows):
+            print("### %s — strict oracle & held-out split\n" % tool)
+            for label, sub in [("all", rows), ("preview(0:120)", [r for r in rows if r["_split"] == "preview(0:120)"]), ("held-out(120:850)", [r for r in rows if r["_split"] == "held-out(120:850)"])]:
+                if not sub:
+                    continue
+                n = len(sub)
+                ok = [r for r in sub if r.get("oracle_ok")]
+                succ = [r for r in sub if r.get("q_status") == "Success"]
+                uv_all = [r for r in sub if (r.get("uv_folded_pre_round") or 0) > 0]
+                uv_fail = [r for r in sub if r.get("q_status") != "Success" and (r.get("uv_folded_pre_round") or 0) > 0]
+                sc = [r for r in succ if "scale_2k_exact" in r]
+                sc_ok = sum(1 for r in sc if r["scale_2k_exact"])
+                hd = [r.get("hausdorff_max_s") for r in succ if isinstance(r.get("hausdorff_max_s"), (int, float)) and r.get("hausdorff_max_s", -1) >= 0]
+                ft = [r["faces"] / r["target_faces"] for r in succ if r.get("faces") and r.get("target_faces")]
+                ir = [r["irregular"] / r["verts"] for r in succ if r.get("verts")]
+                ex_uv = [r.get("id") or os.path.splitext(r.get("file", ""))[0] for r in uv_fail[:10]]
+                print("- **%s** (N=%d): Status==Success `%d/%d (%.1f %%)`, strict `oracle_ok` `%d/%d (%.1f %%)`, `2^k` bit-identical `%d/%d`, Hausdorff max/s median `%s`, faces/target median `%s`, irregular/v median `%s`, UV fold-over pre-round `%d/%d` (failures: `%d/%d`, ex `%s`)" % (
+                    label, n, len(succ), n, 100.0 * len(succ) / n, len(ok), n, 100.0 * len(ok) / n, sc_ok, len(sc),
+                    med(hd), med(ft), med(ir), len(uv_all), n, len(uv_fail), max(0, n - len(succ)), ex_uv))
+            reasons = {}
+            for r in rows:
+                if r.get("oracle_ok"):
+                    continue
+                k = r["tmesh_reason"].split(":")[0] if r.get("tmesh_reason") else r.get("q_status", "Unknown")
+                if k == "Success" and not r.get("oracle_ok"):
+                    k = "Success_Failed_Strict_Oracle"
+                reasons.setdefault(k, []).append(r.get("id") or os.path.splitext(r.get("file", ""))[0])
+            if reasons:
+                print("\nFailure classes (%s):" % tool)
+                for k, ids_list in sorted(reasons.items(), key=lambda kv: -len(kv[1])):
+                    print("- `%s`: %d (examples: %s)" % (k, len(ids_list), ids_list[:6]))
+            print()
 
 
 if __name__ == "__main__":
