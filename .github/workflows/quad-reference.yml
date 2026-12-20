@@ -96,6 +96,9 @@ jobs:
           ref: ${{ github.sha }}
           path: _wf
           persist-credentials: false
+      - name: Move workflow checkout outside workspace glob scope
+        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
+        run: rm -rf "$RUNNER_TEMP/_wf" && mv _wf "$RUNNER_TEMP/_wf"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -107,8 +110,8 @@ jobs:
       - name: Build T-mesh evaluator (against frozen inputs.ref)
         if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
         run: |
-          dotnet build _wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/quad_tmesh_eval.csproj -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
-          echo "TMESH_EVAL_DLL=$GITHUB_WORKSPACE/_wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
+          dotnet build "$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
+          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
           echo "TMESH_EVAL_STRICT=1" >> "$GITHUB_ENV"
           echo "TMESH_CHECK_SCALE=1" >> "$GITHUB_ENV"
       - name: cmake below 4 (the bundled glfw of the pinned Instant Meshes commit sets cmake policies that cmake 4 removed)
@@ -169,7 +172,7 @@ jobs:
         run: |
           [ -s "$RUNNER_TEMP/ids.txt" ] || { echo "empty shard"; exit 0; }
           if [ "$USE_TMESH" = "true" ]; then
-            cp _wf/benchmarks/MeshRepairBenchmark/quad_reference.py benchmarks/MeshRepairBenchmark/quad_reference.py
+            cp "$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_reference.py" benchmarks/MeshRepairBenchmark/quad_reference.py
           fi
           python3 benchmarks/MeshRepairBenchmark/quad_reference.py run "$RUNNER_TEMP/ids.txt" "$GITHUB_WORKSPACE/out" \
             --tools "$TOOLS" --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min "$((310 - 3 * TIMEOUT_S / 60))"
