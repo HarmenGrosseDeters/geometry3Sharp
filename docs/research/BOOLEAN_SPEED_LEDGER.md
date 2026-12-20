@@ -2,11 +2,11 @@
 
 Purpose: before anyone proposes a new speed lever for `ExactMeshBoolean`, look here first. The ledger lists what was tried, measured, stopped, rejected or only discussed, with the numbers, the cause of each failure and whether that cause still holds on master `90e1566d`. It was made on 2026-12-20 for issue #2751 (the boolean speed goal: both-clean pairs within about 2x of Manifold, measured 3.6x normal / 2.7x size) after four basic approaches were proposed that turned out to overlap earlier work heavily.
 
-Read-only research: no library code changed. The detail tables hold 372 deduplicated rows in six topic files (links below); the 522 raw extraction rows they were merged from are in the project files (`reports/boolean-speed-ledger/`). This page is the summary, the mapping of the four approaches, the failure patterns and the list of what is genuinely untried.
+Read-only research: no library code changed. The detail tables hold 380 deduplicated rows in six topic files (links below); the 522 raw extraction rows they were merged from are in the coordinator's project files, not in the repo. This page is the summary, the mapping of the four approaches, the failure patterns and the list of what is genuinely untried.
 
 ## 1. How it was made and how far to trust it
 
-- Five independent extractions (docs/research, docs/design + docs/perf + benchmarks, GitHub issues and PRs via REST, the coordinator data branch with plans and roadmap, project files and memory notes) gave 522 rows. Six topic consolidations merged duplicates, re-read primary sources where extractions conflicted, checked every cited PR for merged / closed state with `pulls/N`, and checked "still holds on master" in the code (grep, not timing re-runs).
+- Five independent extractions (docs/research, docs/design + docs/perf + benchmarks, GitHub issues and PRs via REST, the coordinator data branch with plans and roadmap, project files and memory notes) gave 522 rows. Sources that are not in this repository (coordinator handover and takeover notes `HANDOVER` / `TAKEOVER`, memory notes `MEM`, project notes and reports named `notes/...` / `reports/...`, the cross-discipline briefs `GX_TOPIC1/2`) cannot be checked from the repo; a row that cites one carries the mark `[source not in repo]` and its numbers are as quoted by the extraction. Six topic consolidations merged duplicates, re-read primary sources where extractions conflicted, checked every cited PR for merged / closed state with `pulls/N`, and checked "still holds on master" in the code (grep, not timing re-runs).
 - Numbers are quoted with their workload and run id. A number without a run id comes from a doc and was not re-run. Rows say `UNVERIFIED` where no primary was found.
 - Not re-run: no timing was repeated for this ledger. "Holds on master" means the mechanism or cause is still present in the code or doc, not that a gain was re-measured.
 
@@ -17,11 +17,11 @@ Read-only research: no library code changed. The detail tables hold 372 deduplic
 | [T1-parallelism-layout.md](boolean-speed-ledger/T1-parallelism-layout.md) | Parallelism, thread scaling, data layout (SoA, flat arrays), GC, SIMD, caching, JIT, benchmark method, the Manifold gap and the floor model | 66 |
 | [T2-pair-search.md](boolean-speed-ledger/T2-pair-search.md) | Pair search, LBVH, box filters, per-triangle plane filter, coplanar predecision, hubs, GX broadphase ideas | 57 |
 | [T3-output-sensitive.md](boolean-speed-ledger/T3-output-sensitive.md) | Self-join, patch certificate, `CertifiedInputs`, untouched pass-through (A1 1a-1d), output-sensitive proxy, B2, region carry, 55928 levers | 71 |
-| [T4-rounding.md](boolean-speed-ledger/T4-rounding.md) | Rounding phase: local first search, R1-R3, snap rounding variants, #1047 clusters, the "2.3x" derivation | 68 |
+| [T4-rounding.md](boolean-speed-ledger/T4-rounding.md) | Rounding phase: local first search, R1-R3, snap rounding variants, #1047 clusters, the "2.3x" derivation | 76 |
 | [T5-predicates-representation.md](boolean-speed-ledger/T5-predicates-representation.md) | Implicit points, indirect predicates, fixed-width points, EMBER / plane-based, literature check | 30 |
 | [T6-assembly-misc.md](boolean-speed-ledger/T6-assembly-misc.md) | Classification, assembly, triangulation, n-ary / chains / dig path, pipeline overhead, certified modes, 55928 tail, process decisions | 80 |
 
-Each file ends with its own "what this topic says about A1-A4" section and a weak-point table.
+Total 66 + 57 + 71 + 76 + 30 + 80 = 380 rows. Each file ends with its own "what this topic says about A1-A4" section and a weak-point table.
 
 ## 3. The four approaches against the ledger
 
@@ -79,17 +79,20 @@ Each file ends with its own "what this topic says about A1-A4" section and a wea
 
 ## 8. Weak points of this ledger
 
+Each row that is not closed gives why it cannot be closed cheaply, what closing costs and the step already running (none means: no step running, no owner decision needed unless stated).
+
 | Weak point | Status |
 |---|---|
-| Result numbers inside the long research notes (ROUNDING_COST, SNAP_ROUNDING_3D, EXACT_HOTSPOTS_STUDY, SAFE_ROUNDING s8, EXACT_BOOLEAN_PERFORMANCE) are as quoted by the extractions; verdict-relevant rows were re-checked in PR and issue text | accepted: all are single-digit-percent levers, verdicts agree across two extractions |
-| Cherchi 2020 method text and the EMBER TOG paper not read (2020: abstract only; 2022: read via a summarising tool, exact quotes unchecked) | open: the 2020 PDF is behind a script wall; closing needs a manual download. Does not change the A3 verdict, which rests on code and on the 2022 text |
-| The Manifold Morton sort and `impl.cpp` cleanup were not read | open: cost one more source-reading pass; does not change the comparison, which rests on `boolean3.cpp`, `boolean_result.cpp` and `collider.h` |
-| Manifold warm ratio 2.5x versus 3.6x unreconciled | open: needs the raw rows of runs 49171572235 and 50674343362 (artifacts, not in this container) |
-| Self-check result (comment 7895001968, posted 21:35 UTC on 2026-12-20) has no blind review yet; the per-operation split was chosen after the data | open: part of the lever's pre-registration, not of this ledger |
-| Rows that depend on a single memory note: the 2026-12-12 spike near shares 7.9 % / 1.2 % (not reproduced from run 48966622710), region carry 3-5 % (no run id found) | open: one artifact download each; the verdicts for both do not rest on them |
+| Result numbers inside the long research notes (ROUNDING_COST, SNAP_ROUNDING_3D, EXACT_HOTSPOTS_STUDY, SAFE_ROUNDING s8, EXACT_BOOLEAN_PERFORMANCE) are as quoted by the extractions; verdict-relevant rows were re-checked in PR and issue text | accepted: all are single-digit-percent levers, verdicts agree across two extractions; a wrong number would have to move a lever above the 15 % gate to change a decision |
+| Cherchi 2020 method text and the EMBER TOG paper not read (2020: abstract only; 2022: read via a summarising tool, exact quotes unchecked) | accepted: the 2020 PDF is behind a script wall and the TOG paper is paywalled, so no agent can fetch them; closing costs a person's manual download plus about 1 h reading; no step running. It cannot change the A3 verdict, which rests on our code and measurements (exact arithmetic about 10 % of CPU) and on the 2022 text, the successor of the 2020 method |
+| The Manifold Morton sort and `impl.cpp` cleanup were not read | closed on 2026-12-20: `src/sort.cpp` and `src/impl.cpp` of Manifold master read. `SortGeometry` computes 30-bit Morton codes of all vertices and faces and `stable_sort`s all of them; nothing is output-sensitive, so the comparison stands |
+| Manifold warm ratio 2.5x versus 3.6x unreconciled | open: not cheap because it needs the per-pair rows of two runs (49171572235 normal, 50674343362 size; artifacts exist, not expired) matched by pair and operation, about one session; no step running. Decisions use only the same-job 3.6x / 2.7x (#2751 gate); the 2.5x is cross-job and runner variance up to 1.5x is known |
+| Self-check result (comment 7895001968, posted 21:35 UTC on 2026-12-20) has no blind review yet; the per-operation split was chosen after the data | open: the review must come from a session that did not run the probe, so this ledger cannot do it; cost one fresh reviewer session reading the comment and the artifact. Step running: the lever's pre-registration in #2751, which waits for this review (not started when this was written) |
+| Rows that depend on a single memory note: the 2026-12-12 spike near shares 7.9 % / 1.2 % (not reproduced from run 48966622710), region carry 3-5 % (no run id found) | open: the artifact of run 48966622710 holds only phase and CPU category tables (checked: no near-share row), so reproducing the near shares needs a re-run of the probe, about 1 runner job plus a session; region carry has no run on GitHub at all. No step running. Neither verdict (proxy spike stopped, region carry parked) rests on these two numbers, so they cannot change a decision |
 | `near` box cache of #1406: identifier `G3_NEAR_PENDING` no longer exists; the mechanism is `pendingBox` / `pendingBoxVersion` in `MeshRoundingRepair.cs` | addressed |
 | PR merged / closed states | addressed: checked with `pulls/N` for the cited PRs; the extractions were wrong in places (#1416 merged and #1429 not; #1323 merged) |
-| Primary comments of #1047 (74), #929, #2478, #2427, #2431, #2409 read only partly | accepted: their numbers enter through `BOOLEAN_REFLECTION.md` and the #2751 quotes; the ledger rows from them are marked |
+| Primary comments of #1047 (74), #929, #2478, #2427, #2431, #2409 read only partly | accepted: their numbers enter through `BOOLEAN_REFLECTION.md` and the #2751 quotes; the ledger rows from them are marked; a missed number would have to exceed the 15 % gate to matter |
+| Sources not in the repo (`HANDOVER`, `TAKEOVER`, `MEM`, project notes and reports, GX briefs) | accepted: rows are marked `[source not in repo]`; the verdict of such a row is backed by a repo or GitHub source in the same row wherever one exists |
 
 ## 9. How to use this page
 
