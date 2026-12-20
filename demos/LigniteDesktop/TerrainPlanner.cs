@@ -365,8 +365,15 @@ namespace LigniteDesktop
         public const double BeltMaxGradeDeg = 16.0;
 
         static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
+        /// <summary> how many samples before the last one lie within <paramref name="arc"/> (path length) of the end </summary>
+        internal static int SamplesInsidePad(List<Vector2> pts, double arc)
+        {
+            double acc = 0; int c = 0;
+            for (int i = pts.Count - 1; i > 0; --i) { acc += Vector2.Distance(pts[i], pts[i - 1]); if (acc < arc && i - 1 > 0) ++c; else break; }
+            return c;
+        }
         /// <summary> the point at arc length <paramref name="arc"/> back from the last point of the polyline; false if the polyline is not longer than that </summary>
-        static bool PointAtArcFromEnd(List<Vector2> pts, double arc, out Vector2 p)
+        internal static bool PointAtArcFromEnd(List<Vector2> pts, double arc, out Vector2 p)
         {
             p = default;
             double acc = 0;
@@ -383,7 +390,7 @@ namespace LigniteDesktop
         /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
         /// Returns the tile indices that changed (the caller reports them to the viewport).
         /// </summary>
-        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
+        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg, bool usePlan = true)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
             s.EarthworkTag = "belt";
@@ -395,12 +402,25 @@ namespace LigniteDesktop
             var z = new List<double>(n);
             var pinned = new List<bool>(n);
             for (int i = 0; i < n; ++i) { double zi = s.SampleHeight(dense[i].X, dense[i].Y); bool pi = false; if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { zi = sz; pi = true; } z.Add(zi); pinned.Add(pi); }   // a belt crosses a level stand at its level (I6)
+            if (usePlan && s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> stalePts, out _) && (Vector2.Distance(stalePts[0], line[0]) > 1.5f || Vector2.Distance(stalePts[stalePts.Count - 1], line[line.Count - 1]) > 1.5f))
+            {   // the belt has moved or been extended with its machine since the plan was made: that plan is for another line, not an outgrown one (no fallback, no re-plan); the belt is graded from the ground like a belt without a plan
+                s.NotePlanStale();
+                return GradeBeltLine(s, line, maxGradeDeg, usePlan: false);
+            }
+            if (usePlan && s.UseNetworkPlan && s.TryGetBeltPlan(line, out List<Vector2> planPts, out List<double> planZ))   // the plan holds the whole chain (samples, joint pads, crossings) at its heights: the corridor is cut to it as it is
+            {
+                var planned = s.GradeCorridor(planPts, planZ, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
+                if (MaxGradeDeg(s, new List<Vector2>(line)) <= maxGradeDeg + GradeToleranceDeg * 0.5) return planned;
+                // the plan was made on older ground (a dig or a dump has changed it since): the line is graded from the ground as it is, like a belt without a plan
+                s.NotePlanFallback(line);
+                var rest = GradeBeltLine(s, line, maxGradeDeg, usePlan: false); rest.AddRange(planned); return rest;
+            }
             // I2 at a joint (another belt starts or ends where this one does): both belts take the same height there (the ground at the node, which the belt graded first left as its pad) and run level through the 6 m pad that both corridors
             // share, so the two profiles join without a step; the pad ends 7 m from the joint, where the grade limit takes over
             const double JointPadM = 7.0;
             bool jStart = s.IsProtectedJoint(line, dense[0]), jEnd = s.IsProtectedJoint(line, dense[n - 1]);
-            if (jEnd && n >= 2) { double zj = z[n - 1]; pinned[n - 1] = true; if (PointAtArcFromEnd(dense, JointPadM, out Vector2 pe)) { dense.Insert(n - 1, pe); z.Insert(n - 1, zj); pinned.Insert(n - 1, true); } }
-            if (jStart && dense.Count >= 2) { double zj = z[0]; pinned[0] = true; if (PointAtArcFromEnd(Reversed(dense), JointPadM, out Vector2 ps)) { dense.Insert(1, ps); z.Insert(1, zj); pinned.Insert(1, true); } }
+            if (jEnd && n >= 2) { double zj = z[n - 1]; pinned[n - 1] = true; if (PointAtArcFromEnd(dense, JointPadM, out Vector2 pe)) { int cut = SamplesInsidePad(dense, JointPadM); dense.RemoveRange(dense.Count - 1 - cut, cut); z.RemoveRange(z.Count - 1 - cut, cut); pinned.RemoveRange(pinned.Count - 1 - cut, cut); dense.Insert(dense.Count - 1, pe); z.Insert(z.Count - 1, zj); pinned.Insert(pinned.Count - 1, true); } }   // samples inside the pad are replaced by the pad point (they would sit between it and the joint and make a step)
+            if (jStart && dense.Count >= 2) { double zj = z[0]; pinned[0] = true; if (PointAtArcFromEnd(Reversed(dense), JointPadM, out Vector2 ps)) { int cut = SamplesInsidePad(Reversed(dense), JointPadM); dense.RemoveRange(1, cut); z.RemoveRange(1, cut); pinned.RemoveRange(1, cut); dense.Insert(1, ps); z.Insert(1, zj); pinned.Insert(1, true); } }
             n = dense.Count;
             for (int pass = 0; pass < 2; ++pass) {
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
@@ -1470,6 +1490,330 @@ namespace LigniteDesktop
             double t = len2 > 1e-9 ? Math.Clamp(((p.X - a.X) * vx + (p.Y - a.Y) * vy) / len2, 0.0, 1.0) : 0.0;
             double dx = p.X - (a.X + t * vx), dy = p.Y - (a.Y + t * vy);
             return Math.Sqrt(dx * dx + dy * dy);
+        }
+    }
+
+    /// <summary>
+    /// The heights of a belt network as one problem (design note reports/lignite-network-solve, revision 2): vertices are belt samples, nodes, bridge ends and stand points, the constraints are
+    /// differences <c>Lo &lt;= z[U] - z[V] &lt;= Hi</c> (belt grades, bridges, typed joints, stand ranges, pins against the root vertex 0 whose height is 0). The solution is the average of the least
+    /// and the greatest feasible point around the ground (clamped into the feasible range), so it is feasible, leaves the ground alone where the ground is feasible, does not depend on the order of the
+    /// constraints, and is unique. It is NOT the L1-closest point (that needs a min-cost-flow dual); an infeasible system returns the constraints of one negative cycle (the pins that cannot be joined).
+    /// Pure function: no terrain, no parallelism, fixed iteration order.
+    /// </summary>
+    public static class NetworkHeights
+    {
+        public struct Constraint
+        {
+            public int U, V; public double Lo, Hi;
+            public Constraint(int u, int v, double lo, double hi) { U = u; V = v; Lo = lo; Hi = hi; }
+            /// <summary> |z[u] - z[v]| &lt;= slope * dist (a belt edge) </summary>
+            public static Constraint Grade(int u, int v, double slope, double dist) => new Constraint(u, v, -slope * dist, slope * dist);
+            /// <summary> z[u] fixed to <paramref name="z"/> (against the root vertex 0) </summary>
+            public static Constraint Pin(int u, double z) => new Constraint(u, 0, z, z);
+            /// <summary> one height: a node shared by two belts that continue into each other (typed joint "equal") </summary>
+            public static Constraint Equal(int u, int v) => new Constraint(u, v, 0.0, 0.0);
+            /// <summary> a head discharging onto a tail (typed joint "drop"): z[head] - z[tail] within [min, max] </summary>
+            public static Constraint Drop(int head, int tail, double min, double max) => new Constraint(head, tail, min, max);
+            /// <summary> a belt crossing over another (typed joint "clearance"): z[upper] - z[lower] at least <paramref name="clearance"/> </summary>
+            public static Constraint Clearance(int upper, int lower, double clearance) => new Constraint(upper, lower, clearance, double.PositiveInfinity);
+            /// <summary> a bridge end or a stand point against the machine level: z[u] - z[machine] within [lo, hi] (one-sided intervals allowed) </summary>
+            public static Constraint Interval(int u, int machine, double lo, double hi) => new Constraint(u, machine, lo, hi);
+            /// <summary> batter reach: the finished height differs from the ground by at most <paramref name="maxDev"/> (the batter has to meet the ground within its reach) </summary>
+            public static Constraint Reach(int u, double ground, double maxDev) => new Constraint(u, 0, ground - maxDev, ground + maxDev);
+            /// <summary> batter reach with different limits below (a cut) and above (a fill) the ground </summary>
+            public static Constraint Reach(int u, double ground, double maxBelow, double maxAbove) => new Constraint(u, 0, ground - maxBelow, ground + maxAbove);
+        }
+
+        public sealed class Result
+        {
+            public bool Feasible;
+            public double[] Z;
+            /// <summary> indices into the constraint list that form a negative cycle (infeasible system), in cycle order </summary>
+            public List<int> Cycle = new List<int>();
+        }
+
+        public static Result Solve(IReadOnlyList<double> ground, IReadOnlyList<Constraint> cons, double tol = 1e-9)
+        {
+            int n = ground.Count;
+            var res = new Result { Z = new double[n] };
+            // shortest-path graph: z[U] <= z[V] + Hi (edge V -> U, weight Hi) and z[V] <= z[U] - Lo (edge U -> V, weight -Lo)
+            var eFrom = new List<int>(); var eTo = new List<int>(); var eW = new List<double>(); var eCon = new List<int>();
+            for (int c = 0; c < cons.Count; ++c) {
+                var k = cons[c];
+                if (!double.IsPositiveInfinity(k.Hi)) { eFrom.Add(k.V); eTo.Add(k.U); eW.Add(k.Hi); eCon.Add(c); }
+                if (!double.IsNegativeInfinity(k.Lo)) { eFrom.Add(k.U); eTo.Add(k.V); eW.Add(-k.Lo); eCon.Add(c); }
+            }
+            int m = eFrom.Count;
+            // feasibility: Bellman-Ford from a virtual source (all distances 0): a relaxation in pass n is a negative cycle
+            var d = new double[n]; var pred = new int[n]; for (int i = 0; i < n; ++i) pred[i] = -1;
+            int last = -1;
+            for (int pass = 0; pass < n + 1; ++pass) {
+                last = -1;
+                for (int e = 0; e < m; ++e) if (d[eFrom[e]] + eW[e] < d[eTo[e]] - tol) { d[eTo[e]] = d[eFrom[e]] + eW[e]; pred[eTo[e]] = e; last = eTo[e]; }
+                if (last < 0) break;
+            }
+            if (last >= 0) {
+                int v = last; for (int i = 0; i < n; ++i) v = eFrom[pred[v]];   // step back n times: v is on the cycle
+                var cyc = new List<int>(); int u = v;
+                do { int e = pred[u]; cyc.Add(eCon[e]); u = eFrom[e]; } while (u != v);
+                cyc.Reverse();
+                res.Cycle = cyc; res.Feasible = false;
+                for (int i = 0; i < n; ++i) res.Z[i] = ground[i];
+                return res;
+            }
+            res.Feasible = true;
+            // feasible range of every vertex with the root at 0: hi = shortest distance from the root, lo = -(shortest distance to the root)
+            var hi = Dist(n, eFrom, eTo, eW, 0, false, tol); var lo = Dist(n, eFrom, eTo, eW, 0, true, tol);
+            var start = new double[n];
+            for (int i = 0; i < n; ++i) {
+                double g = i == 0 ? 0.0 : ground[i];
+                double l = double.IsPositiveInfinity(lo[i]) ? double.NegativeInfinity : -lo[i], h = hi[i];
+                start[i] = Math.Min(Math.Max(g, l), h);
+            }
+            start[0] = 0.0;
+            var up = (double[])start.Clone(); var down = (double[])start.Clone();
+            for (int pass = 0; pass < n + 2; ++pass) {   // least feasible point above start: raise z[U] to z[V] + Lo and z[V] to z[U] - Hi
+                bool ch = false;
+                for (int c = 0; c < cons.Count; ++c) {
+                    var k = cons[c];
+                    if (!double.IsNegativeInfinity(k.Lo) && up[k.U] < up[k.V] + k.Lo - tol) { up[k.U] = up[k.V] + k.Lo; ch = true; }
+                    if (!double.IsPositiveInfinity(k.Hi) && up[k.V] < up[k.U] - k.Hi - tol) { up[k.V] = up[k.U] - k.Hi; ch = true; }
+                }
+                if (!ch) break;
+            }
+            for (int pass = 0; pass < n + 2; ++pass) {   // greatest feasible point below start
+                bool ch = false;
+                for (int c = 0; c < cons.Count; ++c) {
+                    var k = cons[c];
+                    if (!double.IsPositiveInfinity(k.Hi) && down[k.U] > down[k.V] + k.Hi + tol) { down[k.U] = down[k.V] + k.Hi; ch = true; }
+                    if (!double.IsNegativeInfinity(k.Lo) && down[k.V] > down[k.U] - k.Lo + tol) { down[k.V] = down[k.U] - k.Lo; ch = true; }
+                }
+                if (!ch) break;
+            }
+            for (int i = 0; i < n; ++i) res.Z[i] = 0.5 * (up[i] + down[i]);
+            res.Z[0] = 0.0;
+            return res;
+        }
+
+        static double[] Dist(int n, List<int> from, List<int> to, List<double> w, int src, bool reverse, double tol)
+        {
+            var d = new double[n]; for (int i = 0; i < n; ++i) d[i] = double.PositiveInfinity; d[src] = 0.0;
+            for (int pass = 0; pass < n; ++pass) {
+                bool ch = false;
+                for (int e = 0; e < from.Count; ++e) {
+                    int a = reverse ? to[e] : from[e], b = reverse ? from[e] : to[e];
+                    if (d[a] + w[e] < d[b] - tol) { d[b] = d[a] + w[e]; ch = true; }
+                }
+                if (!ch) break;
+            }
+            return d;
+        }
+    }
+
+    /// <summary>
+    /// The height plan of all ground belts as one <see cref="NetworkHeights"/> problem (design note, revision 2): one vertex per belt sample (every 15 m), belt ends within 1.5 m of each other are ONE vertex
+    /// (one node height), samples inside a level stand are pinned to the stand level, belt edges are within the planned grade tan(limit)/1.5 (the cell raster adds up to 1.5x). Nothing is graded here:
+    /// the plan says which heights every belt should have and, when the pins cannot be joined, which belts and stands form the cycle.
+    /// </summary>
+    public static class NetworkPlan
+    {
+        public sealed class Result
+        {
+            public bool Feasible;
+            /// <summary> per belt line (by reference): its samples and planned heights </summary>
+            public Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> Profiles = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>();
+            /// <summary> names of the constraints of the negative cycle (belt edges by belt name, stand pins by stand), empty if feasible </summary>
+            public List<string> Cycle = new List<string>();
+            public int Vertices, Constraints;
+            /// <summary> steepest planned grade (deg) over all belt edges </summary>
+            public double MaxPlannedGradeDeg;
+        }
+
+        public const double JoinM = 1.5;
+        /// <summary> a belt runs level this far either side of a crossing with another belt </summary>
+        public const double CrossPadM = 8.0;
+        /// <summary> how far a belt end that belongs to one belt only (machine, dump, plant) may leave the ground </summary>
+        public const double FreeEndDevM = 1.0;
+        /// <summary> how far a node where belts meet may leave the ground (the sequential grading takes the ground at the node; the plan may move it a little to join stands and slopes) </summary>
+        public const double JointDevM = 3.0;
+        /// <summary> how far a joint may stand above the ground (a short fill or supports): a stand level on a bench edge above a steep wall needs the next joint to start high </summary>
+        public const double JointRiseM = 10.0;
+        /// <summary> belts closer than this are planned against each other: within the two corridors (12 m) one height, beyond it as far apart as the cut batter of the one allows at the planum of the other </summary>
+        public const float ParallelM = 20f;
+        public const double ParallelTolM = 0.3;
+        public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
+
+        /// <summary> the steepest slope the grading itself can keep (80 % of the belt limit, the clamp of GradeBeltLine): the hard feasibility of a plan </summary>
+        public static double HardSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * 0.8 * Math.PI / 180.0);
+
+        /// <param name="slope">slope bound of every belt edge (default <see cref="PlannedSlope"/>, the planning margin)</param>
+        /// <param name="extraStands">stands that are not registered in the store yet (centre, pin radius, level): a candidate stand is tested before the machine goes there</param>
+        public static Result Plan(DgmTileStore s, IReadOnlyList<(string name, IReadOnlyList<Vector2> line)> belts, double? slope = null, IReadOnlyList<(Vector2 c, double r, double z)> extraStands = null)
+        {
+            double edgeSlope = slope ?? PlannedSlope;
+            bool StandLevel(Vector2 p, out double z)
+            {
+                if (s.StandLevelAt(p.X, p.Y, out z)) return true;
+                if (extraStands != null) foreach (var e in extraStands) if (Vector2.DistanceSquared(p, e.c) <= e.r * e.r) { z = e.z; return true; }
+                z = 0.0; return false;
+            }
+            var res = new Result();
+            // vertex ids: 0 = root; belt ends within JoinM share one vertex
+            var gr = new List<double> { 0.0 };
+            var cons = new List<NetworkHeights.Constraint>(); var names = new List<string>();
+            var endVerts = new List<(Vector2 p, int v)>();
+            int EndVertex(Vector2 p)
+            {
+                foreach (var e in endVerts) if (Vector2.DistanceSquared(e.p, p) <= JoinM * JoinM) return e.v;
+                gr.Add(s.SampleHeight(p.X, p.Y)); int v = gr.Count - 1; endVerts.Add((p, v)); return v;
+            }
+            var pinnedV = new HashSet<int>();
+            var lineVerts = new List<(IReadOnlyList<Vector2> line, List<Vector2> pts, List<int> v)>(); var lineNames = new List<string>();
+            foreach (var (name, line) in belts) {
+                if (line == null || line.Count < 2) continue;
+                var pts = TerrainPlanner.Resample(new List<Vector2>(line), 15f);
+                if (pts.Count < 2) continue;
+                if (Vector2.Distance(pts[pts.Count - 1], line[line.Count - 1]) > 0.5f) pts.Add(line[line.Count - 1]);
+                var vs = new List<int>();
+                for (int i = 0; i < pts.Count; ++i) {
+                    int v;
+                    if (i == 0) v = EndVertex(line[0]); else if (i == pts.Count - 1) v = EndVertex(line[line.Count - 1]);
+                    else { gr.Add(s.SampleHeight(pts[i].X, pts[i].Y)); v = gr.Count - 1; }
+                    vs.Add(v);
+                    if (StandLevel(pts[i], out double sz)) { pinnedV.Add(v); cons.Add(NetworkHeights.Constraint.Pin(v, sz)); names.Add($"stand level {sz:F1} m on belt {name} at ({pts[i].X:F0},{pts[i].Y:F0})"); }
+                }
+                lineVerts.Add((line, pts, vs)); lineNames.Add(name);
+            }
+            // a belt end shared by several belts is a joint: GradeBeltLine runs level over a 7 m pad there (a point 7 m from the end at the height of the end), so the plan has the same pad vertex
+            var chainEdges = new List<(int u, int v, double d)>();
+            var freeEndsDone = new HashSet<int>();
+            var chains = new List<(List<Vector2> p, List<int> v, string name)>(); var crossingPts = new List<Vector2>();
+            var uses = new Dictionary<int, int>();
+            foreach (var (line, pts, vs) in lineVerts) { uses[vs[0]] = uses.GetValueOrDefault(vs[0]) + 1; uses[vs[vs.Count - 1]] = uses.GetValueOrDefault(vs[vs.Count - 1]) + 1; }
+            // a belt end that no other belt shares is tied to a machine, a dump or the plant: it stays at the ground there (a fill or cut of metres under a machine is no plan, and the stand level is pinned on top)
+            for (int li = 0; li < lineVerts.Count; ++li) {
+                var (line, pts, vs) = lineVerts[li];
+                foreach (int ev in new[] { vs[0], vs[vs.Count - 1] })
+                    if (!vs.Any(pinnedV.Contains) && freeEndsDone.Add(ev)) { cons.Add(uses[ev] == 1 ? NetworkHeights.Constraint.Reach(ev, gr[ev], FreeEndDevM) : NetworkHeights.Constraint.Reach(ev, gr[ev], JointDevM, JointRiseM)); names.Add($"{(uses[ev] == 1 ? "free end" : "joint")} of belt {lineNames[li]} at the ground"); }
+            }
+            for (int li = 0; li < lineVerts.Count; ++li) {
+                var (line, pts, vs) = lineVerts[li]; string nm = lineNames[li];
+                var cp = new List<Vector2>(pts); var cv = new List<int>(vs);
+                int n0 = cp.Count;
+                if (uses[vs[n0 - 1]] > 1 && TerrainPlanner.PointAtArcFromEnd(cp, 7.0, out Vector2 pe)) {
+                    gr.Add(s.SampleHeight(pe.X, pe.Y)); int pv = gr.Count - 1; int cut = TerrainPlanner.SamplesInsidePad(cp, 7.0); cp.RemoveRange(cp.Count - 1 - cut, cut); cv.RemoveRange(cv.Count - 1 - cut, cut); cp.Insert(cp.Count - 1, pe); cv.Insert(cv.Count - 1, pv);
+                    cons.Add(NetworkHeights.Constraint.Equal(pv, vs[n0 - 1])); names.Add($"joint pad of belt {nm}");
+                }
+                if (uses[vs[0]] > 1) {
+                    var rv = new List<Vector2>(cp); rv.Reverse();
+                    if (TerrainPlanner.PointAtArcFromEnd(rv, 7.0, out Vector2 ps)) {
+                        gr.Add(s.SampleHeight(ps.X, ps.Y)); int pv = gr.Count - 1; int cut = TerrainPlanner.SamplesInsidePad(rv, 7.0); cp.RemoveRange(1, cut); cv.RemoveRange(1, cut); cp.Insert(1, ps); cv.Insert(1, pv);
+                        cons.Add(NetworkHeights.Constraint.Equal(pv, vs[0])); names.Add($"joint pad of belt {nm}");
+                    }
+                }
+                chains.Add((cp, cv, nm));
+            }
+            // belts that cross in the middle share one vertex at the crossing (both corridors are cut there: one height), which both chains carry as a point
+            var ins = new List<List<(int seg, float t, int v)>>(); for (int k = 0; k < chains.Count; ++k) ins.Add(new List<(int, float, int)>());
+            for (int a = 0; a < chains.Count; ++a) for (int b = a + 1; b < chains.Count; ++b)
+                for (int i = 1; i < chains[a].p.Count; ++i) for (int j = 1; j < chains[b].p.Count; ++j) {
+                    Vector2 p1 = chains[a].p[i - 1], r = chains[a].p[i] - p1, q1 = chains[b].p[j - 1], t = chains[b].p[j] - q1;
+                    float den = r.X * t.Y - r.Y * t.X; if (Math.Abs(den) < 1e-6f) continue;
+                    Vector2 w = q1 - p1; float u = (w.X * t.Y - w.Y * t.X) / den, v = (w.X * r.Y - w.Y * r.X) / den;
+                    if (u <= 0f || u >= 1f || v <= 0f || v >= 1f) continue;
+                    Vector2 x = p1 + u * r;
+                    bool nearEnd = false;
+                    foreach (var k in new[] { a, b }) foreach (var e in new[] { chains[k].p[0], chains[k].p[chains[k].p.Count - 1] }) if (Vector2.Distance(x, e) < 8f) nearEnd = true;
+                    if (nearEnd) continue;   // at a joint the pad already holds both belts level
+                    gr.Add(s.SampleHeight(x.X, x.Y)); int xv = gr.Count - 1;
+                    ins[a].Add((i, u, xv)); ins[b].Add((j, v, xv)); crossingPts.Add(x);
+                }
+            for (int k = 0; k < chains.Count; ++k) {
+                var (cp, cv, nm) = chains[k];
+                if (ins[k].Count > 0) {
+                    var np = new List<Vector2>(); var nv = new List<int>(); np.Add(cp[0]); nv.Add(cv[0]);
+                    for (int i = 1; i < cp.Count; ++i) {
+                        foreach (var c in ins[k].Where(c => c.seg == i).OrderBy(c => c.t)) { np.Add(cp[i - 1] + c.t * (cp[i] - cp[i - 1])); nv.Add(c.v); }
+                        np.Add(cp[i]); nv.Add(cv[i]);
+                    }
+                    cp = np; cv = nv; chains[k] = (cp, cv, nm);
+                }
+                if (ins[k].Count > 0) {
+                    // the belt runs level over CrossPadM either side of a crossing: the other belt's corridor and batters cut across this one there, and a slope would meet the cross fall of the other
+                    var xs = ins[k].Select(c => c.v).ToHashSet();
+                    var arcs = new double[cp.Count]; for (int i = 1; i < cp.Count; ++i) arcs[i] = arcs[i - 1] + Vector2.Distance(cp[i - 1], cp[i]);
+                    var zones = new List<(double lo, double hi, int xv)>();
+                    for (int i = 0; i < cp.Count; ++i) if (xs.Contains(cv[i])) zones.Add((arcs[i] - CrossPadM, arcs[i] + CrossPadM, cv[i]));
+                    bool InOtherZone(double a, int own) { foreach (var zn in zones) if (zn.xv != own && a > zn.lo && a < zn.hi) return true; return false; }
+                    var items = new List<(double arc, Vector2 pt, int v)>();
+                    for (int i = 0; i < cp.Count; ++i) {
+                        bool inside = false; foreach (var zn in zones) if (arcs[i] > zn.lo && arcs[i] < zn.hi && cv[i] != zn.xv) inside = true;
+                        if (!inside) items.Add((arcs[i], cp[i], cv[i]));
+                    }
+                    foreach (var zn in zones) foreach (double sa in new[] { zn.lo, zn.hi }) {
+                        if (sa <= 1.0 || sa >= arcs[arcs.Length - 1] - 1.0 || InOtherZone(sa, zn.xv)) continue;
+                        int seg = 1; while (seg < cp.Count - 1 && arcs[seg] < sa) ++seg;
+                        Vector2 pp = Vector2.Lerp(cp[seg - 1], cp[seg], (float)((sa - arcs[seg - 1]) / Math.Max(arcs[seg] - arcs[seg - 1], 1e-9)));
+                        gr.Add(s.SampleHeight(pp.X, pp.Y)); int pv = gr.Count - 1; cons.Add(NetworkHeights.Constraint.Equal(pv, zn.xv)); names.Add($"crossing pad of belt {nm}");
+                        items.Add((sa, pp, pv));
+                    }
+                    items.Sort((x, y) => x.arc.CompareTo(y.arc));
+                    cp = items.Select(x => x.pt).ToList(); cv = items.Select(x => x.v).ToList(); chains[k] = (cp, cv, nm);
+                }
+            }
+            // belts that run side by side (their 6 m corridors overlap) cut the same cells: two heights there make the corridors fight and leave steps.
+            // Every vertex of one belt puts a vertex at its foot on the other belt, and the two are planned at one height (a little apart in proportion to the distance)
+            var coupled = new HashSet<(int, int)>();
+            bool NearEnd(List<Vector2> c, Vector2 q) => Vector2.Distance(q, c[0]) < 8f || Vector2.Distance(q, c[c.Count - 1]) < 8f;
+            for (int a = 0; a < chains.Count; ++a) for (int b = 0; b < chains.Count; ++b) {
+                if (a == b) continue;
+                var (pa, va, _) = chains[a]; var (pb, vb, nb) = chains[b];
+                var ia = new List<(int seg, float t, int v)>(); var pairs = new List<(int au, Vector2 foot, double dist)>();
+                for (int i = 0; i < pa.Count; ++i) {
+                    if (NearEnd(pa, pa[i])) continue;
+                    int bs = -1; float bt = 0f, bd = ParallelM;
+                    for (int j = 1; j < pb.Count; ++j) { Vector2 ab = pb[j] - pb[j - 1]; float l2 = ab.LengthSquared(); if (l2 < 1e-9f) continue; float t = Math.Clamp(Vector2.Dot(pa[i] - pb[j - 1], ab) / l2, 0f, 1f); float d = Vector2.Distance(pa[i], pb[j - 1] + t * ab); if (d < bd) { bd = d; bs = j; bt = t; } }
+                    if (bs < 0) continue;
+                    Vector2 foot = pb[bs - 1] + bt * (pb[bs] - pb[bs - 1]);
+                    if (NearEnd(pb, foot)) continue;
+                    pairs.Add((i, foot, bd)); ia.Add((bs, bt, 0));
+                }
+                if (pairs.Count == 0) continue;
+                var np = new List<Vector2>(); var nv = new List<int>(); np.Add(pb[0]); nv.Add(vb[0]);
+                var foots = new Dictionary<int, int>();   // index into pairs -> vertex id of the foot (or the existing vertex it coincides with)
+                for (int i = 1; i < pb.Count; ++i) {
+                    foreach (int k in Enumerable.Range(0, pairs.Count).Where(k => ia[k].seg == i).OrderBy(k => ia[k].t)) {
+                        Vector2 f = pairs[k].foot;
+                        int existing = -1;
+                        if (Vector2.Distance(f, pb[i - 1]) < 1.5f) existing = vb[i - 1]; else if (Vector2.Distance(f, pb[i]) < 1.5f) existing = vb[i]; else if (np.Count > 0 && Vector2.Distance(f, np[np.Count - 1]) < 1.5f) existing = nv[nv.Count - 1];
+                        if (existing < 0) { gr.Add(s.SampleHeight(f.X, f.Y)); existing = gr.Count - 1; np.Add(f); nv.Add(existing); }
+                        foots[k] = existing;
+                    }
+                    np.Add(pb[i]); nv.Add(vb[i]);
+                }
+                chains[b] = (np, nv, nb);
+                for (int k = 0; k < pairs.Count; ++k) {
+                    int u = va[pairs[k].au], v = foots[k];
+                    if (u == v || !coupled.Add((Math.Min(u, v), Math.Max(u, v)))) continue;
+                    double tol = ParallelTolM + Math.Max(0.0, pairs[k].dist - 12.0) / TerrainPlanner.BeltBatterHperV;
+                    cons.Add(NetworkHeights.Constraint.Interval(u, v, -tol, tol)); names.Add($"belts {chains[a].name} and {nb} run side by side");
+                }
+            }
+            for (int k = 0; k < chains.Count; ++k) {
+                var (cp, cv, nm) = chains[k];
+                for (int i = 1; i < cp.Count; ++i) { chainEdges.Add((cv[i - 1], cv[i], Vector2.Distance(cp[i - 1], cp[i]))); cons.Add(NetworkHeights.Constraint.Grade(cv[i - 1], cv[i], edgeSlope, Math.Max(Vector2.Distance(cp[i - 1], cp[i]), 0.5))); names.Add($"belt {nm}"); }
+            }
+            res.Vertices = gr.Count; res.Constraints = cons.Count;
+            var sol = NetworkHeights.Solve(gr, cons);
+            res.Feasible = sol.Feasible;
+            foreach (int c in sol.Cycle) res.Cycle.Add(names[c]);
+            for (int k = 0; k < chains.Count; ++k) {
+                var cv = chains[k].v; var z = new List<double>(cv.Count);
+                for (int i = 0; i < cv.Count; ++i) z.Add(sol.Z[cv[i]]);
+                res.Profiles[lineVerts[k].line] = (chains[k].p, z);
+            }
+            foreach (var (u, v, d) in chainEdges) res.MaxPlannedGradeDeg = Math.Max(res.MaxPlannedGradeDeg, Math.Atan(Math.Abs(sol.Z[v] - sol.Z[u]) / Math.Max(d, 0.5)) * 180.0 / Math.PI);   // the same 0.5 m floor as the constraint (points that coincide at a crossing on a joint)
+            return res;
         }
     }
 }

@@ -55,8 +55,9 @@ namespace geometry3Sharp.Tests
 
             // For Tiefschuettung/Schwenkbetrieb, excavate a lower pit at the discharge tip so the spreader fills into the void
             Vector2 tip = spreader.DischargeTip;
-            if (mode != DumpMode.Hochschuettung)
-                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+            if (mode != DumpMode.Hochschuettung) {
+                store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
+            }
             float beforeZ = store.SampleHeight(tip.X, tip.Y);
 
             spreader.ReceiveOverburden(1, 5000.0);
@@ -177,6 +178,327 @@ namespace geometry3Sharp.Tests
             Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
         }
 
+        // a 20 m face; a small wheel so that the strips of it are minutes of its output, as the 2.7 m x 90 m x 23 m strips of the Hambach start are for the real nameplate
+        internal static (AutoExcavatorUnit unit, double worstOver, double maxBudget, double worstDrop, double dugAtEnd) RunSmallWheel(double loosePerHour, int steps, float dt, double pitFloorZ = 60.0)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, pitFloorZ, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            double capBank = loosePerHour / SpreaderAgent.SwellFactor;   // bank m3 per hour
+            var touched = new HashSet<int>(); double worst = double.NegativeInfinity, maxBudget = 0.0, worstDrop = 0.0;
+            for (int i = 1; i <= steps; ++i) {
+                double before = unit.ExcavatedBankM3, budgetBefore = unit.DigBudgetBankM3;
+                unit.Step(dt, 0.05f, store, net, touched);
+                double bound = capBank * (i * dt / 3600.0) * 1.02 + capBank * 0.05;   // the bound of MineInvariants.Capacity
+                worst = Math.Max(worst, unit.ExcavatedBankM3 - bound);
+                if (!double.IsInfinity(unit.DigBudgetBankM3)) {
+                    maxBudget = Math.Max(maxBudget, unit.DigBudgetBankM3);
+                    worstDrop = Math.Max(worstDrop, budgetBefore - unit.DigBudgetBankM3 - (unit.ExcavatedBankM3 - before));   // budget lost beyond what was dug
+                }
+            }
+            return (unit, worst, maxBudget, worstDrop, unit.ExcavatedBankM3);
+        }
+
+        [Fact]
+        public void AutoExcavator_ABeltFullInterlock_DoesNotThrowAwayTheBudgetSavedUpForAWaitingStrip()
+        {
+            // the interlock clip ("no hoarding while waiting") must keep what a waiting strip needs (blind review of #3055, interlocks are on in the real mine)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            const double loosePerHour = 1500.0;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            double capBankPerSec = loosePerHour / SpreaderAgent.SwellFactor / 3600.0;
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 3000 && !(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0); ++i) unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0 && unit.DigBudgetBankM3 > capBankPerSec * 8.0, "the scene must reach a strip that waits for budget");
+            double saved = unit.DigBudgetBankM3;
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            unit.Step(2f, 0.05f, store, net, touched);
+            Assert.True(unit.DigBudgetBankM3 >= saved * 0.99, $"the belt-full interlock cut the saved budget {saved:F2} to {unit.DigBudgetBankM3:F2} bank m3");
+        }
+
+        static (AutoExcavatorUnit unit, ConveyorNetwork net, DgmTileStore store) BudgetStateScene(double loosePerHour = 150.0)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 60.0, 30.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b288 = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = loosePerHour };   // 150: 0.01 bank m3 per second: no strip fits the seeded budget
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = spec, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.ConfigureFlow(new FlowModelOptions { Interlocks = true, UseAvailability = false, ExcavatorPerformanceFactor = 1.0 });
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            return (unit, net, store);
+        }
+
+        [Fact]
+        public void AutoExcavator_ABudgetAboveTheUsualReserve_IsNotCutBackByTheGrowthCap()
+        {
+            // the budget grows up to the reserve, but a budget that already is above it stays (capacity that was not used is not thrown away); it falls only by what is dug
+            var (unit, net, store) = BudgetStateScene();
+                        for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());   // travel to the stand: arriving there starts with an empty budget
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0, "the unit must stand at its first strip");
+            double dug0 = unit.ExcavatedBankM3;
+            unit.SeedBudgetStateForTest(50.0, 0.0, 0.0);
+            unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3, 9);
+            Assert.True(unit.DigBudgetBankM3 >= 50.0, $"the budget of 50 bank m3 was cut back to {unit.DigBudgetBankM3:F2} by the growth cap");
+        }
+
+        [Fact]
+        public void AutoExcavator_ABeltFullInterlock_KeepsTheBudgetTheLastStripNeeded_EvenWithNoWaitPending()
+        {
+            // the carry: the need of the last fitted strip keeps the saved-up budget when the belt is full and no wait is pending (without it the clip throws it away)
+            var (unit, net, store) = BudgetStateScene();
+                        for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());   // travel to the stand: arriving there starts with an empty budget
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0, "the unit must stand at its first strip");
+            double dug0 = unit.ExcavatedBankM3;
+            unit.SeedBudgetStateForTest(100.0, 0.0, 100.0);
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.Equal(dug0, unit.ExcavatedBankM3, 9);
+            Assert.True(unit.DigBudgetBankM3 >= 99.0, $"the belt-full clip cut the budget 100 to {unit.DigBudgetBankM3:F2} bank m3 although the last strip needed it");
+        }
+
+        [Fact]
+        public void AutoExcavator_AFullBeltWithoutThrottle_EarnsNoBudgetWhileStopped_AndKeepsWhatWasSaved()
+        {
+            // ThrottleToBelt off: a wheel that stands at a full belt earns no dig capacity (the clip), but the budget saved up before is not thrown away
+            var (unit, net, store) = BudgetStateScene();
+            unit.ThrottleToBelt = false;
+            for (int i = 0; i < 3000 && unit.WaitingForBudgetSeconds <= 0.0; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.WaitingForBudgetSeconds > 0.0);
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            double capBankPerSec = 150.0 / SpreaderAgent.SwellFactor / 3600.0;
+            unit.SeedBudgetStateForTest(0.0, 0.0, 100.0);   // a carry from the last strip, nothing saved
+            for (int i = 0; i < 200; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.DigBudgetBankM3 <= capBankPerSec * 2.0 + 1e-9, $"a wheel at a full belt earned {unit.DigBudgetBankM3:F2} bank m3");
+            unit.SeedBudgetStateForTest(50.0, 0.0, 0.0);   // saved up before the stop
+            for (int i = 0; i < 20; ++i) unit.Step(2f, 0.05f, store, net, new HashSet<int>());
+            Assert.True(unit.DigBudgetBankM3 >= 50.0, $"the saved budget 50 was cut to {unit.DigBudgetBankM3:F2}");
+        }
+
+        [Fact]
+        public void AutoExcavator_AfterABeltFullStop_DigsAgainOnceTheBeltHasRoom_AndStaysWithinTheNameplate()
+        {
+            var (unit, net, store) = BudgetStateScene(1500.0);
+            double capBank = 1500.0 / SpreaderAgent.SwellFactor;   // bank m3 per hour
+            double t = 0.0;
+            void Run(int n) { for (int i = 0; i < n; ++i) { unit.Step(2f, 0.05f, store, net, new HashSet<int>()); t += 2.0; Assert.True(unit.ExcavatedBankM3 <= capBank * (t / 3600.0) * 1.02 + capBank * 0.05, $"dug {unit.ExcavatedBankM3:F1} bank m3 over the nameplate bound at {t:F0} s"); } }
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= 0.0; ++i) Run(1);
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig first");
+            for (int k = 0; k < 400 && net.CanAcceptCut(null); ++k) net.EnqueueCut(new double[] { 0.0, 5000.0, 0.0, 0.0, 0.0 });
+            Assert.False(net.CanAcceptCut(null));
+            double stuck = unit.ExcavatedBankM3;
+            Run(30);
+            Assert.Equal(stuck, unit.ExcavatedBankM3, 9);   // the interlock holds: nothing is dug at a full belt
+            for (int i = 0; i < 4000 && !net.CanAcceptCut(null); ++i) net.Step(10.0, (SpreaderAgent)null);
+            Assert.True(net.CanAcceptCut(null), "the belt must drain");
+            for (int i = 0; i < 3000 && unit.ExcavatedBankM3 <= stuck; ++i) Run(1);
+            Assert.True(unit.ExcavatedBankM3 > stuck, "the unit must dig again once the belt has room");
+        }
+
+        [Fact]
+        public void AutoExcavator_NeverHasDugMoreThanNameplateTimesElapsedTime_AtAnyStep()
+        {
+            // I5 at the state change: a strip is sized to the dig budget (or waits for it), so no step ever holds ground removed ahead of the wheel's capacity
+            var r = RunSmallWheel(1500, 1500, 2f);
+            Assert.True(r.dugAtEnd > 100.0, "the unit must dig");
+            Assert.True(r.worstOver <= 0.0, $"dug {r.worstOver:F0} bank m3 over the nameplate bound at some step");
+        }
+
+        [Fact]
+        public void AutoExcavator_AWheelTooSlowForTheNarrowestStrip_WaitsForItsBudget_AndNeverDigsAheadOfIt()
+        {
+            // 150 loose m3/h: even the narrowest strip of the first block is more than its budget plus 60 s of output, so the machine waits (the budget grows to the strip's volume) instead of cutting it
+            var r = RunSmallWheel(150, 2500, 4f);
+            Assert.True(r.unit.WaitingForBudgetSeconds > 0.0, "the machine must have waited for the budget");
+            Assert.True(r.dugAtEnd > 5.0, $"after the wait it must dig ({r.dugAtEnd:F1})");
+            Assert.True(r.worstOver <= 0.0, $"dug {r.worstOver:F1} bank m3 over the nameplate bound at some step");
+        }
+
+        [Theory]
+        [InlineData(400.0)]
+        [InlineData(555.5)]
+        [InlineData(777.7)]
+        [InlineData(1000.1)]
+        [InlineData(1333.3)]
+        public void AutoExcavator_AWaitingStrip_EndsOnceTheBudgetReachedItsVolume_ForAnyWheelRate(double loosePerHour)
+        {
+            // the budget a waiting strip grows to is estimate - reserve; the check "estimate <= budget + reserve" must accept exactly that budget (floating point (a - b) + b can fall one ulp short: the 12 h run of #3055 stood still for 4 h)
+            var first = RunSmallWheel(loosePerHour, 1500, 4f);
+            var later = RunSmallWheel(loosePerHour, 3000, 4f);
+            Assert.True(first.dugAtEnd > 1.0, $"no ground was cut in 1500 steps ({first.dugAtEnd:F2})");
+            Assert.True(later.dugAtEnd > first.dugAtEnd + 1.0, $"the machine stood still: {first.dugAtEnd:F1} after 1500 steps, {later.dugAtEnd:F1} after 3000");
+        }
+
+        static (DgmTileStore store, List<Vector2> belt) UndercutScene()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            store.ProtectLine(belt, "Testband");
+            return (store, belt);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ACutThatWouldDigUnderABelt_IsRefused_NothingIsApplied(bool viaCarve)
+        {
+            // #3060: digging under a belt is not allowed (a pit under a belt leaves it hanging; the repair would raise a ridge across the pit)
+            var (store, _) = UndercutScene();
+            double removed; List<int> touched;
+            if (viaCarve) touched = store.Carve(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out removed);
+            else touched = store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out removed);
+            Assert.Equal(0.0, removed);
+            Assert.Empty(touched);
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(1, store.UndercutRefusalsByBelt["Testband"]);
+            Assert.Equal(80.0, store.SampleHeight(500.0, 500.0), 1);   // the ground under the belt is untouched
+        }
+
+        [Fact]
+        public void ACutThatWouldDigUnderABelt_IsRefusedOnTheExactPathToo_NoMeshIsCut()
+        {
+            var (store, _) = UndercutScene();
+            store.DigMode = DigMode.ExactBoolean;
+            var touched = store.Carve(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double removed);
+            Assert.Equal(0.0, removed);
+            Assert.Empty(touched);
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(1L, store.RefusedCuts);
+            Assert.Contains("undercut", store.LastRefusalReason);
+            Assert.Equal(0, store.ExactCuts);
+            Assert.Equal(80.0, store.SampleHeight(500.0, 500.0), 1);
+        }
+
+        [Fact]
+        public void ACutBesideABelt_IsNotRefused_AndAMovedBeltNoLongerBlocksTheOldPlace()
+        {
+            var (store, belt) = UndercutScene();
+            store.CarveSector(500.0, 560.0, 0.0, Math.PI, Math.PI, 0.0, 20.0, 60.0, 30.0, 0.8, out double beside);   // 60 m beside the belt, batter 20 m: the footprint stops short of it
+            Assert.True(beside > 100.0, $"removed {beside}");
+            Assert.Equal(0, store.UndercutRefusals);
+            // the belt is moved away (a new line, the old one is not protected any more): the same cut over the old place is allowed
+            store.UnprotectLine(belt);
+            store.ProtectLine(new List<Vector2> { new Vector2(400f, 800f), new Vector2(600f, 800f) }, "Testband");
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double over);
+            Assert.True(over > 1000.0, $"removed {over}");
+            Assert.Equal(0, store.UndercutRefusals);
+        }
+
+        [Fact]
+        public void TheUndercutGuard_LooksOnlyInsideTheSector_TheRingAndTheBatterReach()
+        {
+            // review of #3066: the guard must judge the footprint of the cut, not the whole circle around the stand
+            // 1. a narrow sector: the belt (along x through the stand) lies behind the sector pointing along +y: allowed; the sector pointing along +x runs over it: refused
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, Math.PI / 2.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double behind);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(behind > 100.0, $"removed {behind}");
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double front);
+            Assert.Equal(0.0, front);
+            Assert.Equal(1, store.UndercutRefusals);
+            // 2. a ring: the belt lies inside the inner radius (r <= 100 < 110): allowed
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 110.0, 150.0, 60.0, 30.0, 0.8, out double ring);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(ring > 100.0, $"removed {ring}");
+            // 3. a belt only in the batter zone (outside the floor radius, inside the batter's reach): refused; one further out where the batter has climbed to the ground: allowed
+            var near = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            near.ProtectLine(new List<Vector2> { new Vector2(560f, 500f), new Vector2(580f, 500f) }, "Nahband");
+            near.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r1);
+            Assert.Equal(0.0, r1);
+            Assert.Equal(1, near.UndercutRefusalsByBelt["Nahband"]);
+            var far = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            far.ProtectLine(new List<Vector2> { new Vector2(577f, 500f), new Vector2(586f, 500f) }, "Fernband");   // 77 to 86 m from the stand: the batter (0.8 from 50 m) is at or above the ground there (ground reached at 75 m), so nothing is undercut
+            far.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r2);
+            Assert.Equal(0, far.UndercutRefusals);
+            Assert.True(r2 > 100.0, $"removed {r2}");
+        }
+
+        [Fact]
+        public void ABeltThatTheNetworkNoLongerHas_IsUnprotected_ByTheNextRegistration()
+        {
+            // review of #3066 (mutant I): a belt that was moved got a new line; the cut over its old place is not refused any more
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var oldPts = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var nA = new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, oldPts[0], 80.0);
+            var nB = new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, oldPts[1], 80.0);
+            var seg = new ConveyorSegment("Wanderband", nA, nB, oldPts, isShiftable: false);
+            net.Segments.Add(seg);
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double blocked);
+            Assert.Equal(0.0, blocked);
+            Assert.Equal(1, store.UndercutRefusals);
+            net.Segments.Remove(seg);
+            var newPts = new List<Vector2> { new Vector2(400f, 800f), new Vector2(600f, 800f) };
+            net.Segments.Add(new ConveyorSegment("Wanderband", new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, newPts[0], 80.0), new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, newPts[1], 80.0), newPts, isShiftable: false));
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double freed);
+            Assert.True(freed > 1000.0, $"removed {freed}");
+            Assert.Equal(1, store.UndercutRefusals);
+        }
+
+        [Fact]
+        public void ACutWhoseWindowIsBelowTheTolerance_CannotUndercutABelt_NoMatterHowDeepTheFloor()
+        {
+            // review of #3066 (mutant H): a cut lowers the ground by at most its window, so a window of 0.3 m under a belt is no undercut even with a floor 100 m down
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 0.3, 0.8, out _);
+            Assert.Equal(0, store.UndercutRefusals);
+            var (store2, _) = UndercutScene();
+            store2.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 30.0, 0.8, out double removed);
+            Assert.Equal(0.0, removed);
+            Assert.Equal(1, store2.UndercutRefusals);   // canary: the same cut with a 30 m window is refused
+        }
+
+        [Fact]
+        public void ACutThatLowersTheGroundUnderABeltByLessThanTheToleranceIsAllowed_OneAboveIsNot()
+        {
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 80.0 - DgmTileStore.UndercutToleranceM * 0.5, 30.0, 0.8, out _);   // 0.25 m
+            Assert.Equal(0, store.UndercutRefusals);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 80.0 - DgmTileStore.UndercutToleranceM * 4.0, 30.0, 0.8, out double removed);   // 2 m
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(0.0, removed);
+        }
+
+        [Fact]
+        public void AutoExcavator_ABudgetSavedUpForABigStrip_IsNeverCutBack_BelowWhatWasDug()
+        {
+            // the budget stands for output capacity that was not used: it may fall only by what is dug (a cap that clipped it would throw the capacity away and starve the wheel)
+            var r = RunSmallWheel(150, 2500, 4f);
+            double capBankPerSec = 150 / SpreaderAgent.SwellFactor / 3600.0;
+            Assert.True(r.maxBudget > capBankPerSec * 15.0 + 1.0, $"the saved-up budget {r.maxBudget:F1} must exceed the usual reserve {capBankPerSec * 15.0:F1}");
+            Assert.True(r.worstDrop <= 1e-6, $"the budget fell {r.worstDrop:F3} bank m3 more than was dug");
+        }
+
         static (AutoExcavatorUnit unit, ConveyorNetwork net, DgmTileStore store) ThrottleScene(bool throttle)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
@@ -203,7 +525,7 @@ namespace geometry3Sharp.Tests
             var face = net.ResolveFaceSegment("e");
             face.Offer(new BeltPacket { MaterialClass = 1, BankVolumeM3 = 0.75 * face.BufferBankM3 });
             var touched = new HashSet<int>();
-            for (int i = 0; i < 300; ++i) unit.Step(1f, 0.05f, store, net, touched);   // five time constants: the take-off estimate starts at the belt's rated flow
+            for (int i = 0; i < 400; ++i) unit.Step(1f, 0.05f, store, net, touched);   // six time constants (the first strips wait for the dig budget, so the take-off estimate converges later): the take-off estimate starts at the belt's rated flow
             // a throttle of zero is a stop by the belt: booked as blocked, although the interlock (buffer full) has not fired yet
             // (it learns that within its time constant, so a belt that stops at once still fills the buffer: the stop comes no later than the interlock's)
             if (throttle) { Assert.Equal(0.0, unit.LastThrottle); Assert.True(unit.IsBlockedDownstream && unit.BlockedSeconds > 0.0); Assert.True(face.QueueBankM3 <= face.BufferBankM3 + unit.MaxStripBankM3 + 1e-9, $"{face.QueueBankM3}"); }
@@ -230,6 +552,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]   // 6 s alone: the wheel feed needs a long run to fill the hopper and reach the free-belt comparison
         public void AutoExcavator_WheelFeed_KeepsTheHopperWithinItsVolume_AndCostsNothingOnAFreeBelt()
         {
             // R2b: this scene's strips reach ~150 m3; with a 100 m3 hopper a strip dropped at once overfills it, the wheel feed never does; on a belt
@@ -444,7 +767,7 @@ namespace geometry3Sharp.Tests
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             Vector2 tip0 = spreader.DischargeTip;
-            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 60.0, 10.0, 40.0, 2.0, out _);   // the void around the stand (batter included) does not reach a belt: a cut that would undercut a belt is refused (#3060); the feeder belt passes 94 m from the stand
             double d0 = spreader.BswDistanceM;
             for (int i = 0; i < 1800; ++i) {
                 if (i % 60 == 0) spreader.ReceiveOverburden(1, 30.0);   // 900 bank m3 in the hour
@@ -502,7 +825,7 @@ namespace geometry3Sharp.Tests
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             Vector2 tip0 = spreader.DischargeTip;   // a void at the discharge point: the capacity limit, not a full envelope, is what is measured
-            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            store.UndercutGuard = false; store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -1341,7 +1664,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
 
             var touched = new HashSet<int>();
-            for (int i = 0; i < 8; ++i)
+            for (int i = 0; i < 60; ++i)   // the strips of this tall face are minutes of the wheel's output: 60 steps let the dig budget cover them (8 steps = 32 s was a block cut ahead of the wheel's capacity, I5)
                 unit.Step(4.0f, 0.05f, store, null, touched);
 
             Assert.True(store.PulledBackStrips > 0, "Expected PulledBackStrips > 0 when outer reach meets tall cliff.");
@@ -1580,7 +1903,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
 
             var touched = new HashSet<int>();
-            for (int i = 0; i < 8; ++i)
+            for (int i = 0; i < 60; ++i)   // the strips of this tall face are minutes of the wheel's output: 60 steps let the dig budget cover them (8 steps = 32 s was a block cut ahead of the wheel's capacity, I5)
                 unit.Step(4.0f, 0.05f, store, null, touched);
 
             Assert.True(store.GridCuts > 0);
@@ -1651,7 +1974,7 @@ namespace geometry3Sharp.Tests
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             if (pit) {
                 Vector2 tip = spreader.DischargeTip;
-                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+                store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
             }
             return (store, net, spreader);
         }
@@ -3677,6 +4000,7 @@ namespace geometry3Sharp.Tests
             var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             var belt = new List<Vector2> { new Vector2(420f, 500f), new Vector2(500f, 500f), new Vector2(580f, 500f) };
             if (beltRegistered) store.ProtectLine(belt);
+            store.UndercutGuard = false;   // this test checks the repair of a belt that a cut reaches (the second line of defence); the guard (#3060) refuses such a cut in the first place
             store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, 1.0, out double removed);
             Assert.True(removed > 1000.0 && store.ExactCuts == 1, "the exact cut must have been made and removed ground");
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, g = TerrainPlanner.MaxGradeDeg(store, belt);
@@ -3728,6 +4052,7 @@ namespace geometry3Sharp.Tests
             var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(500f, 500f), new Vector2(600f, 500f) };
             store.ProtectLine(belt);
             var copy = store.Clone();
+            copy.UndercutGuard = false;   // the copy must repair a belt that a cut reaches (the second line of defence); the guard (#3060) would refuse this cut
             copy.CarveSector(500.0, 500.0, 0.0, 1.0, 1.0, 0.0, 30.0, 70.0, 30.0, 1.0, out _);
             Assert.True(copy.ProtectedLineRepairs > 0 && TerrainPlanner.MaxGradeDeg(copy, belt) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, "the copy must grade the belt like the store does");
             Assert.Equal(0, store.ProtectedLineRepairs);
@@ -3950,6 +4275,441 @@ namespace geometry3Sharp.Tests
             string msg = coord.BuildAndStart(store, net, 3, 2, LigniteInvariantTests.Opts());
             Assert.True(coord.IsActive, msg);
             Assert.Null(MineInvariants.BeltGeometry(net, store));
+        }
+
+        /// <summary> The same start-up with the network plan on (opt-in): the hub seeds that the sequential grading leaves at 19-24 deg. </summary>
+        [Theory]
+        [InlineData(1, -0.30, 0.0)]   // 17 deg ground: the raw rail is above the limit; steeper hills leave no start-up within the limit at all
+        public void TheDumpBenchRail_StartsWithinTheBeltLimit_OnAHillside(int seed, double tiltX, double tiltY)
+        {
+            var store = MineTestTerrain.TerracedPit(seed, tiltX, tiltY);
+            store.UseNetworkPlan = true;
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            coord.BuildAndStart(store, net, 3, 2, LigniteInvariantTests.Opts());
+            foreach (var kv in net.DumpBenchBySpreaderId)
+                Assert.True(TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, $"{kv.Value.Name}: {TerrainPlanner.MaxGradeDeg(store, new List<Vector2>(kv.Value.Points)):F1} deg");
+        }
+
+        [Theory]
+        [InlineData(1, 0.12, 0.05)]
+        [InlineData(3, -0.10, 0.10)]
+        [InlineData(4, 0.16, -0.06)]
+        public void StartUpOnAHillside_WithTheNetworkPlan_EveryBeltIsWithinTheLimit(int seed, double tiltX, double tiltY)
+        {
+            var store = MineTestTerrain.TerracedPit(seed, tiltX, tiltY);
+            store.UseNetworkPlan = true;
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            string msg = coord.BuildAndStart(store, net, 3, 2, LigniteInvariantTests.Opts());
+            Assert.True(coord.IsActive, msg);
+            Assert.True(net.HeightPlan == null || net.HeightPlan.Feasible, net.HeightPlan == null ? "" : string.Join(";", net.HeightPlan.Cycle));
+            Assert.Null(MineInvariants.BeltGeometry(net, store));
+        }
+    }
+
+    /// <summary> The network height solve (pure function): feasibility with a named cycle, ground left alone where feasible, cone around a pin, hubs, side-by-side spurs, order and scale invariance. </summary>
+    public class NetworkHeightsTests
+    {
+        static readonly double S = Math.Tan(10.0 * Math.PI / 180.0);   // planned belt grade
+        const double Eps = 1e-7;
+        static NetworkHeights.Constraint[] Chain(int firstVertex, int count, double spacing)
+        {
+            var c = new List<NetworkHeights.Constraint>();
+            for (int i = 0; i + 1 < count; ++i) c.Add(NetworkHeights.Constraint.Grade(firstVertex + i, firstVertex + i + 1, S, spacing));
+            return c.ToArray();
+        }
+
+        [Fact]
+        public void TwoPinsFurtherApartThanTheGradeAllows_AreInfeasible_AndTheCycleNamesBothPins()
+        {
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 5, 10.0));   // 40 m: at most 7 m of rise
+            cons.Add(NetworkHeights.Constraint.Pin(1, 14.0)); int pinA = cons.Count - 1;
+            cons.Add(NetworkHeights.Constraint.Pin(5, 0.0)); int pinB = cons.Count - 1;
+            var r = NetworkHeights.Solve(new double[6], cons);
+            Assert.False(r.Feasible);
+            Assert.Contains(pinA, r.Cycle); Assert.Contains(pinB, r.Cycle);
+            // 14 m apart over 90 m (15.9 m of rise allowed) is feasible
+            var ok = new List<NetworkHeights.Constraint>(Chain(1, 10, 10.0)); ok.Add(NetworkHeights.Constraint.Pin(1, 14.0)); ok.Add(NetworkHeights.Constraint.Pin(10, 0.0));
+            Assert.True(NetworkHeights.Solve(new double[11], ok).Feasible);
+        }
+
+        [Fact]
+        public void GroundThatIsFeasible_IsLeftAlone_AndAPinMakesAConeAroundIt()
+        {
+            var g = new double[7]; for (int i = 1; i <= 6; ++i) g[i] = 0.1 * 10.0 * i;   // 0.1 m/m, gentler than the grade
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 6, 10.0)); cons.Add(NetworkHeights.Constraint.Pin(1, g[1]));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            for (int i = 1; i <= 6; ++i) Assert.Equal(g[i], r.Z[i], 9);
+            // ground 20 m above the pin all along: the result is the cone min(20, S * distance)
+            var high = new double[7]; for (int i = 1; i <= 6; ++i) high[i] = 20.0;
+            var cone = new List<NetworkHeights.Constraint>(Chain(1, 6, 10.0)); cone.Add(NetworkHeights.Constraint.Pin(1, 0.0));
+            var rc = NetworkHeights.Solve(high, cone);
+            for (int i = 1; i <= 6; ++i) Assert.Equal(Math.Min(20.0, S * 10.0 * (i - 1)), rc.Z[i], 7);
+        }
+
+        /// <summary> Six belts leave one node (vertex 1) over ground that rises or falls from -25 to +25 deg along them: every belt edge is within the grade and the node has one height </summary>
+        [Fact]
+        public void HubOfSixBelts_OnSteepGround_HasOneNodeHeight_AndEveryEdgeWithinTheGrade()
+        {
+            var g = new List<double> { 0.0, 100.0 }; var cons = new List<NetworkHeights.Constraint>();
+            double[] deg = { -25, -15, -5, 5, 15, 25 };
+            int v = 2;
+            foreach (double dg in deg) {
+                int prev = 1;
+                for (int k = 1; k <= 4; ++k) { g.Add(100.0 + Math.Tan(dg * Math.PI / 180.0) * 15.0 * k); cons.Add(NetworkHeights.Constraint.Grade(prev, v, S, 15.0)); prev = v; ++v; }
+            }
+            cons.Add(NetworkHeights.Constraint.Pin(1, 100.0));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            foreach (var k in cons) if (k.V != 0) Assert.InRange(r.Z[k.U] - r.Z[k.V], k.Lo - Eps, k.Hi + Eps);
+            Assert.Equal(100.0, r.Z[1], 9);
+            int end4 = 2 + 3 * 4 + 3, end6 = 2 + 5 * 4 + 3;   // belt 4 (ground +5 deg) is feasible and stays; belt 6 (+25 deg, 28 m of rise in 60 m) must be cut down to the grade
+            Assert.Equal(g[end4], r.Z[end4], 9);
+            Assert.True(g[end6] - r.Z[end6] > 10.0, $"belt 6 end {g[end6]:F1} -> {r.Z[end6]:F1}");
+        }
+
+        /// <summary> Two spurs run side by side 4 m apart over ground that is 3 m higher on one side: with the cross edges their profiles stay within the grade across the offset; without them they would not </summary>
+        [Fact]
+        public void SideBySideSpurs_StayWithinTheCrossGrade_OnlyBecauseOfTheCrossEdges()
+        {
+            var g = new List<double> { 0.0, 100.0 };   // vertex 1 = the node both spurs start from
+            var cons = new List<NetworkHeights.Constraint>(); var cross = new List<NetworkHeights.Constraint>();
+            int a = 1, b = 1;
+            for (int k = 1; k <= 4; ++k) {
+                g.Add(100.0); int va = g.Count - 1; g.Add(103.0); int vb = g.Count - 1;   // spur B's ground is 3 m higher at every sample
+                cons.Add(NetworkHeights.Constraint.Grade(a, va, S, 15.0)); cons.Add(NetworkHeights.Constraint.Grade(b, vb, S, 15.0));
+                cross.Add(NetworkHeights.Constraint.Grade(va, vb, S, 4.0));
+                a = va; b = vb;
+            }
+            cons.Add(NetworkHeights.Constraint.Pin(1, 100.0));
+            var without = NetworkHeights.Solve(g, cons);
+            Assert.True(without.Feasible);
+            double worstWithout = 0; for (int k = 0; k < 4; ++k) worstWithout = Math.Max(worstWithout, Math.Abs(without.Z[2 + 2 * k + 1] - without.Z[2 + 2 * k]));
+            Assert.True(worstWithout > S * 4.0 + 0.5, $"without the cross edges the spurs differ by {worstWithout:F2} m across 4 m");
+            cons.AddRange(cross);
+            var with = NetworkHeights.Solve(g, cons);
+            Assert.True(with.Feasible);
+            for (int k = 0; k < 4; ++k) Assert.InRange(with.Z[2 + 2 * k + 1] - with.Z[2 + 2 * k], -S * 4.0 - Eps, S * 4.0 + Eps);
+        }
+
+        /// <summary> Ground that zigzags more than the grade allows between neighbours: the clamp into the feasible range is not jointly feasible, the raised and the lowered point are, and the answer is their average (symmetric, not biased up or down) </summary>
+        [Fact]
+        public void ZigzagGround_GivesTheBalancedFeasibleProfile()
+        {
+            double a = 1.7;   // within the cone of the pin (S * 10 = 1.76 m per edge), but 3.4 m between neighbours
+            var g = new double[] { 0.0, 0.0, a, -a, a, -a };
+            var cons = new List<NetworkHeights.Constraint>(Chain(1, 5, 10.0)); cons.Add(NetworkHeights.Constraint.Pin(1, 0.0));
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            foreach (var k in cons) if (k.V != 0) Assert.InRange(r.Z[k.U] - r.Z[k.V], k.Lo - Eps, k.Hi + Eps);
+            Assert.Equal(-r.Z[2], r.Z[3], 9);   // antisymmetric: neither raised nor lowered preferentially
+            Assert.True(Math.Abs(r.Z[2]) < 1.2 && Math.Abs(r.Z[2]) > 0.5, $"z2 {r.Z[2]:F2}");
+        }
+
+        /// <summary> typed joints: equal (one node), drop range (head onto tail), clearance (crossing over) </summary>
+        [Fact]
+        public void TypedJoints_EqualDropAndClearance_AreHonoured()
+        {
+            // 1 = pinned head at 100; 2 = tail whose ground is 100: the drop must be 1.5..3 m, so the tail goes down to 98.5
+            var g = new double[] { 0, 100, 100, 100, 100, 100, 100, 104, 100, 100, 90 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Drop(1, 2, 1.5, 3.0),
+                // 7 pinned at 104 and one node with 8 (ground 100): 8 must take 104; 9 pinned at 100 drops onto 10 whose ground is 10 m lower: at most 3 m, so 97
+                NetworkHeights.Constraint.Pin(7, 104.0), NetworkHeights.Constraint.Equal(7, 8), NetworkHeights.Constraint.Pin(9, 100.0), NetworkHeights.Constraint.Drop(9, 10, 1.5, 3.0),
+                // 3 = upper belt at a crossing with 4 = lower belt, both pinned at their ground heights 100 and 100 by other constraints: clearance 5 is infeasible with both pinned, feasible with only the lower pinned
+                NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0),
+                // 5 and 6 are one node: equal heights although their grounds differ
+                NetworkHeights.Constraint.Equal(5, 6) };
+            var gg = (double[])g.Clone(); gg[6] = 104.0;
+            var r = NetworkHeights.Solve(gg, cons);
+            Assert.True(r.Feasible);
+            Assert.Equal(98.5, r.Z[2], 7);
+            Assert.True(r.Z[3] - r.Z[4] >= 5.0 - Eps, $"clearance {r.Z[3] - r.Z[4]:F3}");
+            Assert.Equal(100.0, r.Z[4], 9);
+            Assert.Equal(r.Z[5], r.Z[6], 9);
+            Assert.Equal(104.0, r.Z[8], 9);
+            Assert.Equal(97.0, r.Z[10], 7);
+            Assert.InRange(r.Z[5], 100.0 - Eps, 104.0 + Eps);
+            // an upper belt whose ground is far above the lower belt stays where it is: the clearance is a minimum, not an exact distance
+            var far = NetworkHeights.Solve(new double[] { 0, 120.0, 100.0 }, new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(2, 100.0), NetworkHeights.Constraint.Clearance(1, 2, 5.0) });
+            Assert.Equal(120.0, far.Z[1], 9);
+            // both pinned: the clearance cannot be met, and the cycle names the clearance and the pins
+            var both = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Pin(3, 100.0), NetworkHeights.Constraint.Pin(4, 100.0), NetworkHeights.Constraint.Clearance(3, 4, 5.0) };
+            var rb = NetworkHeights.Solve(new double[5], both);
+            Assert.False(rb.Feasible);
+            Assert.Contains(2, rb.Cycle);
+        }
+
+        /// <summary> bridge and stand intervals against the machine level (one-sided allowed) and the batter reach bound </summary>
+        [Fact]
+        public void BridgeIntervals_AndBatterReach_BoundTheHeights()
+        {
+            // 1 = machine pinned at 100; 2 = bridge end on ground 110, bridge within +-6 m of the machine: 106
+            // 3 = stand point on ground 90, one-sided interval [0, 4] above the machine: 100
+            // 4 = vertex on ground 100 with a reach bound of 3 m around it, and a pin-free belt edge to 5 pinned at 107: infeasible (needs 5 m of change against a reach of 3 m)
+            var g = new double[] { 0, 100, 110, 90, 100, 107 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Pin(1, 100.0), NetworkHeights.Constraint.Interval(2, 1, -6.0, 6.0), NetworkHeights.Constraint.Interval(3, 1, 0.0, 4.0) };
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            Assert.Equal(106.0, r.Z[2], 7);
+            Assert.Equal(100.0, r.Z[3], 7);
+            var reach = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Pin(5, 105.0), NetworkHeights.Constraint.Equal(4, 5) };
+            var rr = NetworkHeights.Solve(g, reach);
+            Assert.False(rr.Feasible);
+            Assert.Contains(0, rr.Cycle);   // the reach bound is part of the cycle
+            var ok = new List<NetworkHeights.Constraint> { NetworkHeights.Constraint.Reach(4, 100.0, 3.0), NetworkHeights.Constraint.Grade(4, 5, S, 15.0) };
+            var g2 = new double[] { 0, 0, 0, 0, 100.0, 110.0 };
+            var ro = NetworkHeights.Solve(g2, ok);
+            Assert.True(ro.Feasible);
+            Assert.InRange(ro.Z[4], 97.0 - Eps, 103.0 + Eps);   // within the reach of the ground
+            Assert.InRange(ro.Z[5] - ro.Z[4], -S * 15.0 - Eps, S * 15.0 + Eps);
+        }
+
+        [Fact]
+        public void TheSolution_DoesNotDependOnConstraintOrder_AndIsTranslationAndScaleInvariant()
+        {
+            var g = new List<double> { 0.0, 50.0, 58.0, 49.0, 71.0, 66.0 };
+            var cons = new List<NetworkHeights.Constraint> {
+                NetworkHeights.Constraint.Grade(1, 2, S, 15.0), NetworkHeights.Constraint.Grade(2, 3, S, 15.0), NetworkHeights.Constraint.Grade(3, 4, S, 15.0), NetworkHeights.Constraint.Grade(4, 5, S, 15.0),
+                NetworkHeights.Constraint.Pin(1, 50.0), NetworkHeights.Constraint.Pin(5, 58.0) };
+            var r = NetworkHeights.Solve(g, cons);
+            Assert.True(r.Feasible);
+            var rev = new List<NetworkHeights.Constraint>(cons); rev.Reverse();
+            var rr = NetworkHeights.Solve(g, rev);
+            for (int i = 0; i < g.Count; ++i) Assert.Equal(r.Z[i], rr.Z[i], 12);
+            // translation: the ground and the pins 37.5 m higher; the root stays at 0, so only the pins carry the shift
+            var gt = g.Select((x, i) => i == 0 ? 0.0 : x + 37.5).ToList();
+            var ct = cons.Select(k => k.V == 0 && k.Lo == k.Hi ? NetworkHeights.Constraint.Pin(k.U, k.Lo + 37.5) : k).ToList();
+            var rt = NetworkHeights.Solve(gt, ct);
+            for (int i = 1; i < g.Count; ++i) Assert.Equal(r.Z[i] + 37.5, rt.Z[i], 9);
+            // scale by 2 (a power of two): heights, pins and grade bounds all double, the result doubles bit for bit
+            var gs = g.Select(x => 2.0 * x).ToList();
+            var cs = cons.Select(k => new NetworkHeights.Constraint(k.U, k.V, 2.0 * k.Lo, 2.0 * k.Hi)).ToList();
+            var rs = NetworkHeights.Solve(gs, cs);
+            for (int i = 0; i < g.Count; ++i) Assert.Equal(2.0 * r.Z[i], rs.Z[i], 12);
+        }
+    }
+
+    public class NetworkPlanTests
+    {
+        static IReadOnlyList<Vector2> L(params (float x, float y)[] p) => p.Select(q => new Vector2(q.x, q.y)).ToList();
+        static (string, IReadOnlyList<Vector2>) B(string n, params (float x, float y)[] p) => (n, L(p));
+
+        [Fact]
+        public void BeltsAcrossTheBenches_ShareTheHeightAtTheirJoint_AndStayWithinThePlannedSlope()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));          // floor up the benches to the rim side
+            var b = B("b", (1640f, 1000f), (1640f, 1150f));          // starts where a ends
+            var c = B("c", (1641f, 1000.5f), (1900f, 1000f));   // 1.1 m off the joint: still the same node          // a third belt at the same joint
+            var r = NetworkPlan.Plan(st, new[] { a, b, c });
+            Assert.True(r.Feasible, string.Join(";", r.Cycle));
+            Assert.Equal(3, r.Profiles.Count);
+            double za = r.Profiles[a.Item2].z.Last(), zb = r.Profiles[b.Item2].z.First(), zc = r.Profiles[c.Item2].z.First();
+            Assert.Equal(za, zb, 9); Assert.Equal(za, zc, 9);
+            double limitDeg = Math.Atan(NetworkPlan.PlannedSlope) * 180.0 / Math.PI;
+            Assert.True(r.MaxPlannedGradeDeg <= limitDeg + 1e-6, $"{r.MaxPlannedGradeDeg} > {limitDeg}");
+            Assert.True(limitDeg < TerrainPlanner.BeltMaxGradeDeg, "limit");
+            // the profile follows the ground where the ground is gentle: not flattened to one height
+            var pa = r.Profiles[a.Item2];
+            Assert.True(pa.z.Max() - pa.z.Min() > 20.0, $"range {pa.z.Max() - pa.z.Min()}");
+            var pb = r.Profiles[b.Item2]; var pc = r.Profiles[c.Item2];
+            // belt ends tie to machines, dumps and nodes: they stay at the ground (free ends 1 m, a joint 3 m)
+            Assert.InRange(pa.z.First(), st.SampleHeight(1300f, 1000f) - NetworkPlan.FreeEndDevM - 1e-6, st.SampleHeight(1300f, 1000f) + NetworkPlan.FreeEndDevM + 1e-6);
+            Assert.InRange(zb, st.SampleHeight(1640f, 1000f) - NetworkPlan.JointDevM - 1e-6, st.SampleHeight(1640f, 1000f) + NetworkPlan.JointDevM + 1e-6);
+            Assert.InRange(pb.z.Last(), st.SampleHeight(1640f, 1150f) - NetworkPlan.FreeEndDevM - 1e-6, st.SampleHeight(1640f, 1150f) + NetworkPlan.FreeEndDevM + 1e-6);
+            // the 7 m pad: at the joint each belt holds the joint height at the point 7 m before it
+            Assert.Equal(za, pa.z[pa.z.Count - 2], 9); Assert.Equal(zb, pb.z[1], 9); Assert.Equal(zc, pc.z[1], 9);
+            Assert.InRange(Vector2.Distance(pa.pts[pa.pts.Count - 2], pa.pts[pa.pts.Count - 1]), 6.9, 7.1);
+        }
+
+        [Fact]
+        public void BeltsRunningSideBySide_ArePlannedAtOneHeight_NotEachOnItsOwnGround()
+        {
+            // two belts 8 m apart (their corridors overlap) over benches that fall across the pair: on its own ground each would sit at another height and the corridors would fight over the cells between
+            var st = MineTestTerrain.TerracedPit(1, 0.0, 0.25);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var b = B("b", (1300f, 1008f), (1640f, 1008f));
+            var r = NetworkPlan.Plan(st, new[] { a, b });
+            Assert.True(r.Feasible, string.Join(";", r.Cycle));
+            var pa = r.Profiles[a.Item2]; var pb = r.Profiles[b.Item2];
+            int paired = 0; double worst = 0.0;
+            for (int i = 0; i < pa.pts.Count; ++i) {
+                if (pa.pts[i].X < 1320f || pa.pts[i].X > 1620f) continue;   // the 8 m of the ends belong to the joint pads
+                for (int j = 0; j < pb.pts.Count; ++j) if (Math.Abs(pb.pts[j].X - pa.pts[i].X) < 1.6f) { ++paired; worst = Math.Max(worst, Math.Abs(pa.z[i] - pb.z[j])); }
+            }
+            Assert.True(paired >= 10, $"paired {paired}");
+            Assert.True(worst <= NetworkPlan.ParallelTolM + 0.05, $"worst height difference between belts 8 m apart: {worst:F2} m");
+            // the ground itself differs across the pair, so the test sees the coupling (not the ground)
+            double gd = 0.0; for (float x = 1330f; x < 1620f; x += 10f) gd = Math.Max(gd, Math.Abs(st.SampleHeight(x, 1000f) - st.SampleHeight(x, 1008f)));
+            Assert.True(gd > 0.8, $"ground difference {gd:F2} m");
+        }
+
+        [Fact]
+        public void ABeltWithAPlan_IsGradedToThePlan_AndRepairedToItNotToTheDamagedGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            {
+                st.UseNetworkPlan = true;
+                st.SetBeltPlan(a.Item2, pts, z);
+                TerrainPlanner.GradeBeltLine(st, a.Item2);
+                // mid-line samples (away from the 6 m corridor ends) lie at the planned height
+                for (int i = 1; i < pts.Count - 1; ++i) Assert.InRange(st.SampleHeight(pts[i].X, pts[i].Y), z[i] - 0.6, z[i] + 0.6);
+                // the ground is damaged (dug 6 m down at one sample), the repair brings the line back to the plan, not to the damaged ground
+                int k = pts.Count / 2;
+                double before = st.SampleHeight(pts[k].X, pts[k].Y);
+                TerrainPlanner.GradeBeltLine(st, a.Item2);
+                Assert.Equal(before, st.SampleHeight(pts[k].X, pts[k].Y), 1);
+            }
+        }
+
+        [Fact]
+        public void ABeltThatMovedWithItsMachine_IsNotAFallback_ItIsStaleAndGradedFromTheGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1500f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            st.UseNetworkPlan = true; st.SetBeltPlan(a.Item2, pts, z);
+            var moved = new List<Vector2>(a.Item2); moved[1] = new Vector2(1560f, 1010f);   // the machine end has moved 60 m on; the plan key is the same belt
+            var moving = new MovingLine(moved);
+            st.SetBeltPlan(moving, pts, z);
+            TerrainPlanner.GradeBeltLine(st, moving);
+            Assert.Equal(1, st.PlanStale);
+            Assert.Equal(0, st.PlanFallbacks);
+            Assert.True(TerrainPlanner.MaxGradeDeg(st, moved) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5);
+        }
+        sealed class MovingLine : List<Vector2> { public MovingLine(IEnumerable<Vector2> p) : base(p) { } }
+
+        [Fact]
+        public void APlanThatTheGroundHasOutgrown_FallsBackToGradingFromTheGround()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1300f, 1000f), (1640f, 1000f));
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var (pts, z) = r.Profiles[a.Item2];
+            st.UseNetworkPlan = true;
+            var spiked = new List<double>(z); spiked[pts.Count / 2] += 15.0;   // a plan the ground has outgrown: a 15 m step in one 15 m span
+            st.SetBeltPlan(a.Item2, pts, spiked);
+            TerrainPlanner.GradeBeltLine(st, a.Item2);
+            Assert.True(TerrainPlanner.MaxGradeDeg(st, new List<Vector2>(a.Item2)) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5, "the fallback must bring the line within the limit");
+            Assert.Equal(1, st.PlanFallbacks);   // never silent: counted, by belt
+            Assert.Equal(1, st.PlanFallbacksByBelt.Values.Sum());
+            TerrainPlanner.GradeBeltLine(st, a.Item2);   // the plan is still the stale one: counted again only if it is used again and fails again
+            Assert.True(st.PlanFallbacks >= 1);
+        }
+
+        [Fact]
+        public void AFallbackToGradingFromTheGround_MakesTheNetworkPlanAgain_OnTheNextMaintenance()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var dump = new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(500f, 500f), bench, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump) },
+                new Vector2(850f, 850f), new Vector2(750f, 750f));
+            ConveyorSegment seg = null; List<Vector2> pts = null; List<double> z = null;
+            foreach (var sg in net.Segments) if (ConveyorNetwork.IsGroundBelt(sg) && store.TryGetBeltPlan(sg.Points, out pts, out z)) { seg = sg; break; }
+            Assert.NotNull(seg);
+            int resolves = net.PlanResolves;
+            var spiked = new List<double>(z); spiked[pts.Count / 2] += 15.0;   // a plan the ground has outgrown
+            store.SetBeltPlan(seg.Points, pts, spiked);
+            TerrainPlanner.GradeBeltLine(store, seg.Points);
+            Assert.Equal(1, store.PlanFallbacks);
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // M1: without the re-plan the belt keeps grading from a plan it has outgrown
+            Assert.True(store.TryGetBeltPlan(seg.Points, out _, out var z2));
+            Assert.True(z2.Max() < spiked.Max() - 5.0, "the plan was made again from the ground");
+            net.MaintainBeltGrade(store);
+            Assert.Equal(resolves + 1, net.PlanResolves);   // one fallback, one re-plan
+        }
+
+        [Fact]
+        public void TheHardStandCheck_UsesTheTrueLimitWithItsMargin_NotTheBeltLimitItself()
+        {
+            // M4: the largest height a pinned far stand may stand above the low one is found for the hard slope and for the belt limit itself; the hard one is clearly lower
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1560f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1560f, 1000f), 5f);
+            double zLow = st.SampleHeight(1560f, 1000f);
+            double tanLimit = Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0);
+            Assert.Equal(Math.Tan(TerrainPlanner.BeltMaxGradeDeg * 0.8 * Math.PI / 180.0), NetworkPlan.HardSlope, 12);
+            double Largest(double slope)
+            {
+                double lo = 0.0, hi = 60.0;
+                for (int k = 0; k < 22; ++k) {
+                    double mid = 0.5 * (lo + hi);
+                    var far = new[] { (new Vector2(1620f, 1000f), 5.0 + DgmTileStore.StandPinMarginM, zLow + mid) };
+                    if (NetworkPlan.Plan(st, new[] { a }, slope, far).Feasible) lo = mid; else hi = mid;
+                }
+                return lo;
+            }
+            double hard = Largest(NetworkPlan.HardSlope), limit = Largest(tanLimit);
+            Assert.True(hard > 0.5, "the search must find a feasible height");
+            Assert.True(hard < limit * 0.9, $"the hard check allows {hard:F1} m, the belt limit itself {limit:F1} m: the hard check must keep its margin");
+        }
+
+        [Fact]
+        public void ACandidateStandTheBeltsCannotReach_IsRefusedByTheHardCheck_WithTheTrueLimit()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1560f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1560f, 1000f), 5f);
+            var belts = new[] { a };
+            Assert.True(NetworkPlan.Plan(st, belts, NetworkPlan.HardSlope).Feasible);
+            double zHigh = st.SampleHeight(1620f, 1000f), zLow = st.SampleHeight(1560f, 1000f);
+            double free = 60.0 - 2 * (5.0 + DgmTileStore.StandPinMarginM);
+            Assert.True(Math.Abs(zHigh - zLow) > free * NetworkPlan.HardSlope + 1.0, "the test terrain must be too steep for the grading's own slope");
+            var far = new[] { (new Vector2(1620f, 1000f), 5.0 + DgmTileStore.StandPinMarginM, zHigh) };
+            Assert.False(NetworkPlan.Plan(st, belts, NetworkPlan.HardSlope, far).Feasible);
+            Assert.True(NetworkPlan.HardSlope > NetworkPlan.PlannedSlope);   // the hard check uses the true limit, not the planning margin
+            // a refused stand is counted (never silent)
+            st.NoteStandRefusal("Bagger_9"); st.NoteStandRefusal("Bagger_9");
+            Assert.Equal(2, st.StandRefusals); Assert.Equal(2, st.StandRefusalsByMachine["Bagger_9"]);
+        }
+
+        [Fact]
+        public void AStandOnTheBelt_PinsTheProfileToTheStandLevel()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1000f, 1000f), (1340f, 1000f));
+            st.SetStandDisc("m1", new Vector2(1100f, 1000f), 20f);
+            double lvl = st.SampleHeight(1100f, 1000f);
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.True(r.Feasible);
+            var p = r.Profiles[a.Item2]; int pinned = 0;
+            for (int i = 0; i < p.pts.Count; ++i)
+                if (st.StandLevelAt(p.pts[i].X, p.pts[i].Y, out double sz)) { Assert.Equal(sz, p.z[i], 9); Assert.Equal(lvl, sz, 9); ++pinned; }
+            Assert.True(pinned >= 3);
+        }
+
+        [Fact]
+        public void TwoStandsTooFarApartInHeight_ForOneShortBelt_AreInfeasible_AndTheCycleNamesThem()
+        {
+            var st = MineTestTerrain.TerracedPit(1);
+            var a = B("a", (1500f, 1000f), (1620f, 1000f));
+            st.SetStandDisc("low", new Vector2(1500f, 1000f), 5f);
+            st.SetStandDisc("high", new Vector2(1620f, 1000f), 5f);
+            double dz = Math.Abs(st.SampleHeight(1620f, 1000f) - st.SampleHeight(1500f, 1000f));
+            Assert.True(dz > (120.0 - 2 * (5.0 + DgmTileStore.StandPinMarginM)) * NetworkPlan.PlannedSlope + 1.0, $"dz {dz}");   // the test terrain really cannot join them
+            var r = NetworkPlan.Plan(st, new[] { a });
+            Assert.False(r.Feasible);
+            Assert.Contains(r.Cycle, n => n.Contains("stand level") && n.Contains("belt a"));
+            Assert.Contains(r.Cycle, n => n == "belt a");
+            // one stand removed: feasible again
+            st.ClearStandDisc("high");
+            Assert.True(NetworkPlan.Plan(st, new[] { a }).Feasible);
         }
     }
 }

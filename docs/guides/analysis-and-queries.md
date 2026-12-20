@@ -90,3 +90,26 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Purpose:** Exact/conservative continuous collision queries for moving triangles and rigid/linearly sweeping meshes (first time of impact without tunneling).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
 - **Further reading:** [CCD.md](../design/CCD.md)
+
+---
+
+## Exact 3D Convex Hull (`ConvexHull3`)
+
+- **Namespace & class:** `g3.ConvexHull3` (`ConvexHull3.HullStatus`)
+- **Purpose:** Deterministic exact 3D Quickhull with optional coplanar facet merging (`MergeCoplanarFaces = true` by default), exact reduced rational volume (`ComputeExactVolume`), exact point-in-hull classification (`PointLocation`: `-1`/`0`/`+1`), directional support queries (`SupportIndex` / `Support`), and exact closed-mesh convexity testing (`IsClosedMeshConvex`).
+- **Example:** [ConvexHull3Example.cs](../examples/ConvexHull3Example.cs)
+- **Further reading:** [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md)
+
+```csharp
+using g3;
+
+var hull = new ConvexHull3(points);
+if (hull.Compute())
+{
+    hull.ComputeExactVolume(out var num, out var den);
+    int loc = hull.PointLocation(query);
+    Vector3d far = hull.Support(new Vector3d(1, 1, 1));
+    bool isConvex = ConvexHull3.IsClosedMeshConvex(hull.Result);
+}
+```
+

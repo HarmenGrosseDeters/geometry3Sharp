@@ -111,6 +111,37 @@ All failures occurred in `Clipper2`. Every fix has procedural unit tests in `tes
 - **Exact planar validation & single-pass Hobby snap-rounding repair (`Clipper.PlanarRepair.cs`, `Clipper.Engine.cs`):** Added `ClipperPlanarRepair.HasDefect`, `RepairPaths`, and `RepairTree` after `Clipper64.Execute`. `HasDefect` uses `[ThreadStatic]` flat pooled buffers, an exact O(V) `IsCleanConvexSingleRing` fast path, and a fused O((C+H) log C + E) threaded monotone-chain AVL sweep (`HasEdgePairAndNestingDefect`). Repair uses exact single-pass Hobby (1999) integer-grid snap rounding: Phase 2a Bentley-Ottmann collects half-open Hobby hot pixels `P(h) = [h.X - 1/2, h.X + 1/2) x [h.Y - 1/2, h.Y + 1/2)` of all original segment crossings, Phase 2b directed Bentley-Ottmann sweeps route each original segment once through met hot pixels in exact monotone staircase order (`L_inf <= 0.5` grid-unit vertex drift, guaranteed 1-pass planarity), and DCEL Phase 3 extracts `winding > 0` boundaries with AVL nesting (`O((E+C) log E)`), eliminating all 106 Thingi10K defects.
 - **Generalized Morton spatial tree union (`Clipper2Polygons.cs`):** Extended `TryExecuteSpatialTreeUnion` (`SpatialTreeUnionThreshold = 2048`, `SpatialTreeMaxOtherPaths = 256`) to isolate touching convex-positive triangles alongside negative/non-convex slivers and merge non-touching Morton-ordered leaves hierarchically, cutting silhouette union P95/Max latencies up to 10x.
 
+## Final Post-Merge 350-Model Audit & `SnapRounding2` Milestone (#2743)
+
+After PRs #2771, #2849 (`[ThreadStatic]` `Clipper64` reuse), #2859 (`SnapRounding2` incremental SRR rounds), and #2885 (`SnapRounding2` `DecomposeLong` + `SnapGrid.Pixel` ctor, shared-endpoint guard, and 2D segment BVH in `AddCrossings`) merged into `origin/master` (`ae860b86`), a final #2743 pass added:
+- **`SnapRounding2` Round-1 endpoint-only fast paths in `RouteAll` (`comp_geom/SnapRounding2.cs`):** early exit for same-pixel segments (`ka == kb`, which lie wholly in convex half-open $P(k_a)$ and meet no other pixel in any round), direct `[ka, kb]` chain emission when `ka != kb` and `queryHits.Count == 2` or `metPixels.Count == 2` (proved strictly ordered by half-open `(entry, exit)`), and guaranteed-endpoint `Meets`/`MeetsFilter`/`MeetsContactLong` skips.
+- **`SnapRounding2` $O(H \log H)$ integer midpoint partition in `BuildPixelNode` (`comp_geom/SnapRounding2.cs`):** replaces per-level $O(H \log^2 H)$ `MergeSortPixels` in `IndexHot`, `IndexDeltaHot`, and `Restore` with in-place overflow-free integer midpoint partitioning (`PartitionPixels`) and a `depth >= 32` `MergeSortPixels` fallback (bounding max tree depth to `<= 59 < queryStack.Length == 128`).
+
+### 350-Model 4-Module Exactness & Parity Audit (`origin/master` `ae860b86` vs `beb9f22f`)
+
+Run locally with `benchmarks/RealData2DBenchmark` (`dotnet benchmarks/RealData2DBenchmark/bin/Release/net10.0/RealData2DBenchmark.dll run <mesh> <id> <stratum> 120` on the 350 stratified Thingi10K models, 2 concurrent model pairs, 120 s per-model budget). All 350 models loaded and finished within budget on both sides (`timed_out_budget: 0`, `regressions: 0`, `6,300/6,300` non-Clipper2 parity, `0` defects, `0` refusals, `0` exceptions, `0` `2^k` failures). Local wall-clock timings from that run are omitted pending runner A/B confirmation on the pushed PR head:
+
+| Module | Side | Cases | Ok | Empty | Refused | Defect | Exc | >20s | 2k Fail |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CDT | `ae860b86` | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 |
+| CDT | `beb9f22f` | 6156 | 6156 | 0 | 0 | 0 | 0 | 0 | 0/700 |
+| Clipper2 | `ae860b86` | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 |
+| Clipper2 | `beb9f22f` | 10440 | 9891 | 549 | 0 | 0 | 0 | 0 | 0/3500 |
+| DelaunayMesh2 | `ae860b86` | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 |
+| DelaunayMesh2 | `beb9f22f` | 700 | 700 | 0 | 0 | 0 | 0 | 0 | 0/1368 |
+| SnapRounding2 | `ae860b86` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 |
+| SnapRounding2 | `beb9f22f` | 3500 | 3500 | 0 | 0 | 0 | 0 | 0 | 0/2796 |
+
+In a separate external local two-assembly Thingi10K exactness check running `SnapRounding2.Apply` across all 350 models (`5,530` calls against `origin/master` `ae860b86`, on `beb9f22f`):
+- **Bit-identity:** `5,530 / 5,530` exact match (`0` mismatches, `0` exceptions).
+- **Timing confirmation:** wall-clock timings (local Thingi10K, BenchmarkDotNet, and procedural runs) are withheld until confirmed on a GitHub runner A/B workflow at the pushed PR head. See [SnapRoundingRouteEndpointBenchmark](../../benchmarks/SnapRoundingRouteEndpointBenchmark/README.md) for the procedural benchmark supporting `-p:G3Assembly=<path>`.
+
+### Evaluated and Killed `Clipper2` Levers (Pre-Registered Kill Rules Honored)
+
+Two further `Clipper2` optimization levers were pre-registered on #2743, measured in idle BenchmarkDotNet against `origin/master` (`ae860b86`), and cleanly dropped without shipping:
+1. **`ExecuteOffset` intermediate `HasDefect` skip (`A1`):** Stopped, cause understood. Known-gain procedural probe `Proc_Offset_Round_100_Gentle` improved `-13.4%` (`949.63 -> 822.61 us`, `22/22` bit-identical), but real-data `Offset_7` improved only `-4.7%` (`11,278.88 -> 10,752.18 us`, `All20` `-3.3%`), below the pre-registered `>= 5%` kill rule because `ExecuteOffset` runs two full Vatti sweeps plus `DoGroupOffset` and the intermediate `HasDefect` pass accounts for ~4.7% of total offset time. Reverted; no vendored `Clipper.Engine.cs`/`Clipper.Offset.cs` changes shipped.
+2. **`SoleAdvance` batching in `ClipperPlanarRepair.HasEdgePairAndNestingDefect` (`A2`):** Stopped, cause understood. Opposing left/right polygon monotone chains interleave in Y so batched run length averages ~1; extra `nextEventY` and X-bound setup regressed `All20` by `+1.2%` and `Offset_7` by `+1.8%` (failing the `>= 3%` kill rule). Reverted.
+
 ## Weakest Point
 
 - All timings come from one local machine.
