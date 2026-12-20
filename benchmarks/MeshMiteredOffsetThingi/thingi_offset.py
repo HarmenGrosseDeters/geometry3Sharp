@@ -206,8 +206,9 @@ def summary(paths):
         if r["case"] not in seen:
             seen.add(r["case"]); uniq.append(r)
     rs = uniq
-    vrows = [r for r in rs if "variant" in r]
-    rs = [r for r in rs if "variant" not in r]
+    is_variant_row = lambda r: "variant" in r and bool(re.search(r"-(master|B|abs|Babs)-p\d+$", r.get("case", "")))
+    vrows = [r for r in rs if is_variant_row(r)]
+    rs = [r for r in rs if not is_variant_row(r)]
     if vrows:
         variant_summary(vrows)
         if not rs:

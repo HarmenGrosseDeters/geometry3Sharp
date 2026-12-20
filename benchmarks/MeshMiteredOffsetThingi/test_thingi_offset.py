@@ -50,11 +50,11 @@ class Plan(unittest.TestCase):
 class Summary(unittest.TestCase):
     def test_classes_and_rates(self):
         rows = [
-            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "canonical": True},
-            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "oracle-fail", "status": "Success", "ms": 25000, "oracle": "3 violations at 0.91d", "canonical": True},
-            {"case": "3-Outward-0.02", "id": "3", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "refused", "status": "Failed", "ms": 30, "error": "thin blade 12", "canonical": False},
+            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "canonical": True, "variant": "master", "perm": 0},
+            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "oracle-fail", "status": "Success", "ms": 25000, "oracle": "3 violations at 0.91d", "canonical": True, "variant": "master", "perm": 0},
+            {"case": "3-Outward-0.02", "id": "3", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "refused", "status": "Failed", "ms": 30, "error": "thin blade 12", "canonical": False, "variant": "master", "perm": 0},
             {"case": "4-Outward-0.02", "id": "4", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "timeout"},
-            {"case": "5-Outward-0.02", "id": "5", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "empty", "status": "Empty", "ms": 1, "canonical": True},
+            {"case": "5-Outward-0.02", "id": "5", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "empty", "status": "Empty", "ms": 1, "canonical": True, "variant": "master", "perm": 0},
         ]
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "o.jsonl")
