@@ -1268,7 +1268,7 @@ namespace gs
             return true;
         }
 
-        static bool TryCommitExactCut(
+        internal static bool TryCommitExactCut(
             DMesh3 piece,
             List<CuttingPlane> ranked,
             double volumeWeight,

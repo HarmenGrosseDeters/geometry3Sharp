@@ -591,3 +591,10 @@ Implemented from published papers only; **no external code read or ported**. Reu
 | Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
 | Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |
 
+## Volumetric mesh untangling and hexahedral quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
+
+| Component | Source |
+|---|---|
+| 3D regularized barrier untangling (`mesh_ops/VolumetricMeshUntangler.cs`) | V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM TOG 40(4), 2021 (paper only; own implementation with exact `ExactPredicates.Orient3d` certification) |
+| Hexahedral 9-subtet Scaled Jacobian & validity oracle (`mesh_ops/HexMeshQuality.cs`) | C. Stimpson, C. Ernst, P. Knupp, P. Pébay, D. Thompson, *The Verdict Geometric Quality Library*, Sandia Report SAND2007-1751, 2007 (metric definitions only; own code) |
+

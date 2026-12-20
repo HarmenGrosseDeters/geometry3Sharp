@@ -573,6 +573,46 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LBracket_ExactCutAttempts_PinnedAndScaleInvariant()
+        {
+            // Class 16: the attempt total is pinned exactly (a mutant that adds, drops or double counts an attempt changes it)
+            // and is the same for 2^k scaled copies of the input.
+            foreach (double k in new[] { 1.0, 2.0, 0.5, 1024.0 }) {
+                DMesh3 m = BuildLBracket();
+                MeshTransforms.Scale(m, k, k, k);
+                var d = new MeshConvexDecomposition(m) { ConcavityThreshold = 0.01, MctsIterations = 30, MaxThreads = 1 };
+                Assert.True(d.Compute());
+                Assert.Equal(1L, d.Counts["cuts_committed"]);
+                Assert.Equal(1L, d.Counts["exact_cut_attempts"]);
+            }
+        }
+
+        [Theory]
+        [InlineData(63, true)]  // 63 non-splitting planes (1 attempt each) then the valid one: attempt 64 is allowed
+        [InlineData(64, false)] // 64 non-splitting planes use the whole per-split cap before the valid plane is tried
+        public void ExactCut_PerSplitAttemptCap_IsEnforced(int validIndex, bool expectSuccess)
+        {
+            DMesh3 box = MakeBox(0, 0, 0, 2, 2, 2);
+            var ranked = new List<MeshConvexDecomposition.CuttingPlane>();
+            for (int i = 0; i < validIndex; ++i)
+                ranked.Add(new MeshConvexDecomposition.CuttingPlane(new Vector3d(1, 0, 0), 5.0 + i, 0.1)); // misses the box
+            ranked.Add(new MeshConvexDecomposition.CuttingPlane(new Vector3d(1, 0, 0), 1.0, 0.1));       // splits the box
+            long attempts = 0;
+            bool ok = MeshConvexDecomposition.TryCommitExactCut(box, ranked, 0.0,
+                out var neg, out var pos, out int used, out string err, ref attempts);
+            Assert.Equal(expectSuccess, ok);
+            if (expectSuccess) {
+                Assert.Equal(validIndex, used);
+                Assert.Null(err);
+                Assert.Equal(64L, attempts);
+            } else {
+                Assert.Equal(-1, used);
+                Assert.Contains("per-split exact-cut attempt cap (64)", err);
+                Assert.Equal(64L, attempts);
+            }
+        }
+
+        [Fact]
         public void Determinism_Reuse_Cancellation_AndBudgetBoundaries()
         {
             DMesh3 l = BuildLBracket();
