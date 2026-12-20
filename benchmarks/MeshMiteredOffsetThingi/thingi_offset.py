@@ -10,7 +10,7 @@
 #   python3 thingi_offset.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool MeshMiteredOffsetThingi.dll]
 #           one process per case; resumes (cases in out.jsonl are skipped); a case over the timeout gets the verdict "timeout"
 #   python3 thingi_offset.py summary <out.jsonl|job.log>...  (a job log: its "row| <json>" lines, so a shard that lost its runner still counts) failure rates by mode and fraction, failure classes, one row per failing case
-import argparse, json, os, re, subprocess, sys, time
+import argparse, csv, json, os, re, shlex, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
 import thingi_pairs as tp
 from collections import Counter, defaultdict
@@ -18,11 +18,11 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261211
-MODES = ("Outward", "Inward")
+MODES = ("Outward", "Inward", "DoubleSided")
 FRACTIONS = "0.005,0.02,0.05"
 OK = ("ok", "empty")                       # empty: an Inward inset that consumed the solid (a correct answer, Compute() is true)
 WRONG = ("oracle-fail", "not-clean")       # a Success whose result is wrong
-REFUSED = ("refused",)                     # a status other than Success / Empty (Failed, BudgetExceeded, ...): the library says no
+REFUSED = ("refused", "repair-failed")     # a status other than Success / Empty (or repair failed under --repair-first): the library says no
 BROKEN = ("error", "load-failed", "timeout", "process failed")
 
 def seeded(ids, seed):
@@ -33,10 +33,37 @@ def seeded(ids, seed):
         pool[i], pool[j] = pool[j], pool[i]
     return pool
 
-def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=(), variants=()):
+def read_sample_csv(path, strata=()):
+    want = set(strata)
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            st = (r.get("stratum") or "").strip()
+            if want and st not in want:
+                continue
+            fid = (r.get("file_id") or r.get("id") or "").strip()
+            if not fid:
+                continue
+            if not fid.isdigit():
+                sys.exit(f"sample_csv {path}: non-digit file_id {fid!r}")
+            out.append((fid, st))
+    return out
+
+def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=(), variants=(), sample_csv="", strata=()):
     tris = {k: n for k, n in tp.read_clean()}
+    stratum_map = {}
     if ids:         # (named models: not restricted by the size limits; models outside the clean list get 0 triangles in the plan)
         pool = list(dict.fromkeys(ids))
+        tris = {k: tris.get(k, 0) for k in pool}
+    elif sample_csv:
+        pairs = read_sample_csv(sample_csv, strata)
+        pool = []
+        for k, st in pairs:
+            if k not in stratum_map:
+                stratum_map[k] = st
+                pool.append(k)
+                if len(pool) >= count:
+                    break
         tris = {k: tris.get(k, 0) for k in pool}
     else:
         pool = [k for k in seeded([k for k in tris if min_tris <= tris[k] <= max_tris], SEED)][:count]
@@ -44,10 +71,15 @@ def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()
     for k in pool[shard::shards]:
         for m in modes:
             for f in fractions:
+                base_case = {"id": k, "mode": m, "fraction": f, "tris": tris[k]}
+                if k in stratum_map:
+                    base_case["stratum"] = stratum_map[k]
                 if not variants:
-                    cases.append({"case": f"{k}-{m}-{f}", "id": k, "mode": m, "fraction": f, "tris": tris[k]})
+                    c = dict(base_case, case=f"{k}-{m}-{f}")
+                    cases.append(c)
                 for v, perm in variants:       # (#2363: the same case under a probe variant and an order of the input triangles)
-                    cases.append({"case": f"{k}-{m}-{f}-{v}-p{perm}", "id": k, "mode": m, "fraction": f, "tris": tris[k], "variant": v, "perm": perm})
+                    c = dict(base_case, case=f"{k}-{m}-{f}-{v}-p{perm}", variant=v, perm=perm)
+                    cases.append(c)
     with open(out, "w") as w:
         for c in cases:
             w.write(json.dumps(c) + "\n")
@@ -103,14 +135,14 @@ def load_rows(paths):
 # with 'runner lost communication' / shutdown signal on the heavy 0.05 cases); the managed heap is capped at 5 GiB of the 7 GiB of a hosted runner
 CASE_ENV = dict(os.environ, DOTNET_GCHeapHardLimit="0x140000000")
 
-def run(cases, d, out, timeout, tool):
+def run(cases, d, out, timeout, tool, extra_args=()):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     for c in load_cases(cases):
         if c["case"] in done:
             continue
         t0 = time.time()
         try:
-            extra = ["4", "--variant", c["variant"], "--perm", str(c["perm"])] if "variant" in c else []
+            extra = (["4", "--variant", c["variant"], "--perm", str(c["perm"])] if "variant" in c else []) + list(extra_args)
             p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])] + extra, capture_output=True, text=True, timeout=timeout, env=CASE_ENV)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
@@ -119,6 +151,8 @@ def run(cases, d, out, timeout, tool):
             got = [{"verdict": "timeout", "timeout_s": timeout}]
         for r in got[:1]:
             r.update({"case": c["case"], "id": c["id"], "mode": c["mode"], "fraction": c["fraction"], "tris": r.get("tris", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+            if "stratum" in c:
+                r["stratum"] = c["stratum"]
             if "variant" in c:
                 r.update({"variant": c["variant"], "perm": c["perm"]})
             with open(out, "a") as f:
@@ -191,9 +225,27 @@ def summary(paths):
         c = Counter(r["verdict"] for r in x)
         n = lambda vs: sum(c[v] for v in vs)
         den = max(1, len(x) - c["empty"])
-        ms = [r["ms"] for r in x if "ms" in r]
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
         print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {n(WRONG)} | {n(REFUSED)} | {n(BROKEN)} | "
               f"{100 * n(WRONG) / den:.1f} | {100 * n(REFUSED) / den:.1f} | {100 * n(BROKEN) / den:.1f} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} |")
+    print("\n### Census pass-line metrics (#3134; non-refused % incl. broken/wrong, reported, not gated)\n")
+    print("| mode | fraction | non-refused % | >= 20 s | max ms | canonical=true | canonical=false | canonical=? |")
+    print("|---|---|---|---|---|---|---|---|")
+    for (m, f), x in sorted(g.items()):
+        c = Counter(r["verdict"] for r in x)
+        non_empty = len(x) - c["empty"]
+        if non_empty > 0:
+            non_ref = non_empty - sum(c[v] for v in REFUSED)
+            non_ref_pct = f"{100 * non_ref / non_empty:.1f}"
+        else:
+            non_ref_pct = "-"
+        ms = [r["ms"] for r in x if r.get("ms") is not None]
+        slow = sum(1 for r in x if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout")
+        ct = sum(1 for r in x if r.get("canonical") is True)
+        cf = sum(1 for r in x if r.get("canonical") is False)
+        cu = len(x) - ct - cf
+        max_ms = f"{max(ms):.0f}" if ms else "0"
+        print(f"| {m} | {f} | {non_ref_pct} | {slow} | {max_ms} | {ct} | {cf} | {cu} |")
     unknown = [r for r in rs if r["verdict"] not in OK + WRONG + REFUSED + BROKEN]
     if unknown:
         print(f"\n{len(unknown)} rows with an unknown verdict: {Counter(r['verdict'] for r in unknown)}")
@@ -203,6 +255,15 @@ def summary(paths):
     print("|---|---|---|")
     for (m, k), n in sorted(Counter((r["mode"], cls(r)) for r in bad).items(), key=lambda t: (t[0][0], -t[1])):
         print(f"| {m} | {k} | {n} |")
+    slow_rows = [r for r in rs if (r.get("ms") or 0) >= 20000 or (r.get("rep_repair_ms") or 0) >= 20000 or r["verdict"] == "timeout"]
+    if slow_rows:
+        print("\n### Cases >= 20 s (CLAUDE.md time rule)\n")
+        print("| id | tris | mode | fraction | verdict | ms | rep_repair_ms |")
+        print("|---|---|---|---|---|---|---|")
+        for r in sorted(slow_rows, key=lambda r: -(r.get("ms") or r.get("rep_repair_ms") or (r.get("timeout_s") or 0) * 1000)):
+            ms_cell = "" if r.get("ms") is None else r["ms"]
+            rep_cell = "" if r.get("rep_repair_ms") is None else r["rep_repair_ms"]
+            print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {r['verdict']} | {ms_cell} | {rep_cell} |")
     print("\n### Failing cases (one row per case: model id, triangles, mode, fraction, class, ms)\n")
     print("| id | tris | mode | fraction | class | ms |")
     print("|---|---|---|---|---|---|")
@@ -214,36 +275,40 @@ def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--count", type=int, default=300); p.add_argument("--max-tris", type=int, default=20000)
-    p.add_argument("--min-tris", type=int, default=12); p.add_argument("--fractions", default=FRACTIONS); p.add_argument("--modes", default=",".join(MODES))
+    p.add_argument("--min-tris", type=int, default=12); p.add_argument("--fractions", default=FRACTIONS); p.add_argument("--modes", default="Outward,Inward")
     p.add_argument("--ids", default="", help="space separated model ids: exactly these models (count and the size limits are ignored)")
+    p.add_argument("--sample-csv", default="", help="CSV with file_id,stratum columns (e.g. demos/PrintPrep/data/sample_500.csv)")
+    p.add_argument("--strata", default="", help="comma separated strata filter for --sample-csv")
     p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
     p.add_argument("--variants", default="", help="comma list of variant:order, eg master:0,B:0,B:1 (variant master, B, abs or Babs; order 0 is the file's order, N > 0 a seeded permutation of the triangles)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=300)
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "MeshMiteredOffsetThingi.dll"))
+    p.add_argument("--extra", default="", help="extra flags forwarded to the tool (shell-quoted)")
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
     if a.cmd == "plan":
-        fr = [x for x in a.fractions.split(",") if x]
-        modes = [x for x in a.modes.split(",") if x]
+        fr = list(dict.fromkeys(x for x in a.fractions.split(",") if x))
+        modes = list(dict.fromkeys(x for x in a.modes.split(",") if x))
         if not fr or any(not 0 < float(x) <= 0.5 for x in fr):
             sys.exit("fractions must be numbers in (0, 0.5]")
         if not modes or any(m not in MODES for m in modes):
-            sys.exit("modes must be Outward and/or Inward")
+            sys.exit("modes must be Outward, Inward and/or DoubleSided")
         if not 0 <= a.shard < a.shards:
             sys.exit("shard must be in [0, shards)")
         ids = a.ids.split()
         if any(not x.isdigit() for x in ids):
             sys.exit("ids must be numbers separated by spaces")
+        strata = [x for x in a.strata.split(",") if x]
         variants = []
         for x in [x for x in a.variants.split(",") if x]:
             v, _, o = x.partition(":")
             if v not in ("master", "B", "abs", "Babs") or not o.isdigit() or int(o) > 99:
                 sys.exit("variants: comma separated variant:order, variant master, B, abs or Babs, order 0 to 99")
             variants.append((v, int(o)))
-        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants)
+        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants, a.sample_csv, strata)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, shlex.split(a.extra) if a.extra else ())
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":

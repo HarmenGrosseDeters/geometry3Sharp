@@ -15,7 +15,7 @@ on:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       count:
-        description: 'Models (1 to 2000) of the clean list in the seeded order; every model runs with each mode and fraction'
+        description: 'Models (1 to 4000) of the clean list in the seeded order; every model runs with each mode and fraction'
         default: '300'
       shards:
         description: 'Number of shards (1 to 16)'
@@ -38,6 +38,36 @@ on:
       only_shards:
         description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
         default: ''
+      refine:
+        description: 'Pass --refine (RefineUncertified = true)'
+        type: boolean
+        default: false
+      fallback:
+        description: 'Pass --fallback (FallbackToFinerCell = true)'
+        type: boolean
+        default: false
+      coarser:
+        description: 'Pass --coarser (AllowCoarserCell = true)'
+        type: boolean
+        default: false
+      no_ref:
+        description: 'Pass --no-ref (skip MeshMiteredOffset + Hausdorff reference)'
+        type: boolean
+        default: false
+      repair_first:
+        description: 'Pass --repair-first (MeshRobustRepair before MeshOffset)'
+        type: boolean
+        default: false
+      sample_csv:
+        description: 'Optional repo-relative CSV with file_id,stratum columns (e.g. demos/PrintPrep/data/sample_500.csv)'
+        default: ''
+      strata:
+        description: 'Optional comma-separated strata filter for sample_csv'
+        default: ''
+      run_canary:
+        description: 'Run procedural canaries before the shard (fails the shard if any canary fails)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -68,6 +98,8 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           ONLY_SHARDS: ${{ inputs.only_shards }}
           IDS: ${{ inputs.ids }}
+          SAMPLE_CSV: ${{ inputs.sample_csv }}
+          STRATA: ${{ inputs.strata }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -75,13 +107,18 @@ jobs:
           def num(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          num("COUNT", 1, 2000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
+          num("COUNT", 1, 4000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
           if not re.fullmatch(r"0\.[0-9]{1,6}(,0\.[0-9]{1,6})*", e["FRACTIONS"]) or any(not 0 < float(x) <= 0.5 for x in e["FRACTIONS"].split(",")):
               sys.exit("fractions must be comma separated numbers in (0, 0.5]")
           if e["MODES"] not in ("Outward", "Inward", "Outward,Inward", "Inward,Outward"):
               sys.exit("modes must be Outward, Inward or Outward,Inward")
           if not re.fullmatch(r"[0-9]+( [0-9]+){0,19}|", e["IDS"]):
               sys.exit("ids must be at most 20 numbers separated by single spaces")
+          if e["SAMPLE_CSV"]:
+              if e["SAMPLE_CSV"].startswith("/") or ".." in e["SAMPLE_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["SAMPLE_CSV"]):
+                  sys.exit("sample_csv must be a safe repo-relative .csv path")
+          if e["STRATA"] and not re.fullmatch(r"[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*", e["STRATA"]):
+              sys.exit("strata must be comma separated identifiers")
           shards = list(range(int(e["SHARDS"])))
           if e["ONLY_SHARDS"]:
               if not re.fullmatch(r"[0-9]{1,2}(,[0-9]{1,2})*", e["ONLY_SHARDS"]):
@@ -114,6 +151,19 @@ jobs:
         run: |
           dotnet build benchmarks/MeshOffsetThingi/MeshOffsetThingi.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Run procedural canaries
+        if: ${{ inputs.run_canary }}
+        env:
+          REFINE: ${{ inputs.refine }}
+          FALLBACK: ${{ inputs.fallback }}
+          COARSER: ${{ inputs.coarser }}
+        run: |
+          set -o pipefail
+          EXTRA=""
+          [ "$REFINE" = "true" ] && EXTRA="$EXTRA --refine"
+          [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
+          [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
+          dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --canary $EXTRA | tee canary.jsonl
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -123,21 +173,35 @@ jobs:
           FRACTIONS: ${{ inputs.fractions }}
           MODES: ${{ inputs.modes }}
           IDS: ${{ inputs.ids }}
+          SAMPLE_CSV: ${{ inputs.sample_csv }}
+          STRATA: ${{ inputs.strata }}
         run: |
           S=benchmarks/MeshOffsetThingi/thingi_sdf_offset.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --sample-csv "$SAMPLE_CSV" --strata "$STRATA" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          REFINE: ${{ inputs.refine }}
+          FALLBACK: ${{ inputs.fallback }}
+          COARSER: ${{ inputs.coarser }}
+          NO_REF: ${{ inputs.no_ref }}
+          REPAIR_FIRST: ${{ inputs.repair_first }}
         run: |
-          python3 -I benchmarks/MeshOffsetThingi/thingi_sdf_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+          EXTRA=""
+          [ "$REFINE" = "true" ] && EXTRA="$EXTRA --refine"
+          [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
+          [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
+          [ "$NO_REF" = "true" ] && EXTRA="$EXTRA --no-ref"
+          [ "$REPAIR_FIRST" = "true" ] && EXTRA="$EXTRA --repair-first"
+          python3 -I benchmarks/MeshOffsetThingi/thingi_sdf_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra "$EXTRA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: rows-${{ matrix.shard }}
           path: |
             rows-${{ matrix.shard }}.jsonl
+            canary.jsonl
             lib_sha.txt
 
   report:
