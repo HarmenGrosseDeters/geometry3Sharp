@@ -468,50 +468,58 @@ namespace MinkowskiConvolutionSpike
                     }
                 }
 
-                // Resolve coplanar overlaps per exact PlaneKey into a non-overlapping triangle soup.
-                // ExactMeshArrangement welds identical exact positions automatically.
+                // Resolve coplanar overlaps per exact PlaneKey into a non-overlapping exact rational triangle soup.
                 res.PlaneGroups = outPlanes.Count;
-                var supMesh = new DMesh3();
+                var supVerts = new List<ExactPoint3>();
+                var supTris = new List<Index3i>();
+                var supVertMap = new Dictionary<ExactPoint3, int>();
+                int AddSupVert(ExactPoint3 ep)
+                {
+                    if (!supVertMap.TryGetValue(ep, out int id)) {
+                        id = supVerts.Count;
+                        supVerts.Add(ep);
+                        supVertMap[ep] = id;
+                    }
+                    return id;
+                }
+                void EmitSupTri(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c)
+                {
+                    int ia = AddSupVert(a);
+                    int ib = AddSupVert(b);
+                    int ic = AddSupVert(c);
+                    if (ia != ib && ib != ic && ic != ia)
+                        supTris.Add(new Index3i(ia, ib, ic));
+                }
                 foreach (var kv in outPlanes) {
                     if (!kv.Value.hasOverlap) {
                         List<Int3[]> polys = kv.Value.polys;
                         for (int i = 0; i < polys.Count; ++i) {
                             Int3[] p = polys[i];
-                            Vector3d v0 = new Vector3d(
-                                ExactPoint3.ToDouble(p[0].X, BigInteger.One, eMin),
-                                ExactPoint3.ToDouble(p[0].Y, BigInteger.One, eMin),
-                                ExactPoint3.ToDouble(p[0].Z, BigInteger.One, eMin));
+                            ExactPoint3 v0 = ExactPoint3.FromInteger(p[0].X, p[0].Y, p[0].Z);
                             for (int k = 1; k < p.Length - 1; ++k) {
-                                int a = supMesh.AppendVertex(v0);
-                                int b = supMesh.AppendVertex(new Vector3d(
-                                    ExactPoint3.ToDouble(p[k].X, BigInteger.One, eMin),
-                                    ExactPoint3.ToDouble(p[k].Y, BigInteger.One, eMin),
-                                    ExactPoint3.ToDouble(p[k].Z, BigInteger.One, eMin)));
-                                int cc = supMesh.AppendVertex(new Vector3d(
-                                    ExactPoint3.ToDouble(p[k + 1].X, BigInteger.One, eMin),
-                                    ExactPoint3.ToDouble(p[k + 1].Y, BigInteger.One, eMin),
-                                    ExactPoint3.ToDouble(p[k + 1].Z, BigInteger.One, eMin)));
-                                supMesh.AppendTriangle(a, b, cc);
+                                EmitSupTri(v0,
+                                    ExactPoint3.FromInteger(p[k].X, p[k].Y, p[k].Z),
+                                    ExactPoint3.FromInteger(p[k + 1].X, p[k + 1].Y, p[k + 1].Z));
                             }
                         }
                     } else {
-                        PlanarUnion2D.EmitUnionTriangles(kv.Key, kv.Value.polys, eMin, supMesh, out bool fellBack);
+                        PlanarUnion2D.EmitUnionTriangles(kv.Key, kv.Value.polys, EmitSupTri, out bool fellBack);
                         if (fellBack) res.PlaneFallbackCount++;
                     }
                 }
-                res.SupersetTris = supMesh.TriangleCount;
+                res.SupersetTris = supTris.Count;
                 res.ConvMs = sw.ElapsedMilliseconds;
                 sw.Restart();
 
-                if (supMesh.TriangleCount == 0) {
+                if (supTris.Count == 0) {
                     res.Status = "Success";
                     res.Clean = "empty";
                     res.TotalMs = swTot.ElapsedMilliseconds;
                     return res;
                 }
 
-                // 3. Single ExactMeshArrangement (SelfIntersections = true, RegionClipping = false) via reflection (no library/csproj edit).
-                RunSelfArrangement(supMesh, out int arrOutputCount, out List<Index3i> arrMeshTris, out List<Vector3d> arrVerts, out List<ExactPoint3> arrExactPts);
+                // 3. Single ExactMeshArrangement (SelfIntersections = true, RegionClipping = false) with exact rational inputs via reflection.
+                RunSelfArrangement(supVerts.ToArray(), supTris.ToArray(), eMin, out int arrOutputCount, out List<Index3i> arrMeshTris, out List<Vector3d> arrVerts, out List<ExactPoint3> arrExactPts);
                 res.ArrOutputTris = arrOutputCount;
                 res.DedupTris = arrMeshTris.Count;
                 res.ArrMs = sw.ElapsedMilliseconds;
@@ -943,20 +951,35 @@ namespace MinkowskiConvolutionSpike
         }
 
         static readonly Type ArrType = typeof(ExactPoint3).Assembly.GetType("g3.ExactMeshArrangement", throwOnError: true);
+        static readonly Type RationalMeshType = ArrType.GetNestedType("RationalMesh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        static readonly Type RationalMeshListType = typeof(List<>).MakeGenericType(RationalMeshType);
+        static readonly System.Reflection.ConstructorInfo RationalMeshCtor = RationalMeshType.GetConstructor(new[] { typeof(ExactPoint3[]), typeof(Index3i[]), typeof(int) });
+        static readonly System.Reflection.ConstructorInfo ArrRationalCtor = ArrType.GetConstructor(
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance,
+            null,
+            new[] { typeof(List<DMesh3>), RationalMeshListType },
+            null);
         static readonly System.Reflection.FieldInfo ArrSelfIntField = ArrType.GetField("SelfIntersections", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
         static readonly System.Reflection.FieldInfo ArrRegionClipField = ArrType.GetField("RegionClipping", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         static readonly System.Reflection.FieldInfo ArrOutputField = ArrType.GetField("Output", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
         static readonly System.Reflection.FieldInfo ArrTrianglesField = ArrType.GetField("Triangles", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
         static readonly System.Reflection.MethodInfo ArrComputeMethod = ArrType.GetMethod("Compute", Type.EmptyTypes);
+        static readonly System.Reflection.FieldInfo ArrStoppedField = ArrType.GetField("Stopped", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         static readonly System.Reflection.MethodInfo ArrExactMethod = ArrType.GetMethod("Exact", new[] { typeof(int) });
         static readonly System.Reflection.MethodInfo ArrToInputVecMethod = ArrType.GetMethod("ToInputVector", new[] { typeof(ExactPoint3) });
 
-        static void RunSelfArrangement(DMesh3 supMesh, out int outputCount, out List<Index3i> dedupTris, out List<Vector3d> verts, out List<ExactPoint3> exactPts)
+        static void RunSelfArrangement(ExactPoint3[] supVerts, Index3i[] supTris, int scaleExp, out int outputCount, out List<Index3i> dedupTris, out List<Vector3d> verts, out List<ExactPoint3> exactPts)
         {
-            object arr = Activator.CreateInstance(ArrType, new List<DMesh3> { supMesh });
+            object rm = RationalMeshCtor.Invoke(new object[] { supVerts, supTris, scaleExp });
+            var rmList = (System.Collections.IList)Activator.CreateInstance(RationalMeshListType);
+            rmList.Add(rm);
+            object arr = ArrRationalCtor.Invoke(new object[] { new List<DMesh3>(), rmList });
             ArrSelfIntField?.SetValue(arr, true);
             ArrRegionClipField?.SetValue(arr, false);
             ArrComputeMethod.Invoke(arr, null);
+            object stopped = ArrStoppedField?.GetValue(arr);
+            if (stopped != null && Convert.ToInt32(stopped) != 0)
+                throw new InvalidOperationException($"ExactMeshArrangement stopped early: {stopped}");
 
             // Cache InputTriangle metadata once for exact coplanar representative filtering (matches ExactMeshBoolean.coplanar_stack).
             object triList = ArrTrianglesField.GetValue(arr);

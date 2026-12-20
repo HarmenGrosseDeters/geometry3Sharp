@@ -1,7 +1,7 @@
 # 3D Reduced-Convolution Minkowski Sum Spike
 
-Status: **spike (bench/docs-only, zero library edits)** — branch `g3/minkowski-reduced-convolution-spike` from `3daa32c2`, pre-registered on [issue #3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077#issuecomment-7879551480).  
-Verdict (Round 2): **stopped, cause understood** — Round 2 resolved the coplanar `FG-VC` blowup conceptually (`PlanarUnion2D` with `fb=0` hit `14/14` Success in **`0.85 s` median, `12.9×` faster than Path 2b**) and lifted Suite 1 from `5/14` → **`10/14` clean** (with `1601406.stl`, 14,802 tris, **clean in `78.9 s`** vs Path 2b timeout `> 90 s`), `tet` **`7.32×`**, `ico` **`8.27×`**, `129918.stl` **`30.8×`**, and `852088.stl` **`10.0×`**. It still misses the pre-registered library-merge bars on `cube` 2 % (`10/14` clean, `2` timeouts, `8.16 s` completed median = `1.35×` vs Path 2b, `2/720` mem mismatches) because `ExactMeshArrangement` only accepts `double` `DMesh3` inputs (forcing dirty-polygon peeling of non-integer rational Cyrus-Beck vertices) and because strict `localMax` `VG-FC` skips saddle facets on `0.001`-rad concave creases (`105338.stl` `tet`/`ico`).
+Status: **Tier-L `ExactMeshArrangement` rational-input hook + bench/docs spike (Round 3)** — branch `g3/minkowski-reduced-convolution-spike` from `3daa32c2`, pre-registered on [issue #3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077#issuecomment-7879551480).  
+Verdict (Round 3): **rational-input hook fixes the Round 2 blocker** — adding an `internal` pre-`Compute()` `RationalMesh` hook to `mesh_ops/ExactMeshArrangement.cs` (zero public API change, zero change to `DMesh3` paths) let us remove dirty-polygon peeling from `PlanarUnion2D.cs` completely. Across all 32 runs (6 canaries + 26 Thingi10K runs), Round 3 achieved **`32/32` Success (0 timeouts)**, **`bE = 0` and `fb = 0` on all 32/32**, **`0/1,917` membership mismatches**, Suite 1 median **`1.89 s` (`5.82×` vs Path 2b `10.99 s`, `4.32×` vs Round 2 `8.16 s`, max `3.43 s`)**, **`4/4` clean on `tet` (`0.77 s`, `8.30×`)** and **`4/4` clean on `ico` (`0.94 s`, `8.45×`)**, and **`1601406.stl` (14,802 tris) clean in `34.56 s`** (`arr = 1.83 s`, down from `78.86 s`). Reduced convolution itself remains bench-only in `benchmarks/MinkowskiConvolutionSpike/`.
 
 No GPL/LGPL/CGAL code was opened or read; implemented from published papers only.
 
@@ -17,76 +17,72 @@ No GPL/LGPL/CGAL code was opened or read; implemented from published papers only
 
 ---
 
-## 2. Algorithm Evaluated (`benchmarks/MinkowskiConvolutionSpike/`)
+## 2. Algorithm Evaluated (`benchmarks/MinkowskiConvolutionSpike/` + `ExactMeshArrangement.RationalMesh`)
 
 Given a closed outward-oriented general solid $G$ and a strictly convex tool $C$ (verified and decomposed via `ConvexHull3.IsClosedMeshConvex`):
 
 1. **Shared exact $2^{e_{\min}}$ integer grid** (`BigInteger` coordinates via `ExactPoint3.Decompose`).
 2. **Exact reduced-convolution boundary superset $\mathcal{S}$ grouped by exact `PlaneKey`:**
-   - **`FG-VC` (Round 2 boundary-edge decomposition):** group triangles of $G$ by exact outward `PlaneKey` into coplanar regions $R$. When $|S_t| = 1$, emit $R + v^*$; when $|S_t| \ge 2$, pick $s_0 \in S_t$, emit $R + s_0$, extract boundary directed edges $\partial R$ (1-for-1 opposite cancellation), and emit the exact 2D convex hull of $e + S_t$ for each $e \in \partial R$.
-   - **`VG-FC` (Round 2 redundant skip):** for each merged convex facet $q \in F_C$ (normal $n_q$) and vertex $v \in V_G$, skip $v$ if an incident triangle of $G$ already has primitive outward normal $\text{PrimDir}(n_q)$; otherwise emit $v + q$ iff $\forall u \in N_G(v),\ (u - v) \cdot n_q \le 0$.
+   - **`FG-VC` (boundary-edge decomposition):** group triangles of $G$ by exact outward `PlaneKey` into coplanar regions $R$. When $|S_t| = 1$, emit $R + v^*$; when $|S_t| \ge 2$, pick $s_0 \in S_t$, emit $R + s_0$, extract boundary directed edges $\partial R$ (1-for-1 opposite cancellation), and emit the exact 2D convex hull of $e + S_t$ for each $e \in \partial R$.
+   - **`VG-FC` (redundant skip):** for each merged convex facet $q \in F_C$ (normal $n_q$) and vertex $v \in V_G$, skip $v$ if an incident triangle of $G$ already has primitive outward normal $\text{PrimDir}(n_q)$; otherwise emit $v + q$ iff $\forall u \in N_G(v),\ (u - v) \cdot n_q \le 0$.
    - **`EG-EC`:** for each strictly convex edge $e_G = (v_1, v_2)$ of $G$ and edge $e_C = (c_1, c_2)$ of $C$, emit the parallelogram $(v_1+c_1, v_2+c_1, v_2+c_2, v_1+c_2)$ when $\pm((v_2-v_1) \times (c_2-c_1))$ lies in both closed positive normal cones.
-3. **Exact 2D Cyrus-Beck planar union per `PlaneKey` (`PlanarUnion2D.cs`, Round 2):**
+3. **Single-pass exact 2D Cyrus-Beck planar union per `PlaneKey` (`PlanarUnion2D.cs`, Round 3):**
    - 1-for-1 opposite-edge cancellation, `MinU` sweep-and-prune overlap search, exact rational Cyrus-Beck edge clipping, loop stitching (sharpest left turn at pinched vertices), collinear simplification, hole bridging, and exact 2D ear triangulation.
-   - **Single-side dirty-polygon peeling (max 3 rounds):** because `ExactMeshArrangement` only accepts `double` `DMesh3` vertices, rounding a non-integer rational Cyrus-Beck intersection (`ep.W > 1`) can shift it ~0.5 ulp off adjacent 3D edges and leak cells (`89518.stl`: `Vol` `47,922` → `0.183`, restored immediately when the `5` non-integer vertices across `4/1,635` planes were skipped). Dirty peeling emits only `e.Owner` polygons with non-exact-in-double clipped endpoints as original outward fans so cancelled interior $R + s_0$ triangles are never disturbed.
-4. **Single `ExactMeshArrangement`** (`SelfIntersections = true`, `RegionClipping = false`, invoked via reflection so zero library or `.csproj` edits are made) with exact `coplanar_stack` representative filtering and `UndirectedTriKey` dedup.
-5. **Manifold patch grouping + iterative dangling-patch pruning (Round 2):** iteratively remove patches touching degree-1 active edges (aborted if $> 75\,\%$ of triangles would be removed) so interior concave flaps cannot merge interior and exterior cells.
-6. **Exact 3D cell-graph classification (Round 2):** Union-Find over $2P$ patch-sides ordered cyclically around every seam edge using exact `ExactPoint3` `Orient3d` and half-plane dot predicates; classify each cell once at its maximum-clearance interior sample point (ray-bounded, unbounded exterior short-circuit when `arrBoundaryEdges == 0`). Self-merged patches (`posRoot == negRoot`) fall back to direct two-sided ray-bounded membership sampling.
+   - **No dirty-polygon peeling and no `double` rounding:** non-overlapping planes emit `ExactPoint3.FromInteger` directly; overlapping planes emit exact `Reconstruct3D` `ExactPoint3` vertices directly into a shared rational triangle soup on the `eMin` grid.
+4. **Single `ExactMeshArrangement` with exact `RationalMesh` inputs (`mesh_ops/ExactMeshArrangement.cs`, Tier L):**
+   - Additive `internal readonly struct RationalMesh(ExactPoint3[] vertices, Index3i[] triangles, int scaleExp)` and `internal ExactMeshArrangement(List<DMesh3> meshes, List<RationalMesh> rationalMeshes)` (invoked from the spike via reflection with `SelfIntersections = true`, `RegionClipping = false`; zero `.csproj` or public API changes).
+   - When `RationalMeshes` is null/empty, every existing `DMesh3` path is untouched bit-for-bit.
+   - When rational inputs are present: validates `W > 0`, non-null arrays, and in-range indices; unifies `ScaleExp` across `DMesh3` and `RationalMesh` inputs; welds coincident exact `ExactPoint3` vertices across meshes; checks degeneracy via exact homogeneous cross product; computes exact homogeneous `compute_planes()` and `edge_plane()` with GCD reduction and overflow-safe `PlaneApprox` scaling; supports `W > 1` origins in `LocalPoints.Get()` via exact `BigInteger` subtraction rounded once; pads rational BVH boxes by 2 IEEE-754 ULPs outward; uses filtered+exact `point_side_of_triangle()` (guarded against `Infinity` overflow in `plane_value`) in `separated()`, `one_side_except_shared()`, `touch_only()`, and `intersect()`; disables double-only accelerators (`RegionClipping`, `LinearCoplanarPairs`, `OutlierBoxPartition`, hub-star join, `apart_on_the_line`).
+5. **Manifold patch grouping + iterative dangling-patch pruning + exact 3D cell-graph classification:** Union-Find over $2P$ patch-sides ordered cyclically around every seam edge using exact `ExactPoint3` `Orient3d` and half-plane dot predicates; classify each cell once at its maximum-clearance interior sample point (ray-bounded, unbounded exterior short-circuit when `arrBoundaryEdges == 0`).
 
 ---
 
-## 3. Measured Comparison: Round 1 vs Round 2 vs PR #3080 Path 2b (`tree8`)
+## 3. Measured Comparison: Round 1 vs Round 2 (peeled) vs Round 3 (exact-rational) vs PR #3080 Path 2b
 
 All spike runs: `Release`, `net10.0`. PR #3080 Path 2b baseline values come from `benchmarks/MinkowskiSumBenchmark/README.md` on PR #3080 (same Thingi10K models, `cube`/`tet`/`ico` at 2 % diagonal, same `SupErr` and 60-sample `Mem` oracles).
 
 ### 3.1 Procedural Canaries (`--canaries-only`, `Release`, `net10.0`)
 
-| Canary | TrisG | ExpectedVol | Round 1 Superset / `ms` | Round 2 Superset / `ms` | Path 2b `ms` | Round 2 Clean / `bE` | RelVolErr | SupErr | Mem |
-|---|---:|---:|---:|---:|---:|---|---:|---:|---|
-| `cube+cube` | 12 | `8` | `100` / `208` | **`12`** / `178` | `173` | clean / `0` | `0.00E+00` | `0.00E+00` | `0/60` |
-| `lshape+cube` | 24 | `5.078125` | `297` / `170` | **`20`** / **`33`** | `374` | clean / `0` | `0.00E+00` | `4.44E-16` | `0/60` |
-| `hollowbox+smallcube` | 24 | `87.75` | `264` / `150` | **`72`** / **`82`** | n/a | clean / `0` | `0.00E+00` | `8.88E-16` | `0/60` |
-| `hollowbox+largecube` | 24 | `343` | `264` / `116` | **`36`** / **`29`** | n/a | clean / `0` | `0.00E+00` | `1.78E-15` | `0/60` |
-| `sphere300+cube` (5 %, `CubeMapping`) | 300 | n/a | `734` / `286` | **`300`** / **`110`** | `1,362` | clean / `0` | — | `2.22E-16` | `0/60` |
-| `sphere300+ico12` (5 %, `CubeMapping`) | 300 | n/a | `626` / `290` | **`524`** / **`235`** | `2,533` | clean / `0` | — | `4.44E-16` | `0/60` |
-
-Note: across the 5 canary preambles in the Round 2 suite run, `sphere300+cube` ranged `105–215 ms` and `sphere300+ico12` ranged `234–515 ms`; all `6/6` canaries had `fb = 0`, `bE = 0`, exact volume, and `0/360` mem mismatches.
+| Canary | TrisG | ExpectedVol | Round 1 Sup / `ms` | Round 2 Sup / `ms` | Round 3 Sup / `ms` | Path 2b `ms` | Round 3 Clean / `bE` / `fb` | RelVolErr | SupErr | Mem |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|
+| `cube+cube` | 12 | `8` | `100` / `208` | `12` / `178` | **`12`** / `258` | `173` | clean / `0` / `0` | `0.00E+00` | `0.00E+00` | `0/60` |
+| `lshape+cube` | 24 | `5.078125` | `297` / `170` | `20` / `33` | **`20`** / **`24`** | `374` | clean / `0` / `0` | `0.00E+00` | `4.44E-16` | `0/60` |
+| `hollowbox+smallcube` | 24 | `87.75` | `264` / `150` | `72` / `82` | **`72`** / `137` | n/a | clean / `0` / `0` | `0.00E+00` | `8.88E-16` | `0/60` |
+| `hollowbox+largecube` | 24 | `343` | `264` / `116` | `36` / `29` | **`36`** / `55` | n/a | clean / `0` / `0` | `0.00E+00` | `1.78E-15` | `0/60` |
+| `sphere300+cube` (5 %, `CubeMapping`) | 300 | n/a | `734` / `286` | `300` / `110` | **`300`** / `147` | `1,362` | clean / `0` / `0` | — | `2.22E-16` | `0/60` |
+| `sphere300+ico12` (5 %, `CubeMapping`) | 300 | n/a | `626` / `290` | `524` / `235` | **`476`** / `367` | `2,533` | clean / `0` / `0` | — | `4.44E-16` | `0/60` |
 
 ### 3.2 Real-Data Suites (Thingi10K, local `<thingi10k-dir>`, `Release`, `net10.0`)
 
-| Suite | Round 1 OK / Clean / Med | Round 2 OK / Clean / Med | Path 2b OK / Clean / Med | Round 2 vs Path 2b | Round 2 Mem |
+| Suite | Round 2 (peeled) OK / Clean / Med | Round 3 (exact-rational) OK / Clean / Med | Path 2b OK / Clean / Med | Round 3 vs Path 2b | Round 3 Mem |
 |---|---|---|---|---:|---|
-| `cube` 2 %, 14 models `<= 2,500` tris (`60 s`) | `7/14` / `5/14` / `23.58 s` | `12/14` / `10/14` / **`8.16 s`** | `14/14` / `14/14` / `10.99 s` | `1.35×` (completed 12) | `2/720` |
-| `tet` 2 %, 4 models `<= 1,160` tris (`60 s`) | `4/4` / `3/4` / `2.05 s` | `4/4` / `3/4` / **`0.87 s`** | `4/4` / `4/4` / `6.39 s` | **`7.32×`** | `0/240` |
-| `ico` 2 %, 4 models `<= 1,160` tris (`60 s`) | `4/4` / `3/4` / `1.89 s` | `4/4` / `3/4` / **`0.96 s`** | `4/4` / `4/4` / `7.93 s` | **`8.27×`** | `0/239` |
-| `112230.stl` (`2,692` tris, `cube` 2 %) | Timeout `> 45 s` | `1/1` / `0/1` / `50.32 s` (`bE=0`, `Vol=44,883`) | `1/1` / `1/1` / `18.88 s` | `0.38×` | `0/60` |
-| `129918.stl` (`3,536` tris, curved, `cube` 2 %) | `1/1` / `1/1` / `1.52 s` | `1/1` / `1/1` / **`0.65 s`** | `1/1` / `1/1` / `19.97 s` | **`30.8×`** | `0/60` |
-| `852088.stl` (`5,434` tris, `cube` 2 %) | `1/1` / `1/1` / `43.73 s` | `1/1` / `1/1` / **`3.04 s`** | `1/1` / `1/1` / `30.45 s` | **`10.0×`** | `0/60` |
-| `1601406.stl` (`14,802` tris, `cube` 2 %, `90 s`) | Timeout `> 45 s` | `1/1` / **`1/1`** / **`78.86 s`** (`bE=0`) | `0/1` / — / Timeout `> 90 s` | **completes clean** | `0/58` |
+| `cube` 2 %, 14 models `<= 2,500` tris (`60 s`) | `12/14` / `10/14` / `8.16 s` | **`14/14`** / **`12/14`** / **`1.89 s`** (max `3.43 s`) | `14/14` / `14/14` / `10.99 s` | **`5.82×`** (`4.32×` vs R2) | **`0/840`** |
+| `tet` 2 %, 4 models `<= 1,160` tris (`60 s`) | `4/4` / `3/4` / `0.87 s` | **`4/4`** / **`4/4`** / **`0.77 s`** (max `1.10 s`) | `4/4` / `4/4` / `6.39 s` | **`8.30×`** | **`0/240`** |
+| `ico` 2 %, 4 models `<= 1,160` tris (`60 s`) | `4/4` / `3/4` / `0.96 s` | **`4/4`** / **`4/4`** / **`0.94 s`** (max `1.12 s`) | `4/4` / `4/4` / `7.93 s` | **`8.45×`** | **`0/239`** |
+| `112230.stl` (`2,692` tris, `cube` 2 %) | `1/1` / `0/1` / `50.32 s` | `1/1` / `0/1` / **`5.98 s`** (`bE=0`, `dropped=17`) | `1/1` / `1/1` / `18.88 s` | **`3.16×`** (`8.41×` vs R2) | **`0/60`** |
+| `129918.stl` (`3,536` tris, curved, `cube` 2 %) | `1/1` / `1/1` / `0.65 s` | `1/1` / **`1/1`** / **`0.69 s`** | `1/1` / `1/1` / `19.97 s` | **`28.9×`** | **`0/60`** |
+| `852088.stl` (`5,434` tris, `cube` 2 %) | `1/1` / `1/1` / `3.04 s` | `1/1` / **`1/1`** / **`1.13 s`** | `1/1` / `1/1` / `30.45 s` | **`27.1×`** | **`0/60`** |
+| `1601406.stl` (`14,802` tris, `cube` 2 %, `90 s`) | `1/1` / `1/1` / `78.86 s` | `1/1` / **`1/1`** / **`34.56 s`** (`arr=1.83 s`, `cls=31.16 s`) | `0/1` / — / Timeout `> 90 s` | **completes clean** (`2.28×` vs R2) | **`0/58`** |
 
-For diagnostic comparison (before dirty-polygon peeling, where `PlanarUnion2D` rounded `ep.W > 1` vertices directly to `double` with `fb = 0`), Suite 1 ran **`14/14` Success in `0.85 s` median (`12.9×` faster than Path 2b, max `2.09 s`)** and `1601406.stl` ran in **`17.80 s`** — proving the remaining runtime gap is caused by the `double`-only `ExactMeshArrangement` input boundary, not by the reduced-convolution algorithm itself.
-
-Full per-model tables and diagnostic ablations are in [benchmarks/MinkowskiConvolutionSpike/README.md](../../benchmarks/MinkowskiConvolutionSpike/README.md).
+Full per-model tables (including Round 1 and Round 2 baselines) are in [benchmarks/MinkowskiConvolutionSpike/README.md](../../benchmarks/MinkowskiConvolutionSpike/README.md).
 
 ---
 
 ## 4. Verdict Against Pre-Registration (`#3077`)
 
-| Criterion | Bar | Round 1 | Round 2 (final) | Result |
+| Criterion | Bar | Round 2 (peeled) | Round 3 (exact-rational) | Result |
 | --- | --- | --- | --- | --- |
-| 6 procedural canaries | all clean, exact vol, `0` mem | `6/6` clean, `0/360` mem | `6/6` clean, `bE=0`, `0/360` mem | **PASS** |
-| Arrangement triangle reduction | `>= 5×` fewer tris entering | `ArrOut` exploded to `1.20M` | `105338` `79k`, `107068` `5.2k`, `852088` `72.7k`; peeled CAD faces still spike (`892k` on `40614`) | **MIXED** |
-| `<= 2,500` tris (`cube` 2 %) median speedup | `>= 3×` (kill `< 2.0×`) | `7/14` Timeout; `23.58 s` | `12/14` Success, `2` Timeout; completed median `8.16 s` (`1.35×` vs Path 2b `10.99 s`) | **KILL** |
-| `129918` / `852088` / `1601406` | `< 5 s` / `< 8 s` / `< 20 s` | `1.52 s` / `43.73 s` / Timeout | **`0.65 s`** (pass) / **`3.04 s`** (pass) / `78.86 s` (fail, clean) | **PARTIAL** |
-| Cleanliness & membership (`<= 2,500`, `cube`) | `100 %` clean, `0` mem | `5/14` clean, `1/420` mem | `10/14` clean, `2/720` mem (`196194`, `904481`) | **FAIL** |
-
-**Verdict: stopped, cause understood.** Do **not** merge reduced convolution into library code in its current bench-only form.
+| 6 procedural canaries | all clean, exact vol, `0` mem | `6/6` clean, `bE=0`, `0/360` mem | **`6/6` clean, `bE=0`, `fb=0`, `0/360` mem** | **PASS** |
+| Arrangement triangle reduction | `>= 5×` fewer tris entering | peeled CAD spiked (`40614`: `892k`, `44058`: `728k`) | **`40614`: `4,665`, `44058`: `5,352`, `1601406`: `130k`** | **PASS** |
+| `<= 2,500` tris (`cube` 2 %) median speedup | `>= 3×` (kill `< 2.0×`) | `12/14` OK, `8.16 s` (`1.35×`) | **`14/14` OK, `1.89 s` (`5.82×` vs Path 2b)** | **PASS** |
+| `129918` / `852088` / `1601406` | `< 5 s` / `< 8 s` / `< 20 s` | `0.65 s` / `3.04 s` / `78.86 s` | **`0.69 s`** / **`1.13 s`** / `34.56 s` (`clean`, `cls=31.16 s`) | **PARTIAL** |
+| Cleanliness & membership (`<= 2,500`, `cube`) | `100 %` clean, `0` mem | `10/14` clean, `2/720` mem | **`12/14` clean, `bE=0`, `fb=0`, `0/840` mem** | **PARTIAL** |
+| Alternate tools (`tet`, `ico` 2 %) | clean, fast | `3/4` clean each | **`4/4` clean each** (`0.77 s` / `0.94 s`, `0` mem) | **PASS** |
 
 ---
 
-## 5. Root Causes & Re-Openable Leads
+## 5. Tier-L Verification & Remaining Weakest Point
 
-1. **Exact-rational input boundary (biggest lever: `8.16 s` → `0.85 s` = `9.6×`):** `ExactMeshArrangement` only accepts `double` `DMesh3` meshes before `Compute()`. Round 2 proved on `89518.stl` that just `5` rounded Cyrus-Beck vertices (`ep.W > 1`) across `4/1,635` planes caused shell cracks (`Vol` `47,922` → `0.183`, restored to `clean` when skipped). Adding an `AddRationalInput` / pre-`Compute` exact-vertex path in `ExactMeshArrangement` removes dirty-polygon peeling completely and unlocks the measured `0.85 s` median (`12.9×` vs Path 2b) and `17.8 s` on `1601406.stl` (14,802 tris).
-2. **Saddle-vertex `VG-FC` facets (`105338.stl` `tet`/`ico`):** strict `localMax` rejected `(±1.25, -11.655, 4.002)` because a `0.001`-rad concave crease gave exact `dG2 · nq = +1.48E-4 > 0`. Both `MINK_ALL_VG=1` and a broad `gVertHasReflexEdge` + `hasPosFace` heuristic fixed `105338.stl` (`tet` `clean`, `Vol = 4185.305541`; `ico` `clean`, `Vol = 3934.651447`; `0/60` mem), confirming the diagnosis, but the broad heuristic blew up `VG-FC` on CAD (`129892.stl`: `36` → `5,570`, `0.34 s` → `31.5 s`, `5` Suite 1 timeouts) and was reverted. A follow-up needs the exact vertex-normal-cone / positive-span test.
-3. **Non-manifold pinch edges & leaked shells (`112230`, `196194`, `904481`):** `112230.stl` had `bE = 0` and exact `0/60` mem after dangling-patch pruning yet `dropped = 17` (`NonManifoldID`), showing two filled cells kissing along a degree-4 edge that `DMesh3` cannot store without vertex duplication. `196194.stl` and `904481.stl` still retained `bE = 1,103 / 1,164` after pruning, leaking their outer shell (`selfMerged`), so mixing `UnionFind` cells with per-patch two-sided fallback created `dropped = 853 / 1,878` non-manifold edges.
-4. **Weakest point of this spike:** `PlanarUnion2D` runs on `double`-rounded grid inputs without an exact `ExactMeshArrangement` rational-vertex constructor, and `cellInSum` classification on `44058.stl` (`45.5 s`) / `1601406.stl` (`70.3 s`) dominates runtime once `ArrOut` grows into hundreds of thousands of triangles.
+1. **Unit tests & regression:** `ExactArrangementRationalInputTests` **10/10 PASS** (including proving `DMesh3` cracks on double-rounded `(1/5, 3/5, 0)` while `RationalMesh` stays closed/manifold with `bE=0`), existing `*Arrangement*` **273/273 PASS**, `G3D0001` determinism proof analyzer clean on both `netstandard2.0` and `net10.0`.
+2. **Hand-applied mutants (8/8 killed):** `M1` (drop `a.W` in rational `compute_planes`), `M2` (drop `p.W` in rational `edge_plane`), `M3` (omit 2-ULP outward `triangle_box` padding), `M4a` (flip float-filter sign in `point_side_of_triangle`), `M4b` (negate `p.D` in `ExactLimbSigns.PlaneSide`), `M5` (use `double` `Orient2d` degeneracy check in `input_triangle_rational`), `M6` (drop `ScaleExp` unification shift in `build_points`), `M7` (drop `o.W` scaling in `LocalPoints.Get` for `W > 1` origin).
+3. **Weakest point (Round 3):** Although every single run (`32/32`) now finishes with `bE = 0`, `fb = 0`, and **`0/1,917` membership mismatches**, 3 of the 26 real-data runs (`196194.stl`: `dropped=6, bEdges=10`; `904481.stl`: `dropped=187, bEdges=243`; `112230.stl`: `dropped=17, bEdges=17`; all `nmEdges=0`) still end `not closed` because the spike's `DMesh3` output assembly drops non-manifold pinch/sliver edges rather than duplicating vertices, and `cellInSum` classification still dominates `1601406.stl` (`31.16 s` of `34.56 s`, missing the `< 20 s` bar).

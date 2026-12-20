@@ -242,222 +242,179 @@ namespace MinkowskiConvolutionSpike
         /// <summary>
         /// Computes the exact 2D union of coplanar CCW convex polygons on <paramref name="plane"/> using
         /// exact rational Cyrus-Beck edge clipping, loop stitching, hole bridging, and ear triangulation.
-        /// Appends non-overlapping outward-oriented 3D triangles (double rounded once) to <paramref name="outMesh"/>.
+        /// Emits non-overlapping outward-oriented exact rational 3D triangles (no double rounding).
         /// </summary>
         public static void EmitUnionTriangles(
             PlaneKey plane,
             List<Int3[]> polys3D,
-            int scaleExp,
-            DMesh3 outMesh,
+            Action<ExactPoint3, ExactPoint3, ExactPoint3> emitTri,
             out bool fellBack)
         {
             fellBack = false;
             if (polys3D.Count == 0) return;
             if (polys3D.Count == 1) {
-                EmitFan(polys3D[0], scaleExp, outMesh);
+                EmitFan(polys3D[0], emitTri);
                 return;
             }
 
             GetPlaneAxes(plane.Dir, out int dropAxis, out int axU, out int axV, out bool flipOrient);
-            bool isAxisAlignedPlane = ((plane.Dir.X.IsZero ? 1 : 0) + (plane.Dir.Y.IsZero ? 1 : 0) + (plane.Dir.Z.IsZero ? 1 : 0)) == 2;
 
-            List<Int3[]> curInput3D = polys3D;
-            var outSegs = new List<OutSeg>();
-            var polys = new List<Poly2D>(curInput3D.Count);
-            var orig3D = new List<Int3[]>(curInput3D.Count);
-            var keptInput3D = new List<Int3[]>(curInput3D.Count);
-            var dirty = new HashSet<int>();
+            var polys = new List<Poly2D>(polys3D.Count);
+            var orig3D = new List<Int3[]>(polys3D.Count);
+            var keptInput3D = new List<Int3[]>(polys3D.Count);
+            int lastOrigIdx = -1;
+            for (int i = 0; i < polys3D.Count; ++i) {
+                Int3[] src = polys3D[i];
+                if (src.Length < 3) continue;
+                var pts2 = new Int2[src.Length];
+                var pts3 = new Int3[src.Length];
+                BigInteger minU = 0, maxU = 0, minV = 0, maxV = 0;
+                for (int k = 0; k < src.Length; ++k) {
+                    int sk = flipOrient ? (src.Length - 1 - k) : k;
+                    Int3 w = src[sk];
+                    pts3[k] = w;
+                    BigInteger u = w[axU], v = w[axV];
+                    pts2[k] = new Int2(u, v);
+                    if (k == 0) { minU = maxU = u; minV = maxV = v; }
+                    else {
+                        if (u < minU) minU = u; if (u > maxU) maxU = u;
+                        if (v < minV) minV = v; if (v > maxV) maxV = v;
+                    }
+                }
+                // Verify positive 2D signed area.
+                BigInteger a2 = 0;
+                for (int k = 0; k < pts2.Length; ++k)
+                    a2 += Cross2I(pts2[k], pts2[(k + 1) % pts2.Length]);
+                if (a2.IsZero) continue;
+                if (a2.Sign < 0) { Array.Reverse(pts2); Array.Reverse(pts3); }
+                polys.Add(new Poly2D { Pts = pts2, MinU = minU, MaxU = maxU, MinV = minV, MaxV = maxV });
+                orig3D.Add(pts3);
+                keptInput3D.Add(src);
+                lastOrigIdx = i;
+            }
+
+            if (polys.Count == 0) return;
+            if (polys.Count == 1) {
+                EmitFan(polys3D[lastOrigIdx], emitTri);
+                return;
+            }
+
+            // 1. One-for-one cancellation of exact opposite directed edges (eliminates interior triangulation seams immediately),
+            //    and deduplication of identical directed edges keeping the lowest polygon index.
+            var edgeBalance = new Dictionary<IntEdgeKey, List<EdgeItem>>(polys.Count * 4);
+            for (int pi = 0; pi < polys.Count; ++pi) {
+                Int2[] pts = polys[pi].Pts;
+                Int3[] w3 = orig3D[pi];
+                int m = pts.Length;
+                for (int k = 0; k < m; ++k) {
+                    int kn = (k + 1) % m;
+                    Int2 p0 = pts[k], p1 = pts[kn];
+                    if (p0.Equals(p1)) continue;
+                    var revKey = new IntEdgeKey(p1, p0);
+                    if (edgeBalance.TryGetValue(revKey, out var revList) && revList.Count > 0) {
+                        revList.RemoveAt(revList.Count - 1);
+                        if (revList.Count == 0) edgeBalance.Remove(revKey);
+                        continue;
+                    }
+                    var fwdKey = new IntEdgeKey(p0, p1);
+                    if (!edgeBalance.TryGetValue(fwdKey, out var fwdList)) {
+                        fwdList = new List<EdgeItem>(1);
+                        edgeBalance[fwdKey] = fwdList;
+                    }
+                    fwdList.Add(new EdgeItem {
+                        P0 = p0, P1 = p1, W0 = w3[k], W1 = w3[kn], Owner = pi,
+                        MinU = p0.U < p1.U ? p0.U : p1.U,
+                        MaxU = p0.U > p1.U ? p0.U : p1.U,
+                        MinV = p0.V < p1.V ? p0.V : p1.V,
+                        MaxV = p0.V > p1.V ? p0.V : p1.V
+                    });
+                }
+            }
+
+            // Keep smallest Owner for any duplicate identical directed edge.
+            var edges = new List<EdgeItem>(edgeBalance.Count);
+            foreach (var kv in edgeBalance) {
+                var lst = kv.Value;
+                EdgeItem best = lst[0];
+                for (int i = 1; i < lst.Count; ++i)
+                    if (lst[i].Owner < best.Owner) best = lst[i];
+                edges.Add(best);
+            }
+            if (edges.Count == 0) return;
+
+            // 2. Build spatial sort by MinU for fast overlapping-polygon lookup (sweep-and-prune).
+            var order = new int[polys.Count];
+            for (int i = 0; i < polys.Count; ++i) order[i] = i;
+            Array.Sort(order, (a, b) => {
+                int c = polys[a].MinU.CompareTo(polys[b].MinU);
+                return c != 0 ? c : a.CompareTo(b);
+            });
+            var prefixMaxU = new BigInteger[polys.Count];
+            BigInteger runMax = polys[order[0]].MaxU;
+            prefixMaxU[0] = runMax;
+            for (int i = 1; i < polys.Count; ++i) {
+                BigInteger mu = polys[order[i]].MaxU;
+                if (mu > runMax) runMax = mu;
+                prefixMaxU[i] = runMax;
+            }
+
+            // 3. Single-pass exact rational Cyrus-Beck clipping of each surviving edge against overlapping blocker polygons.
+            var outSegs = new List<OutSeg>(edges.Count);
             var intervals = new List<(Rat t0, Rat t1)>(8);
             var nextIntervals = new List<(Rat t0, Rat t1)>(8);
 
-            const int MaxPeelRounds = 3;
-            for (int round = 0; ; ++round) {
-                polys.Clear();
-                orig3D.Clear();
-                keptInput3D.Clear();
-                int lastOrigIdx = -1;
-                for (int i = 0; i < curInput3D.Count; ++i) {
-                    Int3[] src = curInput3D[i];
-                    if (src.Length < 3) continue;
-                    var pts2 = new Int2[src.Length];
-                    var pts3 = new Int3[src.Length];
-                    BigInteger minU = 0, maxU = 0, minV = 0, maxV = 0;
-                    for (int k = 0; k < src.Length; ++k) {
-                        int sk = flipOrient ? (src.Length - 1 - k) : k;
-                        Int3 w = src[sk];
-                        pts3[k] = w;
-                        BigInteger u = w[axU], v = w[axV];
-                        pts2[k] = new Int2(u, v);
-                        if (k == 0) { minU = maxU = u; minV = maxV = v; }
-                        else {
-                            if (u < minU) minU = u; if (u > maxU) maxU = u;
-                            if (v < minV) minV = v; if (v > maxV) maxV = v;
-                        }
-                    }
-                    // Verify positive 2D signed area.
-                    BigInteger a2 = 0;
-                    for (int k = 0; k < pts2.Length; ++k)
-                        a2 += Cross2I(pts2[k], pts2[(k + 1) % pts2.Length]);
-                    if (a2.IsZero) continue;
-                    if (a2.Sign < 0) { Array.Reverse(pts2); Array.Reverse(pts3); }
-                    polys.Add(new Poly2D { Pts = pts2, MinU = minU, MaxU = maxU, MinV = minV, MaxV = maxV });
-                    orig3D.Add(pts3);
-                    keptInput3D.Add(src);
-                    lastOrigIdx = i;
-                }
+            for (int ei = 0; ei < edges.Count; ++ei) {
+                EdgeItem e = edges[ei];
+                Int2 d = e.P1 - e.P0;
+                intervals.Clear();
+                intervals.Add((Rat.Zero, Rat.One));
 
-                if (polys.Count == 0) return;
-                if (polys.Count == 1) {
-                    EmitFan(curInput3D[lastOrigIdx], scaleExp, outMesh);
-                    return;
+                // Binary search upper end where MinU > e.MaxU.
+                int lo = 0, hi = order.Length;
+                while (lo < hi) {
+                    int mid = (lo + hi) >> 1;
+                    if (polys[order[mid]].MinU <= e.MaxU) lo = mid + 1;
+                    else hi = mid;
                 }
+                int scanEnd = lo;
 
-                // 1. One-for-one cancellation of exact opposite directed edges (eliminates interior triangulation seams immediately),
-                //    and deduplication of identical directed edges keeping the lowest polygon index.
-                var edgeBalance = new Dictionary<IntEdgeKey, List<EdgeItem>>(polys.Count * 4);
-                for (int pi = 0; pi < polys.Count; ++pi) {
-                    Int2[] pts = polys[pi].Pts;
-                    Int3[] w3 = orig3D[pi];
-                    int m = pts.Length;
-                    for (int k = 0; k < m; ++k) {
-                        int kn = (k + 1) % m;
-                        Int2 p0 = pts[k], p1 = pts[kn];
-                        if (p0.Equals(p1)) continue;
-                        var revKey = new IntEdgeKey(p1, p0);
-                        if (edgeBalance.TryGetValue(revKey, out var revList) && revList.Count > 0) {
-                            revList.RemoveAt(revList.Count - 1);
-                            if (revList.Count == 0) edgeBalance.Remove(revKey);
+                for (int oi = scanEnd - 1; oi >= 0; --oi) {
+                    if (prefixMaxU[oi] < e.MinU) break;
+                    int bi = order[oi];
+                    if (bi == e.Owner) continue;
+                    Poly2D qb = polys[bi];
+                    if (qb.MaxU < e.MinU || qb.MaxV < e.MinV || qb.MinV > e.MaxV) continue;
+
+                    if (ClipEdgeAgainstConvex(e.P0, d, qb.Pts, out Rat tEnter, out Rat tExit, out bool onBoundary, out bool sameDir)) {
+                        if (onBoundary && sameDir && bi > e.Owner)
                             continue;
-                        }
-                        var fwdKey = new IntEdgeKey(p0, p1);
-                        if (!edgeBalance.TryGetValue(fwdKey, out var fwdList)) {
-                            fwdList = new List<EdgeItem>(1);
-                            edgeBalance[fwdKey] = fwdList;
-                        }
-                        fwdList.Add(new EdgeItem {
-                            P0 = p0, P1 = p1, W0 = w3[k], W1 = w3[kn], Owner = pi,
-                            MinU = p0.U < p1.U ? p0.U : p1.U,
-                            MaxU = p0.U > p1.U ? p0.U : p1.U,
-                            MinV = p0.V < p1.V ? p0.V : p1.V,
-                            MaxV = p0.V > p1.V ? p0.V : p1.V
-                        });
-                    }
-                }
-
-                // Keep smallest Owner for any duplicate identical directed edge.
-                var edges = new List<EdgeItem>(edgeBalance.Count);
-                foreach (var kv in edgeBalance) {
-                    var lst = kv.Value;
-                    EdgeItem best = lst[0];
-                    for (int i = 1; i < lst.Count; ++i)
-                        if (lst[i].Owner < best.Owner) best = lst[i];
-                    edges.Add(best);
-                }
-                if (edges.Count == 0) return;
-
-                // 2. Build spatial sort by MinU for fast overlapping-polygon lookup (sweep-and-prune).
-                var order = new int[polys.Count];
-                for (int i = 0; i < polys.Count; ++i) order[i] = i;
-                Array.Sort(order, (a, b) => {
-                    int c = polys[a].MinU.CompareTo(polys[b].MinU);
-                    return c != 0 ? c : a.CompareTo(b);
-                });
-                var prefixMaxU = new BigInteger[polys.Count];
-                BigInteger runMax = polys[order[0]].MaxU;
-                prefixMaxU[0] = runMax;
-                for (int i = 1; i < polys.Count; ++i) {
-                    BigInteger mu = polys[order[i]].MaxU;
-                    if (mu > runMax) runMax = mu;
-                    prefixMaxU[i] = runMax;
-                }
-
-                // 3. Exact rational Cyrus-Beck clipping of each surviving edge against overlapping blocker polygons.
-                //    Only peel e.Owner on non-exact-in-double endpoints so cancelled interior R+s0 triangles are never disturbed.
-                outSegs.Clear();
-                outSegs.Capacity = Math.Max(outSegs.Capacity, edges.Count);
-                dirty.Clear();
-
-                for (int ei = 0; ei < edges.Count; ++ei) {
-                    EdgeItem e = edges[ei];
-                    Int2 d = e.P1 - e.P0;
-                    bool axisAlignedEdge = d.U.IsZero || d.V.IsZero;
-                    intervals.Clear();
-                    intervals.Add((Rat.Zero, Rat.One));
-
-                    // Binary search upper end where MinU > e.MaxU.
-                    int lo = 0, hi = order.Length;
-                    while (lo < hi) {
-                        int mid = (lo + hi) >> 1;
-                        if (polys[order[mid]].MinU <= e.MaxU) lo = mid + 1;
-                        else hi = mid;
-                    }
-                    int scanEnd = lo;
-
-                    for (int oi = scanEnd - 1; oi >= 0; --oi) {
-                        if (prefixMaxU[oi] < e.MinU) break;
-                        int bi = order[oi];
-                        if (bi == e.Owner) continue;
-                        Poly2D qb = polys[bi];
-                        if (qb.MaxU < e.MinU || qb.MaxV < e.MinV || qb.MinV > e.MaxV) continue;
-
-                        if (ClipEdgeAgainstConvex(e.P0, d, qb.Pts, out Rat tEnter, out Rat tExit, out bool onBoundary, out bool sameDir)) {
-                            if (onBoundary && sameDir && bi > e.Owner)
-                                continue;
-                            nextIntervals.Clear();
-                            for (int ii = 0; ii < intervals.Count; ++ii) {
-                                var iv = intervals[ii];
-                                if (tExit.CompareTo(iv.t0) <= 0 || tEnter.CompareTo(iv.t1) >= 0) {
-                                    nextIntervals.Add(iv);
-                                } else {
-                                    if (iv.t0.CompareTo(tEnter) < 0) nextIntervals.Add((iv.t0, tEnter));
-                                    if (tExit.CompareTo(iv.t1) < 0) nextIntervals.Add((tExit, iv.t1));
-                                }
+                        nextIntervals.Clear();
+                        for (int ii = 0; ii < intervals.Count; ++ii) {
+                            var iv = intervals[ii];
+                            if (tExit.CompareTo(iv.t0) <= 0 || tEnter.CompareTo(iv.t1) >= 0) {
+                                nextIntervals.Add(iv);
+                            } else {
+                                if (iv.t0.CompareTo(tEnter) < 0) nextIntervals.Add((iv.t0, tEnter));
+                                if (tExit.CompareTo(iv.t1) < 0) nextIntervals.Add((tExit, iv.t1));
                             }
-                            var tmp = intervals; intervals = nextIntervals; nextIntervals = tmp;
-                            if (intervals.Count == 0) break;
                         }
-                    }
-
-                    for (int ii = 0; ii < intervals.Count; ++ii) {
-                        var iv = intervals[ii];
-                        if (iv.t0.CompareTo(iv.t1) >= 0) continue;
-                        Rat2 pA = new Rat2(
-                            Rat.FromInt(e.P0.U) + Rat.FromInt(d.U) * iv.t0,
-                            Rat.FromInt(e.P0.V) + Rat.FromInt(d.V) * iv.t0);
-                        Rat2 pB = new Rat2(
-                            Rat.FromInt(e.P0.U) + Rat.FromInt(d.U) * iv.t1,
-                            Rat.FromInt(e.P0.V) + Rat.FromInt(d.V) * iv.t1);
-                        if (pA.Equals(pB)) continue;
-
-                        bool aExact = iv.t0.Equals(Rat.Zero) || iv.t0.Equals(Rat.One)
-                            || (isAxisAlignedPlane && axisAlignedEdge && pA.U.Den.IsOne && pA.V.Den.IsOne);
-                        bool bExact = iv.t1.Equals(Rat.Zero) || iv.t1.Equals(Rat.One)
-                            || (isAxisAlignedPlane && axisAlignedEdge && pB.U.Den.IsOne && pB.V.Den.IsOne);
-                        if (!aExact || !bExact)
-                            dirty.Add(e.Owner);
-                        outSegs.Add(new OutSeg(pA, pB));
+                        var tmp = intervals; intervals = nextIntervals; nextIntervals = tmp;
+                        if (intervals.Count == 0) break;
                     }
                 }
 
-                if (dirty.Count == 0) break;
-
-                if (round >= MaxPeelRounds) {
-                    fellBack = keptInput3D.Count > 16;
-                    EmitAllFans(keptInput3D, scaleExp, outMesh);
-                    return;
+                for (int ii = 0; ii < intervals.Count; ++ii) {
+                    var iv = intervals[ii];
+                    if (iv.t0.CompareTo(iv.t1) >= 0) continue;
+                    Rat2 pA = new Rat2(
+                        Rat.FromInt(e.P0.U) + Rat.FromInt(d.U) * iv.t0,
+                        Rat.FromInt(e.P0.V) + Rat.FromInt(d.V) * iv.t0);
+                    Rat2 pB = new Rat2(
+                        Rat.FromInt(e.P0.U) + Rat.FromInt(d.U) * iv.t1,
+                        Rat.FromInt(e.P0.V) + Rat.FromInt(d.V) * iv.t1);
+                    if (pA.Equals(pB)) continue;
+                    outSegs.Add(new OutSeg(pA, pB));
                 }
-
-                var nextPolys = new List<Int3[]>(keptInput3D.Count - dirty.Count);
-                for (int pi = 0; pi < keptInput3D.Count; ++pi) {
-                    if (dirty.Contains(pi)) EmitFan(keptInput3D[pi], scaleExp, outMesh);
-                    else nextPolys.Add(keptInput3D[pi]);
-                }
-                if (nextPolys.Count == 0) return;
-                if (nextPolys.Count == 1) {
-                    EmitFan(nextPolys[0], scaleExp, outMesh);
-                    return;
-                }
-                curInput3D = nextPolys;
             }
 
             if (outSegs.Count == 0) return;
@@ -501,7 +458,7 @@ namespace MinkowskiConvolutionSpike
                 }
                 if (!closed) {
                     fellBack = true;
-                    EmitAllFans(keptInput3D, scaleExp, outMesh);
+                    EmitAllFans(keptInput3D, emitTri);
                     return;
                 }
                 // Drop exact collinear vertices.
@@ -533,19 +490,15 @@ namespace MinkowskiConvolutionSpike
                 if (bestOi >= 0) outers[bestOi].holes.Add(holes[hi]);
             }
 
-            // 6. Bridge holes and ear-clip each outer loop into non-overlapping triangles.
-            var pt3Cache = new Dictionary<Rat2, Vector3d>();
-            Vector3d ToWorld(Rat2 p2)
+            // 6. Bridge holes and ear-clip each outer loop into non-overlapping exact rational triangles.
+            var pt3Cache = new Dictionary<Rat2, ExactPoint3>();
+            ExactPoint3 ToWorld(Rat2 p2)
             {
-                if (!pt3Cache.TryGetValue(p2, out Vector3d v)) {
-                    ExactPoint3 ep = Reconstruct3D(plane, dropAxis, axU, axV, p2);
-                    v = new Vector3d(
-                        ExactPoint3.ToDouble(ep.X, ep.W, scaleExp),
-                        ExactPoint3.ToDouble(ep.Y, ep.W, scaleExp),
-                        ExactPoint3.ToDouble(ep.Z, ep.W, scaleExp));
-                    pt3Cache[p2] = v;
+                if (!pt3Cache.TryGetValue(p2, out ExactPoint3 ep)) {
+                    ep = Reconstruct3D(plane, dropAxis, axU, axV, p2);
+                    pt3Cache[p2] = ep;
                 }
-                return v;
+                return ep;
             }
 
             for (int oi = 0; oi < outers.Count; ++oi) {
@@ -554,13 +507,13 @@ namespace MinkowskiConvolutionSpike
                 if (oHoles.Count > 0) {
                     if (!BridgeHoles(poly, oHoles, out poly)) {
                         fellBack = true;
-                        EmitAllFans(keptInput3D, scaleExp, outMesh);
+                        EmitAllFans(keptInput3D, emitTri);
                         return;
                     }
                 }
-                if (!EarClip(poly, ToWorld, flipOrient, outMesh)) {
+                if (!EarClip(poly, ToWorld, flipOrient, emitTri)) {
                     fellBack = true;
-                    EmitAllFans(keptInput3D, scaleExp, outMesh);
+                    EmitAllFans(keptInput3D, emitTri);
                     return;
                 }
             }
@@ -761,7 +714,7 @@ namespace MinkowskiConvolutionSpike
             return Cross2RSign(a, b, p) * s >= 0 && Cross2RSign(b, c, p) * s >= 0 && Cross2RSign(c, a, p) * s >= 0;
         }
 
-        static bool EarClip(List<Rat2> poly, Func<Rat2, Vector3d> toWorld, bool flipOrient, DMesh3 outMesh)
+        static bool EarClip(List<Rat2> poly, Func<Rat2, ExactPoint3> toWorld, bool flipOrient, Action<ExactPoint3, ExactPoint3, ExactPoint3> emitTri)
         {
             var idx = new List<int>(poly.Count);
             for (int i = 0; i < poly.Count; ++i) idx.Add(i);
@@ -795,45 +748,40 @@ namespace MinkowskiConvolutionSpike
                         }
                     }
                     if (!empty) continue;
-                    EmitSoupTri(toWorld(a), toWorld(b), toWorld(c), flipOrient, outMesh);
+                    EmitTri(toWorld(a), toWorld(b), toWorld(c), flipOrient, emitTri);
                     idx.RemoveAt(i);
                     clipped = true;
                     break;
                 }
                 if (!clipped) return false;
             }
+            if (idx.Count > 3) return false;
             if (idx.Count == 3) {
                 Rat2 a = poly[idx[0]], b = poly[idx[1]], c = poly[idx[2]];
                 if (Cross2RSign(a, b, c) != 0)
-                    EmitSoupTri(toWorld(a), toWorld(b), toWorld(c), flipOrient, outMesh);
+                    EmitTri(toWorld(a), toWorld(b), toWorld(c), flipOrient, emitTri);
             }
             return true;
         }
 
-        static void EmitFan(Int3[] poly, int scaleExp, DMesh3 outMesh)
+        static void EmitFan(Int3[] poly, Action<ExactPoint3, ExactPoint3, ExactPoint3> emitTri)
         {
-            Vector3d v0 = ToVec(poly[0], scaleExp);
+            ExactPoint3 v0 = ExactPoint3.FromInteger(poly[0].X, poly[0].Y, poly[0].Z);
             for (int i = 1; i < poly.Length - 1; ++i)
-                EmitSoupTri(v0, ToVec(poly[i], scaleExp), ToVec(poly[i + 1], scaleExp), false, outMesh);
+                emitTri(v0,
+                    ExactPoint3.FromInteger(poly[i].X, poly[i].Y, poly[i].Z),
+                    ExactPoint3.FromInteger(poly[i + 1].X, poly[i + 1].Y, poly[i + 1].Z));
         }
 
-        static void EmitAllFans(List<Int3[]> polys, int scaleExp, DMesh3 outMesh)
+        static void EmitAllFans(List<Int3[]> polys, Action<ExactPoint3, ExactPoint3, ExactPoint3> emitTri)
         {
             for (int i = 0; i < polys.Count; ++i)
-                EmitFan(polys[i], scaleExp, outMesh);
+                EmitFan(polys[i], emitTri);
         }
 
-        static Vector3d ToVec(in Int3 p, int scaleExp) => new Vector3d(
-            ExactPoint3.ToDouble(p.X, BigInteger.One, scaleExp),
-            ExactPoint3.ToDouble(p.Y, BigInteger.One, scaleExp),
-            ExactPoint3.ToDouble(p.Z, BigInteger.One, scaleExp));
-
-        static void EmitSoupTri(Vector3d a, Vector3d b, Vector3d c, bool flipOrient, DMesh3 outMesh)
+        static void EmitTri(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, bool flipOrient, Action<ExactPoint3, ExactPoint3, ExactPoint3> emitTri)
         {
-            int va = outMesh.AppendVertex(a);
-            int vb = outMesh.AppendVertex(flipOrient ? c : b);
-            int vc = outMesh.AppendVertex(flipOrient ? b : c);
-            outMesh.AppendTriangle(va, vb, vc);
+            emitTri(a, flipOrient ? c : b, flipOrient ? b : c);
         }
     }
 }

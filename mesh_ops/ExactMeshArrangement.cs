@@ -159,10 +159,32 @@ namespace g3
                     return fd;
                 }
                 ExactPoint3 a = arr.Exact(Corners[0]), b = arr.Exact(Corners[1]), c = arr.Exact(Corners[2]);
-                BigInteger ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
-                BigInteger vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
-                BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-                Plane tp = new Plane(nx, ny, nz, nx * a.X + ny * a.Y + nz * a.Z);
+                bool allWOne = a.W.IsOne && b.W.IsOne && c.W.IsOne;
+                Plane tp;
+                BigInteger nx, ny, nz;
+                if (allWOne) {
+                    BigInteger ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z;
+                    BigInteger vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+                    nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
+                    tp = new Plane(nx, ny, nz, nx * a.X + ny * a.Y + nz * a.Z);
+                } else {
+                    BigInteger ux = b.X * a.W - a.X * b.W, uy = b.Y * a.W - a.Y * b.W, uz = b.Z * a.W - a.Z * b.W;
+                    BigInteger vx = c.X * a.W - a.X * c.W, vy = c.Y * a.W - a.Y * c.W, vz = c.Z * a.W - a.Z * c.W;
+                    nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx;
+                    BigInteger gn = BigInteger.GreatestCommonDivisor(BigInteger.Abs(nx),
+                        BigInteger.GreatestCommonDivisor(BigInteger.Abs(ny), BigInteger.Abs(nz)));
+                    if (gn > BigInteger.One) {
+                        nx /= gn; ny /= gn; nz /= gn;
+                    }
+                    BigInteger pA = nx * a.W, pB = ny * a.W, pC = nz * a.W;
+                    BigInteger pD = nx * a.X + ny * a.Y + nz * a.Z;
+                    BigInteger gp = BigInteger.GreatestCommonDivisor(a.W, BigInteger.Abs(pD));
+                    if (gp > BigInteger.One) {
+                        pA /= gp; pB /= gp; pC /= gp; pD /= gp;
+                    }
+                    tp = new Plane(pA, pB, pC, pD);
+                    nx = pA; ny = pB; nz = pC;
+                }
                 BigInteger ax = BigInteger.Abs(nx), ay = BigInteger.Abs(ny), az = BigInteger.Abs(nz);
                 int ta = (ax >= ay && ax >= az) ? 0 : (ay >= az) ? 1 : 2;
                 int ts = ((ta == 0) ? nx : (ta == 1) ? ny : nz).Sign;
@@ -170,7 +192,30 @@ namespace g3
                 var pa = new double[16];
                 for (int k = 0; k < 4; ++k) {
                     Plane q = (k == 0) ? tp : ep[k - 1];
-                    pa[4 * k] = ExactPoint3.ToDoubleNearest(q.A); pa[4 * k + 1] = ExactPoint3.ToDoubleNearest(q.B); pa[4 * k + 2] = ExactPoint3.ToDoubleNearest(q.C); pa[4 * k + 3] = ExactPoint3.ToDoubleNearest(q.D);
+                    double qa = ExactPoint3.ToDoubleNearest(q.A);
+                    double qb = ExactPoint3.ToDoubleNearest(q.B);
+                    double qc = ExactPoint3.ToDoubleNearest(q.C);
+                    double qd = ExactPoint3.ToDoubleNearest(q.D);
+                    if (!allWOne && (double.IsInfinity(qa) || double.IsInfinity(qb) || double.IsInfinity(qc) || double.IsInfinity(qd))) {
+                        long maxBits = Math.Max(
+                            Math.Max(ExactPoint3.BitLength(BigInteger.Abs(q.A)), ExactPoint3.BitLength(BigInteger.Abs(q.B))),
+                            Math.Max(ExactPoint3.BitLength(BigInteger.Abs(q.C)), ExactPoint3.BitLength(BigInteger.Abs(q.D))));
+                        if (maxBits > 900) {
+                            int shift = (int)(maxBits - 500);
+                            double sa = ExactPoint3.ToDouble(q.A, BigInteger.One, -shift);
+                            double sb = ExactPoint3.ToDouble(q.B, BigInteger.One, -shift);
+                            double sc = ExactPoint3.ToDouble(q.C, BigInteger.One, -shift);
+                            double sd = ExactPoint3.ToDouble(q.D, BigInteger.One, -shift);
+                            bool ok = (q.A.IsZero || (Math.Abs(sa) >= 1e-270 && !double.IsInfinity(sa)))
+                                && (q.B.IsZero || (Math.Abs(sb) >= 1e-270 && !double.IsInfinity(sb)))
+                                && (q.C.IsZero || (Math.Abs(sc) >= 1e-270 && !double.IsInfinity(sc)))
+                                && (q.D.IsZero || (Math.Abs(sd) >= 1e-270 && !double.IsInfinity(sd)));
+                            if (ok) {
+                                qa = sa; qb = sb; qc = sc; qd = sd;
+                            }
+                        }
+                    }
+                    pa[4 * k] = qa; pa[4 * k + 1] = qb; pa[4 * k + 2] = qc; pa[4 * k + 3] = qd;
                 }
                 // (another thread may store the same values)
                 var d = new PlaneData() { P = tp, Axis = ta, Sign = ts, PlaneApprox = pa };
@@ -212,15 +257,34 @@ namespace g3
                 return ep;
             }
 
-            // plane through the integer points p, q, perpendicular to the triangle plane
+            // plane through the points p, q, perpendicular to the triangle plane
             [MethodImpl(JitHints.Optimize)]
             static Plane edge_plane(BigInteger NX, BigInteger NY, BigInteger NZ, ExactPoint3 p, ExactPoint3 q)
             {
-                BigInteger dx = q.X - p.X, dy = q.Y - p.Y, dz = q.Z - p.Z;
-                BigInteger nx = dy * NZ - dz * NY;
-                BigInteger ny = dz * NX - dx * NZ;
-                BigInteger nz = dx * NY - dy * NX;
-                return new Plane(nx, ny, nz, nx * p.X + ny * p.Y + nz * p.Z);
+                if (p.W.IsOne && q.W.IsOne) {
+                    BigInteger dx = q.X - p.X, dy = q.Y - p.Y, dz = q.Z - p.Z;
+                    BigInteger nx = dy * NZ - dz * NY;
+                    BigInteger ny = dz * NX - dx * NZ;
+                    BigInteger nz = dx * NY - dy * NX;
+                    return new Plane(nx, ny, nz, nx * p.X + ny * p.Y + nz * p.Z);
+                } else {
+                    BigInteger dx = q.X * p.W - p.X * q.W, dy = q.Y * p.W - p.Y * q.W, dz = q.Z * p.W - p.Z * q.W;
+                    BigInteger nx = dy * NZ - dz * NY;
+                    BigInteger ny = dz * NX - dx * NZ;
+                    BigInteger nz = dx * NY - dy * NX;
+                    BigInteger gn = BigInteger.GreatestCommonDivisor(BigInteger.Abs(nx),
+                        BigInteger.GreatestCommonDivisor(BigInteger.Abs(ny), BigInteger.Abs(nz)));
+                    if (gn > BigInteger.One) {
+                        nx /= gn; ny /= gn; nz /= gn;
+                    }
+                    BigInteger eA = nx * p.W, eB = ny * p.W, eC = nz * p.W;
+                    BigInteger eD = nx * p.X + ny * p.Y + nz * p.Z;
+                    BigInteger ge = BigInteger.GreatestCommonDivisor(p.W, BigInteger.Abs(eD));
+                    if (ge > BigInteger.One) {
+                        eA /= ge; eB /= ge; eC /= ge; eD /= ge;
+                    }
+                    return new Plane(eA, eB, eC, eD);
+                }
             }
         }
 
@@ -324,6 +388,72 @@ namespace g3
         {
             Meshes = meshes;
             Triangles = new TriangleList(this);
+        }
+
+        internal readonly struct RationalMesh
+        {
+            public readonly ExactPoint3[] Vertices;
+            public readonly Index3i[] Triangles;
+            public readonly int ScaleExp;
+            public RationalMesh(ExactPoint3[] vertices, Index3i[] triangles, int scaleExp = 0)
+            {
+                Vertices = vertices;
+                Triangles = triangles;
+                ScaleExp = scaleExp;
+            }
+        }
+
+        internal List<RationalMesh> RationalMeshes;
+
+        internal ExactMeshArrangement(List<DMesh3> meshes, List<RationalMesh> rationalMeshes)
+            : this(meshes ?? new List<DMesh3>())
+        {
+            RationalMeshes = rationalMeshes;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        int total_mesh_count()
+        {
+            return Meshes.Count + (RationalMeshes != null ? RationalMeshes.Count : 0);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        bool has_rational_inputs()
+        {
+            return RationalMeshes != null && RationalMeshes.Count > 0;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        bool is_rational_triangle(InputTriangle t)
+        {
+            Index3i c = t.Corners;
+            return keys[c.a].Kind == PointKind.Rational
+                || keys[c.b].Kind == PointKind.Rational
+                || keys[c.c].Kind == PointKind.Rational;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static double step_up_1(double v)
+        {
+            if (double.IsNaN(v)) return double.PositiveInfinity;
+            if (double.IsInfinity(v)) return v;
+            if (v == 0) v = 0;
+            long b = BitConverter.DoubleToInt64Bits(v);
+            return BitConverter.Int64BitsToDouble(v >= 0 ? b + 1 : b - 1);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static double step_up_2(double v)
+        {
+            return step_up_1(step_up_1(v));
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static double step_down_2(double v)
+        {
+            if (double.IsNaN(v)) return double.NegativeInfinity;
+            if (double.IsInfinity(v)) return v;
+            return -step_up_1(step_up_1(-v));
         }
 
         public static long EdgeKey(int a, int b)
@@ -1885,6 +2015,29 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void build_points()
         {
+            bool hasRational = has_rational_inputs();
+            if (hasRational) {
+                if (RegionClipping || BuildRegions)
+                    throw new InvalidOperationException("ExactMeshArrangement: RegionClipping and BuildRegions are not supported with rational inputs");
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri) {
+                    RationalMesh rm = RationalMeshes[ri];
+                    if (rm.Vertices == null)
+                        throw new ArgumentNullException("RationalMeshes.Vertices");
+                    if (rm.Triangles == null)
+                        throw new ArgumentNullException("RationalMeshes.Triangles");
+                    for (int vi = 0; vi < rm.Vertices.Length; ++vi) {
+                        if (rm.Vertices[vi].W.Sign <= 0)
+                            throw new ArgumentException("ExactMeshArrangement: rational vertex must have positive W");
+                    }
+                    for (int ti = 0; ti < rm.Triangles.Length; ++ti) {
+                        Index3i t = rm.Triangles[ti];
+                        if (t.a < 0 || t.a >= rm.Vertices.Length
+                            || t.b < 0 || t.b >= rm.Vertices.Length
+                            || t.c < 0 || t.c >= rm.Vertices.Length)
+                            throw new ArgumentOutOfRangeException("RationalMeshes", "ExactMeshArrangement: rational triangle index out of range");
+                    }
+                }
+            }
             // common exponent: every coordinate is an integer multiple of 2^ScaleExp
             int eMin = int.MaxValue;
             Vector3d min = Vector3d.Zero, max = Vector3d.Zero;
@@ -1899,6 +2052,36 @@ namespace g3
                         if (first || v[k] > max[k]) max[k] = v[k];
                     }
                     first = false;
+                }
+            }
+            if (hasRational) {
+                bool firstX = first, firstY = first, firstZ = first;
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri) {
+                    RationalMesh rm = RationalMeshes[ri];
+                    if (rm.Vertices.Length == 0)
+                        continue;
+                    eMin = Math.Min(eMin, rm.ScaleExp);
+                    for (int vi = 0; vi < rm.Vertices.Length; ++vi) {
+                        ExactPoint3 p = rm.Vertices[vi];
+                        double vx = ExactPoint3.ToDouble(p.X, p.W, rm.ScaleExp);
+                        double vy = ExactPoint3.ToDouble(p.Y, p.W, rm.ScaleExp);
+                        double vz = ExactPoint3.ToDouble(p.Z, p.W, rm.ScaleExp);
+                        if (!double.IsNaN(vx) && !double.IsInfinity(vx)) {
+                            if (firstX || vx < min.x) min.x = vx;
+                            if (firstX || vx > max.x) max.x = vx;
+                            firstX = false;
+                        }
+                        if (!double.IsNaN(vy) && !double.IsInfinity(vy)) {
+                            if (firstY || vy < min.y) min.y = vy;
+                            if (firstY || vy > max.y) max.y = vy;
+                            firstY = false;
+                        }
+                        if (!double.IsNaN(vz) && !double.IsInfinity(vz)) {
+                            if (firstZ || vz < min.z) min.z = vz;
+                            if (firstZ || vz > max.z) max.z = vz;
+                            firstZ = false;
+                        }
+                    }
                 }
             }
             if (eMin == int.MaxValue)
@@ -1918,7 +2101,14 @@ namespace g3
             foreach (DMesh3 mesh in Meshes)
                 vertexCount += mesh.VertexCount;
             var index = new Dictionary<Vector3d, int>(vertexCount);
-            VertexPoints = new int[Meshes.Count][];
+            Dictionary<ExactPoint3, int> exactIndex = null;
+            if (hasRational) {
+                int ratCount = 0;
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri)
+                    ratCount += RationalMeshes[ri].Vertices.Length;
+                exactIndex = new Dictionary<ExactPoint3, int>(vertexCount + ratCount);
+            }
+            VertexPoints = new int[total_mesh_count()][];
             for (int mi = 0; mi < Meshes.Count; ++mi) {
                 DMesh3 mesh = Meshes[mi];
                 VertexPoints[mi] = new int[mesh.MaxVertexID];
@@ -1950,8 +2140,44 @@ namespace g3
                         store(id, a, e, new PointKey(PointKind.Input, id, 0, 0));
                         if (hasExact)
                             publish_exact(id, x);
+                        if (exactIndex != null)
+                            exactIndex[hasExact ? x : input_exact(v)] = id;
                     }
                     VertexPoints[mi][vid] = id;
+                }
+            }
+            if (hasRational) {
+                const long MaxScaleExpShift = 1000000;
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri) {
+                    int mi = Meshes.Count + ri;
+                    RationalMesh rm = RationalMeshes[ri];
+                    VertexPoints[mi] = new int[rm.Vertices.Length];
+                    long shiftL = (long)rm.ScaleExp - ScaleExp;
+                    if (shiftL < 0 || shiftL > MaxScaleExpShift)
+                        throw new ArgumentOutOfRangeException("RationalMeshes", "ExactMeshArrangement: ScaleExp difference out of supported range");
+                    int shift = (int)shiftL;
+                    for (int vid = 0; vid < rm.Vertices.Length; ++vid) {
+                        ExactPoint3 p = rm.Vertices[vid];
+                        BigInteger gx = (shift > 0 ? (p.X << shift) : p.X) - Center[0] * p.W;
+                        BigInteger gy = (shift > 0 ? (p.Y << shift) : p.Y) - Center[1] * p.W;
+                        BigInteger gz = (shift > 0 ? (p.Z << shift) : p.Z) - Center[2] * p.W;
+                        ExactPoint3 gp = ExactPoint3.Create(gx, gy, gz, p.W);
+                        int id;
+                        if (exactIndex.TryGetValue(gp, out id) == false) {
+                            id = new_id();
+                            exactIndex[gp] = id;
+                            Vector3d iv = ToInputVector(gp);
+                            if (iv.x == 0) iv.x = 0;
+                            if (iv.y == 0) iv.y = 0;
+                            if (iv.z == 0) iv.z = 0;
+                            inputCoords.Set(id, iv);
+                            Vector3d a = gp.ApproxVector3d();
+                            double e = exact_approx_error(a, gp.W.IsOne);
+                            store(id, a, e, new PointKey(PointKind.Rational, id, 0, 0));
+                            publish_exact(id, gp);
+                        }
+                        VertexPoints[mi][vid] = id;
+                    }
                 }
             }
         }
@@ -1978,10 +2204,16 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void build_triangles()
         {
-            MeshTriangles = new List<int>[Meshes.Count];
+            int meshCount = total_mesh_count();
+            bool hasRational = has_rational_inputs();
+            MeshTriangles = new List<int>[meshCount];
             int have = triangleCount, total = have;
             foreach (DMesh3 mesh in Meshes)
                 total += mesh.TriangleCount;
+            if (hasRational) {
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri)
+                    total += RationalMeshes[ri].Triangles.Length;
+            }
             triMesh = grown(triMesh, have, total);
             triTid = grown(triTid, have, total);
             triCorners = grown(triCorners, have, total);
@@ -2002,6 +2234,19 @@ namespace g3
                 for (int k = 0; k < tids.Count; ++k)
                     MeshTriangles[mi].Add(first + k);
                 triangleCount = first + tids.Count;
+            }
+            if (hasRational) {
+                for (int ri = 0; ri < RationalMeshes.Count; ++ri) {
+                    int mi = Meshes.Count + ri;
+                    RationalMesh rm = RationalMeshes[ri];
+                    int count = rm.Triangles.Length;
+                    int first = triangleCount;
+                    gParallel.ForRange(count, (k) => input_triangle_rational(mi, rm, k, first + k));
+                    MeshTriangles[mi] = new List<int>(count);
+                    for (int k = 0; k < count; ++k)
+                        MeshTriangles[mi].Add(first + k);
+                    triangleCount = first + count;
+                }
             }
         }
 
@@ -2035,6 +2280,27 @@ namespace g3
                 degenerate = ExactPredicates.Orient2d(new Vector2d(a[i], a[j]), new Vector2d(b[i], b[j]), new Vector2d(c[i], c[j])) == 0;
             }
             triDegenerate[index] = degenerate;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void input_triangle_rational(int mi, RationalMesh rm, int tid, int index)
+        {
+            Index3i t = rm.Triangles[tid];
+            int pa = VertexPoints[mi][t.a], pb = VertexPoints[mi][t.b], pc = VertexPoints[mi][t.c];
+            triMesh[index] = mi;
+            triTid[index] = tid;
+            triCorners[index] = new Index3i(pa, pb, pc);
+            if (pa == pb || pb == pc || pc == pa) {
+                triDegenerate[index] = true;
+                return;
+            }
+            ExactPoint3 A = Exact(pa), B = Exact(pb), C = Exact(pc);
+            BigInteger ux = B.X * A.W - A.X * B.W, uy = B.Y * A.W - A.Y * B.W, uz = B.Z * A.W - A.Z * B.W;
+            BigInteger vx = C.X * A.W - A.X * C.W, vy = C.Y * A.W - A.Y * C.W, vz = C.Z * A.W - A.Z * C.W;
+            BigInteger nx = uy * vz - uz * vy;
+            BigInteger ny = uz * vx - ux * vz;
+            BigInteger nz = ux * vy - uy * vx;
+            triDegenerate[index] = nx.IsZero && ny.IsZero && nz.IsZero;
         }
 
 
@@ -2160,14 +2426,22 @@ namespace g3
                         points = new List<Vector3d>();
                     }
                     o = arr.Exact(t.Corners[0]);
-                    // (an input point: an integer grid point)
-                    if (o.W.IsOne == false)
+                    // (an input point: an integer grid point; rational inputs may have W > 1)
+                    if (o.W.IsOne == false && arr.has_rational_inputs() == false)
                         throw new InvalidOperationException("ExactMeshArrangement: the first corner of a triangle is not a grid point");
                     hasOrigin = true;
                 }
                 if (index.TryGetValue(p, out k) == false) {
                     ExactPoint3 x = arr.Exact(p);
-                    double lx = ExactPoint3.ToDouble(x[i] - o[i] * x.W, x.W, 0), ly = ExactPoint3.ToDouble(x[j] - o[j] * x.W, x.W, 0);
+                    double lx, ly;
+                    if (o.W.IsOne) {
+                        lx = ExactPoint3.ToDouble(x[i] - o[i] * x.W, x.W, 0);
+                        ly = ExactPoint3.ToDouble(x[j] - o[j] * x.W, x.W, 0);
+                    } else {
+                        BigInteger den = x.W * o.W;
+                        lx = ExactPoint3.ToDouble(x[i] * o.W - o[i] * x.W, den, 0);
+                        ly = ExactPoint3.ToDouble(x[j] * o.W - o[j] * x.W, den, 0);
+                    }
                     double m = MathUtil.MaxExact(Math.Abs(lx), Math.Abs(ly));
                     // (an infinite or NaN value, or a nonzero one near the subnormal range, where the relative bound
                     // does not hold: not usable)
@@ -2198,7 +2472,8 @@ namespace g3
                     return key.A == plane || key.B == plane || key.C == plane;
                 case PointKind.EdgePlane:
                     return key.B == plane || (OnPlaneByConstruction((int)(key.A >> 32), plane) && OnPlaneByConstruction((int)(key.A & 0xFFFFFFFF), plane));
-                case PointKind.Input: {
+                case PointKind.Input:
+                case PointKind.Rational: {
                     if ((plane & 3) != 0)
                         return false;
                     Index3i c = Triangles[plane >> 2].Corners;
@@ -2685,7 +2960,7 @@ namespace g3
         /// for unwelded coincident vertices).
         /// </summary>
         internal IReadOnlyList<Index2i>[] PrecomputedSelfPairs;
-        internal bool has_precomputed_self_pairs(int mesh) { return PrecomputedSelfPairs != null && mesh < PrecomputedSelfPairs.Length && PrecomputedSelfPairs[mesh] != null; }
+        internal bool has_precomputed_self_pairs(int mesh) { return PrecomputedSelfPairs != null && mesh < Meshes.Count && mesh < PrecomputedSelfPairs.Length && PrecomputedSelfPairs[mesh] != null; }
         /// <summary> diagnostic for tests: number of meshes whose self-pairs came from PrecomputedSelfPairs in the last Compute() </summary>
         internal int UsedPrecomputedSelfPairs;
         /// <summary> minimum vertex degree in a mesh to activate hub-star self-pair decomposition (#2230 Step 1) </summary>
@@ -2720,10 +2995,12 @@ namespace g3
             ProxyNeededHits = 0;
             activeCoplanar = null;
             reset_stage5_diagnostics();
-            // boxes of the exact input coordinates
-            var boxes = new List<AxisAlignedBox3d>[Meshes.Count];
-            var trees = Trees = new TriangleBoxTree[Meshes.Count];
-            gParallel.ForRange(Meshes.Count, (mi) => {
+            int meshCount = total_mesh_count();
+            bool hasRational = has_rational_inputs();
+            // boxes of the exact input coordinates (padded by 2 ULP outward for rational triangles)
+            var boxes = new List<AxisAlignedBox3d>[meshCount];
+            var trees = Trees = new TriangleBoxTree[meshCount];
+            gParallel.ForRange(meshCount, (mi) => {
                 boxes[mi] = new List<AxisAlignedBox3d>(MeshTriangles[mi].Count);
                 foreach (int ti in MeshTriangles[mi])
                     boxes[mi].Add(triangle_box(Triangles[ti]));
@@ -2732,7 +3009,7 @@ namespace g3
             clock.Lap("intersections.trees");
             cull(boxes, trees);
             clock.Lap("intersections.cull");
-            ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
+            ulong[] crossMask = (TrackCrossMeshTouch && meshCount <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
             var pairs = new List<long>();
             int self = 0;
@@ -2747,7 +3024,7 @@ namespace g3
             bool skipLinearForPrecomputed = false;
             if (PrecomputedSelfPairs != null) {
                 int nonEmpty = 0, covered = 0;
-                for (int mi = 0; mi < Meshes.Count; ++mi) {
+                for (int mi = 0; mi < meshCount; ++mi) {
                     if (boxes[mi].Count == 0)
                         continue;
                     nonEmpty++;
@@ -2756,15 +3033,15 @@ namespace g3
                 }
                 skipLinearForPrecomputed = nonEmpty <= 1 && covered == nonEmpty;
             }
-            bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections && skipLinearForPrecomputed == false
+            bool usedLinear = !hasRational && LinearCoplanarPairs && RegionClipping && SelfIntersections && skipLinearForPrecomputed == false
                 && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraCrossTouches, out extraPointTouches, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
                 // in the order (ma, mb), mb >= ma (> ma without self-intersections)
                 if (meshBoxes == null) {
-                    meshBoxes = new List<AxisAlignedBox3d>(Meshes.Count);
-                    for (int mi = 0; mi < Meshes.Count; ++mi) {
+                    meshBoxes = new List<AxisAlignedBox3d>(meshCount);
+                    for (int mi = 0; mi < meshCount; ++mi) {
                         AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
                         foreach (AxisAlignedBox3d b in boxes[mi])
                             mb.Contain(b);
@@ -2774,7 +3051,7 @@ namespace g3
                 }
                 var meshPairs = new List<Index2i>();
                 var near = new List<int>();
-                for (int ma = 0; ma < Meshes.Count; ++ma) {
+                for (int ma = 0; ma < meshCount; ++ma) {
                     if (boxes[ma].Count == 0)
                         continue;
                     near.Clear();
@@ -2789,7 +3066,7 @@ namespace g3
                 // candidate pairs (boxes overlap, not separated by a plane, not only touching), in parallel per
                 // triangle of the first mesh of each pair of meshes; in batches of consecutive pairs, so that the
                 // per-triangle lists stay bounded with many overlapping meshes (the order is that of the pairs)
-                bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
+                bool useTighterBv = !hasRational && OutlierBoxPartition.DisableOnThisThread == false;
                 for (int p0 = 0, p1 = 0; p0 < meshPairs.Count; p0 = p1) {
                     long size = 0;
                     p1 = p0;
@@ -2816,7 +3093,7 @@ namespace g3
                     if (SelfJoin)
                         self += self_pairs(boxes, trees, pairs);
                     else if (PrecomputedSelfPairs != null) {
-                        for (int m = 0; m < Meshes.Count; ++m)
+                        for (int m = 0; m < meshCount; ++m)
                             if (has_precomputed_self_pairs(m) && MeshTriangles[m].Count >= 2)
                                 self += precomputed_self_pairs(m, pairs);
                     }
@@ -2873,11 +3150,11 @@ namespace g3
             if (linearState != null)
                 apply_active_plane_reps(linearState, rep);
             planeRep = rep;
-            if (RegionClipping) {
+            if (!hasRational && RegionClipping) {
                 build_regions(needed);
                 if (linearState != null)
                     apply_certified_regions(linearState);
-            } else if (BuildRegions)
+            } else if (!hasRational && BuildRegions)
                 build_regions();
             clock.Lap("intersections.planes");
             // (cancelled: the pairs left are skipped; Compute stops after this phase)
@@ -3007,15 +3284,16 @@ namespace g3
             var outside = new bool[Triangles.Count];
             var atPoint = new int[PointCount];
             int culled = 0, tests = 0;
+            int meshCount = total_mesh_count();
             foreach (int m0 in CullOutsideOf) {
-                if (m0 < 0 || m0 >= Meshes.Count)
+                if (m0 < 0 || m0 >= meshCount)
                     continue;
                 TriangleBoxTree tree = trees[m0];
                 AxisAlignedBox3d meshBox = AxisAlignedBox3d.Empty;
                 foreach (AxisAlignedBox3d bx in boxes[m0])
                     meshBox.Contain(bx);
                 Array.Clear(free, 0, free.Length);
-                for (int m = 0; m < Meshes.Count; ++m) {
+                for (int m = 0; m < meshCount; ++m) {
                     if (m == m0)
                         continue;
                     List<int> tris = MeshTriangles[m];
@@ -3134,7 +3412,9 @@ namespace g3
         int self_pairs(List<AxisAlignedBox3d>[] boxes, TriangleBoxTree[] trees, List<long> pairs)
         {
             int self = 0;
-            for (int m = 0; m < Meshes.Count; ++m) {
+            int meshCount = total_mesh_count();
+            bool hasRational = has_rational_inputs();
+            for (int m = 0; m < meshCount; ++m) {
                 List<int> tris = MeshTriangles[m];
                 if (tris.Count < 2)
                     continue;
@@ -3168,7 +3448,7 @@ namespace g3
                 }
                 // (#2230 Step 1) hub-star decomposition: replace O(d^2) within-star box pairs with MeshStarIntersections
                 int hubDegree = HubDegreeOverrideOnThisThread > 0 ? Math.Max(2, HubDegreeOverrideOnThisThread) : DefaultHubDegree;
-                if (DisableHubJoinOnThisThread == false && joinBoxes.Count >= hubDegree) {
+                if (!hasRational && DisableHubJoinOnThisThread == false && joinBoxes.Count >= hubDegree) {
                     int[] hubPoints, hubIndex;
                     int minPt;
                     if (find_hubs_in_mesh(tris, map, joinBoxes.Count, hubDegree, out hubPoints, out hubIndex, out minPt)) {
@@ -3177,14 +3457,16 @@ namespace g3
                     }
                 }
                 // (#2359 Stage 1) selective outlier partition + BVH node-slab culling for rotated thin strips
-                OutlierBoxPartition.GetTriangleDelegate getTri = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
-                    InputTriangle t = Triangles[tris[map == null ? idx : map[idx]]];
-                    v0 = t.V0; v1 = t.V1; v2 = t.V2;
-                };
-                OutlierBoxPartition part = OutlierBoxPartition.TryBuild(joinBoxes.Count, joinBoxes, getTri);
-                if (part != null) {
-                    self += self_pairs_partitioned(tris, map, part, getTri, pairs);
-                    continue;
+                if (!hasRational) {
+                    OutlierBoxPartition.GetTriangleDelegate getTri = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                        InputTriangle t = Triangles[tris[map == null ? idx : map[idx]]];
+                        v0 = t.V0; v1 = t.V1; v2 = t.V2;
+                    };
+                    OutlierBoxPartition part = OutlierBoxPartition.TryBuild(joinBoxes.Count, joinBoxes, getTri);
+                    if (part != null) {
+                        self += self_pairs_partitioned(tris, map, part, getTri, pairs);
+                        continue;
+                    }
                 }
                 if (culledHere > 0)
                     tree = new TriangleBoxTree(joinBoxes);
@@ -3870,17 +4152,52 @@ namespace g3
         /// <summary> for tests: the number of work items the self-join is split into (at least) </summary>
         internal int SelfJoinTasks = 256;
 
-        // all corners of one triangle strictly on one side of the other's plane (exact double predicates)
+        // exact filtered + rational plane side of pointId against triangle T's plane
+        // (+1 on the side of (b - a) x (c - a), -1 opposite, 0 on plane; matches ExactPredicates.Orient3d)
+        [MethodImpl(JitHints.Optimize)]
+        int point_side_of_triangle(InputTriangle T, int pointId)
+        {
+            Index3i c = T.Corners;
+            if (pointId == c.a || pointId == c.b || pointId == c.c)
+                return 0;
+            if (DisableFilters == false) {
+                double err;
+                double val = plane_value(T.PlaneApprox, 0, approx[pointId], approxErr[pointId], out err);
+                err += Tiny;
+                if (Math.Abs(val) <= double.MaxValue) {
+                    if (val > err) return 1;
+                    if (-val > err) return -1;
+                }
+            }
+            Plane p = T.P;
+            ExactPoint3 ep = Exact(pointId);
+            return ep.W.IsOne
+                ? ExactLimbSigns.PlaneSide(p.A, p.B, p.C, p.D, ep.X, ep.Y, ep.Z)
+                : ExactLimbSigns.PlaneSide(p.A, p.B, p.C, p.D, ep.X, ep.Y, ep.Z, ep.W);
+        }
+
+        // all corners of one triangle strictly on one side of the other's plane (exact)
         [MethodImpl(JitHints.Optimize)]
         bool separated(InputTriangle T, InputTriangle U)
         {
+            if (has_rational_inputs() && (is_rational_triangle(T) || is_rational_triangle(U))) {
+                int a = point_side_of_triangle(U, T.Corners.a);
+                int b = point_side_of_triangle(U, T.Corners.b);
+                int c = point_side_of_triangle(U, T.Corners.c);
+                if ((a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0))
+                    return true;
+                a = point_side_of_triangle(T, U.Corners.a);
+                b = point_side_of_triangle(T, U.Corners.b);
+                c = point_side_of_triangle(T, U.Corners.c);
+                return (a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0);
+            }
             Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
             Vector3d u0 = input_vertex(U, 0), u1 = input_vertex(U, 1), u2 = input_vertex(U, 2);
-            int a = ExactPredicates.Orient3d(u0, u1, u2, t0), b = ExactPredicates.Orient3d(u0, u1, u2, t1), c = ExactPredicates.Orient3d(u0, u1, u2, t2);
-            if ((a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0))
+            int ra = ExactPredicates.Orient3d(u0, u1, u2, t0), rb = ExactPredicates.Orient3d(u0, u1, u2, t1), rc = ExactPredicates.Orient3d(u0, u1, u2, t2);
+            if ((ra > 0 && rb > 0 && rc > 0) || (ra < 0 && rb < 0 && rc < 0))
                 return true;
-            a = ExactPredicates.Orient3d(t0, t1, t2, u0); b = ExactPredicates.Orient3d(t0, t1, t2, u1); c = ExactPredicates.Orient3d(t0, t1, t2, u2);
-            return (a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0);
+            ra = ExactPredicates.Orient3d(t0, t1, t2, u0); rb = ExactPredicates.Orient3d(t0, t1, t2, u1); rc = ExactPredicates.Orient3d(t0, t1, t2, u2);
+            return (ra > 0 && rb > 0 && rc > 0) || (ra < 0 && rb < 0 && rc < 0);
         }
 
         // triangles of one mesh that share vertices and do not intersect anywhere else (exact)
@@ -3902,6 +4219,9 @@ namespace g3
                 if (st > 0 || (st < 0 && shared < 2 && one_side_except_shared(U, T) > 0))
                     return true;
             }
+            // rational triangles: let intersect() decide exact coplanar/crossing pairs without double-only filters
+            if (has_rational_inputs() && (is_rational_triangle(T) || is_rational_triangle(U)))
+                return false;
             // corners by point id, so that coincident (unwelded) vertices count as shared
             Index3i pa = new Index3i(T.Corners[0], T.Corners[1], T.Corners[2]), pb = new Index3i(U.Corners[0], U.Corners[1], U.Corners[2]);
             Triangle3d A = new Triangle3d(T.V0, T.V1, T.V2), B = new Triangle3d(U.V0, U.V1, U.V2);
@@ -3923,14 +4243,17 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         int one_side_except_shared(InputTriangle T, InputTriangle U)
         {
-            Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
+            bool rationalPair = has_rational_inputs() && (is_rational_triangle(T) || is_rational_triangle(U));
+            Vector3d t0 = rationalPair ? Vector3d.Zero : input_vertex(T, 0);
+            Vector3d t1 = rationalPair ? Vector3d.Zero : input_vertex(T, 1);
+            Vector3d t2 = rationalPair ? Vector3d.Zero : input_vertex(T, 2);
             int side = 0;
             bool zero = false;
             for (int k = 0; k < 3; ++k) {
                 int c = U.Corners[k];
                 if (c == T.Corners[0] || c == T.Corners[1] || c == T.Corners[2])
                     continue;
-                int o = ExactPredicates.Orient3d(t0, t1, t2, input_vertex(U, k));
+                int o = rationalPair ? point_side_of_triangle(T, c) : ExactPredicates.Orient3d(t0, t1, t2, input_vertex(U, k));
                 if (o == 0) {
                     if (side != 0)
                         return -1;
@@ -3945,11 +4268,23 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static AxisAlignedBox3d triangle_box(InputTriangle t)
+        AxisAlignedBox3d triangle_box(InputTriangle t)
         {
             AxisAlignedBox3d box = new AxisAlignedBox3d(t.V0);
             box.Contain(t.V1);
             box.Contain(t.V2);
+            if (has_rational_inputs() && is_rational_triangle(t)) {
+                double minX = step_down_2(box.Min.x), minY = step_down_2(box.Min.y), minZ = step_down_2(box.Min.z);
+                double maxX = step_up_2(box.Max.x), maxY = step_up_2(box.Max.y), maxZ = step_up_2(box.Max.z);
+                if (minX == double.PositiveInfinity) minX = double.MaxValue;
+                if (minY == double.PositiveInfinity) minY = double.MaxValue;
+                if (minZ == double.PositiveInfinity) minZ = double.MaxValue;
+                if (maxX == double.NegativeInfinity) maxX = -double.MaxValue;
+                if (maxY == double.NegativeInfinity) maxY = -double.MaxValue;
+                if (maxZ == double.NegativeInfinity) maxZ = -double.MaxValue;
+                box.Min = new Vector3d(minX, minY, minZ);
+                box.Max = new Vector3d(maxX, maxY, maxZ);
+            }
             return box;
         }
 
@@ -3963,19 +4298,36 @@ namespace g3
         void intersect(int ti, int ui)
         {
             InputTriangle T = Triangles[ti], U = Triangles[ui];
-            Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
-            Vector3d u0 = input_vertex(U, 0), u1 = input_vertex(U, 1), u2 = input_vertex(U, 2);
-            // sides with the exact double predicates (same sign as N . (v - a) on the integer grid)
-            int sT0 = ExactPredicates.Orient3d(u0, u1, u2, t0);
-            int sT1 = ExactPredicates.Orient3d(u0, u1, u2, t1);
-            int sT2 = ExactPredicates.Orient3d(u0, u1, u2, t2);
-            if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
-                return;
-            int sU0 = ExactPredicates.Orient3d(t0, t1, t2, u0);
-            int sU1 = ExactPredicates.Orient3d(t0, t1, t2, u1);
-            int sU2 = ExactPredicates.Orient3d(t0, t1, t2, u2);
-            if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
-                return;
+            bool rationalPair = has_rational_inputs() && (is_rational_triangle(T) || is_rational_triangle(U));
+            int sT0, sT1, sT2, sU0, sU1, sU2;
+            Vector3d t0 = Vector3d.Zero, t1 = Vector3d.Zero, t2 = Vector3d.Zero;
+            Vector3d u0 = Vector3d.Zero, u1 = Vector3d.Zero, u2 = Vector3d.Zero;
+            if (rationalPair) {
+                sT0 = point_side_of_triangle(U, T.Corners.a);
+                sT1 = point_side_of_triangle(U, T.Corners.b);
+                sT2 = point_side_of_triangle(U, T.Corners.c);
+                if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
+                    return;
+                sU0 = point_side_of_triangle(T, U.Corners.a);
+                sU1 = point_side_of_triangle(T, U.Corners.b);
+                sU2 = point_side_of_triangle(T, U.Corners.c);
+                if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
+                    return;
+            } else {
+                t0 = input_vertex(T, 0); t1 = input_vertex(T, 1); t2 = input_vertex(T, 2);
+                u0 = input_vertex(U, 0); u1 = input_vertex(U, 1); u2 = input_vertex(U, 2);
+                // sides with the exact double predicates (same sign as N . (v - a) on the integer grid)
+                sT0 = ExactPredicates.Orient3d(u0, u1, u2, t0);
+                sT1 = ExactPredicates.Orient3d(u0, u1, u2, t1);
+                sT2 = ExactPredicates.Orient3d(u0, u1, u2, t2);
+                if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
+                    return;
+                sU0 = ExactPredicates.Orient3d(t0, t1, t2, u0);
+                sU1 = ExactPredicates.Orient3d(t0, t1, t2, u1);
+                sU2 = ExactPredicates.Orient3d(t0, t1, t2, u2);
+                if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
+                    return;
+            }
 
             if (sT0 == 0 && sT1 == 0 && sT2 == 0) {
                 intersect_coplanar(ti, ui);
@@ -3983,7 +4335,7 @@ namespace g3
             }
             // the proper case (no vertex in the other plane): decided by the signs alone, without the points
             // (docs/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
-            bool proper = sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
+            bool proper = !rationalPair && sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
             bool apart = proper && apart_on_the_line(t0, t1, t2, sT0, sT1, sT2, u0, u1, u2, sU0, sU1, sU2);
             if (apart) {
                 // Stryker disable once all: without the early return the construction below decides the same (slower)
