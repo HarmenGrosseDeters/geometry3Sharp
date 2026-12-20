@@ -1090,7 +1090,8 @@ namespace gs
         /// <summary>
         /// Reducer.MinCollapseTriangleQuality: a collapse is refused if it makes a triangle with 4 sqrt(3) area / (sum of squared edge lengths)
         /// below this. Default 0.02: without it, the reduction of flat faces (boxes, plates) leaves zero-area triangles on
-        /// the creases (NotCleanReason "degenerate triangles", measured on a subdivided box at 25 % and 10 %); 0 switches it off
+        /// the creases (NotCleanReason "degenerate triangles", measured on a subdivided box at 25 % and 10 %); 0 switches it off (and
+        /// the area floor Reducer.MinCollapseTriangleAreaRelative with it)
         /// </summary>
         public double MinTriangleQuality = 0.02;
         /// <summary>

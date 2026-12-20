@@ -1460,5 +1460,297 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InvalidInput, opNM.Status);
             Assert.Contains("non-manifold edge", opNM.Error);
         }
+
+        [Fact]
+        public void StepA_ParallelDeterminism_CertifiedInputs_AndPow2BitIdentity()
+        {
+            // L-shape + small cube under HierarchicalTree (g=2) exercises parallel patch_hulls,
+            // parallel leaf & internal levels, CertifiedInputs on clean internal nodes, and root union.
+            DMesh3 lshape = MakeLShape();
+            DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            ExactMeshMinkowskiSum RunWith(DMesh3 a, DMesh3 b, bool serial, int orderSeed = 0, int groupSize = 2,
+                ExactMeshMinkowskiSum.UnionModes mode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree)
+            {
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                gParallel.SerialOnThisThread = serial;
+                gParallel.SerialOrderOnThisThread = orderSeed;
+                try {
+                    var op = new ExactMeshMinkowskiSum(a, b) {
+                        UnionMode = mode,
+                        TreeGroupSize = groupSize
+                    };
+                    Assert.True(op.Compute(), op.Error);
+                    Assert.True(op.RoundingClean);
+                    Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(op.Result, true));
+                    return op;
+                } finally {
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.SerialOnThisThread = prevSerial;
+                }
+            }
+
+            static void AssertCountsMatch(ExactMeshMinkowskiSum expected, ExactMeshMinkowskiSum actual)
+            {
+                Assert.Equal(expected.Counts["certified_inputs_passed"], actual.Counts["certified_inputs_passed"]);
+                Assert.Equal(expected.Counts["certified_self_join_skipped"], actual.Counts["certified_self_join_skipped"]);
+                Assert.Equal(expected.Counts["arrangement_pieces"], actual.Counts["arrangement_pieces"]);
+                Assert.Equal(expected.Counts["exact_orient3d_calls"], actual.Counts["exact_orient3d_calls"]);
+                Assert.Equal(expected.Counts["bigint_orient3d_calls"], actual.Counts["bigint_orient3d_calls"]);
+                Assert.Equal(expected.ExactVolumeNumerator, actual.ExactVolumeNumerator);
+                Assert.Equal(expected.ExactVolumeDenominator, actual.ExactVolumeDenominator);
+            }
+
+            static DMesh3 ScaleMeshCopy(DMesh3 src, double s)
+            {
+                var dst = new DMesh3();
+                var map = new int[src.MaxVertexID];
+                foreach (int vid in src.VertexIndices())
+                    map[vid] = dst.AppendVertex(src.GetVertex(vid) * s);
+                foreach (int tid in src.TriangleIndices()) {
+                    Index3i f = src.GetTriangle(tid);
+                    dst.AppendTriangle(map[f.a], map[f.b], map[f.c]);
+                }
+                return dst;
+            }
+
+            static void AssertBitIdentical(DMesh3 expected, DMesh3 actual, double invScale)
+            {
+                Assert.Equal(expected.VertexCount, actual.VertexCount);
+                Assert.Equal(expected.TriangleCount, actual.TriangleCount);
+                foreach (int vid in expected.VertexIndices()) {
+                    Vector3d u = expected.GetVertex(vid);
+                    Vector3d v = actual.GetVertex(vid) * invScale;
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.x), BitConverter.DoubleToInt64Bits(v.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.y), BitConverter.DoubleToInt64Bits(v.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.z), BitConverter.DoubleToInt64Bits(v.z));
+                }
+                foreach (int tid in expected.TriangleIndices())
+                    Assert.Equal(expected.GetTriangle(tid), actual.GetTriangle(tid));
+            }
+
+            var par = RunWith(lshape, tool, serial: false);
+            var serFwd = RunWith(lshape, tool, serial: true, orderSeed: 0);
+            var serRev = RunWith(lshape, tool, serial: true, orderSeed: -1);
+            var serRand = RunWith(lshape, tool, serial: true, orderSeed: 42);
+
+            // 10 patches, g=2: 5 clean leaf outputs -> L1 (2+2=4) -> L2 (2) -> L3 (2) -> root (1) => 9 certified inputs & 9 actual self-join skips.
+            Assert.Equal(9L, par.Counts["certified_inputs_passed"]);
+            Assert.Equal(9L, par.Counts["certified_self_join_skipped"]);
+            long orientCalls = par.Counts["exact_orient3d_calls"];
+            Assert.True(orientCalls > 500,
+                $"expected patch_hulls orient3d calls to be reduced, got {orientCalls}");
+            AssertCountsMatch(par, serFwd);
+            AssertCountsMatch(par, serRev);
+            AssertCountsMatch(par, serRand);
+
+            AssertBitIdentical(par.Result, serFwd.Result, 1.0);
+            AssertBitIdentical(par.Result, serRev.Result, 1.0);
+            AssertBitIdentical(par.Result, serRand.Result, 1.0);
+
+            // 10 patches, g=3 (batches 3+3+3+1) exercises the count == 1 raw-hull leaf pass-through.
+            // Raw patch hull must stay CertifiedClean = false: L1 (2+1) -> L2 (2) -> root (1) => 6 certified inputs & 6 skips (not 7).
+            var g3Par = RunWith(lshape, tool, serial: false, groupSize: 3);
+            var g3SerRev = RunWith(lshape, tool, serial: true, orderSeed: -1, groupSize: 3);
+            Assert.Equal(6L, g3Par.Counts["certified_inputs_passed"]);
+            Assert.Equal(6L, g3Par.Counts["certified_self_join_skipped"]);
+            AssertCountsMatch(g3Par, g3SerRev);
+            AssertBitIdentical(g3Par.Result, g3SerRev.Result, 1.0);
+
+            // SingleArrangement passes no certified inputs and skips no self-joins.
+            var single = RunWith(lshape, tool, serial: false, mode: ExactMeshMinkowskiSum.UnionModes.SingleArrangement);
+            Assert.Equal(0L, single.Counts["certified_inputs_passed"]);
+            Assert.Equal(0L, single.Counts["certified_self_join_skipped"]);
+
+            // 2^k scaling bit-identity under parallel tree execution.
+            foreach (int k in new[] { -6, 6 }) {
+                double s = ExactPoint3.ScaleB(1.0, k);
+                double inv = ExactPoint3.ScaleB(1.0, -k);
+                var scaled = RunWith(ScaleMeshCopy(lshape, s), ScaleMeshCopy(tool, s), serial: false);
+                AssertBitIdentical(par.Result, scaled.Result, inv);
+                Assert.Equal(par.Counts["arrangement_pieces"], scaled.Counts["arrangement_pieces"]);
+                Assert.Equal(par.Counts["certified_self_join_skipped"], scaled.Counts["certified_self_join_skipped"]);
+            }
+
+            // Mixed-exponent parallel patch_hulls reduction propagates ExactInputsToUnion == false deterministically.
+            DMesh3 lShift = new DMesh3(lshape, false, MeshComponents.None);
+            foreach (int vid in lShift.VertexIndices())
+                lShift.SetVertex(vid, lShift.GetVertex(vid) + new Vector3d(1, 1, 1));
+            double eps = ExactPoint3.ScaleB(1.0, -56);
+            DMesh3 tinyTet = MakeTetrahedron(
+                Vector3d.Zero,
+                new Vector3d(eps * 3.0, 0, 0),
+                new Vector3d(0, eps * 5.0, 0),
+                new Vector3d(0, 0, eps * 7.0));
+            var nonExPar = RunWith(lShift, tinyTet, serial: false);
+            var nonExSer = RunWith(lShift, tinyTet, serial: true, orderSeed: -1);
+            Assert.False(nonExPar.ExactInputsToUnion);
+            Assert.True(nonExPar.MaxInputSumRoundingError > 0.0);
+            Assert.Equal(nonExPar.ExactInputsToUnion, nonExSer.ExactInputsToUnion);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(nonExPar.MaxInputSumRoundingError),
+                         BitConverter.DoubleToInt64Bits(nonExSer.MaxInputSumRoundingError));
+            AssertBitIdentical(nonExPar.Result, nonExSer.Result, 1.0);
+
+            // Cancelled token under HierarchicalTree returns Cancelled cleanly.
+            var opCancel = new ExactMeshMinkowskiSum(lshape, tool) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                Cancellation = new CancellationToken(canceled: true)
+            };
+            Assert.False(opCancel.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
+        }
+
+        static ExactMeshMinkowskiSum RunTreeWithOrder(DMesh3 a, DMesh3 b, bool serial, int orderSeed, long cap)
+        {
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            gParallel.SerialOnThisThread = serial;
+            gParallel.SerialOrderOnThisThread = orderSeed;
+            try {
+                var op = new ExactMeshMinkowskiSum(a, b) {
+                    UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                    TreeGroupSize = 2,
+                    MaxArrangementPieces = cap
+                };
+                op.Compute();
+                return op;
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
+
+        [Fact]
+        public void StepA_BudgetFailurePaths_ParallelEqualsSerial_AndNeverExceedCap()
+        {
+            // #3157 review M1 (racy shared budget) and M4 (no r.Pieces > remaining check in ReduceTreeLevel):
+            // on every refusal the reported cumulative work stays within MaxArrangementPieces, and the
+            // parallel tree gives the same Status, Error and counts as serial runs in orders 0, -1 and 42.
+            DMesh3 lshape = MakeLShape();
+            DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            var full = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: 0);
+            Assert.True(full.Status == ExactMeshMinkowskiSum.MinkowskiStatus.Success, full.Error);
+            long total = full.Counts["arrangement_pieces"];
+            Assert.True(total > 32, $"total pieces {total}");
+
+            long[] caps = { 1, total / 16, total / 8, total / 5, total / 4, total / 3, total / 2, 2 * total / 3, total - 1 };
+            int failures = 0;
+            foreach (long cap in caps) {
+                var par = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: cap);
+                if (par.Status != ExactMeshMinkowskiSum.MinkowskiStatus.Success) {
+                    failures++;
+                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, par.Status);
+                    long pieces = par.Counts["arrangement_pieces"];
+                    Assert.True(pieces <= cap, $"cap {cap}: refusal reported {pieces} pieces");
+                }
+                foreach (int order in new[] { 0, -1, 42 }) {
+                    var ser = RunTreeWithOrder(lshape, tool, serial: true, orderSeed: order, cap: cap);
+                    Assert.Equal(par.Status, ser.Status);
+                    Assert.Equal(par.Error, ser.Error);
+                    Assert.Equal(par.Counts["arrangement_pieces"], ser.Counts["arrangement_pieces"]);
+                    Assert.Equal(par.Counts["union_calls"], ser.Counts["union_calls"]);
+                }
+            }
+            Assert.True(failures >= 5, $"only {failures} caps failed");
+        }
+
+        [Fact]
+        public void StepA_InternalLevelUnions_GetBudgetMinusPiecesAlreadySpent()
+        {
+            // #3157 review M8: the MaxPieces handed to the unions of an internal tree level must be
+            // MaxArrangementPieces minus the pieces spent by the earlier levels. With the whole cap instead, the
+            // result is the same (ReduceTreeLevel refuses afterwards), but each inner union may build its full
+            // arrangement before the refusal. Observable: with k pieces left at the level start, the inner union
+            // refuses early with its lower bound ("has at least"), and does not report its complete piece count.
+            DMesh3 lshape = MakeLShape();
+            DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            var full = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: 0);
+            Assert.True(full.Status == ExactMeshMinkowskiSum.MinkowskiStatus.Success, full.Error);
+            long total = full.Counts["arrangement_pieces"];
+
+            // A cap of a quarter of the total ends in the first internal level; the pieces reported are those of
+            // the leaf level, since the refused union is the first one of its level.
+            var probe = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: total / 4);
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, probe.Status);
+            Assert.StartsWith("tree internal union failed: ", probe.Error);
+            long spent = probe.Counts["arrangement_pieces"];
+            Assert.True(spent > 0 && spent < total / 4, $"spent {spent}");
+
+            foreach (long k in new long[] { 1, 2, 3 }) {
+                foreach (bool serial in new[] { false, true }) {
+                    var op = RunTreeWithOrder(lshape, tool, serial, orderSeed: serial ? -1 : 0, cap: spent + k);
+                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, op.Status);
+                    Assert.Equal(spent, op.Counts["arrangement_pieces"]);
+                    Assert.StartsWith("tree internal union failed: the arrangement has at least ", op.Error);
+                    Assert.EndsWith("more than MaxPieces = " + k, op.Error);
+                }
+            }
+        }
+
+        [Fact]
+        public void StepA_MaxInputSumRoundingError_IsMaxOverPatchHulls()
+        {
+            // #3157 review M5: the patch-hull reduction must keep the maximum input rounding error, not the last one.
+            // Two disjoint boxes and a tool with one x offset of 0.25 + 5 * 2^-54 (u = 2^-56): only that offset rounds.
+            // x = -3 gives -2.75 + 20u, in [2, 4) by magnitude (ulp 32u): error 12u = 3 * 2^-54. Every other x
+            // (-2.25, 0.5, 1.5 -> -2 + 20u, 0.75 + 20u, 1.75 + 20u, ulp <= 16u) rounds by 4u. G0 = G + 0 is exact.
+            // So only the hull of the x = -3 face reaches the maximum, and it is not the last patch hull.
+            DMesh3 gen = MakeBox(new Vector3d(-3.0, 0.5, 0.5), new Vector3d(-2.25, 1.5, 1.5));
+            MeshEditor.Append(gen, MakeBox(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1.5, 1.5, 1.5)));
+            DMesh3 tool = MakeTetrahedron(Vector3d.Zero,
+                new Vector3d(0.25 + ExactPoint3.ScaleB(5.0, -54), 0, 0), new Vector3d(0, 0.25, 0), new Vector3d(0, 0, 0.25));
+            long expectedBits = BitConverter.DoubleToInt64Bits(ExactPoint3.ScaleB(3.0, -54));
+            foreach (bool serial in new[] { false, true }) {
+                var op = RunTreeWithOrder(gen, tool, serial, orderSeed: serial ? -1 : 0, cap: 0);
+                Assert.True(op.Status == ExactMeshMinkowskiSum.MinkowskiStatus.Success, op.Error);
+                Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, op.ExecutionPath);
+                Assert.True(op.RoundingClean);
+                Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(op.Result, true));
+                Assert.False(op.ExactInputsToUnion);
+                Assert.Equal(expectedBits, BitConverter.DoubleToInt64Bits(op.MaxInputSumRoundingError));
+            }
+        }
+
+        [Fact]
+        public void StepA_CaptureTreeUnionResult_RequiresRoundingClean()
+        {
+            // #3157 review M3: a successful union whose rounding is not clean must not be certified for SkipSelfPairs.
+            // No procedural input gives an unclean intermediate rounding, so the boolean result is forged.
+            var method = typeof(ExactMeshMinkowskiSum).GetMethod("CaptureTreeUnionResult",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            Assert.NotNull(method);
+
+            ExactMeshBoolean Forge(int remainingIntersections)
+            {
+                DMesh3 box = MakeBox(Vector3d.Zero, Vector3d.One);
+                var op = new ExactMeshBoolean(box, MakeBox(Vector3d.Zero, Vector3d.One), ExactMeshBoolean.Operations.Union) {
+                    Status = ExactMeshBoolean.BooleanStatus.Success,
+                    Result = box,
+                    Rounding = new MeshRoundingRepair(box) { RemainingIntersections = remainingIntersections }
+                };
+                return op;
+            }
+
+            bool Certified(ExactMeshBoolean op)
+            {
+                object r = method.Invoke(null, new object[] { op, "prefix: " });
+                var field = r.GetType().GetField("CertifiedClean");
+                var status = r.GetType().GetField("Status");
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, (ExactMeshMinkowskiSum.MinkowskiStatus)status.GetValue(r));
+                return (bool)field.GetValue(r);
+            }
+
+            var clean = Forge(0);
+            Assert.True(clean.RoundingClean);
+            Assert.True(Certified(clean));
+
+            var unclean = Forge(1);
+            Assert.False(unclean.RoundingClean);
+            Assert.False(Certified(unclean));
+        }
     }
 }

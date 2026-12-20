@@ -83,6 +83,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [RemeshQualityBenchmark](RemeshQualityBenchmark/README.md) | Quality and timing impact of `Remesher.MinTriangleQuality` and `ApplySafePreset()` |
 | [RestrictedDelaunaySpike](RestrictedDelaunaySpike/README.md) | Feasibility spike for restricted Delaunay certified remeshing |
 | [ReferenceParts](ReferenceParts/README.md) | Functional CAD-style part suite measuring cumulative error across chained operations |
+| [ConvexDecompositionBenchmark](ConvexDecompositionBenchmark/README.md) | `MeshConvexDecomposition` (#3084): Milestone-0 cut-cost probe (Option 1C vs Option 1B `ExactPlaneCut`), interleaved procedural A/B (`Mcts`/`Greedy`, `Auto`/`WorldAxes`, certified/sampled), and Thingi10K + CoACD black-box harness |
 
 ## 2D Meshing, Tetrahedral & Quad Meshing
 

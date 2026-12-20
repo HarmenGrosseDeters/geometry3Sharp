@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
         public void InputClosedByTheHoleFallback_IsUnchanged()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
-            new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
+            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
             m = new DMesh3(m, true);
             double edge = QuadBooleanScenarioShapes.TargetOf("plate");
             QuadRemesher off = Run(new DMesh3(m), edge, retry: false), on = Run(new DMesh3(m), edge);

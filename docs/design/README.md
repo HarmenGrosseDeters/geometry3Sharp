@@ -71,6 +71,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 | [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Docs/bench spike record for 3D reduced-convolution Minkowski (#3077, Round 3; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped; kill-rule causes diagnosed (not confirmed by a fix); side-swap root cause not isolated`** (`1601406.stl` `34.56 s` at `3a3eee81`, `patchGrp` `a ^ b` hash-collision diagnosis unconfirmed; `12/14` clean Suite 1, `23/26` overall, `3/26` `not closed`; `5.82×` non-interleaved ref vs Path 2b) |
+| [CONVEX_DECOMPOSITION.md](CONVEX_DECOMPOSITION.md) | Approximate convex decomposition (`gs.MeshConvexDecomposition`): two-tier cutting, deterministic PCA + concave-edge planes, certified concavity, clean-solid-only contract, and pre-registered Thingi10K vs CoACD verdict (#3084) |
 
 ---
 
