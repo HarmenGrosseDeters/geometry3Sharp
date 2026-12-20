@@ -31,7 +31,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = ThinSlab();
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
             DMesh3 plain = new DMesh3(input);
-            new Reducer(plain) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(120);
+            new Reducer(plain).ReduceToTriangleCount(120);
             Assert.True(MeshRepairMetrics.SelfIntersections(plain) > 0, "test does not exercise the check");
 
             DMesh3 safe = new DMesh3(input);

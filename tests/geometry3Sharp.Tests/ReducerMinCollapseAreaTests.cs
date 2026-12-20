@@ -231,5 +231,43 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount((input.TriangleCount * 3 / 4 & ~1));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
+
+        [Fact]
+        public void OtherEntries_ReduceToEdgeLengthAndMaxQuadricError_HoldTheFloor()
+        {
+            DMesh3 input = Fixture();
+            var a = new DMesh3(input);
+            new Reducer(a) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 }.ReduceToMaxQuadricError(1e-3);
+            Assert.True(MinAreaRel(a) >= 1e-12 || a.TriangleCount == input.TriangleCount);
+            var b = new DMesh3(input);
+            new Reducer(b) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 }.ReduceToEdgeLength(0.05);
+            Assert.True(MinAreaRel(b) >= 1e-12 || b.TriangleCount == input.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(a, true));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b, true));
+        }
+
+        [Fact]
+        public void OneReducerInstance_SecondRunRecomputesTheFloor()
+        {
+            // the floor is taken from the mesh at the start of each run (a mesh that was scaled between two runs gets its own)
+            var m = Fixture();
+            var r = new Reducer(m) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 };
+            r.ReduceToTriangleCount(80);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) * 1e-3);
+            r.ReduceToTriangleCount(70);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            Assert.True(MinAreaRel(m) >= 1e-12);
+        }
+
+        [Fact]
+        public void PartitionedReducer_WithTheFloor_IsDeterministicOverThreads()
+        {
+            DMesh3 input = Fixture();
+            Action<Reducer> cfg = r => { r.PreventSelfIntersections = true; r.MinCollapseTriangleQuality = 0.05; };
+            DMesh3 s1 = new PartitionedReducer() { MaxThreads = 1, MinTriangles = 0, Configure = cfg }.Reduce(new DMesh3(input), 1e-4);
+            DMesh3 s2 = new PartitionedReducer() { MaxThreads = 2, MinTriangles = 0, Configure = cfg }.Reduce(new DMesh3(input), 1e-4);
+            Assert.Equal("", Invariance.Difference(s1, s2));
+            Assert.True(s1.TriangleCount > 0);
+        }
     }
 }
