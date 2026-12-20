@@ -53,6 +53,16 @@ class Program
             ["edge_rel"] = Sanitize(edgeRel)
         };
 
+        HashSet<string> sampleIds = mode == "tmesh" ? LoadSampleIds() : null;
+        bool inSample = sampleIds != null && sampleIds.Contains((string)row["id"]);
+        if (sampleIds != null && !inSample) {
+            row["q_status"] = "Skipped";
+            row["oracle_ok"] = false;
+            row["skipped"] = true;
+            Emit(row);
+            return 0;
+        }
+
         var swTotal = Stopwatch.StartNew();
         try {
             DMesh3 mesh = StandardMeshReader.ReadMesh(path);
@@ -99,6 +109,10 @@ class Program
             row["t_quant_ms"] = Sanitize(Math.Round(qr.TMeshQuantizeSeconds * 1000.0, 2));
             row["t_quad_ms"] = Sanitize(Math.Round(qr.TMeshQuadSeconds * 1000.0, 2));
             row["tmesh_flipped"] = qr.TMeshFlippedQuads;
+            if (inSample) {
+                foreach (var v in Variants)
+                    row["var_" + v.Name] = RunVariant(mesh, edge, targetFaces, inComps, inEuler, inCompEulers, v.Reflex, v.Mode);
+            }
             // intervention (#2535): rerun a row that failed on folds with the exact diagonal sign and "straight corner = degenerate"
             if (st != QuadRemeshStatus.Success && (qr.TMeshFailureReason ?? "").StartsWith("flipped_quads") && sw.Elapsed.TotalSeconds < 60) {
                 try {
@@ -348,6 +362,49 @@ class Program
         }
     }
 
+    static readonly (string Name, bool Reflex, int Mode)[] Variants = { ("fix1", false, 1), ("fix2", true, 0), ("both", true, 1) };
+
+    /// <summary> One T-mesh run with the #2535 diagnostic switches (reflection: absent on libraries without them), judged by the strict evaluator. Numbers only. </summary>
+    static Dictionary<string, object> RunVariant(DMesh3 mesh, double edge, double targetFaces, int inComps, int inEuler, int[] inCompEulers, bool reflex, int mode)
+    {
+        var d = new Dictionary<string, object>();
+        try {
+            const System.Reflection.BindingFlags bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var fr = typeof(QuadRemesher).GetField("TMeshReflexSplit", bf);
+            var fm = typeof(QuadRemesher).GetField("TMeshFoldTestMode", bf);
+            if (fr == null || fm == null) { d["error"] = "no_switches"; return d; }
+            var q = new QuadRemesher(mesh) { TargetEdgeLength = edge, TMeshBiMdf = TMeshBiMdfMode.Only };
+            fr.SetValue(q, reflex); fm.SetValue(q, mode);
+            var sw = Stopwatch.StartNew();
+            QuadRemeshStatus st = q.Compute();
+            var tmp = new Dictionary<string, object>();
+            EvalResult ev = EvaluateOutput(mesh, q.Result, st, edge, inComps, inEuler, inCompEulers, tmp);
+            d["status"] = st.ToString();
+            d["reason"] = q.TMeshFailureReason ?? "";
+            d["lib_flipped"] = q.TMeshFlippedQuads;
+            d["lib_degen"] = q.TMeshDegenerateQuads;
+            d["patches"] = q.TMeshPatchCount;
+            d["faces"] = q.Result?.FaceCount ?? 0;
+            d["f_over_t"] = Sanitize(q.Result != null && targetFaces > 0 ? Math.Round(q.Result.FaceCount / targetFaces, 3) : double.NaN);
+            d["eval_diag_flipped"] = ev.DiagFlipped;
+            d["eval_normal_flipped"] = ev.NormalFlipped;
+            d["eval_degen"] = ev.Degen;
+            d["oracle_ok"] = ev.OracleOk;
+            d["ms"] = (long)Math.Round(sw.Elapsed.TotalMilliseconds);
+        } catch (Exception e) { d["error"] = e.GetType().Name; }
+        return d;
+    }
+
+    /// <summary> optional sample list tools/QuadTMeshEval/sample_ids.txt (ids only, one per line); when present only those models are run </summary>
+    static HashSet<string> LoadSampleIds()
+    {
+        string f = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "sample_ids.txt"));
+        if (!File.Exists(f)) return null;
+        var set = new HashSet<string>();
+        foreach (string line in File.ReadAllLines(f)) { string t = line.Trim(); if (t.Length > 0 && !t.StartsWith("#")) set.Add(t); }
+        return set.Count > 0 ? set : null;
+    }
+
     static int RunCanaries(string path79241, double edgeRel)
     {
         bool ok = true;
@@ -388,6 +445,20 @@ class Program
             ok = false;
         }
 
+        // information only (does not change the canary verdict): the #2535 diagnostic switches on the same inputs
+        foreach (var v in Variants) {
+            var r = RunVariant(g2, g2Edge, double.NaN, g2InC, g2InChi, g2InEulers, v.Reflex, v.Mode);
+            Console.WriteLine("CANARYVAR genus-2 " + v.Name + " " + JsonSerializer.Serialize(r));
+        }
+        if (File.Exists(path79241)) {
+            DMesh3 m79 = StandardMeshReader.ReadMesh(path79241);
+            ComputeMeshTopo(m79, out int inC, out int inChi, out int[] inEulers, out _);
+            double e79 = edgeRel * ComputeReferencedBounds(m79).DiagonalLength;
+            foreach (var v in Variants) {
+                var r = RunVariant(m79, e79, double.NaN, inC, inChi, inEulers, v.Reflex, v.Mode);
+                Console.WriteLine("CANARYVAR 79241 " + v.Name + " " + JsonSerializer.Serialize(r));
+            }
+        }
         return ok ? 0 : 1;
     }
 

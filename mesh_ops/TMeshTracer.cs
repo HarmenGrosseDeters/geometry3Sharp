@@ -254,6 +254,137 @@ namespace gs
             return res;
         }
 
+        // ------------------------------------------------------------------ reflex-corner splitting (diagnostic switch, #2535)
+
+        /// <summary>
+        /// Cuts every patch that has a boundary vertex whose interior angle on the surface (sum of the patch triangles' corner angles) is
+        /// above 180 + reflexDegrees into two pieces, along the shortest path of interior mesh edges from that vertex to the nearest other
+        /// boundary vertex (one cut per patch and round, the worst corner first, at most maxRounds rounds). The pieces are re-checked
+        /// as simple disks and the layout is extracted again. Returns prev when nothing was cut, null on failure.
+        /// </summary>
+        internal TMeshTraceResult SplitAtReflexCorners(TMeshTraceResult prev, double reflexDegrees, int maxRounds, out int cuts)
+        {
+            cuts = 0;
+            if (prev == null || prev.Layout == null || prev.TriPatch == null) return null;
+            DMesh3 m = prev.WorkMesh;
+            int[] triPatch = (int[])prev.TriPatch.Clone();
+            int patchCount = prev.PatchCountRaw;
+            double limit = (180.0 + reflexDegrees) * Math.PI / 180.0;
+            for (int round = 0; round < maxRounds; ++round) {
+                var patchTris = new List<List<int>>(patchCount);
+                for (int i = 0; i < patchCount; ++i) patchTris.Add(new List<int>());
+                for (int t = 0; t < m.MaxTriangleID; ++t) if (m.IsTriangle(t) && triPatch[t] >= 0) patchTris[triPatch[t]].Add(t);
+                int roundCuts = 0;
+                int snapshot = patchCount;
+                for (int pid = 0; pid < snapshot; ++pid) {
+                    if (patchTris[pid].Count < 4) continue;
+                    if (TryCutReflexCorner(m, patchTris[pid], pid, triPatch, ref patchCount, limit)) roundCuts++;
+                }
+                cuts += roundCuts;
+                if (roundCuts == 0) break;
+            }
+            if (cuts == 0) return prev;
+            if (!EnsureAllSimpleDisks(m, triPatch, ref patchCount, MaxSplitIterations, out int extraSplits)) return null;
+            var layout = ExtractLayout(m, triPatch, patchCount, prev.CreaseEdges ?? new HashSet<int>(), out _);
+            if (layout == null) return null;
+            return new TMeshTraceResult {
+                Layout = layout, WorkMesh = m, Field = prev.Field, PathUsed = prev.PathUsed, InputEuler = prev.InputEuler,
+                InputComponents = prev.InputComponents, InputComponentEulers = prev.InputComponentEulers, FieldIndexSum = prev.FieldIndexSum,
+                FieldIndexMatchesChi = prev.FieldIndexMatchesChi, SingularCount = prev.SingularCount, CreaseEdgeCount = prev.CreaseEdgeCount,
+                NonDiskSplits = prev.NonDiskSplits + cuts + extraSplits, PatchCount = layout.Patches.Count, ArcCount = layout.Arcs.Count,
+                TriPatch = triPatch, PatchCountRaw = patchCount, CreaseEdges = prev.CreaseEdges,
+                UvFoldedTrianglesBeforeRounding = prev.UvFoldedTrianglesBeforeRounding
+            };
+        }
+
+        const double MaxReflexCutSpreadDegrees = 20.0;
+
+        static bool TryCutReflexCorner(DMesh3 m, List<int> tris, int pid, int[] triPatch, ref int patchCount, double limitRadians)
+        {
+            // only flat-ish patches (normals within MaxReflexCutSpreadDegrees of their mean): on a curved patch a notch of the traced
+            // boundary is not a reflex corner of a planar region and cutting it only multiplies patches
+            Vector3d nsum = Vector3d.Zero;
+            for (int i = 0; i < tris.Count; ++i) nsum += m.GetTriNormal(tris[i]) * m.GetTriArea(tris[i]);
+            if (nsum.LengthSquared < 1e-24) return false;
+            nsum = nsum.Normalized;
+            double cosSpread = Math.Cos(MaxReflexCutSpreadDegrees * Math.PI / 180.0);
+            for (int i = 0; i < tris.Count; ++i) if (m.GetTriNormal(tris[i]).Dot(nsum) < cosSpread) return false;
+            var angle = new Dictionary<int, double>();
+            var boundary = new HashSet<int>();
+            for (int i = 0; i < tris.Count; ++i) {
+                int t = tris[i];
+                Index3i tv = m.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    double a = m.GetTriInternalAngleR(t, k);
+                    angle.TryGetValue(tv[k], out double cur);
+                    angle[tv[k]] = cur + a;
+                }
+                Index3i te = m.GetTriEdges(t);
+                for (int k = 0; k < 3; ++k) {
+                    Index2i et = m.GetEdgeT(te[k]);
+                    int o = et.a == t ? et.b : et.a;
+                    if (o < 0 || triPatch[o] != pid) { Index2i ev = m.GetEdgeV(te[k]); boundary.Add(ev.a); boundary.Add(ev.b); }
+                }
+            }
+            int worst = -1; double worstAngle = limitRadians;
+            foreach (int v in boundary) {
+                // only real corners: a vertex where at least three patches meet (the jagged boundary vertices inside an arc are not)
+                var around = new HashSet<int>();
+                foreach (int tv in m.VtxTrianglesItr(v)) around.Add(triPatch[tv]);
+                if (around.Count < 3) continue;
+                double a = angle[v];
+                if (a > worstAngle || (a == worstAngle && worst >= 0 && v < worst)) { worstAngle = a; worst = v; }
+            }
+            if (worst < 0) return false;
+
+            // shortest path over interior edges (both sides in the patch) from the reflex vertex to the nearest other boundary vertex
+            var dist = new Dictionary<int, double> { [worst] = 0.0 };
+            var from = new Dictionary<int, (int V, int E)>();
+            var open = new SortedSet<(double D, int V)> { (0.0, worst) };
+            int target = -1;
+            while (open.Count > 0) {
+                var top = open.Min; open.Remove(top);
+                int u = top.V;
+                if (top.D > dist[u]) continue;
+                if (u != worst && boundary.Contains(u)) { target = u; break; }
+                foreach (int e in m.VtxEdgesItr(u)) {
+                    Index2i et = m.GetEdgeT(e);
+                    if (et.a < 0 || et.b < 0 || triPatch[et.a] != pid || triPatch[et.b] != pid) continue;
+                    Index2i ev = m.GetEdgeV(e);
+                    int w = ev.a == u ? ev.b : ev.a;
+                    double nd = top.D + m.GetVertex(u).Distance(m.GetVertex(w));
+                    if (!dist.TryGetValue(w, out double od) || nd < od) {
+                        if (dist.ContainsKey(w)) open.Remove((od, w));
+                        dist[w] = nd; from[w] = (u, e); open.Add((nd, w));
+                    }
+                }
+            }
+            if (target < 0) return false;
+            var barrier = new HashSet<int>();
+            int firstEdge = -1;
+            for (int cur = target; cur != worst; ) { var f = from[cur]; barrier.Add(f.E); firstEdge = f.E; cur = f.V; }
+            // flood one side of the cut
+            Index2i fe = m.GetEdgeT(firstEdge);
+            int seed = fe.a;
+            var seen = new HashSet<int> { seed };
+            var list = new List<int> { seed };
+            for (int head = 0; head < list.Count; ++head) {
+                int t = list[head];
+                Index3i te = m.GetTriEdges(t);
+                for (int k = 0; k < 3; ++k) {
+                    if (barrier.Contains(te[k])) continue;
+                    Index2i et = m.GetEdgeT(te[k]);
+                    int o = et.a == t ? et.b : et.a;
+                    if (o < 0 || triPatch[o] != pid || !seen.Add(o)) continue;
+                    list.Add(o);
+                }
+            }
+            if (list.Count == 0 || list.Count >= tris.Count) return false;
+            int nid = patchCount++;
+            for (int i = 0; i < list.Count; ++i) triPatch[list[i]] = nid;
+            return true;
+        }
+
         // ------------------------------------------------------------------ topology helpers
 
         internal static void ComputeTopologySummary(DMesh3 m, out int components, out int totalEuler, out int[] compEulers)

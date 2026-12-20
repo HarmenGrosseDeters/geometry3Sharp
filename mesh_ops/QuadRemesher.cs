@@ -325,6 +325,9 @@ namespace gs
         internal Action<DPolyMesh> TMeshFailedCandidate;
         /// <summary>diagnostics (#2535): TMeshQuadrangulator.FoldTestMode used by this instance's T-mesh run (0 float test, 1 exact diagonal sign and straight corner = degenerate)</summary>
         internal int TMeshFoldTestMode = 0;
+        /// <summary>switch (#2535, default off): cut patches at reflex corners (interior angle above 180 + TMeshReflexDegrees on the surface) into pieces before quantizing</summary>
+        internal bool TMeshReflexSplit = false;
+        internal double TMeshReflexDegrees = 25.0;
         internal bool TMeshAreaAwareTargets = true; // size sliver patches by their area (BiMdfQuantizer step 1b)
         internal bool TMeshEnableFieldTracing = true;
         internal int TMeshSmoothingIterations = 6;
@@ -685,6 +688,10 @@ namespace gs
                 return Fail(QuadRemeshStatus.NoFaces, "T-mesh trace failed: " + tr.Error);
             }
 
+            if (TMeshReflexSplit) {
+                var cutTr = tracer.SplitAtReflexCorners(tr, TMeshReflexDegrees, 8, out _);
+                if (cutTr != null) tr = cutTr;
+            }
             // Adaptive quantize -> quadrangulate -> strict oracle -> split bad patches loop
             var quant = new BiMdfQuantizer();
             var qg = new TMeshQuadrangulator {
