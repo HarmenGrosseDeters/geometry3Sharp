@@ -97,6 +97,7 @@ static class Profile
                 warmedBoolean = true;
             }
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
+            DMesh3 probeA = null, probeB = null;   // (A1 probe: the operands of a pair case)
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
                 int n = int.Parse(c.Substring(c.IndexOf(':') + 1));
@@ -123,6 +124,7 @@ static class Profile
                     Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
                     continue;
                 }
+                probeA = a; probeB = b;
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -225,6 +227,16 @@ static class Profile
                         continue;
                     if (median)
                         best = everyRunS[sd].OrderBy(kv => kv.Key).ElementAt(everyRunS[sd].Count / 2).Value;
+                    if (median && ab == null && probeA != null && opOf.ContainsKey(run.Key))
+                    {
+                        var u = UntouchedProbe.Measure(probeA, probeB, opOf[run.Key], safe, repeat);
+                        // (the known-gain case and its negative control, once per process, on the first pair's union: procedural spheres)
+                        if (run.Key == "union" && Path.GetFileName(c.TrimEnd('/', '\\')).StartsWith("p0000_")) {
+                            u["canary_spheres"] = UntouchedProbe.Measure(UntouchedProbe.Sphere(166, 0), UntouchedProbe.Sphere(166, 1.999), opOf[run.Key], safe, repeat);
+                            u["canary_control"] = UntouchedProbe.Measure(UntouchedProbe.Sphere(40, 0), UntouchedProbe.RotatedSphere(40, 10), opOf[run.Key], safe, repeat);
+                        }
+                        best["untouched"] = u;
+                    }
                     best["ms"] = timesS[sd];
                     best["hash"] = string.Join(" ", hashesS[sd]);
                     best["deterministic"] = hashesS[sd].Count == 1;
@@ -396,5 +408,85 @@ static class Profile
         foreach (ExactPoint3 p in v)
             sb.Append(p.X).Append(',').Append(p.Y).Append(',').Append(p.Z).Append(',').Append(p.W).Append(';');
         return NetCompat.Sha256Hex16(sb.ToString());
+    }
+}
+
+// A1 probe (thread "Measure skipping untouched triangles in booleans", pre-registration on #2751): the share of input triangles that no
+// intersection touches, and the marginal time per phase of an untouched triangle, measured by adding m disjoint translated copies of operand A
+// (they cannot be touched) to A and taking the phase differences of the unmodified ExactMeshBoolean. Measurement only; the library is not changed.
+static class UntouchedProbe
+{
+    static readonly int[] Copies = { 1, 3 };
+
+    // the same sphere turned by an angle (degrees) about the z axis and a little about x: its surface crosses the other's almost everywhere
+    internal static DMesh3 RotatedSphere(int edgeVertices, double degrees)
+    {
+        DMesh3 m = Sphere(edgeVertices, 0);
+        MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisZ, degrees) * Quaterniond.AxisAngleD(Vector3d.AxisX, degrees / 3));
+        return m;
+    }
+
+    // a unit sphere (a normalized cube, 12 * (edgeVertices - 1)^2 triangles) centred at (x, 0, 0)
+    internal static DMesh3 Sphere(int edgeVertices, double x)
+    {
+        DMesh3 m = new Sphere3Generator_NormalizedCube() { EdgeVertices = edgeVertices }.Generate().MakeDMesh();
+        MeshTransforms.Translate(m, new Vector3d(x, 0, 0));
+        return m;
+    }
+
+    public static Dictionary<string, object> Measure(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int repeat)
+    {
+        var row = new Dictionary<string, object>();
+        try {
+            // census: the arrangement as ExactMeshBoolean configures it
+            var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true, LocalFilters = true, CandidateBatchSize = 1 << 24 };
+            arr.Compute();
+            int input = a.TriangleCount + b.TriangleCount, touched = arr.TriangulatedTriangles;
+            row["input_triangles"] = input; row["a_triangles"] = a.TriangleCount; row["touched_triangles"] = touched;
+            row["untouched_triangles"] = input - touched; row["untouched_share"] = Math.Round((input - touched) / (double)Math.Max(1, input), 6);
+            row["arr_pieces"] = arr.Output.Count; row["arr_intersecting_pairs"] = arr.IntersectingPairs; row["arr_self_pairs"] = arr.SelfIntersectingPairs;
+            arr = null;
+            row["base"] = Phases(a, b, op, safe, repeat, out string baseHash);
+            row["base_hash"] = baseHash;
+            AxisAlignedBox3d box = a.GetBounds(); box.Contain(b.GetBounds());
+            double step = 2.5 * Math.Max(box.Width, Math.Max(box.Height, box.Depth)) + 1.0;
+            foreach (int m in Copies) {
+                DMesh3 padded = new DMesh3(a);
+                for (int k = 1; k <= m; ++k) {
+                    DMesh3 copy = new DMesh3(a);
+                    MeshTransforms.Translate(copy, new Vector3d(k * step, 0, 0));
+                    MeshEditor.Append(padded, copy);
+                }
+                row["m" + m] = Phases(padded, b, op, safe, repeat, out string h);
+                row["m" + m + "_hash"] = h;
+                padded = null;
+            }
+        } catch (Exception e) {
+            row["error"] = e.GetType().Name + ": " + e.Message;
+        }
+        return row;
+    }
+
+    // the phases (ms; sub-steps in us as the library names them) of the median run by total time, and the hash of its result
+    static Dictionary<string, object> Phases(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int repeat, out string hash)
+    {
+        var runs = new List<KeyValuePair<long, ExactMeshBoolean>>();
+        hash = "-";
+        for (int r = 0; r < Math.Max(1, repeat); ++r) {
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            var boolean = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, SafeRounding = safe };
+            var sw = Stopwatch.StartNew();
+            bool ok = boolean.Compute();
+            long ms = sw.ElapsedMilliseconds;
+            if (ok == false)
+                throw new InvalidOperationException("boolean failed: " + boolean.Status);
+            runs.Add(new KeyValuePair<long, ExactMeshBoolean>(ms, boolean));
+        }
+        var med = runs.OrderBy(kv => kv.Key).ElementAt(runs.Count / 2);
+        hash = Profile.Hash(med.Value.Result);
+        var res = new Dictionary<string, object> { ["ms"] = med.Key, ["input_triangles"] = a.TriangleCount + b.TriangleCount,
+            ["result_triangles"] = med.Value.Result.TriangleCount, ["phases_ms"] = med.Value.PhaseMilliseconds };
+        res["pieces"] = med.Value.Counts.ContainsKey("pieces") ? med.Value.Counts["pieces"] : -1;
+        return res;
     }
 }
