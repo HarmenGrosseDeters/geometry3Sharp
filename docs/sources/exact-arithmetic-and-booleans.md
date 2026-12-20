@@ -313,3 +313,13 @@ Implemented from the published papers; no external code read or ported (no Qhull
 |---|---|
 | Incremental 3D Quickhull with conflict lists, horizon cycle construction, and coplanar facet merging (`RunQuickhull<TKernel>`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM Transactions on Mathematical Software 22(4), 469–483, 1996 (paper only; no code read) |
 | Exact orientation predicates (`ExactPredicates.Orient3d`, `Orient2d`) for `DoubleKernel` and the 53-bit exact fast path of `GridIntKernel` | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 305–363, 1997 (existing predicates in `math/ExactPredicates.cs`) |
+
+## Exact 3D Minkowski sum (`mesh_ops/ExactMeshMinkowskiSum*.cs`, [EXACT_MINKOWSKI_SUM.md](../design/EXACT_MINKOWSKI_SUM.md))
+
+Implemented from published papers only; no GPL/LGPL code (CGAL, TetGen, Triangle, GEOS) opened or read.
+
+| Part | Source |
+|---|---|
+| Boundary-sweep identity $G \oplus C = (G + b_0) \cup (\partial G \oplus C)$ for convex $C$ | G. Matheron, *Random Sets and Integral Geometry*, Wiley, 1975; J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, CAGD 3(2), 1986, 129–148 |
+| Exact 3D Quickhull conflict-list algorithm with exact `Orient3d` / `BigInteger` determinant | Reuses `comp_geom/ConvexHull3.ExactGrid.cs` (`Barber, Dobkin & Huhdanpaa 1996`, listed above) |
+| Prior art & comparison (approach only, papers cited; no code read) | L. J. Guibas, R. Seidel, *Computing convolutions by reciprocal search*, DCG 2(1), 1987; E. Fogel, D. Halperin, *Exact and efficient construction of Minkowski sums of convex polyhedra with applications*, CAD 39(11), 2007, 929–940; J.-M. Lien, *A Simple Method for Computing Minkowski Sum Boundary in 3D Using Collision Detection*, WAFR 2008, STAR 57, 401–415; P. Hachenberger, *Exact Minkowski sums of polyhedra and exact and efficient decomposition of polyhedra into convex pieces*, Algorithmica 55, 2009, doi:10.1007/s00453-008-9219-6; H. Barki, F. Denis, F. Dupont, *Contributing vertices-based Minkowski sum computation of convex polyhedra*, CAD 41(7), 2009, 525–538, and *Contributing Vertices-Based Minkowski Sum of a Non-Convex–Convex Pair of Polyhedra*, ACM TOG 30(1), 2011, 3:1–3:16; M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5) (SGP 2010); E. Behar, J.-M. Lien, *Fast and robust 2D Minkowski sum using reduced convolution*, IEEE/RSJ IROS 2011 |

@@ -171,6 +171,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [CoreMathBenchmark](CoreMathBenchmark/README.md) | Cost of correctly rounded `g3.CoreMathPort.CoreMath` elementary functions |
 | [FastWindingAtan2Benchmark](FastWindingAtan2Benchmark/README.md) | End-to-end cost of the correctly rounded `CoreMath.Atan2` in `TriSolidAngle` (repair, solidify, winding-number boolean) |
 | [BoxContainBenchmark](BoxContainBenchmark/README.md) | Throughput micro-benchmark for `AxisAlignedBox3d.Contain` |
+| [MinkowskiSumBenchmark](MinkowskiSumBenchmark/README.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`) canaries, support & membership oracles, and Thingi10K `SingleArrangement` vs Morton `HierarchicalTree` A/B (#3077) |
 | [MinkowskiConvolutionSpike](MinkowskiConvolutionSpike/README.md) | Docs/bench spike record (Round 3, #3077; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped; kill-rule causes diagnosed (not confirmed by a fix); side-swap root cause not isolated`** (`1601406.stl` `34.56 s` at `3a3eee81`; `12/14` clean Suite 1, `23/26` overall; Path 2b ratios non-interleaved ref) |
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |

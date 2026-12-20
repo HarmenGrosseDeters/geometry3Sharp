@@ -860,6 +860,17 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ---
 
+## Exact 3D Minkowski Sum (`ExactMeshMinkowskiSum`)
+
+- **Namespace & class:** `g3.ExactMeshMinkowskiSum` (`ExactMeshMinkowskiSum.MinkowskiStatus`, `ExactMeshMinkowskiSum.ExecutionPaths`, `ExactMeshMinkowskiSum.UnionModes`)
+- **Purpose:** Computes exact 3D Minkowski sums $A \oplus B$ for closed, outward-oriented polyhedra on a shared power-of-two exact integer grid, using `ConvexHull3.ComputeExactGrid` for convex operands and coplanar convex patch sweeping plus `ExactMeshBoolean` for general-closed ⊕ convex pairs (swapped automatically by commutativity).
+- **Volumes & guarantees:** Exposes pre-rounding exact rational volume (`ExactVolume`, `ExactVolumeNumerator`/`ExactVolumeDenominator`) separately from post-rounding mesh volume (`RoundedVolume`, `RoundedVolumeNumerator`/`RoundedVolumeDenominator`), plus `HasSingleExactVolume`, `MaxRoundingDrift`, and `SafeRounding`/`StrictRounding`. Refuses neither-convex inputs with `NonConvexOperands` and exceeded budgets with `BudgetExceeded`.
+- **Work & time limits:** Path 2b runtime is driven by cumulative union arrangement work, not patch count (`MaxPatchHulls`). Default `MaxArrangementPieces = 900000` is a deterministic **work budget** across all union calls (`0` = unlimited), **not** a 20 s wall-clock time bound (cost per piece varies `2–3×`, `~10–39 µs/piece`, and mid-tree refusals happen after `~11–15 s`). Pass `Cancellation` (`CancellationToken`) for strict wall-clock limits.
+- **Example:** [MinkowskiSumExample.cs](../examples/MinkowskiSumExample.cs)
+- **Further reading:** [EXACT_MINKOWSKI_SUM.md](../design/EXACT_MINKOWSKI_SUM.md)
+
+---
+
 ## Exact Surface Imprinting (`ExactMeshImprint`)
 
 - **Namespace & class:** `g3.ExactMeshImprint`
