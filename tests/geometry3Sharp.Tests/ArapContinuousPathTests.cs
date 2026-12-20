@@ -102,10 +102,12 @@ namespace geometry3Sharp.Tests
         {
             List<int> wall, plate;
             int center;
+            // Shift -3.5 moves plate from z=+1 to z=-2.5. At t=0.5 (z=-0.75) it is discretely clean
+            // across the wall at z=0, so only the continuous check inside Backtrack rejects t=0.5.
             DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
-            Dictionary<int, Vector3d> handles = TargetHandles(mesh, wall, plate, V(0, 0, -2.0));
+            Dictionary<int, Vector3d> handles = TargetHandles(mesh, wall, plate, V(0, 0, -3.5));
 
-            // Discrete end-state check passes at HandleFraction = 1.0 (plate jumps from z=+1 to z=-1 across wall at z=0).
+            // Discrete end-state check passes at HandleFraction = 1.0 (plate jumps from z=+1 to z=-2.5 across wall at z=0).
             var disc = new ArapMeshDeformer(mesh);
             disc.Options.CheckSelfIntersections = true;
             var rDisc = disc.Compute(handles);
@@ -120,20 +122,22 @@ namespace geometry3Sharp.Tests
             var rCont = cont.Compute(handles);
             Assert.Equal(ArapMeshDeformer.Status.Success, rCont.Status);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, rCont.SelfIntersections);
-            Assert.True(rCont.FirstContactTime > 0.0 && rCont.FirstContactTime <= 0.5 + 1e-12,
-                $"expected contact time in (0, 0.5], got {rCont.FirstContactTime:R}");
+            Assert.True(rCont.FirstContactTime > 0.0 && rCont.FirstContactTime <= (1.0 / 3.5) + 1e-12,
+                $"expected contact time in (0, 1/3.5], got {rCont.FirstContactTime:R}");
             Assert.Equal(1.0, rCont.HandleFraction);
 
             // With BacktrackToClean + VerifyContinuousPath, stops strictly before the wall on a continuously clean pose.
+            // Kills M5: ignoring the continuous check in Backtrack accepts t=0.5 (z=-0.75).
             var bt = new ArapMeshDeformer(mesh);
             bt.Options.VerifyContinuousPath = true;
             bt.Options.BacktrackToClean = true;
             bt.Options.BacktrackSteps = 8;
             var rBt = bt.Compute(handles);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, rBt.SelfIntersections);
-            Assert.True(rBt.HandleFraction > 0.0 && rBt.HandleFraction < 0.5,
-                $"expected backtracked fraction in (0, 0.5), got {rBt.HandleFraction}");
+            Assert.True(rBt.HandleFraction > 0.0 && rBt.HandleFraction < 1.0 / 3.5,
+                $"expected backtracked fraction in (0, 1/3.5), got {rBt.HandleFraction}");
             Assert.True(rBt.Mesh.GetVertex(center).z > 0.0);
+            Assert.True(double.IsPositiveInfinity(rBt.FirstContactTime));
             AssertFiniteAndClean(mesh, rBt.Mesh);
         }
 
@@ -368,8 +372,13 @@ namespace geometry3Sharp.Tests
             var dOff2 = new ArapMeshDeformer(mesh);
             dOff2.Options.VerifyContinuousPath = false;
             var rOff2 = dOff2.Compute(target);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rOff.Status);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.NotChecked, rOff.SelfIntersections);
             Assert.True(double.IsPositiveInfinity(rOff.FirstContactTime));
+            Assert.Equal(1, rOff.Iterations);
+            Assert.Equal(0.0, rOff.Residual);
+            Assert.True(rOff.Energy >= 0.0 && rOff.Energy < 1e-24);
+            Assert.True(rOff.Mesh.GetVertex(center).Distance(V(0, 0, -1)) < 1e-14);
             AssertMeshesBitEqual(rOff.Mesh, rOff2.Mesh);
             Assert.Equal(rOff.Iterations, rOff2.Iterations);
             Assert.Equal(BitConverter.DoubleToInt64Bits(rOff.Residual), BitConverter.DoubleToInt64Bits(rOff2.Residual));
@@ -416,8 +425,191 @@ namespace geometry3Sharp.Tests
                 if (sim.IsExact) {
                     Assert.Equal(BitConverter.DoubleToInt64Bits(rPar.FirstContactTime), BitConverter.DoubleToInt64Bits(sr.FirstContactTime));
                     Assert.Equal(BitConverter.DoubleToInt64Bits(rPathPar.FirstContactTime), BitConverter.DoubleToInt64Bits(spr.FirstContactTime));
+                    Assert.Equal(rPathPar.HandleFraction, spr.HandleFraction);
+                    foreach (int v in rPathPar.Mesh.VertexIndices()) {
+                        Vector3d expected = sim.Apply(rPathPar.Mesh.GetVertex(v));
+                        Vector3d actual = spr.Mesh.GetVertex(v);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(actual.x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(actual.y));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(actual.z));
+                    }
                 }
             }
+        }
+
+        [Fact]
+        public void SingleStep_InputIntersectsWithCleanEndPose_ReportsInputIntersects()
+        {
+            // Kills M7: start mesh already self-intersects (plate at z=0 overlapping wall),
+            // target moves plate to z=+1 (discretely clean end pose, path collides at t=0).
+            List<int> wall, plate;
+            int center;
+            DMesh3 badMesh = MakeTunnelingScene(out wall, out plate, out center);
+            foreach (int v in plate) badMesh.SetVertex(v, badMesh.GetVertex(v) + V(0, 0, -1.0));
+            badMesh.SetVertex(center, badMesh.GetVertex(center) + V(0, 0, -1.0));
+            Assert.True(gs.MeshRepairMetrics.HasSelfIntersections(badMesh));
+
+            Dictionary<int, Vector3d> escapeTarget = TargetHandles(badMesh, wall, plate, V(0, 0, 1.0));
+
+            var arapNoBt = new ArapMeshDeformer(badMesh);
+            arapNoBt.Options.VerifyContinuousPath = true;
+            arapNoBt.Options.BacktrackToClean = false;
+            var rNoBt = arapNoBt.Compute(escapeTarget);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rNoBt.Status);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.InputIntersects, rNoBt.SelfIntersections);
+            Assert.Equal(1.0, rNoBt.HandleFraction);
+            Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(rNoBt.Mesh));
+
+            var arapBt = new ArapMeshDeformer(badMesh);
+            arapBt.Options.VerifyContinuousPath = true;
+            arapBt.Options.BacktrackToClean = true;
+            var rBt = arapBt.Compute(escapeTarget);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rBt.Status);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.InputIntersects, rBt.SelfIntersections);
+            Assert.Equal(1.0, rBt.HandleFraction);
+            Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(rBt.Mesh));
+        }
+
+        [Fact]
+        public void SingleStep_SweepIterationLimit_IsConservativelyTreatedAsContact()
+        {
+            // Kills M1: when MeshSweepCollision returns IterationLimit on a grazing miss,
+            // VerifyContinuousPath must report PathIntersects (never Clean).
+            List<int> wall, plate;
+            int center;
+            DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
+            // Move plate from z=+1 down to z=+1e-15 (never touches wall at z=0).
+            Dictionary<int, Vector3d> nearMiss = TargetHandles(mesh, wall, plate, V(0, 0, -(1.0 - 1e-15)));
+            var tightOpts = new CcdOptions { MaxIterations = 1 };
+
+            var cold = new ArapMeshDeformer(mesh);
+            var endPose = cold.Compute(nearMiss);
+            Assert.Equal(ArapMeshDeformer.Status.Success, endPose.Status);
+            Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(endPose.Mesh));
+
+            var directSweep = new MeshSweepCollision(mesh, PositionsOf(endPose.Mesh)) {
+                Options = tightOpts,
+                CollectAll = false
+            };
+            Assert.Equal(MeshSweepStatus.IterationLimit, directSweep.Compute());
+
+            var arap = new ArapMeshDeformer(mesh);
+            arap.Options.VerifyContinuousPath = true;
+            arap.ContinuousPathCcdOptions = tightOpts;
+            var res = arap.Compute(nearMiss);
+            Assert.Equal(ArapMeshDeformer.Status.Success, res.Status);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, res.SelfIntersections);
+            Assert.True(res.FirstContactTime >= 0.0 && res.FirstContactTime <= 1.0);
+        }
+
+        [Fact]
+        public void ComputePath_WarmStart_UsesPreviousCleanPoseForNextStep()
+        {
+            // Kills M6: verifies step 2 of ComputePath(steps: 2) is bit-identical to Solve(prep, target, step1.Mesh)
+            // and differs from a cold Solve(prep, target, null) (which uses Procrustes + harmonic initialization).
+            int nx = 6, ny = 3;
+            var m = new DMesh3();
+            int[] grid = new int[nx * ny];
+            var fixedLeft = new List<int>();
+            var movingRight = new List<int>();
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int v = m.AppendVertex(V(i * 0.5, (j - 1) * 0.5, 0.0));
+                    grid[j * nx + i] = v;
+                    if (i == 0) fixedLeft.Add(v);
+                    else if (i == nx - 1) movingRight.Add(v);
+                }
+            for (int j = 0; j < ny - 1; ++j)
+                for (int i = 0; i < nx - 1; ++i) {
+                    int v00 = grid[j * nx + i];
+                    int v10 = grid[j * nx + i + 1];
+                    int v01 = grid[(j + 1) * nx + i];
+                    int v11 = grid[(j + 1) * nx + i + 1];
+                    m.AppendTriangle(v00, v10, v11);
+                    m.AppendTriangle(v00, v11, v01);
+                }
+
+            double c = Math.Cos(0.5), s = Math.Sin(0.5);
+            var target = new Dictionary<int, Vector3d>();
+            var mid = new Dictionary<int, Vector3d>();
+            foreach (int v in fixedLeft) {
+                Vector3d p = m.GetVertex(v);
+                target[v] = p;
+                mid[v] = p;
+            }
+            foreach (int v in movingRight) {
+                Vector3d p = m.GetVertex(v);
+                Vector3d t = V(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
+                target[v] = t;
+                mid[v] = V(p.x + 0.5 * (t.x - p.x), p.y + 0.5 * (t.y - p.y), p.z + 0.5 * (t.z - p.z));
+            }
+
+            var arap = new ArapMeshDeformer(m);
+            arap.Options.EnergyTolerance = 0.0;
+            arap.Options.MaxIterations = 500;
+            var prep = arap.Prepare(target.Keys);
+            Assert.Equal(ArapMeshDeformer.Status.Success, prep.Status);
+
+            var rStep1 = arap.Solve(prep, mid);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rStep1.Status);
+            var step1Pos = new Dictionary<int, Vector3d>(rStep1.Mesh.VertexCount);
+            foreach (int vid in rStep1.Mesh.VertexIndices()) step1Pos[vid] = rStep1.Mesh.GetVertex(vid);
+
+            var rWarm = arap.Solve(prep, target, step1Pos);
+            var rCold = arap.Solve(prep, target, null);
+            var rPath = arap.SolvePath(prep, target, steps: 2);
+
+            Assert.Equal(ArapMeshDeformer.Status.Success, rPath.Status);
+            Assert.Equal(1.0, rPath.HandleFraction);
+            Assert.Equal(rWarm.Iterations, rPath.Iterations);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(rWarm.Energy), BitConverter.DoubleToInt64Bits(rPath.Energy));
+            AssertMeshesBitEqual(rWarm.Mesh, rPath.Mesh);
+            Assert.NotEqual(rCold.Iterations, rPath.Iterations);
+        }
+
+        [Fact]
+        public void ComputePath_NonRigidBendTowardWall_FirstContactTimeWithinBounds()
+        {
+            // Exercises stepped backtracking on a non-rigid bending sheet approaching a static wall;
+            // documents the defensive failToi clamp (M2) in SolvePathCore.
+            var m = new DMesh3();
+            int[] wallGrid = new int[9];
+            var handles = new Dictionary<int, Vector3d>();
+            for (int j = 0; j < 3; ++j)
+                for (int i = 0; i < 3; ++i) {
+                    int v = m.AppendVertex(V(1.0 + 0.5 * i, -0.5 + 0.5 * j, -0.6 + 0.6 * i));
+                    wallGrid[j * 3 + i] = v;
+                    handles[v] = m.GetVertex(v);
+                }
+            AddGridTris(m, wallGrid, 3);
+
+            int nx = 5, ny = 2;
+            int[] sheet = new int[nx * ny];
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int v = m.AppendVertex(V(-0.5 + 0.35 * i, -0.25 + 0.5 * j, 0.0));
+                    sheet[j * nx + i] = v;
+                    if (i == 0) handles[v] = m.GetVertex(v);
+                    else if (i == nx - 1) handles[v] = m.GetVertex(v) + V(1.6, 0.0, 0.3);
+                }
+            for (int j = 0; j < ny - 1; ++j)
+                for (int i = 0; i < nx - 1; ++i) {
+                    int v00 = sheet[j * nx + i];
+                    int v10 = sheet[j * nx + i + 1];
+                    int v01 = sheet[(j + 1) * nx + i];
+                    int v11 = sheet[(j + 1) * nx + i + 1];
+                    m.AppendTriangle(v00, v10, v11);
+                    m.AppendTriangle(v00, v11, v01);
+                }
+
+            var arap = new ArapMeshDeformer(m);
+            arap.Options.BacktrackToClean = true;
+            arap.Options.BacktrackSteps = 6;
+            var res = arap.ComputePath(handles, steps: 3);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, res.Status);
+            Assert.True(res.FirstContactTime >= res.HandleFraction && res.FirstContactTime <= 1.0,
+                $"expected FirstContactTime in [{res.HandleFraction}, 1], got {res.FirstContactTime:R}");
+            AssertFiniteAndClean(m, res.Mesh);
         }
     }
 }

@@ -121,10 +121,12 @@ namespace g3
             /// <summary>Number of (s, y) pairs rejected by the curvature test; 0 when it is off.</summary>
             public int QuasiNewtonSkippedPairs;
             /// <summary>
-            /// Conservative lower bound of the first contact time when a continuous path check detected contact or hit <see cref="MeshSweepStatus.IterationLimit"/>
-            /// (<see cref="SelfIntersectionStatus.PathIntersects"/> or <see cref="Status.StoppedAtContact"/>); +infinity otherwise.
-            /// In single-step <see cref="Compute"/>/<see cref="Solve"/> this is in [0, 1] along the step; in <see cref="ComputePath"/>/<see cref="SolvePath"/> it is mapped
-            /// to the global handle-fraction axis in [<see cref="HandleFraction"/>, 1].
+            /// First contact time when a continuous path check detected contact or hit <see cref="MeshSweepStatus.IterationLimit"/>
+            /// (<see cref="SelfIntersectionStatus.PathIntersects"/> or <see cref="Status.StoppedAtContact"/>); +infinity otherwise
+            /// (including after a single-step <see cref="Settings.BacktrackToClean"/>, which returns a clean pose).
+            /// In single-step <see cref="Compute(IReadOnlyDictionary{int, Vector3d})"/>/<see cref="Solve"/> this is a conservative lower bound in [0, 1] along the step.
+            /// In <see cref="ComputePath"/>/<see cref="SolvePath"/> it is mapped to the global handle-fraction axis in [<see cref="HandleFraction"/>, 1];
+            /// when stepped backtracking ran, it is an estimate from the failed trial sweep, not a certified global lower bound (ARAP poses are nonlinear in the handle fraction).
             /// </summary>
             public double FirstContactTime = double.PositiveInfinity;
         }
@@ -135,6 +137,8 @@ namespace g3
         internal Action<int, int, double[]> QuasiNewtonCandidateProbe;
         /// <summary>Test seam (internal): called for every new (s, df) pair with the iteration, the number of stored pairs before it and the two vectors, which it may modify before the curvature test.</summary>
         internal Action<int, int, double[], double[]> QuasiNewtonPairProbe;
+        /// <summary>Test seam (internal): optional <see cref="CcdOptions"/> passed to <see cref="MeshSweepCollision"/> during continuous path checks (null uses defaults).</summary>
+        internal CcdOptions ContinuousPathCcdOptions;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
@@ -521,6 +525,8 @@ namespace g3
                 Parallel = Options.ContinuousPathParallel,
                 CollectAll = false
             };
+            if (ContinuousPathCcdOptions != null)
+                sweep.Options = ContinuousPathCcdOptions;
             MeshSweepStatus st = sweep.Compute();
             contactTime = (st == MeshSweepStatus.NoCollision) ? double.PositiveInfinity : sweep.EarliestTimeOfImpact;
             return st;
