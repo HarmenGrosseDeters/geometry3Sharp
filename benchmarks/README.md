@@ -171,7 +171,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [CoreMathBenchmark](CoreMathBenchmark/README.md) | Cost of correctly rounded `g3.CoreMathPort.CoreMath` elementary functions |
 | [FastWindingAtan2Benchmark](FastWindingAtan2Benchmark/README.md) | End-to-end cost of the correctly rounded `CoreMath.Atan2` in `TriSolidAngle` (repair, solidify, winding-number boolean) |
 | [BoxContainBenchmark](BoxContainBenchmark/README.md) | Throughput micro-benchmark for `AxisAlignedBox3d.Contain` |
-| [MinkowskiConvolutionSpike](MinkowskiConvolutionSpike/README.md) | Spike (Round 3) evaluating exact 3D reduced convolution + exact `ExactPoint3` 2D planar union into `ExactMeshArrangement.RationalMesh` (#3077): **`stopped, cause understood`** (`1601406.stl` `34.56 s > 30 s` kill bar; `12/14` clean Suite 1, `23/26` clean overall; `6/6` canaries clean) |
+| [MinkowskiConvolutionSpike](MinkowskiConvolutionSpike/README.md) | Docs/bench spike record (Round 3, #3077; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped, cause understood`** (`1601406.stl` `34.56 s` at `3a3eee81`, `patchGrp` `a ^ b` hash collisions; `12/14` clean Suite 1, `23/26` overall; Path 2b ratios non-interleaved ref) |
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
