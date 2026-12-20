@@ -709,5 +709,130 @@ namespace geometry3Sharp.Tests
             Assert.Equal(unit.ExcavatedBankM3, next.ExcavatedBankM3);
             Assert.Equal(unit.CompletedPasses, next.CompletedPasses);
         }
+
+        [Fact]
+        public void AutoExcavator_CutToDesign_HeightGrid_InvalidatesCacheAfterCarve()
+        {
+            var store = MakeFlatStore(tiles: 1, heightZ: 60.0, zMin: 0.0, zMax: 120.0);
+            store.DigMode = DigMode.HeightGrid;
+            // Snapshot the pre-carve grid world so we can prove a stale cache would misclassify cut ground as uncut.
+            var staleWorld = new ExactDigWorld(store);
+            var targetZ = (double x, double y) => 56.0;
+            var opts = new MiningOptions {
+                Spec = ExcavatorSpec.Bagger288,
+                Kind = CutKind.HighDeep,
+                HighWindow = 10f,
+                DeepWindow = 20f,
+                CutDepth = 6f,
+                SweepTotalDeg = 30f,
+                Terraces = 1,
+                PlannedBlocks = true,
+                TargetSurfaceZ = targetZ,
+                TargetFloorToleranceM = 0.05
+            };
+            var line = new List<Vector2> { new Vector2(300f, 300f), new Vector2(320f, 300f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var unit = new AutoExcavatorUnit("B1", "Bagger 1", "A1", opts.Spec, line, stations, opts) { GradeStands = false };
+            unit.SyncGround(store);
+            var touched = new HashSet<int>();
+
+            // Warm staleWorld on all chunks covering the cut region
+            var probePoly = new List<Vector2d> {
+                new Vector2d(100, 100), new Vector2d(500, 100), new Vector2d(500, 500), new Vector2d(100, 500)
+            };
+            Assert.True(CutToDesignSchedule.ClipFloorToDesign(store, probePoly, targetZ, 40.0, 0.05, out _, out _, out _, staleWorld));
+
+            var cacheField = typeof(AutoExcavatorUnit).GetField("_designGridWorld", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(cacheField);
+            bool sawCarve = false;
+            for (int step = 0; step < 25; ++step) {
+                double before = unit.ExcavatedBankM3;
+                unit.Step(40f, 0.05f, store, null, touched);
+                if (unit.ExcavatedBankM3 - before > 0.05) {
+                    sawCarve = true;
+                    // After a carve in HeightGrid mode, AutoExcavatorUnit must clear _designGridWorld so the next strip cannot read stale heights.
+                    Assert.Null(cacheField.GetValue(unit));
+                }
+            }
+
+            Assert.True(sawCarve, "expected at least one carving step");
+            Assert.True(unit.ExcavatedBankM3 > 500.0, $"expected excavation, got {unit.ExcavatedBankM3:F1}");
+
+            // Find a carved 2x2 m cell box (with +1 cell margin for mesh vertex offsets at x+0.5, y+0.5) lowered to <= 56.05 m.
+            List<Vector2d> cutPoly = null;
+            for (int y = 120; y <= 480 && cutPoly == null; y += 2) {
+                for (int x = 120; x <= 480 && cutPoly == null; x += 2) {
+                    bool allCut = true;
+                    for (int dy = 0; dy <= 3 && allCut; dy++)
+                        for (int dx = 0; dx <= 3 && allCut; dx++)
+                            if (store.CellHeight(x + dx, y + dy) > 56.05) allCut = false;
+                    if (allCut)
+                        cutPoly = new List<Vector2d> {
+                            new Vector2d(x + 0.5, y + 0.5), new Vector2d(x + 2.5, y + 0.5), new Vector2d(x + 2.5, y + 2.5), new Vector2d(x + 0.5, y + 2.5)
+                        };
+                }
+            }
+            Assert.NotNull(cutPoly);
+            // Even a retained pre-carve ExactDigWorld detects the cell hash mismatch in Get() and resyncs instead of returning stale 60 m heights.
+            Assert.False(CutToDesignSchedule.ClipFloorToDesign(store, cutPoly, targetZ, 40.0, 0.05, out _, out double resyncedMax, out _, staleWorld));
+            Assert.True(staleWorld.ResyncedChunks > 0, "expected retained ExactDigWorld to resync modified chunk(s) by hash");
+            Assert.True(resyncedMax <= 56.05, $"expected resynced world max <= 56.05 m, got {resyncedMax:F3} m");
+            Assert.False(CutToDesignSchedule.ClipFloorToDesign(store, cutPoly, targetZ, 40.0, 0.05, out _, out double freshMax, out _, new ExactDigWorld(store)));
+            Assert.True(freshMax <= 56.05, $"expected fresh world max <= 56.05 m, got {freshMax:F3} m");
+        }
+
+        [Fact]
+        public void ClipFloorToDesign_SamplingDensity_CatchesMultiAndNarrowOffCenterBumps()
+        {
+            var store = MakeFlatStore(tiles: 1, heightZ: 60.0, zMin: 0.0, zMax: 100.0);
+            var poly = new List<Vector2d> {
+                new Vector2d(100, 100), new Vector2d(140, 100), new Vector2d(140, 140), new Vector2d(100, 140)
+            };
+
+            // Narrow off-center bump (r = 1.5 m > sqrt(2)/2 * 2.0 m step) far from corners, edges, and centroid
+            Func<double, double, double> narrowOffCenter = (x, y) => {
+                double dx = x - 113.2, dy = y - 127.7;
+                return dx * dx + dy * dy <= 1.5 * 1.5 ? 58.2 : 50.0;
+            };
+            Assert.True(CutToDesignSchedule.ClipFloorToDesign(store, poly, narrowOffCenter, nominalFloorZ: 40.0, tolM: 0.05,
+                out double narrowClipped, out _, out double narrowMaxTgt));
+            Assert.InRange(narrowMaxTgt, 58.19, 58.21);
+            Assert.InRange(narrowClipped, 58.19, 58.21);
+
+            // Multiple bumps: must take the global maximum across the footprint, not the first hit
+            Func<double, double, double> multiBumps = (x, y) => {
+                double z = 50.0;
+                if ((x - 108.0) * (x - 108.0) + (y - 108.0) * (y - 108.0) <= 4.0) z = Math.Max(z, 54.0);
+                if ((x - 120.0) * (x - 120.0) + (y - 120.0) * (y - 120.0) <= 4.0) z = Math.Max(z, 56.5);
+                if ((x - 131.5) * (x - 131.5) + (y - 131.5) * (y - 131.5) <= 4.0) z = Math.Max(z, 58.8);
+                return z;
+            };
+            Assert.True(CutToDesignSchedule.ClipFloorToDesign(store, poly, multiBumps, nominalFloorZ: 40.0, tolM: 0.05,
+                out double multiClipped, out _, out double multiMaxTgt));
+            Assert.InRange(multiMaxTgt, 58.79, 58.81);
+            Assert.InRange(multiClipped, 58.79, 58.81);
+
+            // Large footprint (300 x 300 m, interiorStep = 300/96 = 3.125 m): off-center bump of r = 3.0 m is still detected
+            var bigPoly = new List<Vector2d> {
+                new Vector2d(50, 50), new Vector2d(350, 50), new Vector2d(350, 350), new Vector2d(50, 350)
+            };
+            Func<double, double, double> bigFootprintBump = (x, y) => {
+                double dx = x - 273.0, dy = y - 142.0;
+                return dx * dx + dy * dy <= 3.0 * 3.0 ? 57.4 : 50.0;
+            };
+            Assert.True(CutToDesignSchedule.ClipFloorToDesign(store, bigPoly, bigFootprintBump, nominalFloorZ: 40.0, tolM: 0.05,
+                out double bigClipped, out _, out double bigMaxTgt));
+            Assert.InRange(bigMaxTgt, 57.39, 57.41);
+            Assert.InRange(bigClipped, 57.39, 57.41);
+        }
+
+        [Fact]
+        public void Schedule_Build_RefusesCellCountAboveMaxCells()
+        {
+            var dp = DefaultDirectional(dirRad: 0.0, finalBerm: 55.0, benches: 2);
+            var ds = DesignSurface.FromDirectionalRules(CircleFloor(600, 600, 220), dp, (x, y) => 80.0);
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                CutToDesignSchedule.Build(ds, (x, y) => 80.0, 0.0, 0.0, 10_000.0, 10_000.0, cellM: 1.0));
+        }
     }
 }

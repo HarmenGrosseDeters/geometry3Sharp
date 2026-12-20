@@ -61,11 +61,16 @@ namespace LigniteDesktop
         /// <summary> Sum of remaining cut volume across Pending/Active blocks. </summary>
         public double RemainingPlannedCutM3 => Blocks.Where(b => b.State == CutToDesignBlockState.Pending || b.State == CutToDesignBlockState.Active).Sum(b => b.RemainingCutM3);
 
+        /// <summary> Maximum cell count permitted in <see cref="Build(DesignSurface, Func{double, double, double}, double, double, double, double, double, double, double, double)"/>. </summary>
+        public const long MaxCells = 25_000_000L;
+
         /// <summary>
         /// Builds a precedence-ordered cut-to-design block schedule strictly from the positive difference
         /// between <paramref name="current"/> and <paramref name="design"/>.
         /// Empty ("air") blocks with cut volume &lt;= <paramref name="minBlockCutM3"/> are marked
         /// <see cref="CutToDesignBlockState.SkippedEmpty"/> immediately.
+        /// Window extents (<c>x1 - x0</c>, <c>y1 - y0</c>) should be multiples of <paramref name="cellM"/>;
+        /// partial trailing strips smaller than <paramref name="cellM"/> are omitted by <see cref="Math.Floor(double)"/>.
         /// </summary>
         public static CutToDesignSchedule Build(
             DesignSurface design,
@@ -94,7 +99,8 @@ namespace LigniteDesktop
 
             long nxL = Math.Max(1L, (long)Math.Floor((x1 - x0) / cellM));
             long nyL = Math.Max(1L, (long)Math.Floor((y1 - y0) / cellM));
-            if (nxL > int.MaxValue || nyL > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(cellM), "Grid dimensions exceed supported range.");
+            if (nxL > MaxCells || nyL > MaxCells || nxL > MaxCells / nyL)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Grid cell count ({nxL} x {nyL}) exceeds MaxCells ({MaxCells}).");
             int nx = (int)nxL, ny = (int)nyL;
             double rRef = Math.Max(50.0, 0.5 * (design.Floor.MaxVertexDistance + design.Benches.Count * (design.WallRunM + design.MidBermM) * 0.5));
             sched.SectorCount = Math.Clamp((int)Math.Round(2.0 * Math.PI * rRef / Math.Max(10.0, sectorLengthM)), 4, 64);
