@@ -229,6 +229,7 @@ static class FloorProbe
         if (!canaryDone) {
             canaryDone = true;
             f["canary_disjoint"] = canary();
+            f["runner_ceiling"] = ceiling();
         }
         flat(a, out double[] pa, out int[] ta, out _);
         flat(b, out double[] pb, out int[] tb, out _);
@@ -513,6 +514,40 @@ static class FloorProbe
                 }
             }
         }
+    }
+
+    // the runner's parallel ceiling, once per process: 4M filtered orient3d on random points (compute bound) and 20 passes over a
+    // 64 MB array (memory bound), each serial and over 64 chunks on all cores
+    static Dictionary<string, object> ceiling()
+    {
+        var rnd = new Random(1);
+        int n = 1 << 22;
+        var pts = new double[3 * 4096];
+        for (int i = 0; i < pts.Length; ++i) pts[i] = rnd.NextDouble();
+        Func<int, int, int> orient = (lo, hi) => {
+            int c = 0;
+            for (int i = lo; i < hi; ++i) {
+                int a = 3 * (i & 4095), b = 3 * ((i * 7 + 1) & 4095), d = 3 * ((i * 13 + 2) & 4095), e = 3 * ((i * 31 + 3) & 4095);
+                c += ExactPredicates.Orient3d(new Vector3d(pts[a], pts[a + 1], pts[a + 2]), new Vector3d(pts[b], pts[b + 1], pts[b + 2]),
+                    new Vector3d(pts[d], pts[d + 1], pts[d + 2]), new Vector3d(pts[e], pts[e + 1], pts[e + 2]));
+            }
+            return c;
+        };
+        var big = new double[1 << 23];
+        for (int i = 0; i < big.Length; ++i) big[i] = i;
+        Func<int, int, double> sum = (lo, hi) => {
+            double x0 = 0, x1 = 0, x2 = 0, x3 = 0;   // four independent chains: bandwidth bound, not latency bound
+            for (int i = lo; i + 3 < hi; i += 4) { x0 += big[i]; x1 += big[i + 1]; x2 += big[i + 2]; x3 += big[i + 3]; }
+            return x0 + x1 + x2 + x3;
+        };
+        double cs = median_ms(() => orient(0, n)), cp = median_ms(() => System.Threading.Tasks.Parallel.For(0, 64, k => orient(k * n / 64, (k + 1) * n / 64)));
+        // 20 passes over the whole array, each pass split over the cores (no chunk stays in cache between passes)
+        double ms = median_ms(() => { for (int r = 0; r < 20; ++r) sum(0, big.Length); });
+        double mp = median_ms(() => { for (int r = 0; r < 20; ++r) System.Threading.Tasks.Parallel.For(0, 64, k => sum(k * big.Length / 64, (k + 1) * big.Length / 64)); });
+        return new Dictionary<string, object> {
+            ["compute_serial_ms"] = cs, ["compute_all_ms"] = cp, ["compute_speedup"] = Math.Round(cs / cp, 2),
+            ["memory_serial_ms"] = ms, ["memory_all_ms"] = mp, ["memory_speedup"] = Math.Round(ms / mp, 2),
+        };
     }
 
     static Dictionary<string, object> canary()
