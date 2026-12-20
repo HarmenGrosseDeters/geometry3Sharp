@@ -1460,5 +1460,93 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InvalidInput, opNM.Status);
             Assert.Contains("non-manifold edge", opNM.Error);
         }
+
+        [Fact]
+        public void StepA_ParallelDeterminism_CertifiedInputs_AndPow2BitIdentity()
+        {
+            // L-shape + small cube under HierarchicalTree (g=2) exercises parallel patch_hulls,
+            // parallel leaf & internal levels, CertifiedInputs on clean internal nodes, and root union.
+            DMesh3 lshape = MakeLShape();
+            DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            ExactMeshMinkowskiSum RunWith(DMesh3 a, DMesh3 b, bool serial, int orderSeed = 0)
+            {
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                gParallel.SerialOnThisThread = serial;
+                gParallel.SerialOrderOnThisThread = orderSeed;
+                try {
+                    var op = new ExactMeshMinkowskiSum(a, b) {
+                        UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                        TreeGroupSize = 2
+                    };
+                    Assert.True(op.Compute(), op.Error);
+                    Assert.True(op.RoundingClean);
+                    Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(op.Result, true));
+                    return op;
+                } finally {
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.SerialOnThisThread = prevSerial;
+                }
+            }
+
+            var par = RunWith(lshape, tool, serial: false);
+            var serFwd = RunWith(lshape, tool, serial: true, orderSeed: 0);
+            var serRev = RunWith(lshape, tool, serial: true, orderSeed: -1);
+            var serRand = RunWith(lshape, tool, serial: true, orderSeed: 42);
+
+            // 10 patches, g=2: 5 clean leaf outputs -> L1 (2+2=4) -> L2 (2) -> L3 (2) -> root (1) => 9 certified inputs passed.
+            Assert.Equal(9L, par.Counts["certified_inputs_passed"]);
+            Assert.Equal(par.Counts["certified_inputs_passed"], serFwd.Counts["certified_inputs_passed"]);
+            Assert.Equal(par.Counts["arrangement_pieces"], serFwd.Counts["arrangement_pieces"]);
+            long orientCalls = par.Counts["exact_orient3d_calls"];
+            Assert.True(orientCalls > 500,
+                $"expected patch_hulls orient3d calls to be reduced, got {orientCalls}");
+            Assert.Equal(orientCalls, serFwd.Counts["exact_orient3d_calls"]);
+            Assert.Equal(par.Counts["bigint_orient3d_calls"], serFwd.Counts["bigint_orient3d_calls"]);
+            Assert.Equal(par.ExactVolumeNumerator, serFwd.ExactVolumeNumerator);
+            Assert.Equal(par.ExactVolumeDenominator, serFwd.ExactVolumeDenominator);
+
+            static DMesh3 ScaleMeshCopy(DMesh3 src, double s)
+            {
+                var dst = new DMesh3();
+                var map = new int[src.MaxVertexID];
+                foreach (int vid in src.VertexIndices())
+                    map[vid] = dst.AppendVertex(src.GetVertex(vid) * s);
+                foreach (int tid in src.TriangleIndices()) {
+                    Index3i f = src.GetTriangle(tid);
+                    dst.AppendTriangle(map[f.a], map[f.b], map[f.c]);
+                }
+                return dst;
+            }
+
+            static void AssertBitIdentical(DMesh3 expected, DMesh3 actual, double invScale)
+            {
+                Assert.Equal(expected.VertexCount, actual.VertexCount);
+                Assert.Equal(expected.TriangleCount, actual.TriangleCount);
+                foreach (int vid in expected.VertexIndices()) {
+                    Vector3d u = expected.GetVertex(vid);
+                    Vector3d v = actual.GetVertex(vid) * invScale;
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.x), BitConverter.DoubleToInt64Bits(v.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.y), BitConverter.DoubleToInt64Bits(v.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(u.z), BitConverter.DoubleToInt64Bits(v.z));
+                }
+                foreach (int tid in expected.TriangleIndices())
+                    Assert.Equal(expected.GetTriangle(tid), actual.GetTriangle(tid));
+            }
+
+            AssertBitIdentical(par.Result, serFwd.Result, 1.0);
+            AssertBitIdentical(par.Result, serRev.Result, 1.0);
+            AssertBitIdentical(par.Result, serRand.Result, 1.0);
+
+            // 2^k scaling bit-identity under parallel tree execution.
+            foreach (int k in new[] { -6, 6 }) {
+                double s = ExactPoint3.ScaleB(1.0, k);
+                double inv = ExactPoint3.ScaleB(1.0, -k);
+                var scaled = RunWith(ScaleMeshCopy(lshape, s), ScaleMeshCopy(tool, s), serial: false);
+                AssertBitIdentical(par.Result, scaled.Result, inv);
+                Assert.Equal(par.Counts["arrangement_pieces"], scaled.Counts["arrangement_pieces"]);
+            }
+        }
     }
 }
