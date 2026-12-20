@@ -308,6 +308,15 @@ static class FloorProbe
                     straddling.Add(p);
         });
         f["n_straddle"] = straddling.Count;
+        // the runner's parallel ceiling: the same plane-side tests on the candidate pairs, serial and on all cores (Parallel.For over
+        // 64 chunks), and a memory-bound pass (sum of the input coordinates), serial and on all cores
+        long[] candArr = cand.ToArray();
+        Func<int, int, int> ttRange = (lo, hi) => { int c = 0; for (int i = lo; i < hi; ++i) { long p = candArr[i]; if (straddle(pa, ta, (int)(p >> 32), pb, tb, (int)(p & 0xffffffff))) ++c; } return c; };
+        f["par_tt_serial_ms"] = median_ms(() => ttRange(0, candArr.Length));
+        f["par_tt_all_ms"] = median_ms(() => System.Threading.Tasks.Parallel.For(0, 64, k => ttRange(k * candArr.Length / 64, (k + 1) * candArr.Length / 64)));
+        Func<int, int, double> sumRange = (lo, hi) => { double x = 0; for (int r = 0; r < 20; ++r) for (int i = lo; i < hi; ++i) x += pa[i]; return x; };
+        f["par_mem_serial_ms"] = median_ms(() => sumRange(0, pa.Length));
+        f["par_mem_all_ms"] = median_ms(() => System.Threading.Tasks.Parallel.For(0, 64, k => sumRange(k * pa.Length / 64, (k + 1) * pa.Length / 64)));
         f["n_isect_boolean"] = intersectingPairs;
 
         // touched output triangles and new vertices, by position
