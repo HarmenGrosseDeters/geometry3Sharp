@@ -554,8 +554,9 @@ namespace gs
                                 }
                             }
                             if (overlapsThird) {
-                                // Do not cache an overlap rejection permanently because third hulls may later change.
-                                pairCache.Remove(key);
+                                // Monotonicity invariant: during MergePass, third hulls H_k only ever grow
+                                // (CH(H_k ∪ H_m) ⊇ H_k). If CH(H_i ∪ H_j) overlaps H_k's interior at (VerI, VerJ),
+                                // it stays overlapping unless k merges into i or j (which bumps VerI/VerJ and invalidates this entry).
                                 continue;
                             }
                         }
