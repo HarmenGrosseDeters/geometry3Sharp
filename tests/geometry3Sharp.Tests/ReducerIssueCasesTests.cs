@@ -23,7 +23,6 @@ namespace geometry3Sharp.Tests
         /// reports them)
         /// </summary>
         public static readonly Dictionary<string, (string Finding, string Pinned)> KnownFailures = new Dictionary<string, (string, string)> {
-            ["ThinTrunk_ReducedHard_NotEmptyAndClosed_1"] = ("#3069: pre-existing 6-to-4 tetrahedron inversion with MinCollapseTriangleQuality > 0 (exposed by #2229 default 1e-4)", "volume -0.1272"),
         };
 
         static void Expect(string name, List<string> problems)
@@ -329,7 +328,7 @@ namespace geometry3Sharp.Tests
             var r = new List<string>();
             CheckBasic(result, input, r);
             double vol = ResultChecks.Volume(result);
-            if (!(vol > 0)) r.Add(FormattableString.Invariant($"volume {vol:F4}"));
+            if (!(vol > 0)) r.Add($"volume {vol}");
             if (Components(result) != 1) r.Add($"{Components(result)} components");
             CheckInBounds(result, input.CachedBounds, 0.05, r);
             Expect(nameof(ThinTrunk_ReducedHard_NotEmptyAndClosed) + "_" + target, r);

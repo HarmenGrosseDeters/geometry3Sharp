@@ -161,6 +161,8 @@ namespace LigniteDesktop
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
             public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = reserved
+            public Vector4 OrthoMeta;   // photo window: x = first tile x, y = first tile y, z = tiles x, w = tiles y
+            public Vector4 TexMeta;     // x = aerial photo on, y = CC0 materials on
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -184,6 +186,7 @@ namespace LigniteDesktop
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
             public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
+            public Vector4 TexMeta;     // x = aerial photo on (unused here), y = CC0 materials on
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -209,7 +212,77 @@ float4 VSMain(VSIn i) : SV_POSITION
 }
 ";
 
-        internal const string TerrainHlsl = @"
+        internal const string TexturesHlsl = @"
+Texture2DArray<float4> OrthoTex : register(t4);   // aerial photo of untouched ground, one 1024^2 slice per 1 km tile, alpha 0 = no photo
+Texture2DArray<float4> MatTex : register(t5);     // CC0 colour maps: 0 sand, 1 gravel, 2 soil, 3 clay, 4 coal
+SamplerState TexSampler : register(s1);           // linear, wrap, anisotropic
+
+// material (layer of MatTex) of a depth below the regional reference horizon: the same classes as the strata colours
+int MatLayerForDepth(float depth)
+{
+    if (depth < 15.0) return 2;
+    if (depth < 30.0) return 1;
+    if (depth < 48.0) return 0;
+    if (depth < 62.0) return 3;
+    if (depth < 85.0) return 0;
+    if (depth < 100.0) return 3;
+    if (depth < 125.0) return 1;
+    if (depth < 150.0) return 3;
+    if (depth < 180.0) return 0;
+    if (depth < 200.0) return 3;
+    if (depth < 235.0) return 0;
+    if (depth < 260.0) return 3;
+    if (depth < 300.0) return 2;
+    if (depth < 330.0) return 0;
+    if (depth < 347.0) return 3;
+    if (depth < 372.0) return 4;
+    if (depth < 376.0) return 3;
+    if (depth < 417.0) return 4;
+    return 0;
+}
+
+// triplanar sample: no UV maps, so it works on every dug mesh
+float3 MatTriplanar(int layer, float3 wp, float3 n, float scale)
+{
+    float3 w = pow(abs(n), 4.0);
+    w /= max(w.x + w.y + w.z, 1e-4);
+    float3 p = wp * scale;
+    float3 cx = MatTex.Sample(TexSampler, float3(p.y, p.z, layer)).rgb;
+    float3 cy = MatTex.Sample(TexSampler, float3(p.x, p.z, layer)).rgb;
+    float3 cz = MatTex.Sample(TexSampler, float3(p.x, p.y, layer)).rgb;
+    return cx * w.x + cy * w.y + cz * w.z;
+}
+
+// relative brightness and detail of a material at a point (about 1 on average): keeps the strata colour, adds the grain; two scales hide the repeat
+float3 MatDetail(int layer, float3 wp, float3 n, float dist)
+{
+    float3 avg = max(MatTex.SampleLevel(TexSampler, float3(0.5, 0.5, layer), 10.0).rgb, 0.03);
+    float3 nearC = MatTriplanar(layer, wp, n, 0.40) / avg;
+    float3 farC = MatTriplanar(layer, wp + float3(37.0, 11.0, 5.0), n, 0.057) / avg;
+    float3 m = clamp(nearC * 0.6 + farC * 0.4, 0.35, 2.0);
+    return lerp(m, float3(1.0, 1.0, 1.0), saturate((dist - 500.0) / 1500.0));
+}
+
+// aerial photo at a world position; alpha 0 where there is none (outside the window or the tile failed to load)
+float4 SampleOrtho(float2 wp, float4 meta, float tileSize)
+{
+    float2 t = wp / tileSize;
+    float2 ti = floor(t);
+    float2 f = t - ti;
+    float sx = ti.x - meta.x;
+    float sy = ti.y - meta.y;
+    float inside = (sx >= 0.0 && sy >= 0.0 && sx < meta.z && sy < meta.w) ? 1.0 : 0.0;
+    float slice = clamp(sy, 0.0, max(meta.w - 1.0, 0.0)) * meta.z + clamp(sx, 0.0, max(meta.z - 1.0, 0.0));
+    float2 uv = float2(f.x, 1.0 - f.y);
+    uv = clamp(uv, 0.5 / 1024.0, 1.0 - 0.5 / 1024.0);   // texel centres: no bleed between tiles
+    float2 dx = ddx(t);
+    float2 dy = ddy(t);
+    float4 c = OrthoTex.SampleGrad(TexSampler, float3(uv, slice), float2(dx.x, -dx.y), float2(dy.x, -dy.y));
+    return float4(c.rgb, c.a * inside);
+}
+";
+
+        internal const string TerrainHlsl = TexturesHlsl + @"
 cbuffer TerrainCB : register(b0)
 {
     float4x4 ViewProj;
@@ -220,11 +293,14 @@ cbuffer TerrainCB : register(b0)
     float4 SunDir;
     float4 GeoDip;
     float4 ViewMeta;
+    float4 OrthoMeta;
+    float4 TexMeta;
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
 Texture2D<float> ShadowMap : register(t1);
 Texture2DArray<float> DeltaTiles : register(t2);   // height change since the original DGM, R16_SNORM: value * (zMax - zMin) metres
+Texture2D<float> ClipMask : register(t6);          // optional OSM pit boundary clip mask (R8_UNorm, 1 inside, 0 outside)
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -506,14 +582,52 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
     return lerp(1.0, lerp(1.0 - strength, 1.0, lit), fade);
 }
 
+// Aerial photo on untouched ground (blended out where the simulation cut or filled: the photo shows the old state there) and CC0 grain on top
+float3 ApplyTerrainTextures(float3 albedo, float3 wp, float3 n, bool fresh, float dz)
+{
+    float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+    float depth = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT - wp.z;
+    float dist = length(wp - CamPos.xyz);
+    bool spoil = dz > 0.15;
+    bool flatGrass = depth < 25.0 && n.z >= 0.92 && !spoil;
+    int layer = (spoil || flatGrass) ? 2 : MatLayerForDepth(depth);
+
+    float4 photo = SampleOrtho(wp.xy, OrthoMeta, TileMeta.z);
+    float untouched = fresh ? 0.0 : (1.0 - saturate((abs(dz) - 0.05) / 0.30));
+    float w = photo.a * untouched * TexMeta.x;
+    float3 c = lerp(albedo, photo.rgb, w);
+
+    float3 m = MatDetail(layer, wp, n, dist);
+    if (TexMeta.z > 0.5 && TexMeta.y > 0.5) {
+        // Aerial-derived materials: apply real Hambach sediment albedo + multi-scale grain on exposed strata, cuts and dumps (keep green grass tint on flat topsoil)
+        float3 matNear = MatTriplanar(layer, wp, n, 0.32);
+        float3 matFar = MatTriplanar(layer, wp + float3(29.0, 17.0, 7.0), n, 0.055);
+        float3 matCol = matNear * 0.50 + matFar * 0.50;
+        float blendAmt = flatGrass ? 0.22 : 0.85;
+        float3 dug = lerp(albedo * m, matCol, blendAmt);
+        return lerp(dug, photo.rgb * lerp(float3(1.0, 1.0, 1.0), m, 0.25), w);
+    }
+    float k = TexMeta.y * lerp(0.85, 0.30, w);
+    return c * lerp(float3(1.0, 1.0, 1.0), m, k);
+}
+
 float4 PSMain(PSIn input) : SV_TARGET
 {
+    if (TexMeta.w > 0.5) {
+        float2 cUV = input.WorldPos.xy / (TileMeta.xy * TileMeta.z);
+        if (cUV.x < 0.0 || cUV.x > 1.0 || cUV.y < 0.0 || cUV.y > 1.0) discard;
+        // Clamp half-texel inward so Wrap-mode TexSampler never bleeds across opposite domain edges
+        float2 cUVClamped = clamp(cUV, float2(0.5 / 1024.0, 0.5 / 1024.0), float2(1.0 - 0.5 / 1024.0, 1.0 - 0.5 / 1024.0));
+        if (ClipMask.SampleLevel(TexSampler, cUVClamped, 0) < 0.5) discard;
+    }
     float3 n = normalize(input.Normal);
     float3 sunDir = normalize(SunDir.xyz);
     int2 cell = int2(floor(input.WorldPos.xy));
     bool fresh = (LoadRaw(cell) & 1u) != 0u;
     float dz = LoadDelta(cell);
     float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
+    if (ViewMeta.x < 0.5 && (TexMeta.x > 0.5 || TexMeta.y > 0.5))
+        albedo = ApplyTerrainTextures(albedo, input.WorldPos, n, fresh, dz);
 
     bool diagnosticMode = (ViewMeta.x > 2.5);
     if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
@@ -579,7 +693,7 @@ float4 PSMain(PSIn input) : SV_TARGET
 }
 ";
 
-        internal const string CutAtlasHlsl = @"
+        internal const string CutAtlasHlsl = TexturesHlsl + @"
 cbuffer CutAtlasCB : register(b0)
 {
     float4x4 ViewProj;
@@ -589,6 +703,7 @@ cbuffer CutAtlasCB : register(b0)
     float4 SunDir;      // xyz = sun dir, w = fogDist
     float4 GeoDip;      // xy = dip slope, zw = pit centre
     float4 ViewMeta;    // x = viewMode, y = shadowStrength, z = aoShadowEnabled, w = zMax
+    float4 TexMeta;     // y = CC0 materials on
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
@@ -728,6 +843,18 @@ float4 PSMain(PSIn i) : SV_TARGET
     float4 tex = CutDetailTex.Sample(CutSampler, saturate(i.UV));
     float3 texMod = tex.rgb * 1.13;
     float3 albedo = StrataBaseColor(i.WorldPos) * texMod;
+    if (ViewMeta.x < 0.5 && TexMeta.y > 0.5) {
+        float faultT = saturate(((i.WorldPos.x - GeoDip.z) * 0.7 - (i.WorldPos.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+        float depthT = TileMeta.w + GeoDip.x * (i.WorldPos.x - GeoDip.z) + GeoDip.y * (i.WorldPos.y - GeoDip.w) - 25.0 * faultT - i.WorldPos.z;
+        int layerT = MatLayerForDepth(depthT);
+        if (TexMeta.z > 0.5) {
+            float3 matCol = MatTriplanar(layerT, i.WorldPos, n, 0.32) * 0.50 + MatTriplanar(layerT, i.WorldPos + float3(29.0, 17.0, 7.0), n, 0.055) * 0.50;
+            albedo = lerp(albedo, matCol * texMod, 0.82);
+        } else {
+            float3 mT = MatDetail(layerT, i.WorldPos, n, length(i.WorldPos - CamPos.xyz));
+            albedo *= lerp(float3(1.0, 1.0, 1.0), mT, 0.85);
+        }
+    }
 
     float ao = 1.0;
     float shTerrain = 1.0;
@@ -920,29 +1047,42 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11PixelShader _terrainPS, _meshPS, _cutAtlasPS;
         ID3D11InputLayout _terrainLayout, _meshLayout, _cutAtlasLayout;
         ID3D11Buffer _terrainCB, _meshCB, _shadowCB, _cutAtlasCB;
-        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow, _rsCutAtlas;
+        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow, _rsCutAtlas, _rsWire;
         ID3D11Texture2D _cutTex;
         ID3D11ShaderResourceView _cutTexSRV;
         ID3D11SamplerState _cutSampler;
+        // surface textures: aerial photo (one slice per 1 km tile), CC0 material colour maps, optional OSM clip mask, and their sampler
+        ID3D11Texture2D _orthoTex, _matTex, _clipMaskTex;
+        ID3D11ShaderResourceView _orthoSRV, _matSRV, _clipMaskSRV;
+        ID3D11SamplerState _texSampler;
+        Vector4 _orthoMeta;
+        /// <summary> switch for the aerial photo and the CC0 material grain (the procedural colours are used when off or not loaded) </summary>
+        public bool OrthoPhotoEnabled = true;
+        public bool MaterialsEnabled = true;
+        public bool TexturesEnabled {
+            get => OrthoPhotoEnabled || MaterialsEnabled;
+            set { OrthoPhotoEnabled = value; MaterialsEnabled = value; }
+        }
+        public bool AerialDerivedMaterials;
+        public bool ClipToOsmBoundary;
+        public bool OrthophotoLoaded => _orthoSRV != null;
+        public bool MaterialsLoaded => _matSRV != null;
+        const int MatTexSize = 1024;
         ID3D11Texture2D _shadowTex;
         ID3D11DepthStencilView _shadowDsv;
         ID3D11ShaderResourceView _shadowSrv;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
-        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _lakeDumpVB, _lakeDumpIB, _subVB, _subIB, _certVB, _certIB, _scanVB, _scanWireVB, _scanIB;
+        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _lakeDumpIdx, _subIdx, _certIdx, _scanIdx;
 
-        sealed class CachedCutAtlasChunk
+        sealed class GpuCutAtlasBatch
         {
-            public ulong Hash;
             public ID3D11Buffer VB, IB;
-            public int IndexCount, ChartCount;
-            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; ChartCount = 0; }
+            public int IndexCount;
+            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; }
         }
-        readonly Dictionary<(int Cx, int Cy), CachedCutAtlasChunk> _cutAtlasCache = new Dictionary<(int, int), CachedCutAtlasChunk>();
-        long _lastAtlasExactCuts = -1;
-        int _lastAtlasChunkCount = -1;
-        bool _cutAtlasSyncPending;
+        readonly List<GpuCutAtlasBatch> _cutAtlasBatches = new List<GpuCutAtlasBatch>();
         Vector3 _frameCamPos;
         float _frameFogDist;
 
@@ -953,6 +1093,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int AtlasChunkCount { get; private set; }
         public int AtlasChartCount { get; private set; }
         public int AtlasTriangleCount { get; private set; }
+        public int AtlasBatchCount { get; private set; }
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -967,8 +1108,14 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowCertifiedSlope;
         /// <summary> 3D post-mining pit lake water surface </summary>
         public bool ShowPitLake;
+        /// <summary> 3D engineered shore backfill (Verkippung / dump wedge) for the pit lake </summary>
+        public bool ShowPitLakeBackfill;
         /// <summary> 3D consolidation subsidence heatmap drape </summary>
         public bool ShowSubsidenceMap;
+        /// <summary> 3D reconstructed LiDAR / scan-to-surface mesh overlay </summary>
+        public bool ShowScanSurface;
+        /// <summary> Draw triangle wireframe over the 3D scan surface overlay </summary>
+        public bool ShowScanWireframe = true;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -1120,9 +1267,25 @@ float4 PSMain(PSIn i) : SV_TARGET
         bool _moved;
         readonly HashSet<System.Windows.Input.Key> _keys = new HashSet<System.Windows.Input.Key>();
         readonly Stopwatch _clock = Stopwatch.StartNew();
+        readonly FrameTimeTracker _frameTimes = new FrameTimeTracker(240);
         double _lastTime, _fpsTimer;
+        bool _hasLastTime;
         int _fpsFrames;
         public int CurrentFps { get; private set; }
+        public int ViewportWidth => _width;
+        public int ViewportHeight => _height;
+        public FrameTimeSnapshot GetFrameTimeSnapshot() => _frameTimes.Snapshot();
+        public void ResetFrameTimeStats()
+        {
+            _frameTimes.Reset();
+            _perfRingPos = 0;
+            _perfRingCount = 0;
+            _frameSpikes.Clear();
+            _totalFrameSpikes = 0;
+            _fpsFrames = 0;
+            _fpsTimer = 0.0;
+            _hasLastTime = false;
+        }
         public string ActiveEgoKeysText { get; private set; } = "none";
 
         const int PerfRingCap = 120;
@@ -1146,8 +1309,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 var tmp = new double[count];
                 Array.Copy(src, tmp, count);
                 Array.Sort(tmp);
-                double p50 = tmp[count / 2];
-                double p95 = tmp[Math.Min(count - 1, (int)(count * 0.95))];
+                double p50 = tmp[Math.Clamp((int)Math.Ceiling(0.50 * count) - 1, 0, count - 1)];
+                double p95 = tmp[Math.Clamp((int)Math.Ceiling(0.95 * count) - 1, 0, count - 1)];
                 return (p50, p95, tmp[count - 1]);
             }
             var g = Pct(_ringGapMs, n);
@@ -1412,9 +1575,163 @@ float4 PSMain(PSIn i) : SV_TARGET
             else if (name == "excavator") FocusExcavator();
         }
 
+        /// <summary> always a Texture2DArray view, also for one slice (the shader declares an array) </summary>
+        static ShaderResourceViewDescription ArrayViewDesc(int slices, int mips) => new ShaderResourceViewDescription {
+            Format = Format.R8G8B8A8_UNorm,
+            ViewDimension = ShaderResourceViewDimension.Texture2DArray,
+            Texture2DArray = new Texture2DArrayShaderResourceView { MostDetailedMip = 0, MipLevels = (uint)mips, FirstArraySlice = 0, ArraySize = (uint)slices }
+        };
+
+        static int MipCount(int size) { int n = 1; while (size > 1) { size >>= 1; ++n; } return n; }
+
+        void EnsureTexSampler()
+        {
+            if (_texSampler != null) return;
+            var sd = new SamplerDescription(Filter.Anisotropic, TextureAddressMode.Wrap, TextureAddressMode.Wrap, TextureAddressMode.Wrap) { MaxAnisotropy = 8 };
+            sd.MaxLOD = float.MaxValue;
+            _texSampler = _device.CreateSamplerState(sd);
+        }
+
+        /// <summary> drops the aerial photo (a new terrain block has another one) </summary>
+        public void ClearOrthophoto()
+        {
+            _orthoSRV?.Dispose(); _orthoSRV = null;
+            _orthoTex?.Dispose(); _orthoTex = null;
+        }
+
+        /// <summary> uploads the aerial photo tiles (one array slice each, with mip levels) </summary>
+        public void SetOrthophoto(OrthoMosaic m)
+        {
+            ClearOrthophoto();
+            if (_device == null || m == null || m.Tiles == null || m.Tiles.Length == 0 || m.ValidTiles == 0) return;
+            EnsureTexSampler();
+            int mips = MipCount(m.TexSize);
+            var desc = new Texture2DDescription {
+                Width = (uint)m.TexSize, Height = (uint)m.TexSize, MipLevels = (uint)mips, ArraySize = (uint)m.Tiles.Length,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _orthoTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < m.Tiles.Length; ++i)
+                _ctx.UpdateSubresource(m.Tiles[i].AsSpan(), _orthoTex, (uint)(i * mips), (uint)(m.TexSize * 4), 0);
+            _orthoSRV = _device.CreateShaderResourceView(_orthoTex, ArrayViewDesc(m.Tiles.Length, mips));
+            _ctx.GenerateMips(_orthoSRV);
+            _orthoMeta = new Vector4(m.Tx0, m.Ty0, m.Nx, m.Ny);
+        }
+
+        /// <summary> decodes a JPEG (Windows imaging) into 1024^2 RGBA bytes; null if it cannot be read </summary>
+        static byte[] DecodeJpegRgba(byte[] jpeg)
+        {
+            try {
+                using var ms = new MemoryStream(jpeg);
+                var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(ms, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                System.Windows.Media.Imaging.BitmapSource src = dec.Frames[0];
+                if (src.PixelWidth != MatTexSize || src.PixelHeight != MatTexSize)
+                    src = new System.Windows.Media.Imaging.TransformedBitmap(src,
+                        new System.Windows.Media.ScaleTransform((double)MatTexSize / src.PixelWidth, (double)MatTexSize / src.PixelHeight));
+                var bgra = new System.Windows.Media.Imaging.FormatConvertedBitmap(src, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+                var px = new byte[MatTexSize * MatTexSize * 4];
+                bgra.CopyPixels(px, MatTexSize * 4, 0);
+                for (int i = 0; i < px.Length; i += 4) { (px[i], px[i + 2]) = (px[i + 2], px[i]); px[i + 3] = 255; }
+                return px;
+            } catch (Exception) { return null; }
+        }
+
+        /// <summary> uploads the CC0 material colour maps (a slot without a map stays mid-grey, which leaves the strata colour unchanged) </summary>
+        public void SetSurfaceMaterials(SurfaceMaterialSet set)
+        {
+            _matSRV?.Dispose(); _matSRV = null;
+            _matTex?.Dispose(); _matTex = null;
+            if (_device == null || set == null) return;
+            int layers = set.Jpeg.Length, mips = MipCount(MatTexSize);
+            var pixels = new byte[layers][];
+            bool any = false;
+            for (int i = 0; i < layers; ++i) {
+                pixels[i] = set.Jpeg[i] == null ? null : DecodeJpegRgba(set.Jpeg[i]);
+                if (pixels[i] != null) any = true;
+            }
+            if (!any) return;
+            EnsureTexSampler();
+            var grey = new byte[MatTexSize * MatTexSize * 4];
+            Array.Fill(grey, (byte)128);
+            var desc = new Texture2DDescription {
+                Width = MatTexSize, Height = MatTexSize, MipLevels = (uint)mips, ArraySize = (uint)layers,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _matTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < layers; ++i)
+                _ctx.UpdateSubresource((pixels[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(MatTexSize * 4), 0);
+            _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
+            _ctx.GenerateMips(_matSRV);
+            AerialDerivedMaterials = false;
+        }
+
+        /// <summary> Uploads RGBA8 material layers derived directly from the loaded NRW aerial orthophotos. </summary>
+        public void SetSurfaceMaterialsRgba(byte[][] rgbaLayers, int size)
+        {
+            _matSRV?.Dispose(); _matSRV = null;
+            _matTex?.Dispose(); _matTex = null;
+            if (_device == null || rgbaLayers == null || rgbaLayers.Length == 0 || size < 16) return;
+            int layers = rgbaLayers.Length, mips = MipCount(size);
+            bool any = false;
+            for (int i = 0; i < layers; ++i) if (rgbaLayers[i] != null && rgbaLayers[i].Length == size * size * 4) any = true;
+            if (!any) return;
+            EnsureTexSampler();
+            var grey = new byte[size * size * 4];
+            Array.Fill(grey, (byte)128);
+            var desc = new Texture2DDescription {
+                Width = (uint)size, Height = (uint)size, MipLevels = (uint)mips, ArraySize = (uint)layers,
+                Format = Format.R8G8B8A8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource | BindFlags.RenderTarget, Usage = ResourceUsage.Default,
+                MiscFlags = ResourceOptionFlags.GenerateMips
+            };
+            _matTex = _device.CreateTexture2D(desc);
+            for (int i = 0; i < layers; ++i)
+                _ctx.UpdateSubresource((rgbaLayers[i] ?? grey).AsSpan(), _matTex, (uint)(i * mips), (uint)(size * 4), 0);
+            _matSRV = _device.CreateShaderResourceView(_matTex, ArrayViewDesc(layers, mips));
+            _ctx.GenerateMips(_matSRV);
+            AerialDerivedMaterials = true;
+        }
+
+        public void ClearClipMask()
+        {
+            _clipMaskSRV?.Dispose(); _clipMaskSRV = null;
+            _clipMaskTex?.Dispose(); _clipMaskTex = null;
+        }
+
+        /// <summary> Uploads an R8_UNorm terrain clip mask (size x size, 255 inside OSM outline, 0 outside). </summary>
+        public void SetTerrainClipMask(byte[] mask, int size)
+        {
+            ClearClipMask();
+            if (_device == null || mask == null || size < 16 || mask.Length != size * size) return;
+            EnsureTexSampler();
+            var desc = new Texture2DDescription {
+                Width = (uint)size, Height = (uint)size, MipLevels = 1, ArraySize = 1,
+                Format = Format.R8_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource, Usage = ResourceUsage.Default
+            };
+            _clipMaskTex = _device.CreateTexture2D(desc);
+            _ctx.UpdateSubresource(mask.AsSpan(), _clipMaskTex, 0, (uint)size, 0);
+            _clipMaskSRV = _device.CreateShaderResourceView(_clipMaskTex);
+        }
+
+        void BindSurfaceTextures()
+        {
+            _ctx.PSSetShaderResource(4, _orthoSRV);
+            _ctx.PSSetShaderResource(5, _matSRV);
+            _ctx.PSSetShaderResource(6, _clipMaskSRV);
+            if (_texSampler != null) _ctx.PSSetSampler(1, _texSampler);
+        }
+
         public void SetTileStore(DgmTileStore store)
         {
             _store = store;
+            ClearOrthophoto();
+            ClearClipMask();
             ClearCutAtlasCache();
             UploadHeightArray();
             ExcX = store.WidthMetres * 0.5;
@@ -1426,14 +1743,46 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void ClearCutAtlasCache()
         {
-            foreach (var entry in _cutAtlasCache.Values) entry.Dispose();
-            _cutAtlasCache.Clear();
-            _lastAtlasExactCuts = -1;
-            _lastAtlasChunkCount = -1;
-            _cutAtlasSyncPending = false;
+            foreach (var b in _cutAtlasBatches) b.Dispose();
+            _cutAtlasBatches.Clear();
             AtlasChunkCount = 0;
             AtlasChartCount = 0;
             AtlasTriangleCount = 0;
+            AtlasBatchCount = 0;
+        }
+
+        /// <summary>
+        /// Uploads an immutable pre-merged <see cref="BatchedCutAtlasSnapshot"/> produced by the background
+        /// <see cref="CutAtlasWorker"/> into batched DX11 vertex/index buffers on the render thread.
+        /// Never reads live simulation state and never runs <see cref="g3.UVAtlasGenerator"/>.
+        /// </summary>
+        public void ApplyCutAtlasSnapshot(BatchedCutAtlasSnapshot snapshot)
+        {
+            ClearCutAtlasCache();
+            if (_device == null || snapshot == null || snapshot.Batches == null || snapshot.Batches.Length == 0)
+                return;
+
+            foreach (var batch in snapshot.Batches) {
+                if (batch == null || batch.Positions == null || batch.Normals == null || batch.UVs == null || batch.Indices == null)
+                    continue;
+                int vLen = batch.Positions.Length;
+                if (vLen == 0 || batch.Normals.Length != vLen || batch.UVs.Length != vLen || batch.Indices.Length == 0)
+                    continue;
+                var verts = new VertexPNUV[vLen];
+                for (int k = 0; k < vLen; ++k)
+                    verts[k] = new VertexPNUV { Pos = batch.Positions[k], Normal = batch.Normals[k], UV = batch.UVs[k] };
+                _cutAtlasBatches.Add(new GpuCutAtlasBatch {
+                    VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer),
+                    IB = _device.CreateBuffer(batch.Indices.AsSpan(), BindFlags.IndexBuffer),
+                    IndexCount = batch.Indices.Length
+                });
+            }
+            AtlasBatchCount = _cutAtlasBatches.Count;
+            if (AtlasBatchCount > 0) {
+                AtlasChunkCount = snapshot.ChunkCount;
+                AtlasChartCount = snapshot.ChartCount;
+                AtlasTriangleCount = snapshot.TriangleCount;
+            }
         }
 
         public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
@@ -1707,6 +2056,27 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lakeIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
+        public void SetPitLakeBackfill(SubsurfaceMesh m)
+        {
+            _lakeDumpVB?.Dispose(); _lakeDumpIB?.Dispose(); _lakeDumpVB = null; _lakeDumpIB = null; _lakeDumpIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var normals = new Vector3[m.Positions.Length];
+            for (int i = 0; i + 2 < m.Indices.Length; i += 3) {
+                uint ia = m.Indices[i], ib = m.Indices[i + 1], ic = m.Indices[i + 2];
+                Vector3 n = Vector3.Cross(m.Positions[ib] - m.Positions[ia], m.Positions[ic] - m.Positions[ia]);
+                if (n.Z < 0f) n = -n;
+                normals[ia] += n; normals[ib] += n; normals[ic] += n;
+            }
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) {
+                float len = normals[i].Length();
+                v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = len > 1e-6f ? normals[i] / len : Vector3.UnitZ, Color = m.Colors[i] };
+            }
+            _lakeDumpIdx = m.Indices.Length;
+            _lakeDumpVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _lakeDumpIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
         public void SetSubsidenceMap(SubsurfaceMesh m)
         {
             _subVB?.Dispose(); _subIB?.Dispose(); _subVB = null; _subIB = null; _subIdx = 0;
@@ -1716,6 +2086,54 @@ float4 PSMain(PSIn i) : SV_TARGET
             _subIdx = m.Indices.Length;
             _subVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _subIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        /// <summary> Uploads a reconstructed LiDAR / scan DMesh3 (in UTM coordinates) as a 3D overlay coloured by height difference vs the loaded DGM. </summary>
+        public void SetScanSurface(g3.DMesh3 mesh, double originE, double originN, DgmTileStore store)
+        {
+            _scanVB?.Dispose(); _scanWireVB?.Dispose(); _scanIB?.Dispose();
+            _scanVB = null; _scanWireVB = null; _scanIB = null; _scanIdx = 0;
+            if (_device == null || mesh == null || mesh.TriangleCount == 0) return;
+            int triCount = mesh.TriangleCount;
+            var verts = new VertexPNColor[triCount * 3];
+            var wireVerts = new VertexPNColor[triCount * 3];
+            var indices = new uint[triCount * 3];
+            var wireColor = new Vector3(0.06f, 0.14f, 0.24f);
+            int k = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                g3.Index3i t = mesh.GetTriangle(tid);
+                g3.Vector3d da = mesh.GetVertex(t.a), db = mesh.GetVertex(t.b), dc = mesh.GetVertex(t.c);
+                var pa = new Vector3((float)(da.x - originE), (float)(da.y - originN), (float)da.z + 0.25f);
+                var pb = new Vector3((float)(db.x - originE), (float)(db.y - originN), (float)db.z + 0.25f);
+                var pc = new Vector3((float)(dc.x - originE), (float)(dc.y - originN), (float)dc.z + 0.25f);
+                var n = Vector3.Cross(pb - pa, pc - pa);
+                float len = n.Length();
+                n = len > 1e-6f ? n / len : Vector3.UnitZ;
+                if (n.Z < 0f && MathF.Abs(n.Z) > 0.25f) n = -n;
+                Vector3 ColorFor(Vector3 p, double rawZ) {
+                    if (store == null) return new Vector3(0.15f, 0.82f, 0.90f);
+                    float dgmZ = store.SampleHeight(p.X, p.Y);
+                    float dz = (float)(rawZ - dgmZ);
+                    if (MathF.Abs(dz) < 0.35f) return new Vector3(0.15f, 0.82f, 0.88f);   // matches DGM: cyan-teal
+                    float s = Math.Clamp((MathF.Abs(dz) - 0.35f) / 6.0f, 0f, 1f);
+                    return dz > 0f
+                        ? Vector3.Lerp(new Vector3(0.95f, 0.78f, 0.20f), new Vector3(0.95f, 0.28f, 0.10f), s)   // higher than DGM: amber -> red-orange
+                        : Vector3.Lerp(new Vector3(0.25f, 0.60f, 0.95f), new Vector3(0.55f, 0.18f, 0.92f), s);  // lower than DGM: blue -> violet
+                }
+                verts[k] = new VertexPNColor { Pos = pa, Normal = n, Color = ColorFor(pa, da.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pa + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+                verts[k] = new VertexPNColor { Pos = pb, Normal = n, Color = ColorFor(pb, db.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pb + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+                verts[k] = new VertexPNColor { Pos = pc, Normal = n, Color = ColorFor(pc, dc.z) };
+                wireVerts[k] = new VertexPNColor { Pos = pc + new Vector3(0, 0, 0.04f), Normal = Vector3.UnitZ, Color = wireColor };
+                indices[k] = (uint)k; k++;
+            }
+            _scanIdx = k;
+            _scanVB = _device.CreateBuffer(verts.AsSpan(0, k), BindFlags.VertexBuffer);
+            _scanWireVB = _device.CreateBuffer(wireVerts.AsSpan(0, k), BindFlags.VertexBuffer);
+            _scanIB = _device.CreateBuffer(indices.AsSpan(0, k), BindFlags.IndexBuffer);
         }
 
         public void SetConveyorGeometry(IReadOnlyList<(List<Vector2> pts, bool isShiftable, bool isCoal)> flights, Vector3? bandverteilerPos, bool hasActiveFlow)
@@ -1987,6 +2405,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsShadow = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = 800, SlopeScaledDepthBias = 2.0f });
             _rsCutAtlas = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = -32, SlopeScaledDepthBias = -1.5f });
+            _rsWire = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Wireframe) { DepthBias = -48, SlopeScaledDepthBias = -2.0f });
 
             const int cutTexSize = 512;
             byte[] cutPixels = ExactCutAtlasBuilder.GenerateCutFaceTextureRgba(cutTexSize);
@@ -2601,12 +3020,15 @@ float4 PSMain(PSIn i) : SV_TARGET
         void OnRenderFrame(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
-            double gapMs = _lastTime > 0.0 ? (now - _lastTime) * 1000.0 : 16.67;
-            float dt = MathF.Min(0.05f, (float)(now - _lastTime));
+            double rawFrameSec = _hasLastTime ? Math.Max(0.0, now - _lastTime) : 0.0;
+            bool recordFrame = _hasLastTime;
+            _hasLastTime = true;
+            double gapMs = recordFrame ? rawFrameSec * 1000.0 : 16.67;
             _lastTime = now;
+            float dt = MathF.Min(0.05f, (float)rawFrameSec);
             _fpsFrames++;
-            _fpsTimer += Math.Max(0.0, gapMs * 0.001);
-            if (_fpsTimer >= 1.0) {
+            _fpsTimer += rawFrameSec;
+            if (_fpsTimer >= 0.5) {
                 CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
                 OnFpsUpdated?.Invoke(CurrentFps);
                 _fpsFrames = 0; _fpsTimer = 0;
@@ -2625,24 +3047,27 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFrameDrawMs = 0.0;
             _lastFramePresentMs = 0.0;
             RenderScene();
-            double totalCpuMs = _clock.Elapsed.TotalMilliseconds - t0;
+            double totalCpuMs = Math.Max(0.0, _clock.Elapsed.TotalMilliseconds - t0);
+            if (recordFrame) {
+                _frameTimes.Record(rawFrameSec * 1000.0, totalCpuMs);
 
-            int slot = _perfRingPos;
-            _ringGapMs[slot] = gapMs;
-            _ringCpuMs[slot] = totalCpuMs;
-            _ringTickMs[slot] = tickMs;
-            _ringDrawMs[slot] = _lastFrameDrawMs;
-            _ringPresentMs[slot] = _lastFramePresentMs;
-            _ringAtlasMs[slot] = _lastFrameAtlasMs;
-            _perfRingPos = (slot + 1) % PerfRingCap;
-            if (_perfRingCount < PerfRingCap) _perfRingCount++;
+                int slot = _perfRingPos;
+                _ringGapMs[slot] = gapMs;
+                _ringCpuMs[slot] = totalCpuMs;
+                _ringTickMs[slot] = tickMs;
+                _ringDrawMs[slot] = _lastFrameDrawMs;
+                _ringPresentMs[slot] = _lastFramePresentMs;
+                _ringAtlasMs[slot] = _lastFrameAtlasMs;
+                _perfRingPos = (slot + 1) % PerfRingCap;
+                if (_perfRingCount < PerfRingCap) _perfRingCount++;
 
-            if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
-                _totalFrameSpikes++;
-                string msg = FormattableString.Invariant(
-                    $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
-                if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
-                _frameSpikes.Enqueue(msg);
+                if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
+                    _totalFrameSpikes++;
+                    string msg = FormattableString.Invariant(
+                        $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
+                    if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
+                    _frameSpikes.Enqueue(msg);
+                }
             }
         }
 
@@ -2956,6 +3381,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.VSSetShaderResource(0, _heightSRV);
                 _ctx.PSSetShaderResource(0, _heightSRV);
                 if (_deltaSRV != null) _ctx.PSSetShaderResource(2, _deltaSRV);
+                BindSurfaceTextures();
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
                 var steps = new List<float> { 1f };
@@ -2974,7 +3400,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                         SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
                         GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                        ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0)
+                        ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, 0),
+                        OrthoMeta = _orthoMeta,
+                        TexMeta = new Vector4(OrthoPhotoEnabled && _orthoSRV != null ? 1f : 0f, MaterialsEnabled && _matSRV != null ? 1f : 0f, AerialDerivedMaterials ? 1f : 0f, ClipToOsmBoundary && _clipMaskSRV != null ? 1f : 0f)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
@@ -2987,9 +3415,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                 }
 
-                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null) {
+                if (ShowExactCutAtlas && ViewMode <= 2 && _cutAtlasBatches.Count > 0 && _cutAtlasVS != null) {
                     double a0 = _clock.Elapsed.TotalMilliseconds;
-                    SyncAndDrawExactCutAtlas(vp, lightVP, camPos, sunDir, shadowStrength);
+                    DrawExactCutAtlasBatches(vp, lightVP, camPos, sunDir, shadowStrength);
                     _lastFrameAtlasMs = _clock.Elapsed.TotalMilliseconds - a0;
                 }
             }
@@ -3021,7 +3449,20 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowCertifiedSlope) DrawTranslucentSurface(_certVB, _certIB, _certIdx, 0.78f, true);
             if (ShowDrawdownMap) DrawTranslucentSurface(_ddVB, _ddIB, _ddIdx, 0.52f, false);
             if (ShowSubsidenceMap) DrawTranslucentSurface(_subVB, _subIB, _subIdx, 0.48f, false);
+            if (ShowPitLakeBackfill && _lakeDumpVB != null && _lakeDumpIdx > 0) {
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_lakeDumpVB, _lakeDumpIB, _lakeDumpIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 1.0f);
+                _ctx.RSSetState(_rsMesh);
+            }
             if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
+            if (ShowScanSurface && _scanVB != null && _scanIdx > 0) {
+                DrawTranslucentSurface(_scanVB, _scanIB, _scanIdx, 0.78f, false);
+                if (ShowScanWireframe && _scanWireVB != null && _rsWire != null) {
+                    _ctx.RSSetState(_rsWire);
+                    DrawMesh(_scanWireVB, _scanIB, _scanIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 1.0f);
+                    _ctx.RSSetState(_rsMesh);
+                }
+            }
 
             DrawAllMachinesAndConveyors(shadowPass: false);
             if (_pendingSweepVB != null && _pendingSweepIdx > 0)
@@ -3045,163 +3486,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFramePresentMs = _clock.Elapsed.TotalMilliseconds - presStartMs;
         }
 
-        /// <summary>
-        /// Takes the simulation worker's barrier (the main window sets it to <c>AcquireSimExclusive</c>) for the short phase of the cut atlas sync that reads
-        /// the live exact world; null when no worker runs (the sync then reads the store directly, as before the worker existed).
-        /// </summary>
-        public Func<IDisposable> SimBarrier { get; set; }
-        /// <summary>
-        /// The exact-cut counter and the chunk count of the worker's latest published snapshot (no live read on the render thread);
-        /// null or (-1, -1) falls back to reading the store.
-        /// </summary>
-        public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
-
-        /// <summary>
-        /// When true, cut-atlas chunks are built off-thread and pushed via <see cref="EnqueueBuiltCutAtlasChunk"/>,
-        /// so the render thread never takes <see cref="SimBarrier"/> and never runs UV atlas generation.
-        /// </summary>
-        public bool ExternalCutAtlasFeed { get; set; }
-
-        readonly System.Collections.Concurrent.ConcurrentQueue<(int Cx, int Cy, ulong Hash, Vector3[] Positions, Vector3[] Normals, Vector2[] UVs, uint[] Indices, int ChartCount)> _readyAtlasQueue =
-            new System.Collections.Concurrent.ConcurrentQueue<(int, int, ulong, Vector3[], Vector3[], Vector2[], uint[], int)>();
-        HashSet<(int, int)> _pendingAtlasLiveKeys;
-
-        public void EnqueueBuiltCutAtlasChunk(int cx, int cy, ulong hash, Vector3[] positions, Vector3[] normals, Vector2[] uvs, uint[] indices, int chartCount)
-            => _readyAtlasQueue.Enqueue((cx, cy, hash, positions, normals, uvs, indices, chartCount));
-
-        public void PublishCutAtlasLiveKeys(HashSet<(int, int)> liveKeys)
-            => Volatile.Write(ref _pendingAtlasLiveKeys, liveKeys);
-
-        void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
+        void DrawExactCutAtlasBatches(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
         {
-            if (ExternalCutAtlasFeed) {
-                bool changed = false;
-                int uploaded = 0;
-                while (uploaded < 8 && _readyAtlasQueue.TryDequeue(out var b)) {
-                    var key = (b.Cx, b.Cy);
-                    _cutAtlasCache.TryGetValue(key, out var existing);
-                    var entry = existing ?? new CachedCutAtlasChunk();
-                    entry.Dispose();
-                    entry.Hash = b.Hash;
-                    if (b.Positions != null && b.Indices != null && b.Indices.Length > 0) {
-                        var verts = new VertexPNUV[b.Positions.Length];
-                        for (int k = 0; k < verts.Length; ++k)
-                            verts[k] = new VertexPNUV { Pos = b.Positions[k], Normal = b.Normals[k], UV = b.UVs[k] };
-                        entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-                        entry.IB = _device.CreateBuffer(b.Indices.AsSpan(), BindFlags.IndexBuffer);
-                        entry.IndexCount = b.Indices.Length;
-                        entry.ChartCount = b.ChartCount;
-                    }
-                    _cutAtlasCache[key] = entry;
-                    changed = true;
-                    uploaded++;
-                }
-                var liveKeys = Interlocked.Exchange(ref _pendingAtlasLiveKeys, null);
-                if (liveKeys != null && _cutAtlasCache.Count > 0) {
-                    List<(int, int)> stale = null;
-                    foreach (var k in _cutAtlasCache.Keys)
-                        if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
-                    if (stale != null) {
-                        foreach (var k in stale) {
-                            _cutAtlasCache[k].Dispose();
-                            _cutAtlasCache.Remove(k);
-                        }
-                        changed = true;
-                    }
-                }
-                if (changed) {
-                    int nChunks = 0, nCharts = 0, nTris = 0;
-                    foreach (var e in _cutAtlasCache.Values) {
-                        if (e.IndexCount > 0) {
-                            ++nChunks;
-                            nCharts += e.ChartCount;
-                            nTris += e.IndexCount / 3;
-                        }
-                    }
-                    AtlasChunkCount = nChunks;
-                    AtlasChartCount = nCharts;
-                    AtlasTriangleCount = nTris;
-                }
-            } else {
-            var ew = _store.ExactWorld;
-            var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
-            long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
-            int chunkCount = probedChunks >= 0 ? probedChunks : ew.ChunkCount;
-            if (_cutAtlasSyncPending || exactCuts != _lastAtlasExactCuts || chunkCount != _lastAtlasChunkCount) {
-                // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
-                //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
-                var liveKeys = new HashSet<(int, int)>();
-                var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
-                bool morePending = false;
-                const int maxBuildPerFrame = 3;
-                using (SimBarrier?.Invoke()) {
-                    var snapshot = ew.SnapshotChunks();
-                    foreach (var c in snapshot) {
-                        var key = (c.Cx, c.Cy);
-                        liveKeys.Add(key);
-                        if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
-                            continue;
-                        if (toBuild.Count >= maxBuildPerFrame) {
-                            morePending = true;
-                            continue;
-                        }
-                        toBuild.Add((c.Cx, c.Cy, c.Hash, ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store)));
-                    }
-                }
-
-                // 2. outside the barrier: the UV atlas and the GPU buffers, from the private surfaces
-                foreach (var b in toBuild) {
-                    var key = (b.Cx, b.Cy);
-                    _cutAtlasCache.TryGetValue(key, out var existing);
-                    var entry = existing ?? new CachedCutAtlasChunk();
-                    entry.Dispose();
-                    entry.Hash = b.Hash;
-
-                    var surface = b.Surface;
-                    if (surface.TriangleCount > 0) {
-                        var atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
-                        if (atlas.Ok && atlas.Indices.Length > 0) {
-                            var verts = new VertexPNUV[atlas.Positions.Length];
-                            for (int k = 0; k < verts.Length; ++k)
-                                verts[k] = new VertexPNUV { Pos = atlas.Positions[k], Normal = atlas.Normals[k], UV = atlas.UVs[k] };
-                            entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-                            entry.IB = _device.CreateBuffer(atlas.Indices.AsSpan(), BindFlags.IndexBuffer);
-                            entry.IndexCount = atlas.Indices.Length;
-                            entry.ChartCount = atlas.ChartCount;
-                        }
-                    }
-                    _cutAtlasCache[key] = entry;
-                }
-
-                List<(int, int)> stale = null;
-                foreach (var k in _cutAtlasCache.Keys)
-                    if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
-                if (stale != null) {
-                    foreach (var k in stale) {
-                        _cutAtlasCache[k].Dispose();
-                        _cutAtlasCache.Remove(k);
-                    }
-                }
-
-                _lastAtlasExactCuts = exactCuts;
-                _lastAtlasChunkCount = chunkCount;
-                _cutAtlasSyncPending = morePending;
-
-                int nChunks = 0, nCharts = 0, nTris = 0;
-                foreach (var e in _cutAtlasCache.Values) {
-                    if (e.IndexCount > 0) {
-                        ++nChunks;
-                        nCharts += e.ChartCount;
-                        nTris += e.IndexCount / 3;
-                    }
-                }
-                AtlasChunkCount = nChunks;
-                AtlasChartCount = nCharts;
-                AtlasTriangleCount = nTris;
-            }
-            }
-
-            if (AtlasTriangleCount <= 0) return;
+            if (_cutAtlasBatches.Count == 0 || _store == null) return;
 
             var cb = new CutAtlasCB {
                 ViewProj = Matrix4x4.Transpose(vp),
@@ -3210,7 +3497,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                 SunDir = new Vector4(sunDir, _frameFogDist),
                 GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax)
+                ViewMeta = new Vector4(ViewMode, shadowStrength, EnableTerrainShadowsAndAo ? 1f : 0f, (float)_store.ZMax),
+                TexMeta = new Vector4(0, MaterialsEnabled && _matSRV != null ? 1f : 0f, AerialDerivedMaterials ? 1f : 0f, 0)
             };
             _ctx.UpdateSubresource(cb, _cutAtlasCB);
             _ctx.RSSetState(_rsCutAtlas);
@@ -3224,13 +3512,15 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_shadowSrv != null) _ctx.PSSetShaderResource(1, _shadowSrv);
             _ctx.PSSetShaderResource(3, _cutTexSRV);
             _ctx.PSSetSampler(0, _cutSampler);
+            BindSurfaceTextures();
 
             uint stride = (uint)Marshal.SizeOf<VertexPNUV>();
-            foreach (var entry in _cutAtlasCache.Values) {
-                if (entry.VB == null || entry.IndexCount <= 0) continue;
-                _ctx.IASetVertexBuffer(0, entry.VB, stride);
-                _ctx.IASetIndexBuffer(entry.IB, Format.R32_UInt, 0);
-                _ctx.DrawIndexed((uint)entry.IndexCount, 0, 0);
+            for (int i = 0; i < _cutAtlasBatches.Count; ++i) {
+                var b = _cutAtlasBatches[i];
+                if (b.VB == null || b.IndexCount <= 0) continue;
+                _ctx.IASetVertexBuffer(0, b.VB, stride);
+                _ctx.IASetIndexBuffer(b.IB, Format.R32_UInt, 0);
+                _ctx.DrawIndexed((uint)b.IndexCount, 0, 0);
             }
             _ctx.PSSetShaderResource(3, null);
         }
@@ -3414,13 +3704,15 @@ float4 PSMain(PSIn i) : SV_TARGET
             _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
-            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose(); _rsWire?.Dispose();
             _cutSampler?.Dispose(); _cutTexSRV?.Dispose(); _cutTex?.Dispose();
+            _orthoSRV?.Dispose(); _orthoTex?.Dispose(); _matSRV?.Dispose(); _matTex?.Dispose(); _clipMaskSRV?.Dispose(); _clipMaskTex?.Dispose(); _texSampler?.Dispose();
             _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
             _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
             _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose(); _certVB?.Dispose(); _certIB?.Dispose();
-            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
+            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _lakeDumpVB?.Dispose(); _lakeDumpIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
+            _scanVB?.Dispose(); _scanWireVB?.Dispose(); _scanIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose(); _cutAtlasLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose(); _cutAtlasVS?.Dispose(); _cutAtlasPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

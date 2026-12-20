@@ -49,5 +49,25 @@ class Summary(unittest.TestCase):
         self.assertIn("(4 of 4 cases found)", s)
         self.assertIn("| Outward | 0.02 | 2 | 1 | 1 | 1 | 1 | 1 | 2 of 2 |", s)
 
+    def test_census_metrics_and_slow_list(self):
+        s = self.run_summary([
+            row(1, "ok", status="Success", band_certified=True, ms=25000),
+            row(2, "defect", status="Success", band_certified=False, defects="band-uncertified", ms=500),
+            row(3, "refused", status="NotResolved", ms=100),
+            row(4, "repair-failed", ms=None, rep_repair_ms=22000),
+            row(5, "empty", status="Empty", ms=10),
+            row(6, "timeout", timeout_s=300),
+        ])
+        self.assertIn("| Outward | 0.02 | 6 | 1 | 1 | 1 | 0 | 2 | 1 | 20.0 | 20.0 | 0.0 | 40.0 | 20.0 |", s)
+        self.assertIn("| Outward | 0.02 | 60.0 | 50.0 | 3 | 25000 | 1 |", s)
+        self.assertIn("### Cases >= 20 s", s)
+        self.assertIn("| 1 | 100 | Outward | 0.02 | ok | 25000 |  |", s)
+        self.assertIn("| 4 | 100 | Outward | 0.02 | repair-failed |  | 22000 |", s)
+        self.assertIn("| 6 | 100 | Outward | 0.02 | timeout |", s)
+
+    def test_all_empty_group(self):
+        s = self.run_summary([row(1, "empty", status="Empty", ms=10)])
+        self.assertIn("| Outward | 0.02 | - | - | 0 | 10 | 0 |", s)
+
 if __name__ == "__main__":
     unittest.main()

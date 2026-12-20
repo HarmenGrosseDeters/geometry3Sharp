@@ -599,6 +599,7 @@ namespace gs
 
         int add_face()
         {
+            InvalidateFlipUndoLog();
             if (3 * (F + 1) > hV.Length) {
                 int cap = Math.Max(3 * (F + 1), 2 * hV.Length);
                 Array.Resize(ref hV, cap); Array.Resize(ref hTwin, cap);

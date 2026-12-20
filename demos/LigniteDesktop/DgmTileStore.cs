@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -36,7 +36,7 @@ namespace LigniteDesktop
         // pit it is compared with, so a stripping-ratio check against it is a plausibility check, not a validation. The 4 m parting is an assumption, the dip of the
         // published layers (3 deg north-east) is not modelled (the horizon dip below is the older demo value).
         public const double SeamRoofDepthM = 347.0, PartingTopDepthM = 372.0, PartingBottomDepthM = 376.0, SeamBaseDepthM = 417.0;
-        public const string SeamBasis = "assumed: main seam 70 m (published ~70 m, up to 100 m), anchored so that the real pit floor is in coal";
+        public const string SeamBasis = "synthetic geology (assumed: main seam 70 m, published ~70 m, up to 100 m; anchored so that the real pit floor is in coal)";
 
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
@@ -567,8 +567,10 @@ namespace LigniteDesktop
         readonly Dictionary<string, (Vector2 c, double r, double z)> _standDiscs = new Dictionary<string, (Vector2 c, double r, double z)>();
         /// <summary> the machine <paramref name="owner"/> stands level on this disc until it registers another; belt grading leaves the disc alone </summary>
         public const double StandPinMarginM = 17.0;
-        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
-        public void ClearStandDisc(string owner) { if (owner != null) _standDiscs.Remove(owner); }
+        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) { _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); StandsChanged?.Invoke(); } }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
+        public void ClearStandDisc(string owner) { if (owner != null && _standDiscs.Remove(owner)) StandsChanged?.Invoke(); }
+        /// <summary> raised when a stand disc is set or cleared: the belt network plans its heights again (stand levels are pins of the plan) </summary>
+        public Action StandsChanged { get; set; }
         bool InStandDisc(double x, double y) => StandLevelAt(x, y, out _);
         /// <summary> true where a machine stands on a level stand; <paramref name="z"/> is the level of that stand (a belt crossing it runs at this height) </summary>
         public bool StandLevelAt(double x, double y, out double z)
@@ -576,6 +578,33 @@ namespace LigniteDesktop
             foreach (var d in _standDiscs.Values) { double dx = x - d.c.X, dy = y - d.c.Y; if (dx * dx + dy * dy <= d.r * d.r) { z = d.z; return true; } }
             z = 0.0; return false;
         }
+
+        // Planned heights of belt lines (NetworkPlan): a belt that has a plan is graded to it (and repaired to it), not to the ground clamped from where the neighbours left it.
+        sealed class RefEq : IEqualityComparer<IReadOnlyList<Vector2>> { public bool Equals(IReadOnlyList<Vector2> x, IReadOnlyList<Vector2> y) => ReferenceEquals(x, y); public int GetHashCode(IReadOnlyList<Vector2> o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o); }
+        readonly Dictionary<IReadOnlyList<Vector2>, (List<Vector2> pts, List<double> z)> _beltPlans = new Dictionary<IReadOnlyList<Vector2>, (List<Vector2>, List<double>)>(new RefEq());
+        /// <summary> the points of this belt line (15 m samples, joint pads, crossings) and their heights as the network plan found them </summary>
+        public void SetBeltPlan(IReadOnlyList<Vector2> line, IReadOnlyList<Vector2> pts, IReadOnlyList<double> z) { if (line != null) _beltPlans[line] = (new List<Vector2>(pts), new List<double>(z)); }
+        /// <summary> belts that have a plan are graded to the plan (the network height solve); on by default; the belts of a start-up that the ground cannot hold at the limit need it (design note section 16) </summary>
+        public bool UseNetworkPlan { get; set; } = true;
+        public void ClearBeltPlans() => _beltPlans.Clear();
+        /// <summary> how often a belt could not be graded to its plan any more (the ground had outgrown the plan) and was graded from the ground instead, by belt: never silent, reported in the run summary; the network then plans again </summary>
+        public int PlanFallbacks { get; private set; }
+        public readonly Dictionary<string, int> PlanFallbacksByBelt = new Dictionary<string, int>();
+        /// <summary> set by the belt network: can the belts reach a stand at this centre within the belt grade (hard check with the true limit)? Null = no network, nothing is refused </summary>
+        public Func<Vector2, double, bool> StandReachable { get; set; }
+        public int StandRefusals { get; private set; }
+        public readonly Dictionary<string, int> StandRefusalsByMachine = new Dictionary<string, int>();
+        internal void NoteStandRefusal(string machine) { ++StandRefusals; string n = machine ?? "?"; StandRefusalsByMachine.TryGetValue(n, out int c); StandRefusalsByMachine[n] = c + 1; }
+        /// <summary> times a belt was graded from the ground because the line no longer matches its plan (it moved with its machine): not a fallback </summary>
+        public int PlanStale { get; private set; }
+        internal void NotePlanStale() { ++PlanStale; }
+        internal void NotePlanFallback(IReadOnlyList<Vector2> line)
+        {
+            ++PlanFallbacks;
+            string n = line != null && _protectedNames.TryGetValue(line, out var nm) ? nm : "belt";
+            PlanFallbacksByBelt.TryGetValue(n, out int c); PlanFallbacksByBelt[n] = c + 1;
+        }
+        public bool TryGetBeltPlan(IReadOnlyList<Vector2> line, out List<Vector2> pts, out List<double> z) { pts = null; z = null; if (line == null || !_beltPlans.TryGetValue(line, out var pl)) return false; pts = pl.pts; z = pl.z; return true; }
 
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
         bool _enforcing;
@@ -682,6 +711,13 @@ namespace LigniteDesktop
             foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
             _protectedLines.Add(line);
         }
+        /// <summary> Stops protecting a belt line that no longer exists (the belt was moved and got a new line): it must not repair or refuse cuts at its old place. </summary>
+        public void UnprotectLine(IReadOnlyList<Vector2> line)
+        {
+            if (line == null) return;
+            for (int i = _protectedLines.Count - 1; i >= 0; --i) if (ReferenceEquals(_protectedLines[i], line)) _protectedLines.RemoveAt(i);
+            _protectedNames.Remove(line);
+        }
         /// <summary> Returns all tile indices touched by <paramref name="line"/> (exact Liang-Barsky segment test with <paramref name="margin"/> m border). </summary>
         internal List<int> LineTileIndices(IReadOnlyList<Vector2> line, float margin = 8f)
         {
@@ -729,6 +765,44 @@ namespace LigniteDesktop
             float t0 = 0f, t1 = 1f, dx = b.X - a.X, dy = b.Y - a.Y;
             bool Clip(float p, float q) { if (p == 0f) return q >= 0f; float r = q / p; if (p < 0f) { if (r > t1) return false; if (r > t0) t0 = r; } else { if (r < t0) return false; if (r < t1) t1 = r; } return true; }
             return Clip(-dx, a.X - x0) && Clip(dx, x1 - a.X) && Clip(-dy, a.Y - y0) && Clip(dy, y1 - a.Y);
+        }
+
+        /// <summary> A cut that would lower the ground under a protected belt line by more than this (m) is refused: digging under a belt is not allowed unless the belt was moved out of the way first (#3060). </summary>
+        public const double UndercutToleranceM = 0.5;
+        /// <summary> switch of the undercut rule (default on); the tests of the old behaviour and the free-play carve do not use it </summary>
+        public bool UndercutGuard { get; set; } = true;
+        /// <summary> cuts refused because they would have undercut a belt, and the belts they would have undercut </summary>
+        public int UndercutRefusals { get; private set; }
+        public readonly Dictionary<string, int> UndercutRefusalsByBelt = new Dictionary<string, int>();
+        void NoteUndercutRefusal(string belt) { ++UndercutRefusals; UndercutRefusalsByBelt.TryGetValue(belt, out int c); UndercutRefusalsByBelt[belt] = c + 1; }
+        /// <summary> Name of the first protected belt that a cut of this footprint would lower by more than <see cref="UndercutToleranceM"/> (checked on the ground as it is now, the belt line as it is now), else null. </summary>
+        // Not thread-safe: NoteUndercutRefusal (called by Carve/CarveSector on a refusal) changes a counter and a Dictionary without a lock, so the guard must only be called from the serial apply path, never from the parallel prepare path of the coordinator.
+        public string UndercutBelt(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter)
+        {
+            if (!UndercutGuard || Tiles == null || _protectedLines.Count == 0 || !double.IsFinite(floorZ) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut)) return null;
+            tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));
+            double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
+            foreach (var line in _protectedLines) {
+                if (line.Count < 2) continue;
+                for (int i = 0; i + 1 < line.Count; ++i) {
+                    Vector2 a = line[i], b = line[i + 1];
+                    double len = Vector2.Distance(a, b);
+                    int n = Math.Max(1, (int)Math.Ceiling(len / 3.0));
+                    for (int k = 0; k <= n; ++k) {
+                        double t = (double)k / n;
+                        double x = a.X + (b.X - a.X) * t, y = a.Y + (b.Y - a.Y) * t;
+                        double dx = x - px, dy = y - py, r = Math.Sqrt(dx * dx + dy * dy);
+                        if (r < rIn || r > rMax) continue;
+                        double ang = Wrap(Math.Atan2(dy, dx) - axis);
+                        if (ang < -lo || ang > hi) continue;
+                        double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
+                        double cur = SampleHeight(x, y);
+                        if (Math.Min(cur - allowed, maxWindow) > UndercutToleranceM)
+                            return _protectedNames.TryGetValue(line, out var nm) ? nm : "belt";
+                    }
+                }
+            }
+            return null;
         }
 
         /// <summary> Grades a belt line again (up to 3 more passes) until its incline is within the belt limit; used after a belt was moved. </summary>
@@ -787,6 +861,7 @@ namespace LigniteDesktop
             removedM3 = 0;
             var touched = new HashSet<int>();
             tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10: no cut face steeper than the stable limit
+            { string under = UndercutBelt(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter); if (under != null) { NoteUndercutRefusal(under); return new List<int>(); } }   // no digging under a belt (#3060)
             if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut) || !double.IsFinite(rIn) || !double.IsFinite(axis) || !double.IsFinite(lo) || !double.IsFinite(hi) || double.IsNaN(tanBatter)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
@@ -1157,6 +1232,15 @@ namespace LigniteDesktop
             List<int> touched;
             removedM3 = 0;
             bool exactTried = false;
+            {
+                string under = UndercutBelt(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow)));
+                if (under != null) {   // digging under a belt is refused at the cut (#3060); the belt has to be moved out of the footprint first
+                    NoteUndercutRefusal(under);
+                    rec.Refused = true; rec.Reason = "would undercut " + under; rec.UsedMode = DigMode;
+                    if (deferRefusalCount) _pendingRefusal = rec; else Log(rec);
+                    return new List<int>();
+                }
+            }
             if (DigMode == DigMode.ExactBoolean && Tiles != null && double.IsInfinity(maxVolumeM3)) {
                 exactTried = true;
                 tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10 on the exact path too: no cut face steeper than the stable limit

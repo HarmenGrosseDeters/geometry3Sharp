@@ -1082,6 +1082,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
+        {
+            VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
+            Assert.True(res.Ok, res.Error);
+            Assert.True(res.InitialInvalidElements > 0);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.NotNull(res.TetMesh);
+            Assert.Null(TetMeshQuality.NotValidReason(res.TetMesh));
+        }
+
+        [Fact]
         public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
         {
             MeshTetrahedralization curvatureWithBoundary, targeted;
@@ -1832,6 +1843,145 @@ namespace geometry3Sharp.Tests
             Assert.True(r.MiteredInwardRoundingClean);
             Assert.Equal("", r.MiteredInwardCleanReason);
             Assert.True(r.MiteredInwardVolume < r.InputVolume && r.InputVolume < r.MiteredOutwardVolume);
+        }
+
+        [Fact]
+        public void SweptVolumeExample_SweepsAndSubtractsCleanly()
+        {
+            var r = SweptVolumeExample.Run();
+            Assert.Equal(SweepStatus.Success, r.SweepStatus);
+            Assert.True(r.CancelledPairs > 0);
+            Assert.NotNull(r.Swept);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Swept, checkSelfIntersections: true));
+            Assert.Equal(7.5, Volume(r.Swept), 10);
+
+            Assert.Equal(SweepStatus.Success, r.CycleStatus);
+            Assert.Null(r.CutError);
+            Assert.NotNull(r.CutWorkpiece);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.CutWorkpiece, checkSelfIntersections: true));
+            Assert.Equal(52.5, Volume(r.CutWorkpiece), 10);
+        }
+
+        [Fact]
+        public void ConvexHull3Example_ComputesExactHullAndQueries()
+        {
+            var r = ConvexHull3Example.Run();
+            Assert.Equal(ConvexHull3.HullStatus.Success, r.Status);
+            Assert.Equal(8, r.VertexCount);
+            Assert.Equal(6, r.FacetCount);
+            Assert.Equal(12, r.TriangleCount);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ExactVolumeDen);
+            Assert.Equal(-1, r.InsideLoc);
+            Assert.Equal(0, r.BoundaryLoc);
+            Assert.Equal(1, r.OutsideLoc);
+            Assert.Equal(new Vector3d(1, 1, 1), r.SupportCorner);
+            Assert.True(r.HullIsConvex);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.HullMesh, true));
+        }
+
+        [Fact]
+        public void MinkowskiSumExample_ComputesExactPath1AndPath2bSums()
+        {
+            var r = MinkowskiSumExample.Run();
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.ConvexStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, r.ConvexPath);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ConvexExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ConvexExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.ConvexMesh, checkSelfIntersections: true));
+
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.PatchSweepStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, r.PatchSweepPath);
+            Assert.Equal(new System.Numerics.BigInteger(325), r.PatchSweepExactVolumeNum);
+            Assert.Equal(new System.Numerics.BigInteger(64), r.PatchSweepExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.PatchSweepMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
+        public void Tutorial05VoxelsWindingAndSolidifyExample_SolidifiesCrackedSoupNestedAndInsideOut()
+        {
+            var r = Tutorial05VoxelsWindingAndSolidifyExample.CompareVoxelizationVsSolidify();
+            Assert.False(r.VoxelClosed);
+            Assert.True(r.SolidifyClosed);
+            Assert.Equal("", r.SolidifyCleanReason);
+            Assert.True(r.SolidifyHausdorffToExact < r.VoxelHausdorffToExact);
+            Assert.True(r.SolidifyHausdorffToExact < 0.03);
+
+            var nested = Tutorial05VoxelsWindingAndSolidifyExample.CompareNestedShellRules();
+            Assert.True(nested.ProperSucceeded);
+            Assert.False(nested.AmbiguousSucceeded);
+            Assert.Equal(MeshWindingNumberSolidify.NestingAmbiguous, nested.AmbiguousReason);
+
+            var refInside = Tutorial05VoxelsWindingAndSolidifyExample.VerifyRefusalsAndInsideOut();
+            Assert.False(refInside.FoilSucceeded);
+            Assert.Equal(MeshWindingNumberSolidify.EmptyResult, refInside.FoilReason);
+            Assert.True(refInside.CheckedOk);
+            Assert.True(refInside.CheckedReversedAsWhole);
+        }
+
+        [Fact]
+        public void Tutorial06ImplicitAndLatticesExample_ContoursThinShellsTpmsAndBranchingLoft()
+        {
+            var shell = Tutorial06ImplicitAndLatticesExample.CompareThinShellContouring();
+            Assert.True(shell.ClassicMcComponents > 10);
+            Assert.Equal(1, shell.TwoLevelComponents);
+            Assert.True(shell.TwoLevelClosed);
+            Assert.Equal("", shell.TwoLevelCleanReason);
+
+            var tpms = Tutorial06ImplicitAndLatticesExample.GenerateTpmsLattices();
+            Assert.Equal(TpmsStatus.Ok, tpms.GyroidStatus);
+            Assert.Equal("", tpms.GyroidCleanReason);
+            Assert.Equal(TpmsStatus.Ok, tpms.GradedStatus);
+            Assert.True(tpms.GradedTopArea > tpms.GradedBottomArea);
+
+            var loft = Tutorial06ImplicitAndLatticesExample.LoftContoursAndBranchingStack();
+            Assert.Equal(ContourLoftStatus.Success, loft.FrustumStatus);
+            Assert.Equal("", loft.FrustumCleanReason);
+            Assert.Equal(ContourLoftStackStatus.Success, loft.StackStatus);
+            Assert.Equal("", loft.StackCleanReason);
+        }
+
+        [Fact]
+        public void Tutorial07DMesh3ProvenanceAndGeodesicsExample_TracksProvenanceIntrinsicAndExactGeodesics()
+        {
+            var prov = Tutorial07DMesh3ProvenanceAndGeodesicsExample.InspectInternalsAndProvenance();
+            Assert.False(prov.SparseIsCompact);
+            Assert.True(prov.CompactIsCompact);
+            Assert.Equal(prov.BooleanTriangles, prov.ValidProvenanceCount);
+            Assert.Equal("", prov.BooleanCleanReason);
+
+            var intr = Tutorial07DMesh3ProvenanceAndGeodesicsExample.CompareExtrinsicVsIntrinsicDelaunay();
+            Assert.True(intr.HasIntegerCoordinates);
+            Assert.Equal(0, intr.IntrinsicNegativeCotanEdges);
+            Assert.Equal(CommonSubdivisionStatus.Success, intr.SubdivisionStatus);
+
+            var geo = Tutorial07DMesh3ProvenanceAndGeodesicsExample.CompareGeodesicsAndBezier();
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, geo.ExactStatus);
+            Assert.Equal(GeodesicPathStatus.Success, geo.FlipOutStatus);
+            Assert.Equal(GeodesicPathStatus.Success, geo.BezierStatus);
+            Assert.True(geo.ExactErrorPct < 1e-10);
+            Assert.True(geo.FlipOutErrorPct < 1e-10);
+        }
+
+        [Fact]
+        public void Tutorial08PointCloudsAndReconstructionExample_ReconstructsFiltersAndWrapsAtUtm()
+        {
+            var rec = Tutorial08PointCloudsAndReconstructionExample.CompareFastWindingVsPointCloudSurface();
+            Assert.Equal(0, rec.ClassicZeroNormalTriangles);
+            Assert.Equal(PointCloudNormals.NormalsStatus.Success, rec.CompleteNormalsStatus);
+            Assert.Equal(PointCloudSurface.SurfaceStatus.Success, rec.CompleteSurfaceStatus);
+            Assert.Equal("", rec.CompleteCleanReason);
+            Assert.True(rec.GappedClosed);
+            Assert.True(rec.GappedWrapAreaFraction > 0.02);
+
+            var csf = Tutorial08PointCloudsAndReconstructionExample.ClassifyGroundPoints();
+            Assert.True(csf.AccuracyPct >= 95.0);
+
+            var utm = Tutorial08PointCloudsAndReconstructionExample.WrapPointCloudAtUtm();
+            Assert.Equal("", utm.OriginCleanReason);
+            Assert.Equal("", utm.UtmCenterOnCleanReason);
+            Assert.Equal(0, utm.UtmCenterOnOutsideCount);
+            Assert.True(utm.MaxUtmVsOriginVertexDrift < 1e-6);
         }
     }
 }

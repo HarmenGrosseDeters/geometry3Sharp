@@ -1,0 +1,165 @@
+name: PrintPrep Thingi10K sweep
+
+# Manual-only workflow (workflow_dispatch) running the demos/PrintPrep 3D-print preparation harness
+# across stratified Thingi10K subsets (data/sample_50.csv or data/sample_500.csv).
+# Models are fetched from Hugging Face at run time into $RUNNER_TEMP and never committed or uploaded.
+# Only JSONL result rows (numbers, statuses, failure signatures, IDs) and the summary markdown are uploaded.
+# GitHub-hosted runners only, read-only token, no secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the repository to check out and run'
+        default: 'master'
+      mode:
+        description: 'Pipeline mode (stage1 or stage2)'
+        type: choice
+        options:
+          - stage2
+          - stage1
+        default: 'stage2'
+      count:
+        description: 'Number of models from data/sample_500.csv (1 to 500)'
+        default: '500'
+      shards:
+        description: 'Number of round-robin shards (1 to 16)'
+        default: '8'
+      max_layers:
+        description: 'Maximum toolpath layers per model (stage2 only, 4 to 200)'
+        default: '24'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: printprep-thingi-${{ inputs.mode }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+    steps:
+      - id: p
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_LAYERS: ${{ inputs.max_layers }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def check_int(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          check_int("COUNT", 1, 500)
+          check_int("SHARDS", 1, 16)
+          check_int("MAX_LAYERS", 4, 200)
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build PrintPrep.Cli
+        run: |
+          dotnet build demos/PrintPrep/src/PrintPrep.Cli/PrintPrep.Cli.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > "$RUNNER_TEMP/env.txt"
+      - name: Fetch shard meshes (Hugging Face, outside repository, never uploaded)
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 demos/PrintPrep/tools/fetch_thingi10k.py \
+            --sample-csv demos/PrintPrep/data/sample_500.csv \
+            --count "$COUNT" \
+            --shard "$SHARD" \
+            --shards "$SHARDS" \
+            --out-dir "$RUNNER_TEMP/meshes" \
+            --write-shard-csv "$RUNNER_TEMP/shard.csv"
+      - name: Run PrintPrep shard
+        env:
+          MODE: ${{ inputs.mode }}
+          SHARD: ${{ matrix.shard }}
+          MAX_LAYERS: ${{ inputs.max_layers }}
+        run: |
+          BIN=demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli
+          if [ "$MODE" = "stage1" ]; then
+            "$BIN" run-stage1 \
+              --sample "$RUNNER_TEMP/shard.csv" \
+              --meshes "$RUNNER_TEMP/meshes" \
+              --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
+              --resume
+          else
+            "$BIN" run-stage2 \
+              --sample "$RUNNER_TEMP/shard.csv" \
+              --meshes "$RUNNER_TEMP/meshes" \
+              --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
+              --resume \
+              --max-layers "$MAX_LAYERS"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: printprep-rows-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/rows-${{ matrix.shard }}.jsonl
+            ${{ runner.temp }}/env.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: printprep-rows-*
+          merge-multiple: true
+      - name: Build merged JSONL and census report
+        env:
+          MODE: ${{ inputs.mode }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          set -euo pipefail
+          cat art/rows-*.jsonl > merged.jsonl
+          head -n $((COUNT + 1)) demos/PrintPrep/data/sample_500.csv > sample_target.csv
+          if [ "$MODE" = "stage1" ]; then
+            python3 demos/PrintPrep/tools/summarize_run.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python3 demos/PrintPrep/tools/census_stage3.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: printprep-report
+          path: |
+            report.md
+            merged.jsonl

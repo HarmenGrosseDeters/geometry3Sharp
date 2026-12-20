@@ -33,13 +33,23 @@ static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
     static double bandTolOverD = 0;
+    static bool optRefine, optFallback, optCoarser, optRepairFirst;      // (--refine, --fallback, --coarser, --repair-first)
+    static string dumpPath;                  // (--dump <file>: the Success result as a G3M1 file for the shared checker, benchmarks/OffsetBlackbox)
 
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
+        if (args.Length == 2 && args[0] == "--selfint")
+            return SelfIntersectionCheck(args[1]);
+        if (args.Length > 0 && args[0] == "--canary") {
+            optRefine = Array.IndexOf(args, "--refine") >= 0;
+            optFallback = Array.IndexOf(args, "--fallback") >= 0;
+            optCoarser = Array.IndexOf(args, "--coarser") >= 0;
+            return RunCanaries();
+        }
         if (args.Length < 3) {
-            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S]");
+            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first]  |  --canary [--refine] [--fallback] [--coarser]  |  --selfint <file.g3m1>");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
@@ -52,10 +62,34 @@ static class Program
         double refBudget = 60;
         int bi = Array.IndexOf(args, "--ref-budget");
         if (bi >= 0 && bi + 1 < args.Length) refBudget = double.Parse(args[bi + 1], ci);
+        optRefine = Array.IndexOf(args, "--refine") >= 0; optFallback = Array.IndexOf(args, "--fallback") >= 0;
+        optCoarser = Array.IndexOf(args, "--coarser") >= 0; optRepairFirst = Array.IndexOf(args, "--repair-first") >= 0;
+        int di = Array.IndexOf(args, "--dump");
+        if (di >= 0 && di + 1 < args.Length) dumpPath = args[di + 1];
         var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = args[1], ["fraction"] = frac };
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
+        if (optRepairFirst) {
+            try {
+                var rsw = Stopwatch.StartNew();
+                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true };
+                bool rok = repair.Apply();
+                row["rep_repair_ms"] = rsw.ElapsedMilliseconds;
+                row["rep_repair_ok"] = rok;
+                row["rep_repair_tris_in"] = mesh.TriangleCount;
+                if (!rok || repair.Mesh == null || repair.Mesh.TriangleCount == 0) {
+                    row["error"] = "repair failed";
+                    Emit(row, "repair-failed");
+                    return 0;
+                }
+                mesh = repair.Mesh;
+            } catch (Exception e) {
+                row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                Emit(row, "repair-failed");
+                return 0;
+            }
+        }
         double diag = mesh.CachedBounds.DiagonalLength;
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
@@ -67,7 +101,7 @@ static class Program
             string v = (string)row["verdict_raw"];
             row.Remove("verdict_raw");
             if (Array.IndexOf(args, "--mc-probe") >= 0 && !outward) MultiCrossingProbe(mesh, op.UsedCellSize > 0 ? op.UsedCellSize : d, d, row);   // (a test hook: the probe on any Inward case)
-            if (v == "refused-input") {
+            if (v == "refused-input" && !optRepairFirst) {
                 // second column: repair, then offset
                 try {
                     var sw = Stopwatch.StartNew();
@@ -109,6 +143,7 @@ static class Program
         var sw = Stopwatch.StartNew();
         var op = new MeshOffset(new DMesh3(input), signedDistance);
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
+        if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; op.AllowCoarserCell = optCoarser; }
         bool ok = op.Compute();
         row[p + "ms"] = sw.ElapsedMilliseconds;
         var st = op.ResultStatus;
@@ -128,6 +163,7 @@ static class Program
         } else {
             DMesh3 res = op.Result;
             double dd = Math.Abs(signedDistance);
+            if (p == "" && dumpPath != null) DumpG3M1(res, dumpPath);
             row[p + "res_tris"] = res.TriangleCount;
             row[p + "res_verts"] = res.VertexCount;
             row[p + "self_intersection_free"] = op.SelfIntersectionFree;
@@ -418,6 +454,134 @@ static class Program
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
         return s.Length > 160 ? s.Substring(0, 160) : s;
+    }
+
+    // G3M1: 4 bytes "G3M1", int64 vertex count, int64 triangle count, float64 x y z per vertex, int32 a b c per triangle (compacted indices), little endian
+    static void DumpG3M1(DMesh3 m, string file)
+    {
+        var map = new int[m.MaxVertexID];
+        int nv = 0;
+        foreach (int v in m.VertexIndices()) map[v] = nv++;
+        using var w = new BinaryWriter(File.Create(file));
+        w.Write(new[] { (byte)'G', (byte)'3', (byte)'M', (byte)'1' });
+        w.Write((long)nv); w.Write((long)m.TriangleCount);
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); w.Write(p.x); w.Write(p.y); w.Write(p.z); }
+        foreach (int t in m.TriangleIndices()) { Index3i tri = m.GetTriangle(t); w.Write(map[tri.a]); w.Write(map[tri.b]); w.Write(map[tri.c]); }
+    }
+
+    // --selfint <G3M1 file>: the exact count of intersecting triangle pairs of the library (MeshRepairMetrics.SelfIntersections: ExactTriangleIntersection, pairs that
+    // share a vertex or an edge included where they intersect beyond it, degenerate triangles skipped), counted up to a limit; the shared checker of benchmarks/OffsetBlackbox
+    static int SelfIntersectionCheck(string file)
+    {
+        using var r = new BinaryReader(File.OpenRead(file));
+        if (r.ReadByte() != 'G' || r.ReadByte() != '3' || r.ReadByte() != 'M' || r.ReadByte() != '1') { Console.Error.WriteLine("not a G3M1 file"); return 3; }
+        long nv = r.ReadInt64(), nt = r.ReadInt64();
+        var m = new DMesh3(false, false, false, false);
+        for (long i = 0; i < nv; ++i) { double x = r.ReadDouble(), y = r.ReadDouble(), z = r.ReadDouble(); m.AppendVertex(new Vector3d(x, y, z)); }
+        for (long i = 0; i < nt; ++i) { int a = r.ReadInt32(), b = r.ReadInt32(), c = r.ReadInt32(); m.AppendTriangle(a, b, c); }      // (a triangle that DMesh3 refuses, a third on an edge, is missing from tris: the checker then does not trust the count)
+        const int limit = 100000;
+        int pairs = MeshRepairMetrics.SelfIntersectionsAtMost(m, limit);
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["selfint_pairs"] = pairs, ["capped"] = pairs > limit, ["tris"] = (long)m.TriangleCount, ["tris_in_file"] = nt }));
+        return 0;
+    }
+
+    // Procedural canaries for #3134: cube [0,100]^3, icosphere R=50 (subdiv 3), and thin plate [0,100]x[0,100]x[0,1].
+    // Any failure (wrong verdict, non-clean, uncertified, or >= 20 s) returns exit code 1 to void the shard.
+    static int RunCanaries()
+    {
+        var cases = new (string name, DMesh3 mesh, string mode, double frac, string expect)[] {
+            ("canary-cube", MakeBox(0, 0, 0, 100, 100, 100), "Outward", 0.02, "ok"),
+            ("canary-cube", MakeBox(0, 0, 0, 100, 100, 100), "Inward", 0.02, "ok"),
+            ("canary-icosphere", MakeIcosphere(50.0, 3), "Outward", 0.02, "ok"),
+            ("canary-icosphere", MakeIcosphere(50.0, 3), "Inward", 0.02, "ok"),
+            ("canary-thin-plate", MakeBox(0, 0, 0, 100, 100, 1), "Inward", 0.02, "empty"),
+        };
+        bool allPass = true;
+        foreach (var c in cases) {
+            double diag = c.mesh.CachedBounds.DiagonalLength;
+            double d = c.frac * diag;
+            var row = new Dictionary<string, object> {
+                ["canary"] = true, ["id"] = c.name, ["mode"] = c.mode, ["fraction"] = c.frac,
+                ["tris"] = c.mesh.TriangleCount, ["distance"] = d, ["expected"] = c.expect
+            };
+            string v;
+            try {
+                RunOffset(c.mesh, c.mode == "Outward" ? d : -d, row, "");
+                v = (string)row["verdict_raw"];
+                row.Remove("verdict_raw");
+            } catch (Exception e) {
+                row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                v = "error";
+            }
+            long ms = row.TryGetValue("ms", out object mv) ? (long)mv : long.MaxValue;
+            bool pass = v == c.expect && ms < 20000;
+            row["canary_pass"] = pass;
+            if (!pass) allPass = false;
+            Emit(row, v);
+        }
+        return allPass ? 0 : 1;
+    }
+
+    static DMesh3 MakeBox(double x0, double y0, double z0, double x1, double y1, double z1)
+    {
+        var m = new DMesh3(false, false, false, false);
+        int v0 = m.AppendVertex(new Vector3d(x0, y0, z0));
+        int v1 = m.AppendVertex(new Vector3d(x1, y0, z0));
+        int v2 = m.AppendVertex(new Vector3d(x1, y1, z0));
+        int v3 = m.AppendVertex(new Vector3d(x0, y1, z0));
+        int v4 = m.AppendVertex(new Vector3d(x0, y0, z1));
+        int v5 = m.AppendVertex(new Vector3d(x1, y0, z1));
+        int v6 = m.AppendVertex(new Vector3d(x1, y1, z1));
+        int v7 = m.AppendVertex(new Vector3d(x0, y1, z1));
+        int[][] tris = {
+            new[] { v0, v2, v1 }, new[] { v0, v3, v2 }, // -Z
+            new[] { v4, v5, v6 }, new[] { v4, v6, v7 }, // +Z
+            new[] { v0, v1, v5 }, new[] { v0, v5, v4 }, // -Y
+            new[] { v2, v3, v7 }, new[] { v2, v7, v6 }, // +Y
+            new[] { v0, v4, v7 }, new[] { v0, v7, v3 }, // -X
+            new[] { v1, v2, v6 }, new[] { v1, v6, v5 }, // +X
+        };
+        foreach (var t in tris) m.AppendTriangle(t[0], t[1], t[2]);
+        return m;
+    }
+
+    static DMesh3 MakeIcosphere(double radius, int subdivisions)
+    {
+        double phi = (1.0 + Math.Sqrt(5.0)) * 0.5;
+        var verts = new List<Vector3d> {
+            new Vector3d(-1, phi, 0), new Vector3d(1, phi, 0), new Vector3d(-1, -phi, 0), new Vector3d(1, -phi, 0),
+            new Vector3d(0, -1, phi), new Vector3d(0, 1, phi), new Vector3d(0, -1, -phi), new Vector3d(0, 1, -phi),
+            new Vector3d(phi, 0, -1), new Vector3d(phi, 0, 1), new Vector3d(-phi, 0, -1), new Vector3d(-phi, 0, 1),
+        };
+        for (int i = 0; i < verts.Count; i++) verts[i] = verts[i].Normalized;
+        var tris = new List<(int a, int b, int c)> {
+            (0,11,5),(0,5,1),(0,1,7),(0,7,10),(0,10,11),
+            (1,5,9),(5,11,4),(11,10,2),(10,7,6),(7,1,8),
+            (3,9,4),(3,4,2),(3,2,6),(3,6,8),(3,8,9),
+            (4,9,5),(2,4,11),(6,2,10),(8,6,7),(9,8,1),
+        };
+        for (int s = 0; s < subdivisions; s++) {
+            var midCache = new Dictionary<(int, int), int>();
+            int Mid(int i, int j) {
+                var key = i < j ? (i, j) : (j, i);
+                if (midCache.TryGetValue(key, out int id)) return id;
+                id = verts.Count;
+                verts.Add(((verts[i] + verts[j]) * 0.5).Normalized);
+                midCache[key] = id;
+                return id;
+            }
+            var next = new List<(int a, int b, int c)>(tris.Count * 4);
+            foreach (var (a, b, c) in tris) {
+                int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
+                next.Add((a, ab, ca)); next.Add((b, bc, ab));
+                next.Add((c, ca, bc)); next.Add((ab, bc, ca));
+            }
+            tris = next;
+        }
+        var m = new DMesh3(false, false, false, false);
+        foreach (var v in verts) m.AppendVertex(v * radius);
+        foreach (var (a, b, c) in tris) m.AppendTriangle(a, b, c);
+        return m;
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)

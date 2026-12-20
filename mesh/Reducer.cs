@@ -151,7 +151,7 @@ namespace g3
         /// If set, a collapse is only done if its new triangles intersect no other triangle (exact test,
         /// ExactTriangleIntersection.IntersectsBeyondShared, against a grid of the current triangles), so
         /// the reduction cannot push the surface through nearby parts of itself (thin walls, narrow gaps).
-        /// Folds are prevented by the usual flip check. Costs about 2-3x the reduction time.
+        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069). Costs about 2-3x the reduction time.
         /// </summary>
         public bool PreventSelfIntersections = false;
 
@@ -204,6 +204,7 @@ namespace g3
         /// degrees, can fold the surface over (meshoptimizer issue 346). Where the absorbed normals nearly cancel (a
         /// sharp crease, the rim of a thin plate: the reference shorter than ReferenceNormalMinLength of their summed
         /// lengths) the reference says nothing, and only the usual flip check applies.
+        /// Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069).
         /// The references are taken from the mesh at the start of each reduction, like the quadrics. False gives the
         /// reductions of upstream geometry3Sharp.
         /// </summary>

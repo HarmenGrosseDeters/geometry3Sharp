@@ -525,7 +525,10 @@ namespace gs
             double phiL = add_angle(vl, hAngle[tc], vScale[vl] * angL);
 
             long crossedTwice = hN != null ? flipped_coordinate_twice(ha, ta) : 0;
+            if (flipUndoLog != null)
+                record_flip_undo(ha, hb, hc, ta, tb, tc, vi, vj, vk, vl);
             changed = true;
+            MutationEpoch++;
 
             // new triangles: slot (ha, hb, hc) = (k->l, l->j, j->k), slot (ta, tb, tc) = (l->k, k->i, i->l)
             relocate(new[] { hb, tc, hc, tb }, new[] { hc, hb, tb, tc });
@@ -536,6 +539,107 @@ namespace gs
             if (vHe[vi] == ha) vHe[vi] = tc;
             if (vHe[vj] == ta) vHe[vj] = hc;
             return true;
+        }
+
+        // Snapshot of the exact pre-flip state of one diamond (6 halfedges + 4 vertex halfedges + optional integer coords).
+        // Zero heap allocation per flip when recording; null log means zero overhead for all other callers.
+        struct FlipUndo
+        {
+            public int Ha, Ta;
+            public int V0, V1, V2, V3, V4, V5;
+            public int T0, T1, T2, T3, T4, T5;
+            public double L0, L1, L2, L3, L4, L5;
+            public double A0, A1, A2, A3, A4, A5;
+            public int Vi, Vj, Vk, Vl;
+            public int HeI, HeJ, HeK, HeL;
+            public bool OldChanged;
+            public bool HadIntCoords;
+            public int N0, N1, N2, N3, N4, N5;
+            public int R0, R1, R2, R3, R4, R5;
+        }
+
+        List<FlipUndo> flipUndoLog;
+
+        /// <summary> Incremented on every flip, undo, or non-undoable mutation so reuse caches detect external edits. </summary>
+        internal long MutationEpoch { get; private set; }
+
+        /// <summary> Enables recording of subsequent flips for LIFO restoration via <see cref="UndoFlips"/>. </summary>
+        internal void BeginFlipUndoLog()
+        {
+            if (flipUndoLog == null) flipUndoLog = new List<FlipUndo>();
+        }
+
+        /// <summary> Current rollback mark in the flip-undo log (-1 if recording is inactive). </summary>
+        internal int FlipUndoMark { get { return flipUndoLog != null ? flipUndoLog.Count : -1; } }
+
+        internal bool CanUndoFlipsTo(int mark)
+        {
+            return flipUndoLog != null && mark >= 0 && mark <= flipUndoLog.Count;
+        }
+
+        internal void InvalidateFlipUndoLog()
+        {
+            flipUndoLog = null;
+            MutationEpoch++;
+        }
+
+        void record_flip_undo(int ha, int hb, int hc, int ta, int tb, int tc, int vi, int vj, int vk, int vl)
+        {
+            var u = new FlipUndo {
+                Ha = ha, Ta = ta,
+                V0 = hV[ha], V1 = hV[hb], V2 = hV[hc], V3 = hV[ta], V4 = hV[tb], V5 = hV[tc],
+                T0 = hTwin[ha], T1 = hTwin[hb], T2 = hTwin[hc], T3 = hTwin[ta], T4 = hTwin[tb], T5 = hTwin[tc],
+                L0 = hLen[ha], L1 = hLen[hb], L2 = hLen[hc], L3 = hLen[ta], L4 = hLen[tb], L5 = hLen[tc],
+                A0 = hAngle[ha], A1 = hAngle[hb], A2 = hAngle[hc], A3 = hAngle[ta], A4 = hAngle[tb], A5 = hAngle[tc],
+                Vi = vi, Vj = vj, Vk = vk, Vl = vl,
+                HeI = vHe[vi], HeJ = vHe[vj], HeK = vHe[vk], HeL = vHe[vl],
+                OldChanged = changed,
+                HadIntCoords = hN != null
+            };
+            if (hN != null) {
+                u.N0 = hN[ha]; u.N1 = hN[hb]; u.N2 = hN[hc]; u.N3 = hN[ta]; u.N4 = hN[tb]; u.N5 = hN[tc];
+                u.R0 = hR[ha]; u.R1 = hR[hb]; u.R2 = hR[hc]; u.R3 = hR[ta]; u.R4 = hR[tb]; u.R5 = hR[tc];
+            }
+            flipUndoLog.Add(u);
+        }
+
+        /// <summary> Restores all flips recorded after <paramref name="mark"/> in exact LIFO reverse order (bit-identical). </summary>
+        internal void UndoFlips(int mark)
+        {
+            if (flipUndoLog == null || mark < 0 || mark > flipUndoLog.Count)
+                throw new InvalidOperationException("invalid flip undo mark");
+            if (flipUndoLog.Count == mark) return;
+            for (int i = flipUndoLog.Count - 1; i >= mark; --i) {
+                FlipUndo u = flipUndoLog[i];
+                int ha = u.Ha, ta = u.Ta;
+                int hb = Next(ha), hc = Prev(ha), tb = Next(ta), tc = Prev(ta);
+                hV[ha] = u.V0; hTwin[ha] = u.T0; hLen[ha] = u.L0; hAngle[ha] = u.A0;
+                hV[hb] = u.V1; hTwin[hb] = u.T1; hLen[hb] = u.L1; hAngle[hb] = u.A1;
+                hV[hc] = u.V2; hTwin[hc] = u.T2; hLen[hc] = u.L2; hAngle[hc] = u.A2;
+                hV[ta] = u.V3; hTwin[ta] = u.T3; hLen[ta] = u.L3; hAngle[ta] = u.A3;
+                hV[tb] = u.V4; hTwin[tb] = u.T4; hLen[tb] = u.L4; hAngle[tb] = u.A4;
+                hV[tc] = u.V5; hTwin[tc] = u.T5; hLen[tc] = u.L5; hAngle[tc] = u.A5;
+                if (u.T1 >= 0) hTwin[u.T1] = hb;
+                if (u.T2 >= 0) hTwin[u.T2] = hc;
+                if (u.T4 >= 0) hTwin[u.T4] = tb;
+                if (u.T5 >= 0) hTwin[u.T5] = tc;
+                vHe[u.Vi] = u.HeI; vHe[u.Vj] = u.HeJ; vHe[u.Vk] = u.HeK; vHe[u.Vl] = u.HeL;
+                if (u.HadIntCoords) {
+                    if (hN == null) {
+                        InvalidateFlipUndoLog();
+                        throw new InvalidOperationException("integer coordinates were dropped while flip-undo entries remained");
+                    }
+                    hN[ha] = u.N0; hR[ha] = u.R0;
+                    hN[hb] = u.N1; hR[hb] = u.R1;
+                    hN[hc] = u.N2; hR[hc] = u.R2;
+                    hN[ta] = u.N3; hR[ta] = u.R3;
+                    hN[tb] = u.N4; hR[tb] = u.R4;
+                    hN[tc] = u.N5; hR[tc] = u.R5;
+                }
+                changed = u.OldChanged;
+            }
+            flipUndoLog.RemoveRange(mark, flipUndoLog.Count - mark);
+            MutationEpoch++;
         }
 
         /// <summary>

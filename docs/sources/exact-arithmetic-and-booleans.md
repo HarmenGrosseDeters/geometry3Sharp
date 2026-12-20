@@ -295,3 +295,31 @@ Implemented from published papers and public standards as a standalone consumer 
 | Set intervals $[X^-, X^+]$, $\epsilon$-solidity, and interval solid modeling | J. Qi, V. Shapiro, *Geometric Interoperability With Epsilon Solidity*, ASME JCISE 6(3), 2006; C.-Y. Hu, N. M. Patrikalakis, X. Ye, *Robust Interval Solid Modeling Parts I & II*, CAD 28(10), 1996 |
 | Strong 3-valued logic $K_3$ and pointwise supervaluation (eliminating interval dependency) | S. C. Kleene, *Introduction to Metamathematics*, 1952; B. C. van Fraassen, *Singular Terms, Truth-Value Gaps, and Free Logic*, J. Philosophy 63(17), 1966; R. E. Moore, *Interval Analysis*, 1966 |
 | Kinematic / datum-frame tolerance models (cited strictly to contrast out-of-scope rigid-body stack-up) | J. K. Davidson, A. Mujezinović, J. J. Shah, *A New Mathematical Model for Geometric Tolerances as Applied to Round Faces (T-Maps)*, ASME JMD 2002; A. Desrochers et al., *Unified Jacobian–Torsor Model*, 2003; E. Sacks, L. Joskowicz, *Parametric Kinematic Tolerance Analysis*, CAD 1998 |
+
+## Exact polyhedral swept volumes (`ExactMeshSweptVolume`, [SWEPT_VOLUME.md](../design/SWEPT_VOLUME.md))
+
+Implemented from published papers and the library's own exact 2-chain cancellation pattern; no external code read or ported.
+
+| Part | Source |
+|---|---|
+| Translational swept volume as an exact positive 2-cycle of 3-tet face prisms with canonical diagonals, bit-exact shared-wall and cross-step cap cancellation, and winding-number extraction ($w > 0$, preserving internal voids) | J. D. Weld, M. C. Leu, *Geometric representation of swept volumes with application to polyhedral objects*, Computers & Graphics 14(2), 1990 (boundary inclusion); S. Abrams, P. K. Allen, *Computing swept volumes*, J. Visualization and Computer Animation 11, 2000 (swept boundary patches); Q. Zhou, E. Grinspun, D. Zorin, A. Jacobson, *Mesh Arrangements for Solid Geometry*, ACM TOG (SIGGRAPH 2016) (winding classification); Z. Cao et al., *Robust and Feature-Preserving Offset Meshing*, arXiv:2412.15564 / ACM TOG (SIGGRAPH 2026) (positive per-element polyhedra pattern as in `MeshMiteredOffset`) |
+| Related work compared and intentionally **not** used | M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5) (SGP 2010) (outer-boundary flood fill drops internal voids without witnesses; paper only); S. Sellán, N. Aigerman, A. Jacobson, *Swept Volumes via Spacetime Numerical Continuation*, ACM TOG (SIGGRAPH 2021) (not used: public repository notes a pending US patent filed in 2021 by Adobe Inc., and implicit grid extraction loses sharp faces; no code read) |
+
+## Exact 3D convex hull (`comp_geom/ConvexHull3.cs`, `comp_geom/ConvexHull3.ExactGrid.cs`, [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md))
+
+Implemented from the published papers; no external code read or ported (no Qhull or CGAL code read).
+
+| Part | Source |
+|---|---|
+| Incremental 3D Quickhull with conflict lists, horizon cycle construction, and coplanar facet merging (`RunQuickhull<TKernel>`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM Transactions on Mathematical Software 22(4), 469–483, 1996 (paper only; no code read) |
+| Exact orientation predicates (`ExactPredicates.Orient3d`, `Orient2d`) for `DoubleKernel` and the 53-bit exact fast path of `GridIntKernel` | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 305–363, 1997 (existing predicates in `math/ExactPredicates.cs`) |
+
+## Exact 3D Minkowski sum (`mesh_ops/ExactMeshMinkowskiSum*.cs`, [EXACT_MINKOWSKI_SUM.md](../design/EXACT_MINKOWSKI_SUM.md))
+
+Implemented from published papers only; no GPL/LGPL code (CGAL, TetGen, Triangle, GEOS) opened or read.
+
+| Part | Source |
+|---|---|
+| Boundary-sweep identity $G \oplus C = (G + b_0) \cup (\partial G \oplus C)$ for convex $C$ | G. Matheron, *Random Sets and Integral Geometry*, Wiley, 1975; J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, CAGD 3(2), 1986, 129–148 |
+| Exact 3D Quickhull conflict-list algorithm with exact `Orient3d` / `BigInteger` determinant | Reuses `comp_geom/ConvexHull3.ExactGrid.cs` (`Barber, Dobkin & Huhdanpaa 1996`, listed above) |
+| Prior art & comparison (approach only, papers cited; no code read) | L. J. Guibas, R. Seidel, *Computing convolutions by reciprocal search*, DCG 2(1), 1987; E. Fogel, D. Halperin, *Exact and efficient construction of Minkowski sums of convex polyhedra with applications*, CAD 39(11), 2007, 929–940; J.-M. Lien, *A Simple Method for Computing Minkowski Sum Boundary in 3D Using Collision Detection*, WAFR 2008, STAR 57, 401–415; P. Hachenberger, *Exact Minkowski sums of polyhedra and exact and efficient decomposition of polyhedra into convex pieces*, Algorithmica 55, 2009, doi:10.1007/s00453-008-9219-6; H. Barki, F. Denis, F. Dupont, *Contributing vertices-based Minkowski sum computation of convex polyhedra*, CAD 41(7), 2009, 525–538, and *Contributing Vertices-Based Minkowski Sum of a Non-Convex–Convex Pair of Polyhedra*, ACM TOG 30(1), 2011, 3:1–3:16; M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5) (SGP 2010); E. Behar, J.-M. Lien, *Fast and robust 2D Minkowski sum using reduced convolution*, IEEE/RSJ IROS 2011 |

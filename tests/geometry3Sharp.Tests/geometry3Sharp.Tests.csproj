@@ -177,6 +177,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ScanVolume.cs" Link="LigniteDesktop\ScanVolume.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\LayeredTetMesher.cs" Link="LigniteDesktop\LayeredTetMesher.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SimulationWorker.cs" Link="LigniteDesktop\SimulationWorker.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
@@ -192,9 +193,19 @@
     <Compile Include="..\..\demos\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\BooleanHealthLog.cs" Link="LigniteDesktop\BooleanHealthLog.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CopernicusDem.cs" Link="LigniteDesktop\CopernicusDem.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurfaceTextures.cs" Link="LigniteDesktop\SurfaceTextures.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\DesignSurface.cs" Link="LigniteDesktop\DesignSurface.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\CutToDesignPlanner.cs" Link="LigniteDesktop\CutToDesignPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\UltimatePitShell.cs" Link="LigniteDesktop\UltimatePitShell.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\PushbackScheduler.cs" Link="LigniteDesktop\PushbackScheduler.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MassHaulBalance.cs" Link="LigniteDesktop\MassHaulBalance.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\CorridorAlignment.cs" Link="LigniteDesktop\CorridorAlignment.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\GeologyPartition.cs" Link="LigniteDesktop\GeologyPartition.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitOffsetDesign.cs" Link="LigniteDesktop\PitOffsetDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\NrwGroundwaterCalibration.cs" Link="LigniteDesktop\NrwGroundwaterCalibration.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurfaceChangeRadar.cs" Link="LigniteDesktop\SurfaceChangeRadar.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
   </ItemGroup>
@@ -206,18 +217,28 @@
     <Compile Remove="LigniteFlowCausalityTests.cs" />
     <Compile Remove="MinePlanTests.cs" />
     <Compile Remove="PitDesignTests.cs" />
+    <Compile Remove="DesignSurfaceTests.cs" />
+    <Compile Remove="UltimatePitShellTests.cs" />
+    <Compile Remove="PushbackSchedulerTests.cs" />
+    <Compile Remove="MassHaulBalanceTests.cs" />
+    <Compile Remove="CorridorAlignmentTests.cs" />
+    <Compile Remove="GeologyPartitionTests.cs" />
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
+    <Compile Remove="SurfaceChangeRadarTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
+    <Compile Remove="NrwGroundwaterCalibrationTests.cs" />
     <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
+    <Compile Remove="LigniteLayeredTetTests.cs" />
     <Compile Remove="LigniteGeodesicRouteTests.cs" />
     <Compile Remove="ScanVolumeTests.cs" />
     <Compile Remove="MineTimeModelTests.cs" />
     <Compile Remove="MineTimeModelValidationTests.cs" />
     <Compile Remove="BooleanHealthLogTests.cs" />
     <Compile Remove="CopernicusDemTests.cs" />
+    <Compile Remove="LigniteSurfaceTexturesTests.cs" />
     <Compile Remove="DgmGeoTiffImportTests.cs" />
     <Compile Remove="ExactDigTests.cs" />
     <Compile Remove="CutBlockPlanTests.cs" />

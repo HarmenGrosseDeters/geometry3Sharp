@@ -477,17 +477,6 @@ test, and while listed the test checks the specific wrong outcome).
 - Fix (mesh/MeshConstraintUtil.cs, `PreserveBoundaryAndFeatures`): bowtie vertices are pinned. Without constraints
   the Remesher still may join the fans (the same mechanism as S3: no constraint, no guard); not tested.
 
-### Open (#3069): 6-to-4 tetrahedron collapse can invert a closed shell in `Reducer`
-
-- Test: `ReducerIssueCasesTests.ThinTrunk_ReducedHard_NotEmptyAndClosed_1` (pinned in `KnownFailures`: `"volume -0.1272"`).
-- Input -> wrong result: `ThinTrunk` (4 x 1 x 1 grid box pinched to 0.25 x 0.25 in the middle) reduced to target 1 with
-  `MinCollapseTriangleQuality > 0` (`1e-6`, `1e-4`, `1e-3`, or `1e-2`, with or without `PreventSelfIntersections`).
-  Clean at 6 triangles (`vol = +0.2877`), then the 6-to-4 collapse turns the resulting 4-triangle tetrahedron inside out
-  (`vol = -0.1272`, `NotCleanReason = "inside-out components"`). Exposed by `#2229` (`MinCollapseTriangleQuality` default `1e-4`).
-- Cause: moving the kept vertex across the plane of the unchanged opposite face flips the signed volume while every moving
-  triangle's normal turns by less than 40 degrees (`dot >= 0.80`), absorbed reference normals have cancelled, and every pair
-  of triangles in a 4-triangle tetrahedron shares an edge (so `PreventSelfIntersections` also accepts it).
-
 ## Point, ray and inside queries
 
 Tests: `tests/geometry3Sharp.Tests/SpatialQueryIssueCasesTests.cs`. Strict known failures are listed in its

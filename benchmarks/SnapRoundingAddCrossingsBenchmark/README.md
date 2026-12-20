@@ -5,7 +5,7 @@ Procedural before/after wall-time, allocation, and work-count benchmark for `Sna
 2. Shared-endpoint guard in `TestCrossingPair` (skipping pairs sharing an input endpoint that would trigger exact `BigInteger` `Orient` fallbacks).
 3. Packed `SegBox[]` deterministic 2D segment BVH in `AddCrossings` (`m > 64`), replacing the 1D axis sweep.
 
-Every run compares the default fast path against `DisableFastAddCrossingsForTests = true` (which executes the `origin/master` `ExactPoint3.Decompose` + `PixelOf` constructor, unguarded `TestCrossingPair`, and 1D axis sweep) in interleaved order and verifies exact 64-bit FNV-1a output hash parity.
+Every run compares the default fast path against `DisableFastAddCrossingsForTests = true` (which disables the #2880 constructor `DecomposeLong`/`SnapGrid.Pixel` path, shared-endpoint guard, and 2D segment BVH in-process on the current assembly) in interleaved order and verifies exact 64-bit FNV-1a output hash parity. For the true separate-assembly `origin/master` BenchmarkDotNet comparison, see issue #2880.
 
 ## How to Run
 
