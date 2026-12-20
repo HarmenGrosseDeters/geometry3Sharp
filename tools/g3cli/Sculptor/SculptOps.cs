@@ -590,7 +590,8 @@ namespace g3cli.Sculptor
             double cosThreshold = Math.Cos(minDihedralDeg * MathUtil.Deg2Rad);
             var cutters = new List<DMesh3>();
 
-            // Build exact half-space cutting boxes for each sharp convex manifold edge.
+            // Build local closed triangular bevel-cut prisms hugging each sharp convex manifold edge
+            // so chamfers never slice across internal bores or opposite faces.
             foreach (int eid in current.EdgeIndices()) {
                 Index2i et = current.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID)
@@ -614,40 +615,68 @@ namespace g3cli.Sculptor
                 int oppB = (tb.a != ev.a && tb.a != ev.b) ? tb.a : (tb.b != ev.a && tb.b != ev.b) ? tb.b : tb.c;
                 Vector3d vOpp = current.GetVertex(oppB);
                 if ((vOpp - p0).Dot(n0) >= 0)
-                    continue; // concave edge: chamfer box would sit inside the cavity rather than cutting an exterior corner
-
-                Vector3d bisector = n0 + n1;
-                double bLen = bisector.Length;
-                if (!(bLen > 1e-9))
                     continue;
-                bisector /= bLen;
-
-                // Exterior dihedral angle theta; cutting back r along each face shifts the bisector plane inward by r * sin(theta / 2).
-                double halfAngle = 0.5 * Math.Acos(dot);
-                double inset = radius * Math.Sin(halfAngle);
 
                 Vector3d tAxis = eVec / eLen;
-                Vector3d wAxis = bisector.Cross(tAxis);
-                double wLen = wAxis.Length;
-                if (!(wLen > 1e-9))
+                // Inward tangent directions along face a and face b perpendicular to edge (p0 -> p1).
+                Vector3d into0 = n0.Cross(tAxis);
+                Index3i ta = current.GetTriangle(et.a);
+                int oppA = (ta.a != ev.a && ta.a != ev.b) ? ta.a : (ta.b != ev.a && ta.b != ev.b) ? ta.b : ta.c;
+                if ((current.GetVertex(oppA) - p0).Dot(into0) < 0)
+                    into0 = -into0;
+                into0.Normalize();
+
+                Vector3d into1 = n1.Cross(tAxis);
+                if ((vOpp - p0).Dot(into1) < 0)
+                    into1 = -into1;
+                into1.Normalize();
+
+                // Extend along the exact bevel line so both original faces are cleared without shifting the chamfer plane.
+                double eps = 0.05 * radius;
+                Vector3d c0 = radius * into0;
+                Vector3d c1 = radius * into1;
+                Vector3d bevelDir = c0 - c1;
+                double bevelLen = bevelDir.Length;
+                if (!(bevelLen > 1e-12 * diag))
                     continue;
-                wAxis /= wLen;
-                // Ensure right-handed orthonormal frame (tAxis, wAxis, bisector).
-                Vector3d uAxis = wAxis.Cross(bisector).Normalized;
+                bevelDir /= bevelLen;
+                Vector3d outBis = n0 + n1;
+                double outLen = outBis.Length;
+                if (!(outLen > 1e-9))
+                    continue;
+                outBis /= outLen;
+                Vector3d apexOff = (eps * 4.0) * outBis;
+                Vector3d q0Off = c0 + eps * bevelDir;
+                Vector3d q1Off = c1 - eps * bevelDir;
+                // Pad along the edge so intersecting bevel prisms meet cleanly at corners without crossing bores.
+                double pad = Math.Min(radius, 0.5 * eLen);
+                Vector3d s = p0 - pad * tAxis;
+                Vector3d e = p1 + pad * tAxis;
 
-                // Extend box along edge and transversely past the solid's bounds so it acts as a clean half-space cut.
-                double depth = 2.0 * diag;
-                double halfLength = 0.5 * eLen + 2.0 * radius + 0.05 * diag;
-                double halfWidth = 2.0 * radius + 0.05 * diag;
-                Vector3d mid = 0.5 * (p0 + p1);
-                Vector3d planePoint = mid - inset * bisector;
-                Vector3d boxCenter = planePoint + (0.5 * depth) * bisector;
+                var prism = new DMesh3(false, false, false, false);
+                int va = prism.AppendVertex(s + apexOff);
+                int v0 = prism.AppendVertex(s + q0Off);
+                int v1 = prism.AppendVertex(s + q1Off);
+                int wa = prism.AppendVertex(e + apexOff);
+                int w0 = prism.AppendVertex(e + q0Off);
+                int w1 = prism.AppendVertex(e + q1Off);
 
-                var boxGen = new TrivialBox3Generator {
-                    Box = new Box3d(boxCenter, uAxis, wAxis, bisector, new Vector3d(halfLength, halfWidth, 0.5 * depth)),
-                    NoSharedVertices = false
-                };
-                cutters.Add(boxGen.Generate().MakeDMesh());
+                // Check cross-section orientation relative to tAxis so triangles are outward CCW.
+                double orient = (q0Off - apexOff).Cross(q1Off - apexOff).Dot(tAxis);
+                if (orient < 0) {
+                    int tmp = v0; v0 = v1; v1 = tmp;
+                    tmp = w0; w0 = w1; w1 = tmp;
+                }
+
+                // Start cap (normal -tAxis) and end cap (normal +tAxis)
+                prism.AppendTriangle(va, v1, v0);
+                prism.AppendTriangle(wa, w0, w1);
+                // Three rectangular sides
+                prism.AppendTriangle(va, v0, w0); prism.AppendTriangle(va, w0, wa);
+                prism.AppendTriangle(v0, v1, w1); prism.AppendTriangle(v0, w1, w0);
+                prism.AppendTriangle(v1, va, wa); prism.AppendTriangle(v1, wa, w1);
+
+                cutters.Add(prism);
                 if (cutters.Count > SculptLimits.MaxChamferEdges)
                     throw new CommandException(ResultCodes.PolicyRefused,
                         $"op '{opId}' (fillet chamfer) found more than {SculptLimits.MaxChamferEdges} sharp convex edges; reduce tessellation or raise min_dihedral_deg");

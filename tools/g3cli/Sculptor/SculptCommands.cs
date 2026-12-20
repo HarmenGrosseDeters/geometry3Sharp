@@ -151,13 +151,35 @@ namespace g3cli
         {
             var c = new Command {
                 Name = "sculpt_show",
-                Description = "Replay a sculptor session and report its op log summary and full geometric metrics (bounding box, volume, genus, cleanliness).",
-                ReadOnly = true
+                Description = "Replay a sculptor session, optionally write a fixed 4-view PNG render (front/side/top/iso), and report metrics (bounding box, volume, genus, cheap min_wall_thickness).",
+                ReadOnly = false
             };
             c.Params.Add(new Param("session", ParamType.String, "path to the session JSON file") { Required = true, Positional = true });
+            c.Params.Add(new Param("image", ParamType.String, "optional output path for the 4-view PNG render (front/side/top/iso)"));
+            c.Params.Add(new Param("size", ParamType.Integer, $"contact-sheet width and height in pixels ({SculptLimits.MinRenderSize}..{SculptLimits.MaxRenderSize})") { Default = SculptLimits.DefaultRenderSize });
+            c.Params.Add(new Param("no_wall_thickness", ParamType.Boolean, "skip ray-based minimum wall-thickness estimate") { Default = false });
+            c.Params.Add(new Param("wall_max_triangles", ParamType.Integer, $"skip wall thickness above this triangle count (0..{SculptLimits.HardWallMaxTriangles})") { Default = SculptLimits.DefaultWallMaxTriangles });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
                 string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
+                int size = args.Integer("size");
+                if (size < SculptLimits.MinRenderSize || size > SculptLimits.MaxRenderSize)
+                    throw SculptValidation.Invalid($"'size' must be in [{SculptLimits.MinRenderSize}, {SculptLimits.MaxRenderSize}], got {size}");
+                int wallMaxTris = args.Integer("wall_max_triangles");
+                if (wallMaxTris < 0 || wallMaxTris > SculptLimits.HardWallMaxTriangles)
+                    throw SculptValidation.Invalid($"'wall_max_triangles' must be in [0, {SculptLimits.HardWallMaxTriangles}], got {wallMaxTris}");
+
+                string imageOut = null;
+                if (args.Has("image")) {
+                    imageOut = SculptValidation.ValidatePath(args.String("image"), "image", requireWithinWorkingDir: args.IsMcp);
+                    string ext = Path.GetExtension(imageOut);
+                    if (!string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
+                        throw new CommandException(ResultCodes.UnknownFormat, $"cannot write image '{args.String("image")}': only .png is supported");
+                    string imgDir = Path.GetDirectoryName(imageOut);
+                    if (string.IsNullOrEmpty(imgDir) || !Directory.Exists(imgDir))
+                        throw new CommandException(ResultCodes.WriteError, $"cannot write image '{args.String("image")}': directory does not exist");
+                }
+
                 SculptSession session = SculptSession.Load(path);
                 SculptReplayResult replay = session.Replay(args.Cancellation);
 
@@ -165,15 +187,102 @@ namespace g3cli
                 foreach (SculptStepOutcome step in replay.Steps)
                     opsArr.Add(step.ToSummaryJson());
 
+                JsonObject metricsJson = replay.Metrics.ToJson();
+                AttachCheapWallThickness(replay.Mesh, replay.Metrics, metricsJson, args.Bool("no_wall_thickness"), wallMaxTris, args.Cancellation);
+
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
                 o["clean"] = replay.Metrics.Clean;
                 o["volume"] = replay.Metrics.Volume.HasValue ? MeshReport.Num(replay.Metrics.Volume.Value) : null;
                 o["triangles"] = replay.Metrics.Triangles;
-                o["metrics"] = replay.Metrics.ToJson();
+                o["min_wall_thickness"] = metricsJson["min_wall_thickness"]?.DeepClone();
+                o["wall_thickness_skipped_reason"] = metricsJson["wall_thickness_skipped_reason"]?.DeepClone();
+                o["metrics"] = metricsJson;
                 o["ops"] = opsArr;
+
+                if (imageOut != null) {
+                    var renderSw = System.Diagnostics.Stopwatch.StartNew();
+                    byte[] png = SculptRenderer.RenderQuadViewPng(replay.Mesh, size, args.Cancellation);
+                    args.Cancellation.ThrowIfCancellationRequested();
+                    string tmp = Path.Combine(Path.GetDirectoryName(imageOut), $".{Path.GetFileName(imageOut)}.{Guid.NewGuid():N}.tmp");
+                    try {
+                        File.WriteAllBytes(tmp, png);
+                        File.Move(tmp, imageOut, overwrite: true);
+                    } catch (Exception e) {
+                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                        throw new CommandException(ResultCodes.WriteError, $"cannot write image '{args.String("image")}': {e.Message}");
+                    }
+                    int actualDim = (size / 2) * 2;
+                    o["image"] = args.String("image");
+                    o["image_width"] = actualDim;
+                    o["image_height"] = actualDim;
+                    o["image_bytes"] = png.Length;
+                    o["image_views"] = new JsonArray("front", "side", "top", "iso");
+                    o["render_elapsed_ms"] = renderSw.ElapsedMilliseconds;
+                }
                 return o;
             };
             return c;
+        }
+
+        static void AttachCheapWallThickness(
+            g3.DMesh3 mesh, SculptMetrics metrics, JsonObject metricsJson,
+            bool skip, int maxTriangles, System.Threading.CancellationToken ct)
+        {
+            if (skip) {
+                metricsJson["min_wall_thickness"] = null;
+                metricsJson["wall_thickness_skipped_reason"] = "disabled by no_wall_thickness";
+                return;
+            }
+            if (!metrics.Closed || metrics.Triangles == 0) {
+                metricsJson["min_wall_thickness"] = null;
+                metricsJson["wall_thickness_skipped_reason"] = "mesh is not closed";
+                return;
+            }
+            if (metrics.Triangles > maxTriangles) {
+                metricsJson["min_wall_thickness"] = null;
+                metricsJson["wall_thickness_skipped_reason"] = $"triangles ({metrics.Triangles}) exceed wall_max_triangles ({maxTriangles})";
+                return;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var wt = new gs.MeshWallThickness(mesh) {
+                Method = gs.MeshWallThickness.Methods.Ray,
+                ComputeVertices = false,
+                ComputeTriangles = true,
+                CancelF = () => ct.IsCancellationRequested
+            };
+            bool ok = wt.Compute();
+            if (ct.IsCancellationRequested)
+                throw new OperationCanceledException(ct);
+            if (!ok || wt.TriangleThickness == null) {
+                metricsJson["min_wall_thickness"] = null;
+                metricsJson["wall_thickness_skipped_reason"] = "wall thickness computation returned no samples";
+                metricsJson["wall_thickness_elapsed_ms"] = sw.ElapsedMilliseconds;
+                return;
+            }
+
+            double minWall = double.PositiveInfinity;
+            double maxWall = double.NegativeInfinity;
+            int validCount = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                double t = wt.TriangleThickness[tid];
+                if (double.IsFinite(t) && t > 0) {
+                    if (t < minWall) minWall = t;
+                    if (t > maxWall) maxWall = t;
+                    validCount++;
+                }
+            }
+            metricsJson["wall_thickness_method"] = "ray";
+            metricsJson["wall_thickness_samples"] = validCount;
+            metricsJson["wall_thickness_elapsed_ms"] = sw.ElapsedMilliseconds;
+            if (validCount > 0) {
+                metricsJson["min_wall_thickness"] = MeshReport.Num(minWall);
+                metricsJson["max_wall_thickness"] = MeshReport.Num(maxWall);
+                metricsJson["wall_thickness_skipped_reason"] = null;
+            } else {
+                metricsJson["min_wall_thickness"] = null;
+                metricsJson["wall_thickness_skipped_reason"] = "no valid interior ray hits";
+            }
         }
 
         static Command SculptExport()
