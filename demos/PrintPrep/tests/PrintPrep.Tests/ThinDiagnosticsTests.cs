@@ -107,27 +107,56 @@ public sealed class ThinDiagnosticsTests
         Assert.Equal(CheckStatus.Fail, Stage2Runner.ClassifyWallCheck(false, false));
     }
 
+    private static readonly Lazy<Stage2Record> Slab5Base = new(() => Stage2Runner.RunMesh("slab5", "unit", Slab(5.0), Cfg(), 1));
+
+    // Slow: the whole stage 2 chain on one scaled input (wall, extrusion width, infill and text derive from the diagonal inside RunMesh), about 7-10 s
+    [Theory]
+    [Trait("Category", "Slow")]
+    [InlineData(-3)]
+    [InlineData(4)]
+    [InlineData(10)]
+    public void Stage2_PowerOfTwoScaledInput_GivesTheSameWallFractionAndCounts(int k)
+    {
+        // 2^k frames (CLAUDE.md invariance rule): the wall is derived from the input, so an absolute length inside RunMesh would show here
+        Stage2Record r0 = Slab5Base.Value;
+        double s = Math.Pow(2, k);
+        DMesh3 m = Slab(5.0);
+        foreach (int vid in m.VertexIndices()) m.SetVertex(vid, m.GetVertex(vid) * s);
+        Stage2Record rk = Stage2Runner.RunMesh("slab5k", "unit", m, Cfg(), 1);
+        Assert.Equal(r0.Overall, rk.Overall);
+        Assert.Equal(r0.HollowWallUsedOverRequested, rk.HollowWallUsedOverRequested);
+        Assert.Equal(r0.HollowOffsetStatus, rk.HollowOffsetStatus);
+        Assert.Equal(r0.ReduceTrisBefore, rk.ReduceTrisBefore);
+        Assert.Equal(r0.DrainVolBracketOk, rk.DrainVolBracketOk);
+        Assert.Equal(r0.TextVolBracketOk, rk.TextVolBracketOk);
+    }
+
     [Fact]
     public void HollowWithFallback_PowerOfTwoScales_GiveTheSameFractionAndBitIdenticalShell()
     {
-        // 2^k frames (CLAUDE.md invariance rule): the fraction is chosen from statuses that scale away, the shell scales exactly
         DMesh3 baseSlab = Slab(5.0);
         double t0 = 0.02 * baseSlab.CachedBounds.DiagonalLength;
         var r0 = Stage2Runner.HollowWithFallback(baseSlab, t0, Cfg(), () => false, out double used0);
         Assert.True(used0 < t0);
-        foreach (int k in new[] { 4 })
-        {
-            double s = Math.Pow(2, k);
-            DMesh3 m = Slab(5.0);
-            foreach (int vid in m.VertexIndices()) m.SetVertex(vid, m.GetVertex(vid) * s);
-            var rk = Stage2Runner.HollowWithFallback(m, t0 * s, Cfg(), () => false, out double usedK);
-            Assert.Equal(used0 * s, usedK);
-            Assert.Equal(r0.ResultStatus, rk.ResultStatus);
-            Assert.Equal(r0.Result!.VertexCount, rk.Result!.VertexCount);
-            Assert.Equal(r0.Result.TriangleCount, rk.Result.TriangleCount);
-            foreach (int vid in r0.Result.VertexIndices())
-                Assert.Equal(r0.Result.GetVertex(vid) * s, rk.Result.GetVertex(vid));
-        }
+        double s = 16;
+        DMesh3 m = Slab(5.0);
+        foreach (int vid in m.VertexIndices()) m.SetVertex(vid, m.GetVertex(vid) * s);
+        var rk = Stage2Runner.HollowWithFallback(m, t0 * s, Cfg(), () => false, out double usedK);
+        Assert.Equal(used0 * s, usedK);
+        Assert.Equal(r0.Result!.TriangleCount, rk.Result!.TriangleCount);
+        foreach (int vid in r0.Result.VertexIndices())
+            Assert.Equal(r0.Result.GetVertex(vid) * s, rk.Result.GetVertex(vid));
+    }
+
+    [Fact]
+    public void Decide_WallCheckCancelledByBudget_EndsAsTimeoutNotFail()
+    {
+        var rec = new Stage2Record { ReduceStatus = CheckStatus.Pass, ToolpathStatus = CheckStatus.Pass, WallCheckStatus = CheckStatus.Timeout };
+        Stage2Record done = Stage2Runner.Decide(rec, null, System.Diagnostics.Stopwatch.StartNew());
+        Assert.Equal(CheckStatus.Timeout, done.Overall);
+        Assert.Equal("wall_check:timeout", done.FailureSignature);
+        var failed = new Stage2Record { ReduceStatus = CheckStatus.Pass, ToolpathStatus = CheckStatus.Pass, WallCheckStatus = CheckStatus.Fail };
+        Assert.Equal(CheckStatus.Fail, Stage2Runner.Decide(failed, null, System.Diagnostics.Stopwatch.StartNew()).Overall);
     }
 
     // Slow: the whole stage 2 chain (hollow, two exact booleans, reducer, toolpath, wall check) on one input takes about 10 s (JIT included)

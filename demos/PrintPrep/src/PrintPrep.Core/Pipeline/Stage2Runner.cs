@@ -282,6 +282,12 @@ public static class Stage2Runner
         rec.WallThinTriangles = wall.ThinTriangleCount;
         CheckPerf(rec, "wall_check", wall.ElapsedSeconds, perfSec);
 
+        return Decide(rec, firstFail, totalSw);
+    }
+
+    /// <summary>Overall status from the stage statuses (after the last stage ran); public for tests.</summary>
+    public static Stage2Record Decide(Stage2Record rec, string? firstFail, Stopwatch totalSw)
+    {
         if (rec.ReduceStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, rec.EarliestFailureStage, rec.FailureSignature, totalSw);
         if (rec.ToolpathStatus != CheckStatus.Pass)
