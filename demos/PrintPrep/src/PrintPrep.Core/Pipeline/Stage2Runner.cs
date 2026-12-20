@@ -90,28 +90,28 @@ public static class Stage2Runner
 
         // Upstream: Hollow
         var hollowSw = Stopwatch.StartNew();
-        var offset = new MeshOffset(repair.Mesh, -wallT)
-        {
-            RelativeCellSize = config.Parameters.OffsetRelativeCellSize,
-            MaxGridNodes = config.Parameters.OffsetMaxGridNodes,
-            MaxStoredNodes = config.Parameters.OffsetMaxStoredNodes,
-            RefineUncertified = true,
-            FallbackToFinerCell = true,
-            UseParallel = true,
-            CancelF = TimedOut
-        };
-        offset.Compute();
+        MeshOffset offset = HollowWithFallback(repair.Mesh, wallT, config, TimedOut, out double wallUsed);
         hollowSw.Stop();
         CheckPerf(rec, "hollow", hollowSw.Elapsed.TotalSeconds, perfSec);
+        rec.HollowWallUsedOverRequested = wallUsed / wallT;
         rec.HollowOffsetStatus = offset.ResultStatus.ToString();
         rec.HollowBandCertified = offset.BandCertified;
         rec.HollowUncertifiedTriangles = offset.UncertifiedTriangles;
         rec.HollowRefineRounds = offset.RefineRounds;
         rec.HollowFinerCellUsed = offset.FinerCellUsed;
+        wallT = wallUsed;
 
         if (offset.ResultStatus == MeshOffset.Status.Empty)
         {
             rec.HollowStatus = CheckStatus.RefusedTooThin;
+            try
+            {
+                var thin = Probes.ThinDiagnostics.Measure(repair.Mesh, config);
+                rec.ThinRLoOverT = thin.RLowerOverT;
+                rec.ThinRUpOverT = thin.RUpperOverT;
+                rec.ThinStatusAtK = thin.StatusAtK;
+            }
+            catch (Exception e) { rec.ThinStatusAtK = "error:" + e.GetType().Name; }
             return Finish(rec, CheckStatus.RefusedTooThin, null, null, totalSw);
         }
         if (offset.ResultStatus == MeshOffset.Status.NotResolved)
@@ -277,20 +277,31 @@ public static class Stage2Runner
 
         ThinWallReport wall = PrintabilityChecks.ComputeThinWallsMedialAxis(current, wallT, TimedOut);
         rec.WallCheckSeconds = wall.ElapsedSeconds;
-        rec.WallCheckStatus = wall.Ok ? CheckStatus.Pass : CheckStatus.Fail;
+        rec.WallCheckStatus = ClassifyWallCheck(wall.Ok, TimedOut());
         rec.WallMinInscribed = double.IsFinite(wall.MinThickness) ? wall.MinThickness : null;
         rec.WallThinTriangles = wall.ThinTriangleCount;
         CheckPerf(rec, "wall_check", wall.ElapsedSeconds, perfSec);
 
+        return Decide(rec, firstFail, totalSw);
+    }
+
+    /// <summary>Overall status from the stage statuses (after the last stage ran); public for tests.</summary>
+    public static Stage2Record Decide(Stage2Record rec, string? firstFail, Stopwatch totalSw)
+    {
         if (rec.ReduceStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, rec.EarliestFailureStage, rec.FailureSignature, totalSw);
         if (rec.ToolpathStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "toolpath", $"toolpath:c5:{FirstWord(firstFail ?? "frame")}", totalSw);
+        if (rec.WallCheckStatus == CheckStatus.Timeout)
+            return Finish(rec, CheckStatus.Timeout, "wall_check", "wall_check:timeout", totalSw);
         if (rec.WallCheckStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "wall_check", "wall_check:failed", totalSw);
 
         if (rec.HollowStatus == CheckStatus.Uncertified)
             return Finish(rec, CheckStatus.Uncertified, "hollow", "hollow:c2_band_uncertified", totalSw);
+
+        if (rec.HollowWallUsedOverRequested is < 1.0)
+            return Finish(rec, CheckStatus.PassReducedWall, "hollow", $"hollow:wall_reduced:{rec.HollowWallUsedOverRequested:0.##}", totalSw);
 
         return Finish(rec, CheckStatus.Pass, null, null, totalSw);
     }
@@ -302,6 +313,51 @@ public static class Stage2Runner
             rec.PerfFlags.Add($"{stage}:{seconds:F2}s");
             rec.C7Runtime = CheckStatus.Fail;
         }
+    }
+
+    /// <summary>A wall check that did not finish because the model budget ran out is a Timeout, not a Fail (#3126 triage: 126196, 86379).</summary>
+    public static string ClassifyWallCheck(bool ok, bool timedOut) =>
+        ok ? CheckStatus.Pass : timedOut ? CheckStatus.Timeout : CheckStatus.Fail;
+
+    /// <summary>Fractions of the requested wall tried in turn after a proven Empty at the full wall (#3126).</summary>
+    public static readonly double[] WallFallbackFractions = [0.8, 0.5, 0.25];
+
+    /// <summary>
+    /// Re-registered 2026-12-20 (#3126): a part thinner than 2 * wall cannot hold the wall (proven Empty, the refusal is
+    /// correct), so the offset is retried with the largest fitting fraction of the wall (WallFallbackFractions) and the wall
+    /// actually used is returned. If no fraction fits, the result is the Empty (or NotResolved) offset at the full wall.
+    /// </summary>
+    public static MeshOffset HollowWithFallback(DMesh3 mesh, double wall, PreregistrationConfig config, Func<bool> timedOut, out double wallUsed)
+    {
+        MeshOffset offset = ComputeHollow(mesh, wall, config, timedOut);
+        wallUsed = wall;
+        if (offset.ResultStatus != MeshOffset.Status.Empty)
+            return offset;
+        foreach (double f in WallFallbackFractions)
+        {
+            if (timedOut()) break;
+            MeshOffset tryOffset = ComputeHollow(mesh, f * wall, config, timedOut);
+            if (tryOffset.ResultStatus is MeshOffset.Status.Empty or MeshOffset.Status.NotResolved) continue;
+            wallUsed = f * wall;
+            return tryOffset;
+        }
+        return offset;
+    }
+
+    private static MeshOffset ComputeHollow(DMesh3 mesh, double wall, PreregistrationConfig config, Func<bool> timedOut)
+    {
+        var offset = new MeshOffset(mesh, -wall)
+        {
+            RelativeCellSize = config.Parameters.OffsetRelativeCellSize,
+            MaxGridNodes = config.Parameters.OffsetMaxGridNodes,
+            MaxStoredNodes = config.Parameters.OffsetMaxStoredNodes,
+            RefineUncertified = true,
+            FallbackToFinerCell = true,
+            UseParallel = true,
+            CancelF = timedOut
+        };
+        offset.Compute();
+        return offset;
     }
 
     private static Stage2Record Finish(Stage2Record rec, string overall, string? stage, string? sig, Stopwatch sw)

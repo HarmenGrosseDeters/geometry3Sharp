@@ -265,6 +265,18 @@ code of QuadriFlow, QuadWild, libSatsuma, CoMISo or of any flow or matching solv
 | The statement of quad quantization as a minimum-deviation flow in a bi-directed graph (prior art; its solvers are not implemented) | M. Heistermann, J. Warnett, D. Bommes, *Min-Deviation-Flow in Bi-directed Graphs for T-Mesh Quantization*, ACM TOG 42(4), 2023, [doi:10.1145/3592437](https://doi.org/10.1145/3592437) (abstract only) |
 | The flow solver and the step costs | the library's `MinCostFlow` and `QuadFlowRepair.StepCost`, by reflection (sources: the pure-quads section above) |
 
+## Clean-room T-mesh / Bi-MDF quad path (`#2535`, [design/TMESH_BIMDF_QUAD.md](../design/TMESH_BIMDF_QUAD.md))
+
+Planned stages 1 to 4 (papers only; no GPL source code of `quadwild`, `quadwild-bimdf`, `libQEx`, `libSatsuma`, `CoMISo`, `CGAL`, or `Triangle` may be read, opened, or ported).
+
+| Part | Source |
+|---|---|
+| Feature-preserving remesh, 4-sheeted stratified path-tracing graph with signed two-step virtual edges, recursive patch splitting, and closed-form patch quadrangulation (sections 4 to 6) | N. Pietroni, S. Nuvoli, T. Alderighi, P. Cignoni, M. Tarini, *Reliable Feature-Line Driven Quad-Remeshing*, ACM TOG 40(4), SIGGRAPH 2021, [doi:10.1145/3450626.3459941](https://doi.org/10.1145/3450626.3459941) |
+| T-mesh quantization as min-deviation flow in bi-directed graphs: asymmetric double-cover approximation, MST T-join parity fix, exact `M = 2` matching refinement, and half-arc separation paths (sections 3 to 4, Appendices A to C) | M. Heistermann, J. Warnett, D. Bommes, *Min-Deviation-Flow in Bi-directed Graphs for T-Mesh Quantization*, ACM TOG 42(4), SIGGRAPH 2023, [doi:10.1145/3592437](https://doi.org/10.1145/3592437) |
+| Integer-grid map orientation / anti-flip principles and singularity separation conditions (sections 3 to 4) | D. Bommes, M. Campen, H.-C. Ebke, P. Alliez, L. Kobbelt, *Integer-Grid Maps for Reliable Quad Meshing*, ACM TOG 32(4) 98, SIGGRAPH 2013, [doi:10.1145/2461912.2462014](https://doi.org/10.1145/2461912.2462014) |
+| Robust integer-grid isoline tracing and local fold-over extraction concepts (sections 3 to 5) | H.-C. Ebke, D. Bommes, M. Campen, L. Kobbelt, *QEx: Robust Quad Mesh Extraction*, ACM TOG 32(6), SIGGRAPH Asia 2013, [doi:10.1145/2508363.2508372](https://doi.org/10.1145/2508363.2508372) |
+| Quantized global parametrization and positive-arc validity concepts (sections 6 to 9) | M. Campen, D. Bommes, L. Kobbelt, *Quantized Global Parametrization*, ACM TOG 34(6), SIGGRAPH Asia 2015, [doi:10.1145/2816795.2818140](https://doi.org/10.1145/2816795.2818140) |
+
 ## Seamless-parametrization seed for quad remeshing (research spike, `benchmarks/QuadSeamlessSeedSpike`; not library code)
 
 Research note [research/QUAD_SEAMLESS_SEED_2026-11.md](../research/QUAD_SEAMLESS_SEED_2026-11.md). Papers only: the code released with the two
@@ -566,3 +578,11 @@ Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.
 | Shrinking-ball MA, solid angle, MEB & simple-homotopy collapse | J. Ma, S. W. Bae, X. Hu, Y. J. Kim, *3D medial axis point approximation using nearest neighbors and the normal field*, The Visual Computer 28, 2012, and T. K. Dey, W. Zhao, *Approximate medial axis as a Voronoi subcomplex*, CAD 36(2), 2004 (`ShrinkingBallMedial`); A. van Oosterom, J. Strackee, *The solid angle of a plane triangle*, IEEE TBME 30(2), 1983 (`MedialGraph`); E. Welzl, *Smallest enclosing disks (balls and ellipsoids)*, LNCS 555, 1991 (active-set MEB formulation, own code); J. H. C. Whitehead, *Simplicial spaces, nuclei and m-groups*, Proc. LMS s2-45(1), 1939 (elementary collapses and `GF(2)` core peeling) |
 | Background / secondary-cited scale-axis & GPU shrinking context (not read in full) | J. Giesen, B. Miklos, M. Pauly, C. Wormser, *The Scale Axis Transform*, SGP 2009, and B. Miklos, J. Giesen, M. Pauly, *Discrete Scale Axis Representations for 3D Geometry*, ACM TOG 2010 (`s = 1.15` Scale Axis in `MedialGraph.cs`, verified via full secondary texts in §3); A. C. Jalba, J. Kustra, A. C. Telea, *Surface and curve skeletonization of large 3D models on the GPU*, IEEE TPAMI 35(6), 2013; R. Peters, *Geographical point cloud modelling with the 3D medial axis transform*, PhD thesis, TU Delft, 2018 (`ShrinkingBallMedial.cs` background context only) |
 | Round 4 real-scan reference smoothing & dataset | G. Taubin, *A signal processing approach to fair surface design*, ACM SIGGRAPH 1995, 351-358 (volume-preserving $\lambda\mid\mu$ smoothing used for `smooth_ref` in `Round4RealScanRunner.cs`, own code); Google Scanned Objects real physical 3D scan dataset (L. Downs et al., ICRA 2022, CC-BY 4.0; also listed in [tools-and-verification.md](tools-and-verification.md), fetched externally via `fetch_gso_scans.py`, no mesh files committed) |
+
+## Volumetric mesh untangling and hexahedral quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
+
+| Component | Source |
+|---|---|
+| 3D regularized barrier untangling (`mesh_ops/VolumetricMeshUntangler.cs`) | V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM TOG 40(4), 2021 (paper only; own implementation with exact `ExactPredicates.Orient3d` certification) |
+| Hexahedral 9-subtet Scaled Jacobian & validity oracle (`mesh_ops/HexMeshQuality.cs`) | C. Stimpson, C. Ernst, P. Knupp, P. Pébay, D. Thompson, *The Verdict Geometric Quality Library*, Sandia Report SAND2007-1751, 2007 (metric definitions only; own code) |
+

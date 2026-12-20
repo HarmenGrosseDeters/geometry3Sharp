@@ -99,6 +99,23 @@ namespace LigniteDesktop
     public sealed class ExactDigWorld
     {
         public static int ChunkCells = 16;
+
+        /// <summary>
+        /// MEASUREMENT ONLY (benchmarks/TerrainDigBenchmark `--certify-chunks`, issue 2751, step 1a): hand the chunk operand of every cut to the Boolean as certified free of self-intersections,
+        /// so that the arrangement skips the self-pair search of that operand (`ExactMeshBoolean.CertifiedInputs`, internal, set by reflection). A chunk is the result of the earlier cuts
+        /// and is not certified by the library; the run compares the cut log with the default arm bit for bit, and counts the skipped self-joins. Off by default; never set by the demo
+        /// </summary>
+        public static bool MeasureCertifiedChunks;
+        static long selfJoinsSkipped;
+        /// <summary> the self-joins the arrangements skipped since the start (`Counts[self_join_skipped]`), for the benchmark's report </summary>
+        public static long SelfJoinsSkipped { get { return System.Threading.Interlocked.Read(ref selfJoinsSkipped); } }
+
+        static void CertifyFirstInput(ExactMeshBoolean op)
+        {
+            var field = typeof(ExactMeshBoolean).GetField("CertifiedInputs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (field == null) throw new InvalidOperationException("ExactMeshBoolean.CertifiedInputs not found");
+            field.SetValue(op, new[] { true, false });
+        }
         /// <summary> tests only: called with ("result", cx, cy, mesh) for every changed chunk right after the Booleans, and ("extra", cx, cy, mesh) for a
         /// neighbour outside the cut before its repair, so a test can break one and see the cut fall back </summary>
         internal Action<string, int, int, DMesh3> TestHook;   // measured on the Hambach replay (benchmarks/TerrainDigBenchmark): 64 m 125 ms, 32 m 65 ms, 16 m 42 ms, 8 m 38 ms mean per cut
@@ -1167,7 +1184,11 @@ namespace LigniteDesktop
             Parallel.For(0, work.Count, pOpts, i => {
                 try {
                     var op = new ExactMeshBoolean(chunks[i].Mesh, new DMesh3(cutter), ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
+                    if (MeasureCertifiedChunks)
+                        CertifyFirstInput(op);
                     bool ok = op.Compute();
+                    if (op.Counts.TryGetValue("self_join_skipped", out long skippedJoins))
+                        System.Threading.Interlocked.Add(ref selfJoinsSkipped, skippedJoins);
                     libPhases[i] = op.PhaseMilliseconds;
                     op.Counts.TryGetValue("candidate_pairs", out pairCounts[i, 0]);
                     op.Counts.TryGetValue("intersecting_pairs", out pairCounts[i, 1]);

@@ -14,9 +14,13 @@ las = laspy.read(tile)
 x, y, z = np.asarray(las.x), np.asarray(las.y), np.asarray(las.z)
 sel = (np.asarray(las.classification) == 2) & (x >= x0) & (x < x0 + size) & (y >= y0) & (y < y0 + size)
 x, y, z = x[sel], y[sel], z[sel]
-n = int(size // cell)
-ix = np.minimum(((x - x0) // cell).astype(np.int64), n - 1)
-iy = np.minimum(((y - y0) // cell).astype(np.int64), n - 1)
+n = max(1, int(round(size / cell)))
+if len(x) == 0:
+    np.empty((0, 3), dtype='<f8').tofile(out)
+    print(f"ground points in window 0, kept 0 of {n*n} cells")
+    sys.exit(0)
+ix = np.clip(((x - x0) // cell).astype(np.int64), 0, n - 1)
+iy = np.clip(((y - y0) // cell).astype(np.int64), 0, n - 1)
 key = ix * n + iy
 rng = np.random.default_rng(seed)
 order = rng.permutation(len(key))            # one random ground point per cell: scattered, like a thinned scan

@@ -105,23 +105,32 @@ namespace g3cli
 
     public static partial class Commands
     {
-        static readonly string[] DgmFormats = { "auto", "xyz", "esri" };
+        static string[] DgmFormats => new[] { "auto", "xyz", "esri", "geotiff" };
+        static string[] DgmOutputFormats => new[] { "auto", "xyz", "esri" };
 
         static Param DgmInput() =>
-            new Param("input", ParamType.String, "height grid file (DGM): XYZ ASCII (x y z per line, regular square lattice, gaps allowed; .xyz, .txt, .csv) or ESRI ASCII Grid (.asc)") { Required = true, Positional = true };
+            new Param("input", ParamType.String, "height grid file (DGM): XYZ ASCII (.xyz, .txt, .csv), ESRI ASCII Grid (.asc), or GeoTIFF (.tif, .tiff)") { Required = true, Positional = true };
         static Param DgmFormat() =>
-            new Param("format", ParamType.String, "input format: auto (.asc is esri, anything else xyz), xyz or esri") { Default = "auto", Enum = DgmFormats };
+            new Param("format", ParamType.String, "input format: auto (.asc is esri, .tif/.tiff is geotiff, anything else xyz), xyz, esri or geotiff") { Default = "auto", Enum = DgmFormats };
         static Param DgmNoData() =>
-            new Param("no_data", ParamType.Number, "a height equal to this is no data (ESRI ASCII: used if the header has no NODATA_value)");
+            new Param("no_data", ParamType.Number, "a height equal to this is no data (ESRI ASCII / GeoTIFF: used if the header has no nodata value)");
 
         static HeightGrid ReadDgm(Args args)
         {
             string path = args.String("input"), format = args.String("format");
-            if (format == "auto") format = Path.GetExtension(path).Equals(".asc", StringComparison.OrdinalIgnoreCase) ? "esri" : "xyz";
+            if (format == "auto") {
+                string ext = Path.GetExtension(path);
+                if (ext.Equals(".asc", StringComparison.OrdinalIgnoreCase)) format = "esri";
+                else if (ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase)) format = "geotiff";
+                else format = "xyz";
+            }
             if (File.Exists(path) == false) throw new CommandException(ResultCodes.ReadError, $"file not found: {path}");
             var options = new HeightGridReadOptions();
             if (args.Has("no_data")) options.NoDataValue = args.Number("no_data");
-            HeightGridReadResult r = format == "esri" ? HeightGridReader.ReadEsriAsciiFile(path, options) : HeightGridReader.ReadXyzFile(path, options);
+            HeightGridReadResult r;
+            if (format == "esri") r = HeightGridReader.ReadEsriAsciiFile(path, options);
+            else if (format == "geotiff") r = HeightGridReader.ReadGeoTiffFile(path, options);
+            else r = HeightGridReader.ReadXyzFile(path, options);
             if (r.Ok == false)
                 throw new CommandException(ResultCodes.ReadError, $"cannot read '{path}' as {format}: {r.Status}: {r.Message}",
                     new JsonObject() { ["grid_status"] = Snake(r.Status.ToString()) });
@@ -169,7 +178,7 @@ namespace g3cli
             c.Params.Add(new Param("output", ParamType.String, "optional output height grid; .asc is written as ESRI ASCII Grid, anything else as XYZ (unless output_format)") { Positional = true });
             c.Params.Add(DgmFormat());
             c.Params.Add(DgmNoData());
-            c.Params.Add(new Param("output_format", ParamType.String, "format of 'output': auto (by extension), xyz or esri") { Default = "auto", Enum = DgmFormats });
+            c.Params.Add(new Param("output_format", ParamType.String, "format of 'output': auto (by extension), xyz or esri") { Default = "auto", Enum = DgmOutputFormats });
             c.Params.Add(new Param("output_no_data", ParamType.Number, "NODATA_value written to an ESRI ASCII Grid") { Default = -9999.0 });
             c.Params.Add(new Param("mesh", ParamType.String, "optional output mesh file of the grid TIN (HeightGrid.BuildMesh)"));
             c.Params.Add(Binary());

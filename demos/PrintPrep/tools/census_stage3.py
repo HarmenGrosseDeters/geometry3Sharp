@@ -64,7 +64,7 @@ def main() -> int:
     print(f"- Manifest SHA-256: `{sha}`")
     print()
 
-    cols = ["Pass", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
+    cols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
     print("## Stage Counts")
     print()
     print("| Metric | " + " | ".join(cols) + " |")
@@ -139,7 +139,7 @@ def main() -> int:
     print("## Outcome by Input Stratum")
     print()
     strata = sorted({r.get("stratum", "") for r in records})
-    scols = ["Pass", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
+    scols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
     print("| Stratum | Total | " + " | ".join(scols) + " |")
     print("|---|---:|" + "|".join("---:" for _ in scols) + "|")
     for st in strata:

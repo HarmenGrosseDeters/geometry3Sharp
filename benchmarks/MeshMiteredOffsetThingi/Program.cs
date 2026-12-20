@@ -30,27 +30,58 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
+        if (args.Length > 0 && args[0] == "--canary")
+            return RunCanaries();
         if (args.Length < 3) {
-            Console.Error.WriteLine("usage: MeshMiteredOffsetThingi <mesh> <Outward|Inward> <fraction> [miter_limit]");
+            Console.Error.WriteLine("usage: MeshMiteredOffsetThingi <mesh> <Outward|Inward|DoubleSided> <fraction> [miter_limit] [--variant master|B|abs|Babs] [--perm N] [--canonical on|off] [--repair-first]  |  --canary");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
-        if (!Enum.TryParse(args[1], out MeshMiteredOffset.OffsetModes mode) || mode == MeshMiteredOffset.OffsetModes.DoubleSided) {
-            Console.Error.WriteLine("mode must be Outward or Inward");
+        if (string.IsNullOrEmpty(args[1]) || !char.IsLetter(args[1][0]) || !Enum.TryParse(args[1], out MeshMiteredOffset.OffsetModes mode) || !Enum.IsDefined(typeof(MeshMiteredOffset.OffsetModes), mode)) {
+            Console.Error.WriteLine("mode must be Outward, Inward or DoubleSided");
             return 1;
         }
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
         if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
-        int perm = int.Parse(Opt(args, "--perm") ?? "0", ci);
+        string permOpt = Opt(args, "--perm");
+        int perm = int.Parse(permOpt ?? "0", ci);
+        int canonIdx = Array.IndexOf(args, "--canonical");
+        bool canonical;
+        if (canonIdx >= 0) {
+            string canonOpt = canonIdx + 1 < args.Length ? args[canonIdx + 1] : null;
+            if (canonOpt == "on") canonical = true;
+            else if (canonOpt == "off") canonical = false;
+            else { Console.Error.WriteLine("canonical must be on or off"); return 1; }
+        } else canonical = permOpt == null || perm >= 50;      // match shipped master default (CanonicalInputOrderEnabled = true) when --perm is omitted
+        bool repairFirst = Array.IndexOf(args, "--repair-first") >= 0;
         MiteredOffsetHooks.SetProbeSwitches(wedgeApexShift: variant == "B" || variant == "Babs", cornerAbsoluteFrame: variant == "abs" || variant == "Babs");
-        var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = mode.ToString(), ["fraction"] = frac, ["miter_limit"] = miter, ["variant"] = variant, ["perm"] = perm };
+        var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = mode.ToString(), ["fraction"] = frac, ["miter_limit"] = miter, ["variant"] = variant, ["perm"] = perm, ["canonical"] = canonical };
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
-        bool canonical = perm >= 50;
-        int shuffleSeed = canonical ? perm - 50 : perm;
+        if (repairFirst) {
+            try {
+                var rsw = Stopwatch.StartNew();
+                var repair = new MeshRobustRepair(new DMesh3(mesh)) { CheckSelfIntersections = true };
+                bool rok = repair.Apply();
+                row["rep_repair_ms"] = rsw.ElapsedMilliseconds;
+                row["rep_repair_ok"] = rok;
+                row["rep_repair_tris_in"] = mesh.TriangleCount;
+                if (!rok || repair.Mesh == null || repair.Mesh.TriangleCount == 0) {
+                    row["error"] = "repair failed";
+                    Emit(row, "repair-failed");
+                    return 0;
+                }
+                mesh = repair.Mesh;
+            } catch (Exception e) {
+                row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                Emit(row, "repair-failed");
+                return 0;
+            }
+        }
+        int shuffleSeed = perm >= 50 ? perm - 50 : perm;
         if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
         double diag = mesh.CachedBounds.DiagonalLength;
         double d = frac * diag;
@@ -207,6 +238,153 @@ static class Program
         for (int i = tris.Count - 1; i > 0; --i) { int j = rng.Next(i + 1); (tris[i], tris[j]) = (tris[j], tris[i]); }
         foreach (Index3i f in tris) r.AppendTriangle(f);
         return r;
+    }
+
+    // Procedural canaries for #3134: cube [0,100]^3, icosphere R=50 (subdiv 3), thin plate [0,100]x[0,100]x[0,1],
+    // and open wave sheet (DoubleSided at 0.01 * diag, total wall 2 * d). Any failure exits 1 to void the shard.
+    static int RunCanaries()
+    {
+        var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double frac, string expect)[] {
+            ("canary-cube", MakeBox(0, 0, 0, 100, 100, 100), MeshMiteredOffset.OffsetModes.Outward, 0.02, "ok"),
+            ("canary-cube", MakeBox(0, 0, 0, 100, 100, 100), MeshMiteredOffset.OffsetModes.Inward, 0.02, "ok"),
+            ("canary-icosphere", MakeIcosphere(50.0, 3), MeshMiteredOffset.OffsetModes.Outward, 0.02, "ok"),
+            ("canary-icosphere", MakeIcosphere(50.0, 3), MeshMiteredOffset.OffsetModes.Inward, 0.02, "ok"),
+            ("canary-thin-plate", MakeBox(0, 0, 0, 100, 100, 1), MeshMiteredOffset.OffsetModes.Inward, 0.02, "empty"),
+            ("canary-wavesheet", MakeWaveSheet(8, 8), MeshMiteredOffset.OffsetModes.DoubleSided, 0.01, "ok"),
+        };
+        bool allPass = true;
+        foreach (var c in cases) {
+            double diag = c.mesh.CachedBounds.DiagonalLength;
+            double d = c.frac * diag;
+            var row = new Dictionary<string, object> {
+                ["canary"] = true, ["id"] = c.name, ["mode"] = c.mode.ToString(), ["fraction"] = c.frac,
+                ["tris"] = c.mesh.TriangleCount, ["distance"] = d, ["canonical"] = true, ["expected"] = c.expect
+            };
+            string v;
+            try {
+                var sw = Stopwatch.StartNew();
+                var op = new MeshMiteredOffset {
+                    Mesh = new DMesh3(c.mesh), Mode = c.mode, Distance = d, MiterLimit = 4.0,
+                    SafeRounding = true, SimplifyFlatRegions = true
+                };
+                MiteredOffsetHooks.SetCanonicalInputOrder(op, true);
+                bool ok = op.Compute();
+                row["ms"] = sw.ElapsedMilliseconds;
+                row["status"] = op.Status.ToString();
+                if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) v = "empty";
+                else if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
+                    row["error"] = Head(op.Error ?? "");
+                    v = "refused";
+                } else {
+                    DMesh3 res = op.Result;
+                    row["res_tris"] = res.TriangleCount;
+                    string notClean = !res.IsClosed() ? "not closed"
+                        : !Invariance.AllFinite(res) ? "non-finite"
+                        : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+                    if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); v = "not-clean"; }
+                    else {
+                        var rep = MiteredOffsetOracle.CheckSampledContainment(c.mesh, res, c.mode, d, 4.0);
+                        row["inside_violations"] = rep.MustBeInsideViolations;
+                        row["outside_violations"] = rep.MustBeOutsideViolations;
+                        row["distance_violations"] = rep.SurfaceDistanceViolations;
+                        if (!rep.Passed) { row["oracle"] = Head(rep.FailureSummary); v = "oracle-fail"; }
+                        else v = "ok";
+                    }
+                }
+            } catch (Exception e) {
+                row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                v = "error";
+            }
+            long ms = row.TryGetValue("ms", out object mv) ? (long)mv : long.MaxValue;
+            bool pass = v == c.expect && ms < 20000;
+            row["canary_pass"] = pass;
+            if (!pass) allPass = false;
+            Emit(row, v);
+        }
+        return allPass ? 0 : 1;
+    }
+
+    static DMesh3 MakeBox(double x0, double y0, double z0, double x1, double y1, double z1)
+    {
+        var m = new DMesh3(false, false, false, false);
+        int v0 = m.AppendVertex(new Vector3d(x0, y0, z0));
+        int v1 = m.AppendVertex(new Vector3d(x1, y0, z0));
+        int v2 = m.AppendVertex(new Vector3d(x1, y1, z0));
+        int v3 = m.AppendVertex(new Vector3d(x0, y1, z0));
+        int v4 = m.AppendVertex(new Vector3d(x0, y0, z1));
+        int v5 = m.AppendVertex(new Vector3d(x1, y0, z1));
+        int v6 = m.AppendVertex(new Vector3d(x1, y1, z1));
+        int v7 = m.AppendVertex(new Vector3d(x0, y1, z1));
+        int[][] tris = {
+            new[] { v0, v2, v1 }, new[] { v0, v3, v2 },
+            new[] { v4, v5, v6 }, new[] { v4, v6, v7 },
+            new[] { v0, v1, v5 }, new[] { v0, v5, v4 },
+            new[] { v2, v3, v7 }, new[] { v2, v7, v6 },
+            new[] { v0, v4, v7 }, new[] { v0, v7, v3 },
+            new[] { v1, v2, v6 }, new[] { v1, v6, v5 },
+        };
+        foreach (var t in tris) m.AppendTriangle(t[0], t[1], t[2]);
+        return m;
+    }
+
+    static DMesh3 MakeIcosphere(double radius, int subdivisions)
+    {
+        double phi = (1.0 + Math.Sqrt(5.0)) * 0.5;
+        var verts = new List<Vector3d> {
+            new Vector3d(-1, phi, 0), new Vector3d(1, phi, 0), new Vector3d(-1, -phi, 0), new Vector3d(1, -phi, 0),
+            new Vector3d(0, -1, phi), new Vector3d(0, 1, phi), new Vector3d(0, -1, -phi), new Vector3d(0, 1, -phi),
+            new Vector3d(phi, 0, -1), new Vector3d(phi, 0, 1), new Vector3d(-phi, 0, -1), new Vector3d(-phi, 0, 1),
+        };
+        for (int i = 0; i < verts.Count; i++) verts[i] = verts[i].Normalized;
+        var tris = new List<(int a, int b, int c)> {
+            (0,11,5),(0,5,1),(0,1,7),(0,7,10),(0,10,11),
+            (1,5,9),(5,11,4),(11,10,2),(10,7,6),(7,1,8),
+            (3,9,4),(3,4,2),(3,2,6),(3,6,8),(3,8,9),
+            (4,9,5),(2,4,11),(6,2,10),(8,6,7),(9,8,1),
+        };
+        for (int s = 0; s < subdivisions; s++) {
+            var midCache = new Dictionary<(int, int), int>();
+            int Mid(int i, int j) {
+                var key = i < j ? (i, j) : (j, i);
+                if (midCache.TryGetValue(key, out int id)) return id;
+                id = verts.Count;
+                verts.Add(((verts[i] + verts[j]) * 0.5).Normalized);
+                midCache[key] = id;
+                return id;
+            }
+            var next = new List<(int a, int b, int c)>(tris.Count * 4);
+            foreach (var (a, b, c) in tris) {
+                int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
+                next.Add((a, ab, ca)); next.Add((b, bc, ab));
+                next.Add((c, ca, bc)); next.Add((ab, bc, ca));
+            }
+            tris = next;
+        }
+        var m = new DMesh3(false, false, false, false);
+        foreach (var v in verts) m.AppendVertex(v * radius);
+        foreach (var (a, b, c) in tris) m.AppendTriangle(a, b, c);
+        return m;
+    }
+
+    static DMesh3 MakeWaveSheet(int nx, int ny)
+    {
+        var m = new DMesh3(false, false, false, false);
+        var vid = new int[nx + 1, ny + 1];
+        for (int i = 0; i <= nx; i++) {
+            double u = (double)i / nx;
+            for (int j = 0; j <= ny; j++) {
+                double v = (double)j / ny;
+                double z = 0.08 * (u - 0.5) * (v - 0.5) * 4.0 + 0.03 * ((i + j) & 1);
+                vid[i, j] = m.AppendVertex(new Vector3d(u, v, z));
+            }
+        }
+        for (int i = 0; i < nx; i++) {
+            for (int j = 0; j < ny; j++) {
+                m.AppendTriangle(vid[i, j], vid[i + 1, j], vid[i + 1, j + 1]);
+                m.AppendTriangle(vid[i, j], vid[i + 1, j + 1], vid[i, j + 1]);
+            }
+        }
+        return m;
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)

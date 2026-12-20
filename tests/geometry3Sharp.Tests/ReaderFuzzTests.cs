@@ -40,6 +40,7 @@ namespace geometry3Sharp.Tests
         {
             switch (extension) {
                 case "obj": return new OBJFormatReader();
+                case "obj-groups-mtl": return new OBJFormatReader();
                 case "off": return new OFFFormatReader();
                 case "stl": return new STLFormatReader();
                 case "ply": return new PLYFormatReader();
@@ -93,10 +94,44 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteObjGroupsMtl()
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            var triToMat = new IndexMap(false, mesh.MaxTriangleID);
+            var wm = new WriteMesh(mesh) {
+                Materials = new List<GenericMaterial> {
+                    new OBJMaterial { name = "matA", Kd = new Vector3f(1, 0, 0) },
+                    new OBJMaterial { name = "matB", Kd = new Vector3f(0, 1, 0) }
+                },
+                TriToMaterialMap = triToMat
+            };
+            int k = 0;
+            foreach (int ti in mesh.TriangleIndices()) {
+                mesh.SetTriangleGroup(ti, (k % 3) + 1);
+                triToMat[ti] = k % 2;
+                k++;
+            }
+            var writer = new OBJWriter {
+                OpenStreamF = _ => new MemoryStream(),
+                CloseStreamF = s => s.Dispose()
+            };
+            WriteOptions opts = WriteOptions.Defaults;
+            opts.bWriteGroups = true;
+            opts.bWriteMaterials = true;
+            opts.MaterialFilePath = "fuzz.mtl";
+            var ms = new MemoryStream();
+            using (var sw = new StreamWriter(ms, new UTF8Encoding(false), 4096, true)) {
+                Assert.Equal(IOCode.Ok, writer.Write(sw, new List<WriteMesh> { wm }, opts).code);
+            }
+            return ms.ToArray();
+        }
+
         static byte[] Write(string extension, bool binary)
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension == "obj-groups-mtl")
+                return WriteObjGroupsMtl();
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
@@ -133,6 +168,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "glb", true };
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };
+            yield return new object[] { "obj-groups-mtl", false };
             yield return new object[] { "off", false };
             yield return new object[] { "ply", false };
             yield return new object[] { "ply", true };
@@ -808,6 +844,34 @@ namespace geometry3Sharp.Tests
                 byte[] data = Mutate(valid, true, rand, out string what);
                 string failure = CheckTetMeshFile(data, gs.TetMeshWriter.Format.Vtk);
                 if (failure != "") failures.Add($"{variant} seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        [Theory]
+        [InlineData(false, false, true, true)]
+        [InlineData(true, false, true, false)]
+        [InlineData(false, true, false, true)]
+        [InlineData(true, true, false, false)]
+        public void MutatedWriterGeoTiffFiles_ReadSafely(bool deflate, bool tiled, bool float64, bool littleEndian)
+        {
+            HeightGrid grid = GeoTiffWriterTests.MakeSampleGrid(18, 14, 10.0, 20.0, 0.5, true);
+            var opts = new GeoTiffWriteOptions {
+                SampleType = float64 ? GeoTiffSampleType.Float64 : GeoTiffSampleType.Float32,
+                Compression = deflate ? GeoTiffCompression.Deflate : GeoTiffCompression.None,
+                Tiled = tiled,
+                TileSize = 16,
+                LittleEndian = littleEndian
+            };
+            Assert.True(GeoTiffWriter.ToBytes(grid, opts, out byte[] valid).Ok);
+            Assert.Equal("", CheckGeoTiffFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + (deflate ? 13 : 0) + (tiled ? 37 : 0) + (float64 ? 71 : 0) + (littleEndian ? 97 : 0));
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckGeoTiffFile(data);
+                if (failure != "") failures.Add($"geotiff-writer seed {seed} ({what}): {failure}");
                 if (failure.StartsWith("no result")) break;
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));

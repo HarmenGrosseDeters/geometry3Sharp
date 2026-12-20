@@ -1082,6 +1082,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
+        {
+            VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
+            Assert.True(res.Ok, res.Error);
+            Assert.True(res.InitialInvalidElements > 0);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.NotNull(res.TetMesh);
+            Assert.Null(TetMeshQuality.NotValidReason(res.TetMesh));
+        }
+
+        [Fact]
         public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
         {
             MeshTetrahedralization curvatureWithBoundary, targeted;
@@ -1867,6 +1878,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(1, 1, 1), r.SupportCorner);
             Assert.True(r.HullIsConvex);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.HullMesh, true));
+        }
+
+        [Fact]
+        public void MinkowskiSumExample_ComputesExactPath1AndPath2bSums()
+        {
+            var r = MinkowskiSumExample.Run();
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.ConvexStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, r.ConvexPath);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ConvexExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ConvexExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.ConvexMesh, checkSelfIntersections: true));
+
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.PatchSweepStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, r.PatchSweepPath);
+            Assert.Equal(new System.Numerics.BigInteger(325), r.PatchSweepExactVolumeNum);
+            Assert.Equal(new System.Numerics.BigInteger(64), r.PatchSweepExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.PatchSweepMesh, checkSelfIntersections: true));
         }
 
         [Fact]
