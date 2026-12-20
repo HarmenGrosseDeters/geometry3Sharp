@@ -159,6 +159,7 @@ namespace g3cli
             c.Params.Add(new Param("size", ParamType.Integer, $"contact-sheet width and height in pixels ({SculptLimits.MinRenderSize}..{SculptLimits.MaxRenderSize})") { Default = SculptLimits.DefaultRenderSize });
             c.Params.Add(new Param("no_wall_thickness", ParamType.Boolean, "skip ray-based minimum wall-thickness estimate") { Default = false });
             c.Params.Add(new Param("wall_max_triangles", ParamType.Integer, $"skip wall thickness above this triangle count (0..{SculptLimits.HardWallMaxTriangles})") { Default = SculptLimits.DefaultWallMaxTriangles });
+            c.Params.Add(new Param("inline_image", ParamType.Boolean, "over MCP, return the 4-view PNG as an inline image content block") { Default = false });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
                 string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
@@ -199,25 +200,30 @@ namespace g3cli
                 o["metrics"] = metricsJson;
                 o["ops"] = opsArr;
 
-                if (imageOut != null) {
+                bool inlineImage = args.IsMcp && args.Bool("inline_image");
+                if (imageOut != null || inlineImage) {
                     var renderSw = System.Diagnostics.Stopwatch.StartNew();
                     byte[] png = SculptRenderer.RenderQuadViewPng(replay.Mesh, size, args.Cancellation);
                     args.Cancellation.ThrowIfCancellationRequested();
-                    string tmp = Path.Combine(Path.GetDirectoryName(imageOut), $".{Path.GetFileName(imageOut)}.{Guid.NewGuid():N}.tmp");
-                    try {
-                        File.WriteAllBytes(tmp, png);
-                        File.Move(tmp, imageOut, overwrite: true);
-                    } catch (Exception e) {
-                        try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                        throw new CommandException(ResultCodes.WriteError, $"cannot write image '{args.String("image")}': {e.Message}");
-                    }
                     int actualDim = (size / 2) * 2;
-                    o["image"] = args.String("image");
                     o["image_width"] = actualDim;
                     o["image_height"] = actualDim;
                     o["image_bytes"] = png.Length;
                     o["image_views"] = new JsonArray("front", "side", "top", "iso");
                     o["render_elapsed_ms"] = renderSw.ElapsedMilliseconds;
+                    if (imageOut != null) {
+                        string tmp = Path.Combine(Path.GetDirectoryName(imageOut), $".{Path.GetFileName(imageOut)}.{Guid.NewGuid():N}.tmp");
+                        try {
+                            File.WriteAllBytes(tmp, png);
+                            File.Move(tmp, imageOut, overwrite: true);
+                        } catch (Exception e) {
+                            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                            throw new CommandException(ResultCodes.WriteError, $"cannot write image '{args.String("image")}': {e.Message}");
+                        }
+                        o["image"] = args.String("image");
+                    }
+                    if (inlineImage)
+                        o["_mcp_inline_image_base64"] = System.Convert.ToBase64String(png);
                 }
                 return o;
             };

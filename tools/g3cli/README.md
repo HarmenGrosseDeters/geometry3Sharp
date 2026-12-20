@@ -11,6 +11,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 - **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
 - **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `qa`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
 - **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
+- **[Sculptor Commands](docs/sculpt-commands.md)** — `sculpt` (`new`, `apply`, `undo`, `show`, `export`), JSON op-log schema, 4-view PNG feedback, MCP validation & caps
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
@@ -63,6 +64,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `deform` | Handle-based deformation (`arap` or `biharmonic`) | `ArapMeshDeformer`, `BiharmonicMeshDeformer` | [Mesh](docs/mesh-commands.md#deform) |
 | `smooth` | Iterative surface smoothing (`uniform`, `cotan`, `mean_value`) | `MeshIterativeSmooth` | [Mesh](docs/mesh-commands.md#smooth) |
 | `svg_export` | Export 2D GeoJSON polygons/polylines to SVG | `SVGWriter` | [2D & Terrain](docs/2d-and-terrain.md#svg_export) |
+| `sculpt` (`new\|apply\|undo\|show\|export`) | Deterministic JSON op-log sculpting with exact booleans, mirror, offset, chamfer/fillet, 4-view PNG feedback, and strict MCP caps | `ExactMeshBoolean`, `MeshMiteredOffset`, `MeshOffset`, `MeshWallThickness` | [Sculptor](docs/sculpt-commands.md) |
 
 ---
 

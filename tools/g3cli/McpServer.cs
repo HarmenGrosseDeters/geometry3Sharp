@@ -162,8 +162,16 @@ namespace g3cli
                 result = Commands.Error(cmd.Name, e);
             }
             bool isError = (string)result["code"] != ResultCodes.Ok;
+            string inlinePngB64 = null;
+            if (result.TryGetPropertyValue("_mcp_inline_image_base64", out JsonNode imgNode) && imgNode is JsonValue imgVal && imgVal.TryGetValue(out string b64)) {
+                inlinePngB64 = b64;
+                result.Remove("_mcp_inline_image_base64");
+            }
+            var content = new JsonArray(new JsonObject() { ["type"] = "text", ["text"] = result.ToJsonString(Cli.Indented) });
+            if (!isError && !string.IsNullOrEmpty(inlinePngB64))
+                content.Add(new JsonObject() { ["type"] = "image", ["data"] = inlinePngB64, ["mimeType"] = "image/png" });
             return Response(id, new JsonObject() {
-                ["content"] = new JsonArray(new JsonObject() { ["type"] = "text", ["text"] = result.ToJsonString(Cli.Indented) }),
+                ["content"] = content,
                 ["structuredContent"] = result,
                 ["isError"] = isError,
             });
