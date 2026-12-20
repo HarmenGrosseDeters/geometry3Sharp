@@ -46,7 +46,9 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `polygon2d` | 2D GeoJSON polygon/line booleans, offsets, simplification, Minkowski sums | `Clipper2Polygons` (`geometry3Sharp.Clipper2`) | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
 | `polygon_solids` | Nest arbitrary GeoJSON loops into polygons with holes | `PlanarComplex.FindSolidRegions` | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
 | `hull2d` | 2D convex hull of points or mesh XY vertices (`double` or `int64`) | `ConvexHull2` | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
-| `dgm` / `dgm_tin` | Read/write XYZ/ESRI height grids and build error-certified TINs with breaklines | `HeightGridReader`/`Writer`, `TerrainGridTin` | [2D & Terrain](docs/2d-and-terrain.md#height-grids-dgm-dgm_tin) |
+| `dgm` / `dgm_tin` | Read XYZ/ESRI/GeoTIFF height grids, write XYZ/ESRI, build error-certified TINs with breaklines | `HeightGridReader`/`Writer`, `GeoTiffReader`, `TerrainGridTin` | [2D & Terrain](docs/2d-and-terrain.md#height-grids-dgm-dgm_tin) |
+| `terrain_basins` | Depression merge tree, spill levels, depths, and lake volumes of a terrain mesh | `TerrainBasins` | [2D & Terrain](docs/2d-and-terrain.md) |
+| `mitered_offset` | Exact mitered offset or double-sided sheet thickening (`outward`/`inward`/`double_sided`) | `MeshMiteredOffset` | [Mesh](docs/mesh-commands.md) |
 | `slope` | Certified cut/fill slope design from GeoJSON toes to a terrain TIN | `TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec` | [2D & Terrain](docs/2d-and-terrain.md#slope-design-input-slope) |
 | `cell_volumes` | Cut/fill volumes per regular XY lattice cell (and elevation band, `--bands`) between two terrains | `TerrainCellVolumes` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
 | `tpms` | Certified TPMS lattices (gyroid, Schwarz, Neovius, I-WP, Lidinoid) | `TpmsLattice` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
