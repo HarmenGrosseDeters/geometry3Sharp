@@ -83,5 +83,41 @@ namespace g3cli.Tests
 
             Assert.Equal(3, Run("svg_export", inJson, m.Path_("bad.txt")).exit);
         }
+
+        [Theory]
+        [InlineData("black\" onload=\"alert(1)")]
+        [InlineData("red;background:url(javascript:alert(1))")]
+        [InlineData("none\"><script>alert(1)</script><g x=\"")]
+        [InlineData("url(#evil)")]
+        [InlineData("")]
+        public void SvgExport_RejectsUnsafeColorAttributes(string badColor)
+        {
+            string inJson = m.Path_("geo_inj.geojson");
+            string outSvg = m.Path_("geo_inj.svg");
+            File.WriteAllText(inJson, "{\"type\":\"LineString\",\"coordinates\":[[0,0],[1,1]]}");
+
+            var (e1, r1) = Run("svg_export", inJson, outSvg, "--stroke-color", badColor);
+            Assert.Equal(2, e1);
+            Assert.Equal("invalid_arguments", S(r1["code"]));
+
+            var (e2, r2) = Run("svg_export", inJson, outSvg, "--fill-color", badColor);
+            Assert.Equal(2, e2);
+            Assert.Equal("invalid_arguments", S(r2["code"]));
+        }
+
+        [Theory]
+        [InlineData("steelblue", "#00ff88")]
+        [InlineData("#f00", "rgb(10, 20, 30)")]
+        [InlineData("#112233cc", "rgba(100%, 0%, 50%, 0.5)")]
+        public void SvgExport_AcceptsSafeColorFormats(string stroke, string fill)
+        {
+            string inJson = m.Path_("geo_safe.geojson");
+            string outSvg = m.Path_("geo_safe.svg");
+            File.WriteAllText(inJson, "{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[1,1],[0,0]]]}");
+
+            var (exit, r) = Run("svg_export", inJson, outSvg, "--stroke-color", stroke, "--fill-color", fill);
+            Assert.Equal(0, exit);
+            Assert.Equal("ok", S(r["code"]));
+        }
     }
 }

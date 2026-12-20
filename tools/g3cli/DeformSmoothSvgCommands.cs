@@ -18,6 +18,19 @@ namespace g3cli
             return a;
         }
 
+        static readonly System.Text.RegularExpressions.Regex SafeSvgColorRegex =
+            new System.Text.RegularExpressions.Regex(
+                @"^(?:[a-zA-Z]{1,32}|#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        static string ValidateSvgColor(string value, string name)
+        {
+            string s = (value ?? "").Trim();
+            if (s.Length == 0 || !SafeSvgColorRegex.IsMatch(s))
+                throw new CommandException(ResultCodes.InvalidArguments, $"'{name}' must be a simple SVG color name, #hex, or rgb()/rgba() value");
+            return s;
+        }
+
         static Dictionary<int, Vector3d> ParseHandlesJson(string json, DMesh3 mesh)
         {
             JsonDocument doc;
@@ -230,9 +243,11 @@ namespace g3cli
                     throw new CommandException(ResultCodes.ReadError, $"invalid GeoJSON in '{inPath}': {e.Message}");
                 }
 
+                string strokeColor = ValidateSvgColor(args.String("stroke_color"), "stroke_color");
+                string fillColor = ValidateSvgColor(args.String("fill_color"), "fill_color");
                 var svg = new SVGWriter();
-                SVGWriter.Style polyStyle = SVGWriter.Style.Filled(args.String("fill_color"), args.String("stroke_color"), (float)strokeWidth);
-                SVGWriter.Style lineStyle = SVGWriter.Style.Outline(args.String("stroke_color"), (float)strokeWidth);
+                SVGWriter.Style polyStyle = SVGWriter.Style.Filled(fillColor, strokeColor, (float)strokeWidth);
+                SVGWriter.Style lineStyle = SVGWriter.Style.Outline(strokeColor, (float)strokeWidth);
                 int polygons = 0, segments = 0;
 
                 using (doc) {
@@ -277,8 +292,11 @@ namespace g3cli
                                 break;
                             case "MultiPolygon":
                                 if (el.TryGetProperty("coordinates", out JsonElement mpc) && mpc.ValueKind == JsonValueKind.Array)
-                                    foreach (JsonElement poly in mpc.EnumerateArray())
+                                    foreach (JsonElement poly in mpc.EnumerateArray()) {
+                                        if (poly.ValueKind != JsonValueKind.Array)
+                                            throw new CommandException(ResultCodes.ReadError, "GeoJSON MultiPolygon member must be an array");
                                         foreach (JsonElement ring in poly.EnumerateArray()) AddLine(ring, true);
+                                    }
                                 break;
                             case "LineString":
                                 if (el.TryGetProperty("coordinates", out JsonElement lc)) AddLine(lc, false);
