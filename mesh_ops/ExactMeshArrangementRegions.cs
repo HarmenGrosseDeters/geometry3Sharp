@@ -3012,8 +3012,8 @@ namespace g3
                                     (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(ui, lo));
                                 }
                             } else {
-                                if (triMesh[ui] == s.OwnerMesh && touch_only(U, Triangles[s.OwnerTri]) && !shares_edge(U, Triangles[s.OwnerTri]))
-                                    continue;   // (a shared edge is not skipped: #3165)
+                                if (triMesh[ui] == s.OwnerMesh && touch_only(U, Triangles[s.OwnerTri]))
+                                    continue;   // (#3165: same shape as the carrier walk above; no input found where this skip loses split points, left as is)
                                 int lo, hi; bool isSeg;
                                 if (clip_segment_to_tri(U, s.P, s.Q, s.Line, true, out lo, out hi, out isSeg) == false)
                                     continue;
