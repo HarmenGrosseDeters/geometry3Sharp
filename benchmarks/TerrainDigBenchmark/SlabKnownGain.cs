@@ -51,6 +51,7 @@ static class SlabKnownGain
         var field = typeof(ExactMeshBoolean).GetField("CertifiedInputs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
         if (field == null) { Console.Error.WriteLine("ExactMeshBoolean.CertifiedInputs not found"); return 1; }
         string first = null; bool ok = true;
+        long minPairs = long.MaxValue; int minTriangles = int.MaxValue;
         var wall = new Dictionary<bool, List<double>> { [false] = new(), [true] = new() };
         var inter = new Dictionary<bool, List<double>> { [false] = new(), [true] = new() };
         var skipped = new Dictionary<bool, long> { [false] = 0, [true] = 0 };
@@ -65,6 +66,10 @@ static class SlabKnownGain
                 string h = Fingerprint(op.Result);
                 if (first == null) first = h;
                 if (h != first) { Console.WriteLine("RESULT DIFFERS between arms: " + h + " vs " + first); ok = false; }
+                // independent expectations (not only arm against arm): the cutter really cuts the slab (it crosses at least its top face: pairs, and more
+                // triangles than the slab), so a cutter moved off the slab or a hook that changes nothing cannot pass
+                long pairs = op.Counts.TryGetValue("intersecting_pairs", out long ip) ? ip : 0;
+                minPairs = Math.Min(minPairs, pairs); minTriangles = Math.Min(minTriangles, op.Result.TriangleCount);
                 if (rep == 0) continue;   // warm-up
                 wall[cert].Add(ms);
                 inter[cert].Add(op.PhaseMilliseconds.TryGetValue("intersections", out var x) ? x : 0);
@@ -75,7 +80,9 @@ static class SlabKnownGain
         Console.WriteLine($"wall base {Med(wall[false]):F1} ms, cert {Med(wall[true]):F1} ms, change {100 * (Med(wall[true]) / Med(wall[false]) - 1):F1} %");
         Console.WriteLine($"intersections base {Med(inter[false]):F1} ms, cert {Med(inter[true]):F1} ms");
         // the known gain must show: the hook engages only in the cert arm and the result is identical
-        bool seen = skipped[false] == 0 && skipped[true] > 0 && Med(wall[true]) < 0.85 * Med(wall[false]);
+        bool cuts = minPairs >= 6 && minTriangles > a.TriangleCount;
+        bool seen = skipped[false] == 0 && skipped[true] >= reps && cuts && Med(wall[true]) < 0.85 * Med(wall[false]);
+        Console.WriteLine($"intersecting pairs per boolean >= {minPairs}, result triangles >= {minTriangles} (slab {a.TriangleCount}): cutter on slab {cuts}");
         Console.WriteLine(ok && seen ? "known-gain case: OK" : "known-gain case: FAILED (the probe does not see the known gain or the results differ)");
         return ok && seen ? 0 : 1;
     }
