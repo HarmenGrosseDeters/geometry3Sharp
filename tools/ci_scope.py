@@ -95,6 +95,7 @@ SHARED = (
     "demos/LigniteDesktop/CutBlockPlan.cs",   # compiled into the tests (CutBlockPlanTests)
     "demos/LigniteDesktop/SurveyReconciliation.cs",   # compiled into the tests (SurveyReconciliationTests)
     "demos/LigniteDesktop/GeologySurfaces.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/LayeredTetMesher.cs",   # compiled into the tests (LigniteLayeredTetTests)
     "demos/LigniteDesktop/MachineAvailability.cs",   # compiled into the tests (LigniteFlowCausalityTests)
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MineTimeModel.cs",   # compiled into the tests (MineTimeModelTests, MinePlanTests, ConveyorSpreaderTests)

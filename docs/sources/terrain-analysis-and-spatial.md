@@ -387,3 +387,13 @@ Implemented from published papers and standard civil/network-flow theory (no ext
 | Nested revenue-factor pushbacks and top-down volume-capped phase slicing | H. Lerchs, I. F. Grossmann (1965), *Optimum design of open-pit mines*, CIM Bulletin 58(633), 47–54; J. Whittle, *Beyond optimization in open pit design*, 1988 |
 | Bruckner cumulative mass-haul curve and successive shortest augmenting path min-cost cut→fill flow | Textbook civil earthworks mass-haul diagram (W. Bruckner, 1882); R. K. Ahuja, T. L. Magnanti, J. B. Orlin, *Network Flows*, Prentice Hall, 1993 |
 | Anisotropic fast marching / ordered upwind method references for `#2971` study (`docs/design/GRADE_LIMITED_GEODESICS.md`) | R. Kimmel, J. A. Sethian, *Computing geodesic paths on manifolds*, PNAS 95(15), 8431–8435, 1998; J. A. Sethian, A. Vladimirsky, *Ordered upwind methods for static Hamilton–Jacobi equations*, SIAM J. Numer. Anal. 41(1), 325–363, 2003 |
+
+---
+
+## Layered prism-to-tetrahedron mesher (`LayeredTetMesher`, `demos/LigniteDesktop/LayeredTetMesher.cs`)
+
+Implemented from the published algorithm (no third-party code read or referenced).
+
+| Part | Source |
+|---|---|
+| Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
