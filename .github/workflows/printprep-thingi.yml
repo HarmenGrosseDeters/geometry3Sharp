@@ -49,6 +49,7 @@ jobs:
     steps:
       - id: p
         env:
+          REF: ${{ inputs.ref }}
           COUNT: ${{ inputs.count }}
           SHARDS: ${{ inputs.shards }}
           MAX_LAYERS: ${{ inputs.max_layers }}
@@ -56,6 +57,8 @@ jobs:
           python3 - <<'PY'
           import json, os, re, sys
           e = os.environ
+          if not re.fullmatch(r"(master|[0-9a-f]{40})", e["REF"]):
+              sys.exit("ref must be 'master' or a 40-character lowercase commit SHA")
           def check_int(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")

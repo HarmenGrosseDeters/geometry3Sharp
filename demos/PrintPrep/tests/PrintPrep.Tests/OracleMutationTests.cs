@@ -131,4 +131,48 @@ public sealed class OracleMutationTests
         BitIdentityResult cmp = ScaleInvarianceOracle.CompareUnscaledRings([baseRing], [scaledRing], 3);
         Assert.False(cmp.Identical);
     }
+
+    [Fact]
+    public void PerimeterOracle_HandlesSameLevelPinchVerticesAndRejectsForbiddenTouches()
+    {
+        static Polygon2d Poly(bool ccw, params (double x, double y)[] pts)
+        {
+            var p = new Polygon2d(pts.Select(t => new Vector2d(t.x, t.y)));
+            if ((p.SignedArea > 0) != ccw)
+                p.Reverse();
+            return p;
+        }
+
+        // Valid same-level pinch: two CW holes inside one CCW outer meeting at (5, 5) without interleaving.
+        var outer = Poly(true, (0, 0), (10, 0), (10, 10), (0, 10));
+        var h1 = Poly(false, (2, 2), (5, 2), (5, 5), (2, 5));
+        var h2 = Poly(false, (5, 5), (8, 5), (8, 8), (5, 8));
+        var gpPinch = new GeneralPolygon2d(outer);
+        gpPinch.AddHole(h1);
+        gpPinch.AddHole(h2, bCheckContainment: false);
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpPinch]]).Ok);
+
+        // Same-level valid collinear opposite-direction kiss at (5, 5) -> (5, 2) vs (5, 8) along x = 5.
+        Assert.False(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(h1, h2, allowPinchVertex: true));
+
+        // Cross-level touch at shared vertex (5, 5) must still fail.
+        var lvl0 = new GeneralPolygon2d(Poly(true, (0, 0), (10, 0), (10, 10), (0, 10)));
+        var lvl1Touch = new GeneralPolygon2d(Poly(true, (0, 0), (8, 1), (8, 8), (1, 8)));
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[lvl0], [lvl1Touch]]).Ok);
+
+        // Interleaving crossing at a shared vertex (5, 5): rays of b alternate across a's sector.
+        var a = Poly(true, (0, 0), (5, 5), (0, 10));
+        var b = Poly(true, (5, 5), (-2, 5), (8, 2));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(a, b, allowPinchVertex: true));
+
+        // T-junction (vertex of d lies strictly inside edge of c).
+        var c = Poly(true, (0, 0), (10, 0), (10, 10), (0, 10));
+        var d = Poly(true, (10, 5), (15, 2), (15, 8));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(c, d, allowPinchVertex: true));
+
+        // Collinear overlapping edge prefix from shared vertex (5, 5).
+        var e = Poly(true, (5, 5), (10, 5), (10, 10), (5, 10));
+        var f = Poly(true, (5, 5), (8, 5), (8, 2), (5, 2));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(e, f, allowPinchVertex: true));
+    }
 }
