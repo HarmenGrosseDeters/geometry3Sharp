@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using LigniteDesktop;
 
 namespace geometry3Sharp.Tests
@@ -141,7 +142,13 @@ namespace geometry3Sharp.Tests
         /// <summary> Owner-approved Phase 2 pivot threshold (docs/design/LIGNITE_DESIGN_SURFACE.md §4). </summary>
         public const double DefaultPivotIoUThreshold = 0.3;
 
-        static readonly string[] ForbiddenEpochTokens = { "e1", "e2", "e3", "2023", "2024", "2025", "bdom", "ndom" };
+        /// <summary> Maximum cell count permitted in <see cref="Compare"/>. </summary>
+        public const long MaxCells = 25_000_000L;
+
+        // Word-bounded e1/e2/e3 (allows benign names like "phase2", "zone2", "stage3"), standalone 2023-2025 years, and bdom/ndom sensors.
+        static readonly Regex ForbiddenEpochPattern = new Regex(
+            @"(?<![a-z0-9])e[123](?![a-z0-9])|(?<!\d)(?:2023|2024|2025)(?!\d)|bdom|ndom",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>
         /// Runs the non-circular 3-way comparison over [x0, y0]..[x1, y1].
@@ -173,17 +180,15 @@ namespace geometry3Sharp.Tests
             if (design.Provenance == null)
                 throw new InvalidOperationException($"Circular validation refused: design surface '{design.Name}' has null provenance.");
             string baseEpoch = design.Provenance.BaseEpochName ?? "";
-            bool badEpoch = false;
-            foreach (string tok in ForbiddenEpochTokens) {
-                if (baseEpoch.IndexOf(tok, StringComparison.OrdinalIgnoreCase) >= 0) { badEpoch = true; break; }
-            }
+            bool badEpoch = ForbiddenEpochPattern.IsMatch(baseEpoch);
             if (design.Provenance.UsesFutureEpoch || badEpoch)
                 throw new InvalidOperationException($"Circular validation refused: design surface '{design.Name}' declares base epoch '{baseEpoch}' / UsesFutureEpoch={design.Provenance.UsesFutureEpoch}.");
 
             // Sample every surface once into shared arrays and build one common finite mask
             long nxL = Math.Max(1L, (long)Math.Floor((x1 - x0) / cellM));
             long nyL = Math.Max(1L, (long)Math.Floor((y1 - y0) / cellM));
-            if (nxL > int.MaxValue || nyL > int.MaxValue) throw new ArgumentOutOfRangeException(nameof(cellM), "grid dimensions exceed supported range");
+            if (nxL > MaxCells || nyL > MaxCells || nxL > MaxCells / nyL)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"grid cell count ({nxL} x {nyL}) exceeds MaxCells ({MaxCells})");
             int nx = (int)nxL, ny = (int)nyL;
             int total = checked(nx * ny);
 
@@ -253,10 +258,10 @@ namespace geometry3Sharp.Tests
 
                 dGain = dzBase.RmsM > 0.0 && double.IsFinite(dzBase.RmsM) && double.IsFinite(dzDE2.RmsM)
                     ? 1.0 - dzDE2.RmsM / dzBase.RmsM
-                    : (dzDE2.RmsM <= 0.0 && dzBase.RmsM == 0.0 ? 0.0 : -1.0);
+                    : double.NaN;
                 sGain = dzBase.RmsM > 0.0 && double.IsFinite(dzBase.RmsM) && double.IsFinite(dzSE2.RmsM)
                     ? 1.0 - dzSE2.RmsM / dzBase.RmsM
-                    : (dzSE2.RmsM <= 0.0 && dzBase.RmsM == 0.0 ? 0.0 : -1.0);
+                    : double.NaN;
 
                 // Fail closed on NaN comparisons
                 bool lowIoU = !(iou >= pivotIoUThreshold);

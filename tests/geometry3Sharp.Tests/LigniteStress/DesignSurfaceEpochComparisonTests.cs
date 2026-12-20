@@ -131,6 +131,20 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => DesignSurfaceEpochComparison.Compare(e0, ok, e0, e2, 0, 0, 200, 200, 20.0, noiseBandM: -0.1));
             Assert.Throws<ArgumentOutOfRangeException>(() => DesignSurfaceEpochComparison.Compare(e0, ok, e0, e2, 0, 0, 200, 200, 20.0, noiseBandM: double.NaN));
             Assert.Throws<ArgumentOutOfRangeException>(() => DesignSurfaceEpochComparison.Compare(e0, ok, e0, e2, 0, 0, 200, 200, 20.0, pivotIoUThreshold: 1.5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => DesignSurfaceEpochComparison.Compare(e0, ok, e0, e2, 0, 0, 10_000, 10_000, 1.0));
+
+            // Benign names containing "e1/e2/e3" or longer numeric ids must NOT be rejected by word-bounded matching
+            foreach (string goodName in new[] { "E0", "phase2", "zone2", "stage3", "baseline1", "DGM1_2022", "id20250" }) {
+                var good = DesignSurface.FromFunction(e2, DesignSurfaceKind.CutOnly, e0, baseEpochName: goodName);
+                var rep = DesignSurfaceEpochComparison.Compare(e0, good, e0, e2, 0, 0, 200, 200, 20.0);
+                Assert.True(rep.NonCircular);
+            }
+
+            // Zero baseline RMS (E0 == E2) has undefined relative improvement -> NaN, not -1.0
+            var zeroBaseRep = DesignSurfaceEpochComparison.Compare(e0, ok, e0, e0, 0, 0, 200, 200, 20.0);
+            Assert.Equal(0.0, zeroBaseRep.BaselineDz.RmsM);
+            Assert.True(double.IsNaN(zeroBaseRep.DesignRmsImprovementOverE0));
+            Assert.True(double.IsNaN(zeroBaseRep.SimRmsImprovementOverE0));
         }
 
         [Fact]
