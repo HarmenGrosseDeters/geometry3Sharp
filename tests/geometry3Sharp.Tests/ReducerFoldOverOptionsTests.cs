@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
                 Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, thickness)), EdgeVertices = edgeVertices }.Generate().MakeDMesh();
             DMesh3 off = new DMesh3(plate);
             new Reducer(plate).ReduceToTriangleCount(12);
-            new Reducer(off) { PreventFoldOver = false }.ReduceToTriangleCount(12);
+            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventFoldOver = false }.ReduceToTriangleCount(12);
             AssertValid(plate);
             Assert.True(plate.IsClosed());
             Assert.Equal(off.TriangleCount, plate.TriangleCount);
@@ -94,9 +94,9 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(b, new Vector3d(20, 0, 0));
             new MeshEditor(a).AppendMesh(b);
             DMesh3 guarded = new DMesh3(a), unguarded = new DMesh3(a), off = new DMesh3(a);
-            new Reducer(guarded) { PreventSelfIntersections = true }.ReduceToTriangleCount(194);
-            new Reducer(unguarded) { PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
-            new Reducer(off) { PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
+            new Reducer(guarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(unguarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
+            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
             Assert.Equal(off.TriangleCount, guarded.TriangleCount);
             Assert.True(unguarded.TriangleCount > guarded.TriangleCount, $"{unguarded.TriangleCount} vs {guarded.TriangleCount}");
         }
@@ -136,7 +136,7 @@ namespace geometry3Sharp.Tests
             foreach (var (name, mesh, target) in new[] { ("band", band, 8), ("tall band", tall, 16), ("strip", strip, 8) }) {
                 DMesh3 on = new DMesh3(mesh), off = new DMesh3(mesh);
                 new Reducer(on).ReduceToTriangleCount(target);
-                new Reducer(off) { PreventFoldOver = false }.ReduceToTriangleCount(target);
+                new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventFoldOver = false }.ReduceToTriangleCount(target);
                 AssertValid(on);
                 Assert.True(on.TriangleCount <= off.TriangleCount, $"{name}: {on.TriangleCount} triangles, {off.TriangleCount} without the check");
             }
@@ -151,7 +151,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Scale(sphere, Math.Pow(2, 540));
             DMesh3 on = new DMesh3(sphere), off = new DMesh3(sphere);
             new Reducer(on).ReduceToTriangleCount(100);
-            new Reducer(off) { PreventFoldOver = false }.ReduceToTriangleCount(100);
+            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventFoldOver = false }.ReduceToTriangleCount(100);
             Assert.True(off.TriangleCount < sphere.TriangleCount, "the usual check reduces at this scale");
             Assert.Equal("", Invariance.Difference(off, on));
         }
