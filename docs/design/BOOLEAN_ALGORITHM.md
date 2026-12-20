@@ -10,6 +10,9 @@ rules that matter, and what is known to go wrong. It does not replace the code. 
 
 Maintenance: every line that starts with **Names** lists code names in backticks. `python3 tools/check_docs.py` fails when a plain name is not a word in the library sources, or when `Type.Member` has no declared `Type` whose files contain `Member`. A renamed function therefore breaks the docs check; update this text then. Line numbers are deliberately absent.
 
+Speed: how far each phase is from its theoretical floor, and where the gap to Manifold lies, is in
+[section 12](#12-theoretical-floor-and-current-gap) (updated by every speed PR).
+
 Conventions. A point is a rational triple. Input coordinates are doubles, hence exact dyadic rationals. `n_T = (b-a) x (c-a)`
 is the normal of triangle `T = (a,b,c)`; its front is the side `n_T` points to. `sgn` is -1, 0 or +1.
 
@@ -710,3 +713,72 @@ that file were not read; an empty gap column means none was found, not that none
 - OPEN: whether the arrangement can leave a removable helper point that P6 simplification does not remove; whether `ConflictEdges` can be nonzero for closed inputs; which phase makes the opposite-oriented fins in #2979.
 - OPEN: the first-hand reason of the 100x-cap result in #2757 (not clean after 0 degenerate); the cause of #2978 (hypothesis: near-coincident exact points rounded together, class B of the #1047 census) is not shown.
 - OPEN: the 32,766-triangle vertex split was not run (80 s test); why P4 uses a Delaunay triangulation rather than a flip-only one (hypothesis in P4, asked on #3028).
+
+## 12. Theoretical floor and current gap
+
+Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2751, pre-registration comments 7892798319 and
+7893104765). Every PR that changes the speed of `ExactMeshBoolean` updates this section with a new run.
+
+**In short.**
+- On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).
+- The floor below is about **12-13 % of our time**: the unavoidable work of an exact boolean on certified clean inputs, with triangulation and classification counted at their actual time. That is about **0.5x Manifold** (normal) and **0.3x** (size).
+- The gap is not exact arithmetic: the exact tests are within 2 % of T of their floor. It is bookkeeping over all triangles: rounding (32 % of T), the self-join (21-24 %), assembly (11-12 %), input setup (7-10 %) and the rest of the pair search (7-9 %).
+- 2x Manifold needs T about 45-52 % lower on the normal class (25-28 % on the size class). Without the self-join the gaps above the floor add up to 64 % of T, so 2x is reachable in principle but needs most of that bookkeeping closed. Skipping the self-join needs a certified input, an owner decision on the contract.
+
+**The floor.** It assumes both inputs are certified free of self-intersections, so there is no self-join. The self-join is shown
+separately as the cost of our contract. A triangle far from the intersection costs one read and one write. Each term is measured
+on the case's own data, in the same process and job, single-threaded, as the median of 5 runs after one warm-up, and divided by the
+runner's 4 cores (ideal scaling, which keeps the floor low). Probe: branch `claude/boolean-floor-probe`
+(`benchmarks/BooleanComparison/FloorProbe.cs`, tool only, never merged).
+
+| term | work it measures | actual phases it is compared with |
+|---|---|---|
+| input | copy both inputs into flat arrays | `input`, `setup`, `merge` |
+| pairs | a float LBVH per input (Morton radix sort) and the A-vs-B query | `intersections.trees`, `.cull`, `.pairs` with both inputs certified |
+| self-join | none (floor 0) | `intersections.pairs` minus the same with both inputs certified |
+| exact tests | the plane-side test (6 filtered orient3d) on every candidate pair | `intersections.planes`, `.intersect` |
+| cut, classification | not modelled: counted at their actual time (exact points, triangulation and inside queries have no cheap model) | `triangulation`, `classification` |
+| rounding | the touched output triangles against each other and against the surviving input triangles near them, a plane-side test per box hit | `rounding` |
+| output | write the output arrays and build the `DMesh3` from them | `assembly` (with simplify) |
+
+**Per phase** (medians over the rows; gap = (actual − floor) / T, the whole boolean's time; p90 in brackets):
+
+| phase | normal: actual ms | floor ms | actual / floor | gap | size: actual ms | floor ms | actual / floor | gap |
+|---|---:|---:|---:|---|---:|---:|---:|---|
+| input | 10 | 0.21 | 45 | 0.07 (0.13) | 99 | 3.4 | 34 | 0.10 (0.14) |
+| pairs without the self-join | 8.0 | 1.2 | 8 | 0.07 (0.13) | 108 | 15 | 6 | 0.09 (0.12) |
+| self-join | 32 | 0 | | 0.21 (0.39) | 253 | 0 | | 0.24 (0.30) |
+| exact tests | 2.0 | 0.47 | 6 | 0.02 (0.04) | 22 | 2.6 | 8 | 0.01 (0.03) |
+| cut, classification | 8.5 | (actual) | | 0 | 68 | (actual) | | 0 |
+| rounding | 42 | 3.1 | 13 | 0.32 (0.39) | 345 | 11 | 41 | 0.32 (0.37) |
+| output | 18 | 1.2 | 10 | 0.11 (0.18) | 157 | 19 | 7 | 0.12 (0.15) |
+| **T (all)** | **127** | | floor / T **0.128** | | **1028** | | floor / T **0.118** | |
+
+Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever candidates are rounding, the self-join (only with a
+certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
+is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
+
+**Runs.**
+- Floor, phases and the self-join split, all in one job per class: boolean-trace 50676938793 (normal: 24 pairs x union and difference;
+  size: 12 pairs), probe f4bc6d012a652946bc14feac8cd1e6b5e0e7e556. The earlier probe runs 50669876209, 50671862106 and 50673238844
+  (without the `DMesh3` build, with cut and classification modelled) are superseded.
+- Hash check: master run 50668243666, all 72 rows equal to the probe's.
+- Manifold: thingi-pairs 50674343362 (label floor-ratio-2751, manifold3d 3.0.1, ours (warm) and Manifold in the same job, first 100 pairs
+  per class; normal p25-p75 3.0-4.6x, size 2.2-3.3x). The floor's stride sample is about 15 % slower against Manifold than the first 100
+  in the 2026-12-12 run 49002813975 (6.5x against 5.7x cold), so floor / Manifold uses 4.1x (normal) and 2.8x (size).
+
+**Checks.** The disjoint canary gives 0 candidates and 0 touched triangles. On every row the candidates are at least the
+boolean's intersecting pairs, and no modelled floor term is above its actual phase by more than 1 ms.
+
+**Weak points.**
+- Accepted: the floor is a model, not a proof, and its code is plain C#. The BVH build costs about 180 ns per triangle; a radix sort
+  instead of `Array.Sort` did not change it, and with the build at zero the floor is 0.5x Manifold (normal). With every modelled term
+  tripled the floor is 1.05x Manifold (normal) and 0.62x (size): the "reachable in principle" reading needs the model to be within
+  a factor of about 2 on the normal class.
+- Accepted: runners differ by up to 1.5x between jobs (the same probe gave T = 80 and 121 ms on two runs). Every ratio here is taken
+  within one job: floor / T from the probe job, ours / Manifold from the thingi-pairs job.
+- Accepted: Manifold's time excludes building its mesh from the arrays (about 0.8x of its boolean, measured locally on procedural
+  spheres; manifold3d runs multi-threaded, about 3x CPU over wall on 4 cores). Including it would make Manifold slower and our ratio lower.
+- Accepted: the probe's broad phase finds about 3x more candidates than the boolean's own culled search, so its pair and exact-test
+  terms are higher than necessary; that only raises the floor.
+- Accepted: actual phase times are whole milliseconds, so the small phases carry ±1 ms; their gaps stay under 3 % of T.
