@@ -82,9 +82,16 @@ namespace LigniteDesktop
 
             double med = QuantileSorted(sorted, 0.50);
             var dev = new double[n];
-            for (int i = 0; i < n; ++i) dev[i] = Math.Abs(sorted[i] - med);
+            for (int i = 0; i < n; ++i) {
+                double d = Math.Abs(sorted[i] - med);
+                if (!double.IsFinite(d))
+                    throw new OverflowException($"MAD deviation overflowed double at index {i}.");
+                dev[i] = d;
+            }
             Array.Sort(dev);
             double mad = QuantileSorted(dev, 0.50) * 1.4826;
+            if (!double.IsFinite(mad))
+                throw new OverflowException("MadSigma overflowed double.");
 
             return new RadarRobustStats {
                 Count = n,
@@ -108,7 +115,8 @@ namespace LigniteDesktop
             int lo = (int)Math.Floor(pos);
             int hi = Math.Min(n - 1, lo + 1);
             double t = pos - lo;
-            return lo == hi ? s[lo] : s[lo] + t * (s[hi] - s[lo]);
+            if (lo == hi || s[lo] == s[hi]) return s[lo];
+            return (1.0 - t) * s[lo] + t * s[hi];
         }
     }
 
@@ -133,6 +141,8 @@ namespace LigniteDesktop
         public double StableBorderMarginM { get; init; } = 50.0;
         /// <summary> Pre-registered pass bar for masking effectiveness on stable ground (#3133). </summary>
         public double PassMaxP95AbsM { get; init; } = 1.5;
+        /// <summary> Upper bound (m) on stable-ground <c>P95Abs</c> for a <see cref="RadarMaskVerdict.Partial"/> verdict when median passes and only one pass criterion is met. </summary>
+        public double PartialMaxP95AbsM { get; init; } = 3.0;
         public double PassMaxAbsMedianM { get; init; } = 0.25;
         public double PassMinShareWithinNoise { get; init; } = 0.75;
     }
@@ -151,7 +161,7 @@ namespace LigniteDesktop
         public double CellAreaM2 => CellM * CellM;
         public int TotalCells => Nx * Ny;
 
-        /// <summary> Signed elevation change <c>EpochB - EpochA</c> per cell (<c>iy * Nx + ix</c>); <c>NaN</c> when non-finite or excluded by veg/building mask. </summary>
+        /// <summary> Signed elevation change <c>EpochB - EpochA</c> per cell (<c>iy * Nx + ix</c>); <c>NaN</c> when non-finite or excluded by veg/building or explicit caller mask. </summary>
         public double[] DeltaZ { get; init; }
         /// <summary> Per-cell classification under <see cref="ThresholdM"/>. </summary>
         public RadarChangeClass[] Classes { get; init; }
@@ -247,13 +257,20 @@ namespace LigniteDesktop
                 throw new ArgumentOutOfRangeException(nameof(options), "StableBorderMarginM must be finite and >= 0.");
             if (!double.IsFinite(options.PassMaxP95AbsM) || options.PassMaxP95AbsM < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(options), "PassMaxP95AbsM must be finite and >= 0.");
+            if (!double.IsFinite(options.PartialMaxP95AbsM) || options.PartialMaxP95AbsM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(options), "PartialMaxP95AbsM must be finite and >= 0.");
             if (!double.IsFinite(options.PassMaxAbsMedianM) || options.PassMaxAbsMedianM < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(options), "PassMaxAbsMedianM must be finite and >= 0.");
             if (!double.IsFinite(options.PassMinShareWithinNoise) || options.PassMinShareWithinNoise < 0.0 || options.PassMinShareWithinNoise > 1.0)
                 throw new ArgumentOutOfRangeException(nameof(options), "PassMinShareWithinNoise must be in [0, 1].");
 
-            double nxD = Math.Floor(widthM / cellM);
-            double nyD = Math.Floor(heightM / cellM);
+            double twoCellM = 2.0 * cellM;
+            double area = cellM * cellM;
+            if (!double.IsFinite(twoCellM) || !double.IsFinite(area))
+                throw new OverflowException($"Cell size {cellM} overflows double geometry calculations.");
+
+            double nxD = SnapFloorGridCount(widthM, cellM);
+            double nyD = SnapFloorGridCount(heightM, cellM);
             if (!double.IsFinite(nxD) || !double.IsFinite(nyD) || nxD < 1.0 || nyD < 1.0)
                 throw new ArgumentOutOfRangeException(nameof(cellM), "Grid dimensions must be at least 1x1.");
             double totalD = nxD * nyD;
@@ -266,8 +283,6 @@ namespace LigniteDesktop
             var zA = new double[total];
             var deltaZ = new double[total];
             var classes = new RadarChangeClass[total];
-            var vegMasked = new bool[total];
-            var explicitMasked = new bool[total];
             var validUnmasked = new List<double>();
 
             int maskedNonFinite = 0, maskedVeg = 0, maskedExplicit = 0;
@@ -281,7 +296,6 @@ namespace LigniteDesktop
                     if (explicitExcludeMask != null && explicitExcludeMask(x, y)) {
                         zA[idx] = double.NaN;
                         deltaZ[idx] = double.NaN;
-                        explicitMasked[idx] = true;
                         maskedExplicit++;
                         continue;
                     }
@@ -304,7 +318,6 @@ namespace LigniteDesktop
                         }
                         if (ag > options.VegBuildingThresholdM) {
                             deltaZ[idx] = double.NaN;
-                            vegMasked[idx] = true;
                             maskedVeg++;
                             continue;
                         }
@@ -332,7 +345,8 @@ namespace LigniteDesktop
                 bool yIn = (iy + 0.5) * cellM >= margin && (ny - 0.5 - iy) * cellM >= margin;
                 for (int ix = 0; ix < nx; ++ix) {
                     int idx = ix + iy * nx;
-                    if (!yIn || !double.IsFinite(deltaZ[idx]) || vegMasked[idx] || explicitMasked[idx]) continue;
+                    // Masked cells (veg/building, explicit, non-finite) always have non-finite deltaZ.
+                    if (!yIn || !double.IsFinite(deltaZ[idx])) continue;
                     if ((ix + 0.5) * cellM < margin || (nx - 0.5 - ix) * cellM < margin) continue;
                     double x = x0 + (ix + 0.5) * cellM;
                     if (excludeFromStableMask != null && excludeFromStableMask(x, y)) continue;
@@ -343,9 +357,20 @@ namespace LigniteDesktop
                     double ay0 = zA[idx - nx], ay1 = zA[idx + nx];
                     if (!double.IsFinite(ax0) || !double.IsFinite(ax1) || !double.IsFinite(ay0) || !double.IsFinite(ay1))
                         continue;
-                    double gx = (ax1 - ax0) / (2.0 * cellM);
-                    double gy = (ay1 - ay0) / (2.0 * cellM);
-                    if (Math.Sqrt(gx * gx + gy * gy) > maxSlopeTan) continue;
+                    double gx = (ax1 - ax0) / twoCellM;
+                    double gy = (ay1 - ay0) / twoCellM;
+                    double agx = Math.Abs(gx), agy = Math.Abs(gy);
+                    double m = Math.Max(agx, agy);
+                    double slope;
+                    if (!double.IsFinite(m)) {
+                        slope = double.NaN;
+                    } else if (m == 0.0) {
+                        slope = 0.0;
+                    } else {
+                        double rx = agx / m, ry = agy / m;
+                        slope = m * Math.Sqrt(rx * rx + ry * ry);
+                    }
+                    if (!(slope <= maxSlopeTan)) continue;
 
                     stableMask[idx] = true;
                     stableVals.Add(deltaZ[idx]);
@@ -364,7 +389,6 @@ namespace LigniteDesktop
                 thresholdM = Math.Max(options.MinNoiseM, stableStats.P95Abs);
             }
 
-            double area = cellM * cellM;
             double fixedBand = options.MinNoiseM;
             int stableCount = 0, cutCount = 0, fillCount = 0;
             double cutSum = 0.0, cutC = 0.0, fillSum = 0.0, fillC = 0.0;
@@ -396,9 +420,16 @@ namespace LigniteDesktop
 
             double cutVol = cutSum + cutC;
             double fillVol = fillSum + fillC;
+            double netVol = fillVol - cutVol;
             double fCutVol = fCutSum + fCutC;
             double fFillVol = fFillSum + fFillC;
+            double fNetVol = fFillVol - fCutVol;
             int totalMasked = maskedNonFinite + maskedVeg + maskedExplicit;
+            double maskedArea = totalMasked * area;
+            if (!double.IsFinite(cutVol) || !double.IsFinite(fillVol) || !double.IsFinite(netVol)
+                || !double.IsFinite(fCutVol) || !double.IsFinite(fFillVol) || !double.IsFinite(fNetVol)
+                || !double.IsFinite(maskedArea))
+                throw new OverflowException("Volume or masked area total overflowed double.");
 
             RadarMaskVerdict verdict = RadarMaskVerdict.NotEvaluated;
             if (stableStats.Count > 0) {
@@ -407,7 +438,7 @@ namespace LigniteDesktop
                 bool okShare = stableStats.ShareWithinNoiseBand >= options.PassMinShareWithinNoise;
                 int hits = (okP95 ? 1 : 0) + (okMed ? 1 : 0) + (okShare ? 1 : 0);
                 if (hits == 3) verdict = RadarMaskVerdict.Pass;
-                else if (hits >= 2 || (stableStats.P95Abs < 3.0 && okMed)) verdict = RadarMaskVerdict.Partial;
+                else if (hits >= 2 || (stableStats.P95Abs < options.PartialMaxP95AbsM && okMed)) verdict = RadarMaskVerdict.Partial;
                 else verdict = RadarMaskVerdict.Miss;
             }
 
@@ -432,11 +463,11 @@ namespace LigniteDesktop
                 FixedBandM = fixedBand,
                 CutVolumeM3 = cutVol,
                 FillVolumeM3 = fillVol,
-                NetVolumeM3 = fillVol - cutVol,
+                NetVolumeM3 = netVol,
                 FixedBandCutVolumeM3 = fCutVol,
                 FixedBandFillVolumeM3 = fFillVol,
-                FixedBandNetVolumeM3 = fFillVol - fCutVol,
-                MaskedAreaM2 = totalMasked * area,
+                FixedBandNetVolumeM3 = fNetVol,
+                MaskedAreaM2 = maskedArea,
                 MaskedFraction = (double)totalMasked / total,
                 AllValidStats = allStats,
                 StableGroundStats = stableStats,
@@ -472,9 +503,26 @@ namespace LigniteDesktop
                 explicitExcludeMask: explicitExcludeMask);
         }
 
+        static double SnapFloorGridCount(double extent, double cellM)
+        {
+            const double MachineEps = 2.2204460492503131e-16;
+            double q = extent / cellM;
+            if (!double.IsFinite(q)) return q;
+            double r = Math.Round(q);
+            // Snap exact integer ratios rounded down by a few ulps (e.g. 0.3 / 0.1 or (100 * s) / (10 * s))
+            // so non-dyadic scales do not silently drop an entire column or row.
+            if (r >= 1.0 && Math.Abs(q - r) <= 8.0 * MachineEps * r)
+                return r;
+            return Math.Floor(q);
+        }
+
         static void NeumaierAdd(ref double sum, ref double c, double x)
         {
+            if (!double.IsFinite(x))
+                throw new OverflowException("Volume term overflowed double.");
             double t = sum + x;
+            if (!double.IsFinite(t))
+                throw new OverflowException("Volume sum overflowed double.");
             if (Math.Abs(sum) >= Math.Abs(x)) c += (sum - t) + x;
             else c += (x - t) + sum;
             sum = t;

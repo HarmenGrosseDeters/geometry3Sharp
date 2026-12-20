@@ -14,10 +14,10 @@
 
 ## 2. Method
 
-- **Known-stable ground mask:** `EpochA` central-difference slope `<= 5°`, `>= 50 m` inside the block edge, outside the 2022-only pit depression + `100 m` rim buffer, and unmasked by vegetation/buildings.
+- **Known-stable ground mask:** `EpochA` central-difference slope `<= 5°`, `>= 50 m` inside the block edge, unmasked by vegetation/buildings, and passing the caller's `excludeFromStableMask` callback (in the `#3133` Hambach test, this excludes the 2022-only pit depression + `100 m` rim buffer).
 - **Robust statistics (`RadarRobustStats`):** exact sorted arrays (deterministic, serial) yielding `Median`, `MAD` (`1.4826 * median(|dz - median|)`), `P5`, `P95`, `P95Abs`, and `ShareWithinNoiseBand` (`±0.7 m`).
 - **Threshold:** `tau = max(MinNoiseM, StableGroundStats.P95Abs)` (derived strictly from known-stable ground; throws loudly if 0 stable cells exist and no `FixedThresholdM` is given). Fixed `±0.7 m` volume totals are reported side-by-side. No silent bias subtraction.
-- **Pre-registered masking pass line (#3133):** `P95Abs < 1.5 m`, `|Median| <= 0.25 m`, and `ShareWithin070M >= 75.0%`.
+- **Pre-registered masking pass line (#3133):** `P95Abs < 1.5 m` (`PassMaxP95AbsM`), `|Median| <= 0.25 m` (`PassMaxAbsMedianM`), and `ShareWithin070M >= 75.0%` (`PassMinShareWithinNoise`). Secondary `Partial` bound: `P95Abs < 3.0 m` (`PartialMaxP95AbsM`) when `|Median|` passes.
 
 ## 3. Real-Data Results (Hambach `10×10 km`, `cellM = 10 m`)
 
