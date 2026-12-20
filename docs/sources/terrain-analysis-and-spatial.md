@@ -357,3 +357,13 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 |---|---|
 | GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
 | Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>, retrieved 2026-12-16, archived at <https://web.archive.org/web/20261216191541/https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |
+
+---
+
+## Layered prism-to-tetrahedron mesher (`LayeredTetMesher`, `demos/LigniteDesktop/LayeredTetMesher.cs`)
+
+Implemented from the published algorithm (no third-party code read or referenced).
+
+| Part | Source |
+|---|---|
+| Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
