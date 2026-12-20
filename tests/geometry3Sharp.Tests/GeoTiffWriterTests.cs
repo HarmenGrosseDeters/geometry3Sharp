@@ -193,5 +193,95 @@ namespace geometry3Sharp.Tests
             Assert.Equal(GeoTiffWriteStatus.IoError, GeoTiffWriter.WriteFile("", good).Status);
             Assert.Equal(GeoTiffWriteStatus.IoError, GeoTiffWriter.Write(null, good).Status);
         }
+
+        [Fact]
+        public void InteropEdgeCases_RoundTripExact()
+        {
+            // 1. Float32 with float.MinValue nodata (common DEM/QGIS sentinel; matches GDAL_NODATA formatting).
+            var small = MakeSampleGrid(19, 13, 325000.0, 5641887.0, 2.5, true);
+            for (int k = 0; k < small.Z.Length; ++k)
+                if (!double.IsNaN(small.Z[k])) small.Z[k] = (float)(100.25 + k * 0.25);
+
+            Assert.True(GeoTiffWriter.ToBytes(small, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float32,
+                Compression = GeoTiffCompression.Deflate,
+                NoDataValue = float.MinValue,
+                LittleEndian = true
+            }, out byte[] f32Min).Ok);
+            HeightGridReadResult rMin = GeoTiffReader.Read(f32Min);
+            Assert.True(rMin.Ok, rMin.Message);
+            AssertGridEqual(small, rMin.Grid);
+
+            // 2. Float64 big-endian deflate multi-strip.
+            Assert.True(GeoTiffWriter.ToBytes(small, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float64,
+                Compression = GeoTiffCompression.Deflate,
+                RowsPerStrip = 3,
+                NoDataValue = -32768.0,
+                LittleEndian = false
+            }, out byte[] f64BeStrip).Ok);
+            HeightGridReadResult rBe = GeoTiffReader.Read(f64BeStrip);
+            Assert.True(rBe.Ok, rBe.Message);
+            AssertGridEqual(small, rBe.Grid);
+
+            // 3. Odd-prime 257x259 crossing 128x128 tile boundaries and multi-strip BE boundaries.
+            var big = new HeightGrid(new double[257 * 259], 257, 259, 450000.0, 5500000.0, 1.0);
+            for (int iy = 0; iy < big.NY; ++iy)
+                for (int ix = 0; ix < big.NX; ++ix)
+                    big.Z[ix + iy * big.NX] = (ix == 128 && iy == 128) || ((ix * 3 + iy * 5) % 97 == 0)
+                        ? double.NaN
+                        : (float)(Math.Sin(ix * 0.05) * 20.0 + Math.Cos(iy * 0.04) * 15.0 + 300.0);
+
+            Assert.True(GeoTiffWriter.ToBytes(big, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float64,
+                Compression = GeoTiffCompression.Deflate,
+                Tiled = true,
+                TileSize = 128,
+                NoDataValue = -9999.0,
+                LittleEndian = true
+            }, out byte[] bigTiled).Ok);
+            HeightGridReadResult rBigTiled = GeoTiffReader.Read(bigTiled);
+            Assert.True(rBigTiled.Ok, rBigTiled.Message);
+            AssertGridEqual(big, rBigTiled.Grid);
+
+            Assert.True(GeoTiffWriter.ToBytes(big, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float32,
+                Compression = GeoTiffCompression.Deflate,
+                RowsPerStrip = 32,
+                NoDataValue = -9999.5,
+                LittleEndian = false
+            }, out byte[] bigStripBe).Ok);
+            HeightGridReadResult rBigBe = GeoTiffReader.Read(bigStripBe);
+            Assert.True(rBigBe.Ok, rBigBe.Message);
+            AssertGridEqual(big, rBigBe.Grid);
+
+            // 4. Negative origin and fractional cellSize.
+            var neg = new HeightGrid(new double[7 * 5], 7, 5, -12.345, -67.89, 0.125);
+            for (int i = 0; i < neg.Z.Length; ++i) neg.Z[i] = i == 0 ? double.NaN : -50.0 + i * 0.25;
+            Assert.True(GeoTiffWriter.ToBytes(neg, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float64,
+                Compression = GeoTiffCompression.None,
+                NoDataValue = -1e12,
+                LittleEndian = true
+            }, out byte[] negBytes).Ok);
+            HeightGridReadResult rNeg = GeoTiffReader.Read(negBytes);
+            Assert.True(rNeg.Ok, rNeg.Message);
+            AssertGridEqual(neg, rNeg.Grid);
+        }
+
+        static void AssertGridEqual(HeightGrid expected, HeightGrid actual)
+        {
+            Assert.Equal(expected.NX, actual.NX);
+            Assert.Equal(expected.NY, actual.NY);
+            Assert.Equal(expected.X0, actual.X0);
+            Assert.Equal(expected.Y0, actual.Y0);
+            Assert.Equal(expected.CellSize, actual.CellSize);
+            for (int k = 0; k < expected.Z.Length; ++k) {
+                if (double.IsNaN(expected.Z[k]))
+                    Assert.True(double.IsNaN(actual.Z[k]));
+                else
+                    Assert.Equal(expected.Z[k], actual.Z[k]);
+            }
+        }
     }
 }
