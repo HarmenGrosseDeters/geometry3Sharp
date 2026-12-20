@@ -110,7 +110,6 @@ jobs:
           PY
           ls cases | wc -l
       - name: Canary (procedural pair with analytic volumes at 1 thread; the run is invalid if it fails)
-        if: ${{ matrix.cls == 'normal' }}
         run: |
           set -euo pipefail
           mkdir -p canary
@@ -157,6 +156,7 @@ jobs:
         env:
           THREADS: ${{ inputs.threads }}
         run: |
+          set -euo pipefail
           python3 scripts/benchmarks/BooleanComparison/perf/scaling_summary.py rows.jsonl "$THREADS" | tee summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()

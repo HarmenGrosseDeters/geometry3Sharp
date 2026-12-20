@@ -12,30 +12,44 @@ TOP = ["input", "setup", "intersections", "merge", "triangulation", "classificat
 
 
 def load(path):
-    rows = []
+    rows, failed = [], []
     for l in open(path):
         if l.startswith("{"):
             j = json.loads(l)
-            if j.get("ok", True) and "phases_ms" in j:
+            if j.get("ok", True) is not False and "phases_ms" in j:
                 rows.append(j)
-    return rows
+            else:
+                failed.append(j)
+    return rows, failed
 
 
 def main(path, n):
-    rows = load(path)
+    rows, failed = load(path)
+    if not rows:
+        print(f"no usable rows ({len(failed)} failed rows): the run is invalid")
+        sys.exit(1)
     groups = {}
     for r in rows:
         groups.setdefault((r["pair"], r["op"], r["threads"]), []).append(r)
     keys = sorted({(p, o) for p, o, _ in groups})
     used = [(p, o) for p, o in keys if (p, o, 1) in groups and (p, o, n) in groups]
     out = [f"pairs x ops with both thread counts: {len(used)} of {len(keys)}; threads 1 and {n}", ""]
-    bad = []
+    if not used:
+        print("\n".join(out + ["no (pair, op) has rows at both thread counts: the run is invalid"]))
+        sys.exit(1)
+    failed_keys = sorted({f"{j.get('pair', '?')} {j.get('op', '?')} t{j.get('threads', '?')}" for j in failed})
+    out.append(f"failed rows (ok false or no phases): {len(failed)}" + (": " + ", ".join(failed_keys[:10]) if failed else ""))
+    bad, nohash = [], []
     for p, o in used:
-        hs = {r.get("hash", "").strip() for t in (1, n) for r in groups[(p, o, t)]}
-        if len(hs) != 1:
+        hs = [(r.get("hash") or "").strip() for t in (1, n) for r in groups[(p, o, t)]]
+        if not all(hs):
+            nohash.append(f"{p} {o}")
+        elif len(set(hs)) != 1:
             bad.append(f"{p} {o}")
-    out.append(f"result hash equal across thread counts and repeats: {'yes' if not bad else 'NO: ' + ', '.join(bad[:10])}")
+    verdict = "NO: " + ", ".join(bad[:10]) if bad else ("no hash in the rows of: " + ", ".join(nohash[:10]) if nohash else "yes")
+    out.append(f"result hash equal across thread counts and repeats: {verdict}")
     out.append("")
+    invalid = bool(bad or nohash)
     names = set()
     for p, o in used:
         for t in (1, n):
@@ -74,7 +88,14 @@ def main(path, n):
             rowsout.append((b, f"| {k} | {a:.0f} | {b:.0f} | {sp:.2f} | {s:.2f} | {100 * b / tn:.1f} % |"))
     for _, l in sorted(rowsout, reverse=True):
         out.append(l)
+    missing = [k for k in TOP if not any(k in r["phases_ms"] for p, o in used for t in (1, n) for r in groups[(p, o, t)])]
+    if missing:
+        out.append("")
+        out.append("missing top-level phases in all rows: " + ", ".join(missing))
+        invalid = True
     print("\n".join(out))
+    if invalid:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
