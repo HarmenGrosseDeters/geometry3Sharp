@@ -203,3 +203,18 @@ Measured on the same 2-vCPU Intel Xeon @ 2.30 GHz Ubuntu 24.04 cloud VM (`Releas
 | `409635.stl` | 3830 | 1772 | 866242 | `Success` | 13247 (22/1593/11479) | 8420 | clean | `7.11E-15` | 0/60 | |
 | `90277.stl` | 3916 | 1842 | 895792 | `BudgetExceeded` | 10753 (40/1513/0) | 0 | - | `0.00E+00` | 0/0 | tree leaf batch union `4604 > 4208` |
 
+### Step A Performance Package — Interleaved 60-Model A/B (`70bb1cce` vs `Step A`)
+
+Measured interleaved (alternating `base → Step A` / `Step A → base`, isolated `AssemblyLoadContext`s, 2-vCPU Intel Xeon @ 2.30 GHz Ubuntu 24.04 VM, `Release`, `net10.0`, exact library defaults `MaxArrangementPieces = 900000`, `MaxPatchHulls = 3000`, `UnionMode = Auto`). Pre-registered on `#3130` (kill rule: median total reduction `< 15 %` → stop).
+
+- **Changes:** `ExactMeshBoolean.CertifiedInputs` on internal tree union nodes with `Status == Success && RoundingClean == true` (never raw rounded patch hulls or `G0`) + deterministic `gParallel.ForRange` on `patch_hulls` and tree union levels (`gParallel.SerialOnThisThread = true` per worker, canonical-order serial reduction of counts, errors, `MaxInputSumRoundingError`, `ExactOrient3dCalls`, rounding stats, and `MaxArrangementPieces` budgets).
+- **Procedural canaries (ref):** `3/3` `BitId = True`, `Ser == Par = True`, `2^-6/2^6` `True`, `NotCleanReason = ''`, `RoundingClean = True`, exact volumes `True` (`cube+cube`: `1 → 1 ms`; `lshape+cube`: `44 → 43 ms`, `-2.3%`; `sphere300+cube`: `1,691 → 994 ms`, **`-41.2%`**).
+- **60 held-out models (`30` `H1` `1k–6k` + `30` `H2` `2k–4k` stress):**
+  - **Paired `Success`:** `48/48`, **`48/48` bit-identical to `base` (`70bb1cce`)**, `max |V_A - V_base|/V_base = 0.00E+00`, `max SupErr = 2.80E-14`.
+  - **Cleanliness:** `48/48` clean by `MeshRobustRepair.NotCleanReason(result, true) == ""`; `RoundingClean == true`: `48/48` (`base`) and `48/48` (`Step A`).
+  - **`BudgetExceeded`:** `12/12` matched identically with identical cumulative piece counts (`0` new failures, `0` `> 20 s` runs).
+  - **Timing:** median total `9,105.5 ms` (`base`) → `6,475.5 ms` (`Step A`); **`1 - med(A)/med(base) = 28.9%`**; median per-model `1 - A/base =` **`28.3%`** (min **`20.9%`** on `133992.stl`, max **`35.9%`** on `827640.stl`); max total `16,127 → 12,763 ms`. Known-gain `196208.stl`: `12,409 → 8,587 ms` (`-30.8%`).
+  - **Spot checks on real models (`1275115.stl`, `343533.stl`, `196208.stl`):** `serial == parallel` `3/3`, `2^10` bit-identity `3/3`.
+- **Verdict:** **PASS** (clears the `15 %` kill bar by `+13.3–13.9 pp` even on 2 vCPUs).
+
+
