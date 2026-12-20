@@ -379,6 +379,13 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(QuadRemeshStatus.Success, qr.Compute());
             Assert.Null(qr.Result);
             Assert.False(qr.TMeshUsed);
+
+            // a closed input whose candidate is built and then rejected (an impossible Hausdorff bound) must not leave the candidate behind
+            DMesh3 g2 = MakeGenus2Block();
+            var rej = new QuadRemesher(g2) { TargetEdgeLength = 0.08 * g2.GetBounds().DiagonalLength, TMeshBiMdf = TMeshBiMdfMode.Only, TMeshMaxHausdorffFactor = 1e-9 };
+            Assert.NotEqual(QuadRemeshStatus.Success, rej.Compute());
+            Assert.Null(rej.Result);
+            Assert.False(rej.TMeshUsed);
         }
     }
 }
