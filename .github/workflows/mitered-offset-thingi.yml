@@ -169,7 +169,7 @@ jobs:
         run: |
           EXTRA=""
           [ "$REPAIR_FIRST" = "true" ] && EXTRA="--repair-first"
-          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra "$EXTRA"
+          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra="$EXTRA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -87,6 +87,39 @@ class Summary(unittest.TestCase):
         self.assertIn("| master | 3 | 1 | 2 | 66.7 |", s)
         self.assertIn("| 1 | Outward | 0.02 | 1/3 | 2/3 |", s)        # B, master (columns sorted by name)
 
+    def test_repair_failed_counted_as_refused(self):
+        rows = [
+            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "canonical": True, "variant": "master", "perm": 0},
+            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "repair-failed", "rep_repair_ms": 22000, "error": "repair failed", "canonical": True, "variant": "master", "perm": 0},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "o.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("| Outward | 0.02 | 2 | 1 | 0 | 0 | 1 | 0 | 0.0 | 50.0 | 0.0 |", s)
+        self.assertIn("| Outward | 0.02 | 50.0 | 1 | 10 | 2 | 0 | 0 |", s)
+        self.assertNotIn("unknown verdict", s)
+        self.assertIn("| 2 | 100 | Outward | 0.02 | repair-failed |  | 22000 |", s)
+
+    def test_extra_bare_flag_parses(self):
+        seen = []
+        orig_run = t.run
+        orig_argv = sys.argv
+        try:
+            t.run = lambda cases, d, out, timeout, tool, extra_args=(): seen.append(list(extra_args))
+            sys.argv = ["thingi_offset.py", "run", "c.jsonl", "d", "o.jsonl", "--extra=--repair-first"]
+            t.main()
+            sys.argv = ["thingi_offset.py", "run", "c.jsonl", "d", "o.jsonl", "--extra="]
+            t.main()
+        finally:
+            t.run = orig_run
+            sys.argv = orig_argv
+        self.assertEqual(seen, [["--repair-first"], []])
+
 class Log(unittest.TestCase):
     def test_rows_are_read_from_a_job_log(self):
         with tempfile.TemporaryDirectory() as d:
