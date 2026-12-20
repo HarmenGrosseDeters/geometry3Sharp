@@ -29,7 +29,7 @@ namespace g3cli
                     "read/format/argument/write/cancellation errors return their normal error codes.",
             };
             c.Params.Add(Input());
-            c.Params.Add(new Param("output", ParamType.String, "optional repaired mesh output path (not written if repair fails or repair_mode='none')"));
+            c.Params.Add(new Param("output", ParamType.String, "optional repaired mesh output path (not written if repair fails, is cancelled, or repair_mode='none')"));
             c.Params.Add(new Param("report", ParamType.String, "optional path to write qa_report.json"));
             c.Params.Add(new Param("repair_mode", ParamType.String, "repair pipeline: robust (MeshRobustRepair), auto (MeshAutoRepair), or none (check only)") {
                 Default = "robust", Enum = new[] { "robust", "auto", "none" }
@@ -47,7 +47,7 @@ namespace g3cli
             c.Params.Add(SelfIntersections());
             c.Params.Add(new Param("max_failures", ParamType.Integer, "maximum items listed per failure list (counts remain exact), 0..10000") { Default = 100 });
             c.Params.Add(new Param("max_deviation_ratio", ParamType.Number, "pass-line ceiling on max_absolute_deviation / input_diagonal") { Default = 0.02 });
-            c.Params.Add(new Param("max_volume_delta_ratio", ParamType.Number, "pass-line ceiling on |volume_delta| / |input_volume| (or 1 - volume_iou when input is not reliably oriented/closed)") { Default = 0.05 });
+            c.Params.Add(new Param("max_volume_delta_ratio", ParamType.Number, "pass-line ceiling on |volume_delta| / |input_volume| (or 1 - volume_iou under winding_iou_only; values > 1.0 always pass winding_iou_only)") { Default = 0.05 });
             c.Params.Add(new Param("volume_iou_samples", ParamType.Integer, "deterministic sample count for MeshRepairMetrics.VolumeIoU, 100..20000000") { Default = 100000 });
             c.Params.Add(Binary());
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "cooperative timeout in milliseconds (0 = no per-call limit)") { Default = 0 });
@@ -93,9 +93,10 @@ namespace g3cli
             DMesh3 input = MeshFiles.Read(inputPath, warnings);
             args.Cancellation.ThrowIfCancellationRequested();
 
-            JsonObject preCheck = MeshReport.Metrics(input, selfInt);
-            AxisAlignedBox3d inputBounds = input.TriangleCount > 0 ? input.GetBounds() : AxisAlignedBox3d.Zero;
+            // Use triangle-referenced bounds so unused far vertices do not skew diagonal ratios or degenerate thresholds.
+            AxisAlignedBox3d inputBounds = input.TriangleCount > 0 ? MeshRepairMetrics.TriangleBounds(input) : AxisAlignedBox3d.Zero;
             double inputDiag = inputBounds.DiagonalLength;
+            JsonObject preCheck = BuildQaMeshMetrics(input, inputBounds, selfInt, out List<Index2i> preSelfIntPairs);
             bool preClosed = preCheck["closed"]?.GetValue<bool>() ?? false;
             int preInconsistent = preCheck["inconsistent_orientation_edges"]?.GetValue<int>() ?? 0;
             int preInverted = preCheck["inverted_components"]?.GetValue<int>() ?? 0;
@@ -125,12 +126,16 @@ namespace g3cli
                 repairActions["result_reason"] = null;
                 repairActions["result_code"] = null;
             } else if (repairMode == "auto") {
-                var autoRepair = new MeshAutoRepair(new DMesh3(input));
+                var autoRepair = new MeshAutoRepair(new DMesh3(input)) {
+                    Progress = new ProgressCancel(() => args.Cancellation.IsCancellationRequested),
+                };
                 repairSucceeded = autoRepair.Apply();
-                args.Cancellation.ThrowIfCancellationRequested();
+                if (args.Cancellation.IsCancellationRequested)
+                    throw new OperationCanceledException();
                 result = repairSucceeded && autoRepair.Mesh != null && autoRepair.Mesh.TriangleCount > 0 ? autoRepair.Mesh : null;
+                repairSucceeded = repairSucceeded && result != null;
                 resultReason = repairSucceeded ? null : "auto repair failed";
-                repairActions["succeeded"] = repairSucceeded && result != null;
+                repairActions["succeeded"] = repairSucceeded;
                 repairActions["result_path"] = result != null ? "Repair" : "None";
                 repairActions["actions"] = repairSucceeded ? new JsonArray("auto_repair") : new JsonArray();
                 repairActions["effective_repair_tolerance"] = MeshReport.Num(autoRepair.EffectiveRepairTolerance);
@@ -152,9 +157,13 @@ namespace g3cli
                 if (args.Cancellation.IsCancellationRequested)
                     throw new OperationCanceledException();
 
-                result = repair.Mesh != null && repair.Mesh.TriangleCount > 0 ? repair.Mesh : null;
+                // Never treat a refused repair's un-repaired input copy or rejected candidate as a repaired output.
+                result = repairSucceeded && repair.Mesh != null && repair.Mesh.TriangleCount > 0 ? repair.Mesh : null;
+                repairSucceeded = repairSucceeded && result != null;
                 identicalToInput = repairSucceeded && repair.ResultPath == MeshRobustRepair.ResultPaths.PassThrough;
-                resultReason = string.IsNullOrEmpty(repair.ResultReason) ? null : repair.ResultReason;
+                resultReason = string.IsNullOrEmpty(repair.ResultReason)
+                    ? (repairSucceeded ? null : "repair returned no valid mesh")
+                    : repair.ResultReason;
 
                 var actions = new JsonArray();
                 if (repair.PassedThroughTriangles > 0) actions.Add("pass_through");
@@ -205,13 +214,23 @@ namespace g3cli
                 repairActions["phase_milliseconds"] = phases;
             }
 
-            if (outputPath != null && repairSucceeded && result != null) {
-                MeshFiles.Write(outputPath, result, binary, warnings: warnings);
-            }
-
             args.Cancellation.ThrowIfCancellationRequested();
 
-            JsonObject postCheck = result != null ? MeshReport.Metrics(result, selfInt) : null;
+            JsonObject postCheck;
+            List<Index2i> postSelfIntPairs;
+            AxisAlignedBox3d postBounds = AxisAlignedBox3d.Zero;
+            if (result == null) {
+                postCheck = null;
+                postSelfIntPairs = null;
+            } else if (identicalToInput) {
+                postCheck = (JsonObject)preCheck.DeepClone();
+                postSelfIntPairs = preSelfIntPairs;
+                postBounds = inputBounds;
+            } else {
+                postBounds = result.TriangleCount > 0 ? MeshRepairMetrics.TriangleBounds(result) : AxisAlignedBox3d.Zero;
+                postCheck = BuildQaMeshMetrics(result, postBounds, selfInt, out postSelfIntPairs);
+            }
+
             bool postClean = postCheck != null && (postCheck["clean"]?.GetValue<bool>() ?? false);
             bool postClosed = postCheck != null && (postCheck["closed"]?.GetValue<bool>() ?? false);
             int postInconsistent = postCheck?["inconsistent_orientation_edges"]?.GetValue<int>() ?? 0;
@@ -221,27 +240,42 @@ namespace g3cli
             double outputVolume = postCheck != null && postCheck["volume"] is JsonValue ov ? ov.GetValue<double>() : double.NaN;
 
             // Mandatory field 1: signed_deviation
-            double[] vertexDeviation = null;
+            double devThresholdAbs = inputDiag > 0 && double.IsFinite(inputDiag) ? maxDevRatio * inputDiag : double.NaN;
             JsonObject signedDev = ComputeQaSignedDeviation(
-                input, result, inputDiag, identicalToInput, devSign, certifiedDev, certTol, maxDevRatio,
-                args.Cancellation, out bool devAvailable, out bool devWithin, out vertexDeviation);
+                input, result, inputDiag, identicalToInput, devSign, certifiedDev, certTol, maxDevRatio, devThresholdAbs,
+                args.Cancellation, out bool devAvailable, out bool devWithin,
+                out double[] vertexDeviation, out double[] triDevUpper);
 
             args.Cancellation.ThrowIfCancellationRequested();
 
             // Mandatory field 2: volume_delta
+            bool isKnownValidSolidPassThrough = identicalToInput
+                && (repairMode == "robust" || (inputOrientReliable && double.IsFinite(inputVolume) && Math.Abs(inputVolume) > 0));
             JsonObject volumeDelta = ComputeQaVolumeDelta(
-                input, result, identicalToInput, inputVolume, outputVolume, preClosed, postClosed,
+                input, result, isKnownValidSolidPassThrough, inputVolume, outputVolume, preClosed, postClosed,
                 inputOrientReliable, outputOrientReliable, volIoUSamples, maxVolDeltaRatio,
                 out bool volAvailable, out bool volWithin);
 
+            args.Cancellation.ThrowIfCancellationRequested();
+
             // Failing components and faces
             DMesh3 failureTarget = result != null ? result : input;
+            AxisAlignedBox3d failureBounds = result != null ? postBounds : inputBounds;
+            List<Index2i> failureSelfIntPairs = result != null ? postSelfIntPairs : preSelfIntPairs;
             string failureTargetName = result != null ? (repairMode == "none" ? "pre_check" : "post_check") : "pre_check";
-            double devThresholdAbs = inputDiag > 0 ? maxDevRatio * inputDiag : double.NaN;
             JsonObject failures = CollectQaFailures(
-                failureTarget, failureTargetName, selfInt, maxFailures,
-                result != null && !identicalToInput ? vertexDeviation : null, devThresholdAbs,
+                failureTarget, failureBounds, failureTargetName, selfInt, failureSelfIntPairs, maxFailures,
+                result != null && !identicalToInput ? vertexDeviation : null,
+                result != null && !identicalToInput ? triDevUpper : null,
+                devThresholdAbs,
                 out int totalFailingComponents, out int totalFailingFaces);
+
+            args.Cancellation.ThrowIfCancellationRequested();
+
+            // Write optional --output only after all computations and cancellation checkpoints complete.
+            if (outputPath != null && repairSucceeded && result != null) {
+                MeshFiles.Write(outputPath, result, binary, warnings: warnings);
+            }
 
             // Verdict per pre-registered pass line (#3125)
             var verdictReasons = new List<string>();
@@ -303,24 +337,123 @@ namespace g3cli
             return o;
         }
 
-        static JsonObject ZeroStatsReport(int count, double totalArea)
+        static JsonObject BuildQaMeshMetrics(DMesh3 mesh, AxisAlignedBox3d triBounds, bool checkSelfIntersections, out List<Index2i> selfIntPairs)
+        {
+            JsonObject o = MeshReport.Metrics(mesh, selfIntersections: false);
+            double diag = triBounds.DiagonalLength;
+            int degenerate = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                if (IsQaDegenerateTriangle(mesh, tid, triBounds))
+                    degenerate++;
+            }
+            o["degenerate_triangles"] = degenerate;
+            o["bounds"] = new JsonObject() {
+                ["min"] = MeshReport.Vec(triBounds.Min),
+                ["max"] = MeshReport.Vec(triBounds.Max),
+                ["size"] = MeshReport.Vec(triBounds.Diagonal),
+                ["diagonal"] = MeshReport.Num(diag),
+            };
+
+            bool closed = o["closed"]?.GetValue<bool>() ?? false;
+            int bowties = o["bowtie_vertices"]?.GetValue<int>() ?? 0;
+            int inconsistent = o["inconsistent_orientation_edges"]?.GetValue<int>() ?? 0;
+            int inverted = o["inverted_components"]?.GetValue<int>() ?? 0;
+
+            selfIntPairs = checkSelfIntersections && mesh.TriangleCount > 0
+                ? MeshRepairMetrics.SelfIntersectionPairs(mesh)
+                : null;
+            int? selfInt = selfIntPairs?.Count;
+            o["self_intersections"] = selfInt;
+
+            var defects = mesh.TriangleCount == 0 ? MeshRobustRepair.Defects.Empty : MeshRobustRepair.Defects.None;
+            if (mesh.TriangleCount > 0) {
+                if (!closed) defects |= MeshRobustRepair.Defects.NotClosed;
+                if (bowties > 0) defects |= MeshRobustRepair.Defects.Bowties;
+                if (degenerate > 0) defects |= MeshRobustRepair.Defects.DegenerateTriangles;
+                if (inconsistent > 0) defects |= MeshRobustRepair.Defects.InconsistentOrientation;
+                if (inverted > 0) defects |= MeshRobustRepair.Defects.InsideOutComponents;
+                if ((selfInt ?? 0) > 0) defects |= MeshRobustRepair.Defects.SelfIntersections;
+            }
+            o["clean"] = defects == MeshRobustRepair.Defects.None && selfInt.HasValue;
+            o["not_clean_reason"] = defects == MeshRobustRepair.Defects.None
+                ? (selfInt.HasValue ? null : "self-intersections not checked")
+                : MeshRobustRepair.DescribeDefects(FirstDefectBit(defects));
+            o["not_clean_reasons"] = defects == MeshRobustRepair.Defects.None ? null : MeshRobustRepair.DescribeDefects(defects);
+            return o;
+        }
+
+        static bool IsQaDegenerateTriangle(DMesh3 mesh, int tid, AxisAlignedBox3d bounds)
+        {
+            double diag = bounds.DiagonalLength;
+            if (double.IsFinite(diag) && diag > 1e-100 && diag < 1e140) {
+                double area = mesh.GetTriArea(tid);
+                if (!double.IsFinite(area))
+                    return true;
+                double areaEps = 1e-12 * diag * diag;
+                return area < areaEps;
+            }
+
+            // Power-of-two scaling avoids overflow/underflow of diag*diag and triangle areas at extreme coordinates.
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d v0 = mesh.GetVertex(t.a);
+            Vector3d v1 = mesh.GetVertex(t.b);
+            Vector3d v2 = mesh.GetVertex(t.c);
+            if (!double.IsFinite(v0.x) || !double.IsFinite(v0.y) || !double.IsFinite(v0.z)
+                || !double.IsFinite(v1.x) || !double.IsFinite(v1.y) || !double.IsFinite(v1.z)
+                || !double.IsFinite(v2.x) || !double.IsFinite(v2.y) || !double.IsFinite(v2.z))
+                return true;
+
+            double maxSpan = Math.Max(bounds.Width, Math.Max(bounds.Height, bounds.Depth));
+            if (!double.IsFinite(maxSpan) || maxSpan == 0.0) {
+                double sSpan = Math.Max(
+                    Math.Max(Math.Abs(bounds.Max.x * 0.5 - bounds.Min.x * 0.5), Math.Abs(bounds.Max.y * 0.5 - bounds.Min.y * 0.5)),
+                    Math.Abs(bounds.Max.z * 0.5 - bounds.Min.z * 0.5));
+                if (sSpan == 0.0)
+                    return true;
+                maxSpan = sSpan;
+            }
+            int exp = Math.ILogB(maxSpan);
+            double invScale = Math.ScaleB(1.0, -exp);
+            Vector3d e1 = (v1 * invScale) - (v0 * invScale);
+            Vector3d e2 = (v2 * invScale) - (v0 * invScale);
+            double scaledArea = 0.5 * e1.Cross(e2).Length;
+            if (!double.IsFinite(scaledArea))
+                return true;
+            Vector3d scaledDiag = (bounds.Max * invScale) - (bounds.Min * invScale);
+            double scaledDiagSq = scaledDiag.LengthSquared;
+            return scaledArea < 1e-12 * scaledDiagSq;
+        }
+
+        static JsonObject ZeroStatsReport(int count, double totalWeight)
         {
             return new JsonObject() {
                 ["count"] = count,
-                ["total_weight"] = MeshReport.Num(totalArea),
+                ["total_weight"] = MeshReport.Num(totalWeight),
                 ["min"] = 0.0, ["max"] = 0.0, ["mean"] = 0.0, ["std_dev"] = 0.0, ["rms"] = 0.0,
                 ["mean_absolute"] = 0.0, ["max_absolute"] = 0.0, ["median"] = 0.0,
                 ["absolute_p90"] = 0.0, ["absolute_p95"] = 0.0, ["absolute_p99"] = 0.0,
             };
         }
 
+        static int CountUsedVertices(DMesh3 mesh)
+        {
+            int count = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if (mesh.GetVtxEdgeCount(vid) > 0)
+                    count++;
+            }
+            return count;
+        }
+
         static JsonObject ComputeQaSignedDeviation(
             DMesh3 input, DMesh3 result, double inputDiag, bool identicalToInput,
-            MeshDeviation.Signs sign, bool certified, double certTol, double maxDevRatio,
+            MeshDeviation.Signs sign, bool certified, double certTol, double maxDevRatio, double devThresholdAbs,
             System.Threading.CancellationToken cancel,
-            out bool available, out bool withinThreshold, out double[] vertexDeviation)
+            out bool available, out bool withinThreshold,
+            out double[] vertexDeviation, out double[] triDevUpper)
         {
             vertexDeviation = null;
+            triDevUpper = null;
             bool isSigned = sign != MeshDeviation.Signs.Unsigned;
             string signName = ToSnake(sign.ToString());
 
@@ -344,7 +477,7 @@ namespace g3cli
 
             if (identicalToInput) {
                 double area = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).y;
-                int nv = input.VertexCount;
+                int nv = CountUsedVertices(input);
                 available = true;
                 withinThreshold = true;
                 return new JsonObject() {
@@ -391,19 +524,34 @@ namespace g3cli
             }
 
             vertexDeviation = dev.VertexDeviation;
-            double maxDev = certified && double.IsFinite(dev.HausdorffUpperBound)
-                ? dev.HausdorffUpperBound
-                : dev.Statistics.MaxAbsolute;
-            double maxRatio = inputDiag > 0 && double.IsFinite(maxDev)
+            // When certified bounds are requested, never silently fall back to vertex-only MaxAbsolute on non-finite bounds.
+            double maxDev = certified ? dev.HausdorffUpperBound : dev.Statistics.MaxAbsolute;
+            double maxRatio = inputDiag > 0 && double.IsFinite(inputDiag) && double.IsFinite(maxDev)
                 ? maxDev / inputDiag
                 : (maxDev == 0 ? 0.0 : double.NaN);
 
             available = double.IsFinite(maxDev) && double.IsFinite(maxRatio);
             withinThreshold = available && maxRatio <= maxDevRatio;
 
+            // Lazily compute certified per-triangle upper bounds only when certified Hausdorff exceeds the threshold.
+            if (certified && double.IsFinite(maxDev) && double.IsFinite(devThresholdAbs) && maxDev > devThresholdAbs) {
+                var triDev = new MeshDeviation(result, input) {
+                    Sign = MeshDeviation.Signs.Unsigned,
+                    ComputeCertifiedBound = false,
+                    ComputeTriangleBounds = true,
+                    CertifiedTolerance = certTol,
+                    ReferenceSpatial = dev.ReferenceSpatial,
+                    CancelF = () => cancel.IsCancellationRequested,
+                };
+                if (triDev.Compute())
+                    triDevUpper = triDev.TriangleDeviationUpper;
+                if (cancel.IsCancellationRequested)
+                    throw new OperationCanceledException();
+            }
+
             return new JsonObject() {
                 ["available"] = available,
-                ["unavailable_reason"] = available ? null : "non-finite deviation or zero input diagonal",
+                ["unavailable_reason"] = available ? null : "non-finite certified bound, deviation, or invalid input diagonal",
                 ["signed"] = isSigned,
                 ["sign_method"] = signName,
                 ["area_weighted"] = StatsReport(dev.Statistics),
@@ -417,7 +565,7 @@ namespace g3cli
         }
 
         static JsonObject ComputeQaVolumeDelta(
-            DMesh3 input, DMesh3 result, bool identicalToInput,
+            DMesh3 input, DMesh3 result, bool shortCircuitSolidIoU,
             double inputVolume, double outputVolume, bool inputClosed, bool outputClosed,
             bool inputOrientReliable, bool outputOrientReliable, int volIoUSamples, double maxVolDeltaRatio,
             out bool available, out bool withinThreshold)
@@ -450,7 +598,7 @@ namespace g3cli
                 : double.NaN;
 
             double iou, missing, extra;
-            if (identicalToInput) {
+            if (shortCircuitSolidIoU) {
                 iou = 1.0; missing = 0.0; extra = 0.0;
             } else {
                 iou = MeshRepairMetrics.VolumeIoU(input, result, out missing, out extra, volIoUSamples, seed: 1);
@@ -458,7 +606,7 @@ namespace g3cli
 
             string basis;
             string reason = null;
-            if (inputOrientReliable && outputClosed && double.IsFinite(relDelta)) {
+            if (inputOrientReliable && outputOrientReliable && double.IsFinite(relDelta)) {
                 basis = "closed_signed_volume";
                 available = true;
                 withinThreshold = relDelta <= maxVolDeltaRatio;
@@ -491,8 +639,9 @@ namespace g3cli
         }
 
         static JsonObject CollectQaFailures(
-            DMesh3 mesh, string targetName, bool checkSelfIntersections, int maxFailures,
-            double[] vertexDeviation, double devThresholdAbs,
+            DMesh3 mesh, AxisAlignedBox3d triBounds, string targetName, bool checkSelfIntersections,
+            List<Index2i> precomputedSelfIntPairs, int maxFailures,
+            double[] vertexDeviation, double[] triDevUpper, double devThresholdAbs,
             out int totalFailingComponents, out int totalFailingFaces)
         {
             var comps = new MeshConnectedComponents(mesh);
@@ -524,13 +673,10 @@ namespace g3cli
                     bowtieFaces.Add(tid);
             }
 
-            AxisAlignedBox3d bounds = mesh.TriangleCount > 0 ? mesh.GetBounds() : AxisAlignedBox3d.Zero;
-            double diag = bounds.DiagonalLength;
-            double areaEps = 1e-12 * diag * diag;
             var degenFaces = new SortedSet<int>();
             var degenPerComp = new int[numComps];
             foreach (int tid in mesh.TriangleIndices()) {
-                if (mesh.GetTriArea(tid) < areaEps) {
+                if (IsQaDegenerateTriangle(mesh, tid, triBounds)) {
                     degenFaces.Add(tid);
                     if (triToComp.TryGetValue(tid, out int ci))
                         degenPerComp[ci]++;
@@ -569,9 +715,10 @@ namespace g3cli
                 }
             }
 
-            List<Index2i> selfIntPairs = checkSelfIntersections && mesh.TriangleCount > 0
-                ? MeshRepairMetrics.SelfIntersectionPairs(mesh)
-                : new List<Index2i>();
+            List<Index2i> selfIntPairs = precomputedSelfIntPairs
+                ?? (checkSelfIntersections && mesh.TriangleCount > 0
+                    ? MeshRepairMetrics.SelfIntersectionPairs(mesh)
+                    : new List<Index2i>());
             var selfIntFaces = new SortedSet<int>();
             var selfIntPerComp = new int[numComps];
             foreach (Index2i pair in selfIntPairs) {
@@ -585,15 +732,28 @@ namespace g3cli
 
             var highDevFaces = new SortedSet<int>();
             var highDevPerComp = new int[numComps];
-            if (vertexDeviation != null && double.IsFinite(devThresholdAbs)) {
-                foreach (int tid in mesh.TriangleIndices()) {
-                    Index3i tri = mesh.GetTriangle(tid);
-                    if (ExceedsThreshold(vertexDeviation, tri.a, devThresholdAbs)
-                        || ExceedsThreshold(vertexDeviation, tri.b, devThresholdAbs)
-                        || ExceedsThreshold(vertexDeviation, tri.c, devThresholdAbs)) {
-                        highDevFaces.Add(tid);
-                        if (triToComp.TryGetValue(tid, out int ci))
-                            highDevPerComp[ci]++;
+            if (double.IsFinite(devThresholdAbs)) {
+                if (triDevUpper != null) {
+                    foreach (int tid in mesh.TriangleIndices()) {
+                        if (tid >= 0 && tid < triDevUpper.Length) {
+                            double hi = triDevUpper[tid];
+                            if (!double.IsFinite(hi) || hi > devThresholdAbs) {
+                                highDevFaces.Add(tid);
+                                if (triToComp.TryGetValue(tid, out int ci))
+                                    highDevPerComp[ci]++;
+                            }
+                        }
+                    }
+                } else if (vertexDeviation != null) {
+                    foreach (int tid in mesh.TriangleIndices()) {
+                        Index3i tri = mesh.GetTriangle(tid);
+                        if (ExceedsThreshold(vertexDeviation, tri.a, devThresholdAbs)
+                            || ExceedsThreshold(vertexDeviation, tri.b, devThresholdAbs)
+                            || ExceedsThreshold(vertexDeviation, tri.c, devThresholdAbs)) {
+                            highDevFaces.Add(tid);
+                            if (triToComp.TryGetValue(tid, out int ci))
+                                highDevPerComp[ci]++;
+                        }
                     }
                 }
             }
@@ -648,7 +808,8 @@ namespace g3cli
                     cBounds.Contain(mesh.GetVertex(t.c));
                 }
                 bool cClosed = boundaryEdgesPerComp[ci] == 0;
-                double cVol = cClosed ? MeshMeasurements.VolumeArea(mesh, tris, mesh.GetVertex).x : double.NaN;
+                Vector3d center = cBounds.Center;
+                double cVol = cClosed ? MeshMeasurements.VolumeArea(mesh, tris, vid => mesh.GetVertex(vid) - center).x : double.NaN;
                 failingFacesByComp.TryGetValue(ci, out SortedSet<int> cFaces);
                 int sampleCap = Math.Min(maxFailures, 20);
                 var sampleFaceIds = cFaces != null ? CappedIntArray(cFaces, sampleCap) : new JsonArray();
@@ -750,7 +911,7 @@ namespace g3cli
             if (vid < 0 || vid >= values.Length)
                 return false;
             double v = values[vid];
-            return double.IsFinite(v) && Math.Abs(v) > threshold;
+            return !double.IsFinite(v) || Math.Abs(v) > threshold;
         }
 
         static JsonArray CappedIntArray(IEnumerable<int> ids, int cap)
@@ -785,7 +946,12 @@ namespace g3cli
                 throw new CommandException(ResultCodes.InvalidArguments, "'report' must be a non-empty path");
             if (Directory.Exists(path))
                 throw new CommandException(ResultCodes.WriteError, $"cannot write report '{path}': path is a directory");
-            string dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            string dir;
+            try {
+                dir = Path.GetDirectoryName(Path.GetFullPath(path));
+            } catch (Exception e) {
+                throw new CommandException(ResultCodes.WriteError, $"cannot write report '{path}': {e.Message}");
+            }
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                 throw new CommandException(ResultCodes.WriteError, $"cannot write report '{path}': directory does not exist");
         }

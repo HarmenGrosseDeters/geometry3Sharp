@@ -29,8 +29,8 @@ g3cli qa scan.obj --repair-mode none --max-failures 50
 ```
 
 - **Mandatory report fields:** `pre_check`, `post_check`, `repair_actions`, `signed_deviation` (`MeshDeviation` + optional certified `MeshHausdorffDistance`), `volume_delta` (closed signed volume delta + `MeshRepairMetrics.VolumeIoU` missing/extra), and `failures` (exact counts and capped ID lists of failing components and faces: boundary, bowtie, degenerate, inconsistent orientation, inverted components, exact self-intersection pairs, and high-deviation faces).
-- **Verdict semantics:** `pass`, `fail`, or `refused` (when `MeshRobustRepair.Apply()` returns `false`). A `fail` or `refused` verdict still returns `code: "ok"` (exit `0`, MCP `isError: false`) so callers receive the diagnostic report; read/format/argument/write/cancellation errors return their standard error codes.
-- **Default pass line:** `max_deviation_ratio = 0.02` (fraction of input diagonal), `max_volume_delta_ratio = 0.05` (relative closed volume delta, or `1 - volume_iou` when the input is not a reliably oriented closed solid), `min_volume_iou = 0.99`, `deviation_sign = winding_number`, `certified_deviation = true`, `self_intersections = true`.
+- **Verdict semantics:** `pass`, `fail`, or `refused` (when `MeshRobustRepair.Apply()` or `MeshAutoRepair.Apply()` returns `false`, or yields an empty mesh). A `fail` or `refused` verdict still returns `code: "ok"` (exit `0`, MCP `isError: false`) so callers receive the diagnostic report; read/format/argument/write/cancellation errors return their standard error codes.
+- **Default pass line:** `max_deviation_ratio = 0.02` (fraction of input diagonal), `max_volume_delta_ratio = 0.05` (relative closed volume delta, or `1 - volume_iou` when the input or output is not a reliably oriented, self-intersection-free closed solid; values `> 1.0` always pass `winding_iou_only`), `min_volume_iou = 0.99`, `deviation_sign = winding_number`, `certified_deviation = true`, `self_intersections = true`.
 
 ---
 
