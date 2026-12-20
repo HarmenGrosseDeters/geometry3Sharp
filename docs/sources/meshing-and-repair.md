@@ -579,6 +579,18 @@ Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.
 | Background / secondary-cited scale-axis & GPU shrinking context (not read in full) | J. Giesen, B. Miklos, M. Pauly, C. Wormser, *The Scale Axis Transform*, SGP 2009, and B. Miklos, J. Giesen, M. Pauly, *Discrete Scale Axis Representations for 3D Geometry*, ACM TOG 2010 (`s = 1.15` Scale Axis in `MedialGraph.cs`, verified via full secondary texts in §3); A. C. Jalba, J. Kustra, A. C. Telea, *Surface and curve skeletonization of large 3D models on the GPU*, IEEE TPAMI 35(6), 2013; R. Peters, *Geographical point cloud modelling with the 3D medial axis transform*, PhD thesis, TU Delft, 2018 (`ShrinkingBallMedial.cs` background context only) |
 | Round 4 real-scan reference smoothing & dataset | G. Taubin, *A signal processing approach to fair surface design*, ACM SIGGRAPH 1995, 351-358 (volume-preserving $\lambda\mid\mu$ smoothing used for `smooth_ref` in `Round4RealScanRunner.cs`, own code); Google Scanned Objects real physical 3D scan dataset (L. Downs et al., ICRA 2022, CC-BY 4.0; also listed in [tools-and-verification.md](tools-and-verification.md), fetched externally via `fetch_gso_scans.py`, no mesh files committed) |
 
+## Approximate convex decomposition (`MeshConvexDecomposition`, issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084))
+
+Implemented from published papers only; **no external code read or ported**. Reuses `g3.ConvexHull3` (`#3081`), `ExactMeshBoolean`, `MeshRobustRepair`, and `MeshHausdorffDistance` (with dedicated Option 1B `ExactPlaneCut`).
+
+| Part | Source |
+|---|---|
+| Collision-aware concavity `max(H_b, k * R_v)`, MCTS look-ahead cutting-plane search (Algorithm 2), ternary plane refinement, and greedy hull merging | X. Wei, M. Liu, Z. Ling, H. Su, *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD), ACM TOG 41(4), SIGGRAPH 2022, arXiv:2205.02961 |
+| Axis-aligned hierarchical plane decomposition baseline and vertex-capped bounding hull concept | K. Mamou, E. Lengyel, A. Peters, *Volumetric Hierarchical Approximate Convex Decomposition* (V-HACD), Game Engine Gems 3, 2016 |
+| Concave-edge cutting-plane proposals for ACD | D. Thul, S. Ladický, M. Pollefeys, *Approximate Convex Decomposition and Transfer for Animated Meshes*, ACM TOG 37(6), 2018 |
+| Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
+| Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |
+
 ## Volumetric mesh untangling and hexahedral quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
 
 | Component | Source |
