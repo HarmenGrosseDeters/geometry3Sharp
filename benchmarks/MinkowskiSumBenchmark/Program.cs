@@ -25,6 +25,9 @@ namespace MinkowskiSumBenchmark
             public bool RepairOpen = false;
             public int Pow2Checks = 3;
             public bool CanariesOnly = false;
+            public bool UseDefaults = false;
+            public int? MaxPatchHulls = null;
+            public long? MaxArrangementPieces = null;
         }
 
         sealed class RunResult
@@ -50,6 +53,7 @@ namespace MinkowskiSumBenchmark
             public bool ExactInputs;
             public bool SingleExact;
             public string PathName;
+            public string Error = "";
         }
 
         static int Main(string[] args)
@@ -57,7 +61,10 @@ namespace MinkowskiSumBenchmark
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
             Options opt = ParseArgs(args);
 
-            Console.WriteLine($"# MinkowskiSumBenchmark (tool={opt.Tool}, scale={opt.Scale}, mode={opt.Mode}, maxTris={opt.MaxTris}, timeoutSec={opt.TimeoutSec}, repairOpen={opt.RepairOpen})");
+            var probeDefaults = new ExactMeshMinkowskiSum(null, null);
+            int effPatchCap = opt.MaxPatchHulls ?? (opt.UseDefaults ? probeDefaults.MaxPatchHulls : 20000);
+            long effPieceCap = opt.MaxArrangementPieces ?? (opt.UseDefaults ? probeDefaults.MaxArrangementPieces : 0);
+            Console.WriteLine($"# MinkowskiSumBenchmark (tool={opt.Tool}, scale={opt.Scale}, mode={opt.Mode}, maxTris={opt.MaxTris}, timeoutSec={opt.TimeoutSec}, repairOpen={opt.RepairOpen}, useDefaults={opt.UseDefaults}, maxPatchHulls={effPatchCap}, maxPieces={effPieceCap})");
             Console.WriteLine();
 
             if (!RunProceduralCanaries(opt.TimeoutSec)) {
@@ -93,8 +100,8 @@ namespace MinkowskiSumBenchmark
             Console.WriteLine();
             Console.WriteLine($"## Real-data run ({loaded.Count} models <= {opt.MaxTris} triangles)");
             Console.WriteLine();
-            Console.WriteLine("| Model | Tris | Patches | ArrPieces | Tool | Mode | Status | ms (part/hull/union) | OutTris | Clean | RelDiff | VsSingle | SupErr | Mem | ExactIn | SingleEx |");
-            Console.WriteLine("|---|---:|---:|---:|---|---|---|---:|---:|---|---:|---:|---:|---|---|---|");
+            Console.WriteLine("| Model | Tris | Patches | ArrPieces | Tool | Mode | Status | ms (part/hull/union) | OutTris | Clean | RelDiff | VsSingle | SupErr | Mem | ExactIn | SingleEx | Note |");
+            Console.WriteLine("|---|---:|---:|---:|---|---|---|---:|---:|---|---:|---:|---:|---|---|---|---|");
 
             var singleMs = new List<long>();
             var tree2Ms = new List<long>();
@@ -123,7 +130,7 @@ namespace MinkowskiSumBenchmark
                 bool skipRest = false;
                 foreach (string mode in modes) {
                     if (skipRest) break;
-                    RunResult r = RunOne(part, tool, mode, opt.TimeoutSec, verifyOracles: true);
+                    RunResult r = RunOne(part, tool, mode, opt.TimeoutSec, verifyOracles: true, maxPatchHulls: effPatchCap, maxPieces: effPieceCap);
                     string vsSingleStr = "-";
                     if (mode != "single" && singleRes != null && singleRes.Status == "Success" && r.Status == "Success" && singleRes.RoundedVol > 0) {
                         double vd = Math.Abs(r.RoundedVol - singleRes.RoundedVol) / singleRes.RoundedVol;
@@ -131,7 +138,8 @@ namespace MinkowskiSumBenchmark
                         if (mode == "tree2") tree2VolDiffs.Add(vd);
                         else if (mode == "tree8") tree8VolDiffs.Add(vd);
                     }
-                    Console.WriteLine($"| {item.name} | {item.tris} | {r.Patches} | {r.ArrPieces} | {opt.Tool} | {mode} | {r.Status} | {r.Ms} ({r.PartitionMs}/{r.HullsMs}/{r.UnionMs}) | {r.OutTris} | {r.Clean} | {r.RelDiff:E2} | {vsSingleStr} | {r.MaxSupErr:E2} | {r.MemMismatch}/{r.MemChecked} | {r.ExactInputs} | {r.SingleExact} |");
+                    string note = string.IsNullOrEmpty(r.Error) ? "" : r.Error.Replace("|", "/").Replace("\n", " ");
+                    Console.WriteLine($"| {item.name} | {item.tris} | {r.Patches} | {r.ArrPieces} | {opt.Tool} | {mode} | {r.Status} | {r.Ms} ({r.PartitionMs}/{r.HullsMs}/{r.UnionMs}) | {r.OutTris} | {r.Clean} | {r.RelDiff:E2} | {vsSingleStr} | {r.MaxSupErr:E2} | {r.MemMismatch}/{r.MemChecked} | {r.ExactInputs} | {r.SingleExact} | {note} |");
                     Console.Out.Flush();
 
                     if (r.Status == "OpenInput") { openSkipped++; skipRest = true; continue; }
@@ -221,23 +229,27 @@ namespace MinkowskiSumBenchmark
         }
 
         static RunResult RunOne(
-            DMesh3 a, DMesh3 b, string mode, int timeoutSec, bool verifyOracles)
+            DMesh3 a, DMesh3 b, string mode, int timeoutSec, bool verifyOracles,
+            int maxPatchHulls = 20000, long maxPieces = 0)
         {
-            return RunOne(a, b, mode, timeoutSec, verifyOracles, BigInteger.Zero, BigInteger.One, out _);
+            return RunOne(a, b, mode, timeoutSec, verifyOracles, BigInteger.Zero, BigInteger.One, out _, maxPatchHulls, maxPieces);
         }
 
         static RunResult RunOne(
             DMesh3 a, DMesh3 b, string mode, int timeoutSec, bool verifyOracles,
-            BigInteger expectedNum, BigInteger expectedDen, out bool exactMatches)
+            BigInteger expectedNum, BigInteger expectedDen, out bool exactMatches,
+            int maxPatchHulls = 20000, long maxPieces = 0)
         {
             exactMatches = false;
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
             var op = new ExactMeshMinkowskiSum(a, b) {
                 Cancellation = cts.Token,
-                MaxPatchHulls = 20000,
-                MaxArrangementPieces = 0
+                MaxPatchHulls = maxPatchHulls,
+                MaxArrangementPieces = maxPieces
             };
-            if (mode == "single") {
+            if (mode == "auto") {
+                op.UnionMode = ExactMeshMinkowskiSum.UnionModes.Auto;
+            } else if (mode == "single") {
                 op.UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement;
             } else if (mode == "tree2") {
                 op.UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree;
@@ -272,7 +284,8 @@ namespace MinkowskiSumBenchmark
                 PathName = op.ExecutionPath.ToString(),
                 ExactInputs = op.ExactInputsToUnion,
                 SingleExact = op.HasSingleExactVolume,
-                Clean = "-"
+                Clean = "-",
+                Error = ok ? "" : (op.Error ?? "")
             };
 
             if (!ok || op.Result == null)
@@ -566,6 +579,9 @@ namespace MinkowskiSumBenchmark
                 else if (a == "--pow2-checks" && i + 1 < args.Length) opt.Pow2Checks = int.Parse(args[++i], CultureInfo.InvariantCulture);
                 else if (a == "--repair-open") opt.RepairOpen = true;
                 else if (a == "--canaries-only") opt.CanariesOnly = true;
+                else if (a == "--use-defaults") opt.UseDefaults = true;
+                else if (a == "--max-patch-hulls" && i + 1 < args.Length) opt.MaxPatchHulls = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                else if (a == "--max-pieces" && i + 1 < args.Length) opt.MaxArrangementPieces = long.Parse(args[++i], CultureInfo.InvariantCulture);
             }
             return opt;
         }
