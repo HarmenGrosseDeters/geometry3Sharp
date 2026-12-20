@@ -88,6 +88,35 @@ jobs:
               subprocess.run(["dotnet", "tool/BooleanComparison.dll", "thingi-pair", a, b, "cases/" + c["name"]] + q, check=True, stdout=subprocess.DEVNULL)
           PY
           ls cases | wc -l
+      - name: Canary (procedural pairs with analytic volumes; the run is invalid if it fails)
+        if: ${{ matrix.cls == 'normal' }}
+        run: |
+          set -euo pipefail
+          echo "library commit: $(git -C lib rev-parse HEAD)"
+          mkdir -p canary
+          dotnet tool/BooleanComparison.dll synth canary/synth > /dev/null
+          for c in coplanar_shift_x utm_buildings_axis_aligned; do
+            for op in union intersection difference; do
+              dotnet tool/BooleanComparison.dll run canary/synth/$c/A.off canary/synth/$c/B.off $op canary/synth/$c/ours_$op.off > /dev/null
+            done
+            dotnet tool/BooleanComparison.dll eval canary/synth/$c | tail -n 1 | tee -a canary/canary.jsonl
+          done
+          python3 - <<'PY'
+          import json, sys
+          bad = []
+          rows = [json.loads(l) for l in open("canary/canary.jsonl") if l.startswith("{")]
+          if len(rows) != 2:
+              bad.append("expected 2 canary rows, got %d" % len(rows))
+          for r in rows:
+              for k in ("expected_error", "ie_error", "diff_error"):
+                  if not (abs(r.get(k, 1.0)) <= 1e-9):
+                      bad.append("%s %s = %r" % (r.get("file"), k, r.get(k)))
+              for op in ("union", "intersection", "difference"):
+                  if not (r.get(op + "_wclosed") and r.get(op + "_selfint", 1) == 0):
+                      bad.append("%s %s not clean" % (r.get("file"), op))
+          print("CANARY", "FAILED: " + "; ".join(bad) if bad else "ok (analytic volumes of union, intersection, difference within 1e-9, results closed, no self-intersection)")
+          sys.exit(1 if bad else 0)
+          PY
       - name: Phase rows and sampling profiles
         if: ${{ env.SKIP != '1' }}
         env:
@@ -130,4 +159,5 @@ jobs:
             top.txt
             callers.txt
             summary.md
+            canary/canary.jsonl
           if-no-files-found: ignore
