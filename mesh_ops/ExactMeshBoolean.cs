@@ -1084,7 +1084,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, KeepThinInputs = like.KeepThinInputs, KeepThinInputsMaxDisplacement = like.KeepThinInputsMaxDisplacement, OrderVariant = variant
             };
         }
 
@@ -1481,7 +1481,7 @@ namespace g3
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
                     // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
-                    KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
+                    KeepThinInputs = inputs, KeepThinInputsMaxDisplacement = RoundingMaxDisplacement
                 };
                 if (FirstRepairMaxPassesForTests >= 0)
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
