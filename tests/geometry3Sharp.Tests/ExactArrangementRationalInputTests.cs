@@ -798,5 +798,199 @@ namespace geometry3Sharp.Tests
                 }.Compute();
             });
         }
+
+        [Fact]
+        public void SerialEqualsParallel_BuildTriangles_BitIdentical()
+        {
+            // 12x12 grid = 288 rational triangles (>= 256) on z = 1/3 (W = 3) so build_triangles() fans out across threads.
+            const int n = 12;
+            var rVerts = new ExactPoint3[(n + 1) * (n + 1)];
+            for (int j = 0; j <= n; ++j) {
+                for (int i = 0; i <= n; ++i)
+                    rVerts[j * (n + 1) + i] = Rat(3L * i, 3L * j, n, 3L * n); // (i/n, j/n, 1/3)
+            }
+            var rTris = new Index3i[n * n * 2];
+            int t = 0;
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i;
+                    int b = a + 1;
+                    int c = a + (n + 1) + 1;
+                    int d = a + (n + 1);
+                    rTris[t++] = new Index3i(a, b, c);
+                    rTris[t++] = new Index3i(a, c, d);
+                }
+            }
+            var rm = new ExactMeshArrangement.RationalMesh(rVerts, rTris, 0);
+
+            var dMesh = new DMesh3();
+            int v0 = dMesh.AppendVertex(new Vector3d(0.5, -0.25, 0.0));
+            int v1 = dMesh.AppendVertex(new Vector3d(0.5, 1.25, 0.0));
+            int v2 = dMesh.AppendVertex(new Vector3d(0.5, 1.25, 1.0));
+            int v3 = dMesh.AppendVertex(new Vector3d(0.5, -0.25, 1.0));
+            dMesh.AppendTriangle(v0, v1, v2);
+            dMesh.AppendTriangle(v0, v2, v3);
+
+            ExactMeshArrangement Run()
+            {
+                var arr = new ExactMeshArrangement(new List<DMesh3> { dMesh }, new List<ExactMeshArrangement.RationalMesh> { rm }) {
+                    SelfIntersections = true,
+                    RegionClipping = false
+                };
+                arr.Compute();
+                Assert.Equal(ExactMeshArrangement.StopReason.None, arr.Stopped);
+                return arr;
+            }
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            ExactMeshArrangement par;
+            try {
+                gParallel.SerialOnThisThread = false;
+                gParallel.SerialOrderOnThisThread = 0;
+                par = Run();
+                Assert.True(par.Output.Count > 288);
+
+                foreach (int order in new[] { 0, -1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    ExactMeshArrangement ser = Run();
+
+                    Assert.Equal(par.Output.Count, ser.Output.Count);
+                    Assert.Equal(par.PointCount, ser.PointCount);
+                    for (int i = 0; i < par.Output.Count; ++i) {
+                        var po = par.Output[i];
+                        var so = ser.Output[i];
+                        Assert.Equal(po.A, so.A);
+                        Assert.Equal(po.B, so.B);
+                        Assert.Equal(po.C, so.C);
+                        Assert.Equal(po.Mesh, so.Mesh);
+                        Assert.Equal(po.Source, so.Source);
+                    }
+                    for (int p = 0; p < par.PointCount; ++p) {
+                        Assert.True(par.Exact(p).Equals(ser.Exact(p)), $"Point {p} exact mismatch (order {order})");
+                        Vector3d pv = par.PointToVector(p);
+                        Vector3d sv = ser.PointToVector(p);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(pv.x), BitConverter.DoubleToInt64Bits(sv.x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(pv.y), BitConverter.DoubleToInt64Bits(sv.y));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(pv.z), BitConverter.DoubleToInt64Bits(sv.z));
+                    }
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
+
+        [Fact]
+        public void SimilarityAll_RationalArrangement_Invariance()
+        {
+            var (baseVerts, tris) = BuildBoxWithExactDiagonalSeamVertex();
+            var baseCorners = new Vector3d[8];
+            for (int i = 0; i < 8; ++i)
+                baseCorners[i] = baseVerts[i].ToVector3d(0);
+
+            var baseArr = new ExactMeshArrangement(new List<DMesh3>(),
+                new List<ExactMeshArrangement.RationalMesh> { new ExactMeshArrangement.RationalMesh(baseVerts, tris, 0) }) {
+                SelfIntersections = true,
+                RegionClipping = false
+            };
+            baseArr.Compute();
+            Assert.Equal(ExactMeshArrangement.StopReason.None, baseArr.Stopped);
+            var baseCanon = CanonicalTriangles(baseArr);
+            Assert.Equal(0, CountBoundaryEdges(baseCanon, out bool baseManifold, out bool baseFinite));
+            Assert.True(baseManifold);
+            Assert.True(baseFinite);
+
+            foreach (Similarity sim in Similarity.All()) {
+                var tc = new Vector3d[8];
+                int eMin = int.MaxValue;
+                for (int i = 0; i < 8; ++i) {
+                    tc[i] = sim.Apply(baseCorners[i]);
+                    for (int k = 0; k < 3; ++k) {
+                        ExactPoint3.Decompose(tc[i][k], out BigInteger m, out int e);
+                        if (!m.IsZero && e < eMin)
+                            eMin = e;
+                    }
+                }
+                if (eMin == int.MaxValue)
+                    eMin = 0;
+
+                var verts = new ExactPoint3[9];
+                for (int i = 0; i < 8; ++i) {
+                    ExactPoint3.Decompose(tc[i].x, out BigInteger mx, out int ex);
+                    ExactPoint3.Decompose(tc[i].y, out BigInteger my, out int ey);
+                    ExactPoint3.Decompose(tc[i].z, out BigInteger mz, out int ez);
+                    BigInteger gx = mx.IsZero ? BigInteger.Zero : (mx << (ex - eMin));
+                    BigInteger gy = my.IsZero ? BigInteger.Zero : (my << (ey - eMin));
+                    BigInteger gz = mz.IsZero ? BigInteger.Zero : (mz << (ez - eMin));
+                    verts[i] = ExactPoint3.Create(gx, gy, gz, BigInteger.One);
+                }
+                // Vertex 8 = (4 * c0 + c2) / 5 lies exactly on diagonal 0 -> 2 in Q^3 in every frame.
+                verts[8] = ExactPoint3.Create(
+                    4 * verts[0].X + verts[2].X,
+                    4 * verts[0].Y + verts[2].Y,
+                    4 * verts[0].Z + verts[2].Z,
+                    new BigInteger(5));
+
+                var rm = new ExactMeshArrangement.RationalMesh(verts, tris, eMin);
+                var arr = new ExactMeshArrangement(new List<DMesh3>(), new List<ExactMeshArrangement.RationalMesh> { rm }) {
+                    SelfIntersections = true,
+                    RegionClipping = false,
+                    DisableFilters = false
+                };
+                var exactOnly = new ExactMeshArrangement(new List<DMesh3>(), new List<ExactMeshArrangement.RationalMesh> { rm }) {
+                    SelfIntersections = true,
+                    RegionClipping = false,
+                    DisableFilters = true
+                };
+                arr.Compute();
+                exactOnly.Compute();
+                Assert.Equal(ExactMeshArrangement.StopReason.None, arr.Stopped);
+                Assert.Equal(ExactMeshArrangement.StopReason.None, exactOnly.Stopped);
+                AssertSameTriangleSet(exactOnly, arr);
+
+                var canon = CanonicalTriangles(arr);
+                Assert.Equal(0, CountBoundaryEdges(canon, out bool manifold, out bool finite));
+                Assert.True(manifold, sim.Name);
+                Assert.True(finite, sim.Name);
+                Assert.Equal(baseArr.Output.Count, arr.Output.Count);
+
+                double vol6 = 0.0;
+                Vector3d origin = arr.PointToVector(arr.Output[0].A);
+                foreach (var tri in arr.Output) {
+                    Vector3d a = arr.PointToVector(tri.A) - origin;
+                    Vector3d b = arr.PointToVector(tri.B) - origin;
+                    Vector3d c = arr.PointToVector(tri.C) - origin;
+                    vol6 += a.Dot(b.Cross(c));
+                }
+                double expectedVol = 3.0 * sim.Scale * sim.Scale * sim.Scale;
+                double tol = Math.Max(1e-9, 200 * sim.Resolution(3.0)) * expectedVol;
+                Assert.True(Math.Abs(vol6 / 6.0 - expectedVol) <= tol,
+                    $"{sim.Name}: volume {vol6 / 6.0} vs {expectedVol} (tol {tol})");
+
+                if (sim.IsExact) {
+                    ExactPoint3.Decompose(sim.Scale, out BigInteger sM, out int sE);
+                    Assert.Equal(BigInteger.One, sM);
+                    ExactPoint3 ScaleExact(ExactPoint3 p) => sE >= 0
+                        ? ExactPoint3.Create(p.X << sE, p.Y << sE, p.Z << sE, p.W)
+                        : ExactPoint3.Create(p.X, p.Y, p.Z, p.W << (-sE));
+                    Assert.Equal(baseCanon.Count, canon.Count);
+                    for (int i = 0; i < baseCanon.Count; ++i) {
+                        Assert.True(ScaleExact(baseCanon[i].a).Equals(canon[i].a), $"{sim.Name}: tri {i}.a");
+                        Assert.True(ScaleExact(baseCanon[i].b).Equals(canon[i].b), $"{sim.Name}: tri {i}.b");
+                        Assert.True(ScaleExact(baseCanon[i].c).Equals(canon[i].c), $"{sim.Name}: tri {i}.c");
+                    }
+                    Assert.Equal(baseArr.PointCount, arr.PointCount);
+                    for (int p = 0; p < baseArr.PointCount; ++p) {
+                        Vector3d bv = baseArr.PointToVector(p);
+                        Vector3d sv = sim.Inverse(arr.PointToVector(p));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(bv.x), BitConverter.DoubleToInt64Bits(sv.x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(bv.y), BitConverter.DoubleToInt64Bits(sv.y));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(bv.z), BitConverter.DoubleToInt64Bits(sv.z));
+                    }
+                }
+            }
+        }
     }
 }

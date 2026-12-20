@@ -2147,6 +2147,7 @@ namespace g3
                 }
             }
             if (hasRational) {
+                // Internal-hook ceiling (~125 kB shift) for trusted internal callers, not an adversarial-input bound.
                 const long MaxScaleExpShift = 1000000;
                 for (int ri = 0; ri < RationalMeshes.Count; ++ri) {
                     int mi = Meshes.Count + ri;

@@ -67,7 +67,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
-| [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Tier-L `ExactMeshArrangement.RationalMesh` hook + 3D reduced convolution Minkowski spike (#3077, Round 3): **`32/32` Success, `bE=0, fb=0, 0/1,917` mem**, Suite 1 **`1.89 s` median (`5.82×` vs Path 2b)**, `tet`/`ico` **`4/4` clean**, `1601406.stl` clean in `34.56 s` |
+| [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Tier-L `ExactMeshArrangement.RationalMesh` hook + 3D reduced convolution Minkowski spike (#3077, Round 3): **`stopped, cause understood`** (`1601406.stl` `34.56 s > 30 s` kill bar; `12/14` clean Suite 1, `23/26` clean overall, `3/26` `not closed`; `6/6` canaries clean, `0/1,917` mem; non-interleaved `1.89 s` Suite 1 median measured at `3a3eee81`) |
 
 ---
 
