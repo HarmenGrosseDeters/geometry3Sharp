@@ -1,0 +1,123 @@
+name: Terrain dig self-pair split (measurement, issue 2751)
+
+# Measurement of lever 1a of the exact-boolean speed program (issue 2751): how much of the terrain dig's library time is the operand self-join (the self-pair
+# search over each chunk)? The replay of the committed cut list (benchmarks/TerrainDigBenchmark, 419 cuts) runs in two arms, interleaved A,B,B,A,A,B: the
+# default, and `--certify-chunks`, which marks the chunk as a certified-clean input so the library skips the self-join (measurement hook only, nothing
+# changes by default; the arm is an upper bound, since the chunks are not certified by the library). The cut-log hash of both arms must be equal.
+# The benchmark's own canary (flat ground, analytic volume) runs first in every replay; the run is invalid if it fails.
+# Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time by the demo's loader, deleted with the runner, never committed or uploaded;
+# the artifact holds numbers only (summaries, no geometry). Manual only. `ref` must be a full 40-character commit SHA; the log names the checked-out commit.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Full 40-character commit SHA of the library and the benchmark'
+        required: true
+      repeats:
+        description: 'Replays per arm (2 to 6)'
+        required: false
+        default: '3'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref }}
+  REPEATS: ${{ inputs.repeats }}
+
+# Dispatches queue instead of cancelling each other.
+concurrency:
+  group: terrain-dig-split-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  split:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate the inputs
+        run: |
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9a-f]{40}', os.environ['REF']) else 'ref must be a full 40-character SHA')"
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[2-6]', os.environ['REPEATS']) else 'repeats must be 2 to 6')"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the checked-out commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$REF"
+          echo "ref=$REF commit=$(git rev-parse HEAD) cores=$(nproc)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the benchmark
+        run: dotnet build benchmarks/TerrainDigBenchmark -c Release
+      - name: Replay the cut list, two arms interleaved
+        shell: bash
+        run: |
+          set -o pipefail
+          bin=$(ls -d benchmarks/TerrainDigBenchmark/bin/Release/net*/ | head -1)
+          mkdir -p out
+          order=()
+          for i in $(seq 1 "$REPEATS"); do
+            if [ $((i % 2)) -eq 1 ]; then order+=(base cert cert base); else order+=(cert base base cert); fi
+          done
+          # one warm-up of the terrain download happens in the first replay; its numbers are kept but flagged by position
+          k=0
+          for arm in "${order[@]}"; do
+            k=$((k+1))
+            flag=""; [ "$arm" = cert ] && flag="--certify-chunks"
+            d="out/run${k}_${arm}"
+            dotnet "${bin}TerrainDigBenchmark.dll" replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --out "$d" $flag 2>&1 | tee "$d.log" | grep -E '^(commit|canary|cuts |mode=|cutlog_sha256|certify_chunks|terrain_sha256)' || true
+            grep -q 'canary: .*OK' "$d.log" || { echo "canary failed in run $k, the run is invalid"; exit 1; }
+          done
+      - name: Compare the arms (numbers only)
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/compare.py" <<'PY'
+          import glob, re, statistics, sys, os
+          rows = []
+          for log in sorted(glob.glob('out/run*_*.log'), key=lambda p: int(re.search(r'run(\d+)_', p).group(1))):
+              m = re.search(r'run(\d+)_(base|cert)\.log', log)
+              k, arm = int(m.group(1)), m.group(2)
+              t = open(log).read()
+              d = log[:-4]
+              s = open(os.path.join(d, 'summary.md')).read()
+              def tab(name):
+                  r = re.search(r'\|\s*' + re.escape(name) + r'[^|]*\|\s*([\d.]+)\s*\|', s)
+                  return float(r.group(1)) if r else float('nan')
+              wall = float(re.search(r'wall=([\d.]+) s', t).group(1))
+              h = re.search(r'cutlog_sha256=(\w+)', t).group(1)
+              sk = int(re.search(r'self_joins_skipped=(\d+)', t).group(1))
+              rows.append(dict(k=k, arm=arm, wall=wall, hash=h, skipped=sk, inter=tab('lib.intersections'), boolean=tab('dig.boolean'), repair=tab('dig.repair_cpu'), assembly=tab('lib.assembly')))
+          out = ['| run | arm | wall s | dig.boolean s | lib.intersections s (CPU) | dig.repair_cpu s | lib.assembly s | self joins skipped | cutlog hash |', '|---|---|---:|---:|---:|---:|---:|---:|---|']
+          for r in rows:
+              out.append(f"| {r['k']} | {r['arm']} | {r['wall']:.2f} | {r['boolean']:.2f} | {r['inter']:.2f} | {r['repair']:.2f} | {r['assembly']:.2f} | {r['skipped']} | {r['hash'][:12]} |")
+          hashes = {r['hash'] for r in rows}
+          out.append('')
+          out.append(f"cut-log hashes equal across all runs and both arms: {len(hashes) == 1}")
+          out.append(f"self joins skipped: base {sum(r['skipped'] for r in rows if r['arm']=='base')}, cert {sum(r['skipped'] for r in rows if r['arm']=='cert')}")
+          # the first run of each position pair pays the terrain download; the medians skip run 1 when there are at least 3 runs per arm
+          use = [r for r in rows if r['k'] > 1] if len(rows) >= 6 else rows
+          for key in ('wall', 'boolean', 'inter', 'repair', 'assembly'):
+              b = statistics.median(r[key] for r in use if r['arm'] == 'base')
+              c = statistics.median(r[key] for r in use if r['arm'] == 'cert')
+              out.append(f"median {key}: base {b:.2f}, cert {c:.2f}, change {100*(c/b-1):+.1f} %")
+          text = '\n'.join(out)
+          print(text)
+          open(os.environ['GITHUB_STEP_SUMMARY'], 'a').write(text + '\n')
+          open('out/compare.md', 'w').write(text + '\n')
+          PY
+          python3 -I "$RUNNER_TEMP/compare.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terrain-dig-split
+          path: |
+            out/compare.md
+            out/*.log
+            out/*/summary.md
+          if-no-files-found: ignore
