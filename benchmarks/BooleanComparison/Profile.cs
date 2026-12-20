@@ -504,8 +504,8 @@ static class UntouchedProbe
                 }
                 cfgA.Add(padded); names.Add("m" + m);
             }
-            var runs = new List<KeyValuePair<long, ExactMeshBoolean>>[cfgA.Count];
-            for (int c = 0; c < cfgA.Count; ++c) runs[c] = new List<KeyValuePair<long, ExactMeshBoolean>>();
+            var runs = new List<(long ms, Dictionary<string, long> phases, long pieces, string hash, int tris)>[cfgA.Count];
+            for (int c = 0; c < cfgA.Count; ++c) runs[c] = new List<(long, Dictionary<string, long>, long, string, int)>();
             for (int r = 0; r < Math.Max(1, repeat); ++r)
                 for (int c = 0; c < cfgA.Count; ++c) {
                     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
@@ -514,15 +514,15 @@ static class UntouchedProbe
                     bool ok = boolean.Compute();
                     long ms = sw.ElapsedMilliseconds;
                     if (ok == false) throw new InvalidOperationException("boolean failed: " + boolean.Status);
-                    runs[c].Add(new KeyValuePair<long, ExactMeshBoolean>(ms, boolean));
+                    runs[c].Add((ms, boolean.PhaseMilliseconds, boolean.Counts.ContainsKey("pieces") ? boolean.Counts["pieces"] : -1, Profile.Hash(boolean.Result), boolean.Result.TriangleCount));
                 }
             for (int c = 0; c < cfgA.Count; ++c) {
-                var med = runs[c].OrderBy(kv => kv.Key).ElementAt(runs[c].Count / 2);
-                var res = new Dictionary<string, object> { ["ms"] = med.Key, ["all_ms"] = runs[c].Select(kv => kv.Key).ToList(), ["input_triangles"] = cfgA[c].TriangleCount + b.TriangleCount,
-                    ["result_triangles"] = med.Value.Result.TriangleCount, ["phases_ms"] = med.Value.PhaseMilliseconds,
-                    ["pieces"] = med.Value.Counts.ContainsKey("pieces") ? med.Value.Counts["pieces"] : -1 };
+                var med = runs[c].OrderBy(kv => kv.ms).ElementAt(runs[c].Count / 2);
+                var res = new Dictionary<string, object> { ["ms"] = med.ms, ["all_ms"] = runs[c].Select(kv => kv.ms).ToList(), ["input_triangles"] = cfgA[c].TriangleCount + b.TriangleCount,
+                    ["result_triangles"] = med.tris, ["phases_ms"] = med.phases, ["pieces"] = med.pieces,
+                    ["hashes_equal"] = runs[c].Select(kv => kv.hash).Distinct().Count() == 1 };
                 row[names[c]] = res;
-                row[names[c] + "_hash"] = Profile.Hash(med.Value.Result);
+                row[names[c] + "_hash"] = med.hash;
             }
         } catch (Exception e) {
             row["error"] = e.GetType().Name + ": " + e.Message;
