@@ -202,6 +202,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\MassHaulBalance.cs" Link="LigniteDesktop\MassHaulBalance.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CorridorAlignment.cs" Link="LigniteDesktop\CorridorAlignment.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologyPartition.cs" Link="LigniteDesktop\GeologyPartition.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\BoreholeSeamLoader.cs" Link="LigniteDesktop\BoreholeSeamLoader.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitOffsetDesign.cs" Link="LigniteDesktop\PitOffsetDesign.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\NrwGroundwaterCalibration.cs" Link="LigniteDesktop\NrwGroundwaterCalibration.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SurfaceChangeRadar.cs" Link="LigniteDesktop\SurfaceChangeRadar.cs" />
@@ -222,6 +223,7 @@
     <Compile Remove="MassHaulBalanceTests.cs" />
     <Compile Remove="CorridorAlignmentTests.cs" />
     <Compile Remove="GeologyPartitionTests.cs" />
+    <Compile Remove="BoreholeSeamLoaderTests.cs" />
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
     <Compile Remove="SurfaceChangeRadarTests.cs" />

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -51,23 +51,36 @@ namespace LigniteDesktop
         /// </summary>
         public GeologyModel Geology { get; set; }
 
-        /// <summary> material class (0..4) of the point: from <see cref="Geology"/> if set, else from the depth table </summary>
+        /// <summary>
+        /// Optional borehole-interpolated geology model (see <see cref="BoreholeSeamSurface.ToGeologyModel"/>).
+        /// Active only when <see cref="UseBoreholeSeam"/> is <c>true</c>; otherwise falls back to <see cref="Geology"/> or synthetic table.
+        /// </summary>
+        public GeologyModel BoreholeGeology { get; set; }
+
+        /// <summary> Opt-in switch to use <see cref="BoreholeGeology"/> for seam/layer queries. Default <c>false</c> (synthetic fallback). </summary>
+        public bool UseBoreholeSeam { get; set; }
+
+        GeologyModel ActiveGeology => (UseBoreholeSeam && BoreholeGeology != null) ? BoreholeGeology : Geology;
+
+        /// <summary> material class (0..4) of the point: from <see cref="ActiveGeology"/> if set, else from the depth table </summary>
         public int LayerClassAt(double x, double y, double z)
         {
-            if (Geology != null) return Geology.ClassAt(x, y, z);
+            var g = ActiveGeology;
+            if (g != null) return g.ClassAt(x, y, z);
             double depth = Math.Max(0.0, LocalHorizonZRef(x, y) - z);
             foreach (var l in Layers)
                 if (depth >= l.d0 && depth < l.d1) return l.cls;
             return 1;
         }
 
-        /// <summary> number of bands of a column: layers of the geology model, or rows of the depth table </summary>
-        public int LayerBandCount => Geology != null ? Geology.Layers.Count : Layers.Length;
+        /// <summary> number of bands of a column: layers of the active geology model, or rows of the depth table </summary>
+        public int LayerBandCount => ActiveGeology != null ? ActiveGeology.Layers.Count : Layers.Length;
 
         /// <summary> band k of the column at x, y: top and bottom elevation and class (unclipped; the bottom of a last band is far below) </summary>
         public (double zTop, double zBot, int cls) LayerBand(int k, double x, double y)
         {
-            if (Geology != null) return Geology.Band(k, x, y);
+            var g = ActiveGeology;
+            if (g != null) return g.Band(k, x, y);
             double zref = LocalHorizonZRef(x, y);
             var l = Layers[k];
             return (zref - l.d0, zref - l.d1, l.cls);
@@ -76,7 +89,8 @@ namespace LigniteDesktop
         /// <summary> elevation of the seam roof (top of the highest coal layer) and of the seam base (bottom of the lowest coal layer) at x, y </summary>
         public (double roofZ, double baseZ) SeamZ(double x, double y)
         {
-            if (Geology != null) return Geology.SeamZ(x, y);
+            var g = ActiveGeology;
+            if (g != null) return g.SeamZ(x, y);
             double zref = LocalHorizonZRef(x, y);
             return (zref - SeamRoofDepthM, zref - SeamBaseDepthM);
         }
@@ -84,7 +98,8 @@ namespace LigniteDesktop
         /// <summary> thickness of coal (class 3) between the elevations <paramref name="zBottom"/> and <paramref name="zTop"/> in the column at x, y </summary>
         public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
         {
-            if (Geology != null) return Geology.CoalThicknessBetween(x, y, zTop, zBottom);
+            var g = ActiveGeology;
+            if (g != null) return g.CoalThicknessBetween(x, y, zTop, zBottom);
             double zref = LocalHorizonZRef(x, y);
             double d0 = zref - zTop, d1 = zref - zBottom;
             return Math.Max(0.0, Math.Min(d1, PartingTopDepthM) - Math.Max(d0, SeamRoofDepthM))

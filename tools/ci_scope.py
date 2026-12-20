@@ -116,6 +116,7 @@ SHARED = (
     "demos/LigniteDesktop/MassHaulBalance.cs",   # compiled into the tests (MassHaulBalanceTests)
     "demos/LigniteDesktop/CorridorAlignment.cs",   # compiled into the tests (CorridorAlignmentTests)
     "demos/LigniteDesktop/GeologyPartition.cs",   # compiled into the tests (GeologyPartitionTests)
+    "demos/LigniteDesktop/BoreholeSeamLoader.cs",   # compiled into the tests (BoreholeSeamLoaderTests)
     "demos/LigniteDesktop/PitOffsetDesign.cs",   # compiled into the tests (PitOffsetDesignTests)
     "demos/LigniteDesktop/SurfaceChangeRadar.cs",   # compiled into the tests (SurfaceChangeRadarTests)
     "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
