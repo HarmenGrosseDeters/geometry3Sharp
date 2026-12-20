@@ -76,6 +76,7 @@ namespace LigniteDesktop
     /// <summary>
     /// Safe BoreholeML 3.0 XML parser and main-seam picker.
     /// Sorts intervals by depth (fixing out-of-order WFS XML) and tolerates uneven HY logs lacking a thick seam.
+    /// Not validated for planning use: see <see cref="BoreholeSeamSurface"/> for the #3000 cross-validation status.
     /// Attribution: <see cref="Attribution"/> (<see cref="LicenseId"/>).
     /// </summary>
     public static class BoreholeMlParser
@@ -83,14 +84,20 @@ namespace LigniteDesktop
         public const string Attribution = "© Geowissenschaftliche Daten: Bohrungen NRW @ Geologischer Dienst NRW, 2026";
         public const string LicenseId = "dl-de/by-2-0";
         public const string LicenseUrl = "https://www.govdata.de/dl-de/by-2-0";
+        /// <summary> Maximum accepted XML document length in UTF-16 chars (~100x typical 43-164 KB logs). </summary>
+        public const int MaxXmlChars = 16 * 1024 * 1024;
 
         static readonly XNamespace Bml = "http://www.infogeo.de/boreholeml/3.0";
         static readonly XNamespace Gml = "http://www.opengis.net/gml/3.2";
         static readonly XNamespace Gmd = "http://www.isotc211.org/2005/gmd";
 
-        /// <summary> Parses a single BoreholeML 3.0 feature XML document (DTDs prohibited). </summary>
+        /// <summary> Parses a single BoreholeML 3.0 feature XML document (DTDs prohibited, size capped). </summary>
         public static BoreholeLog Parse(string xml)
         {
+            if (xml == null || xml.Length == 0)
+                throw new ArgumentException("BoreholeML XML is empty.", nameof(xml));
+            if (xml.Length > MaxXmlChars)
+                throw new InvalidDataException($"BoreholeML XML exceeds maximum length ({xml.Length} > {MaxXmlChars} chars).");
             if (string.IsNullOrWhiteSpace(xml))
                 throw new ArgumentException("BoreholeML XML is empty.", nameof(xml));
 
@@ -98,7 +105,9 @@ namespace LigniteDesktop
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
-                IgnoreComments = true
+                IgnoreComments = true,
+                MaxCharactersInDocument = MaxXmlChars,
+                MaxCharactersFromEntities = 0
             };
             XDocument doc;
             using (var sr = new StringReader(xml))
@@ -327,6 +336,8 @@ namespace LigniteDesktop
     {
         public const string DefaultEndpoint = "https://www.bml3.nrw.de/service/bml";
         public const int MinValidCacheBytes = 500;
+        /// <summary> Maximum accepted HTTP response or cached file size in bytes (~200x typical 43-164 KB logs). </summary>
+        public const long MaxCacheBytes = 32L * 1024 * 1024;
         static readonly Regex DigitsOnly = new Regex("^[0-9]{1,12}$", RegexOptions.Compiled);
 
         public static string DefaultCacheDir => Path.Combine(
@@ -350,8 +361,33 @@ namespace LigniteDesktop
             return $"{baseUri}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=bml:Borehole&RESOURCEID=DABO_{clean}";
         }
 
+        /// <summary> Reads UTF-8 text from a stream, throwing <see cref="InvalidDataException"/> if it exceeds <paramref name="maxBytes"/>. </summary>
+        internal static async Task<string> ReadUtf8CappedAsync(Stream stream, long maxBytes, string label, CancellationToken ct)
+        {
+            if (stream == null) throw new ArgumentNullException(nameof(stream));
+            if (maxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maxBytes));
+
+            using var ms = new MemoryStream();
+            var buf = new byte[16384];
+            long total = 0;
+            while (true)
+            {
+                int read = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false);
+                if (read == 0) break;
+                total += read;
+                if (total > maxBytes)
+                    throw new InvalidDataException($"{label} exceeds maximum size (> {maxBytes} bytes).");
+                ms.Write(buf, 0, read);
+            }
+            string text = System.Text.Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+            if (text.Length > BoreholeMlParser.MaxXmlChars)
+                throw new InvalidDataException($"{label} exceeds maximum length ({text.Length} > {BoreholeMlParser.MaxXmlChars} chars).");
+            return text;
+        }
+
         /// <summary>
         /// Fetches <c>DABO_&lt;bnum&gt;.xml</c> from the local app-data cache or WFS endpoint with retry on timeout/transient failure.
+        /// Enforces <see cref="MaxCacheBytes"/> on both cache reads and HTTP responses.
         /// Writes cache entries atomically so interrupted downloads never corrupt the cache.
         /// </summary>
         public static async Task<string> FetchByResourceIdAsync(
@@ -376,8 +412,13 @@ namespace LigniteDesktop
             if (File.Exists(cachePath))
             {
                 var fi = new FileInfo(cachePath);
+                if (fi.Length > MaxCacheBytes)
+                    throw new InvalidDataException($"Cached BoreholeML file exceeds maximum size ({fi.Length} > {MaxCacheBytes} bytes) for DABO_{clean}.");
                 if (fi.Length >= MinValidCacheBytes)
-                    return await File.ReadAllTextAsync(cachePath, ct).ConfigureAwait(false);
+                {
+                    using var fs = new FileStream(cachePath, FileMode.Open, FileAccess.Read, FileShare.Read, 16384, useAsync: true);
+                    return await ReadUtf8CappedAsync(fs, MaxCacheBytes, $"Cached DABO_{clean}", ct).ConfigureAwait(false);
+                }
             }
 
             string url = BuildResourceUrl(clean, endpoint);
@@ -391,11 +432,21 @@ namespace LigniteDesktop
                     ct.ThrowIfCancellationRequested();
                     using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     linked.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+                    bool readingPayload = false;
                     try
                     {
-                        using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseContentRead, linked.Token).ConfigureAwait(false);
+                        using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false);
                         resp.EnsureSuccessStatusCode();
-                        string xml = await resp.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
+                        if (resp.Content.Headers.ContentLength is long contentLength && contentLength > MaxCacheBytes)
+                        {
+                            readingPayload = true;
+                            throw new InvalidDataException($"BoreholeML response exceeds maximum size ({contentLength} > {MaxCacheBytes} bytes) for DABO_{clean}.");
+                        }
+
+                        readingPayload = true;
+                        using var stream = await resp.Content.ReadAsStreamAsync(linked.Token).ConfigureAwait(false);
+                        string xml = await ReadUtf8CappedAsync(stream, MaxCacheBytes, $"BoreholeML response for DABO_{clean}", linked.Token).ConfigureAwait(false);
+                        readingPayload = false;
                         if (xml.Length < MinValidCacheBytes || !xml.Contains("Borehole", StringComparison.Ordinal))
                             throw new InvalidDataException($"Unexpected short/non-BoreholeML response for DABO_{clean} ({xml.Length} chars).");
 
@@ -403,6 +454,10 @@ namespace LigniteDesktop
                         await File.WriteAllTextAsync(tmp, xml, ct).ConfigureAwait(false);
                         File.Move(tmp, cachePath, overwrite: true);
                         return xml;
+                    }
+                    catch (InvalidDataException) when (readingPayload)
+                    {
+                        throw;
                     }
                     catch (Exception ex) when (ex is TaskCanceledException || ex is HttpRequestException || ex is IOException || ex is InvalidDataException)
                     {
@@ -444,6 +499,14 @@ namespace LigniteDesktop
     /// <summary>
     /// Detrended inverse-distance seam interpolator (least-squares plane + IDW residuals on centred coordinates).
     /// Zero external tuning against held-out epochs. Scale- and translation-invariant.
+    /// <para>
+    /// <b>Not validated for planning use</b> (default remains synthetic geology, <c>DgmTileStore.UseBoreholeSeam = false</c>).
+    /// On issue #3000, the initial pre-registered 50-log Hambach cross-validation run (originally reported as
+    /// <c>KILLED</c>) was reclassified after a data-quality amendment (#3000 comment 7889562693) to
+    /// <c>stopped, cause not understood</c>; the amended rerun with DGM1 2022 collar <c>z</c> and split-seam
+    /// flagging (&gt; 3 beds; #3000 comment 7889595383) still failed the unchanged kill formula
+    /// (roof RMSE 49.13 m vs plane 84.53 m on all 47 logs; 201.84 m vs plane 201.44 m on compact logs, n = 10).
+    /// </para>
     /// </summary>
     public sealed class BoreholeSeamSurface
     {

@@ -156,6 +156,151 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        internal static string BuildSampleBmlXmlForFuzz()
+        {
+            return MakeSyntheticBmlXml("DABO_999000", 1000.0, 2000.0, 80.0, new[] {
+                (350.0, 380.0, "BK", "Ko", 40.0, "N1"),
+                (0.0,   100.0, "S",  "S",  40.0, "Q1"),
+                (320.0, 350.0, "BK,T,3", "Ko", 40.0, "N1"),
+                (380.0, 500.0, "T",  "T",  40.0, "N1"),
+                (100.0, 320.0, "S,U,3", "S", 40.0, "N1"),
+            });
+        }
+
+        [Fact]
+        public void Parser_RejectsOversizedXml()
+        {
+            string huge = new string(' ', BoreholeMlParser.MaxXmlChars + 1);
+            Assert.Throws<InvalidDataException>(() => BoreholeMlParser.Parse(huge));
+        }
+
+        sealed class OversizedStream : Stream
+        {
+            readonly long _totalBytes;
+            long _read;
+            public long BytesServed => _read;
+            public OversizedStream(long totalBytes) { _totalBytes = totalBytes; }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => _read; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                long rem = _totalBytes - _read;
+                if (rem <= 0) return 0;
+                int n = (int)Math.Min(count, rem);
+                for (int i = 0; i < n; ++i) buffer[offset + i] = (byte)' ';
+                _read += n;
+                return n;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
+        sealed class OversizedHandler : HttpMessageHandler
+        {
+            public int Calls;
+            readonly bool _withContentLength;
+            public OversizedStream LastStream;
+            public OversizedHandler(bool withContentLength) { _withContentLength = withContentLength; }
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                Interlocked.Increment(ref Calls);
+                var stream = new OversizedStream(BoreholeWfsClient.MaxCacheBytes + 1024);
+                LastStream = stream;
+                var content = new StreamContent(stream);
+                if (_withContentLength)
+                    content.Headers.ContentLength = BoreholeWfsClient.MaxCacheBytes + 1024;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }
+        }
+
+        [Fact]
+        public void WfsClient_RejectsOversizedHeaderAndStream_WithoutRetrying()
+        {
+            // Direct capped-reader check (tiny budget, zero large allocation).
+            using (var tinyOver = new MemoryStream(Encoding.UTF8.GetBytes(new string('a', 1025))))
+            {
+                Assert.ThrowsAny<InvalidDataException>(() =>
+                    BoreholeWfsClient.ReadUtf8CappedAsync(tinyOver, 1024, "test", CancellationToken.None).GetAwaiter().GetResult());
+            }
+
+            string tmpDir = Path.Combine(Path.GetTempPath(), "g3_bml_cap_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                // Content-Length header over cap -> rejected in 1 call, 0 bytes streamed.
+                var hdrHandler = new OversizedHandler(withContentLength: true);
+                using (var http = new HttpClient(hdrHandler))
+                {
+                    Assert.ThrowsAny<InvalidDataException>(() =>
+                        BoreholeWfsClient.FetchByResourceIdAsync("999020", tmpDir, http, timeoutSeconds: 5, maxAttempts: 3).GetAwaiter().GetResult());
+                    Assert.Equal(1, hdrHandler.Calls);
+                    Assert.Equal(0, hdrHandler.LastStream.BytesServed);
+                }
+
+                // Chunked stream without Content-Length -> aborts immediately after exceeding cap (1 call).
+                var chunkHandler = new OversizedHandler(withContentLength: false);
+                using (var http = new HttpClient(chunkHandler))
+                {
+                    Assert.ThrowsAny<InvalidDataException>(() =>
+                        BoreholeWfsClient.FetchByResourceIdAsync("999021", tmpDir, http, timeoutSeconds: 5, maxAttempts: 3).GetAwaiter().GetResult());
+                    Assert.Equal(1, chunkHandler.Calls);
+                    Assert.True(chunkHandler.LastStream.BytesServed <= BoreholeWfsClient.MaxCacheBytes + 16384);
+                }
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void SeamSurface_MatchesExactIdwWeights_AtOffSamplePoint()
+        {
+            // Four corners of a 100 x 100 square with saddle heights (+10, -10, -10, +10):
+            // best-fit plane is identically z = 0 (roof) and z = -50 (base).
+            var picks = new[] {
+                new MainSeamPick { Bnum = "1", X = 0.0,   Y = 0.0,   CollarZ = 0.0, RoofDepthM = -10.0, BaseDepthM = 40.0 },
+                new MainSeamPick { Bnum = "2", X = 100.0, Y = 0.0,   CollarZ = 0.0, RoofDepthM =  10.0, BaseDepthM = 60.0 },
+                new MainSeamPick { Bnum = "3", X = 0.0,   Y = 100.0, CollarZ = 0.0, RoofDepthM =  10.0, BaseDepthM = 60.0 },
+                new MainSeamPick { Bnum = "4", X = 100.0, Y = 100.0, CollarZ = 0.0, RoofDepthM = -10.0, BaseDepthM = 40.0 },
+            };
+
+            double qx = 25.0, qy = 0.0;
+            double[] res = { 10.0, -10.0, -10.0, 10.0 };
+            double ExpectedIdw(double power)
+            {
+                double wSum = 0.0, num = 0.0;
+                for (int i = 0; i < picks.Length; ++i)
+                {
+                    double d = Math.Sqrt((qx - picks[i].X) * (qx - picks[i].X) + (qy - picks[i].Y) * (qy - picks[i].Y));
+                    double w = Math.Pow(d, -power);
+                    wSum += w;
+                    num += w * res[i];
+                }
+                return num / wSum;
+            }
+
+            // Default p = 2 (1/d^2) must match the closed-form value to 10 digits (kills 1/d^2 -> 1/d mutant).
+            var surf2 = BoreholeSeamSurface.Fit(picks, idwPower: 2.0, smoothingM: 0.0);
+            var (r2, b2) = surf2.Sample(qx, qy);
+            double expected2 = ExpectedIdw(2.0);
+            double expected1 = ExpectedIdw(1.0);
+            Assert.True(Math.Abs(expected2 - expected1) > 1.0, "test geometry must separate 1/d^2 from 1/d");
+            Assert.Equal(expected2, r2, 10);
+            Assert.Equal(expected2 - 50.0, b2, 10);
+
+            // General Math.Pow path (p = 1) must also match closed form.
+            var surf1 = BoreholeSeamSurface.Fit(picks, idwPower: 1.0, smoothingM: 0.0);
+            var (r1, b1) = surf1.Sample(qx, qy);
+            Assert.Equal(expected1, r1, 10);
+            Assert.Equal(expected1 - 50.0, b1, 10);
+        }
+
         [Fact]
         public void SeamSurface_RecoversTiltedPlaneAndAnomaly_IsInvariant_AndDeterministicallyValidates()
         {

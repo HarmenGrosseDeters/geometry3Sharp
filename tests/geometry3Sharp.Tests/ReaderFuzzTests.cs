@@ -825,6 +825,76 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
+
+        // ---- BoreholeML 3.0 XML loader (LigniteDesktop.BoreholeMlParser.Parse) ----
+
+        static string CheckBoreholeMlXml(byte[] data)
+        {
+            LigniteDesktop.BoreholeLog log = null;
+            LigniteDesktop.MainSeamPick pick = null;
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    string text = Encoding.UTF8.GetString(data);
+                    log = LigniteDesktop.BoreholeMlParser.Parse(text);
+                    pick = LigniteDesktop.BoreholeMlParser.PickMainSeam(log);
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                } catch (ArgumentException) {
+                    // Expected clean refusal on empty input
+                } catch (InvalidDataException) {
+                    // Expected clean refusal on missing/malformed fields or oversized input
+                } catch (System.Xml.XmlException) {
+                    // Expected clean refusal on malformed XML or prohibited DTD
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes";
+            if (log != null) {
+                if (!double.IsFinite(log.Easting) || !double.IsFinite(log.Northing) || !double.IsFinite(log.CollarZ)
+                    || !double.IsFinite(log.TotalLengthM) || !double.IsFinite(log.MaxInclinationDeg))
+                    return "non-finite borehole scalar accepted";
+                if (log.GapCount < 0 || log.OverlapCount < 0)
+                    return "negative gap/overlap count";
+                double prevFrom = double.NegativeInfinity, prevTo = double.NegativeInfinity;
+                foreach (var iv in log.Intervals) {
+                    if (!double.IsFinite(iv.FromM) || !double.IsFinite(iv.ToM) || iv.ToM < iv.FromM)
+                        return "invalid interval bounds accepted";
+                    if (iv.FromM < prevFrom || (iv.FromM == prevFrom && iv.ToM < prevTo))
+                        return "intervals not sorted by (FromM, ToM)";
+                    prevFrom = iv.FromM;
+                    prevTo = iv.ToM;
+                }
+                if (pick != null) {
+                    if (!double.IsFinite(pick.RoofZ) || !double.IsFinite(pick.BaseZ) || !double.IsFinite(pick.ThicknessM)
+                        || pick.ThicknessM < 10.0)
+                        return "invalid MainSeamPick accepted";
+                }
+            }
+            return "";
+        }
+
+        [Fact]
+        public void MutatedBoreholeMlFiles_ReadSafely()
+        {
+            byte[] valid = Encoding.UTF8.GetBytes(BoreholeSeamLoaderTests.BuildSampleBmlXmlForFuzz());
+            Assert.Equal("", CheckBoreholeMlXml(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + 9199);
+                byte[] data = Mutate(valid, true, rand, out string what);
+                string failure = CheckBoreholeMlXml(data);
+                if (failure != "") failures.Add($"borehole-xml seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
 #endif
     }
 }
