@@ -183,9 +183,9 @@ namespace LigniteDesktop
 
         public string Summary()
             => string.Format(CultureInfo.InvariantCulture,
-                "Radar {0}->{1} (mask={2}): {3}x{4} @{5:F1}m | valid={6}, maskedVeg={7}, maskedNaN={8} ({9:F1}%) | tau={10:F3}m | cut={11:F0} m3 ({12} cells), fill={13:F0} m3 ({14} cells), net={15:F0} m3 | fixed±{16:F2}m: cut={17:F0}, fill={18:F0} | stable=[{19}] verdict={20}",
+                "Radar {0}->{1} (mask={2}): {3}x{4} @{5:F1}m | valid={6}, maskedVeg={7}, maskedExp={8}, maskedNaN={9} ({10:F1}%) | tau={11:F3}m | cut={12:F0} m3 ({13} cells), fill={14:F0} m3 ({15} cells), net={16:F0} m3 | fixed±{17:F2}m: cut={18:F0}, fill={19:F0} | stable=[{20}] verdict={21}",
                 EpochAName, EpochBName, MaskName, Nx, Ny, CellM,
-                ValidUnmaskedCells, MaskedVegBuildingCells, MaskedNonFiniteCells, MaskedFraction * 100.0,
+                ValidUnmaskedCells, MaskedVegBuildingCells, MaskedExplicitCells, MaskedNonFiniteCells, MaskedFraction * 100.0,
                 ThresholdM, CutVolumeM3, CutCells, FillVolumeM3, FillCells, NetVolumeM3,
                 FixedBandM, FixedBandCutVolumeM3, FixedBandFillVolumeM3,
                 StableGroundStats?.Summary() ?? "n=0", MaskVerdict);
@@ -245,6 +245,12 @@ namespace LigniteDesktop
                 throw new ArgumentOutOfRangeException(nameof(options), "MaxStableSlopeDeg must be in (0, 90).");
             if (!double.IsFinite(options.StableBorderMarginM) || options.StableBorderMarginM < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(options), "StableBorderMarginM must be finite and >= 0.");
+            if (!double.IsFinite(options.PassMaxP95AbsM) || options.PassMaxP95AbsM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(options), "PassMaxP95AbsM must be finite and >= 0.");
+            if (!double.IsFinite(options.PassMaxAbsMedianM) || options.PassMaxAbsMedianM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(options), "PassMaxAbsMedianM must be finite and >= 0.");
+            if (!double.IsFinite(options.PassMinShareWithinNoise) || options.PassMinShareWithinNoise < 0.0 || options.PassMinShareWithinNoise > 1.0)
+                throw new ArgumentOutOfRangeException(nameof(options), "PassMinShareWithinNoise must be in [0, 1].");
 
             double nxD = Math.Floor(widthM / cellM);
             double nyD = Math.Floor(heightM / cellM);
@@ -323,12 +329,12 @@ namespace LigniteDesktop
 
             for (int iy = 0; iy < ny; ++iy) {
                 double y = y0 + (iy + 0.5) * cellM;
-                bool yIn = (y - y0) >= margin && (y0 + ny * cellM - y) >= margin;
+                bool yIn = (iy + 0.5) * cellM >= margin && (ny - 0.5 - iy) * cellM >= margin;
                 for (int ix = 0; ix < nx; ++ix) {
                     int idx = ix + iy * nx;
                     if (!yIn || !double.IsFinite(deltaZ[idx]) || vegMasked[idx] || explicitMasked[idx]) continue;
+                    if ((ix + 0.5) * cellM < margin || (nx - 0.5 - ix) * cellM < margin) continue;
                     double x = x0 + (ix + 0.5) * cellM;
-                    if ((x - x0) < margin || (x0 + nx * cellM - x) < margin) continue;
                     if (excludeFromStableMask != null && excludeFromStableMask(x, y)) continue;
 
                     // Central-difference slope on Epoch A (requires valid finite neighbours).

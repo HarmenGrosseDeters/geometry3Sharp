@@ -114,41 +114,40 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(sr.CutVolumeM3 / (baseRes.CutVolumeM3 * sc * sc * sc), 1.0 - 1e-12, 1.0 + 1e-12);
             }
 
-            // Similarity.All2D() invariance with inverse-mapped samplers
+            // Similarity.All2D() invariance: shifted/scaled frames exercise x0/y0/cellM/slope directly; rotated frames verify inverse-mapped sampling.
             foreach (var s in Similarity.All2D()) {
                 var inv = s.Inverse;
-                var rotA = (double x, double y) => {
-                    var q = inv(new Vector3d(x, y, 0.0));
-                    return baseA(q.x, q.y) * s.Scale + s.Translation.z;
-                };
-                var rotB = (double x, double y) => {
-                    var q = inv(new Vector3d(x, y, 0.0));
-                    return baseB(q.x, q.y) * s.Scale + s.Translation.z;
-                };
-                // Evaluate in the local frame of the transformed box via rotated origin offset
-                var rr = SurfaceChangeRadar.Compare(
-                    (lx, ly) => {
-                        var p = s.Apply2d(new Vector2d(lx, ly));
-                        return rotA(p.x, p.y);
-                    },
-                    (lx, ly) => {
-                        var p = s.Apply2d(new Vector2d(lx, ly));
-                        return rotB(p.x, p.y);
-                    },
-                    0.0, 0.0, 100.0, 100.0, 10.0,
-                    new SurfaceChangeRadarOptions { FixedThresholdM = 0.7 * s.Scale, MinNoiseM = 0.7 * s.Scale, StableBorderMarginM = 5.0 });
-                Assert.Equal(baseRes.Classes, rr.Classes);
                 double relTol = s.IsExact ? 1e-12 : 1e-8;
-                Assert.InRange(rr.CutVolumeM3 / (baseRes.CutVolumeM3 * s.Scale), 1.0 - relTol, 1.0 + relTol);
+                bool isAxisAligned = (s.Rotation * Vector3d.AxisX - Vector3d.AxisX).Length < 1e-15 && (s.Rotation * Vector3d.AxisY - Vector3d.AxisY).Length < 1e-15;
+                if (isAxisAligned) {
+                    var o = s.Apply2d(new Vector2d(0.0, 0.0));
+                    var sr2 = SurfaceChangeRadar.Compare(
+                        (x, y) => { var q = inv(new Vector3d(x, y, 0.0)); return baseA(q.x, q.y) * s.Scale + s.Translation.z; },
+                        (x, y) => { var q = inv(new Vector3d(x, y, 0.0)); return baseB(q.x, q.y) * s.Scale + s.Translation.z; },
+                        o.x, o.y, 100.0 * s.Scale, 100.0 * s.Scale, 10.0 * s.Scale,
+                        new SurfaceChangeRadarOptions { FixedThresholdM = 0.7 * s.Scale, MinNoiseM = 0.7 * s.Scale, StableBorderMarginM = 5.0 * s.Scale });
+                    Assert.Equal(baseRes.Classes, sr2.Classes);
+                    Assert.InRange(sr2.CutVolumeM3 / (baseRes.CutVolumeM3 * s.Scale * s.Scale * s.Scale), 1.0 - relTol, 1.0 + relTol);
+                } else {
+                    var rr = SurfaceChangeRadar.Compare(
+                        (lx, ly) => { var p = s.Apply2d(new Vector2d(lx, ly)); var q = inv(new Vector3d(p.x, p.y, 0.0)); return baseA(q.x, q.y) * s.Scale + s.Translation.z; },
+                        (lx, ly) => { var p = s.Apply2d(new Vector2d(lx, ly)); var q = inv(new Vector3d(p.x, p.y, 0.0)); return baseB(q.x, q.y) * s.Scale + s.Translation.z; },
+                        0.0, 0.0, 100.0, 100.0, 10.0,
+                        new SurfaceChangeRadarOptions { FixedThresholdM = 0.7 * s.Scale, MinNoiseM = 0.7 * s.Scale, StableBorderMarginM = 5.0 });
+                    Assert.Equal(baseRes.Classes, rr.Classes);
+                    Assert.InRange(rr.CutVolumeM3 / (baseRes.CutVolumeM3 * s.Scale), 1.0 - relTol, 1.0 + relTol);
+                }
             }
 
-            // Validation guards
+            // Validation guards (including tight MaxCells + 1 boundary)
             Assert.Throws<ArgumentNullException>(() => SurfaceChangeRadar.Compare(null, baseB, 0, 0, 100, 100, 10));
             Assert.Throws<ArgumentNullException>(() => SurfaceChangeRadar.Compare(baseA, null, 0, 0, 100, 100, 10));
-            Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceChangeRadar.Compare(baseA, baseB, 0, 0, 100_000, 100_000, 1.0)); // > MaxCells
+            Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceChangeRadar.Compare(baseA, baseB, 0, 0, 5001, 5000, 1.0)); // 25,005,000 > MaxCells
             Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceChangeRadar.Compare(baseA, baseB, 0, 0, 100, 100, 0.0));
             Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceChangeRadar.Compare(baseA, baseB, 0, 0, 100, 100, 10.0,
                 new SurfaceChangeRadarOptions { VegBuildingThresholdM = 0.0 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SurfaceChangeRadar.Compare(baseA, baseB, 0, 0, 100, 100, 10.0,
+                new SurfaceChangeRadarOptions { PassMinShareWithinNoise = 1.5 }));
             Assert.Throws<InvalidOperationException>(() => SurfaceChangeRadar.Compare(
                 (x, y) => double.NaN, (x, y) => double.NaN, 0, 0, 100, 100, 10.0)); // all-masked, no auto threshold
         }
@@ -166,14 +165,14 @@ namespace geometry3Sharp.Tests
             var ndom23 = new LigniteEpochDig.TileRasters(dir, "ndom2023", e0Km, n0Km, km, km);
             Assert.True(bdom25.Loaded >= km * km - 5, $"bdom2025 loaded {bdom25.Loaded}");
             Assert.True(dom22.Loaded >= km * km - 5, $"dom2022 loaded {dom22.Loaded}");
-            Assert.True(ndom23.Loaded >= km * km - 5, $"ndom2023 loaded {ndom23.Loaded}");
+            Assert.True(ndom23.Loaded >= km * km - 5, $"ndom23 loaded {ndom23.Loaded}");
 
             Func<double, double, double> e0Fn = (x, y) => e0.CellHeight((int)Math.Floor(x), (int)Math.Floor(y));
             Func<double, double, double> bdom25Fn = (x, y) => bdom25[(int)Math.Floor(x), (int)Math.Floor(y)];
             Func<double, double, double> dom22Fn = (x, y) => dom22[(int)Math.Floor(x), (int)Math.Floor(y)];
             Func<double, double, double> ndom23Fn = (x, y) => ndom23[(int)Math.Floor(x), (int)Math.Floor(y)];
 
-            // 2022-only primary pit mask + 100 m rim buffer (same convention as #3000/#3024: low pit region below 25th-pct-derived rim).
+            // 2022-only primary pit mask + 100 m rim buffer (low pit region below median-derived rim).
             // Compute exact elevation threshold purely from E0 (no 2025 data touched).
             var e0Samples = new System.Collections.Generic.List<double>(10_000);
             for (int y = 0; y < e0.HeightMetres; y += 100)
@@ -213,6 +212,8 @@ namespace geometry3Sharp.Tests
                 new SurfaceChangeRadarOptions { EpochAName = "DGM1_2022", EpochBName = "bDOM50_2025", MaskName = "unmasked", MinNoiseM = 0.7 },
                 aboveGroundMask: null, excludeFromStableMask: excludePit);
             _out.WriteLine($"[{sw.ElapsedMilliseconds} ms] {unmasked.Summary()}");
+            Assert.True(unmasked.StableGroundStats.Count > 0);
+            Assert.True(double.IsFinite(unmasked.CutVolumeM3) && double.IsFinite(unmasked.FillVolumeM3));
 
             // 2. Primary mask: DOM1_2022 - DGM1_2022 > 1.0 m (2022-only, non-circular)
             sw.Restart();
@@ -221,6 +222,8 @@ namespace geometry3Sharp.Tests
                 new SurfaceChangeRadarOptions { EpochAName = "DGM1_2022", EpochBName = "bDOM50_2025", MaskName = "DOM1_2022-DGM1_2022>1m", VegBuildingThresholdM = 1.0, MinNoiseM = 0.7 },
                 excludeFromStableMask: excludePit);
             _out.WriteLine($"[{sw.ElapsedMilliseconds} ms] {primary.Summary()}");
+            Assert.True(primary.StableGroundStats.Count > 0);
+            Assert.True(double.IsFinite(primary.CutVolumeM3) && double.IsFinite(primary.FillVolumeM3));
 
             // 3. Secondary mask: nDOM50_2023 > 1.0 m (2023 bDOM - DGM1, non-circular)
             sw.Restart();
@@ -229,17 +232,20 @@ namespace geometry3Sharp.Tests
                 new SurfaceChangeRadarOptions { EpochAName = "DGM1_2022", EpochBName = "bDOM50_2025", MaskName = "nDOM50_2023>1m", VegBuildingThresholdM = 1.0, MinNoiseM = 0.7 },
                 aboveGroundMask: ndom23Fn, excludeFromStableMask: excludePit);
             _out.WriteLine($"[{sw.ElapsedMilliseconds} ms] {secondary.Summary()}");
+            Assert.True(secondary.StableGroundStats.Count > 0);
+            Assert.True(double.IsFinite(secondary.CutVolumeM3) && double.IsFinite(secondary.FillVolumeM3));
 
-            // 4. Pre-registered Canary on a copy of the real 10x10 km raster (placed inside a verified non-masked stable area)
+            // 4. Pre-registered Canary on a copy of the real 10x10 km raster (placed inside a verified unmasked Stable patch)
             int cyCut = -1, cxCut = -1;
             for (int iy = 100; iy + 30 < primary.Ny && cxCut < 0; iy += 10)
                 for (int ix = 100; ix + 60 < primary.Nx && cxCut < 0; ix += 10) {
                     bool ok = true;
                     for (int dy = 0; dy < 30 && ok; ++dy)
-                        for (int dx = 0; dx < 60 && ok; ++dx)
-                            if (primary.Classes[(ix + dx) + (iy + dy) * primary.Nx] == RadarChangeClass.Masked ||
-                                !primary.StableGroundMask[(ix + dx) + (iy + dy) * primary.Nx])
+                        for (int dx = 0; dx < 60 && ok; ++dx) {
+                            int idx = (ix + dx) + (iy + dy) * primary.Nx;
+                            if (primary.Classes[idx] != RadarChangeClass.Stable || !primary.StableGroundMask[idx])
                                 ok = false;
+                        }
                     if (ok) { cxCut = ix; cyCut = iy; }
                 }
             Assert.True(cxCut >= 0, "Could not find a 600x300 m unmasked stable patch for the real-data canary.");

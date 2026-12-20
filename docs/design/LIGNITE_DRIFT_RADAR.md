@@ -33,6 +33,6 @@ Runtimes (1,000,000 cells, single-threaded deterministic): `989 ms` (unmasked), 
 
 ### Key findings
 - **Mask effectiveness:** `DOM1_2022 - DGM1_2022 > 1.0 m` cut the `p95` upper tail by **9.6×** (`+10.505 m -> +1.092 m`), raised `within ±0.70 m` from `77.6%` to `88.6%`, lowered `|Median|` to `0.047 m`, and removed `79.5 M m³` of false canopy/building fill from the fixed `±0.70 m` band (`294.5 -> 215.0 M m³`).
-- **Pre-registered verdict stays `PARTIAL` (honest miss on `p95|dz| < 1.5 m`):** `p95|dz|` dropped `16.417 m -> 3.565 m` (primary) and `2.408 m` (secondary), still above the `1.5 m` pass bar because real bare-earth changes/new structures outside the 2022 pit mask create a remaining ~2.5–5% tail (notably a negative tail in `p95|dz|` beyond `+1.092 m` / `+0.685 m`).
+- **Pre-registered verdict stays `PARTIAL` (honest miss on `p95|dz| < 1.5 m`):** `p95|dz|` dropped `16.417 m -> 3.565 m` (primary) and `2.408 m` (secondary), still above the `1.5 m` pass bar. Because `p5` and `p95` are both inside `±3.565 m` (`-0.675 m` / `+1.092 m` primary; `-0.749 m` / `+0.685 m` secondary) while `p95|dz|` exceeds both, the remaining `>= 5%` outliers are necessarily two-sided (combined bare-earth changes/new structures outside the 2022 pit mask).
 - **Why `nDOM50_2023` is unsuitable as a 2022→2025 mask:** `Fill` dropped from `207.6 M m³` to `63.8 M m³` because the 2023 image-matching layer already contains 2022→2023 dump fills and masks out `143.8 M m³` of real fill.
 
