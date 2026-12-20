@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using BoolCmp;
 using g3;
+using gs;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -81,6 +83,77 @@ namespace geometry3Sharp.Tests
             Assert.True(b.Compute(), b.Error);
             Assert.Equal(8, b.Result.TriangleCount);
             Assert.Equal(2, b.Rounding.KeptWhenEmptied);
+        }
+
+        static MeshRoundingRepair Repaired(DMesh3 m, DMesh3 input, bool lazy, Action<MeshRoundingRepair> set = null)
+        {
+            var r = new MeshRoundingRepair(m);
+            if (lazy) { r.KeepThinInputs = new List<DMesh3> { input }; r.KeepThinInputsMaxDisplacement = Displacement; }
+            else r.KeepWhenEmptied = MeshRoundingRepair.IsThinOrTiny(input, Displacement, 1e-12);
+            set?.Invoke(r);
+            r.Apply();
+            return r;
+        }
+
+        static void AssertSameOutcome(MeshRoundingRepair e, DMesh3 me, MeshRoundingRepair l, DMesh3 ml)
+        {
+            Assert.Equal(me.TriangleCount, ml.TriangleCount);
+            Assert.Equal(me.VertexCount, ml.VertexCount);
+            Assert.Equal(e.KeptWhenEmptied, l.KeptWhenEmptied);
+            Assert.Equal(e.RemovedComponents, l.RemovedComponents);
+            Assert.Equal(e.EarlyRemovedAllDoomed, l.EarlyRemovedAllDoomed);
+            Assert.Equal(e.IsClean, l.IsClean);
+        }
+
+        /// <summary> the all-doomed early exit (first read site) takes the lazy flag too: a thin slab is kept as with the eager flag </summary>
+        [Fact]
+        public void ThinSlab_EarlyDoomedSite_LazyEqualsEager()
+        {
+            double ulp = ContactTransforms.NextUp(1.5) - 1.5;
+            DMesh3 slab = MeshRoundingRepairEarlyDoomedTests.ThinSlabWithNeedle(new Vector3d(1, 0, 0), 0.5, 0.5, 2 * ulp);
+            Assert.True(MeshRoundingRepair.IsThinOrTiny(slab, Displacement, 1e-12));
+            DMesh3 m1 = new DMesh3(slab), m2 = new DMesh3(slab);
+            var eager = Repaired(m1, slab, false);
+            var lazy = Repaired(m2, slab, true);
+            Assert.False(lazy.EarlyRemovedAllDoomed);
+            Assert.True(eager.KeptWhenEmptied > 0);
+            AssertSameOutcome(eager, m1, lazy, m2);
+        }
+
+        /// <summary> the removal veto (second read site) takes the lazy flag where the early exit and the passes are skipped </summary>
+        [Theory]
+        [InlineData(0, -46)]
+        [InlineData(1, -46)]
+        [InlineData(0, 46)]
+        [InlineData(1, 46)]
+        public void ThinInput_RemovalSite_LazyEqualsEager(int mode, int e)
+        {
+            var (ta, _) = ExactBooleanMetamorphicTests.TetFamilies["nested"];
+            DMesh3 input = Flattened(ta, e);
+            bool saved = MeshRoundingRepair.NoEarlyDoomedExitOnThisThread;
+            try {
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = mode == 0;
+                DMesh3 m1 = Flattened(ta, e), m2 = Flattened(ta, e);
+                Action<MeshRoundingRepair> set = mode == 1 ? (r => r.MaxPasses = 0) : null;
+                var eager = Repaired(m1, input, false, set);
+                var lazy = Repaired(m2, input, true, set);
+                Assert.True(eager.KeptWhenEmptied > 0);
+                AssertSameOutcome(eager, m1, lazy, m2);
+            } finally { MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = saved; }
+        }
+
+        /// <summary> a fat first input and a thin second one: the flag is the or over all inputs, in either argument order </summary>
+        [Fact]
+        public void Boolean_FatAndThinInput_KeepsTheThinResult_BothOrders()
+        {
+            var (ta, tb) = ExactBooleanMetamorphicTests.TetFamilies["nested"];
+            DMesh3 fat = ScenarioParts.Translated(ta.Mesh(Vector3d.Zero), new Vector3d(-1, 0, 0)), thin = Flattened(tb, -46);
+            foreach (bool fatFirst in new[] { true, false }) {
+                var b = new ExactMeshBoolean(fatFirst ? fat : thin, fatFirst ? thin : fat, ExactMeshBoolean.Operations.Intersection) { SafeRounding = true };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(4, b.Result.TriangleCount);
+                Assert.Equal(1, b.Rounding.KeptWhenEmptied);
+            }
         }
     }
 }

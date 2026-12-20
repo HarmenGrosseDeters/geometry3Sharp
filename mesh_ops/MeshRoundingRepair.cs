@@ -59,7 +59,7 @@ namespace g3
     /// the exact result that matters at the scale of the mesh (RemovedResolvable), and the repair is not clean; thinner
     /// removals leave it clean. Nothing is removed
     /// if the rule before #1216 would leave nothing of a mesh whose input is itself
-    /// thin or tiny: KeepWhenEmptied, set by ExactMeshBoolean, #985. Open components are kept (they may close the rest of the
+    /// thin or tiny: KeepWhenEmptied, set directly or decided on first need from KeepThinInputs (ExactMeshBoolean passes its inputs), #985. Open components are kept (they may close the rest of the
     /// mesh by position), so an isolated sliver that no edit can repair is left and counted in RemainingDegenerate.
     ///
     /// The degenerate test is the one of MeshRobustRepair.NotCleanReason (area below DegenerateArea times the

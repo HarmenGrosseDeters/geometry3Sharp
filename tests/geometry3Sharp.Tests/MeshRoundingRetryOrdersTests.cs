@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -239,7 +240,8 @@ namespace geometry3Sharp.Tests
             var like = new MeshRoundingRepair(Cube(1.0)) {
                 SharedPositionsTouch = true, FixedVertexF = v => false, FixedWhereCoarse = true, PointIdF = v => 5, ExactVertexF = v => true,
                 UlpFactor = 3.5, AbsoluteTolerance = 1e-13, MaxDisplacement = 3e-7, DegenerateArea = 5e-17, MaxPairTests = 1234567, PairTestsDefectScale = 777, PairTestsMaxGrowth = 3.25,
-                KeepWhenEmptied = true, MaxPasses = 9
+                KeepWhenEmptied = true, MaxPasses = 9,
+                KeepThinInputs = new List<DMesh3> { Cube(1.0) }, KeepThinInputsMaxDisplacement = 3e-7
             };
             var retry = ExactMeshBoolean.retry_repair(new DMesh3(Cube(1.0)), like, 2);
             Assert.Equal(2, retry.OrderVariant);
@@ -256,6 +258,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(like.PairTestsDefectScale, retry.PairTestsDefectScale);
             Assert.Equal(like.PairTestsMaxGrowth, retry.PairTestsMaxGrowth);
             Assert.Equal(like.KeepWhenEmptied, retry.KeepWhenEmptied);          // (O8)
+            Assert.Same(like.KeepThinInputs, retry.KeepThinInputs);              // the lazy flag's inputs (#2751): a retry that dropped them would never keep a thin result
+            Assert.Equal(like.KeepThinInputsMaxDisplacement, retry.KeepThinInputsMaxDisplacement);
             Assert.Equal(new MeshRoundingRepair(Cube(1.0)).MaxPasses, retry.MaxPasses);   // the pass limit is the repair's own default, not the first run's
         }
 
