@@ -23,12 +23,13 @@ return command switch
     "smoke" => RunProceduralSmoke(cfg, GetArg(args, "--out")),
     "run-stage1" => RunStage1(cfg, args),
     "run-stage2" => RunStage2(cfg, args),
+    "inscribed-canary" => RunInscribedCanary(cfg, args),
     _ => UnknownCommand(command)
 };
 
 static int UnknownCommand(string command)
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2");
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, inscribed-canary");
     return 2;
 }
 
@@ -221,6 +222,40 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
 
     Console.WriteLine($"Done. Processed {processed} new models into {outPath}.");
     return 0;
+}
+
+static int RunInscribedCanary(PreregistrationConfig cfg, string[] args)
+{
+    // Canary of the independent maximum inscribed radius probe (#3126); the per-model values come with the TooThin rows of run-stage2.
+    if (HasFlag(args, "--canary"))
+    {
+        // known results: cube 100 has r = 50; plate 100 x 100 x 2 has r = 1 and t = 0.02 * 141.5 = 2.83 (thin); sphere radius 40 has r = 40
+        foreach (var (name, m, rTrue) in new (string, DMesh3, double)[]
+        {
+            ("cube100", CanaryGenerators.CreateCube(100.0), 50.0),
+            ("plate", MakePlate(), 1.0),
+            ("sphere40", CanaryGenerators.CreateIcosphere(40.0, 3, Vector3d.Zero), 40.0)
+        })
+        {
+            double d = m.CachedBounds.DiagonalLength;
+            var ir = PrintPrep.Core.Probes.InscribedRadiusProbe.Measure(m, Math.Max(cfg.Parameters.WallThicknessRatio * d / 4, d / 250));
+            Console.WriteLine($"canary {name}: true r={rTrue} measured [{ir.LowerBound:F3}, {ir.UpperBound:F3}] ref={Environment.GetEnvironmentVariable("GITHUB_SHA")}");
+            if (ir.LowerBound > rTrue + 1e-9 || ir.UpperBound < rTrue || ir.LowerBound < 0.9 * rTrue) { Console.WriteLine("CANARY WRONG"); return 1; }
+        }
+        return 0;
+    }
+    return 2;
+}
+
+static DMesh3 MakePlate()
+{
+    DMesh3 m = CanaryGenerators.CreateCube(100.0);
+    foreach (int vid in m.VertexIndices())
+    {
+        Vector3d v = m.GetVertex(vid);
+        m.SetVertex(vid, new Vector3d(v.x, v.y, v.z * 0.02));
+    }
+    return m;
 }
 
 static bool RunCubeCanary(PreregistrationConfig cfg)

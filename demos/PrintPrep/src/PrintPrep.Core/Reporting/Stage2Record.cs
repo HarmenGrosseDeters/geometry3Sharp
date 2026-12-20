@@ -54,6 +54,20 @@ public sealed class Stage2Record
     [JsonPropertyName("hollow_finer_cell_used")]
     public bool HollowFinerCellUsed { get; set; }
 
+    // Wall actually used over the requested wall (1 = as requested; < 1 after a proven Empty, #3126)
+    [JsonPropertyName("hollow_wall_used_over_requested")]
+    public double? HollowWallUsedOverRequested { get; set; }
+
+    // TooThin diagnostics (#3126), only on a refusal: independent max inscribed radius r over the wall t, and the MeshOffset status at k * t
+    [JsonPropertyName("thin_r_lo_over_t")]
+    public double? ThinRLoOverT { get; set; }
+
+    [JsonPropertyName("thin_r_up_over_t")]
+    public double? ThinRUpOverT { get; set; }
+
+    [JsonPropertyName("thin_status_at_k")]
+    public string? ThinStatusAtK { get; set; }
+
     // Stage 2a: Drain holes (ExactMeshBoolean / SolidBooleanPipeline Difference)
     [JsonPropertyName("drain_status")]
     public string DrainStatus { get; set; } = CheckStatus.Skip;

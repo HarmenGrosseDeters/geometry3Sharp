@@ -37,6 +37,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
 | [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
+| [BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md) | Speed of the boolean rounding phase P7 (issue #2751): where the time goes on both-clean pairs, why it serialises, levers R1-R3 with bounds, R1 (uncapped local first search) in detail |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
@@ -51,6 +52,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [TOLERANCE_BAND_BOOLEAN.md](TOLERANCE_BAND_BOOLEAN.md) | Certified 3-valued tolerance-band / interval-solid booleans (`ToleranceBandBoolean`) via `ExactMeshPartition`, supervaluation + Kleene `K_3` fallback cap, surface-profile scope, and `#2080` dual baseline |
+| [EXACT_MINKOWSKI_SUM.md](EXACT_MINKOWSKI_SUM.md) | Exact 3D Minkowski sum (`ExactMeshMinkowskiSum`): Path 1 convex⊕convex (exact integer 3D Quickhull) and Path 2b general⊕convex (coplanar convex patch sweep + `ExactMeshBoolean` union), pre/post-rounding volumes, support & membership oracles |
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |
@@ -197,6 +199,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
+| [GRADE_LIMITED_GEODESICS.md](GRADE_LIMITED_GEODESICS.md) | Grade-limited geodesics on terrain meshes (#2971): anisotropic OUM vs grade-constrained visibility/switchback graphs vs grid A* + cached `MeshGeodesicPath` (study, docs only) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |
@@ -245,7 +248,9 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_THREADING_ARCHITECTURE.md](LIGNITE_THREADING_ARCHITECTURE.md) | Lignite desktop threading: 60 Hz Ego kinematics on copy-on-write terrain snapshots, background route planning with fixed-order commit, sim-thread perf census and the slow-job fixes it found |
 | [LIGNITE_EGO_AND_MODELS_NOTES.md](LIGNITE_EGO_AND_MODELS_NOTES.md) | LigniteDesktop Ego Mode controller, cab/chase cameras, in-house GLB 2.0 reader & 4-tier split, external model licence audit & Mint.gg kill-rule evaluation, and parametric procedural spreader upgrade |
 | [LIGNITE_POINT_CLOUD_SURFACE.md](LIGNITE_POINT_CLOUD_SURFACE.md) | Lignite demo: scanned ground points to a closed solid with the alpha wrap and volumes from it; real NRW laser-scan runs, canary, frame and cost findings (#2959, #2965, #2969) |
-| [LIGNITE_DESIGN_SURFACE.md](LIGNITE_DESIGN_SURFACE.md) | Lignite demo: rule-based `DesignSurface` (symmetric adapter + directional eccentric benches), `CutFillGrid`, `CutToDesignSchedule`, opt-in cut-to-design floor clipping, and non-circular 2025 validation rule (`NON-CERTIFIED`) |
+| [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
+| [LIGNITE_DRIFT_RADAR.md](LIGNITE_DRIFT_RADAR.md) | Lignite demo surface change radar: 2022 `DGM1` vs 2025 `bDOM50` comparison with non-circular vegetation/building masking, robust quantiles, and compensated cut/fill volumes (#3133) |
+| [LIGNITE_DESIGN_SURFACE.md](LIGNITE_DESIGN_SURFACE.md) | Lignite demo: rule-based `DesignSurface` (symmetric adapter + directional eccentric benches), `CutFillGrid`, `CutToDesignSchedule`, opt-in cut-to-design floor clipping, and non-circular 2025 validation rule (**synthetic geology**, `NON-CERTIFIED`) |
 
 ---
 

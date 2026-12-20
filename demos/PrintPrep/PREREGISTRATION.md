@@ -71,3 +71,7 @@ Refusals are tracked in their own columns and never merged into `Pass` or `Fail`
 - Stage 1 and Stage 2 share the exact same 50-model list (`sample_50.csv`).
 - Stage 3 uses a 500-model superset (`sample_500.csv`).
 - Every model ID in the list produces exactly one JSONL result row (zero silent skips).
+
+## Amendment 2026-12-20 (#3126): wall fallback for parts thinner than twice the wall
+
+Census run 50616146087 (500 models, stage 2): all 90 `Refused:TooThin` models have a maximum inscribed radius below the wall `t` (independent probe; none reaches `t`, max 0.993 `t`), so `MeshOffset`'s `Empty` is correct and the refusal cannot be fixed by tighter offsets. Owner choice (2026-12-20): stage 2 retries the hollow step with `0.8 t`, `0.5 t`, `0.25 t` (first that is not `Empty`/`NotResolved`) and records `hollow_wall_used_over_requested`. A model that passes every stage with a reduced wall gets the overall status `Pass:ReducedWall`, never `Pass`. Below `0.25 t` it stays `Refused:TooThin`. Drain holes, text and the thin-wall check use the wall actually used. `preregistration.json` is unchanged (the fractions are constants in `Stage2Runner`); stage 1 keeps the refusal.

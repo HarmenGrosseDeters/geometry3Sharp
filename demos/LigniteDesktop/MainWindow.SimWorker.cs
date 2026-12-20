@@ -23,6 +23,12 @@ namespace LigniteDesktop
             public WellOverlayInfo(double x, double y, double top, double bot) { X = x; Y = y; ScreenTopM = top; ScreenBottomM = bot; }
         }
 
+        readonly struct GaugePinInfo
+        {
+            public readonly double X, Y, ObservedHeadZ, ResidualM;
+            public GaugePinInfo(double x, double y, double obsZ, double resM) { X = x; Y = y; ObservedHeadZ = obsZ; ResidualM = resM; }
+        }
+
         /// <summary>
         /// Immutable snapshot of UI-owned overlay inputs published by the UI thread via a volatile reference
         /// so <see cref="BuildSimOverlayOnWorker"/> and <see cref="BuildConveyorStatusTextCore"/> never read
@@ -37,6 +43,7 @@ namespace LigniteDesktop
                 DumpZone = Array.Empty<Vector2>(),
                 PlanPassStations = Array.Empty<Station[]>(),
                 Wells = Array.Empty<WellOverlayInfo>(),
+                NrwGauges = Array.Empty<GaugePinInfo>(),
                 SelectedWellIndex = -1
             };
 
@@ -49,6 +56,7 @@ namespace LigniteDesktop
             public Station[][] PlanPassStations;
             public CertifiedSlopeReport CertSlope;
             public WellOverlayInfo[] Wells;
+            public GaugePinInfo[] NrwGauges;
             public int SelectedWellIndex;
             public float[][] WaterContour;
         }
@@ -220,6 +228,7 @@ namespace LigniteDesktop
             var planSnap = _plan != null && _plan.Count > 0
                 ? _plan.Select(p => p.Stations.ToArray()).ToArray()
                 : Array.Empty<Station[]>();
+            var gaugeSnap = BuildGaugePinSnapshot();
 
             var snap = new OverlayUiState {
                 Marks = _marks.ToArray(),
@@ -231,6 +240,7 @@ namespace LigniteDesktop
                 PlanPassStations = planSnap,
                 CertSlope = _lastCertSlope,
                 Wells = wellSnap,
+                NrwGauges = gaugeSnap,
                 SelectedWellIndex = _selectedWellIndex,
                 WaterContour = contourSnap
             };

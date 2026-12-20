@@ -560,6 +560,7 @@ namespace LigniteDesktop
         /// <summary>
         /// Volumetric intersection-over-union of the cut regions (<c>delta &gt; thresholdM</c>) between two aligned grids.
         /// Used in Phase 2 to compare predicted rule-based cut vs. actual epoch cut (E0 - E2) without circularity.
+        /// Note: subsurface geology in the demo is synthetic geology, so spatial IoU against 2025 (E2) is not a real-world mine-plan benchmark.
         /// Returns 1.0 when both cut volumes are zero, 0.0 when only one cuts.
         /// </summary>
         public static double CutVolumeIoU(CutFillGrid a, CutFillGrid b, double thresholdM = 0.0)
