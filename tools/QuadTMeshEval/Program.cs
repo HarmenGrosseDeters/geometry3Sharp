@@ -279,6 +279,11 @@ class Program
         for (int f = 0; f < res.FaceCount; ++f) {
             int[] fv = res.GetFace(f);
             if (fv.Length != 4) { degen++; continue; }
+            bool idxOk = true;
+            for (int k = 0; k < 4; ++k) {
+                if (fv[k] < 0 || fv[k] >= res.VertexCount) { idxOk = false; break; }
+            }
+            if (!idxOk) { degen++; continue; }
             Vector3d p0 = res.GetVertex(fv[0]);
             Vector3d p1 = res.GetVertex(fv[1]);
             Vector3d p2 = res.GetVertex(fv[2]);
@@ -309,7 +314,7 @@ class Program
             if (c0.Dot(qnUnit) <= 0.0 || c1.Dot(qnUnit) <= 0.0 || c2.Dot(qnUnit) <= 0.0 || c3.Dot(qnUnit) <= 0.0)
                 nonConvex++;
 
-            Vector3d center = 0.25 * (p0 + p1 + p2 + p3);
+            Vector3d center = 0.25 * p0 + 0.25 * p1 + 0.25 * p2 + 0.25 * p3;
             int tid = tree.FindNearestTriangle(center, out _, maxDist);
             if (tid < 0) tid = tree.FindNearestTriangle(center, out _);
             if (tid >= 0) {

@@ -269,6 +269,7 @@ def run_tmesh_eval(dll, mode, mesh, edge, timeout):
                 if isinstance(row, dict):
                     row.setdefault("id", mid)
                     return row
+                return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "BadOutput", "oracle_ok": False, "q_error": ("JSON root is " + type(row).__name__)[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
             except (ValueError, TypeError) as exc:
                 return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "BadOutput", "oracle_ok": False, "q_error": ("JSONDecodeError: " + str(exc))[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
         err = (cp.stderr or cp.stdout or f"returncode={cp.returncode}")[:180]

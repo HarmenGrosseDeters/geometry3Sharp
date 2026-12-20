@@ -70,6 +70,7 @@ class TestQuadReference(unittest.TestCase):
         self.assertIn("**preview(50:120)** (N=2):", out)
         self.assertIn("**held-out(120:150)** (N=2):", out)
         self.assertIn("**other** (N=1):", out)
+        self.assertIn("| all | 6 | 5 (83.3 %) | 1 | 1 | 0.0526 | 5 | 1.2 | 1 |", out)
         self.assertIn("`Success_Failed_Strict_Oracle`: 1 (examples: ['m120'])", out)
         self.assertIn("`Timeout`: 1 (examples: ['extra'])", out)
 
