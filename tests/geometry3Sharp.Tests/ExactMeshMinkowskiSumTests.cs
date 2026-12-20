@@ -1658,6 +1658,40 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void StepA_InternalLevelUnions_GetBudgetMinusPiecesAlreadySpent()
+        {
+            // #3157 review M8: the MaxPieces handed to the unions of an internal tree level must be
+            // MaxArrangementPieces minus the pieces spent by the earlier levels. With the whole cap instead, the
+            // result is the same (ReduceTreeLevel refuses afterwards), but each inner union may build its full
+            // arrangement before the refusal. Observable: with k pieces left at the level start, the inner union
+            // refuses early with its lower bound ("has at least"), and does not report its complete piece count.
+            DMesh3 lshape = MakeLShape();
+            DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+
+            var full = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: 0);
+            Assert.True(full.Status == ExactMeshMinkowskiSum.MinkowskiStatus.Success, full.Error);
+            long total = full.Counts["arrangement_pieces"];
+
+            // A cap of a quarter of the total ends in the first internal level; the pieces reported are those of
+            // the leaf level, since the refused union is the first one of its level.
+            var probe = RunTreeWithOrder(lshape, tool, serial: false, orderSeed: 0, cap: total / 4);
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, probe.Status);
+            Assert.StartsWith("tree internal union failed: ", probe.Error);
+            long spent = probe.Counts["arrangement_pieces"];
+            Assert.True(spent > 0 && spent < total / 4, $"spent {spent}");
+
+            foreach (long k in new long[] { 1, 2, 3 }) {
+                foreach (bool serial in new[] { false, true }) {
+                    var op = RunTreeWithOrder(lshape, tool, serial, orderSeed: serial ? -1 : 0, cap: spent + k);
+                    Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, op.Status);
+                    Assert.Equal(spent, op.Counts["arrangement_pieces"]);
+                    Assert.StartsWith("tree internal union failed: the arrangement has at least ", op.Error);
+                    Assert.EndsWith("more than MaxPieces = " + k, op.Error);
+                }
+            }
+        }
+
+        [Fact]
         public void StepA_MaxInputSumRoundingError_IsMaxOverPatchHulls()
         {
             // #3157 review M5: the patch-hull reduction must keep the maximum input rounding error, not the last one.
