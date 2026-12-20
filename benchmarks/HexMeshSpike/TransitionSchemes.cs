@@ -105,24 +105,65 @@ namespace HexMeshSpike
 
     public readonly struct FaceVertKey : IEquatable<FaceVertKey>
     {
-        private readonly int[] _sorted;
+        private readonly int _count;
+        private readonly int _a, _b, _c, _d;
+        private readonly int[] _extra;
         private readonly int _hash;
 
         public FaceVertKey(IReadOnlyList<int> verts)
         {
-            _sorted = new int[verts.Count];
-            for (int i = 0; i < verts.Count; i++) _sorted[i] = verts[i];
-            Array.Sort(_sorted);
-            var h = new HashCode();
-            for (int i = 0; i < _sorted.Length; i++) h.Add(_sorted[i]);
-            _hash = h.ToHashCode();
+            int n = verts.Count;
+            _count = n;
+            if (n == 3)
+            {
+                int a = verts[0], b = verts[1], c = verts[2];
+                if (a > b) { int t = a; a = b; b = t; }
+                if (b > c) { int t = b; b = c; c = t; }
+                if (a > b) { int t = a; a = b; b = t; }
+                _a = a; _b = b; _c = c; _d = 0;
+                _extra = null;
+                unchecked
+                {
+                    _hash = (((3 * 397) ^ a) * 397 ^ b) * 397 ^ c;
+                }
+            }
+            else if (n == 4)
+            {
+                int a = verts[0], b = verts[1], c = verts[2], d = verts[3];
+                if (a > b) { int t = a; a = b; b = t; }
+                if (c > d) { int t = c; c = d; d = t; }
+                if (a > c) { int t = a; a = c; c = t; }
+                if (b > d) { int t = b; b = d; d = t; }
+                if (b > c) { int t = b; b = c; c = t; }
+                _a = a; _b = b; _c = c; _d = d;
+                _extra = null;
+                unchecked
+                {
+                    int h = (((4 * 397) ^ a) * 397 ^ b) * 397 ^ c;
+                    _hash = (h * 397) ^ d;
+                }
+            }
+            else
+            {
+                _a = _b = _c = _d = 0;
+                _extra = new int[n];
+                for (int i = 0; i < n; i++) _extra[i] = verts[i];
+                Array.Sort(_extra);
+                var h = new HashCode();
+                h.Add(n);
+                for (int i = 0; i < n; i++) h.Add(_extra[i]);
+                _hash = h.ToHashCode();
+            }
         }
 
         public bool Equals(FaceVertKey o)
         {
-            if (_sorted == null || o._sorted == null || _sorted.Length != o._sorted.Length) return false;
-            for (int i = 0; i < _sorted.Length; i++)
-                if (_sorted[i] != o._sorted[i]) return false;
+            if (_count != o._count) return false;
+            if (_count == 3) return _a == o._a && _b == o._b && _c == o._c;
+            if (_count == 4) return _a == o._a && _b == o._b && _c == o._c && _d == o._d;
+            if (_extra == null || o._extra == null) return _extra == o._extra;
+            for (int i = 0; i < _count; i++)
+                if (_extra[i] != o._extra[i]) return false;
             return true;
         }
 
@@ -346,6 +387,31 @@ namespace HexMeshSpike
                 }
             }
             return false;
+        }
+
+        /// <summary>Single-pass classification of boundary primal vertices (avoids per-vertex nested incidence scans).</summary>
+        public bool[] ComputeSurfaceVerts()
+        {
+            var onSurf = new bool[Verts.Count];
+            for (int eid = 0; eid < Edges.Count; eid++)
+            {
+                if (E2P[eid].Count < 4)
+                {
+                    var (a, b) = Edges[eid];
+                    onSurf[a] = true;
+                    onSurf[b] = true;
+                }
+            }
+            for (int fid = 0; fid < Faces.Count; fid++)
+            {
+                if (F2P[fid].Count == 1)
+                {
+                    var fv = Faces[fid];
+                    for (int i = 0; i < fv.Length; i++)
+                        onSurf[fv[i]] = true;
+                }
+            }
+            return onSurf;
         }
 
         /// <summary>Order the polys incident to an interior edge cyclically around the edge.</summary>

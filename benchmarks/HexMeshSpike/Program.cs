@@ -28,13 +28,17 @@ namespace HexMeshSpike
             string outCsv = GetArg(args, "--out");
             int limit = int.TryParse(GetArg(args, "--limit"), out int lim) ? lim : int.MaxValue;
             int skip = int.TryParse(GetArg(args, "--skip"), out int sk) ? sk : 0;
+            string namesArg = GetArg(args, "--names");
+            HashSet<string> nameFilter = string.IsNullOrWhiteSpace(namesArg)
+                ? null
+                : new HashSet<string>(namesArg.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
 
             if (mode == "--canaries")
                 return RunCanaries(debug, outCsv);
             if (mode == "--hexme")
-                return RunHexMe(args[1], debug, outCsv, limit, skip);
+                return RunHexMe(args[1], debug, outCsv, limit, skip, nameFilter);
             if (mode == "--thingi")
-                return RunThingi(args[1], debug, outCsv, limit, skip);
+                return RunThingi(args[1], debug, outCsv, limit, skip, nameFilter);
 
             Console.Error.WriteLine($"Unknown mode: {mode}");
             return 1;
@@ -508,7 +512,7 @@ namespace HexMeshSpike
         // Real-data corpus runners: HexMe & Thingi10K
         // ------------------------------------------------------------------
 
-        static int RunHexMe(string cacheDir, bool debug, string outCsv, int limit, int skip = 0)
+        static int RunHexMe(string cacheDir, bool debug, string outCsv, int limit, int skip = 0, HashSet<string> nameFilter = null)
         {
             string hexmeDir = Path.Combine(cacheDir, "hexme");
             string manifestPath = Path.Combine(hexmeDir, "manifest.json");
@@ -544,6 +548,7 @@ namespace HexMeshSpike
             var items = new List<(string name, Func<DMesh3> load)>();
             foreach (var kv in groups.Skip(skip).Take(limit))
             {
+                if (nameFilter != null && !nameFilter.Contains(kv.Key)) continue;
                 string cP = kv.Value.cPath, uP = kv.Value.uPath;
                 items.Add((kv.Key, () =>
                 {
@@ -565,7 +570,7 @@ namespace HexMeshSpike
             return RunCorpus("HexMe", items, debug, outCsv);
         }
 
-        static int RunThingi(string cacheDir, bool debug, string outCsv, int limit, int skip = 0)
+        static int RunThingi(string cacheDir, bool debug, string outCsv, int limit, int skip = 0, HashSet<string> nameFilter = null)
         {
             string thingiDir = Path.Combine(cacheDir, "thingi10k");
             string manifestPath = Path.Combine(thingiDir, "manifest.json");
@@ -580,6 +585,7 @@ namespace HexMeshSpike
             foreach (var el in doc.RootElement.GetProperty("files").EnumerateArray().Skip(skip).Take(limit))
             {
                 string id = el.GetProperty("id").GetString();
+                if (nameFilter != null && !nameFilter.Contains(id)) continue;
                 string fn = el.GetProperty("file").GetString();
                 string full = Path.Combine(thingiDir, "meshes", fn);
                 items.Add((id, (Func<DMesh3>)(() => StandardMeshReader.ReadMesh(full))));
@@ -594,7 +600,7 @@ namespace HexMeshSpike
             {
                 BaseDepth = 3,
                 SurfaceDepth = 5,
-                MaxOctreeDepth = 8,
+                MaxOctreeDepth = 9,
                 MaxHexes = 250_000,
                 TimeoutSeconds = 60.0,
                 AllowDepthRetry = true,

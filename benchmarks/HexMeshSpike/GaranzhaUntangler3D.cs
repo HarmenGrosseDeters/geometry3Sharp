@@ -737,18 +737,18 @@ namespace HexMeshSpike
                 if (settings.TimedOut == null || !settings.TimedOut())
                     SweepColorLists(intColors, 0.0, true, 0.0);
 
-                for (int pass = 0; pass < 3; pass++)
+                for (int pass = 0; pass < 4; pass++)
                 {
                     if (settings.TimedOut != null && settings.TimedOut()) break;
 
-                    // Collect vertices belonging to any low-quality hex (SJ < 0.25)
+                    // Collect vertices belonging to any low-quality hex (SJ < 0.28)
                     var lowV = new HashSet<int>();
                     for (int hid = 0; hid < nh; hid++)
                     {
                         var h = hexes[hid];
                         double sj = ScaledJacobianPts(verts[h[0]], verts[h[1]], verts[h[2]], verts[h[3]],
                                                       verts[h[4]], verts[h[5]], verts[h[6]], verts[h[7]]);
-                        if (sj < 0.25)
+                        if (sj < 0.28)
                             for (int k = 0; k < 8; k++) lowV.Add(h[k]);
                     }
                     if (lowV.Count == 0) break;
@@ -770,7 +770,7 @@ namespace HexMeshSpike
                         bTarget[v] = ProjectToSurface(pSaved, out _);
                         double dBefore = DistanceToSurface(pSaved);
                         AllIncidentHexesValid(v, pSaved, out double sjBefore);
-                        UpdateVertex(v, 0.0, true, 3.0);
+                        UpdateVertex(v, 0.0, true, 3.5);
                         AllIncidentHexesValid(v, verts[v], out double sjAfter);
                         double dAfter = DistanceToSurface(verts[v]);
                         if (sjAfter <= sjBefore || dAfter > Math.Max(dBefore * 1.15, 0.15 * localEdge[v]))
@@ -794,6 +794,49 @@ namespace HexMeshSpike
                 {
                     if (settings.TimedOut != null && settings.TimedOut()) break;
                     SweepColorLists(intColors, 0.0, true, 0.0);
+                }
+
+                // Final guarded zero-drift boundary projection pass onto creases/corners/surface
+                if (settings.TimedOut == null || !settings.TimedOut())
+                {
+                    RefreshTargets(true);
+                    double[] finalAlphas = { 1.0, 0.75, 0.5, 0.25 };
+                    for (int c = 0; c < numColors; c++)
+                    {
+                        var list = bndColors[c];
+                        if (list.Count == 0) continue;
+                        void FinalProjOne(int idx)
+                        {
+                            int vid = list[idx];
+                            Vector3d p = verts[vid];
+                            if (!AllIncidentHexesValid(vid, p, out double curSJ)) return;
+                            Vector3d tgt = bTarget[vid];
+                            bool isFeature = (tgt - bSmoothTarget[vid]).LengthSquared > 1e-24;
+                            double featFloor = Math.Max(curSJ, isFeature ? 0.20 : 0.16);
+                            if ((tgt - p).LengthSquared > 1e-24)
+                            {
+                                foreach (double a in finalAlphas)
+                                {
+                                    Vector3d cand = p + a * (tgt - p);
+                                    if (AllIncidentHexesValid(vid, cand, out double candSJ) && candSJ >= featFloor)
+                                    { verts[vid] = cand; return; }
+                                }
+                            }
+                            Vector3d stgt = bSmoothTarget[vid];
+                            double smoothFloorFinal = Math.Max(curSJ, 0.16);
+                            if ((stgt - p).LengthSquared > 1e-24)
+                            {
+                                foreach (double a in finalAlphas)
+                                {
+                                    Vector3d cand = p + a * (stgt - p);
+                                    if (AllIncidentHexesValid(vid, cand, out double candSJ) && candSJ >= smoothFloorFinal)
+                                    { verts[vid] = cand; return; }
+                                }
+                            }
+                        }
+                        if (useParallel && list.Count >= 32) Parallel.For(0, list.Count, FinalProjOne);
+                        else for (int idx = 0; idx < list.Count; idx++) FinalProjOne(idx);
+                    }
                 }
             }
 
@@ -856,6 +899,23 @@ namespace HexMeshSpike
             return double.IsFinite(x.x) && double.IsFinite(x.y) && double.IsFinite(x.z);
         }
 
+        static void EvalChi(double det, double eps, out double r, out double chi)
+        {
+            if (eps <= 0.0)
+            {
+                r = det;
+                chi = det;
+                return;
+            }
+            double a = Math.Abs(det);
+            double b = 2.0 * eps;
+            double m = a > b ? a : b;
+            double sa = a / m;
+            double sb = b / m;
+            r = m * Math.Sqrt(sa * sa + sb * sb);
+            chi = det >= 0.0 ? 0.5 * (det + r) : (2.0 * eps * eps) / (r - det);
+        }
+
         static double EvalTetEnergyOnlyPos(SpikeHexMesh mesh, in TetRef tr, int vid, in Vector3d cand, double restLen, double eps, double theta)
         {
             var h = mesh.Hexes[tr.HexId];
@@ -870,7 +930,7 @@ namespace HexMeshSpike
 
             double det = e0.Dot(e1.Cross(e2));
             if (eps <= 0.0 && det <= 0.0) return double.PositiveInfinity;
-            double chi = eps <= 0.0 ? det : 0.5 * (det + Math.Sqrt(det * det + 4.0 * eps * eps));
+            EvalChi(det, eps, out _, out double chi);
             if (chi <= 1e-30) return double.PositiveInfinity;
 
             double frob2 = e0.LengthSquared + e1.LengthSquared + e2.LengthSquared;
@@ -907,8 +967,7 @@ namespace HexMeshSpike
                 return;
             }
 
-            double r = eps <= 0.0 ? det : Math.Sqrt(det * det + 4.0 * eps * eps);
-            double chi = eps <= 0.0 ? det : 0.5 * (det + r);
+            EvalChi(det, eps, out double r, out double chi);
             if (chi <= 1e-30)
             {
                 energy = double.PositiveInfinity;
