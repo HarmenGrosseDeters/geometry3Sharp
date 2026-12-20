@@ -152,8 +152,9 @@ static class FloorProbe
     static int side(double[] pa, int[] ta, int t, double[] pb, int v)
     {
         int a = 3 * ta[3 * t], b = 3 * ta[3 * t + 1], c = 3 * ta[3 * t + 2];
-        return AdaptivePredicates.Orient3d(pa[a], pa[a + 1], pa[a + 2], pa[b], pa[b + 1], pa[b + 2], pa[c], pa[c + 1], pa[c + 2],
-            pb[3 * v], pb[3 * v + 1], pb[3 * v + 2]);
+        // the pipeline's filtered orient3d (ExactPredicates; AdaptivePredicates.Orient3d has no stage-A filter, ~8x slower)
+        return ExactPredicates.Orient3d(new Vector3d(pa[a], pa[a + 1], pa[a + 2]), new Vector3d(pa[b], pa[b + 1], pa[b + 2]),
+            new Vector3d(pa[c], pa[c + 1], pa[c + 2]), new Vector3d(pb[3 * v], pb[3 * v + 1], pb[3 * v + 2]));
     }
 
     // the plane-side test of a tri-tri pair: 3 orient3d each way; true when neither triangle lies strictly on one side of the other
