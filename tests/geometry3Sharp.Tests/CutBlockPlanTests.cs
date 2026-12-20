@@ -278,7 +278,7 @@ namespace geometry3Sharp.Tests
             var unit = new AutoExcavatorUnit("Bagger_1", "Bagger 288", "Absetzer_1", opts.Spec, bench, new List<Station> { st }, opts);
             unit.SyncGround(store);
             var touched = new HashSet<int>();
-            for (int i = 0; i < 8; ++i) unit.Step(4.0f, 0.05f, store, null, touched);
+            for (int i = 0; i < 60; ++i) unit.Step(4.0f, 0.05f, store, null, touched);
             return (store, unit);
         }
 

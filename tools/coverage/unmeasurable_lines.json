@@ -40,7 +40,7 @@
     "approved_in": "#594"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.cs",
     "text": "wm = threshold_generalized(front_generalized_winding(i, m, stack));",
     "after": [
       "} else {",
@@ -50,7 +50,7 @@
     "approved_in": "#883"
   },
   {
-    "file": "mesh_ops/ExactMeshBoolean.cs",
+    "file": "mesh_ops/ExactMeshBoolean.Classification.Winding.cs",
     "text": "throw new InvalidOperationException(\"ExactMeshBoolean: no fast-winding tree was built for open mesh \" + mesh);",
     "after": [
       "if (tree == null)",
@@ -269,7 +269,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "gates.Push(g.NewKey, g.C, g.I, g.Stamp);",
     "after": [
       "if (g.Kind == GateRequeue) {",
@@ -279,7 +279,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "continue;",
     "after": [
       "gates.Push(g.NewKey, g.C, g.I, g.Stamp);",
@@ -289,7 +289,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "return false;",
     "after": [
       "}",
@@ -299,7 +299,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "return false;",
     "after": [
       "if (!dt.IsCell(c) || dt.CellStamp(c) != g.Stamp || label[c] != Inside || dt.Neighbour(c, i) != g.N || label_of(g.N) != Outside)",
@@ -309,7 +309,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "return false;",
     "after": [
       "if (r.Kind != g.Kind || r.Which != g.Which || r.Fallback != g.Fallback)",
@@ -319,7 +319,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "return false;",
     "after": [
       "if (g.Kind == GateRequeue && BitConverter.DoubleToInt64Bits(r.NewKey) != BitConverter.DoubleToInt64Bits(g.NewKey))",
@@ -329,7 +329,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "return false;",
     "after": [
       "if (r.P != g.P || r.Plan.Result != g.Plan.Result || r.Plan.Cells.Count != g.Plan.Cells.Count)",
@@ -339,7 +339,7 @@
     "approved_in": "#959"
   },
   {
-    "file": "mesh_ops/MeshAlphaWrap.cs",
+    "file": "mesh_ops/MeshAlphaWrap.Carving.cs",
     "text": "}",
     "after": [
       "return true;",
@@ -479,7 +479,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh_ops/SolidBooleanPipeline.cs",
+    "file": "mesh_ops/SolidBooleanPipeline.Compute.cs",
     "text": "return fail(PipelineStatus.OpenInput, op.Error, total);",
     "after": [
       "if (!anyOpen)",
@@ -489,7 +489,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Setup.cs",
     "text": "return false;",
     "after": [
       "if (et.a == DMesh3.InvalidID)",
@@ -499,7 +499,7 @@
     "approved_in": "#1124"
   },
   {
-    "file": "mesh/Reducer.cs",
+    "file": "mesh/Reducer.Collapse.cs",
     "text": "throw new InvalidOperationException(\"Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)\");",
     "after": [
       "if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)",

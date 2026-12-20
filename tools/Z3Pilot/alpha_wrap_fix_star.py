@@ -642,7 +642,7 @@ def _outside_stays_connected_work(adj, labels, xk, nbrs):
             break
         if not progressed:
             return False, sum(len(q) for q in queues)
-        # Group-exhaustion early exit (MeshAlphaWrap.cs:2854-2860)
+        # Group-exhaustion early exit (MeshAlphaWrap partials)
         for g in range(nn):
             if find(g) != g:
                 continue

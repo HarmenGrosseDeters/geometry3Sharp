@@ -289,6 +289,35 @@ class CheckDocsUnitTests(unittest.TestCase):
             self.assertGreater(cap, 0, f"zero baseline entry should be removed: {rel}")
             self.assertLessEqual(len(actual.get(rel, [])), cap, f"{rel} exceeds baseline")
 
+    def test_named_code_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "mesh_ops"))
+            with open(os.path.join(d, "mesh_ops", "A.cs"), "w") as fh:
+                fh.write("partial class Alpha { void beta() {} }\n")
+            with open(os.path.join(d, "mesh_ops", "B.cs"), "w") as fh:
+                fh.write("class Other { void gamma() {} }\n")
+            md = os.path.join(d, "x.md")
+            with open(md, "w") as fh:
+                fh.write("**Names**: `Alpha.beta`, `gamma`, `Alpha.gamma`, `Missing.beta`, `nothere`.\n")
+            errors = cd.check_named_code(d, ["x.md"])
+            joined = "\n".join(errors)
+            self.assertEqual(len(errors), 3, joined)
+            self.assertIn("`Alpha.gamma`", joined)
+            self.assertIn("`Missing.beta`", joined)
+            self.assertIn("`nothere`", joined)
+
+    def test_named_code_check_uses_whole_words_and_is_wired_into_run_checks(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "mesh_ops"))
+            with open(os.path.join(d, "mesh_ops", "A.cs"), "w") as fh:
+                fh.write("partial class Alpha { void beta() {} }\n")
+            with open(os.path.join(d, "x.md"), "w") as fh:
+                fh.write("**Names**: `Alpha.bet`, `bet`.\n")
+            errors = cd.check_named_code(d, ["x.md"])
+            self.assertEqual(len(errors), 2, errors)
+            md_files, run_errors = cd.run_checks(d)
+            self.assertTrue(any("named code" in e for e in run_errors), run_errors)
+
     def test_repo_passes_all_checks(self):
         md_files, errors = cd.run_checks(ROOT)
         self.assertGreater(len(md_files), 100)

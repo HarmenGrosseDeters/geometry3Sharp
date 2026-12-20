@@ -59,7 +59,7 @@ on:
       - 'mesh_ops/TerrainSlopeMap.cs'
       - 'tools/ErrorBoundAudit/range_callers.py'
       # pilot 9: the segment test and the wide bound of the Antipodal sum (antipodal_segment.py, its source contract)
-      - 'mesh_ops/ExactMeshBoolean.cs'
+      - 'mesh_ops/ExactMeshBoolean*.cs'
       - 'math/ExactLimbSigns.cs'
       - 'comp_geom/Delaunay3.cs'
       - 'mesh_generators/TwoLevelMarchingTetrahedra.cs'
@@ -72,7 +72,7 @@ on:
       - 'math/ExactPoint3.cs'
       - 'mesh_ops/AlphaSizeField.cs'
       - 'mesh_ops/AlphaWrapEstimate.cs'
-      - 'mesh_ops/MeshAlphaWrap.cs'
+      - 'mesh_ops/MeshAlphaWrap*.cs'
 
       # the bisector predicates and their symbolic perturbation (bisector_sos.py, its source contract)
       - 'tools/PredicateCompiler/bisector.spec'

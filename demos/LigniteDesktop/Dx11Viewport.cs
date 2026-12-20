@@ -932,17 +932,13 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
         int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
 
-        sealed class CachedCutAtlasChunk
+        sealed class GpuCutAtlasBatch
         {
-            public ulong Hash;
             public ID3D11Buffer VB, IB;
-            public int IndexCount, ChartCount;
-            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; ChartCount = 0; }
+            public int IndexCount;
+            public void Dispose() { VB?.Dispose(); IB?.Dispose(); VB = null; IB = null; IndexCount = 0; }
         }
-        readonly Dictionary<(int Cx, int Cy), CachedCutAtlasChunk> _cutAtlasCache = new Dictionary<(int, int), CachedCutAtlasChunk>();
-        long _lastAtlasExactCuts = -1;
-        int _lastAtlasChunkCount = -1;
-        bool _cutAtlasSyncPending;
+        readonly List<GpuCutAtlasBatch> _cutAtlasBatches = new List<GpuCutAtlasBatch>();
         Vector3 _frameCamPos;
         float _frameFogDist;
 
@@ -953,6 +949,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int AtlasChunkCount { get; private set; }
         public int AtlasChartCount { get; private set; }
         public int AtlasTriangleCount { get; private set; }
+        public int AtlasBatchCount { get; private set; }
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -979,7 +976,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11ShaderResourceView _deltaSRV;
         readonly short[] _deltaBuf = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
 
-        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
+        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB, _pendingSweepVB, _pendingSweepIB;
+        int _pendingSweepIdx;
+        (int count, long firstSeq, long lastSeq) _pendingSweepSig;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         bool _useExternalExcavator;
         MachineSplitTier _extSplitTier = MachineSplitTier.RigidFallback;
@@ -1015,20 +1014,83 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int ControlledExcavatorIndex { get; set; } = -1;
         public float CabLookYaw { get; set; }
         public float CabLookPitch { get; set; }
-        public const float CabLookMaxYawRad = 80f * MathF.PI / 180f;
-        public const float CabLookMinPitchRad = -0.75f;
-        public const float CabLookMaxPitchRad = 0.55f;
+        public const float CabLookMaxYawRad = 135f * MathF.PI / 180f;
+        public const float CabLookMinPitchRad = -0.95f;
+        public const float CabLookMaxPitchRad = 0.75f;
+        public float ChaseYawOffset { get; set; }
+        public float ChasePitchRad { get; set; } = 0.36f;
+        public float ChaseDistM { get; set; } = 165f;
+        public const float ChaseMinPitchRad = 0.04f;
+        public const float ChaseMaxPitchRad = 1.38f;
+        public const float ChaseMinDistM = 45f;
+        public const float ChaseMaxDistM = 650f;
         public event Action OnEgoWheelToggle;
         public event Action OnEgoCameraCycle;
         public event Action OnEgoReleaseRequested;
 
-        // Visual-only pose smoothing for the controlled excavator in Ego Mode so Cab/Chase cameras glide at 60 FPS between worker snapshots
+        // Visual-only pose smoothing for the controlled excavator in Ego Mode, or direct 60 Hz pose from EgoKinematicsEngine
         bool _egoVisInit;
+        bool _egoDirectPoseDriven;
+        DgmTileStore.TerrainHeightSnapshot _liveEgoHeightSnap;
         double _egoVisX, _egoVisY, _egoVisZ;
         float _egoVisYaw, _egoVisPitch, _egoVisRoll, _egoVisSlew, _egoVisBoomPitch, _egoVisWheelSpin;
 
         public void FocusViewport() { if (_hwnd != IntPtr.Zero) SetFocus(_hwnd); }
-        public void ResetEgoPoseSmoothing() => _egoVisInit = false;
+        public void ResetEgoPoseSmoothing() { _egoVisInit = false; _egoDirectPoseDriven = false; }
+
+        /// <summary>
+        /// Updates the controlled excavator render pose directly from the decoupled 60 Hz
+        /// <see cref="EgoKinematicsEngine"/> reading an immutable <see cref="DgmTileStore.TerrainHeightSnapshot"/>.
+        /// Never waits on the simulation worker.
+        /// </summary>
+        public void SetLiveEgoPose(EgoPoseHandoff pose, DgmTileStore.TerrainHeightSnapshot heightSnap)
+        {
+            _liveEgoHeightSnap = heightSnap;
+            if (pose == null) { _egoDirectPoseDriven = false; return; }
+            _egoDirectPoseDriven = true;
+            _egoVisX = pose.Pos.X;
+            _egoVisY = pose.Pos.Y;
+            _egoVisZ = pose.Z;
+            _egoVisYaw = pose.Yaw;
+            _egoVisPitch = pose.GroundPitch;
+            _egoVisRoll = pose.GroundRoll;
+            _egoVisSlew = pose.BoomSlew;
+            _egoVisBoomPitch = pose.BoomPitch;
+            _egoVisWheelSpin = pose.WheelSpin;
+            _egoVisInit = true;
+        }
+
+        /// <summary>
+        /// Updates the translucent pending-sweep overlay showing bucket-wheel sweeps recorded by
+        /// <see cref="EgoKinematicsEngine"/> that are awaiting asynchronous ExactBoolean commit.
+        /// Closes display latency without dropping or throttling cuts.
+        /// </summary>
+        public void SetPendingEgoSweeps(IReadOnlyList<WheelSweepSegment> sweeps)
+        {
+            if (_device == null) return;
+            var sig = (sweeps == null || sweeps.Count == 0)
+                ? (0, 0L, 0L)
+                : (sweeps.Count, sweeps[0].Seq, sweeps[sweeps.Count - 1].Seq);
+            if (sig == _pendingSweepSig) return;
+            _pendingSweepSig = sig;
+            _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
+            _pendingSweepVB = null; _pendingSweepIB = null; _pendingSweepIdx = 0;
+            if (sig.Item1 == 0) return;
+
+            var pos = new List<Vector3>();
+            var norm = new List<Vector3>();
+            var idx = new List<uint>();
+            ExcavatorWheelKinematics.BuildPendingSweepOverlay(_builtSpec, sweeps, pos, norm, idx);
+            if (idx.Count == 0) return;
+
+            var col = new Vector3(0.18f, 0.85f, 0.96f);
+            var verts = new VertexPNColor[pos.Count];
+            for (int i = 0; i < pos.Count; ++i)
+                verts[i] = new VertexPNColor { Pos = pos[i], Normal = norm[i], Color = col };
+            _pendingSweepIdx = idx.Count;
+            _pendingSweepVB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+            _pendingSweepIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
 
         // excavator pose (metres)
         public double ExcX = 5000, ExcY = 5000, ExcZ = 50;
@@ -1055,9 +1117,25 @@ float4 PSMain(PSIn i) : SV_TARGET
         bool _moved;
         readonly HashSet<System.Windows.Input.Key> _keys = new HashSet<System.Windows.Input.Key>();
         readonly Stopwatch _clock = Stopwatch.StartNew();
+        readonly FrameTimeTracker _frameTimes = new FrameTimeTracker(240);
         double _lastTime, _fpsTimer;
+        bool _hasLastTime;
         int _fpsFrames;
         public int CurrentFps { get; private set; }
+        public int ViewportWidth => _width;
+        public int ViewportHeight => _height;
+        public FrameTimeSnapshot GetFrameTimeSnapshot() => _frameTimes.Snapshot();
+        public void ResetFrameTimeStats()
+        {
+            _frameTimes.Reset();
+            _perfRingPos = 0;
+            _perfRingCount = 0;
+            _frameSpikes.Clear();
+            _totalFrameSpikes = 0;
+            _fpsFrames = 0;
+            _fpsTimer = 0.0;
+            _hasLastTime = false;
+        }
         public string ActiveEgoKeysText { get; private set; } = "none";
 
         const int PerfRingCap = 120;
@@ -1081,8 +1159,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 var tmp = new double[count];
                 Array.Copy(src, tmp, count);
                 Array.Sort(tmp);
-                double p50 = tmp[count / 2];
-                double p95 = tmp[Math.Min(count - 1, (int)(count * 0.95))];
+                double p50 = tmp[Math.Clamp((int)Math.Ceiling(0.50 * count) - 1, 0, count - 1)];
+                double p95 = tmp[Math.Clamp((int)Math.Ceiling(0.95 * count) - 1, 0, count - 1)];
                 return (p50, p95, tmp[count - 1]);
             }
             var g = Pct(_ringGapMs, n);
@@ -1139,7 +1217,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             switch (msg) {
                 case WM_LBUTTONDOWN:
                     SetFocus(_hwnd);
-                    if (_store != null && OnTerrainLeftDown != null && TryPick(x, y, out Vector3 hitDown) && OnTerrainLeftDown(hitDown)) {
+                    if (!EgoControlActive && _store != null && OnTerrainLeftDown != null && TryPick(x, y, out Vector3 hitDown) && OnTerrainLeftDown(hitDown)) {
                         _draggingItem = true;
                         _dragging = false;
                         SetCapture(_hwnd);
@@ -1172,7 +1250,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                         bool wasClick = !_moved && _dragBtn == 0;
                         _dragging = false;
                         ReleaseCapture();
-                        if (wasClick && TryPick(x, y, out Vector3 hit)) OnTerrainClicked?.Invoke(hit);
+                        if (!EgoControlActive && wasClick && TryPick(x, y, out Vector3 hit)) OnTerrainClicked?.Invoke(hit);
                     }
                     handled = true;
                     break;
@@ -1189,6 +1267,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                             if (CameraMode == ViewportCameraMode.Cab) {
                                 CabLookYaw = Math.Clamp(CabLookYaw - dx * 0.005f, -CabLookMaxYawRad, CabLookMaxYawRad);
                                 CabLookPitch = Math.Clamp(CabLookPitch - dy * 0.005f, CabLookMinPitchRad, CabLookMaxPitchRad);
+                            } else if (CameraMode == ViewportCameraMode.Chase) {
+                                ChaseYawOffset = MathF.IEEERemainder(ChaseYawOffset - dx * 0.006f, 2f * MathF.PI);
+                                ChasePitchRad = Math.Clamp(ChasePitchRad + dy * 0.006f, ChaseMinPitchRad, ChaseMaxPitchRad);
                             } else if (_dragBtn == 2 || _dragBtn == 1) {
                                 Vector3 f = LookDir();
                                 Vector3 flat = Vector3.Normalize(new Vector3(f.X, f.Y, 0));
@@ -1209,7 +1290,10 @@ float4 PSMain(PSIn i) : SV_TARGET
                     break;
                 case WM_MOUSEWHEEL:
                     int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
-                    OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
+                    if (CameraMode == ViewportCameraMode.Chase)
+                        ChaseDistM = Math.Clamp(ChaseDistM * MathF.Exp(-delta * 0.001f), ChaseMinDistM, ChaseMaxDistM);
+                    else
+                        OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
                     handled = true;
                     break;
                 case 0x0087: // WM_GETDLGCODE — prevent WPF/Win32 dialog navigation from stealing arrow keys from the viewport
@@ -1284,7 +1368,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         /// Polls foreground Win32 key state via <see cref="GetAsyncKeyState"/> in addition to the message set so
         /// WPF/HwndHost focus transitions never drop held driving keys.
         /// </summary>
-        public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns)
+        public ManualControlInput BuildManualControlInput(bool wheelOn, float funSpeedMult, bool ignoreBreakdowns, bool reallyFunMode = false)
         {
             bool poll = IsHostWindowForeground()
                 && !(System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase);
@@ -1318,7 +1402,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                 WheelOn = wheelOn,
                 PreciseMode = precise,
                 FunSpeedMultiplier = funSpeedMult,
-                IgnoreBreakdowns = ignoreBreakdowns
+                IgnoreBreakdowns = ignoreBreakdowns,
+                ReallyFunMode = reallyFunMode
             };
         }
 
@@ -1354,14 +1439,46 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void ClearCutAtlasCache()
         {
-            foreach (var entry in _cutAtlasCache.Values) entry.Dispose();
-            _cutAtlasCache.Clear();
-            _lastAtlasExactCuts = -1;
-            _lastAtlasChunkCount = -1;
-            _cutAtlasSyncPending = false;
+            foreach (var b in _cutAtlasBatches) b.Dispose();
+            _cutAtlasBatches.Clear();
             AtlasChunkCount = 0;
             AtlasChartCount = 0;
             AtlasTriangleCount = 0;
+            AtlasBatchCount = 0;
+        }
+
+        /// <summary>
+        /// Uploads an immutable pre-merged <see cref="BatchedCutAtlasSnapshot"/> produced by the background
+        /// <see cref="CutAtlasWorker"/> into batched DX11 vertex/index buffers on the render thread.
+        /// Never reads live simulation state and never runs <see cref="g3.UVAtlasGenerator"/>.
+        /// </summary>
+        public void ApplyCutAtlasSnapshot(BatchedCutAtlasSnapshot snapshot)
+        {
+            ClearCutAtlasCache();
+            if (_device == null || snapshot == null || snapshot.Batches == null || snapshot.Batches.Length == 0)
+                return;
+
+            foreach (var batch in snapshot.Batches) {
+                if (batch == null || batch.Positions == null || batch.Normals == null || batch.UVs == null || batch.Indices == null)
+                    continue;
+                int vLen = batch.Positions.Length;
+                if (vLen == 0 || batch.Normals.Length != vLen || batch.UVs.Length != vLen || batch.Indices.Length == 0)
+                    continue;
+                var verts = new VertexPNUV[vLen];
+                for (int k = 0; k < vLen; ++k)
+                    verts[k] = new VertexPNUV { Pos = batch.Positions[k], Normal = batch.Normals[k], UV = batch.UVs[k] };
+                _cutAtlasBatches.Add(new GpuCutAtlasBatch {
+                    VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer),
+                    IB = _device.CreateBuffer(batch.Indices.AsSpan(), BindFlags.IndexBuffer),
+                    IndexCount = batch.Indices.Length
+                });
+            }
+            AtlasBatchCount = _cutAtlasBatches.Count;
+            if (AtlasBatchCount > 0) {
+                AtlasChunkCount = snapshot.ChunkCount;
+                AtlasChartCount = snapshot.ChartCount;
+                AtlasTriangleCount = snapshot.TriangleCount;
+            }
         }
 
         public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
@@ -1785,15 +1902,13 @@ float4 PSMain(PSIn i) : SV_TARGET
         void GetActiveCamera(out Vector3 camPos, out Vector3 camTarget, out float fovRad, out float nearM, out Vector3 focusCenter)
         {
             if (CameraMode != ViewportCameraMode.Orbit && TryGetControlledPose(out double ex, out double ey, out double ez, out float eyaw, out float epitch, out float eroll, out float eslew, out float ebpitch)) {
-                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
-                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
-                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, eyaw, epitch, eroll, eslew, ebpitch, 0f);
+                Matrix4x4 superWorld = tf.SuperstructureWorld;
+                Matrix4x4 boomWorld = tf.BoomWorld;
 
                 if (CameraMode == ViewportCameraMode.Cab) {
-                    // Eye at boom-tip cantilevered operator cabin, turning with superstructure slew & boom pitch, mouse look clamped +/-80 deg
-                    float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-                    var relHub = new Vector3((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f);
+                    // Eye at boom-tip cantilevered operator cabin, turning with superstructure slew & boom pitch
+                    Vector3 relHub = tf.BoomRelHubLocal;
                     Vector3 eyeLocal = relHub + new Vector3(-7.4f, 7.6f, 4.2f);
                     float yawLocal = CabLookYaw - 0.12f;
                     float pitchLocal = CabLookPitch - 0.08f;
@@ -1810,9 +1925,18 @@ float4 PSMain(PSIn i) : SV_TARGET
                     return;
                 }
 
-                // Chase camera: behind and above the controlled superstructure, looking past the A-frame toward the bucket wheel
-                camPos = Vector3.Transform(new Vector3(-135f, 24f, 82f), superWorld);
-                camTarget = Vector3.Transform(new Vector3(48f, 0f, 18f), superWorld);
+                // Chase camera: orbits 360 deg around the controlled superstructure via mouse drag (and mouse-wheel zoom)
+                Vector3 pivotLocal = new Vector3(12f, 0f, 22f);
+                float cP = MathF.Cos(ChasePitchRad), sP = MathF.Sin(ChasePitchRad);
+                float cY = MathF.Cos(ChaseYawOffset), sY = MathF.Sin(ChaseYawOffset);
+                Vector3 offsetLocal = new Vector3(-cP * cY, -cP * sY, sP) * ChaseDistM;
+                camPos = Vector3.Transform(pivotLocal + offsetLocal, superWorld);
+                var hSnap = _liveEgoHeightSnap;
+                if (hSnap != null) {
+                    float gz = hSnap.SampleHeight(camPos.X, camPos.Y);
+                    if (camPos.Z < gz + 4f) camPos.Z = gz + 4f;
+                }
+                camTarget = Vector3.Transform(new Vector3(28f, 0f, 18f), superWorld);
                 fovRad = MathF.PI / 3f;
                 nearM = 0.5f;
                 focusCenter = new Vector3((float)ex, (float)ey, (float)ez + 15f);
@@ -2522,11 +2646,14 @@ float4 PSMain(PSIn i) : SV_TARGET
         void OnRenderFrame(object sender, EventArgs e)
         {
             double now = _clock.Elapsed.TotalSeconds;
-            double gapMs = _lastTime > 0.0 ? (now - _lastTime) * 1000.0 : 16.67;
-            float dt = MathF.Min(0.05f, (float)(now - _lastTime));
+            double rawFrameSec = _hasLastTime ? Math.Max(0.0, now - _lastTime) : 0.0;
+            bool recordFrame = _hasLastTime;
+            _hasLastTime = true;
+            double gapMs = recordFrame ? rawFrameSec * 1000.0 : 16.67;
             _lastTime = now;
+            float dt = MathF.Min(0.05f, (float)rawFrameSec);
             _fpsFrames++;
-            _fpsTimer += Math.Max(0.0, gapMs * 0.001);
+            _fpsTimer += rawFrameSec;
             if (_fpsTimer >= 0.5) {
                 CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
                 OnFpsUpdated?.Invoke(CurrentFps);
@@ -2534,60 +2661,65 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
 
             double t0 = _clock.Elapsed.TotalMilliseconds;
-            UpdateCamera(dt);
-            UpdateExcavator(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
             _beltAnimTime += dt;
             double tTick0 = _clock.Elapsed.TotalMilliseconds;
             OnFrameTick?.Invoke(sdt);
             double tickMs = _clock.Elapsed.TotalMilliseconds - tTick0;
+            UpdateCamera(dt);
+            UpdateExcavator(dt);
 
             _lastFrameAtlasMs = 0.0;
             _lastFrameDrawMs = 0.0;
             _lastFramePresentMs = 0.0;
             RenderScene();
-            double totalCpuMs = _clock.Elapsed.TotalMilliseconds - t0;
+            double totalCpuMs = Math.Max(0.0, _clock.Elapsed.TotalMilliseconds - t0);
+            if (recordFrame) {
+                _frameTimes.Record(rawFrameSec * 1000.0, totalCpuMs);
 
-            int slot = _perfRingPos;
-            _ringGapMs[slot] = gapMs;
-            _ringCpuMs[slot] = totalCpuMs;
-            _ringTickMs[slot] = tickMs;
-            _ringDrawMs[slot] = _lastFrameDrawMs;
-            _ringPresentMs[slot] = _lastFramePresentMs;
-            _ringAtlasMs[slot] = _lastFrameAtlasMs;
-            _perfRingPos = (slot + 1) % PerfRingCap;
-            if (_perfRingCount < PerfRingCap) _perfRingCount++;
+                int slot = _perfRingPos;
+                _ringGapMs[slot] = gapMs;
+                _ringCpuMs[slot] = totalCpuMs;
+                _ringTickMs[slot] = tickMs;
+                _ringDrawMs[slot] = _lastFrameDrawMs;
+                _ringPresentMs[slot] = _lastFramePresentMs;
+                _ringAtlasMs[slot] = _lastFrameAtlasMs;
+                _perfRingPos = (slot + 1) % PerfRingCap;
+                if (_perfRingCount < PerfRingCap) _perfRingCount++;
 
-            if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
-                _totalFrameSpikes++;
-                string msg = FormattableString.Invariant(
-                    $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
-                if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
-                _frameSpikes.Enqueue(msg);
+                if (gapMs >= 35.0 || totalCpuMs >= 30.0) {
+                    _totalFrameSpikes++;
+                    string msg = FormattableString.Invariant(
+                        $"t={now:F2}s gap={gapMs:F1}ms cpu={totalCpuMs:F1}ms tick={tickMs:F1}ms draw={_lastFrameDrawMs:F1}ms atlas={_lastFrameAtlasMs:F1}ms present={_lastFramePresentMs:F1}ms ego={EgoControlActive} keys={ActiveEgoKeysText}");
+                    if (_frameSpikes.Count >= 60) _frameSpikes.Dequeue();
+                    _frameSpikes.Enqueue(msg);
+                }
             }
         }
 
         void UpdateCamera(float dt)
         {
             if (EgoControlActive) {
-                // Smooth visual-only pose for the controlled excavator so Cab/Chase cameras and boom glide smoothly between worker snapshots
-                if (TryGetRawControlledPose(out double rx, out double ry, out double rz, out float ryaw, out float rpitch, out float rroll, out float rslew, out float rbpitch, out float rwspin)) {
-                    if (!_egoVisInit) {
-                        _egoVisX = rx; _egoVisY = ry; _egoVisZ = rz;
-                        _egoVisYaw = ryaw; _egoVisPitch = rpitch; _egoVisRoll = rroll;
-                        _egoVisSlew = rslew; _egoVisBoomPitch = rbpitch; _egoVisWheelSpin = rwspin;
-                        _egoVisInit = true;
-                    } else {
-                        float k = 1f - MathF.Exp(-20f * Math.Clamp(dt, 0.001f, 0.1f));
-                        _egoVisX += (rx - _egoVisX) * k;
-                        _egoVisY += (ry - _egoVisY) * k;
-                        _egoVisZ += (rz - _egoVisZ) * k;
-                        _egoVisYaw = WrapAngle(_egoVisYaw + WrapAngle(ryaw - _egoVisYaw) * k);
-                        _egoVisPitch += (rpitch - _egoVisPitch) * k;
-                        _egoVisRoll += (rroll - _egoVisRoll) * k;
-                        _egoVisSlew = WrapAngle(_egoVisSlew + WrapAngle(rslew - _egoVisSlew) * k);
-                        _egoVisBoomPitch += (rbpitch - _egoVisBoomPitch) * k;
-                        _egoVisWheelSpin = rwspin;
+                if (!_egoDirectPoseDriven) {
+                    // Fallback visual-only pose smoothing when driven via worker snapshots instead of EgoKinematicsEngine
+                    if (TryGetRawControlledPose(out double rx, out double ry, out double rz, out float ryaw, out float rpitch, out float rroll, out float rslew, out float rbpitch, out float rwspin)) {
+                        if (!_egoVisInit) {
+                            _egoVisX = rx; _egoVisY = ry; _egoVisZ = rz;
+                            _egoVisYaw = ryaw; _egoVisPitch = rpitch; _egoVisRoll = rroll;
+                            _egoVisSlew = rslew; _egoVisBoomPitch = rbpitch; _egoVisWheelSpin = rwspin;
+                            _egoVisInit = true;
+                        } else {
+                            float k = 1f - MathF.Exp(-20f * Math.Clamp(dt, 0.001f, 0.1f));
+                            _egoVisX += (rx - _egoVisX) * k;
+                            _egoVisY += (ry - _egoVisY) * k;
+                            _egoVisZ += (rz - _egoVisZ) * k;
+                            _egoVisYaw = WrapAngle(_egoVisYaw + WrapAngle(ryaw - _egoVisYaw) * k);
+                            _egoVisPitch += (rpitch - _egoVisPitch) * k;
+                            _egoVisRoll += (rroll - _egoVisRoll) * k;
+                            _egoVisSlew = WrapAngle(_egoVisSlew + WrapAngle(rslew - _egoVisSlew) * k);
+                            _egoVisBoomPitch += (rbpitch - _egoVisBoomPitch) * k;
+                            _egoVisWheelSpin = rwspin;
+                        }
                     }
                 }
                 // While ego control is active, WASD/Arrows/Shift drive the excavator rather than panning the orbit camera.
@@ -2739,14 +2871,12 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             void DrawExcavatorAt(bool shadowPass, double ex, double ey, double ez, float eyaw, float epitch, float eroll, float eslew, float ebpitch, float ewspin)
             {
-                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
-                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, eyaw, epitch, eroll, eslew, ebpitch, ewspin);
                 if (_useExternalExcavator) {
-                    if (_extUnderIdx > 0) DrawOpaqueItem(shadowPass, _extUnderVB, _extUnderIB, _extUnderIdx, tilt);
-                    Matrix4x4 extSuper = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                    if (_extSuperIdx > 0) DrawOpaqueItem(shadowPass, _extSuperVB, _extSuperIB, _extSuperIdx, extSuper);
+                    if (_extUnderIdx > 0) DrawOpaqueItem(shadowPass, _extUnderVB, _extUnderIB, _extUnderIdx, tf.UndercarriageWorld);
+                    if (_extSuperIdx > 0) DrawOpaqueItem(shadowPass, _extSuperVB, _extSuperIB, _extSuperIdx, tf.SuperstructureWorld);
                     if (_extSplitTier != MachineSplitTier.RigidFallback) {
-                        Matrix4x4 extBoom = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(_extBoomPivot) * extSuper;
+                        Matrix4x4 extBoom = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(_extBoomPivot) * tf.SuperstructureWorld;
                         if (_extBoomIdx > 0) DrawOpaqueItem(shadowPass, _extBoomVB, _extBoomIB, _extBoomIdx, extBoom);
                         Vector3 relWheel = _extWheelPivot - _extBoomPivot;
                         Matrix4x4 extWheel = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateTranslation(relWheel) * extBoom;
@@ -2754,20 +2884,14 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                     return;
                 }
-                DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tilt);
-                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, superWorld);
-                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
-                DrawOpaqueItem(shadowPass, _boomVB, _boomIB, _boomIdx, boomWorld);
-                float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-                var relHubLocal = new Vector3((float)_builtSpec.Reach - 4f, 0, hubZ - 30f);
-                Vector3 spreaderTopLocal = relHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
+                DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tf.UndercarriageWorld);
+                DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, tf.SuperstructureWorld);
+                DrawOpaqueItem(shadowPass, _boomVB, _boomIB, _boomIdx, tf.BoomWorld);
+                Vector3 spreaderTopLocal = tf.BoomRelHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
                 float towerH = (float)_builtSpec.Height;
-                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, 5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), boomWorld));
-                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, -5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), boomWorld));
-                Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
-                    * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
-                DrawOpaqueItem(shadowPass, _wheelVB, _wheelIB, _wheelIdx, wheelWorld);
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, 5.0f, towerH), tf.SuperstructureWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), tf.BoomWorld));
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, -5.0f, towerH), tf.SuperstructureWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), tf.BoomWorld));
+                DrawOpaqueItem(shadowPass, _wheelVB, _wheelIB, _wheelIdx, tf.WheelWorld);
             }
 
             void DrawAllMachinesAndConveyors(bool shadowPass)
@@ -2781,7 +2905,16 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                     var ep = _autoExcPoses[ei];
                     float epitch = 0f, eroll = 0f;
-                    if (_store != null) {
+                    var hSnap = _store?.LatestHeightSnapshot;
+                    if (hSnap != null) {
+                        float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
+                        float zf = hSnap.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
+                        float zb = hSnap.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
+                        float zl = hSnap.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
+                        float zr = hSnap.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
+                        epitch = MathF.Atan2(zf - zb, 48f);
+                        eroll = MathF.Atan2(zl - zr, 40f);
+                    } else if (_store != null) {
                         float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
                         float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
                         float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
@@ -2905,9 +3038,9 @@ float4 PSMain(PSIn i) : SV_TARGET
                     }
                 }
 
-                if (ShowExactCutAtlas && ViewMode <= 2 && _store.ExactWorld != null && _cutAtlasVS != null) {
+                if (ShowExactCutAtlas && ViewMode <= 2 && _cutAtlasBatches.Count > 0 && _cutAtlasVS != null) {
                     double a0 = _clock.Elapsed.TotalMilliseconds;
-                    SyncAndDrawExactCutAtlas(vp, lightVP, camPos, sunDir, shadowStrength);
+                    DrawExactCutAtlasBatches(vp, lightVP, camPos, sunDir, shadowStrength);
                     _lastFrameAtlasMs = _clock.Elapsed.TotalMilliseconds - a0;
                 }
             }
@@ -2942,6 +3075,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
 
             DrawAllMachinesAndConveyors(shadowPass: false);
+            if (_pendingSweepVB != null && _pendingSweepIdx > 0)
+                DrawTranslucentSurface(_pendingSweepVB, _pendingSweepIB, _pendingSweepIdx, 0.34f, false);
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
@@ -2961,97 +3096,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             _lastFramePresentMs = _clock.Elapsed.TotalMilliseconds - presStartMs;
         }
 
-        /// <summary>
-        /// Takes the simulation worker's barrier (the main window sets it to <c>AcquireSimExclusive</c>) for the short phase of the cut atlas sync that reads
-        /// the live exact world; null when no worker runs (the sync then reads the store directly, as before the worker existed).
-        /// </summary>
-        public Func<IDisposable> SimBarrier { get; set; }
-        /// <summary>
-        /// The exact-cut counter and the chunk count of the worker's latest published snapshot (no live read on the render thread);
-        /// null or (-1, -1) falls back to reading the store.
-        /// </summary>
-        public Func<(long exactCuts, int chunkCount)> AtlasVersionProbe { get; set; }
-
-        void SyncAndDrawExactCutAtlas(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
+        void DrawExactCutAtlasBatches(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 camPos, Vector3 sunDir, float shadowStrength)
         {
-            var ew = _store.ExactWorld;
-            var (probedCuts, probedChunks) = AtlasVersionProbe?.Invoke() ?? (-1L, -1);
-            long exactCuts = probedCuts >= 0 ? probedCuts : _store.ExactCuts;
-            int chunkCount = probedChunks >= 0 ? probedChunks : ew.ChunkCount;
-            if (_cutAtlasSyncPending || exactCuts != _lastAtlasExactCuts || chunkCount != _lastAtlasChunkCount) {
-                // 1. under the barrier (the worker is paused between steps): enumerate the chunks and extract the exposed cut surface of at most
-                //    maxBuildPerFrame changed chunks; both read the live chunk meshes and tiles, and the extraction output is a private DMesh3
-                var liveKeys = new HashSet<(int, int)>();
-                var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
-                bool morePending = false;
-                const int maxBuildPerFrame = 3;
-                using (SimBarrier?.Invoke()) {
-                    var snapshot = ew.SnapshotChunks();
-                    foreach (var c in snapshot) {
-                        var key = (c.Cx, c.Cy);
-                        liveKeys.Add(key);
-                        if (_cutAtlasCache.TryGetValue(key, out var existing) && existing.Hash == c.Hash)
-                            continue;
-                        if (toBuild.Count >= maxBuildPerFrame) {
-                            morePending = true;
-                            continue;
-                        }
-                        toBuild.Add((c.Cx, c.Cy, c.Hash, ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, _store.ZMin, _store)));
-                    }
-                }
-
-                // 2. outside the barrier: the UV atlas and the GPU buffers, from the private surfaces
-                foreach (var b in toBuild) {
-                    var key = (b.Cx, b.Cy);
-                    _cutAtlasCache.TryGetValue(key, out var existing);
-                    var entry = existing ?? new CachedCutAtlasChunk();
-                    entry.Dispose();
-                    entry.Hash = b.Hash;
-
-                    var surface = b.Surface;
-                    if (surface.TriangleCount > 0) {
-                        var atlas = ExactCutAtlasBuilder.BuildAtlas(surface);
-                        if (atlas.Ok && atlas.Indices.Length > 0) {
-                            var verts = new VertexPNUV[atlas.Positions.Length];
-                            for (int k = 0; k < verts.Length; ++k)
-                                verts[k] = new VertexPNUV { Pos = atlas.Positions[k], Normal = atlas.Normals[k], UV = atlas.UVs[k] };
-                            entry.VB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
-                            entry.IB = _device.CreateBuffer(atlas.Indices.AsSpan(), BindFlags.IndexBuffer);
-                            entry.IndexCount = atlas.Indices.Length;
-                            entry.ChartCount = atlas.ChartCount;
-                        }
-                    }
-                    _cutAtlasCache[key] = entry;
-                }
-
-                List<(int, int)> stale = null;
-                foreach (var k in _cutAtlasCache.Keys)
-                    if (!liveKeys.Contains(k)) (stale ??= new List<(int, int)>()).Add(k);
-                if (stale != null) {
-                    foreach (var k in stale) {
-                        _cutAtlasCache[k].Dispose();
-                        _cutAtlasCache.Remove(k);
-                    }
-                }
-
-                _lastAtlasExactCuts = exactCuts;
-                _lastAtlasChunkCount = chunkCount;
-                _cutAtlasSyncPending = morePending;
-
-                int nChunks = 0, nCharts = 0, nTris = 0;
-                foreach (var e in _cutAtlasCache.Values) {
-                    if (e.IndexCount > 0) {
-                        ++nChunks;
-                        nCharts += e.ChartCount;
-                        nTris += e.IndexCount / 3;
-                    }
-                }
-                AtlasChunkCount = nChunks;
-                AtlasChartCount = nCharts;
-                AtlasTriangleCount = nTris;
-            }
-
-            if (AtlasTriangleCount <= 0) return;
+            if (_cutAtlasBatches.Count == 0 || _store == null) return;
 
             var cb = new CutAtlasCB {
                 ViewProj = Matrix4x4.Transpose(vp),
@@ -3076,11 +3123,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ctx.PSSetSampler(0, _cutSampler);
 
             uint stride = (uint)Marshal.SizeOf<VertexPNUV>();
-            foreach (var entry in _cutAtlasCache.Values) {
-                if (entry.VB == null || entry.IndexCount <= 0) continue;
-                _ctx.IASetVertexBuffer(0, entry.VB, stride);
-                _ctx.IASetIndexBuffer(entry.IB, Format.R32_UInt, 0);
-                _ctx.DrawIndexed((uint)entry.IndexCount, 0, 0);
+            for (int i = 0; i < _cutAtlasBatches.Count; ++i) {
+                var b = _cutAtlasBatches[i];
+                if (b.VB == null || b.IndexCount <= 0) continue;
+                _ctx.IASetVertexBuffer(0, b.VB, stride);
+                _ctx.IASetIndexBuffer(b.IB, Format.R32_UInt, 0);
+                _ctx.DrawIndexed((uint)b.IndexCount, 0, 0);
             }
             _ctx.PSSetShaderResource(3, null);
         }
@@ -3094,13 +3142,10 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
-                float a = yaw + slew;
-                float dx = (float)_builtSpec.Reach - 4f;
-                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
-                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
-                float wx = (float)ex + MathF.Cos(a) * horiz;
-                float wy = (float)ey + MathF.Sin(a) * horiz;
-                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
+                var tf = ExcavatorWheelKinematics.ComputeTransforms(_builtSpec, ex, ey, ez, yaw, 0f, 0f, slew, pitch, 0f);
+                float wx = (float)tf.WheelHubCenter.x;
+                float wy = (float)tf.WheelHubCenter.y;
+                float wz = (float)tf.WheelHubCenter.z - (float)_builtSpec.Wheel * 0.25f;
                 for (int k = 0; k < 10; ++k) {
                     float ph = (_beltAnimTime * 2.2f + k * 0.31f) % 1f;
                     float ang = k * 0.85f + _beltAnimTime * 1.4f;
@@ -3264,6 +3309,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
             _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose(); _dustVB?.Dispose(); _dustIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
+            _pendingSweepVB?.Dispose(); _pendingSweepIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose(); _cutAtlasCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose(); _rsCutAtlas?.Dispose();

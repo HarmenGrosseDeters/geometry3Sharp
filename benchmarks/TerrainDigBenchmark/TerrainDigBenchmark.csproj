@@ -36,6 +36,10 @@
     <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ManualExcavatorController.cs" Link="LigniteDesktop\ManualExcavatorController.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\ExcavatorWheelKinematics.cs" Link="LigniteDesktop\ExcavatorWheelKinematics.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\EgoKinematicsEngine.cs" Link="LigniteDesktop\EgoKinematicsEngine.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SimBackgroundPlanner.cs" Link="LigniteDesktop\SimBackgroundPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SimPerfCensus.cs" Link="LigniteDesktop\SimPerfCensus.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />

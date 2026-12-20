@@ -27,7 +27,7 @@ import re
 
 import z3
 
-from check_pilot_obligations import ROOT, check_expr, main, report, source_contract
+from check_pilot_obligations import ROOT, check_expr, main, read_source, report, source_contract
 
 WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 WRAP_ANCHORS = [
@@ -220,13 +220,13 @@ def _round_model(drop_gc_check=False, drop_gn_check=False, drop_carve_mark=False
             premises.append(z3.Implies(z3.And(k1 == INSERT, cav1(a_cell), adj(a_cell, b_cell)), plan_reads1(b_cell)))
             premises.append(z3.Implies(z3.And(k2 == INSERT, cav2(a_cell), adj(a_cell, b_cell)), plan_reads2(b_cell)))
 
-    # Phase 3 marking after g1 is kept (MeshAlphaWrap.cs:1233-1244).
+    # Phase 3 marking after g1 is kept (MeshAlphaWrap partials).
     def marked(z):
         m_ins = z3.And(k1 == INSERT, z3.Or(z == c1, z3.And(n1 >= 0, z == n1), plan_reads1(z)))
         m_carve = z3.BoolVal(False) if drop_carve_mark else z3.And(k1 == CARVE, z == c1)
         return z3.Or(m_ins, m_carve)
 
-    # Phase 3 selection: g2 is kept only if not clashing (MeshAlphaWrap.cs:1195-1204).
+    # Phase 3 selection: g2 is kept only if not clashing (MeshAlphaWrap partials).
     if not drop_gc_check:
         premises.append(z3.Not(marked(c2)))
     if not drop_gn_check:
@@ -286,7 +286,7 @@ def round_disjointness_obligations(timeout_ms):
 
 
 def _source_constants():
-    text = (ROOT / WRAP_SOURCE).read_text(encoding='utf-8-sig')
+    text = read_source(WRAP_SOURCE)
     return {name: float(re.search(r'const double ' + name + r' = ([0-9.e+-]+);', text).group(1))
             for name in ('MinNormal', 'FastFacetMin', 'FastFacetMax', 'FastW2Min')}
 

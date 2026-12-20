@@ -211,6 +211,15 @@ What it removes is everything under the sheet along `d`, exactly for the tool as
 
 Limits: the facing test is necessary, not sufficient. Parts of the sheet that lie above each other along `d` pass it, and the result is then the Difference with the union of their swept prisms; `SelfIntersectingPairs > 0` of the boolean shows it. A sheet that folds back along `d` (a bucket) is refused; use the role `Sheet` for it. Background and measurements: [OPEN_CUTTING_SURFACE_2026-11.md](../research/OPEN_CUTTING_SURFACE_2026-11.md), candidate D.
 
+### Exact Translational Swept Volumes (`ExactMeshSweptVolume`)
+
+`ExactMeshSweptVolume` computes the exact polyhedral translational swept volume of a closed, outward-oriented tool mesh along a piecewise-linear polyline (`M ⊕ polyline`). It constructs an exact positive 2-cycle of forward-face prisms with bit-exact shared-wall and cross-step cap cancellation, then resolves it with `ExactMeshBoolean` (`w > 0`). Example: [SweptVolumeExample.cs](../examples/SweptVolumeExample.cs). Design and proof: [SWEPT_VOLUME.md](../design/SWEPT_VOLUME.md).
+
+- **Self-intersections and internal voids:** Arbitrary overlapping passes, reversals, and closed loops resolve in the exact winding arrangement without grid aliasing, preserving both through-holes and internal cavities of hollow tools. Self-overlapping positive tools (`w >= 2`) are resolved once via `ExactMeshBoolean` before sweeping.
+- **Direct unrounded subtraction:** Call `BuildExactSweepCycle()` (or `ToExactMesh()`) to obtain the closed world-space 2-cycle and subtract it directly from a workpiece or chunk in a single `ExactMeshBoolean` (or `ExactMesh`) with one final rounding.
+- **Options:** `SafeRounding` and `SimplifyFlatRegions` default to `true`; `BatchSegments` (default `16`, `0` = single arrangement) selects the chunked balanced merge tree; `TrackSegmentGroups` tags output triangles by start pose (`0`) or segment (`k + 1`); `MaxPieces` bounds the arrangement; `RepairRetryOrders` (`0..3`) retries rounding repair edit orders; `Cancellation` stops cooperatively between stages.
+- **Scope:** Rigid rotations are not implemented in this version (they remain gated in [SWEPT_VOLUME.md](../design/SWEPT_VOLUME.md#6-open--gated-design--6-dof-rigid-rotation-pr-2-unproven)).
+
 ### `SafeRounding` & `StrictRounding`
 
 Nearly coincident inputs can create exact vertices that round to colliding `double` positions, leaving slivers or self-intersections. `SafeRounding` (on by default) runs `MeshRoundingRepair` after rounding and verifies the output exactly (`RoundingClean`):

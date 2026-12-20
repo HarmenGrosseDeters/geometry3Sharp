@@ -79,6 +79,9 @@ static class Program
             var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
             trace.Cuts.Add(new CutEvent { T = simT, Seq = r.Seq, Px = r.Px, Py = r.Py, Refused = r.Refused, FellBack = r.FellBack, Reason = r.Reason, FinCells = fc, FinSamples = fs, ExactM3 = r.ExactRemovedM3 });
         };
+        bool perfCensusOn = Array.IndexOf(args, "--perf-census") >= 0;
+        var perfCensus = perfCensusOn ? new SimPerfCensus() : null;
+        SimPerfCensus.Active = perfCensus;
         var sw = Stopwatch.StartNew();
         long parallelBatches = 0, parallelMultiCutBatches = 0, parallelSteps = 0, overlapFallbacks = 0;
         if (args[0] == "replay") {
@@ -105,7 +108,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0, LevelSpreaderTrack = Array.IndexOf(args, "--old-dump-layout") < 0, BoundShiftEarthwork = Array.IndexOf(args, "--no-shift-bound") < 0, ShiftGradeToChord = Array.IndexOf(args, "--old-shift-grading") < 0, ForceShiftEveryHours = double.Parse(Opt("--force-shift-h", "NaN"), Inv) };   // --no-shift-bound: dump bench moves up to 400,000 m3 of dozer work (before doc 9.14)   // --force-shift-h H: canary, every spreader tries a bench move H hours after its last one   // --old-dump-layout: the dump layout before the level-track rule (doc 9.6)   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0, LevelSpreaderTrack = Array.IndexOf(args, "--old-dump-layout") < 0, BoundShiftEarthwork = Array.IndexOf(args, "--no-shift-bound") < 0, ShiftGradeToChord = Array.IndexOf(args, "--old-shift-grading") < 0, ForceShiftEveryHours = double.Parse(Opt("--force-shift-h", "NaN"), Inv) };   // --no-shift-bound: dump bench moves up to 400,000 m3 of dozer work (before doc 9.14)   // --force-shift-h H: canary, every spreader tries a bench move H hours after its last one   // --old-dump-layout: the layout before the dump plan's level-track rule (concept doc 9.2)   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
@@ -224,6 +227,14 @@ static class Program
         double avgCores = wall > 1e-6 ? cpuSec / wall : 0.0;
         double cpuPct = 100.0 * avgCores / Math.Max(1, Environment.ProcessorCount);
         Report(all, outDir, wall);
+        if (perfCensus != null) {
+            SimPerfCensus.Active = null;
+            double censusH = args[0] == "record" ? double.Parse(Opt("--hours", "6"), Inv) : 0.0;
+            string md = perfCensus.FormatMarkdown(censusH, wall);
+            Console.WriteLine();
+            Console.WriteLine(md);
+            File.WriteAllText(Path.Combine(outDir, "perf-census.md"), md);
+        }
         string terrainHash = MinePlan.TerrainRefOf(store).Id;
         string cutLogHash = ComputeDeterministicCutLogHash(all);
         string cutsCsvHash = File.Exists(Path.Combine(outDir, "cuts.csv")) ? Sha256Hex(File.ReadAllBytes(Path.Combine(outDir, "cuts.csv"))) : "-";

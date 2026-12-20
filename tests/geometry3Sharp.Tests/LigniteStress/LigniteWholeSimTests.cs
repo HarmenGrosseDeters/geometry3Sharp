@@ -44,6 +44,19 @@ namespace geometry3Sharp.Tests.LigniteStress
             return new List<DigCutRecord>(store.DigLog);
         }
 
+        const double TotalTolerance = 1e-6;
+        static double RelativeDifference(double a, double b) => Math.Abs(a - b) / Math.Max(1.0, Math.Abs(a));
+
+        [Fact]
+        public void TotalTolerance_KillsAOneInTenThousandShift_AndKeepsTheObservedRounding()
+        {
+            const double v = 38541232.566;
+            Assert.True(RelativeDifference(v, v + 0.03) < TotalTolerance);             // ops' local difference (8e-10)
+            Assert.True(RelativeDifference(v, v + 5.4e-4) < TotalTolerance);           // the 12000-step runner difference (1.4e-11)
+            Assert.False(RelativeDifference(v, v * (1 + 1e-4)) < TotalTolerance);      // the mutant: a volume off by 1e-4
+            Assert.False(RelativeDifference(v, v * (1 + 1e-5)) < TotalTolerance);
+        }
+
         static int Steps() => int.TryParse(Environment.GetEnvironmentVariable("G3_WHOLESIM_STEPS"), out int n) ? n : 150;
 
         static (int n, int firstDiff, double maxPos, double maxOther) Compare(List<DigCutRecord> a, List<DigCutRecord> b, double dx, double dy, double tol = 1e-2)
@@ -77,7 +90,14 @@ namespace geometry3Sharp.Tests.LigniteStress
             Assert.True(a.Count > 0);
             Assert.Equal(a.Count, b.Count);
             Assert.True(c.firstDiff < 0, "cut " + c.firstDiff + " differs");
-            Assert.Equal(sa.ExcavatedM3, sb.ExcavatedM3, 3);
+            // The excavated total is a sum of volumes of cuts whose placement is a float32 (Vector2) quantity: a coordinate near 3000 m has a spacing of 2.4e-4 m (2^-12),
+            // so a cut moves by up to half of that between the two canvas positions. For a cut of 6 m or more that is a relative volume change of at most 2e-5, with a random
+            // sign; over hundreds of cuts the sum of such errors is of the order 2e-5 / sqrt(N) = 1e-6. The bound is therefore relative, 1e-6, not an absolute number of decimals
+            // (which on a total of 3.9e7 m3 asked for a relative 1e-11, far below the float32 precision of the planner). A wrong shift or an unanchored geology changes the
+            // total by percent, five orders above the bound (the canaries).
+            double rel = RelativeDifference(sa.ExcavatedM3, sb.ExcavatedM3);
+            _out.WriteLine($"relative difference of the excavated total: {rel:E2}");
+            Assert.True(rel < TotalTolerance, $"excavated total differs by a relative {rel:E2}");
         }
 
         [Fact]

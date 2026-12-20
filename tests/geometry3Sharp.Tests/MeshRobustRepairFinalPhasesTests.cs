@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -43,6 +44,32 @@ namespace geometry3Sharp.Tests
             }).Sum(kv => kv.Value);
         }
 
+        /// <summary>
+        /// the top-level phases add up to the whole Apply() (each phase truncates its milliseconds: up to one lost per phase; the stopwatch around
+        /// Apply() adds the call). Work that no phase times is missing in EVERY run; a stall of the runner or a pause between two phases (46 ms
+        /// on a loaded net48 leg, #2668, after the untimed warm-up run) is in one run only. So a run that misses is repeated up to
+        /// <paramref name="extraRuns"/> times with a fresh instance; the check passes when one run adds up, and fails with all gaps otherwise.
+        /// Rule (owner 2026-12-17, same principle as the allocation checks' least-of-5): the LEAST gap of up to 3 runs (the first plus 2 repeats) must be inside the tolerance <c>Count + 2</c>; the tolerance is unchanged.
+        /// </summary>
+        internal static void AssertPhasesAddUp(MeshRobustRepair first, long total, Func<MeshRobustRepair> again, int extraRuns = 2)
+        {
+            var misses = new List<string>();
+            MeshRobustRepair run = first;
+            for (int k = 0; ; ++k) {
+                long sum = TopLevelSum(run.PhaseMilliseconds), lo = total - run.PhaseMilliseconds.Count - 2;
+                if (sum >= lo && sum <= total)
+                    return;
+                misses.Add($"phases {sum} ms of {total} ms (allowed {lo}..{total})");
+                if (k == extraRuns)
+                    break;
+                run = again();
+                var sw = Stopwatch.StartNew();
+                run.Apply();
+                total = sw.ElapsedMilliseconds;
+            }
+            Assert.Fail("the phases do not add up to the whole in any of " + misses.Count + " runs: " + string.Join("; ", misses));
+        }
+
         [Fact]
         public void TheFinalChecksAndTheFrameArePhasesAndThePhasesAddUpToTheWhole()
         {
@@ -61,9 +88,19 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.ComponentsFlippedByNesting > 0);
             foreach (string k in new[] { "rest", "lost_parts", "nesting", "frame" })     // (frame: an extent of 18, scaled into [1, 2))
                 Assert.True(ph.ContainsKey(k), k + " missing: " + keys);
-            long sum = TopLevelSum(ph);
-            // (each phase truncates its milliseconds: up to one lost per phase; the stopwatch around Apply() adds the call)
-            Assert.InRange(sum, total - ph.Count - 2, total);
+            AssertPhasesAddUp(repair, total, () => new MeshRobustRepair(Scene(3, true)));
+        }
+
+        // #2668: a run that misses by a stall is repeated; one that misses and is not repeated fails
+        [Fact]
+        public void AssertPhasesAddUp_RepeatsAMissingRun_AndFailsWhenNoRunAddsUp()
+        {
+            var stalled = new MeshRobustRepair(Scene(3, true));
+            Assert.True(stalled.Apply());
+            long sum = TopLevelSum(stalled.PhaseMilliseconds);
+            long total = sum + 100 + stalled.PhaseMilliseconds.Count;           // 100 ms in no phase, as in a stalled run
+            AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)));       // the repeat adds up
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => AssertPhasesAddUp(stalled, total, () => new MeshRobustRepair(Scene(3, true)), 0));
         }
 
         [Fact]
