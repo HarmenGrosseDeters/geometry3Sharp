@@ -200,6 +200,23 @@ g3cli passage_wrap part.stl wrapped.stl --pins @pins.json --offset-ratio 30 --ma
 
 ---
 
+## `sweep`
+
+Exact polyhedral translational swept volume (`ExactMeshSweptVolume`, `M ⊕ polyline`) of a closed, outward-oriented tool mesh along a single translation or piecewise-linear polyline. Rigid rotations are not implemented in this version.
+
+```bash
+g3cli sweep tool.stl swept.stl --dx 3 --dy 0 --dz 0
+g3cli sweep tool.stl swept.stl --path '[[0,0,0],[3,0,0],[3,0.5,0],[0,0.5,0]]'
+g3cli sweep tool.stl cut.stl --path @path.json --subtract stock.stl
+```
+
+- **Path (required, pick one mode):** Either a single translation (`--dx`, `--dy`, `--dz`, finite in `[-1e100, 1e100]`) or `--path` (inline JSON `[[x,y,z], ...]` or `@file.json`, up to 4 MB and 50,000 waypoints; `@file.json` must differ from `output`).
+- **Subtraction (`--subtract <mesh>`):** Builds the unrounded world-space 2-cycle (`BuildExactSweepCycle()`) and subtracts it from the workpiece in one `ExactMeshBoolean(Difference)` with one final rounding. Cannot be combined with `--track-segments`, and `<mesh>` must differ from `output`.
+- **Options:** `--safe-rounding` (default `true`), `--simplify-flat-regions` (default `true`), `--track-segments` (default `false`), `--batch-segments` (default `16`, `0` = single arrangement), `--max-pieces` (default `0`), `--repair-retry-orders` (`0..3`), `--self-intersections`, `--binary`, `--timeout-ms` (cooperative cancellation, exit `5` with no output).
+- **Outputs & failures:** Reports `mode` (`"sweep"` or `"subtract"`), `waypoints`, `segments`, `cancelled_triangle_pairs` (`null` in `subtract` mode), `used_batched_tree`, `contacts`, `rounding_clean`, `sweep_status`, optional `boolean` (in `subtract` mode), `input_mesh`, and `mesh`. Failures return `operation_failed` with `sweep_status` and write nothing.
+
+---
+
 ## `quad`
 
 Quad-dominant or opt-in pure-quad remeshing (`QuadRemesher`, `IntegrableFrames`, `PolyMeshIO`).
