@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         /// <summary> the runs that several tests share, made once outside of the tests' own time </summary>
         public sealed class Shared
         {
-            public Shared() { var a = DefaultAlpha(); var r = escalatedReference.Value; }
+            public Shared() { var a = DefaultAlpha(); var r = escalatedReference.Value; var f = offRefusedReference.Value; }
         }
         readonly ITestOutputHelper o;
         public RobustRepairWrapLostPartRetryTests(ITestOutputHelper output, Shared shared) { o = output; }
@@ -127,6 +127,13 @@ namespace geometry3Sharp.Tests
             return r;
         });
 
+        static readonly Lazy<MeshRobustRepair> offRefusedReference = new Lazy<MeshRobustRepair>(() => {
+            double a0 = DefaultAlpha();
+            var r = Rr(Scene(), false, alpha => alpha < 1.5 * a0);
+            Assert.False(r.Apply());
+            return r;
+        });
+
         [Theory]
         [MemberData(nameof(SimilarityNames))]
         public void EscalatedResult_IsInvariantUnderTheSimilarities(string name)
@@ -210,9 +217,14 @@ namespace geometry3Sharp.Tests
         public void OneInstance_ToggledAndReused_GivesTheResultOfFreshInstances()
         {
             double a0 = DefaultAlpha();
+            var freshOn = escalatedReference.Value;
+            var freshOff = offRefusedReference.Value;
             var rr = Rr(Scene(), true, a => a < 1.5 * a0);
             Assert.True(rr.Apply());
             Assert.Equal(2, rr.WrapAlphaEscalation);
+            Assert.Equal("", rr.ResultReason);
+            Assert.Equal(freshOn.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal(Hash(freshOn.Mesh), Hash(rr.Mesh));
             rr.WrapLostPartRetry = false;
             rr.Mesh = Scene();
             bool offOk = rr.Apply();
@@ -220,6 +232,8 @@ namespace geometry3Sharp.Tests
             Assert.False(offOk);
             Assert.Equal(1, rr.WrapAlphaEscalation);
             Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
+            Assert.Equal(freshOff.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal(Hash(freshOff.Mesh), Hash(rr.Mesh));
         }
 
         [Fact]
@@ -362,6 +376,107 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((int)((budget - spent[i]) / 18), caps[i]);                 // (not budget / 18: the work already spent is subtracted)
             }
             Assert.True(spent[1] > spent[0]);                                           // (the refused x2 retry is charged to the x4 retry)
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        public void ParallelAndSerialWrap_GiveTheSameEscalatedResult(int threads)
+        {
+            double a0 = DefaultAlpha();
+            var reference = escalatedReference.Value;
+            var rr = Rr(Scene(), true, a => a < 1.5 * a0);
+            rr.WrapMaxThreads = threads;
+            Assert.True(rr.Apply());
+            Assert.True(rr.UsedAlphaWrap);
+            Assert.Equal(2, rr.WrapAlphaEscalation);
+            Assert.Equal(reference.AlphaWrap.UsedAlpha, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal(Hash(reference.Mesh), Hash(rr.Mesh));
+        }
+
+        [Fact]
+        public void OneInstance_ComputedTwice_GivesTheSameEscalatedResult()
+        {
+            double a0 = DefaultAlpha();
+            var reference = escalatedReference.Value;
+            var rr = Rr(Scene(), true, a => a < 1.5 * a0);
+            Assert.True(rr.Apply());
+            ulong firstHash = Hash(rr.Mesh);
+            double firstAlpha = rr.AlphaWrap.UsedAlpha;
+            Assert.Equal(2, rr.WrapAlphaEscalation);
+            Assert.Equal(Hash(reference.Mesh), firstHash);
+            rr.Mesh = Scene();
+            Assert.True(rr.Apply());
+            Assert.True(rr.UsedAlphaWrap);
+            Assert.Equal(2, rr.WrapAlphaEscalation);
+            Assert.Equal("", rr.ResultReason);
+            Assert.Equal(firstAlpha, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal(firstHash, Hash(rr.Mesh));
+        }
+
+        [Fact]
+        public void OptionIsOffByDefault()
+        {
+            // (mutant A: WrapLostPartRetry default flipped to true)
+            Assert.False(new MeshRobustRepair(new DMesh3()).WrapLostPartRetry);
+        }
+
+        [Fact]
+        public void NoRetryPasses_ExactlyTwoRetriesStart()
+        {
+            // (mutant D: retry factor list extended beyond {2, 4})
+            var rr = Rr(Scene(), true, a => true);
+            int started = 0;
+            rr.RetryInstanceTestHook = c => ++started;
+            Assert.False(rr.Apply());
+            Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
+            Assert.Equal(1, rr.WrapAlphaEscalation);
+            Assert.Equal(2, started);
+        }
+
+        [Fact]
+        public void RetryWhoseStagesFail_IsNotTaken()
+        {
+            // (mutant F: dropping "again &&" from the retry pass check)
+            double a0 = DefaultAlpha();
+            var rr = Rr(Scene(), true, a => a < 1.5 * a0);
+            var kids = new System.Collections.Generic.List<MeshRobustRepair>();
+            rr.RetryInstanceTestHook = c => {
+                kids.Add(c);
+                if (kids.Count == 1)
+                    c.AfterAlphaWrapTestHook = w => w.RemoveTriangle(w.TriangleIndices().First(), false, false);
+            };
+            Assert.True(rr.Apply());
+            Assert.True(rr.UsedAlphaWrap);
+            Assert.Equal(4, rr.WrapAlphaEscalation);
+            Assert.Equal(2, kids.Count);
+            Assert.True(kids[0].UsedAlphaWrap);
+            Assert.NotEqual("", kids[0].ResultReason);
+            Assert.Equal(4 * a0, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, rr.CheckSelfIntersections));
+        }
+
+        [Fact]
+        public void RetryEndingOnSolidify_IsNotTaken()
+        {
+            // (mutant G: dropping "c.UsedAlphaWrap &&" from the retry pass check; a > 0 so ForceLostPartForTests does not also refuse the solidify result, which passes 0)
+            double a0 = DefaultAlpha();
+            var rr = Rr(Scene(), true, a => a > 0 && a < 1.5 * a0);
+            var kids = new System.Collections.Generic.List<MeshRobustRepair>();
+            rr.RetryInstanceTestHook = c => {
+                kids.Add(c);
+                if (kids.Count == 1)
+                    c.SolidifyResolution = 32;
+            };
+            Assert.True(rr.Apply());
+            Assert.True(rr.UsedAlphaWrap);
+            Assert.Equal(4, rr.WrapAlphaEscalation);
+            Assert.Equal(2, kids.Count);
+            Assert.True(kids[0].UsedSolidify);
+            Assert.False(kids[0].UsedAlphaWrap);
+            Assert.Equal("", kids[0].ResultReason);
+            Assert.Equal(4 * a0, rr.AlphaWrap.UsedAlpha);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, rr.CheckSelfIntersections));
         }
     }
 }
