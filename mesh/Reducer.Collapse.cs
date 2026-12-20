@@ -333,6 +333,10 @@ namespace g3
                         goto skip_to_end;
                     }
                 }
+                if ((PreventFoldOver || PreventSelfIntersections) && s1 != DMesh3.InvalidID && collapse_inverts_closed_shell_to_tet(sa, sb, s0, s1, ref vNewPos)) {
+                    retVal = ProcessResult.Ignored_CreatesFlip;
+                    goto skip_to_end;
+                }
                 bool checkDevHere = (localDevVerts == null) || is_marked(localDevVerts, sa, sb, -1, -1);
                 if (checkDevHere && SampleDeviation > 0 && SampleReference != null && collapse_samples_far(sa, sb, vNewPos)) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
