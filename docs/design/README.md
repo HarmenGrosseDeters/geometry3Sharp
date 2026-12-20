@@ -37,6 +37,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
 | [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
+| [BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md) | Speed of the boolean rounding phase P7 (issue #2751): where the time goes on both-clean pairs, why it serialises, levers R1-R3 with bounds, R1 (uncapped local first search) in detail |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
