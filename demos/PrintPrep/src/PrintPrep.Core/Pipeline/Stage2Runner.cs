@@ -112,6 +112,14 @@ public static class Stage2Runner
         if (offset.ResultStatus == MeshOffset.Status.Empty)
         {
             rec.HollowStatus = CheckStatus.RefusedTooThin;
+            try
+            {
+                var thin = Probes.ThinDiagnostics.Measure(repair.Mesh, config);
+                rec.ThinRLoOverT = thin.RLowerOverT;
+                rec.ThinRUpOverT = thin.RUpperOverT;
+                rec.ThinStatusAtK = thin.StatusAtK;
+            }
+            catch (Exception e) { rec.ThinStatusAtK = "error:" + e.GetType().Name; }
             return Finish(rec, CheckStatus.RefusedTooThin, null, null, totalSw);
         }
         if (offset.ResultStatus == MeshOffset.Status.NotResolved)
