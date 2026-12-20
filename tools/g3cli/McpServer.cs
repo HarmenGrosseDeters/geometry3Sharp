@@ -118,6 +118,7 @@ namespace g3cli
                     "mesh2d triangulates and quality-meshes 2D domains given as JSON; query2d samples heights and finds triangles of a mesh in XY. " +
                     "Prefer solid_boolean_diagnose / sheet_extend_diagnose (readOnlyHint: true) before mutating or retrying refused solid_boolean runs; " +
                     "solid_boolean defaults to policy='strict_agent' over MCP (failing closed with code='policy_refused' and structured remediations[] on empty_after_rounding, solid_not_clean, thin_components_kept, or inputs_with_winding_outside_zero_one). " +
+                    "Use qa to inspect, optionally repair, and emit qa_report.json with mandatory signed_deviation, volume_delta, repair_actions, and failing components/faces. " +
                     "Every tool returns a JSON result with status and code; isError is set when code is not 'ok'.",
             };
         }
