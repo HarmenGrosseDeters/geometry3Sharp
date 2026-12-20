@@ -176,7 +176,7 @@ namespace geometry3Sharp.Tests
             }
 
             var gRev = new MeshGeodesicPath(mesh);
-            foreach (var p in pairs.Reverse()) {
+            foreach (var p in Enumerable.Reverse(pairs)) {
                 var st = gRev.Compute(p.Item1, p.Item2);
                 var e = fwd[p];
                 Assert.Equal(e.st, st);
