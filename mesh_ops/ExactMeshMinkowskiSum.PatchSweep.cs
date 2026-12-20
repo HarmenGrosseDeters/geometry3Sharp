@@ -39,8 +39,16 @@ namespace g3
         {
             public bool RanUnion;
             public DMesh3 Mesh;
+            /// <summary>
+            /// True when the rounded mesh came from an exact union with <c>op.RoundingClean == true</c>.
+            /// That guarantees no self-intersections, no degenerate triangles, and no false contacts from
+            /// rounding (sound for <c>ExactMeshArrangement.SkipSelfPairs</c>), though unlike root
+            /// <c>IsRoundedMeshClean</c> it does not rule out closed inside-out slivers or non-closed
+            /// intermediate meshes (each subsequent union still enforces <c>AllowOpenMeshes = false</c>).
+            /// </summary>
             public bool CertifiedClean;
             public int CertifiedInputsUsed;
+            public long SelfJoinSkipped;
             public long Pieces;
             public MinkowskiStatus Status;
             public string Error;
@@ -222,6 +230,7 @@ namespace g3
             long cumulativeRemovedComps = 0;
             long cumulativeRemovedTris = 0;
             long certifiedInputsPassed = 0;
+            long certifiedSelfJoinSkipped = 0;
             double maxDrift = 0.0;
             bool hullsUnionCertified = false;
 
@@ -241,6 +250,7 @@ namespace g3
                     ref cumulativeRemovedComps,
                     ref cumulativeRemovedTris,
                     ref certifiedInputsPassed,
+                    ref certifiedSelfJoinSkipped,
                     ref maxDrift,
                     out hullsUnionCertified,
                     out MinkowskiStatus treeStatus,
@@ -249,6 +259,7 @@ namespace g3
                     Counts["arrangement_pieces"] = cumulativePieces;
                     Counts["union_calls"] = unionCalls;
                     Counts["certified_inputs_passed"] = certifiedInputsPassed;
+                    Counts["certified_self_join_skipped"] = certifiedSelfJoinSkipped;
                     return fail(treeStatus, treeError);
                 }
             }
@@ -263,6 +274,7 @@ namespace g3
                     Counts["arrangement_pieces"] = cumulativePieces;
                     Counts["union_calls"] = unionCalls;
                     Counts["certified_inputs_passed"] = certifiedInputsPassed;
+                    Counts["certified_self_join_skipped"] = certifiedSelfJoinSkipped;
                     return fail(MinkowskiStatus.BudgetExceeded,
                         "cumulative arrangement pieces " + cumulativePieces + " reached MaxArrangementPieces " + MaxArrangementPieces);
                 }
@@ -275,12 +287,17 @@ namespace g3
                 g0, hullsUnion, captureExact: true, forceSafeRounding: false, maxPieces: rootPieceCap,
                 certifiedLeft: false, certifiedRight: hullsUnionCertified);
             unionCalls++;
-            if (rootOp.Counts != null && rootOp.Counts.TryGetValue("pieces", out long rootPieces))
-                cumulativePieces += rootPieces;
+            if (rootOp.Counts != null) {
+                if (rootOp.Counts.TryGetValue("pieces", out long rootPieces))
+                    cumulativePieces += rootPieces;
+                if (rootOp.Counts.TryGetValue("self_join_skipped", out long rootSkipped))
+                    certifiedSelfJoinSkipped += rootSkipped;
+            }
             if (rootOp.Status != ExactMeshBoolean.BooleanStatus.Success) {
                 Counts["arrangement_pieces"] = cumulativePieces;
                 Counts["union_calls"] = unionCalls;
                 Counts["certified_inputs_passed"] = certifiedInputsPassed;
+                Counts["certified_self_join_skipped"] = certifiedSelfJoinSkipped;
                 return fail(MapBooleanStatus(rootOp.Status), "root union failed: " + rootOp.Error);
             }
 
@@ -328,6 +345,7 @@ namespace g3
             Counts["tree_levels"] = treeLevels;
             Counts["union_mode_tree"] = (useTree && patchHulls.Count > 1) ? 1 : 0;
             Counts["certified_inputs_passed"] = certifiedInputsPassed;
+            Counts["certified_self_join_skipped"] = certifiedSelfJoinSkipped;
             Counts["rounding_edits"] = cumulativeEdits;
             Counts["rounding_removed_components"] = cumulativeRemovedComps;
             Counts["rounding_removed_triangles"] = cumulativeRemovedTris;
@@ -348,6 +366,7 @@ namespace g3
             ref long cumulativeRemovedComps,
             ref long cumulativeRemovedTris,
             ref long certifiedInputsPassed,
+            ref long certifiedSelfJoinSkipped,
             ref double maxDrift,
             out bool rootCertifiedClean,
             out MinkowskiStatus status,
@@ -431,6 +450,7 @@ namespace g3
                 ref cumulativeRemovedComps,
                 ref cumulativeRemovedTris,
                 ref certifiedInputsPassed,
+                ref certifiedSelfJoinSkipped,
                 ref maxDrift,
                 out status,
                 out error)) {
@@ -475,49 +495,53 @@ namespace g3
                             };
                             return;
                         }
-                    ExactMeshBoolean op = RunBooleanUnion(
-                        prevLevel[i], prevLevel[i + 1], captureExact: false, forceSafeRounding: true, maxPieces: intLevelRemaining,
-                        certifiedLeft: prevClean[i], certifiedRight: prevClean[i + 1]);
-                    TreeUnionWorkResult tr = CaptureTreeUnionResult(op, "tree internal union failed: ");
-                    tr.CertifiedInputsUsed = (prevClean[i] ? 1 : 0) + (prevClean[i + 1] ? 1 : 0);
-                    pairResults[pi] = tr;
-                } finally {
-                    gParallel.SerialOnThisThread = prevSerial;
+                        ExactMeshBoolean op = RunBooleanUnion(
+                            prevLevel[i], prevLevel[i + 1], captureExact: false, forceSafeRounding: true, maxPieces: intLevelRemaining,
+                            certifiedLeft: prevClean[i], certifiedRight: prevClean[i + 1]);
+                        TreeUnionWorkResult tr = CaptureTreeUnionResult(op, "tree internal union failed: ");
+                        tr.CertifiedInputsUsed = (prevClean[i] ? 1 : 0) + (prevClean[i + 1] ? 1 : 0);
+                        pairResults[pi] = tr;
+                    } finally {
+                        gParallel.SerialOnThisThread = prevSerial;
+                    }
+                });
+
+                var nextLevel = new List<DMesh3>(numPairs);
+                var nextClean = new List<bool>(numPairs);
+                if (!ReduceTreeLevel(
+                    pairResults,
+                    "tree internal union failed: ",
+                    nextLevel,
+                    nextClean,
+                    ref unionCalls,
+                    ref cumulativePieces,
+                    ref cumulativeEdits,
+                    ref cumulativeRemovedComps,
+                    ref cumulativeRemovedTris,
+                    ref certifiedInputsPassed,
+                    ref certifiedSelfJoinSkipped,
+                    ref maxDrift,
+                    out status,
+                    out error)) {
+                    return null;
                 }
-            });
-
-            var nextLevel = new List<DMesh3>(numPairs);
-            var nextClean = new List<bool>(numPairs);
-            if (!ReduceTreeLevel(
-                pairResults,
-                "tree internal union failed: ",
-                nextLevel,
-                nextClean,
-                ref unionCalls,
-                ref cumulativePieces,
-                ref cumulativeEdits,
-                ref cumulativeRemovedComps,
-                ref cumulativeRemovedTris,
-                ref certifiedInputsPassed,
-                ref maxDrift,
-                out status,
-                out error)) {
-                return null;
+                currentLevel = nextLevel;
+                currentClean = nextClean;
+                treeLevels++;
             }
-            currentLevel = nextLevel;
-            currentClean = nextClean;
-            treeLevels++;
-        }
 
-        rootCertifiedClean = currentClean[0];
-        return currentLevel[0];
-    }
+            rootCertifiedClean = currentClean[0];
+            return currentLevel[0];
+        }
 
         static TreeUnionWorkResult CaptureTreeUnionResult(ExactMeshBoolean op, string errorPrefix)
         {
             long pcs = 0;
-            if (op.Counts != null)
+            long selfJoinSkipped = 0;
+            if (op.Counts != null) {
                 op.Counts.TryGetValue("pieces", out pcs);
+                op.Counts.TryGetValue("self_join_skipped", out selfJoinSkipped);
+            }
 
             long edits = 0, removedComps = 0, removedTris = 0;
             double drift = 0.0;
@@ -533,7 +557,10 @@ namespace g3
             return new TreeUnionWorkResult {
                 RanUnion = true,
                 Mesh = ok ? op.Result : null,
+                // op.RoundingClean guarantees no self-intersections, degenerates, or false contacts (sound for SkipSelfPairs),
+                // but does not exclude closed inside-out slivers (unlike root IsRoundedMeshClean) or guarantee closedness.
                 CertifiedClean = ok && op.RoundingClean,
+                SelfJoinSkipped = selfJoinSkipped,
                 Pieces = pcs,
                 Status = ok ? MinkowskiStatus.Success : MapBooleanStatus(op.Status),
                 Error = ok ? null : (errorPrefix + op.Error),
@@ -555,6 +582,7 @@ namespace g3
             ref long cumulativeRemovedComps,
             ref long cumulativeRemovedTris,
             ref long certifiedInputsPassed,
+            ref long certifiedSelfJoinSkipped,
             ref double maxDrift,
             out MinkowskiStatus status,
             out string error)
@@ -587,17 +615,17 @@ namespace g3
 
                 unionCalls++;
                 certifiedInputsPassed += r.CertifiedInputsUsed;
-                if (r.Status != MinkowskiStatus.Success) {
-                    if (MaxArrangementPieces <= 0 || r.Pieces <= remaining)
-                        cumulativePieces += r.Pieces;
-                    status = r.Status;
-                    error = r.Error;
-                    return false;
-                }
-
+                certifiedSelfJoinSkipped += r.SelfJoinSkipped;
                 if (MaxArrangementPieces > 0 && r.Pieces > remaining) {
                     status = MinkowskiStatus.BudgetExceeded;
                     error = errorPrefix + "the arrangement would have " + r.Pieces + " pieces, more than MaxPieces = " + remaining;
+                    return false;
+                }
+
+                if (r.Status != MinkowskiStatus.Success) {
+                    cumulativePieces += r.Pieces;
+                    status = r.Status;
+                    error = r.Error;
                     return false;
                 }
 

@@ -1469,7 +1469,8 @@ namespace geometry3Sharp.Tests
             DMesh3 lshape = MakeLShape();
             DMesh3 tool = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
 
-            ExactMeshMinkowskiSum RunWith(DMesh3 a, DMesh3 b, bool serial, int orderSeed = 0)
+            ExactMeshMinkowskiSum RunWith(DMesh3 a, DMesh3 b, bool serial, int orderSeed = 0, int groupSize = 2,
+                ExactMeshMinkowskiSum.UnionModes mode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree)
             {
                 bool prevSerial = gParallel.SerialOnThisThread;
                 int prevOrder = gParallel.SerialOrderOnThisThread;
@@ -1477,8 +1478,8 @@ namespace geometry3Sharp.Tests
                 gParallel.SerialOrderOnThisThread = orderSeed;
                 try {
                     var op = new ExactMeshMinkowskiSum(a, b) {
-                        UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
-                        TreeGroupSize = 2
+                        UnionMode = mode,
+                        TreeGroupSize = groupSize
                     };
                     Assert.True(op.Compute(), op.Error);
                     Assert.True(op.RoundingClean);
@@ -1490,22 +1491,16 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            var par = RunWith(lshape, tool, serial: false);
-            var serFwd = RunWith(lshape, tool, serial: true, orderSeed: 0);
-            var serRev = RunWith(lshape, tool, serial: true, orderSeed: -1);
-            var serRand = RunWith(lshape, tool, serial: true, orderSeed: 42);
-
-            // 10 patches, g=2: 5 clean leaf outputs -> L1 (2+2=4) -> L2 (2) -> L3 (2) -> root (1) => 9 certified inputs passed.
-            Assert.Equal(9L, par.Counts["certified_inputs_passed"]);
-            Assert.Equal(par.Counts["certified_inputs_passed"], serFwd.Counts["certified_inputs_passed"]);
-            Assert.Equal(par.Counts["arrangement_pieces"], serFwd.Counts["arrangement_pieces"]);
-            long orientCalls = par.Counts["exact_orient3d_calls"];
-            Assert.True(orientCalls > 500,
-                $"expected patch_hulls orient3d calls to be reduced, got {orientCalls}");
-            Assert.Equal(orientCalls, serFwd.Counts["exact_orient3d_calls"]);
-            Assert.Equal(par.Counts["bigint_orient3d_calls"], serFwd.Counts["bigint_orient3d_calls"]);
-            Assert.Equal(par.ExactVolumeNumerator, serFwd.ExactVolumeNumerator);
-            Assert.Equal(par.ExactVolumeDenominator, serFwd.ExactVolumeDenominator);
+            static void AssertCountsMatch(ExactMeshMinkowskiSum expected, ExactMeshMinkowskiSum actual)
+            {
+                Assert.Equal(expected.Counts["certified_inputs_passed"], actual.Counts["certified_inputs_passed"]);
+                Assert.Equal(expected.Counts["certified_self_join_skipped"], actual.Counts["certified_self_join_skipped"]);
+                Assert.Equal(expected.Counts["arrangement_pieces"], actual.Counts["arrangement_pieces"]);
+                Assert.Equal(expected.Counts["exact_orient3d_calls"], actual.Counts["exact_orient3d_calls"]);
+                Assert.Equal(expected.Counts["bigint_orient3d_calls"], actual.Counts["bigint_orient3d_calls"]);
+                Assert.Equal(expected.ExactVolumeNumerator, actual.ExactVolumeNumerator);
+                Assert.Equal(expected.ExactVolumeDenominator, actual.ExactVolumeDenominator);
+            }
 
             static DMesh3 ScaleMeshCopy(DMesh3 src, double s)
             {
@@ -1535,9 +1530,38 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(expected.GetTriangle(tid), actual.GetTriangle(tid));
             }
 
+            var par = RunWith(lshape, tool, serial: false);
+            var serFwd = RunWith(lshape, tool, serial: true, orderSeed: 0);
+            var serRev = RunWith(lshape, tool, serial: true, orderSeed: -1);
+            var serRand = RunWith(lshape, tool, serial: true, orderSeed: 42);
+
+            // 10 patches, g=2: 5 clean leaf outputs -> L1 (2+2=4) -> L2 (2) -> L3 (2) -> root (1) => 9 certified inputs & 9 actual self-join skips.
+            Assert.Equal(9L, par.Counts["certified_inputs_passed"]);
+            Assert.Equal(9L, par.Counts["certified_self_join_skipped"]);
+            long orientCalls = par.Counts["exact_orient3d_calls"];
+            Assert.True(orientCalls > 500,
+                $"expected patch_hulls orient3d calls to be reduced, got {orientCalls}");
+            AssertCountsMatch(par, serFwd);
+            AssertCountsMatch(par, serRev);
+            AssertCountsMatch(par, serRand);
+
             AssertBitIdentical(par.Result, serFwd.Result, 1.0);
             AssertBitIdentical(par.Result, serRev.Result, 1.0);
             AssertBitIdentical(par.Result, serRand.Result, 1.0);
+
+            // 10 patches, g=3 (batches 3+3+3+1) exercises the count == 1 raw-hull leaf pass-through.
+            // Raw patch hull must stay CertifiedClean = false: L1 (2+1) -> L2 (2) -> root (1) => 6 certified inputs & 6 skips (not 7).
+            var g3Par = RunWith(lshape, tool, serial: false, groupSize: 3);
+            var g3SerRev = RunWith(lshape, tool, serial: true, orderSeed: -1, groupSize: 3);
+            Assert.Equal(6L, g3Par.Counts["certified_inputs_passed"]);
+            Assert.Equal(6L, g3Par.Counts["certified_self_join_skipped"]);
+            AssertCountsMatch(g3Par, g3SerRev);
+            AssertBitIdentical(g3Par.Result, g3SerRev.Result, 1.0);
+
+            // SingleArrangement passes no certified inputs and skips no self-joins.
+            var single = RunWith(lshape, tool, serial: false, mode: ExactMeshMinkowskiSum.UnionModes.SingleArrangement);
+            Assert.Equal(0L, single.Counts["certified_inputs_passed"]);
+            Assert.Equal(0L, single.Counts["certified_self_join_skipped"]);
 
             // 2^k scaling bit-identity under parallel tree execution.
             foreach (int k in new[] { -6, 6 }) {
@@ -1546,7 +1570,36 @@ namespace geometry3Sharp.Tests
                 var scaled = RunWith(ScaleMeshCopy(lshape, s), ScaleMeshCopy(tool, s), serial: false);
                 AssertBitIdentical(par.Result, scaled.Result, inv);
                 Assert.Equal(par.Counts["arrangement_pieces"], scaled.Counts["arrangement_pieces"]);
+                Assert.Equal(par.Counts["certified_self_join_skipped"], scaled.Counts["certified_self_join_skipped"]);
             }
+
+            // Mixed-exponent parallel patch_hulls reduction propagates ExactInputsToUnion == false deterministically.
+            DMesh3 lShift = new DMesh3(lshape, false, MeshComponents.None);
+            foreach (int vid in lShift.VertexIndices())
+                lShift.SetVertex(vid, lShift.GetVertex(vid) + new Vector3d(1, 1, 1));
+            double eps = ExactPoint3.ScaleB(1.0, -56);
+            DMesh3 tinyTet = MakeTetrahedron(
+                Vector3d.Zero,
+                new Vector3d(eps * 3.0, 0, 0),
+                new Vector3d(0, eps * 5.0, 0),
+                new Vector3d(0, 0, eps * 7.0));
+            var nonExPar = RunWith(lShift, tinyTet, serial: false);
+            var nonExSer = RunWith(lShift, tinyTet, serial: true, orderSeed: -1);
+            Assert.False(nonExPar.ExactInputsToUnion);
+            Assert.True(nonExPar.MaxInputSumRoundingError > 0.0);
+            Assert.Equal(nonExPar.ExactInputsToUnion, nonExSer.ExactInputsToUnion);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(nonExPar.MaxInputSumRoundingError),
+                         BitConverter.DoubleToInt64Bits(nonExSer.MaxInputSumRoundingError));
+            AssertBitIdentical(nonExPar.Result, nonExSer.Result, 1.0);
+
+            // Cancelled token under HierarchicalTree returns Cancelled cleanly.
+            var opCancel = new ExactMeshMinkowskiSum(lshape, tool) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                Cancellation = new CancellationToken(canceled: true)
+            };
+            Assert.False(opCancel.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
         }
     }
 }
