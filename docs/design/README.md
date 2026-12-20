@@ -195,6 +195,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
+| [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
