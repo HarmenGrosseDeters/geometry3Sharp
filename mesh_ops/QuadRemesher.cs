@@ -319,6 +319,10 @@ namespace gs
         /// <summary>Internal options for T-mesh / Bi-MDF iterations and benchmarks.</summary>
         internal double TMeshCreaseAngleDegrees = 35.0;
         internal double TMeshPatchScaleFactor = 6.0;
+        /// <summary>diagnostics (#2535): per failed pass, a numbers-only JSON record of the folded quads of the last rejected candidate (TMeshFoldCensus); empty when no pass failed on folds</summary>
+        internal readonly List<string> TMeshFoldCensusJson = new List<string>();
+        /// <summary>diagnostics (#2535): called with the rejected candidate of a pass that failed on folded quads (tests and probes only)</summary>
+        internal Action<DPolyMesh> TMeshFailedCandidate;
         internal bool TMeshAreaAwareTargets = true; // size sliver patches by their area (BiMdfQuantizer step 1b)
         internal bool TMeshEnableFieldTracing = true;
         internal int TMeshSmoothingIterations = 6;
@@ -619,6 +623,7 @@ namespace gs
         {
             TMeshUsed = false;
             TMeshFailureReason = null;
+            TMeshFoldCensusJson.Clear();
             if (!caller.IsClosed()) {
                 TMeshFailureReason = "input_open";
                 return Fail(QuadRemeshStatus.NoFaces, "T-mesh / Bi-MDF requires a closed manifold input");
@@ -762,6 +767,8 @@ namespace gs
                         var nextTr = tracer.SplitPatchesAndRebuild(tr, badPatches, TargetEdgeLength);
                         if (nextTr != null) { tr = nextTr; continue; }
                     }
+                    TMeshFoldCensusJson.Add(TMeshFoldCensus.Compute(TMeshFoldCensusJson.Count, Result, tr.Layout, tr.WorkMesh, TargetEdgeLength));
+                    TMeshFailedCandidate?.Invoke(Result);
                     TMeshFailureReason = "flipped_quads: " + TMeshFlippedQuads;
                     return Fail(QuadRemeshStatus.NoFaces, "T-mesh output has " + TMeshFlippedQuads + " flipped quads");
                 }

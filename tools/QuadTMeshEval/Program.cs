@@ -99,6 +99,12 @@ class Program
             row["t_quant_ms"] = Sanitize(Math.Round(qr.TMeshQuantizeSeconds * 1000.0, 2));
             row["t_quad_ms"] = Sanitize(Math.Round(qr.TMeshQuadSeconds * 1000.0, 2));
             row["tmesh_flipped"] = qr.TMeshFlippedQuads;
+            // numbers-only fold census of rejected passes (library diagnostics; absent on libraries without it, read by reflection)
+            try {
+                var cf = typeof(QuadRemesher).GetField("TMeshFoldCensusJson", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (cf != null && cf.GetValue(qr) is System.Collections.Generic.List<string> cl && cl.Count > 0)
+                    row["fold_census"] = string.Join("|", cl);
+            } catch (Exception) { }
             row["tmesh_degen"] = qr.TMeshDegenerateQuads;
             row["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 180 ? qr.Error.Substring(0, 180) : qr.Error);
 
