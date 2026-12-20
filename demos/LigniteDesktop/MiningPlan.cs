@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
@@ -196,7 +196,7 @@ namespace LigniteDesktop
         static readonly Dictionary<string, (string En, string De)> Table = new Dictionary<string, (string En, string De)>(StringComparer.Ordinal) {
             ["WindowTitle"] = ("geometry3Sharp — Hambach Open-Pit 1 m (DirectX 11)", "geometry3Sharp — Tagebau Hambach 1 m (DirectX 11)"),
             ["HeaderTitle"] = ("HAMBACH OPEN-PIT · 1 m DGM1", "TAGEBAU HAMBACH · 1 m DGM1"),
-            ["HeaderSubtitle"] = ("DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net", "DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz"),
+            ["HeaderSubtitle"] = ("DirectX 11 Real-Time Sim · Synthetic Geology · Conveyor Net", "DirectX 11 Echtzeit-Simulation · Synthetische Geologie · Bandnetz"),
             ["LangBtnEn"] = ("EN | de", "en | DE"),
             ["LangTooltip"] = ("Switch UI language between English and German", "UI-Sprache live zwischen Englisch und Deutsch umschalten"),
             ["UiZoomInTip"] = ("Increase UI font & panel scale", "Schrift- und Panel-Größe erhöhen"),
