@@ -62,7 +62,7 @@ public sealed class PerimeterOracleSurvivorTests
     }
 
     [Fact]
-    public void SameRayDirection_IsDirectionNotJustCollinear() // pins the helper (the prefix check in ForbiddenAtSharedVertex is redundant with the T-junction rejection)
+    public void SameRayDirection_IsDirectionNotJustCollinear() // pins the helper (the prefix check in ForbiddenAtSharedVertex is not redundant: see SharedEdgeSubdividedByStraightVertex_IsRejected)
     {
         Vector2d o = V(0, 0);
         Assert.True(SameRayDirection(o, V(1, 0), V(2, 0)));
@@ -72,6 +72,44 @@ public sealed class PerimeterOracleSurvivorTests
         Assert.True(SameRayDirection(o, V(-1, -1), V(-3, -3)));
         Assert.False(SameRayDirection(o, V(1, 0), V(1, 1)));
         Assert.False(SameRayDirection(o, V(0, 0), V(1, 0)));
+    }
+
+    [Fact]
+    public void SharedEdgeSubdividedByStraightVertex_IsRejected() // kills removal of the SameRayDirection prefix check
+    {
+        var square = Ring((0, 0), (10, 0), (10, 10), (0, 10));
+        // Covers the square's whole bottom edge, split at (5,0) by a 180 degree vertex: every intersecting edge pair shares
+        // exactly one endpoint (no T-junction) and the other ray lies outside the square's open sector, so only the
+        // overlapping-prefix check rejects it on the Unoriented path.
+        var tri = Ring((0, 0), (5, 0), (10, 0), (5, 5));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(square, tri, allowPinchVertex: true));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(tri, square, allowPinchVertex: true));
+    }
+
+    [Fact]
+    public void ZeroLengthEdge_IsRejectedEvenAwayFromTheOtherRing() // kills removal of either zero-length-edge guard in the loop
+    {
+        var square = Ring((0, 0), (10, 0), (10, 10), (0, 10));
+        var kiss = Ring((0, 0), (-10, 0), (-10, -10));
+        Assert.False(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(square, kiss, allowPinchVertex: true));
+        // A repeated vertex far from the touching corner: no other edge pair is forbidden, only the guard rejects it.
+        var squareDup = Ring((0, 0), (10, 0), (10, 10), (10, 10), (0, 10));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(squareDup, kiss, allowPinchVertex: true));
+        var kissDup = Ring((0, 0), (-10, 0), (-10, -10), (-10, -10));
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(square, kissDup, allowPinchVertex: true));
+    }
+
+    [Fact]
+    public void SiblingPolygons_NestedEitherWay_AreRejected() // kills reducing the sibling-overlap check to one direction
+    {
+        var big = new GeneralPolygon2d(Ring((0, 0), (10, 0), (10, 10), (0, 10)));
+        var small = new GeneralPolygon2d(Ring((3, 3), (6, 3), (6, 6), (3, 6)));
+        var r1 = PerimeterTopologyOracle.ValidateNestedLevels(new IReadOnlyList<GeneralPolygon2d>[] { new[] { big, small } });
+        var r2 = PerimeterTopologyOracle.ValidateNestedLevels(new IReadOnlyList<GeneralPolygon2d>[] { new[] { small, big } });
+        Assert.False(r1.Ok);
+        Assert.False(r2.Ok);
+        Assert.Contains("sibling outer rings overlap", r1.Reason);
+        Assert.Contains("sibling outer rings overlap", r2.Reason);
     }
 
     [Fact]
