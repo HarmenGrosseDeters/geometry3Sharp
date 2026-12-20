@@ -228,6 +228,10 @@ namespace gs
         // Internal test hook (default null; zero effect on production behavior).
         internal Func<DMesh3, DMesh3> CallerPartTestHook;
 
+        // Internal test hook (default null; zero effect on production behavior): replaces a final leaf's work-frame
+        // concavity before the caller-frame output pass, so tests can reach the non-finite MaxConcavity status guard.
+        internal Func<double, double> LeafConcavityTestHook;
+
         bool IsCancelled()
         {
             if (Cancellation.IsCancellationRequested)
@@ -641,6 +645,8 @@ namespace gs
                     return Fail(ConvexDecompositionStatus.CutFailed, "failed to compute caller-frame convex hull: " + callerHull.Error);
 
                 double concWork = wp.Concavity;
+                if (LeafConcavityTestHook != null)
+                    concWork = LeafConcavityTestHook(concWork);
                 double hbLowWorld = ExactPoint3.ScaleB(wp.HbLow, frameExp);
                 double hbHighWorld = double.IsNaN(wp.HbHigh) ? double.NaN : ExactPoint3.ScaleB(wp.HbHigh, frameExp);
                 double rvWorld = ExactPoint3.ScaleB(wp.Rv, frameExp);
@@ -1268,7 +1274,7 @@ namespace gs
             return true;
         }
 
-        static bool TryCommitExactCut(
+        internal static bool TryCommitExactCut(
             DMesh3 piece,
             List<CuttingPlane> ranked,
             double volumeWeight,

@@ -491,6 +491,7 @@ namespace geometry3Sharp.Tests
                 MctsIterations = 30
             };
             Assert.True(baseD.Compute(), baseD.Error);
+            Assert.Equal(1L, baseD.Counts["exact_cut_attempts"]);
 
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 m = Invariance.Transformed(l, sim);
@@ -500,6 +501,13 @@ namespace geometry3Sharp.Tests
                 };
                 Assert.True(d.Compute(), $"{sim.Name}: {d.Error}");
                 Assert.Equal(baseD.Pieces.Count, d.Pieces.Count);
+                // Exact 2^k frames repeat the attempt sequence; rotated frames may take extra nudges (grazing rounding)
+                // but never exceed the per-split cap of 64 per committed cut.
+                long att = d.Counts["exact_cut_attempts"];
+                if (sim.IsExact)
+                    Assert.True(baseD.Counts["exact_cut_attempts"] == att, $"{sim.Name}: exact_cut_attempts {att} != {baseD.Counts["exact_cut_attempts"]}");
+                else
+                    Assert.True(att >= d.Counts["cuts_committed"] && att <= 64L * d.Counts["cuts_committed"], $"{sim.Name}: exact_cut_attempts {att}");
                 MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, 0.01 * d.ReferenceScale);
 
                 if (sim.IsExact) {
@@ -568,8 +576,11 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")] // runs full serial + parallel exact decompositions of a torus (8 s locally; <= 10 s limit)
         public void ParallelMatchesSerial_Torus_BitIdentical()
         {
-            AssertSerialMatchesParallelBitIdentical(
+            var dTorus = AssertSerialMatchesParallelBitIdentical(
                 BuildTorus(10, 6, 1.0, 0.35), 0.06, 20, 8, "Torus_10x6", maxHulls: 32, samplePointCount: 512);
+            // Pinned totals (review of #3091): a change in the per-split attempt accounting moves these.
+            Assert.Equal(12L, dTorus.Counts["cuts_committed"]);
+            Assert.Equal(16L, dTorus.Counts["exact_cut_attempts"]);
         }
 
         [Fact]
@@ -580,7 +591,8 @@ namespace geometry3Sharp.Tests
             // Serial == Parallel bit-identical across L-bracket and hollow open box (torus in dedicated test).
             var lSerial = AssertSerialMatchesParallelBitIdentical(l, 0.01, 30, 20, "LBracket");
             Assert.Equal(1L, lSerial.Counts["cuts_committed"]);
-            Assert.True(lSerial.Counts["exact_cut_attempts"] >= 1L);
+            // Pinned total of exact-cut attempts (review of #3091): one committed cut on the L-bracket.
+            Assert.Equal(1L, lSerial.Counts["exact_cut_attempts"]);
             AssertSerialMatchesParallelBitIdentical(BuildHollowOpenBox(), 0.05, 20, 12, "HollowOpenBox");
 
             // Reuse: compute A then B on one instance == fresh instance on B (bit-for-bit)
@@ -1409,6 +1421,96 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(baseD.Hulls[i].GetVertex(vid), back);
                     }
                 }
+            }
+        }
+
+        [Fact]
+        public void TryCommitExactCut_PerSplitAttemptCap_StopsAtSixtyFourAndReportsIt()
+        {
+            // Review of #3091: the per-split cap of 64 exact-cut attempts is never reached by a real decomposition in
+            // this suite, so it is driven directly. A plane that misses the piece costs exactly one attempt (nonSplit).
+            DMesh3 cube = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+            var valid = new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 0.5, 0.1);
+
+            List<MeshConvexDecomposition.CuttingPlane> Ranked(int missesBeforeValid)
+            {
+                var list = new List<MeshConvexDecomposition.CuttingPlane>();
+                for (int k = 0; k < missesBeforeValid; ++k)
+                    list.Add(new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 5.0 + k, 0.1));
+                list.Add(valid);
+                return list;
+            }
+
+            // Valid plane at index 63: 63 misses + 1 split = 64 attempts, still within the cap.
+            long attempts = 0;
+            bool ok = MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(63), 0.002,
+                out List<DMesh3> neg, out List<DMesh3> pos, out int used, out string err, ref attempts);
+            Assert.True(ok, err);
+            Assert.Equal(63, used);
+            Assert.Equal(64L, attempts);
+            Assert.Single(neg);
+            Assert.Single(pos);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(neg[0], checkSelfIntersections: true)));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(pos[0], checkSelfIntersections: true)));
+            Assert.Equal(0.5, MeshConvexDecomposition.SignedVolume(neg[0]), 12);
+            Assert.Equal(0.5, MeshConvexDecomposition.SignedVolume(pos[0]), 12);
+
+            // Valid plane at index 64: the 64 misses exhaust the cap before it is tried. Compute() maps this false
+            // return to ConvexDecompositionStatus.CutFailed ("exact cut failed on all candidate planes: ...").
+            attempts = 0;
+            ok = MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(64), 0.002,
+                out neg, out pos, out used, out err, ref attempts);
+            Assert.False(ok);
+            Assert.Equal(-1, used);
+            Assert.Null(neg);
+            Assert.Null(pos);
+            Assert.Equal(64L, attempts);
+            Assert.Equal("exceeded per-split exact-cut attempt cap (64)", err);
+
+            // The running total is accumulated, not reset, across splits.
+            attempts = 7;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(2), 0.002,
+                out _, out _, out used, out err, ref attempts), err);
+            Assert.Equal(2, used);
+            Assert.Equal(10L, attempts);
+        }
+
+        [Fact]
+        public void NonFiniteOrOverThresholdLeafConcavity_ReturnsBudgetExceeded_NeverSuccess()
+        {
+            // Review of #3091: the final status guard (!IsFinite(MaxConcavity) || MaxConcavity > tau) is unreachable
+            // on finite inputs, so an internal hook replaces the leaf concavity before the output pass.
+            DMesh3 cube = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+
+            var control = new MeshConvexDecomposition(cube) { CertifyConcavity = false, LeafConcavityTestHook = c => c };
+            Assert.True(control.Compute(), control.Error);
+            Assert.Equal(ConvexDecompositionStatus.Success, control.Status);
+            Assert.Equal(0.0, control.MaxConcavity);
+
+            // Boundary: with AbsoluteConcavityThreshold = 0.25 the unit cube's working frame is the caller frame
+            // (extent 1, frame exponent 0), so tauWork = 0.25. A leaf exactly at tau succeeds; just above it does not.
+            var atTau = new MeshConvexDecomposition(cube) {
+                CertifyConcavity = false, AbsoluteConcavityThreshold = 0.25, LeafConcavityTestHook = _ => 0.25
+            };
+            Assert.True(atTau.Compute(), atTau.Error);
+            Assert.Equal(0.25, atTau.MaxConcavity);
+            var overTau = new MeshConvexDecomposition(cube) {
+                CertifyConcavity = false, AbsoluteConcavityThreshold = 0.25, LeafConcavityTestHook = _ => 0.2525
+            };
+            Assert.False(overTau.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, overTau.Status);
+            Assert.Equal(0.2525, overTau.MaxConcavity);
+            Assert.Single(overTau.Pieces);
+
+            foreach (double injected in new[] { double.NaN, double.PositiveInfinity, double.MaxValue / 4 }) {
+                var d = new MeshConvexDecomposition(cube) { CertifyConcavity = false, LeafConcavityTestHook = _ => injected };
+                Assert.False(d.Compute(), $"injected {injected}: returned Success");
+                Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
+                Assert.Single(d.Pieces);
+                Assert.True(d.AllHullsConvexAndClean);
+                Assert.True(d.MaxConcavity > d.ReferenceScale, $"injected {injected}: MaxConcavity {d.MaxConcavity}");
+                if (double.IsNaN(injected) || double.IsInfinity(injected))
+                    Assert.Equal(double.PositiveInfinity, d.MaxConcavity);
             }
         }
     }
