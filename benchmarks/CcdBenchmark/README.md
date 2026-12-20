@@ -232,3 +232,33 @@ At `MaxTighteningIterations = 4096` (11 532 triangles, `ms = 0.01`), serial time
 (2.33x) and the `earliest_near - earliest_toi` gap closes from `1.03e-4` to `0`. Because `t`-clipping narrows box time
 intervals continuously rather than strictly at binary midpoints, `TimeOfImpact`, `NearContactTime`, and `Iterations` are not
 bit-identical to master, while G1/G2/G3 guarantees, `NoCollision` verdicts, and `2^k` scale invariance hold identically.
+
+## Exact-predicate algebraic CCD (`ExactContinuousCollision`, 2026-12-20, `docs/design/EXACT_CCD.md`)
+
+Command:
+
+```
+DOTNET_TieredPGO=0 dotnet run --project benchmarks/CcdBenchmark -c Release -- exact
+```
+
+Synthetic queries (`n = 2 000` per row, `MinSeparation = 0`; `ExactContinuousCollision` allocates a fresh Stage-1 `CcdSolver`
+per static call):
+
+| kind | offset | class | cons_us | exact_us | cons_hits | exact_hits | fp_removed |
+|---|---|---|---|---|---|---|---|
+| VF | 0 | near | 116.66 | 390.04 | 1044 | 1044 | 0 |
+| EE | 0 | near | 41.52 | 133.82 | 804 | 804 | 0 |
+| VF | 632117.25 | near | 41.25 | 168.92 | 1040 | 1040 | 0 |
+| EE | 632117.25 | near | 35.36 | 103.92 | 834 | 834 | 0 |
+| VF | 0 | random | 0.74 | 3.00 | 6 | 6 | 0 |
+| EE | 0 | random | 6.13 | 16.85 | 28 | 28 | 0 |
+| VF | 632117.25 | random | 0.91 | 2.82 | 4 | 4 | 0 |
+| EE | 632117.25 | random | 1.33 | 4.75 | 18 | 18 | 0 |
+
+Sphere sweeps (`ms = 0`, `CollectAll = false`):
+
+| triangles_each | candidate_pairs | cons_serial_ms | exact_serial_ms | cons_parallel_ms | exact_parallel_ms | cons_toi | exact_lo .. exact_hi | contacts (cons / exact) |
+|---|---|---|---|---|---|---|---|---|
+| 588 | 1525 | 55.8 | 207.2 | 50.4 | 57.8 | 0.13374788667026238 | 0.13374788667027507 .. 0.1337478866702751 | 5 / 5 |
+| 2700 | 6397 | 210.6 | 896.3 | 147.3 | 449.2 | 0.12771222250730935 | 0.1277122225073238 .. 0.12771222250732384 | 1 / 1 |
+

@@ -40,5 +40,16 @@ namespace g3.Examples
             Vector3d p0 = new Vector3d(0, 0, 1), p1 = new Vector3d(0, 0, -1);
             return ContinuousCollision.VertexTriangle(p0, a, b, c, p1, a, b, c);
         }
+
+        /// <summary>
+        /// Computes the exact algebraic first time of contact (zero false positives) for a point
+        /// moving from z = +1 to z = -2 across a stationary triangle in z = 0 (exact rational t = 1/3).
+        /// </summary>
+        public static ExactCcdResult ExactVertexCrossingTriangle()
+        {
+            Vector3d a = new Vector3d(-1, -1, 0), b = new Vector3d(2, -1, 0), c = new Vector3d(-1, 2, 0);
+            Vector3d p0 = new Vector3d(0, 0, 1), p1 = new Vector3d(0, 0, -2);
+            return ExactContinuousCollision.VertexTriangle(p0, a, b, c, p1, a, b, c);
+        }
     }
 }

@@ -86,7 +86,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 
 ## Continuous Collision Detection (CCD)
 
-- **Namespace & classes:** `g3.ContinuousCollision`, `g3.MeshSweepCollision`
-- **Purpose:** Exact/conservative continuous collision queries for moving triangles and rigid/linearly sweeping meshes (first time of impact without tunneling).
+- **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
+- **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
-- **Further reading:** [CCD.md](../design/CCD.md)
+- **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)

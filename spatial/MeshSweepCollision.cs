@@ -47,6 +47,8 @@ namespace g3
         public bool FirstOfMeshA;
         /// <summary> the pair's query result </summary>
         public CcdResult Result;
+        /// <summary> exact algebraic contact time when <see cref="MeshSweepCollision.ExactCertification"/> is enabled; <see cref="ExactCcdTime.NoContact"/> otherwise </summary>
+        public ExactCcdTime ExactTime;
     }
 
     /// <summary>
@@ -109,6 +111,13 @@ namespace g3
         public bool Parallel = true;
         /// <summary> false: Contacts holds the pairs that may give the first contact; true: every candidate pair </summary>
         public bool CollectAll = false;
+        /// <summary>
+        /// When true (requires <c>Options.MinSeparation == 0</c>, else <see cref="MeshSweepStatus.InvalidInput"/>),
+        /// every surviving Stage-1 candidate pair is certified by <see cref="ExactContinuousCollision"/> to eliminate all
+        /// false positives and compute the exact algebraic first time of contact (<see cref="ExactEarliestTimeOfImpact"/>).
+        /// Default false: existing conservative behaviour is bit-for-bit unchanged.
+        /// </summary>
+        public bool ExactCertification = false;
 
         /// <summary> see MeshSweepStatus </summary>
         public MeshSweepStatus Status;
@@ -119,6 +128,11 @@ namespace g3
         public double EarliestTimeOfImpact;
         /// <summary> the smallest NearContactTime of a pair; +infinity if none </summary>
         public double EarliestNearContactTime;
+        /// <summary>
+        /// exact algebraic earliest contact time when <see cref="ExactCertification"/> is true;
+        /// <see cref="ExactCcdTime.NoContact"/> when false or no collision occurs.
+        /// </summary>
+        public ExactCcdTime ExactEarliestTimeOfImpact;
         /// <summary>
         /// CollectAll false: the pairs with Collision or IterationLimit whose TimeOfImpact is at most
         /// EarliestNearContactTime (each may be the first contact); true: every candidate pair. Sorted by
@@ -171,12 +185,14 @@ namespace g3
             PrepareSeconds = PairsSeconds = CandidateSeconds = 0;
             EarliestTimeOfImpact = double.PositiveInfinity;
             EarliestNearContactTime = double.PositiveInfinity;
+            ExactEarliestTimeOfImpact = ExactCcdTime.NoContact;
             Status = MeshSweepStatus.InvalidInput;
             subFilter = subTree = false;
             if (meshA == null || meshB == null || endA == null || endB == null || Options == null || Options.IsValid() == false
                 || endA.Length < meshA.MaxVertexID || endB.Length < meshB.MaxVertexID
                 || BlockSize < 1 || BlockSize > (1 << 20) || SelfTasks < 1 || BatchPairs < 1
-                || SubSteps < 1 || SubSteps > 64 || (SubSteps & (SubSteps - 1)) != 0)
+                || SubSteps < 1 || SubSteps > 64 || (SubSteps & (SubSteps - 1)) != 0
+                || (ExactCertification && Options.MinSeparation != 0.0))
                 return Status;
             if (finite(meshA, endA) == false || (self == false && finite(meshB, endB) == false))
                 return Status;
@@ -185,6 +201,7 @@ namespace g3
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             double half = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
             bool parallel = Parallel;
+            bool exactCert = ExactCertification;
 
             // the trees (boxes of the swept triangles and edges) and the jobs: fixed blocks of query primitives, so that
             // every job's output depends only on the input; the outputs are merged in job order and sorted
@@ -237,6 +254,7 @@ namespace g3
                 // the batch's pairs and results, grown once and reused (no new large arrays per batch)
                 var flat = new PairRef[0];
                 var results = new CcdResult[0];
+                var exactTimes = new ExactCcdTime[0];
                 Action<int, int> flush = (a, b) => {
                     // (2) the pairs of jobs [a, b), in parallel over the pairs
                     int total = 0;
@@ -245,6 +263,9 @@ namespace g3
                     if (flat.Length < total) {
                         flat = new PairRef[total];
                         results = new CcdResult[total];
+                        if (exactCert) exactTimes = new ExactCcdTime[total];
+                    } else if (exactCert && exactTimes.Length < total) {
+                        exactTimes = new ExactCcdTime[total];
                     }
                     int at = 0;
                     for (int jj = a; jj < b; ++jj) {
@@ -253,9 +274,17 @@ namespace g3
                     }
                     PairRef[] f = flat;
                     CcdResult[] res = results;
-                    Action<int, CcdSolver> solve = (k, solver) => { solver.AbandonAfter = PreFilter && CollectAll == false ? bound : double.PositiveInfinity; res[k] = solve_pair(f[k], solver); if (solver.Abandoned) System.Threading.Interlocked.Increment(ref abandoned); };
+                    ExactCcdTime[] et = exactTimes;
+                    Action<int, CcdSolver> solve = (k, solver) => {
+                        solver.AbandonAfter = PreFilter && CollectAll == false ? bound : double.PositiveInfinity;
+                        ExactCcdTime exactTime = ExactCcdTime.NoContact;
+                        res[k] = exactCert ? solve_pair_exact(f[k], solver, out exactTime) : solve_pair(f[k], solver);
+                        if (exactCert) et[k] = exactTime;
+                        if (solver.Abandoned) System.Threading.Interlocked.Increment(ref abandoned);
+                    };
                     // in fixed chunks: the bound of a chunk is the smallest near contact time of the chunks before it
-                    // (it depends only on the input), so every pair that is not abandoned has its own result
+                    // (it depends only on the input), so every pair that is not abandoned has its own result.
+                    // With exactCert, NearContactTime == exact.TimeHi >= t*, so the bound remains sound.
                     int chunk = Math.Max(1, AbandonChunk);
                     for (long c0l = 0; c0l < total; c0l += chunk) {
                         int c0 = (int)c0l;
@@ -280,7 +309,7 @@ namespace g3
                         o.Candidates = jobSkipped[jj];
                         int n = jobPairs[jj].Count;
                         for (int k = at; k < at + n; ++k)
-                            record(o, f[k], res[k]);
+                            record(o, f[k], res[k], exactCert ? et[k] : ExactCcdTime.NoContact);
                         at += n;
                         outputs[jj] = o;
                         jobPairs[jj] = null;
@@ -335,12 +364,33 @@ namespace g3
                 candidates += o.Candidates;
                 EarliestTimeOfImpact = Math.Min(EarliestTimeOfImpact, o.MinTimeOfImpact);
                 EarliestNearContactTime = Math.Min(EarliestNearContactTime, o.MinNearContactTime);
+                if (exactCert && o.MinExactTime.CompareTo(ExactEarliestTimeOfImpact) < 0)
+                    ExactEarliestTimeOfImpact = o.MinExactTime;
             }
             CandidatePairs = (int)Math.Min(int.MaxValue, candidates);
             CandidatePairCount = candidates;
             if (invalid) {
                 EarliestTimeOfImpact = EarliestNearContactTime = double.PositiveInfinity;
+                ExactEarliestTimeOfImpact = ExactCcdTime.NoContact;
                 return Status = MeshSweepStatus.InvalidInput;
+            }
+            if (exactCert) {
+                if (ExactEarliestTimeOfImpact.HasValue) {
+                    EarliestTimeOfImpact = ExactEarliestTimeOfImpact.TimeLo;
+                    EarliestNearContactTime = ExactEarliestTimeOfImpact.TimeHi;
+                } else {
+                    EarliestTimeOfImpact = Options.TimeLimit < 1 ? Options.TimeLimit : double.PositiveInfinity;
+                    EarliestNearContactTime = double.PositiveInfinity;
+                }
+                foreach (JobOutput o in outputs)
+                    foreach (SweepContact c in o.Kept) {
+                        bool isEarliest = c.Result.Status == CcdStatus.Collision && c.ExactTime.CompareTo(ExactEarliestTimeOfImpact) == 0;
+                        if (CollectAll || isEarliest)
+                            Contacts.Add(c);
+                    }
+                Contacts.Sort(compareExact);
+                Status = ExactEarliestTimeOfImpact.HasValue ? MeshSweepStatus.Collision : MeshSweepStatus.NoCollision;
+                return Status;
             }
             bool limited = false;
             foreach (JobOutput o in outputs)
@@ -377,6 +427,16 @@ namespace g3
         static int compare(SweepContact x, SweepContact y)
         {
             int c = x.Result.TimeOfImpact.CompareTo(y.Result.TimeOfImpact);
+            if (c != 0) return c;
+            if (x.Kind != y.Kind) return x.Kind.CompareTo(y.Kind);
+            if (x.FirstOfMeshA != y.FirstOfMeshA) return x.FirstOfMeshA ? -1 : 1;
+            if (x.First != y.First) return x.First.CompareTo(y.First);
+            return x.Second.CompareTo(y.Second);
+        }
+
+        static int compareExact(SweepContact x, SweepContact y)
+        {
+            int c = x.ExactTime.CompareTo(y.ExactTime);
             if (c != 0) return c;
             if (x.Kind != y.Kind) return x.Kind.CompareTo(y.Kind);
             if (x.FirstOfMeshA != y.FirstOfMeshA) return x.FirstOfMeshA ? -1 : 1;
@@ -423,6 +483,7 @@ namespace g3
             public readonly List<SweepContact> Kept = new List<SweepContact>();
             public long Candidates;
             public double MinTimeOfImpact = double.PositiveInfinity, MinNearContactTime = double.PositiveInfinity;
+            public ExactCcdTime MinExactTime = ExactCcdTime.NoContact;
             public bool Invalid;
         }
 
@@ -699,6 +760,46 @@ namespace g3
             return solver.Solve(p.Kind == SweepContactKind.VertexTriangle, Options);
         }
 
+        CcdResult solve_pair_exact(PairRef p, CcdSolver solver, out ExactCcdTime exactTime)
+        {
+            exactTime = ExactCcdTime.NoContact;
+            DMesh3 m1 = p.OfA ? meshA : meshB, m2 = p.OfA ? meshB : meshA;
+            Vector3d[] e1 = p.OfA ? endA : endB, e2 = p.OfA ? endB : endA;
+            Vector3d s0, s1, s2, s3, d0, d1, d2, d3;
+            bool vf = p.Kind == SweepContactKind.VertexTriangle;
+            if (vf) {
+                Index3i t = m2.GetTriangle(p.Second);
+                s0 = m1.GetVertex(p.First); s1 = m2.GetVertex(t.a); s2 = m2.GetVertex(t.b); s3 = m2.GetVertex(t.c);
+                d0 = e1[p.First]; d1 = e2[t.a]; d2 = e2[t.b]; d3 = e2[t.c];
+            } else {
+                Index2i ea = m1.GetEdgeV(p.First), eb = m2.GetEdgeV(p.Second);
+                s0 = m1.GetVertex(ea.a); s1 = m1.GetVertex(ea.b); s2 = m2.GetVertex(eb.a); s3 = m2.GetVertex(eb.b);
+                d0 = e1[ea.a]; d1 = e1[ea.b]; d2 = e2[eb.a]; d3 = e2[eb.b];
+            }
+            solver.Set(s0, s1, s2, s3, d0, d1, d2, d3);
+            CcdResult r = solver.Solve(vf, Options);
+            if (r.Status == CcdStatus.NoCollision || r.Status == CcdStatus.InvalidInput)
+                return r;
+            ExactCcdResult ex = ExactContinuousCollision.SolveExactStage(vf, s0, s1, s2, s3, d0, d1, d2, d3, Options.TimeLimit);
+            if (ex.Status == ExactCcdStatus.Collision) {
+                exactTime = ex.Time;
+                r.Status = CcdStatus.Collision;
+                r.TimeOfImpact = ex.TimeLo;
+                r.NearContactTime = ex.TimeHi;
+                r.ToleranceReached = ex.TimeHi - ex.TimeLo;
+                r.ErrorBound = 0.0;
+            } else if (ex.Status == ExactCcdStatus.NoCollision) {
+                r.Status = CcdStatus.NoCollision;
+                r.TimeOfImpact = Options.TimeLimit < 1.0 ? Options.TimeLimit : double.PositiveInfinity;
+                r.NearContactTime = double.PositiveInfinity;
+            } else {
+                r.Status = CcdStatus.InvalidInput;
+                r.TimeOfImpact = double.PositiveInfinity;
+                r.NearContactTime = double.PositiveInfinity;
+            }
+            return r;
+        }
+
         // Drops from the job's pairs those that the solver discards at its first box (CollectAll false: a pair that is not
         // a contact has no output but its count); returns how many.
         int drop_root_discarded(List<PairRef> pairs, Worker w)
@@ -720,7 +821,7 @@ namespace g3
         }
 
         // record a solved pair in its job's output
-        void record(JobOutput o, PairRef p, CcdResult r)
+        void record(JobOutput o, PairRef p, CcdResult r, ExactCcdTime exactTime)
         {
             ++o.Candidates;
             if (r.Status == CcdStatus.InvalidInput)
@@ -728,10 +829,13 @@ namespace g3
             bool touch = r.Status == CcdStatus.Collision || r.Status == CcdStatus.IterationLimit;
             if (touch)
                 o.MinTimeOfImpact = Math.Min(o.MinTimeOfImpact, r.TimeOfImpact);
-            if (r.Status == CcdStatus.Collision)
+            if (r.Status == CcdStatus.Collision) {
                 o.MinNearContactTime = Math.Min(o.MinNearContactTime, r.NearContactTime);
+                if (exactTime.CompareTo(o.MinExactTime) < 0)
+                    o.MinExactTime = exactTime;
+            }
             if (touch || CollectAll)
-                o.Kept.Add(new SweepContact { Kind = p.Kind, First = p.First, Second = p.Second, FirstOfMeshA = p.OfA, Result = r });
+                o.Kept.Add(new SweepContact { Kind = p.Kind, First = p.First, Second = p.Second, FirstOfMeshA = p.OfA, Result = r, ExactTime = exactTime });
         }
 
         // the candidate triangles of a vertex in the other mesh (or in its own, without the incident ones), by id, in
