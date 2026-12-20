@@ -722,7 +722,7 @@ Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2
 **In short.**
 - On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).
 - The floor below is about **12-13 % of our time**: the unavoidable work of an exact boolean on certified clean inputs, with triangulation and classification counted at their actual time. That is about **0.5x Manifold** (normal) and **0.3x** (size).
-- The gap is not exact arithmetic: the exact tests are within 2 % of T of their floor. It is bookkeeping over all triangles: rounding (32 % of T), the self-join (21-24 %), assembly (11-12 %), input setup (7-10 %) and the rest of the pair search (7-9 %).
+- The gap is not exact arithmetic: the exact tests are within 2 % of T of their floor. It is bookkeeping over all triangles: rounding (32 % of T), the self-join (21-24 %), assembly (11-12 %), input setup (7-10 %) and the rest of the pair search (7-9 %). On unknown inputs the self-join cannot be made much cheaper: the library's self-check is already faster than a plain reference at one thread, and its gap at four threads is runner scaling (below).
 - 2x Manifold needs T about 45-52 % lower on the normal class (25-28 % on the size class). Without the self-join the gaps above the floor add up to 64 % of T, so 2x is reachable in principle but needs most of that bookkeeping closed. Skipping the self-join needs a certified input, an owner decision on the contract.
 
 **The floor.** It assumes both inputs are certified free of self-intersections, so there is no self-join. The self-join is shown
@@ -758,19 +758,23 @@ Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever 
 certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
 is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
 
-**The self-check for unknown inputs** (owner 2026-12-20: skip it only for inputs with a clean certificate). Its lower bound
-traverses each input's own LBVH and gives the vertex-disjoint pairs the exact test; pairs with a shared corner are free past the
-box test (run 50681204605, #2751 comment 7895001968):
+**The self-check for unknown inputs** (owner 2026-12-20: skip it only for inputs with a clean certificate). A reference
+self-check traverses each input's own LBVH and gives box-overlapping pairs the exact test; a lower bound counts pairs with a shared
+corner free past the box test. Both are single-threaded; the self-join is timed at one thread and at four (boolean-trace 50684783274,
+50688124796, 50689131108; #2751 comments 7895001968, 7896110669):
 
-| class, op | self-join / T | self-join / lower bound | gap (p90) |
-|---|---:|---:|---|
-| normal, union | 0.26 | 3.3 | 0.19 (0.32) |
-| normal, difference | 0.14 | 1.7 | 0.06 (0.15) |
-| size, union | 0.25 | 2.5 | 0.15 (0.22) |
-| size, difference | 0.22 | 1.6 | 0.09 (0.12) |
+| class, op | self-join / T | library / reference (1 thread) | library / lower bound (1 thread) | self-join speedup 1 to 4 threads |
+|---|---:|---:|---:|---:|
+| normal, union | 0.25 | 0.84-0.93 | 1.32-1.45 | 1.36-1.56 |
+| normal, difference | 0.17 | 0.47-0.50 | 0.78-0.82 | 1.40-1.7 |
+| size, union | 0.25 | 0.82 | 1.12 | 2.01 |
+| size, difference | 0.22 | 0.42 | 0.67 | 1.84 |
 
-On union a cheaper self-check could save up to 15-19 % of T; on difference the library already culls the self-join to the triangles
-that can matter, and the whole-input bound is above the actual time on 5 of 36 rows (invalid there).
+At one thread the library's self-join is already faster than the reference. The runner's 4 vCPUs give about 2x on a purely
+parallel kernel (filtered `Orient3d`: 1.94x median, 1.77-2.15; a 64 MB memory pass: 2.14x), so they behave like 2 cores. Measured
+against that ceiling, a cheaper self-check would save about 4 % of T on normal union and nothing elsewhere, and better scaling of
+`intersections.pairs` 2-9 % (all of it in the self-join). Neither reaches the 10 % gate on this runner; a blind counter-review of
+the same data agrees. On a machine with many physical cores the scaling share could be larger; that is not measured.
 
 **Runs.**
 - Floor, phases and the self-join split, all in one job per class: boolean-trace 50676938793 (normal: 24 pairs x union and difference;
