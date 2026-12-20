@@ -1,0 +1,41 @@
+{
+  "seed": 31337,
+  "shuffle_seed": 20261220,
+  "max_apply_ops": 20,
+  "max_tool_calls": 30,
+  "judge_pass_score": 4,
+  "canary": {
+    "id": "canary",
+    "prompt": "cube 20 mm with a 5 mm through-hole",
+    "analytic_smooth_volume": 7607.300918301275,
+    "expected_genus": 1,
+    "smooth_rel_tol": 0.01,
+    "tessellated_rel_tol": 1e-9
+  },
+  "prompts": [
+    { "id": "p01", "group": "solids", "prompt": "stepped mounting block: 40x25x12 mm base with a 20x25x10 mm step on one end" },
+    { "id": "p02", "group": "solids", "prompt": "chamfered die block: 20 mm cube with a 2 mm chamfer on all edges" },
+    { "id": "p03", "group": "solids", "prompt": "hollow cylindrical cup: 40 mm outer diameter, 50 mm height, 4 mm wall thickness, closed bottom" },
+    { "id": "p04", "group": "solids", "prompt": "flanged washer ring: 36 mm outer diameter, 16 mm bore, 3 mm flange plus 24 mm hub rising 8 mm" },
+    { "id": "p05", "group": "solids", "prompt": "slotted rectangular plate: 60x30x6 mm plate with a centered 24x8 mm through-slot" },
+    { "id": "p06", "group": "mechanical", "prompt": "L-bracket with bolt holes: 40x40 mm legs, 30 mm wide, 6 mm thick, two 6 mm bolt holes on each leg" },
+    { "id": "p07", "group": "mechanical", "prompt": "T-junction block: 60x14x14 mm horizontal bar with a centered perpendicular 14x14x26 mm vertical stem" },
+    { "id": "p08", "group": "mechanical", "prompt": "shaft collar with keyway: 34 mm outer diameter, 16 mm bore with a 4x3 mm radial notch, 12 mm height" },
+    { "id": "p09", "group": "mechanical", "prompt": "counterbored mounting block: 36x36x14 mm block with a 6 mm through-hole and a 12 mm diameter, 5 mm deep counterbore on top" },
+    { "id": "p10", "group": "mechanical", "prompt": "small arch bridge: 70x20x24 mm deck pierced by a semicircular arch opening underneath" },
+    { "id": "p11", "group": "turned", "prompt": "chess pawn: about 50 mm tall with wide round base, tapered stem, collar ring, and spherical head" },
+    { "id": "p12", "group": "turned", "prompt": "coffee mug with handle: about 80 mm tall, 70 mm outer diameter, closed thick base, and a torus loop handle on one side" },
+    { "id": "p13", "group": "turned", "prompt": "candlestick holder: wide circular base, narrow waisted column, and flared drip cup with shallow socket on top" },
+    { "id": "p14", "group": "turned", "prompt": "trophy cup: square plinth, narrow stem, wide hollow bowl on top, and two symmetric side handles" },
+    { "id": "p15", "group": "turned", "prompt": "pedestal bowl: short circular foot supporting a wide shallow hollowed bowl" },
+    { "id": "p16", "group": "figurative", "prompt": "simple humanoid figurine: standing symmetric figure with flat feet and legs, torso, outstretched arms, neck, and spherical head" },
+    { "id": "p17", "group": "figurative", "prompt": "four-legged stool: round flat seat 40 mm diameter and 5 mm thick supported by four symmetric vertical cylindrical legs" },
+    { "id": "p18", "group": "figurative", "prompt": "dumbbell: straight cylindrical grip bar connecting two equal weights at both ends" },
+    { "id": "p19", "group": "figurative", "prompt": "simple birdhouse: rectangular body with pitched triangular roof, flat base, and circular front entrance hole" },
+    { "id": "p20", "group": "figurative", "prompt": "blacksmith anvil: heavy flat base, narrower waist, rectangular working top, and tapered conical horn on one end" }
+  ],
+  "decoys": [
+    { "id": "d01", "prompt": "chess pawn", "shape": "plain_cube_20" },
+    { "id": "d02", "prompt": "L-bracket with bolt holes", "shape": "plain_sphere_12" }
+  ]
+}
