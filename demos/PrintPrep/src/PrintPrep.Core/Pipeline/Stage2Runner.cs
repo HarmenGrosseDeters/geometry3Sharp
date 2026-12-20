@@ -277,7 +277,7 @@ public static class Stage2Runner
 
         ThinWallReport wall = PrintabilityChecks.ComputeThinWallsMedialAxis(current, wallT, TimedOut);
         rec.WallCheckSeconds = wall.ElapsedSeconds;
-        rec.WallCheckStatus = wall.Ok ? CheckStatus.Pass : CheckStatus.Fail;
+        rec.WallCheckStatus = ClassifyWallCheck(wall.Ok, TimedOut());
         rec.WallMinInscribed = double.IsFinite(wall.MinThickness) ? wall.MinThickness : null;
         rec.WallThinTriangles = wall.ThinTriangleCount;
         CheckPerf(rec, "wall_check", wall.ElapsedSeconds, perfSec);
@@ -286,6 +286,8 @@ public static class Stage2Runner
             return Finish(rec, CheckStatus.Fail, rec.EarliestFailureStage, rec.FailureSignature, totalSw);
         if (rec.ToolpathStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "toolpath", $"toolpath:c5:{FirstWord(firstFail ?? "frame")}", totalSw);
+        if (rec.WallCheckStatus == CheckStatus.Timeout)
+            return Finish(rec, CheckStatus.Timeout, "wall_check", "wall_check:timeout", totalSw);
         if (rec.WallCheckStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "wall_check", "wall_check:failed", totalSw);
 
@@ -306,6 +308,10 @@ public static class Stage2Runner
             rec.C7Runtime = CheckStatus.Fail;
         }
     }
+
+    /// <summary>A wall check that did not finish because the model budget ran out is a Timeout, not a Fail (#3126 triage: 126196, 86379).</summary>
+    public static string ClassifyWallCheck(bool ok, bool timedOut) =>
+        ok ? CheckStatus.Pass : timedOut ? CheckStatus.Timeout : CheckStatus.Fail;
 
     /// <summary>Fractions of the requested wall tried in turn after a proven Empty at the full wall (#3126).</summary>
     public static readonly double[] WallFallbackFractions = [0.8, 0.5, 0.25];
