@@ -256,6 +256,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]   // (runs PitLakeSimulator.Run twice on a 4.3e9 m3 basin with stability checks; ~5.6 s CI / ~12 s under load)
         public void DumpSchedule_SumsToWedge_AndNeverExceedsSpreaderCapacity()
         {
             var basin = Bowl(4.3e9, -290, 110, 65);
