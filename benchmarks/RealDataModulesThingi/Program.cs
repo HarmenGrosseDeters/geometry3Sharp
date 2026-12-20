@@ -117,7 +117,7 @@ static partial class Program
             var er = ex.Compute(new[] { s });
             row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
             if (er == ExactMeshGeodesicDistance.Result.Ok) {
-                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
+                int bad = 0, outsideEnc = 0, nonmono = 0, loBelowLine = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
                 for (int v = 0; v < n; ++v) {
                     if (!mesh.IsVertex(v)) continue;
                     double lo = ex.Lower[v], hi = ex.Upper[v];
@@ -126,12 +126,15 @@ static partial class Program
                     ++cnt;
                     double e = (mesh.GetVertex(v) - ps).Length;
                     double tol = 1e-9 * diag;
-                    if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
+                    // the true distance is in [lo, hi], at least the line, at most Dijkstra: a real inconsistency is lo > hi, hi below the line or lo above Dijkstra.
+                    // lo below the line is only the width of the enclosure at a vertex whose distance is the line (#2659: 681 flags on 24 models, all of this kind, hi equal to the line), so it is counted apart
+                    if (lo > hi || hi < e * (1 - 1e-12) || lo > dij[v] + tol) ++nonmono;
+                    if (lo < e * (1 - 1e-9) - tol) ++loBelowLine;
                     if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
                     if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
-                row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                row["exact_enclosure_violations"] = nonmono; row["exact_lo_below_line"] = loBelowLine; row["exact_poly_outside_enclosure"] = outsideEnc;
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
