@@ -110,8 +110,8 @@ jobs:
       - name: Build T-mesh evaluator (against frozen inputs.ref)
         if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
         run: |
-          dotnet build "$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
-          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_tmesh_eval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
+          dotnet build "$RUNNER_TEMP/_wf/benchmarks/QuadTMeshEval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
+          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/benchmarks/QuadTMeshEval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
           echo "TMESH_EVAL_STRICT=1" >> "$GITHUB_ENV"
           echo "TMESH_CHECK_SCALE=1" >> "$GITHUB_ENV"
       - name: cmake below 4 (the bundled glfw of the pinned Instant Meshes commit sets cmake policies that cmake 4 removed)
