@@ -984,5 +984,255 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < hexSer.Vertices.Length; i++)
                 Assert.Equal(hexSer.Vertices[i], hexPar.Vertices[i]);
         }
+
+        [Fact]
+        public void HexQuality_SubnormalCoordinates_KillsBigIntegerFallbackMutant()
+        {
+            // On z9, perturbing p1 = (-1, a, b) shifts exact det([x0, x1, x2]) from 0 to 32*a + 16*b (checked by ExactPrincipalAxesOracle).
+            var z9 = new List<Vector3d> {
+                new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
+                new Vector3d(2, -1, -1), new Vector3d(0, 0, 0), new Vector3d(-1, 1, 3), new Vector3d(-5, 4, 5)
+            };
+
+            (double a, double b, int expected)[] cases = {
+                // Subnormal a competes with normal b: kills DecomposeDouble subnormal exponent -1074 -> -1075 (H5).
+                (ExactPoint3.ScaleB(3.0, -1024), -ExactPoint3.ScaleB(1.0, -1022), 1),
+                (-ExactPoint3.ScaleB(3.0, -1024), ExactPoint3.ScaleB(1.0, -1022), -1),
+                // Opposite direction: kills -1074 -> -1073 (H5b).
+                (ExactPoint3.ScaleB(3.0, -1025), -ExactPoint3.ScaleB(1.0, -1022), -1),
+                (-ExactPoint3.ScaleB(3.0, -1025), ExactPoint3.ScaleB(1.0, -1022), 1),
+                // Smallest positive and negative subnormal coordinates.
+                (double.Epsilon, 0.0, 1),
+                (-double.Epsilon, 0.0, -1),
+            };
+
+            for (int i = 0; i < cases.Length; i++) {
+                var pts = new List<Vector3d>(z9);
+                pts[1] = new Vector3d(-1.0, cases[i].a, cases[i].b);
+
+                int filterSign;
+                Assert.False(HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out filterSign));
+
+                int oracle = ExactPrincipalAxesOracle(pts);
+                Assert.Equal(cases[i].expected, oracle);
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+            }
+        }
+
+        [Fact]
+        public void HexGrid_Invariance_SimilarityAll_Pow2BitIdentical_AndReuse()
+        {
+            List<Vector3d> verts;
+            List<int[]> hexes;
+            List<int> interior;
+            MakeHexGrid(3, out verts, out hexes, out interior);
+            var rng = new Random(42);
+            foreach (int vid in interior) {
+                Vector3d p = verts[vid];
+                verts[vid] = new Vector3d(
+                    p.x + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 3.0),
+                    p.y + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 3.0),
+                    p.z + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 3.0));
+            }
+
+            var untangler = new VolumetricMeshUntangler(verts, hexes);
+            VolumetricUntangleResult baseline = untangler.Compute();
+            Assert.True(baseline.Ok, baseline.Error);
+            Assert.True(baseline.InitialInvalidElements > 0);
+            Assert.Equal(0, baseline.FinalInvalidElements);
+            Assert.Null(HexMeshQuality.NotValidReason(baseline.Vertices, hexes));
+
+            // Hex reuse: second Compute() on same instance must be bit-identical.
+            VolumetricUntangleResult reused = untangler.Compute();
+            Assert.True(reused.Ok, reused.Error);
+            Assert.Equal(baseline.InitialInvalidElements, reused.InitialInvalidElements);
+            Assert.Equal(baseline.FinalInvalidElements, reused.FinalInvalidElements);
+            Assert.Equal(baseline.StagesUsed, reused.StagesUsed);
+            Assert.Equal(baseline.SweepsUsed, reused.SweepsUsed);
+            Assert.Equal(baseline.MinScaledJacobian, reused.MinScaledJacobian);
+            Assert.Null(HexMeshQuality.NotValidReason(reused.Vertices, hexes));
+            for (int i = 0; i < baseline.Vertices.Length; i++)
+                Assert.Equal(baseline.Vertices[i], reused.Vertices[i]);
+
+            // Similarity.All() invariance (exact bit-identity for IsExact transforms, valid oracle for all).
+            foreach (Similarity sim in Similarity.All()) {
+                var xformed = new List<Vector3d>(verts.Count);
+                foreach (Vector3d v in verts) xformed.Add(sim.Apply(v));
+                VolumetricUntangleResult res = new VolumetricMeshUntangler(xformed, hexes).Compute();
+                Assert.True(res.Ok, sim.Name + ": " + res.Error);
+                Assert.Equal(0, res.FinalInvalidElements);
+                Assert.Null(HexMeshQuality.NotValidReason(res.Vertices, hexes));
+
+                for (int i = 0; i < verts.Count; i++) {
+                    Vector3d mappedBack = sim.Inverse(res.Vertices[i]);
+                    if (sim.IsExact) {
+                        Assert.Equal(baseline.Vertices[i], mappedBack);
+                    } else {
+                        double tol = Math.Max(1e-5, sim.Resolution(1.0) * 1e6);
+                        Assert.True(BitDiff(baseline.Vertices[i], mappedBack) <= tol,
+                            sim.Name + " v" + i + ": " + baseline.Vertices[i] + " vs " + mappedBack);
+                    }
+                }
+            }
+
+            // Direct 2^k scale invariance on the z9 and z9s families.
+            var z9 = new List<Vector3d> {
+                new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
+                new Vector3d(2, -1, -1), new Vector3d(0, 0, 0), new Vector3d(-1, 1, 3), new Vector3d(-5, 4, 5)
+            };
+            double eps60 = ExactPoint3.ScaleB(1.0, -60);
+            foreach (int k in new[] { -1000, -500, -10, 0, 10, 500, 900 }) {
+                Vector3d[] Scaled(IReadOnlyList<Vector3d> src, double p1y)
+                {
+                    var dst = new Vector3d[8];
+                    for (int i = 0; i < 8; i++) {
+                        double py = i == 1 ? p1y : src[i].y;
+                        dst[i] = new Vector3d(
+                            ExactPoint3.ScaleB(src[i].x, k),
+                            ExactPoint3.ScaleB(py, k),
+                            ExactPoint3.ScaleB(src[i].z, k));
+                    }
+                    return dst;
+                }
+
+                Vector3d[] s0 = Scaled(z9, 0.0);
+                Vector3d[] sp = Scaled(z9, eps60);
+                Vector3d[] sn = Scaled(z9, -eps60);
+                Assert.Equal(0, HexMeshQuality.PrincipalAxesSign(s0[0], s0[1], s0[2], s0[3], s0[4], s0[5], s0[6], s0[7]));
+                Assert.Equal(1, HexMeshQuality.PrincipalAxesSign(sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7]));
+                Assert.Equal(-1, HexMeshQuality.PrincipalAxesSign(sn[0], sn[1], sn[2], sn[3], sn[4], sn[5], sn[6], sn[7]));
+            }
+
+            var z9s = new List<Vector3d>(8);
+            foreach (Vector3d v in z9) z9s.Add(new Vector3d(v.x, v.y * 1.052, v.z));
+            foreach (int k in new[] { -500, -10, 0, 10, 500 }) {
+                var sp = new Vector3d[8];
+                var sn = new Vector3d[8];
+                for (int i = 0; i < 8; i++) {
+                    double pyPos = i == 1 ? eps60 : z9s[i].y;
+                    double pyNeg = i == 1 ? -eps60 : z9s[i].y;
+                    sp[i] = new Vector3d(ExactPoint3.ScaleB(z9s[i].x, k), ExactPoint3.ScaleB(pyPos, k), ExactPoint3.ScaleB(z9s[i].z, k));
+                    sn[i] = new Vector3d(ExactPoint3.ScaleB(z9s[i].x, k), ExactPoint3.ScaleB(pyNeg, k), ExactPoint3.ScaleB(z9s[i].z, k));
+                }
+                double sj;
+                Assert.True(HexMeshQuality.IsHexValid(sp[0], sp[1], sp[2], sp[3], sp[4], sp[5], sp[6], sp[7], out sj));
+                Assert.False(HexMeshQuality.IsHexValid(sn[0], sn[1], sn[2], sn[3], sn[4], sn[5], sn[6], sn[7], out sj));
+            }
+        }
+
+        [Fact]
+        public void HexQuality_FilterAgreesWithBigIntegerOracle_RandomNearDegenerate()
+        {
+            var rng = new Random(20261220);
+            var z9 = new[] {
+                new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
+                new Vector3d(2, -1, -1), new Vector3d(0, 0, 0), new Vector3d(-1, 1, 3), new Vector3d(-5, 4, 5)
+            };
+
+            int filterDecidedCount = 0;
+            int fallbackCount = 0;
+            var pts = new Vector3d[8];
+            for (int iter = 0; iter < 20_000; iter++) {
+                int mode = iter % 3;
+                if (mode == 0) {
+                    // Perturbed z9 across mixed binary exponents (often hits filter fallback).
+                    int baseExp = rng.Next(-20, 21);
+                    int pertExp = baseExp - rng.Next(0, 62);
+                    for (int i = 0; i < 8; i++) {
+                        pts[i] = new Vector3d(
+                            ExactPoint3.ScaleB(z9[i].x, baseExp) + ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, pertExp),
+                            ExactPoint3.ScaleB(z9[i].y, baseExp) + ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, pertExp),
+                            ExactPoint3.ScaleB(z9[i].z, baseExp) + ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, pertExp));
+                    }
+                } else if (mode == 1) {
+                    // Near-coplanar mixed-magnitude hexes.
+                    int exp = rng.Next(-30, 31);
+                    for (int i = 0; i < 8; i++) {
+                        pts[i] = new Vector3d(
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-2, 3)),
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-2, 3)),
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp - rng.Next(0, 50)));
+                    }
+                } else {
+                    // General random mixed-exponent hexes (mostly decided by filter).
+                    int exp = rng.Next(-30, 31);
+                    for (int i = 0; i < 8; i++) {
+                        pts[i] = new Vector3d(
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)),
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)),
+                            ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)));
+                    }
+                }
+
+                int oracle = ExactPrincipalAxesOracle(pts);
+                int fSign;
+                bool decided = HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out fSign);
+                if (decided) {
+                    filterDecidedCount++;
+                    Assert.NotEqual(0, fSign);
+                    Assert.Equal(oracle, fSign);
+                } else {
+                    fallbackCount++;
+                }
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+            }
+
+            Assert.True(filterDecidedCount > 1000, "expected filter to decide many samples, got " + filterDecidedCount);
+            Assert.True(fallbackCount > 100, "expected fallback to run on many samples, got " + fallbackCount);
+        }
+
+        [Fact]
+        public void HexGrid_PermutedVertexOrder_ParallelEqualsSerial_BitIdentical()
+        {
+            List<Vector3d> verts;
+            List<int[]> hexes;
+            List<int> interior;
+            MakeHexGrid(6, out verts, out hexes, out interior);
+            var rng = new Random(42);
+            foreach (int vid in interior) {
+                Vector3d p = verts[vid];
+                verts[vid] = new Vector3d(
+                    p.x + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
+                    p.y + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
+                    p.z + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0));
+            }
+
+            // Fisher-Yates permutation breaking ascending-z vertex ordering (covers H11 coloring).
+            int nv = verts.Count;
+            var oldToNew = new int[nv];
+            for (int i = 0; i < nv; i++) oldToNew[i] = i;
+            var permRng = new Random(1337);
+            for (int i = nv - 1; i > 0; i--) {
+                int j = permRng.Next(i + 1);
+                int tmp = oldToNew[i];
+                oldToNew[i] = oldToNew[j];
+                oldToNew[j] = tmp;
+            }
+
+            var permVerts = new Vector3d[nv];
+            for (int i = 0; i < nv; i++) permVerts[oldToNew[i]] = verts[i];
+            var permHexes = new List<int[]>(hexes.Count);
+            foreach (int[] h in hexes) {
+                var ph = new int[8];
+                for (int k = 0; k < 8; k++) ph[k] = oldToNew[h[k]];
+                permHexes.Add(ph);
+            }
+
+            VolumetricUntangleResult ser = new VolumetricMeshUntangler(permVerts, permHexes) { EnableParallel = false }.Compute();
+            VolumetricUntangleResult par = new VolumetricMeshUntangler(permVerts, permHexes) { EnableParallel = true }.Compute();
+            Assert.True(ser.Ok, ser.Error);
+            Assert.True(par.Ok, par.Error);
+            Assert.True(ser.InitialInvalidElements > 10);
+            Assert.Equal(0, ser.FinalInvalidElements);
+            Assert.Equal(0, par.FinalInvalidElements);
+            Assert.Null(HexMeshQuality.NotValidReason(ser.Vertices, permHexes));
+            Assert.Null(HexMeshQuality.NotValidReason(par.Vertices, permHexes));
+            for (int i = 0; i < nv; i++)
+                Assert.Equal(ser.Vertices[i], par.Vertices[i]);
+        }
     }
 }

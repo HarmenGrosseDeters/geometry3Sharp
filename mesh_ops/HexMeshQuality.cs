@@ -30,8 +30,9 @@ namespace gs
     /// Exact validity oracle and Verdict (SAND2007-1751) Scaled Jacobian quality measures for hexahedral meshes.
     /// Every hex uses standard VTK vertex ordering: bottom face (0,1,2,3) counter-clockwise viewed from +Z,
     /// top face (4,5,6,7) directly above (0,1,2,3).
-    /// All quality formulas use IEEE 754 arithmetic and <see cref="Math.Sqrt"/> only, and exact orientation checks use
-    /// <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/> on all 8 corners plus the 9th principal-axes subtet.
+    /// All quality formulas use IEEE 754 arithmetic and <see cref="Math.Sqrt"/> only. Exact orientation checks use
+    /// <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/> on the 8 corner tetrahedra, and a
+    /// power-of-two scaled floating-point filter with an exact <see cref="BigInteger"/> fallback on the 9th principal-axes subtet.
     /// </summary>
     public static class HexMeshQuality
     {
@@ -244,6 +245,9 @@ namespace gs
                 double m0 = MaxAbsComp(x0) + delta;
                 double m1 = MaxAbsComp(x1) + delta;
                 double m2 = MaxAbsComp(x2) + delta;
+                // Each component of x0/x1/x2 sums 4 differences (rounding error <= 4u * sum <= delta/2).
+                // By multilinearity, input perturbation changes det by at most 6 * delta * (m1*m2 + m0*m2 + m0*m1),
+                // and triple-product rounding is bounded by 32u * m0*m1*m2 (implied by the delta term; kept explicitly).
                 double bound = 6.0 * delta * (m1 * m2 + m0 * m2 + m0 * m1) + 32.0 * u * m0 * m1 * m2;
                 if (IsFinite(det) && IsFinite(bound)) {
                     if (det > bound) { sign = 1; return true; }
@@ -479,8 +483,9 @@ namespace gs
 
         /// <summary>
         /// Independent exact validity check for a hexahedral mesh. Returns <c>null</c> if valid, otherwise the first
-        /// violation found: finite vertices, valid distinct indices, all 8 corner tets and the 9th principal-axes triple
-        /// strictly positive under <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/>,
+        /// violation found: finite vertices, valid distinct indices, all 8 corner tets strictly positive under
+        /// <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/>, the 9th principal-axes triple
+        /// strictly positive under the scaled filter with exact <see cref="BigInteger"/> fallback,
         /// strictly positive Verdict <see cref="ScaledJacobian"/>, positive hex volume, opposite-oriented internal face
         /// pairing, and a non-empty closed 2-manifold quad boundary (every vertex has a single quad fan cycle).
         /// </summary>
