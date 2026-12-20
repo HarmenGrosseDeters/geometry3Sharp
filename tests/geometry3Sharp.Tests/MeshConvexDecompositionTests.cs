@@ -565,6 +565,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")] // runs full serial + parallel exact decompositions of a torus (8 s locally; <= 10 s limit)
         public void ParallelMatchesSerial_Torus_BitIdentical()
         {
             AssertSerialMatchesParallelBitIdentical(
