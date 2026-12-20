@@ -692,3 +692,12 @@ Process: add a HANDOVER entry at every merge batch (retro 2026-12-19); open retr
 - Merged: 3100, 3101 (reflection doc fixes, supersede 3072/3075, closed), 3086 (Reducer #3069, f1e7ddfb, killers M4/M11 verified, 344/344 real-data pairs bit-identical, ThinTrunk fixed), 3054 (alpha-wrap retry, 6c2879a7, Opus delta PASS, #3104 filed for 20 s case), 3099 (boolean-trace canary, workflow edit OK by Harmen "ok a").
 - Reviews posted, not merged: 3102 CHANGES (survivor J: record() min exact time; killer input in comment), 3103 PASS with minor (M5/M7 test gaps), 3097 CHANGES (stacked on 3095, gate edits, token match), 3095 PASS minor (gate edits need OK), 3091 CHANGES (stale ConvexHull3 commits, conflicts), 3024 PASS minor (rim label), 2940 PASS minor (undisclosed recult/plateau change), 3106 PASS minor (workflow OK'd by Harmen; full-ci label set, merge after green then dispatch 500-model run), 3107 PASS minor (needs benchmark + UPSTREAM_CHANGES).
 - Decision (Harmen 2026-12-20 06:10): MiteredOffset canonical input order stays; 4 extra refusals of 320 get their own issue. Retro R1218-1 closed.
+
+## 2026-12-20 11:50 Berlin PR sweep, merges, decisions
+- Merged: 3106 (PrintPrep), 3111 (plan, reflection docs binding input), 3067 (quad remesher algorithm doc), earlier 3086, 3054, 3099, 3100, 3101.
+- A0 re-baseline (#2751, runs 50593864814/50593870630/50593876134, canary passed): master about 20-25 % faster than the 12-12 ref by phase sums. Blind review of A1b/A1c: "not killed" holds, but A1c step classes were changed after pre-registration; thin_or_tiny runs inside the rounding timer.
+- Reviews posted on exact heads: 3102, 3103, 3091, 3096, 3112, 3114, 3080, 3107, 3115, 3093 (verdicts on the PRs). full-ci set on all.
+- Harmen standing rule (2026-12-20): adding a file to ExactCodeAllowList needs no owner question; removing or loosening still does.
+- Gate OKs 2026-12-20: 3105/3118/3124 (csproj, ci_scope.py), 3102 (.editorconfig), 3109 (allowlist).
+- Harmen 2026-12-20 10:49: PrintPrep wall margin option A (tighter offsets). Pre-registered on #3126; census run 50601230559 is the baseline (386 pass, 90 TooThin).
+- Lesson: reviewers must pass -nodeReuse:false / MSBUILDDISABLENODEREUSE=1 (node reuse inherits /tmp/dotnet.lock and stale env vars).
