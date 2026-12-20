@@ -758,6 +758,20 @@ Reading: by the pre-registered rule (median gap of 10 % of T or more) the lever 
 certified input: the result is bit-identical without it on all 72 rows), assembly, and on the size class input setup. The rounding gap
 is pair tests per box hit, not triangle count ([BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md), #2751 comment 7892741800).
 
+**The self-check for unknown inputs** (owner 2026-12-20: skip it only for inputs with a clean certificate). Its lower bound
+traverses each input's own LBVH and gives the vertex-disjoint pairs the exact test; pairs with a shared corner are free past the
+box test (run 50681204605, #2751 comment 7895001968):
+
+| class, op | self-join / T | self-join / lower bound | gap (p90) |
+|---|---:|---:|---|
+| normal, union | 0.26 | 3.3 | 0.19 (0.32) |
+| normal, difference | 0.14 | 1.7 | 0.06 (0.15) |
+| size, union | 0.25 | 2.5 | 0.15 (0.22) |
+| size, difference | 0.22 | 1.6 | 0.09 (0.12) |
+
+On union a cheaper self-check could save up to 15-19 % of T; on difference the library already culls the self-join to the triangles
+that can matter, and the whole-input bound is above the actual time on 5 of 36 rows (invalid there).
+
 **Runs.**
 - Floor, phases and the self-join split, all in one job per class: boolean-trace 50676938793 (normal: 24 pairs x union and difference;
   size: 12 pairs), probe f4bc6d012a652946bc14feac8cd1e6b5e0e7e556. The earlier probe runs 50669876209, 50671862106 and 50673238844
