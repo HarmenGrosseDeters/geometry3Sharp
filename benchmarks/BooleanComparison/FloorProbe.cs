@@ -285,6 +285,13 @@ static class FloorProbe
             self_check(treeA, pa, ta, pidA, hitBuf, stack, q2, ref selfPairs, ref selfShared, ref selfStraddle, ref selfStraddleDisjoint, ref selfIsect);
             self_check(treeB, pb, tb, pidB, hitBuf, stack, q2, ref selfPairs, ref selfShared, ref selfStraddle, ref selfStraddleDisjoint, ref selfIsect);
         });
+        // lower bound of the same: pairs with a shared corner cost nothing past the box test (as if a topology rule removed them for free)
+        long lbPairs = 0, lbShared = 0, lbStraddle = 0, lbDisjoint = 0, lbIsect = 0;
+        f["self_lb_ms"] = median_ms(() => {
+            lbPairs = lbShared = lbStraddle = lbDisjoint = lbIsect = 0;
+            self_check(treeA, pa, ta, pidA, hitBuf, stack, q2, ref lbPairs, ref lbShared, ref lbStraddle, ref lbDisjoint, ref lbIsect, true);
+            self_check(treeB, pb, tb, pidB, hitBuf, stack, q2, ref lbPairs, ref lbShared, ref lbStraddle, ref lbDisjoint, ref lbIsect, true);
+        });
         f["self_pairs"] = selfPairs;
         f["self_shared_vertex_pairs"] = selfShared;
         f["self_straddle"] = selfStraddle;
@@ -468,7 +475,7 @@ static class FloorProbe
     // the plane-side test on every box pair, and the full exact test (ExactTriangleIntersection, beyond the shared corners) on the
     // pairs that pass it
     static void self_check(Lbvh tree, double[] p, int[] t, int[] pid, List<int> hitBuf, int[] stack, float[] q, ref long pairs, ref long shared,
-                           ref long straddling, ref long straddlingDisjoint, ref long intersecting)
+                           ref long straddling, ref long straddlingDisjoint, ref long intersecting, bool sharedFree = false)
     {
         if (tree.Levels.Count < 2) return;
         float[] buckets = tree.Levels[1];
@@ -487,7 +494,7 @@ static class FloorProbe
                     var ib = new Index3i(pid[t[3 * b]], pid[t[3 * b + 1]], pid[t[3 * b + 2]]);
                     bool sh = ia.a == ib.a || ia.a == ib.b || ia.a == ib.c || ia.b == ib.a || ia.b == ib.b || ia.b == ib.c
                            || ia.c == ib.a || ia.c == ib.b || ia.c == ib.c;
-                    if (sh) ++shared;
+                    if (sh) { ++shared; if (sharedFree) continue; }
                     if (sh ? apart_beyond_shared(p, t, a, b, ia, ib) || apart_beyond_shared(p, t, b, a, ib, ia) : !straddle(p, t, a, p, t, b)) continue;
                     ++straddling;
                     if (!sh) ++straddlingDisjoint;
