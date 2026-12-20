@@ -147,11 +147,44 @@ static partial class Program
                     red.ReduceToTriangleCount(Math.Max(4, reached));
                     row[pre + name + "_ms"] = swr.ElapsedMilliseconds;
                     ReduceJudge(input, m, diag, pre + name + "_");
+                    // (#3108) the plain path has no self-intersection guard: the same input with another vertex and triangle order, to see how much of its
+                    // not-clean share is the order. 1 reversed, 2 rotated by a third, 3 shuffled (fixed seed)
+                    if (!safe) {
+                        for (int k = 1; k <= 3; ++k) {
+                            DMesh3 pm = PermutedCopy(input, k);
+                            new Reducer(pm) { PreventSelfIntersections = false }.ReduceToTriangleCount(Math.Max(4, reached));
+                            string pnc = MeshRobustRepair.NotCleanReason(Compact(pm), true);
+                            if (pnc != "") row[pre + name + "_perm" + k + "_not_clean"] = Head(pnc);
+                        }
+                    }
                 }
             }
         } finally {
             try { System.IO.Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    static DMesh3 PermutedCopy(DMesh3 input, int kind)
+    {
+        DMesh3 src = Compact(input);
+        int nv = src.VertexCount, nt = src.TriangleCount;
+        int[] pv = new int[nv], pt = new int[nt];
+        for (int i = 0; i < nv; ++i) pv[i] = i;
+        for (int i = 0; i < nt; ++i) pt[i] = i;
+        if (kind == 1) { Array.Reverse(pv); Array.Reverse(pt); }
+        else if (kind == 2) {
+            pv = pv.Skip(nv / 3).Concat(pv.Take(nv / 3)).ToArray();
+            pt = pt.Skip(nt / 3).Concat(pt.Take(nt / 3)).ToArray();
+        } else {
+            var rnd = new Random(7919 * kind + nt);
+            for (int i = nv - 1; i > 0; --i) { int j = rnd.Next(i + 1); (pv[i], pv[j]) = (pv[j], pv[i]); }
+            for (int i = nt - 1; i > 0; --i) { int j = rnd.Next(i + 1); (pt[i], pt[j]) = (pt[j], pt[i]); }
+        }
+        var newId = new int[nv];
+        DMesh3 r = new DMesh3(false, false, false, false);
+        for (int i = 0; i < nv; ++i) newId[pv[i]] = r.AppendVertex(src.GetVertex(pv[i]));
+        for (int i = 0; i < nt; ++i) { Index3i t = src.GetTriangle(pt[i]); r.AppendTriangle(newId[t.a], newId[t.b], newId[t.c]); }
+        return r;
     }
 
     static void ReduceJudge(DMesh3 input, DMesh3 res, double diag, string pre)
