@@ -287,9 +287,11 @@ namespace g3
 		/// <summary> simplify mesh m in place </summary>
 		public Reducer(DMesh3 m) : base(m)
 		{
+			MinCollapseTriangleQuality = 1e-4;
 		}
 		protected Reducer()        // for subclasses that extend our behavior
 		{
+			MinCollapseTriangleQuality = 1e-4;
 		}
 
 
