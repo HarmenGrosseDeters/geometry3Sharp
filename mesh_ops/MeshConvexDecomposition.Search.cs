@@ -233,7 +233,8 @@ namespace gs
         {
             cancelled = false;
             int nRoot = rootCandidates.Count;
-            int rolloutSamples = Math.Min(SamplePointCount, 128);
+            bool isLarge = rootProbe.Tris.Count > 1500;
+            int rolloutSamples = Math.Min(SamplePointCount, isLarge ? 64 : 128);
 
             // Step 1: Screen all root candidates in parallel (deterministic indexed arrays).
             var rootValid = new bool[nRoot];
@@ -275,7 +276,7 @@ namespace gs
                 return new List<CuttingPlane>();
             }
 
-            // Build deterministic root order keeping ALL concave-edge planes plus up to 6 best planes per frame axis.
+            // Build deterministic root order keeping ALL concave-edge planes plus up to 6 (4 on large meshes) best planes per frame axis.
             var validIdx = new List<int>(nRoot);
             for (int i = 0; i < nRoot; ++i)
                 if (rootValid[i]) validIdx.Add(i);
@@ -289,7 +290,9 @@ namespace gs
                 return c != 0 ? c : i.CompareTo(j);
             });
 
-            int maxKeep = Math.Min(validIdx.Count, 30);
+            int maxKeepCap = isLarge ? 18 : 30;
+            int perAxisCap = isLarge ? 4 : 6;
+            int maxKeep = Math.Min(validIdx.Count, maxKeepCap);
             var selectedIdx = new List<int>(maxKeep);
             var picked = new HashSet<int>();
             // 1. Always keep every valid concave-edge plane.
@@ -298,14 +301,14 @@ namespace gs
                 if (rootCandidates[idx].IsConcaveEdge && picked.Add(idx))
                     selectedIdx.Add(idx);
             }
-            // 2. Keep up to 6 best planes per frame axis so no axis is starved by 1-step greedy Rv.
+            // 2. Keep best planes per frame axis so no axis is starved by 1-step greedy Rv.
             Vector3d[] frameAxes = { a0, a1, a2 };
             var axisCount = new int[3];
             for (int k = 0; k < validIdx.Count && selectedIdx.Count < maxKeep; ++k) {
                 int idx = validIdx[k];
                 if (picked.Contains(idx) || rootCandidates[idx].IsConcaveEdge) continue;
                 int ai = ClosestAxisIndex(rootCandidates[idx].Normal, frameAxes);
-                if (axisCount[ai] < 6 && picked.Add(idx)) {
+                if (axisCount[ai] < perAxisCap && picked.Add(idx)) {
                     axisCount[ai]++;
                     selectedIdx.Add(idx);
                 }
@@ -346,14 +349,19 @@ namespace gs
 
             int maxDepth = Math.Max(1, MctsMaxDepth);
             int maxIters = Math.Max(keepRoot, MctsIterations);
+            if (rootProbe.Tris.Count > 2000)
+                maxIters = Math.Min(maxIters, Math.Max(keepRoot, 48));
             double ucbC = 0.2 * Math.Max(tauWork, 1e-6 * refScale);
             var rng = new DeterministicRng((ulong)(0x517cc1b727220a95UL ^ (uint)(pieceDepth * 7919 + nRoot)));
+            bool depth1Solved = false;
 
             for (int iter = 0; iter < maxIters; ++iter) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return new List<CuttingPlane>();
                 }
+                if (depth1Solved && iter >= keepRoot)
+                    break;
 
                 // TreePolicy: descend via UCB until reaching a node with untried planes or maxDepth.
                 MctsNode cur = root;
@@ -428,7 +436,10 @@ namespace gs
                 }
 
                 // DefaultPolicy: fast greedy look-ahead rollout to maxDepth using Dir1 + Rv.
+                MctsNode rolledLeaf = cur;
                 double score = RolloutScore(cur, maxDepth, frameAxes, rootCandidates, tauWork, refScale, rolloutSamples);
+                if (rolledLeaf.Depth == 1 && score > 0.0)
+                    depth1Solved = true;
 
                 // Backup (CoACD Algorithm 2: max value backup + visit count).
                 while (cur != null) {
@@ -540,7 +551,7 @@ namespace gs
                 if (concs[wi] <= tauWork)
                     break;
                 ProbePiece target = pieces[wi];
-                var rollPlanes = new List<CuttingPlane>(6);
+                var rollPlanes = new List<CuttingPlane>(4);
                 for (int ai = 0; ai < 3; ++ai) {
                     Vector3d n = frameAxes[ai];
                     double minP = double.PositiveInfinity, maxP = double.NegativeInfinity;
@@ -553,8 +564,8 @@ namespace gs
                     if (span <= 1e-9 * refScale) continue;
                     rollPlanes.Add(new CuttingPlane(n, minP + 0.5 * span, 0.25 * span));
                 }
-                int concaveAdded = 0;
-                for (int i = 0; i < rootCandidates.Count && concaveAdded < 3; ++i) {
+                // Include at most 1 top concave-edge plane in fast rollouts (4 planes max).
+                for (int i = 0; i < rootCandidates.Count; ++i) {
                     CuttingPlane cp = rootCandidates[i];
                     if (!cp.IsConcaveEdge) continue;
                     double minP = double.PositiveInfinity, maxP = double.NegativeInfinity;
@@ -566,7 +577,7 @@ namespace gs
                     double span = maxP - minP;
                     if (cp.Offset > minP + 1e-5 * span && cp.Offset < maxP - 1e-5 * span) {
                         rollPlanes.Add(cp);
-                        concaveAdded++;
+                        break;
                     }
                 }
 
@@ -579,12 +590,18 @@ namespace gs
                         continue;
                     var sc = new double[sp.Count];
                     double mx = 0.0;
+                    bool pruned = false;
                     for (int pi = 0; pi < sp.Count; ++pi) {
-                        double c = ComputeProbeConcavity(sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
+                        double c = ComputeProbeConcavity(
+                            sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false, maxCutoff: bestMax).Concavity;
                         sc[pi] = c;
                         if (c > mx) mx = c;
+                        if (mx >= bestMax) {
+                            pruned = true;
+                            break;
+                        }
                     }
-                    if (mx < bestMax) {
+                    if (!pruned && mx < bestMax) {
                         bestMax = mx;
                         bestParts = sp;
                         bestConcs = sc;
@@ -610,7 +627,7 @@ namespace gs
             if (worst <= tauWork) {
                 worst = 0.0;
                 for (int i = 0; i < pieces.Count; ++i) {
-                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true).Concavity;
+                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true, maxCutoff: tauWork).Concavity;
                     if (fullC > worst) worst = fullC;
                 }
             }

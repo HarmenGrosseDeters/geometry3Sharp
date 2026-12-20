@@ -378,7 +378,54 @@ namespace gs
             public bool Certified;
             public int Depth;
             public AxisAlignedBox3d Bounds;
+            public int Version;
             public bool Alive = true;
+        }
+
+        sealed class MergePairCache
+        {
+            public int VerI;
+            public int VerJ;
+            public bool Valid;
+            public double Conc;
+            public double HbLow;
+            public double HbHigh;
+            public double Rv;
+            public bool Cert;
+            public ConvexHull3 HullObj;
+            public DMesh3 MergedPart;
+            public double MergedVol;
+        }
+
+        // Provable lower bound on H_b(P_i ∪ P_j, CH(P_i ∪ P_j)):
+        // any vertex of P_i outside P_j's expanded bounds (or vice versa) cannot lie on a shared internal cap,
+        // so its minimum distance to the outward facet planes of CH is a valid lower bound on H_b.
+        static bool ExceedsHullPlaneLowerBound(
+            DMesh3 part, AxisAlignedBox3d otherExpandedBounds, Vector3d[] fNormals, double[] fOffsets, double limit)
+        {
+            int nF = fNormals.Length;
+            int lastF = 0;
+            foreach (int vid in part.VertexIndices()) {
+                Vector3d v = part.GetVertex(vid);
+                if (otherExpandedBounds.Contains(v))
+                    continue;
+                double minDist = fOffsets[lastF] - fNormals[lastF].Dot(v);
+                if (minDist < 0.0) minDist = 0.0;
+                if (minDist <= limit) continue;
+                for (int f = 0; f < nF; ++f) {
+                    if (f == lastF) continue;
+                    double d = fOffsets[f] - fNormals[f].Dot(v);
+                    if (d < 0.0) d = 0.0;
+                    if (d < minDist) {
+                        minDist = d;
+                        lastF = f;
+                        if (minDist <= limit) break;
+                    }
+                }
+                if (minDist > limit)
+                    return true;
+            }
+            return false;
         }
 
         // CoACD §6.5 greedy pairwise merge preserving concavity <= tauWork, watertight parts,
@@ -390,8 +437,14 @@ namespace gs
             if (leaves.Count <= 1)
                 return 0;
 
+            int maxMergeUnions = Math.Max(256, 8 * leaves.Count);
+            int unionAttempts = 0;
+            var pairCache = new Dictionary<long, MergePairCache>(EdgeKeyComparer.Instance);
+            double contactTol = 1e-9 * rootDiameterWork;
+            double lbTol = tauWork + 1e-9 * rootDiameterWork;
+
             bool improved = true;
-            while (improved) {
+            while (improved && unionAttempts < maxMergeUnions) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return merges;
@@ -406,11 +459,11 @@ namespace gs
                 bool bestCert = false;
 
                 double pad = 0.02 * Math.Max(tauWork, 1e-4 * rootDiameterWork);
-                for (int i = 0; i < leaves.Count; ++i) {
+                for (int i = 0; i < leaves.Count && unionAttempts < maxMergeUnions; ++i) {
                     if (!leaves[i].Alive) continue;
                     AxisAlignedBox3d bi = leaves[i].Bounds;
                     bi.Expand(pad);
-                    for (int j = i + 1; j < leaves.Count; ++j) {
+                    for (int j = i + 1; j < leaves.Count && unionAttempts < maxMergeUnions; ++j) {
                         if (!leaves[j].Alive) continue;
                         if (IsCancelled()) {
                             cancelled = true;
@@ -419,34 +472,98 @@ namespace gs
                         if (!bi.Intersects(leaves[j].Bounds))
                             continue;
 
-                        // Cheap volume-based rejection before building combined hull? Build combined hull directly.
+                        long key = MakeDirectedEdgeKey(i, j);
+                        if (pairCache.TryGetValue(key, out MergePairCache cached) &&
+                            cached.VerI == leaves[i].Version && cached.VerJ == leaves[j].Version) {
+                            if (!cached.Valid)
+                                continue;
+                            if (PreventHullOverlap) {
+                                bool overlapsThird = false;
+                                for (int k = 0; k < leaves.Count; ++k) {
+                                    if (!leaves[k].Alive || k == i || k == j) continue;
+                                    if (HullsOverlapInterior(cached.HullObj, leaves[k].HullObj, contactTol)) {
+                                        overlapsThird = true;
+                                        break;
+                                    }
+                                }
+                                if (overlapsThird)
+                                    continue;
+                            }
+                            if (cached.Conc < bestCost) {
+                                bestCost = cached.Conc;
+                                bestI = i;
+                                bestJ = j;
+                                bestHull = cached.HullObj;
+                                bestMergedPart = cached.MergedPart;
+                                bestMergedVol = cached.MergedVol;
+                                bestHbLow = cached.HbLow;
+                                bestHbHigh = cached.HbHigh;
+                                bestRv = cached.Rv;
+                                bestConc = cached.Conc;
+                                bestCert = cached.Cert;
+                            }
+                            continue;
+                        }
+
+                        var entry = new MergePairCache { VerI = leaves[i].Version, VerJ = leaves[j].Version, Valid = false };
+                        pairCache[key] = entry;
+
+                        // Fast combined hull without mesh first for volume & lower-bound rejection.
                         var combVerts = new List<Vector3d>(leaves[i].HullObj.HullVertices.Length + leaves[j].HullObj.HullVertices.Length);
                         combVerts.AddRange(leaves[i].HullObj.HullVertices);
                         combVerts.AddRange(leaves[j].HullObj.HullVertices);
-                        var ch = new ConvexHull3(combVerts) { BuildMesh = true, MergeCoplanarFaces = true };
-                        if (!ch.Compute() || ch.Result == null)
+                        var chFast = new ConvexHull3(combVerts) { BuildMesh = false, MergeCoplanarFaces = true };
+                        if (!chFast.Compute())
                             continue;
 
                         double combVol = leaves[i].PartVolume + leaves[j].PartVolume;
-                        double dVol = Math.Max(0.0, ch.Volume - combVol);
+                        double dVol = Math.Max(0.0, chFast.Volume - combVol);
                         double rv = DeterministicCbrt(3.0 * dVol / (4.0 * Math.PI));
                         if (VolumeWeight * rv > tauWork)
                             continue;
 
-                        // Enforce no overlap against any third live hull before running expensive Hausdorff.
+                        // Provable lower bound on H_b before calling ExactMeshBoolean.Union.
+                        if (chFast.HullFacets.Length >= 4) {
+                            int nF = chFast.HullFacets.Length;
+                            var fNormals = new Vector3d[nF];
+                            var fOffsets = new double[nF];
+                            for (int fi = 0; fi < nF; ++fi) {
+                                int[] f = chFast.HullFacets[fi];
+                                Vector3d a = chFast.HullVertices[f[0]];
+                                Vector3d b = chFast.HullVertices[f[1]];
+                                Vector3d c = chFast.HullVertices[f[2]];
+                                Vector3d n = NormalizeSafe((b - a).Cross(c - a), Vector3d.AxisZ);
+                                fNormals[fi] = n;
+                                fOffsets[fi] = n.Dot(a);
+                            }
+                            AxisAlignedBox3d bj = leaves[j].Bounds;
+                            bj.Expand(pad);
+                            if (ExceedsHullPlaneLowerBound(leaves[i].Part, bj, fNormals, fOffsets, lbTol) ||
+                                ExceedsHullPlaneLowerBound(leaves[j].Part, bi, fNormals, fOffsets, lbTol))
+                                continue;
+                        }
+
+                        // Enforce no overlap against any third live hull before running expensive union/Hausdorff.
                         if (PreventHullOverlap) {
-                            double contactTol = 1e-9 * rootDiameterWork;
                             bool overlapsThird = false;
                             for (int k = 0; k < leaves.Count; ++k) {
                                 if (!leaves[k].Alive || k == i || k == j) continue;
-                                if (HullsOverlapInterior(ch, leaves[k].HullObj, contactTol)) {
+                                if (HullsOverlapInterior(chFast, leaves[k].HullObj, contactTol)) {
                                     overlapsThird = true;
                                     break;
                                 }
                             }
-                            if (overlapsThird)
+                            if (overlapsThird) {
+                                // Do not cache an overlap rejection permanently because third hulls may later change.
+                                pairCache.Remove(key);
                                 continue;
+                            }
                         }
+
+                        unionAttempts++;
+                        var ch = new ConvexHull3(chFast.HullVertices) { BuildMesh = true, MergeCoplanarFaces = true };
+                        if (!ch.Compute() || ch.Result == null)
+                            continue;
 
                         // Remove shared internal cut caps via ExactMeshBoolean.Union before concavity evaluation.
                         var u = new ExactMeshBoolean(leaves[i].Part, leaves[j].Part, ExactMeshBoolean.Operations.Union) {
@@ -473,7 +590,9 @@ namespace gs
                             cert = true;
                         } else {
                             ProbePiece tp = ProbePiece.FromDMesh(mergedCand);
-                            ProbeConcavityResult pr = ComputeProbeConcavity(tp, VolumeWeight, Math.Min(SamplePointCount, 1024));
+                            ProbeConcavityResult pr = ComputeProbeConcavity(
+                                tp, VolumeWeight, Math.Min(SamplePointCount, 1024),
+                                computeHb: true, computeDir2: true, hullOverride: ch, maxCutoff: tauWork);
                             if (pr.Concavity > tauWork)
                                 continue;
                             hbLow = pr.BoundaryHausdorff;
@@ -481,6 +600,16 @@ namespace gs
                             rv = pr.VolumeConcavityRv;
                             conc = pr.Concavity;
                         }
+
+                        entry.Valid = true;
+                        entry.Conc = conc;
+                        entry.HbLow = hbLow;
+                        entry.HbHigh = hbHigh;
+                        entry.Rv = rv;
+                        entry.Cert = cert;
+                        entry.HullObj = ch;
+                        entry.MergedPart = mergedCand;
+                        entry.MergedVol = mergedVol;
 
                         if (conc < bestCost) {
                             bestCost = conc;
@@ -512,6 +641,7 @@ namespace gs
                     dst.Certified = bestCert;
                     dst.Depth = Math.Max(dst.Depth, leaves[bestJ].Depth);
                     dst.Bounds = PointsBounds(bestHull.HullVertices);
+                    dst.Version++;
                     leaves[bestJ].Alive = false;
                     merges++;
                     improved = true;

@@ -4,7 +4,7 @@ Black-box wrapper for CoACD (MIT, pip package coacd==1.0.14) used by
 ConvexDecompositionBenchmark (issue #3084).
 
 Usage:
-    run_coacd.py <in.obj> <out.obj> <threshold> <seed> <threads>
+    run_coacd.py <in.obj> <out.obj> <threshold> <seed> <threads> [real_metric:0|1]
 
 Reads vertices and triangle faces from <in.obj>, runs coacd.run_coacd with
 preprocess_mode='off', writes each output hull as a separate `o hull_<i>` group
@@ -48,8 +48,8 @@ def write_hulls_obj(path, parts):
 
 
 def main():
-    if len(sys.argv) != 6:
-        print("Usage: run_coacd.py <in.obj> <out.obj> <threshold> <seed> <threads>", file=sys.stderr)
+    if len(sys.argv) not in (6, 7):
+        print("Usage: run_coacd.py <in.obj> <out.obj> <threshold> <seed> <threads> [real_metric:0|1]", file=sys.stderr)
         sys.exit(2)
 
     in_obj = sys.argv[1]
@@ -57,6 +57,7 @@ def main():
     threshold = float(sys.argv[3])
     seed = int(sys.argv[4])
     threads = int(sys.argv[5])
+    real_metric = bool(int(sys.argv[6])) if len(sys.argv) == 7 else False
 
     if threads > 0:
         os.environ["OMP_NUM_THREADS"] = str(threads)
@@ -86,6 +87,7 @@ def main():
         preprocess_mode="off",
         merge=True,
         seed=seed,
+        real_metric=real_metric,
     )
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 

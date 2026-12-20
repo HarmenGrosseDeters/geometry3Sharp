@@ -707,6 +707,102 @@ namespace geometry3Sharp.Tests
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(lNeg, checkSelfIntersections: true)));
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(lPos, checkSelfIntersections: true)));
         }
+
+        [Fact]
+        public void AklToussaintPruning_MatchesUnprunedHull_AcrossScales()
+        {
+            var sphereGen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 };
+            DMesh3 baseSphere = sphereGen.Generate().MakeDMesh();
+            var baseVerts = new List<Vector3d>();
+            foreach (int vid in baseSphere.VertexIndices())
+                baseVerts.Add(baseSphere.GetVertex(vid));
+            // Add interior points that Akl-Toussaint pruning should safely discard.
+            for (int i = 0; i < 40; ++i) {
+                double t = (i + 1) / 41.0;
+                baseVerts.Add(new Vector3d(
+                    0.4 * Math.Cos(i * 2.399963229728653),
+                    0.4 * Math.Sin(i * 2.399963229728653),
+                    0.4 * (2.0 * t - 1.0)));
+            }
+
+            foreach (double scale in new[] { ExactPoint3.ScaleB(1.0, -20), 1.0, ExactPoint3.ScaleB(1.0, 20) }) {
+                var scaled = new List<Vector3d>(baseVerts.Count);
+                var bounds = AxisAlignedBox3d.Empty;
+                for (int i = 0; i < baseVerts.Count; ++i) {
+                    Vector3d p = baseVerts[i] * scale;
+                    scaled.Add(p);
+                    bounds.Contain(p);
+                }
+
+                var unpruned = new ConvexHull3(scaled) { BuildMesh = false, MergeCoplanarFaces = true };
+                Assert.True(unpruned.Compute());
+
+                var pruned = MeshConvexDecomposition.PruneInteriorVerticesForHull(scaled, bounds.DiagonalLength);
+                Assert.NotNull(pruned);
+                Assert.True(pruned.Count < scaled.Count, $"Expected pruning at scale {scale:G2}: {pruned.Count} vs {scaled.Count}");
+
+                var fromPruned = new ConvexHull3(pruned) { BuildMesh = false, MergeCoplanarFaces = true };
+                Assert.True(fromPruned.Compute());
+
+                Assert.Equal(unpruned.HullVertices.Length, fromPruned.HullVertices.Length);
+                double volRelDiff = Math.Abs(unpruned.Volume - fromPruned.Volume) / unpruned.Volume;
+                Assert.True(volRelDiff <= 1e-12, $"Scale {scale:G2} volume mismatch: relDiff={volRelDiff:E3}");
+            }
+        }
+
+        [Fact]
+        public void PreventHullOverlap_ResolvesSiblingOverlap_OnEnclosingComponents()
+        {
+            // C-bracket (3-box union: back + top arm + bottom arm) enclosing a disjoint convex post in its opening.
+            DMesh3 back = MakeBox(0.0, 0.0, 0.0, 0.5, 3.0, 1.0);
+            DMesh3 bottom = MakeBox(0.0, 0.0, 0.0, 2.5, 0.5, 1.0);
+            DMesh3 top = MakeBox(0.0, 2.5, 0.0, 2.5, 3.0, 1.0);
+            var u1 = new ExactMeshBoolean(back, bottom, ExactMeshBoolean.Operations.Union);
+            Assert.True(u1.Compute());
+            var u2 = new ExactMeshBoolean(u1.Result, top, ExactMeshBoolean.Operations.Union);
+            Assert.True(u2.Compute());
+            DMesh3 scene = u2.Result;
+            // Disjoint convex post sitting strictly inside the C-bracket concavity.
+            DMesh3 post = MakeBox(1.1, 1.0, 0.1, 1.9, 2.0, 0.9);
+            MeshEditor.Append(scene, post);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(scene, checkSelfIntersections: true)));
+
+            // With PreventHullOverlap=true and adequate budget: Success with 0 pairwise interior hull overlaps.
+            var decomp = new MeshConvexDecomposition(scene) {
+                ConcavityThreshold = 0.05,
+                PreventHullOverlap = true,
+                MaxHulls = 16,
+                MctsIterations = 16
+            };
+            bool ok = decomp.Compute();
+            Assert.True(ok, $"{decomp.Status}: {decomp.Error}");
+            Assert.Equal(ConvexDecompositionStatus.Success, decomp.Status);
+            Assert.True(decomp.AllPartsClean);
+            Assert.True(decomp.AllHullsConvexAndClean);
+            Assert.True(decomp.Hulls.Count >= 3);
+            Assert.True(decomp.Counts.TryGetValue("overlap_splits", out long ovSplits) && ovSplits >= 0);
+
+            double contactTol = 1e-8 * decomp.ReferenceScale;
+            var hullObjs = new ConvexHull3[decomp.Hulls.Count];
+            for (int i = 0; i < decomp.Hulls.Count; ++i)
+                hullObjs[i] = new ConvexHull3(decomp.Hulls[i]) { BuildMesh = false }.LetCompute();
+            for (int i = 0; i < hullObjs.Length; ++i) {
+                for (int j = i + 1; j < hullObjs.Length; ++j)
+                    Assert.False(
+                        MeshConvexDecomposition.HullsOverlapInterior(hullObjs[i], hullObjs[j], contactTol),
+                        $"Output hulls {i} and {j} overlap interior with PreventHullOverlap=true");
+            }
+
+            // With MaxHulls=2, the C-bracket + post cannot be split into non-overlapping hulls => BudgetExceeded.
+            var capped = new MeshConvexDecomposition(scene) {
+                ConcavityThreshold = 0.5,
+                PreventHullOverlap = true,
+                MaxHulls = 2,
+                MctsIterations = 16
+            };
+            Assert.False(capped.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, capped.Status);
+        }
     }
 
     static class ConvexHull3TestExt

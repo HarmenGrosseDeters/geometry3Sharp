@@ -38,7 +38,7 @@ namespace ConvexDecompositionBenchmark
                 return RunThingiBenchmark(args);
 
             Console.Error.WriteLine("Unknown argument: " + args[0]);
-            Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark [--probe-cut|--probe-partition|--probe-cut-detail|--ab|--build-manifest <dir> --out <manifest.csv>|--thingi <dir> [--manifest <csv>] [--coacd-py <py> --coacd-script <script>] [--out <csv>] [--seed <int>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--resume]]");
+            Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark [--probe-cut|--probe-partition|--probe-cut-detail|--ab|--build-manifest <dir> --out <manifest.csv>|--thingi <dir> [--manifest <csv>] [--coacd-py <py> --coacd-script <script> [--coacd-real-metric]] [--out <csv>] [--seed <int>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--max-models <n>] [--resume]]");
             return 2;
         }
 
@@ -740,7 +740,7 @@ namespace ConvexDecompositionBenchmark
         static int RunThingiBenchmark(string[] args)
         {
             if (args.Length < 2) {
-                Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark --thingi <dir> [--manifest <csv>] [--coacd-py <python> --coacd-script <script> | --coacd <bin>] [--out <csv>] [--seed <ulong>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--resume]");
+                Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark --thingi <dir> [--manifest <csv>] [--coacd-py <python> --coacd-script <script> [--coacd-real-metric] | --coacd <bin>] [--out <csv>] [--seed <ulong>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--max-models <n>] [--resume]");
                 return 2;
             }
             string dir = args[1];
@@ -757,6 +757,7 @@ namespace ConvexDecompositionBenchmark
             int limit = -1;
             int maxModels = -1;
             bool resume = false;
+            bool coacdRealMetric = false;
 
             for (int i = 2; i < args.Length; ++i) {
                 if (args[i] == "--manifest" && i + 1 < args.Length) manifestPath = args[++i];
@@ -794,6 +795,8 @@ namespace ConvexDecompositionBenchmark
                     }
                 } else if (args[i] == "--resume") {
                     resume = true;
+                } else if (args[i] == "--coacd-real-metric") {
+                    coacdRealMetric = true;
                 } else {
                     Console.Error.WriteLine("Unknown option: " + args[i]);
                     return 2;
@@ -878,7 +881,7 @@ namespace ConvexDecompositionBenchmark
                 wd.Compute();
             }
 
-            Console.WriteLine($"# Thingi10K Comparison (n={entries.Count}, skipped_resume={completed.Count}, seed={seed}, threads={threads}, concavity={concavity}, timeout={timeoutSec}s, coacd={(useCoacdPy ? "py:" + Path.GetFileName(coacdScript) : (coacdBin ?? "none"))})");
+            Console.WriteLine($"# Thingi10K Comparison (n={entries.Count}, skipped_resume={completed.Count}, seed={seed}, threads={threads}, concavity={concavity}, timeout={timeoutSec}s, coacd={(useCoacdPy ? "py:" + Path.GetFileName(coacdScript) : (coacdBin ?? "none"))}, coacd_real_metric={coacdRealMetric})");
             using (writer) {
                 int idx = 0;
                 int ranThisInvocation = 0;
@@ -978,9 +981,12 @@ namespace ConvexDecompositionBenchmark
                                 psi.ArgumentList.Add(coacdScript);
                                 psi.ArgumentList.Add(tmpInObj);
                                 psi.ArgumentList.Add(tmpOut);
-                                psi.ArgumentList.Add(concavity.ToString("R", CultureInfo.InvariantCulture));
+                                double coacdThresh = coacdRealMetric ? (concavity * refScale) : concavity;
+                                psi.ArgumentList.Add(coacdThresh.ToString("R", CultureInfo.InvariantCulture));
                                 psi.ArgumentList.Add(seed.ToString(CultureInfo.InvariantCulture));
                                 psi.ArgumentList.Add(Math.Max(1, threads == 0 ? Environment.ProcessorCount : threads).ToString(CultureInfo.InvariantCulture));
+                                if (coacdRealMetric)
+                                    psi.ArgumentList.Add("1");
                             } else {
                                 psi = new ProcessStartInfo(coacdBin) {
                                     UseShellExecute = false,

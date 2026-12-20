@@ -356,13 +356,13 @@ namespace gs
             }
 
             // 5. Assemble compact meshes (preserving original double positions) & verify / repair single shell.
-            double pieceDiag = UsedBounds(piece).DiagonalLength;
+            // MeshRoundingRepair.MaxDisplacement and DegenerateArea are already dimensionless factors relative to diag/diag^2.
             double effMaxDisp = IsFinite(roundingMaxDisplacement) && roundingMaxDisplacement >= 0.0
                 ? roundingMaxDisplacement
-                : 1e-5 * pieceDiag;
+                : 1e-5;
             double effDegenArea = IsFinite(roundingDegenerateArea) && roundingDegenerateArea >= 0.0
                 ? roundingDegenerateArea
-                : 1e-12 * pieceDiag * pieceDiag;
+                : 1e-12;
 
             neg = BuildHalfMesh(negTris, maxVertId, GetNodeDouble, out bool[] negOrig);
             pos = BuildHalfMesh(posTris, maxVertId, GetNodeDouble, out bool[] posOrig);

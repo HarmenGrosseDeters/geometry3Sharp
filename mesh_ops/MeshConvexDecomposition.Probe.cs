@@ -81,6 +81,7 @@ namespace gs
             public readonly List<CutOpening> Openings;
             public readonly AxisAlignedBox3d Bounds;
             public readonly double Volume;
+            public readonly double[] TriAreas;
             public readonly double SurfaceArea;
 
             public ProbePiece(List<Vector3d> vertices, List<Index3i> tris, List<CutOpening> openings)
@@ -94,11 +95,15 @@ namespace gs
                     b.Contain(vertices[i]);
                 Bounds = b;
 
+                var triAreas = new double[tris.Count];
                 double area = 0.0;
                 for (int i = 0; i < tris.Count; ++i) {
                     Index3i t = tris[i];
-                    area += 0.5 * (vertices[t.b] - vertices[t.a]).Cross(vertices[t.c] - vertices[t.a]).Length;
+                    double a = 0.5 * (vertices[t.b] - vertices[t.a]).Cross(vertices[t.c] - vertices[t.a]).Length;
+                    triAreas[i] = a;
+                    area += a;
                 }
+                TriAreas = triAreas;
                 SurfaceArea = area;
                 Volume = ComputeUncappedVolume(vertices, tris, openings, b.Center);
             }
@@ -646,17 +651,121 @@ namespace gs
             }
         }
 
+        // 26 fixed integer/diagonal directions for exact Akl-Toussaint inner-polytope vertex culling.
+        static readonly Vector3d[] AklDirections26 = {
+            new Vector3d(1, 0, 0), new Vector3d(-1, 0, 0),
+            new Vector3d(0, 1, 0), new Vector3d(0, -1, 0),
+            new Vector3d(0, 0, 1), new Vector3d(0, 0, -1),
+            new Vector3d(1, 1, 0), new Vector3d(1, -1, 0), new Vector3d(-1, 1, 0), new Vector3d(-1, -1, 0),
+            new Vector3d(1, 0, 1), new Vector3d(1, 0, -1), new Vector3d(-1, 0, 1), new Vector3d(-1, 0, -1),
+            new Vector3d(0, 1, 1), new Vector3d(0, 1, -1), new Vector3d(0, -1, 1), new Vector3d(0, -1, -1),
+            new Vector3d(1, 1, 1), new Vector3d(1, 1, -1), new Vector3d(1, -1, 1), new Vector3d(1, -1, -1),
+            new Vector3d(-1, 1, 1), new Vector3d(-1, 1, -1), new Vector3d(-1, -1, 1), new Vector3d(-1, -1, -1)
+        };
+
+        /// <summary>
+        /// Exact 26-direction Akl-Toussaint inner-polytope cull: removes only vertices guaranteed strictly
+        /// inside the convex hull of the extreme points (conservative margin <c>1e-9 * diag</c>).
+        /// </summary>
+        internal static List<Vector3d> PruneInteriorVerticesForHull(IReadOnlyList<Vector3d> verts, double diag)
+        {
+            int n = verts.Count;
+            if (n <= 64 || diag <= 0.0 || !IsFinite(diag))
+                return null;
+
+            var extremeIdx = new int[26];
+            var extremeVal = new double[26];
+            for (int d = 0; d < 26; ++d) {
+                extremeIdx[d] = 0;
+                extremeVal[d] = double.NegativeInfinity;
+            }
+            for (int i = 0; i < n; ++i) {
+                Vector3d p = verts[i];
+                for (int d = 0; d < 26; ++d) {
+                    Vector3d dir = AklDirections26[d];
+                    double v = p.x * dir.x + p.y * dir.y + p.z * dir.z;
+                    if (v > extremeVal[d]) {
+                        extremeVal[d] = v;
+                        extremeIdx[d] = i;
+                    }
+                }
+            }
+
+            var isExtreme = new bool[n];
+            var seedPts = new List<Vector3d>(26);
+            for (int d = 0; d < 26; ++d) {
+                int idx = extremeIdx[d];
+                if (!isExtreme[idx]) {
+                    isExtreme[idx] = true;
+                    seedPts.Add(verts[idx]);
+                }
+            }
+            if (seedPts.Count < 4)
+                return null;
+
+            var inner = new ConvexHull3(seedPts) { BuildMesh = false, MergeCoplanarFaces = false };
+            if (!inner.Compute() || inner.HullFacets.Length < 4)
+                return null;
+
+            int nF = inner.HullFacets.Length;
+            var fN = new Vector3d[nF];
+            var fOrigin = new Vector3d[nF];
+            double eps = 1e-9 * diag;
+            for (int fi = 0; fi < nF; ++fi) {
+                int[] f = inner.HullFacets[fi];
+                Vector3d a = inner.HullVertices[f[0]];
+                Vector3d b = inner.HullVertices[f[1]];
+                Vector3d c = inner.HullVertices[f[2]];
+                Vector3d nr = NormalizeSafe((b - a).Cross(c - a), Vector3d.Zero);
+                if (nr == Vector3d.Zero)
+                    return null;
+                fN[fi] = nr;
+                fOrigin[fi] = a;
+            }
+
+            var kept = new List<Vector3d>(seedPts.Count + n / 4);
+            for (int i = 0; i < n; ++i) {
+                if (isExtreme[i]) {
+                    kept.Add(verts[i]);
+                    continue;
+                }
+                Vector3d p = verts[i];
+                bool outside = false;
+                for (int fi = 0; fi < nF; ++fi) {
+                    if (fN[fi].Dot(p - fOrigin[fi]) >= -eps) {
+                        outside = true;
+                        break;
+                    }
+                }
+                if (outside)
+                    kept.Add(p);
+            }
+            return kept.Count < n ? kept : null;
+        }
+
         /// <summary>
         /// Compute CoACD collision-aware concavity max(H_b, k * R_v) on a Tier-1 probe piece
         /// using exact half-space distance from ∂C to ∂CH(C) (CONVEX_DECOMPOSITION.md §3.1)
         /// and deterministic area-stratified R2 sampling.
         /// </summary>
         internal static ProbeConcavityResult ComputeProbeConcavity(
-            ProbePiece piece, double volumeWeight, int sampleCount, bool computeHb = true, bool computeDir2 = true, ConvexHull3 hullOverride = null)
+            ProbePiece piece,
+            double volumeWeight,
+            int sampleCount,
+            bool computeHb = true,
+            bool computeDir2 = true,
+            ConvexHull3 hullOverride = null,
+            double maxCutoff = double.PositiveInfinity)
         {
             ConvexHull3 hull = hullOverride;
             if (hull == null) {
-                hull = new ConvexHull3(piece.Vertices) { BuildMesh = false, MergeCoplanarFaces = true };
+                IReadOnlyList<Vector3d> hullInput = piece.Vertices;
+                if (piece.Vertices.Count > 64) {
+                    var pruned = PruneInteriorVerticesForHull(piece.Vertices, piece.Bounds.DiagonalLength);
+                    if (pruned != null)
+                        hullInput = pruned;
+                }
+                hull = new ConvexHull3(hullInput) { BuildMesh = false, MergeCoplanarFaces = true };
                 if (!hull.Compute())
                     return new ProbeConcavityResult(
                         double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
@@ -671,6 +780,10 @@ namespace gs
             double pVol = piece.Volume;
             double dVol = Math.Max(0.0, hVol - pVol);
             double rv = DeterministicCbrt(3.0 * dVol / (4.0 * Math.PI));
+            double weightedRv = volumeWeight * rv;
+            if (weightedRv > maxCutoff)
+                return new ProbeConcavityResult(weightedRv, 0.0, rv, hVol, pVol);
+
             double hb = 0.0;
 
             if (computeHb && sampleCount > 0 && hull.HullFacets.Length >= 4) {
@@ -687,19 +800,32 @@ namespace gs
                     fOffsets[i] = n.Dot(a);
                 }
 
-                // Direction 1 (exact): ∂C -> ∂CH(C) via min_f (d_f - n_f · x).
+                // Direction 1 (exact): ∂C -> ∂CH(C) via min_f (d_f - n_f · x) with coherence hint & early exits.
                 int cSamples = Math.Max(64, sampleCount / 2);
-                var cPts = SampleTrianglesDeterministic(piece.Vertices, piece.Tris, cSamples);
+                var cPts = SampleTrianglesDeterministic(piece.Vertices, piece.Tris, cSamples, piece.TriAreas, piece.SurfaceArea);
+                int lastFacet = 0;
                 for (int i = 0; i < cPts.Count; ++i) {
                     Vector3d x = cPts[i];
-                    double minDist = double.PositiveInfinity;
-                    for (int f = 0; f < nF; ++f) {
-                        double d = fOffsets[f] - fNormals[f].Dot(x);
-                        if (d < 0.0) d = 0.0;
-                        if (d < minDist) minDist = d;
+                    double minDist = fOffsets[lastFacet] - fNormals[lastFacet].Dot(x);
+                    if (minDist < 0.0) minDist = 0.0;
+                    if (minDist > hb) {
+                        for (int f = 0; f < nF; ++f) {
+                            if (f == lastFacet) continue;
+                            double d = fOffsets[f] - fNormals[f].Dot(x);
+                            if (d < 0.0) d = 0.0;
+                            if (d < minDist) {
+                                minDist = d;
+                                lastFacet = f;
+                                if (minDist <= hb)
+                                    break;
+                            }
+                        }
+                        if (minDist > hb) {
+                            hb = minDist;
+                            if (hb > maxCutoff)
+                                return new ProbeConcavityResult(Math.Max(hb, weightedRv), hb, rv, hVol, pVol);
+                        }
                     }
-                    if (minDist > hb)
-                        hb = minDist;
                 }
 
                 // Direction 2: ∂CH(C) -> ∂C (against retained triangles AND planar cut openings).
@@ -717,19 +843,26 @@ namespace gs
                             double od = piece.Openings[oi].DistanceToPoint(q);
                             if (od < dist) dist = od;
                         }
-                        if (dist < double.PositiveInfinity && dist > hb)
+                        if (dist < double.PositiveInfinity && dist > hb) {
                             hb = dist;
+                            if (hb > maxCutoff)
+                                return new ProbeConcavityResult(Math.Max(hb, weightedRv), hb, rv, hVol, pVol);
+                        }
                     }
                 }
             }
 
-            double conc = Math.Max(hb, volumeWeight * rv);
+            double conc = Math.Max(hb, weightedRv);
             return new ProbeConcavityResult(conc, hb, rv, hVol, pVol);
         }
 
         // Deterministic area-stratified sampling with R2 low-discrepancy sequence (no shared RNG).
         static List<Vector3d> SampleTrianglesDeterministic(
-            IReadOnlyList<Vector3d> verts, IReadOnlyList<Index3i> tris, int targetSamples)
+            IReadOnlyList<Vector3d> verts,
+            IReadOnlyList<Index3i> tris,
+            int targetSamples,
+            double[] precomputedAreas = null,
+            double precomputedTotalArea = -1.0)
         {
             var pts = new List<Vector3d>(targetSamples + verts.Count);
             // Always include vertices for corner coverage
@@ -742,13 +875,17 @@ namespace gs
             if (tc == 0 || targetSamples <= 0)
                 return pts;
 
-            var areas = new double[tc];
-            double totalArea = 0.0;
-            for (int i = 0; i < tc; ++i) {
-                Index3i t = tris[i];
-                double a = 0.5 * (verts[t.b] - verts[t.a]).Cross(verts[t.c] - verts[t.a]).Length;
-                areas[i] = a;
-                totalArea += a;
+            double[] areas = precomputedAreas;
+            double totalArea = precomputedTotalArea;
+            if (areas == null || areas.Length != tc || totalArea < 0.0) {
+                areas = new double[tc];
+                totalArea = 0.0;
+                for (int i = 0; i < tc; ++i) {
+                    Index3i t = tris[i];
+                    double a = 0.5 * (verts[t.b] - verts[t.a]).Cross(verts[t.c] - verts[t.a]).Length;
+                    areas[i] = a;
+                    totalArea += a;
+                }
             }
             if (totalArea <= 0.0)
                 return pts;
