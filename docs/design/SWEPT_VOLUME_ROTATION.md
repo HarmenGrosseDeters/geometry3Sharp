@@ -1,6 +1,6 @@
 # Exact Polyhedral Swept Volumes — PR 2: 6-DOF Rigid Rotation Design & Proof Note
 
-Status: **DRAFT / GATED — awaiting short Opus re-check after fixes A & B (R1–R8 verified at `69f74c45`).** Do **not** write PR 2 rotation code and do **not** open the PR 2 pre-registration issue until the re-check signs off on §8.
+Status: **All six Opus delta review items from `1ae5f1f2` applied (R1–R8 and A–B verified).** Do **not** write PR 2 rotation code until the PR 2 pre-registration issue is opened and reviewed.
 
 Companion to [SWEPT_VOLUME.md](SWEPT_VOLUME.md) (PR 1 translational `ExactMeshSweptVolume`, merged via `#3088`). Uses `g3.ConvexHull3` (merged via `#3087`).
 
@@ -76,7 +76,9 @@ For each triangle $f = \triangle(a, b, c) \in M$ and step $k$, let $\varepsilon_
 
 Set $\varepsilon_{\text{tot}}(f) = \operatorname{nextUp}(\varepsilon_k(f) + \eta_k(f))$ (using IEEE-754 `Math.BitIncrement` / `Math.BitDecrement` at **every** arithmetic operation in the bound). Define the $L_\infty$-padded hull via `g3.ConvexHull3`:
 $$\widetilde{H}_k(f) = \operatorname{conv}\Bigl(\bigl\{\operatorname{roundOut}(v_s, \pm \varepsilon_{\text{tot}}(f)) : v \in f,\ s \in \{k, k+1\}\bigr\}\Bigr),$$
-where per axis $c$, the `−` corner is `Math.BitDecrement(v_s[c] - eps_tot)` and the `+` corner is `Math.BitIncrement(v_s[c] + eps_tot)` (**48 corners**, `6 × 8`).
+where per axis $c$, the `−` corner is `Math.BitDecrement(v_s[c] - eps_tot)` and the `+` corner is `Math.BitIncrement(v_s[c] + eps_tot)` (**48 corners**, `6 × 8`). Because round-to-nearest (`<= 0.5 ulp`) plus `BitDecrement`/`BitIncrement` (`<= 1 ulp`) pushes each corner outward by at most `1.5 ulp`, define the outward corner-rounding slack:
+$$\eta_{\text{corner}}(f) = \operatorname{roundUp}\!\left(2\,\max_{s \in \{k, k+1\},\, v \in f,\, c} \operatorname{ulp}\bigl(|v_s[c]| + \varepsilon_{\text{tot}}(f)\bigr)\right),$$
+where $\operatorname{ulp}(y) = \text{Math.BitIncrement}(y) - y$ (handles subnormals and powers of 2).
 
 **Rounding option (b) removed (R3):** Adding `1 ulp` of `max(|v_k|, |v_{k+1}|)` is **unsound** when $\varepsilon \gg |v|$. Counterexample verified by `swept_volume_rotation_checks.py`: `v = 1e-10, eps = 0.1` gives `1 ulp(|v|) = 1.292e-26 < add_err = 5.604e-18`. **Only directed outward rounding (`BitDecrement` / `BitIncrement` of the round-to-nearest result) is permitted.**
 
@@ -103,7 +105,10 @@ $$C^{\text{out}} = [\hat{M}_0] + \sum_{k=0}^{N-1} \sum_{f \in M} [\widetilde{H}_
 
 ### 4.4 Certified Axis-Free Screw Bound & `FromCurve` Bound (Fix A, R2, R7)
 
-- **Constant-speed screw motion (`FromFrames`, ScLERP, $\Delta\theta \in (0, \pi)$):** Canonicalize sign so $\hat{w} \ge 0$ and compute the step angle from **`2 * atan2(|q_v|, w)` rounded upward** — **never `acos`** (which loses half precision near `0`). Let $\Delta\theta^+ = \operatorname{roundUp}(2 \operatorname{atan2}(\|\hat{q}_v\|_2, \hat{w}) + \delta_\theta)$, where $\delta_\theta$ bounds the angle error from the stored normalized quaternion's $\delta_n$ (plus any caller libm `atan2` margin; refuse if $\Delta\theta^+ \ge \pi$).
+- **Constant-speed screw motion (`FromFrames`, ScLERP, $\Delta\theta \in (0, \pi)$):** Canonicalize sign so $\hat{w} \ge 0$, with $\delta_n = \operatorname{roundUp}(|\|\hat{q}\|_2^2 - 1|)$ (and any non-unit normalization error $\delta_q \ge \|q - \hat{q}/\|\hat{q}\|_2\|_2$; $\delta_q = 0$ for an already stored unit quaternion). Set:
+  $$s^+ = \operatorname{roundUp}\!\left(\frac{\|\hat{q}_v\|_2^+}{\sqrt{1 - \delta_n}^-} + \delta_q\right), \quad w^- = \max\!\left(0,\, \operatorname{roundDown}\!\left(\frac{\hat{w}}{\sqrt{1 + \delta_n}^+} - \delta_q\right)\right),$$
+  $$\Delta\theta^+ = \operatorname{roundUp}\!\left(2\,\min\!\left(\frac{s^+}{w^-},\ \frac{\pi}{2}\,s^+\right)\right).$$
+  This bound is **trig-free** (zero `atan2`, zero libm margin, never `acos`): for $x = \Delta\theta/2 \in (0, \pi/2)$, $\tan x \ge x$ gives $\Delta\theta \le 2 s/w$ and Jordan's inequality $\sin x \ge (2/\pi)x$ gives $\Delta\theta \le \pi s$. Refuse if $w^- = 0$ or $\Delta\theta^+ \ge \pi$ (**R6**). Checked over `(0°, 179.9°]` in `swept_volume_rotation_checks.py`: `0` fails, worst `bound/exact = 1.3755x` (at crossover `100.92°`), `1.0000x` at `0.01°`, `1.0006x` at `5°`, and `3.141473 rad < π` at `179°`.
   - Avoid `1 - cos(Δθ/2)` (which **underflows to `0.0`** at $\Delta\theta = 10^{-8}$ vs true `1.25e-17`).
   - Use the **axis-free** chord relation $L_\perp = 2 r \sin(\Delta\theta/2) \le L$ (zero axis-estimation error input!):
     $$\varepsilon_k^{\text{screw}}(f) = \operatorname{roundUp}\!\left(\frac{L_{\max}^+(f)\,\Delta\theta^+}{8} \cdot \min\!\left(\frac{\pi}{2},\ \frac{1}{1 - (\Delta\theta^+)^2 / 24}\right)\right) \le \operatorname{roundUp}\!\left(\frac{\pi}{16}\,\Delta\theta^+\,L_{\max}^+(f)\right),$$
@@ -149,14 +154,20 @@ Slanted edge `(1, -0.5, 0) → (1, 0.5, 1)` rotated around Z across `90°` (note
 
 ### 5.4 Certified One-Sided Hausdorff Excess Bound (Fix B)
 
-For any point $x \in \widetilde{H}_k(f)$, $L_\infty$ padding gives $p \in \operatorname{conv}(\hat{f}_k \cup \hat{f}_{k+1})$ with $\|x - p\|_2 \le \sqrt{3}\,\varepsilon_{\text{tot}}(f)$. Write $p = (1 - \alpha)\hat{q}_k + \alpha \hat{q}_{k+1}$ ($\alpha \in [0, 1]$, $\hat{q}_s = \sum_{v \in f} \lambda_{s,v}\hat{v}_s$) and compare with the valid face point $\bar{q} = \sum_{v \in f} \bigl((1-\alpha)\lambda_{k,v} + \alpha\lambda_{k+1,v}\bigr)v \in f$ at time $t_\alpha = t_k + \alpha(t_{k+1} - t_k)$:
+For any point $x \in \widetilde{H}_k(f)$, $L_\infty$ padding plus corner rounding (§4.1) gives $p \in \operatorname{conv}(\hat{f}_k \cup \hat{f}_{k+1})$ with $\|x - p\|_2 \le \sqrt{3}\,\bigl(\varepsilon_{\text{tot}}(f) + \eta_{\text{corner}}(f)\bigr)$. Write $p = (1 - \alpha)\hat{q}_k + \alpha \hat{q}_{k+1}$ ($\alpha \in [0, 1]$, $\hat{q}_s = \sum_{v \in f} \lambda_{s,v}\hat{v}_s$) and compare with the valid face point $\bar{q} = \sum_{v \in f} \bigl((1-\alpha)\lambda_{k,v} + \alpha\lambda_{k+1,v}\bigr)v \in f$ at time $t_\alpha = t_k + \alpha(t_{k+1} - t_k)$:
 
-- Splitting $v = \bar{v}_f + (v - \bar{v}_f)$ around face centroid $\bar{v}_f$, the translation cancels identically on constant-speed screw motion, leaving the centroid's time-matched chord error ($\le \varepsilon_k(f)$) plus endpoint rounding ($\le \sqrt{3}\,\eta_k(f)$).
-- For the relative vectors $v - \bar{v}_f$, $\|R_k - R_\alpha\|_{\text{op}} \le \alpha\Delta\theta_k$ and $\|R_{k+1} - R_\alpha\|_{\text{op}} \le (1-\alpha)\Delta\theta_k$. Since $\alpha(1-\alpha) \le \frac{1}{4}$ and $\|v - \bar{v}_f\|_2 \le \operatorname{diam}(f)$:
-  $$\operatorname{dist}_2\bigl(p, T(t_\alpha)(\bar{q})\bigr) \le \sqrt{3}\,\eta_k(f) + \varepsilon_k(f) + \tfrac{1}{2}\,\Delta\theta_k\,\operatorname{diam}(f).$$
-- Combining with $\|x - p\|_2 \le \sqrt{3}\,\varepsilon_{\text{tot}}(f)$ gives the **certified one-sided Hausdorff excess bound** ($c = \frac{1}{2}$ for screw; $c = 1$ for general `FromCurve` using $\max_t \|R(t) - R(t_k)\|_{\text{op}} \le \Delta\theta_k$ plus curve chord error):
-  $$\sup_{x \in C^{\text{out}}} \operatorname{dist}_2\bigl(x, SV(M, T)\bigr) \;\le\; \sqrt{3}\,\varepsilon_{\text{tot}}(f) + \sqrt{3}\,\eta_k(f) + \varepsilon_k(f) + c\,\Delta\theta_k\,\operatorname{diam}(M).$$
-- **Verified (`swept_volume_rotation_checks.py`):** `50,000` random 3D screw triangles (`Δθ ∈ [1e-4, 179°]`, pitch `∈ [-5, 5]`): **`0` failures**, `max(dist / bound) = 0.5488`.
+- **Centroid & rounding split:** Splitting $v = \bar{v}_f + (v - \bar{v}_f)$ around face centroid $\bar{v}_f$ isolates endpoint rounding ($\le \sqrt{3}\,\eta_k(f)$) and the centroid chord error $\|(1-\alpha)T(t_k)(\bar{v}_f) + \alpha T(t_{k+1})(\bar{v}_f) - T(t_\alpha)(\bar{v}_f)\|_2$. On screw motion, translation cancels and the chord error is $\le \varepsilon_k(f)$. On $C^2$ `FromCurve` with $\|\ddot{T}(\tau)(\bar{v}_f)\|_2 \le A_k$, Taylor's theorem gives $\le \frac{\alpha(1-\alpha)}{2}(\Delta t_k)^2 A_k \le \frac{(\Delta t_k)^2}{8} A_k = \varepsilon_k(f)$.
+- **Relative-vector bound — screw ($c = \tfrac{1}{2}$):** $\|R_k - R_\alpha\|_{\text{op}} \le \alpha\Delta\theta_k$ and $\|R_{k+1} - R_\alpha\|_{\text{op}} \le (1-\alpha)\Delta\theta_k$. With $\alpha(1-\alpha) \le \frac{1}{4}$ and $\|v - \bar{v}_f\|_2 \le \operatorname{diam}(f)$, the rotation term is $\le 2\alpha(1-\alpha)\,\Delta\theta_k\,\operatorname{diam}(f) \le \frac{1}{2}\,\Delta\theta_k\,\operatorname{diam}(f)$.
+- **Relative-vector bound — `FromCurve` ($c = 1$ via oscillation $\Delta\theta_k$):** Define the step rotation oscillation:
+  $$\Delta\theta_k := \sup_{s, t \in [t_k, t_{k+1}]} \angle\bigl(R(s), R(t)\bigr)$$
+  (or any certified upper bound, e.g. $\omega_{\max,k}\,\Delta t_k$ from an angular-speed bound). The relative-vector term is $(1-\alpha)\sum_v \lambda_{k,v}(R(t_k)-R(t_\alpha))(v-\bar{v}_f) + \alpha\sum_v \lambda_{k+1,v}(R(t_{k+1})-R(t_\alpha))(v-\bar{v}_f)$.
+
+  Because $t_k, t_\alpha, t_{k+1} \in [t_k, t_{k+1}]$, both $\|R(t_s) - R(t_\alpha)\|_{\text{op}} = 2\sin(\angle(R(t_s), R(t_\alpha))/2) \le \Delta\theta_k$ ($s \in \{k, k+1\}$). Since $\|v - \bar{v}_f\|_2 \le \operatorname{diam}(f)$ and $\sum_v \lambda_{s,v} = 1$, the triangle inequality gives $((1-\alpha) + \alpha)\,\Delta\theta_k\,\operatorname{diam}(f) = 1 \cdot \Delta\theta_k \cdot \operatorname{diam}(f)$. *(Note: a one-sided bound $\max_t \|R(t) - R(t_k)\|_{\text{op}} \le \theta_0$ would instead give $c = 2$ via triangle inequality.)*
+- **Combined certified one-sided Hausdorff excess bound:**
+  $$\sup_{x \in C^{\text{out}}} \operatorname{dist}_2\bigl(x, SV(M, T)\bigr) \;\le\; \sqrt{3}\,\bigl(\varepsilon_{\text{tot}}(f) + \eta_{\text{corner}}(f)\bigr) + \sqrt{3}\,\eta_k(f) + \varepsilon_k(f) + c\,\Delta\theta_k\,\operatorname{diam}(M),$$
+  with $c = \frac{1}{2}$ for screw and $c = 1$ for `FromCurve` using oscillation $\Delta\theta_k$.
+- **Verified (`swept_volume_rotation_checks.py`):** `50,000` random 3D screw triangles (`Δθ ∈ [1e-4, 179°]`, pitch `∈ [-5, 5]`): **`0` failures**, `max(dist / bound) = 0.5488`. `25,000` random curved segments (`R(u) = R_z(a u) R_x(b sin(π u))` + curved translation, oscillation `Δθ_k`): **`0` failures**, `max(dist / bound) = 0.7361`.
+- **Sampled-excess caveat:** Any sampled excess measurement is a **lower estimate** of the true $\sup_{x \in C^{\text{out}}} \operatorname{dist}_2(x, SV(M, T))$; the verification harness samples **all hull vertices plus face points**.
 
 ---
 
@@ -180,32 +191,33 @@ Without culling or wall cancellation, each 48-corner `ConvexHull3` emits roughly
 
 ---
 
-## 7. Pre-Registration Plan (Open Issue ONLY After Re-Check Passes)
+## 7. Pre-Registration Plan (Ready After Delta Review Fixes 1–6)
 
 - **Hypotheses:**
   - `H1`: `OuterBound` misses zero points of the true continuous declared sweep.
-  - `H2`: `OuterBound` excess satisfies the certified §5.4 Hausdorff bound (`excess <= sqrt(3)*eps_tot + sqrt(3)*eta_k + eps_k + c*dtheta*diam(M) + delta_oracle`, with $c = 1/2$ for screw and $c = 1$ for `FromCurve`), and volume excess matches each canary's predicted rate below.
+  - `H2`: `OuterBound` excess satisfies the certified §5.4 Hausdorff bound (`excess <= sqrt(3)*(eps_tot + eta_corner) + sqrt(3)*eta_k + eps_k + c*dtheta_k*diam(M) + delta_oracle`), evaluated as **`max` over all steps `k` and faces `f`**, with $c = 1/2$ for screw and $c = 1$ for `FromCurve` using oscillation $\Delta\theta_k$. Sampled excess is a **lower estimate** of the true `sup`; the harness samples **all hull vertices plus face points**.
+  - `H2` volume-excess rates: halving ratio at **`N = 32 -> 64`** lies in **`[3.5, 4.5]`** for `O(Δθ²)` canaries or **`[1.8, 2.2]`** for `O(Δθ)` canaries (see canary list below).
   - `H3`: `ChordApprox` contains every sampled pose $\hat{M}_k$; miss depth is reported without a claimed bound.
-- **Blind oracle (separate session):** exact rational poses (e.g., Cayley parameterization) at `64×` finer time sampling and exact winding test, sharing zero pose-evaluation code with the implementation. Because a `64×`-sampled oracle **under-approximates** the continuous sweep between sub-samples, add $\delta_{\text{oracle}} = \frac{1}{2} \max_k v_{\max,k} (\Delta t_k / 64)$ (or $\frac{1}{2} R_{\max} (\Delta\theta_k / 64)$ for pure rotation) to the `H2` excess threshold.
-- **Canaries (with predicted `OuterBound` volume-excess rates):**
-  - Box solid of revolution (`axis ∥ edges`): predicted **`O(Δθ²)`** (`~4x`/halving) from $\varepsilon_{\text{tot}}$ padding (plus $O(\Delta\theta)$ only where slanted faces sit on the exposed sweep boundary).
-  - Large-pitch helix (`Δθ = 90°`, pitch `> 0`): predicted **`O(Δθ)`** on slanted faces (`O(Δθ²)` on axis-parallel box/cylinder faces), Hausdorff bound per §5.4.
-  - Slanted-silhouette tetrahedron: predicted **`O(Δθ)`** (`~2x`/halving) from exposed slanted-edge twist tents (§5.3).
+- **Blind oracle (separate session):** exact rational poses (e.g., Cayley parameterization) at `64×` finer time sampling and exact winding test, sharing zero pose-evaluation code with the implementation. Because a `64×`-sampled oracle **under-approximates** the continuous sweep between sub-samples, add full-speed margin $\delta_{\text{oracle}} = \frac{1}{2}\max_k \sqrt{(R_{\max}\Delta\theta_k)^2 + d_{\parallel,k}^2}/64$ for screw / pitched helix (reduces to $\frac{1}{2}\max_k R_{\max}\Delta\theta_k/64$ at zero pitch), and $\frac{1}{2}\max_k v_{\max,k}(\Delta t_k/64)$ for general `FromCurve`.
+- **Canaries (with predicted `OuterBound` volume-excess rates at `N = 32 -> 64`):**
+  - Box solid of revolution (`axis ∥ edges`): predicted **`O(Δθ²)`** (ratio in **`[3.5, 4.5]`**) from $\varepsilon_{\text{tot}}$ padding (plus $O(\Delta\theta)$ only where slanted faces sit on the exposed sweep boundary).
+  - Large-pitch helix (`Δθ = 90°`, pitch `> 0`): predicted **`O(Δθ)`** (`[1.8, 2.2]`) on slanted faces (`[3.5, 4.5]` on axis-parallel faces), Hausdorff bound per §5.4 with full-speed `delta_oracle`.
+  - Slanted-silhouette tetrahedron: predicted **`O(Δθ)`** (ratio in **`[1.8, 2.2]`**) from exposed slanted-edge twist tents (§5.3).
   - Vertex on rotation axis, `Δθ = π` and long-way rotation (must refuse), thin tool inverted by rounding (must refuse via R4 precheck), and mutant canaries (`ε = 0`, option-b rounding, `η = 0`).
 - **Real data (parameters fixed in advance):** ~`200` clean Thingi10K cutters (fixed seed, fetched outside repo), seeded screw paths with `Δθ ∈ {5°, 30°, 90°, 179°}`, axis through tool and at `>= 10×` diameter, pitch `0` and large; Bagger 288 full wheel cutter, slew `-25°..+25°`, pitch `+5°..-5°`, `N ∈ {2..64}`, standalone and terrain subtraction.
-- **Kill rule:** any `OuterBound` oracle miss, any `ChordApprox` sampled-pose miss, excess above the §5.4 certified bound (plus `delta_oracle`), unlisted refusal or `not_clean`, `volume_decreased`, nondeterminism, exception, `> 10%` cases over `20 s`, or `OuterBound` median `> 10×` PR 1 translation on the same tool. Blind counter-review of code and oracle before verdict.
+- **Kill rule:** any `OuterBound` oracle miss, any `ChordApprox` sampled-pose miss, excess above the §5.4 certified bound (plus `delta_oracle`), `N = 32 -> 64` canary halving ratio outside `[3.5, 4.5]` (`O(Δθ²)`) or `[1.8, 2.2]` (`O(Δθ)`), unlisted refusal or `not_clean`, `volume_decreased`, nondeterminism, exception, `> 10%` cases over `20 s`, or `OuterBound` median `> 10×` PR 1 translation on the same tool. Blind counter-review of code and oracle before verdict.
 
 ---
 
-## 8. Cross-Check Status (Originally §7; After Fixes R1–R8 and A–B)
+## 8. Cross-Check Status (Originally §7; After R1–R8, A–B & Fixes 1–6)
 
 | # | Cross-check item | Status |
 |---|---|---|
-| 1 | Screw bound (`Fix A` / `R2`) | **Fixed (axis-free):** $\Delta\theta^+$ from `2 * atan2(|q_v|, w)` rounded up (never `acos`); $\varepsilon_k^{\text{screw}} \le (\pi/16)\,\Delta\theta^+ L_{\max}^+(f)$ with zero axis-estimation input and zero `1 - cos` underflow. |
-| 2 | Directed rounding & `η_k` (`R3`) | **Fixed:** option `(b)` removed; `BitDecrement`/`BitIncrement` only; `η_k` defined from stored normalized quaternion (no libm `4u` claim), `25k` unit + `25k` non-unit checks (`0` fails), evaluated in analyzed order `fl(R̂ v + p)`. |
+| 1 | Screw bound (`Fix A` / `R2` / Item 2) | **Fixed (axis-free, trig-free):** $\Delta\theta^+ = \operatorname{roundUp}(2\min(s^+/w^-, (\pi/2)s^+))$ (zero `atan2`, zero libm margin, never `acos`; `0` fails on `(0°, 179.9°]`); $\varepsilon_k^{\text{screw}} \le (\pi/16)\,\Delta\theta^+ L_{\max}^+(f)$ with zero axis input and zero `1 - cos` underflow. |
+| 2 | Directed rounding & `η_k` (`R3` / Item 4) | **Fixed:** option `(b)` removed; `BitDecrement`/`BitIncrement` only with explicit `eta_corner` (`<= 2 ulp` per coordinate); `η_k` from stored normalized quaternion (`25k` unit + `25k` non-unit, `0` fails), evaluated in order `fl(R̂ v + p)`. |
 | 3 | `M̂_0` skin & masking (`R4`, `R5`) | **Fixed:** linear-homotopy proof + mandatory exact `w(M̂_0) ∈ {0, 1}` precheck (`w(M̂_k)` per step in `ChordApprox`) + explicit $C^{\text{out}}$ / $C^{\text{chord}}$ formulas. |
 | 4 | `ConvexHull3` degeneracy & cost | **Degeneracy safe** (padded `>= 1 ulp`-scale); **cost estimated & flagged open** (`25.6M–57.6M` raw tris at `10k × 64`; §6 mitigations + budgets required). |
 | 5 | `ChordApprox` miss & on-axis (`R1`) | **Fixed:** mandatory API warning ($O(\Delta\theta)$ miss, no bound); math PASS for on-axis vertices (code path tested in PR 2). |
-| — | `H2` excess & rates (`Fix B` / `R8`) | **Fixed:** explicit Hausdorff bound (§5.4, `c = 1/2` screw, `c = 1` `FromCurve`, `0/50k` fails), per-canary predicted volume rates, `64×` oracle margin `delta_oracle`. |
+| — | `H2` excess & rates (`Fix B` / `R8` / Items 1, 3–6) | **Fixed:** oscillation $\Delta\theta_k$ re-derives `c = 1` for `FromCurve` (`0/25k` fails, `max = 0.7361`), `c = 1/2` screw (`0/50k`, `0.5488`), `eta_corner`, full-speed `delta_oracle`, `N = 32 -> 64` tolerances `[3.5, 4.5]` / `[1.8, 2.2]`, lower-estimate caveat sampling hull vertices + face points. |
 
-*Label mapping note:* `R1`–`R8` match the Opus cross-check comment at `b0f0e322` (`R1`: `ChordApprox` $O(\Delta\theta)$ miss; `R2`: upward `ε` & `1 - cos` underflow; `R3`: option `(b)` unsound & `η_k`; `R4`: skin homotopy & `-1` pocket masking; `R5`: multi-step formula; `R6`: refuse `Δθ >= π`; `R7`: declared motion, `accelBound`, Bagger full wheel; `R8`: no blanket `4x` halving gate).
+*Label mapping note:* `R1`–`R8` match the Opus cross-check comment at `b0f0e322` (`R1`: `ChordApprox` $O(\Delta\theta)$ miss; `R2`: upward `ε` & `1 - cos` underflow; `R3`: option `(b)` unsound & `η_k`; `R4`: skin homotopy & `-1` pocket masking; `R5`: multi-step formula; `R6`: refuse `Δθ >= π`; `R7`: declared motion, `accelBound`, Bagger full wheel; `R8`: no blanket `4x` halving gate). Items 1–6 match the Opus delta review at `1ae5f1f2`.

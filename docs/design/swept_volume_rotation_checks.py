@@ -321,6 +321,123 @@ def check_fix_a_and_b():
     print(f"  50,000 random screw triangles: fails={fails}, max(dist/bound)={max_ratio:.4f}")
 
 
+def check_item2_trig_free_angle():
+    print("\n=== Item 2: trig-free angle bound dtheta <= 2 * min(s/w, (pi/2)*s) ===")
+    worst_ratio = 0.0
+    max_at_179 = 0.0
+    sample_degs = [1e-6, 0.01, 0.1, 1.0, 5.0, 15.0, 45.0, 90.0, 100.92, 135.0, 179.0, 179.9]
+    grid = sorted(set(sample_degs + [round(0.05 * i, 2) for i in range(1, 3599)]))
+    for deg in grid:
+        dt = math.radians(deg)
+        s = math.sin(dt / 2.0)
+        w = math.cos(dt / 2.0)
+        bnd = 2.0 * min(s / w, (math.pi / 2.0) * s)
+        assert dt <= bnd + 1e-15, f"failed at {deg} deg: {dt} > {bnd}"
+        ratio = bnd / dt
+        worst_ratio = max(worst_ratio, ratio)
+        if abs(deg - 179.0) < 1e-9:
+            max_at_179 = bnd
+        if deg in (0.01, 5.0, 45.0, 90.0, 100.92, 179.0, 179.9):
+            print(f"  dt={deg:6.2f} deg: exact={dt:.6f}, bound={bnd:.6f}, bound/exact={ratio:.4f}x")
+    print(f"  checked (0, 179.9 deg]: 0 fails, worst bound/exact={worst_ratio:.4f}x, at 179 deg={max_at_179:.6f} rad (< pi={math.pi:.6f})")
+
+
+def check_item1_fromcurve_oscillation():
+    print("\n=== Item 1: FromCurve oscillation dtheta_k with c = 1 (25,000 random curved segments) ===")
+    rng = random.Random(101)
+    fails, max_ratio = 0, 0.0
+    grid_u = [i / 40.0 for i in range(41)]
+
+    def mat_mul(A, B):
+        return [
+            [sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)]
+            for i in range(3)
+        ]
+
+    def mat_vec(R, v):
+        return tuple(R[i][0] * v[0] + R[i][1] * v[1] + R[i][2] * v[2] for i in range(3))
+
+    def Rz(a):
+        c, s = math.cos(a), math.sin(a)
+        return [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+
+    def Rx(a):
+        c, s = math.cos(a), math.sin(a)
+        return [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
+
+    def rot_angle(A, B):
+        tr = sum(A[i][j] * B[i][j] for i in range(3) for j in range(3))
+        c = max(-1.0, min(1.0, 0.5 * (tr - 1.0)))
+        return math.acos(c)
+
+    def rand_bary():
+        a, b = rng.random(), rng.random()
+        if a + b > 1.0:
+            a, b = 1.0 - a, 1.0 - b
+        return (a, b, 1.0 - a - b)
+
+    for _ in range(25000):
+        f = [tuple(rng.uniform(-3.0, 3.0) for _ in range(3)) for _ in range(3)]
+        a1 = rng.uniform(-2.0, 2.0)
+        beta = rng.uniform(-0.8, 0.8)
+        p0 = [rng.uniform(-5.0, 5.0) for _ in range(3)]
+        v0 = [rng.uniform(-2.0, 2.0) for _ in range(3)]
+        ap = [rng.uniform(-3.0, 3.0) for _ in range(3)]
+        sp = [rng.uniform(-1.0, 1.0) for _ in range(3)]
+
+        def curve_R(u):
+            return mat_mul(Rz(a1 * u), Rx(beta * math.sin(math.pi * u)))
+
+        def curve_T(u, pt):
+            rv = mat_vec(curve_R(u), pt)
+            s = math.sin(math.pi * u)
+            return tuple(rv[c] + p0[c] + v0[c] * u + 0.5 * ap[c] * u * u + sp[c] * s for c in range(3))
+
+        f0 = [curve_T(0.0, v) for v in f]
+        f1 = [curve_T(1.0, v) for v in f]
+        l0, l1 = rand_bary(), rand_bary()
+        alpha = rng.random()
+        p = tuple(
+            (1.0 - alpha) * sum(l0[j] * f0[j][c] for j in range(3))
+            + alpha * sum(l1[j] * f1[j][c] for j in range(3))
+            for c in range(3)
+        )
+        q_bar = tuple(
+            (1.0 - alpha) * sum(l0[j] * f[j][c] for j in range(3))
+            + alpha * sum(l1[j] * f[j][c] for j in range(3))
+            for c in range(3)
+        )
+        true_pt = curve_T(alpha, q_bar)
+        dist = math.sqrt(dot(sub(p, true_pt), sub(p, true_pt)))
+
+        # Certified analytical bound on ||T''(u)(centroid)||_2 / 8
+        cent = tuple(sum(f[j][c] for j in range(3)) / 3.0 for c in range(3))
+        cent_norm = math.sqrt(dot(cent, cent))
+        w_max = abs(a1) + math.pi * abs(beta)
+        dw_max = abs(a1) * math.pi * abs(beta) + math.pi * math.pi * abs(beta)
+        ap_norm = math.sqrt(sum(c * c for c in ap))
+        sp_norm = math.sqrt(sum(c * c for c in sp))
+        accel_cent = (dw_max + w_max * w_max) * cent_norm + ap_norm + math.pi * math.pi * sp_norm
+        eps_k = accel_cent / 8.0
+
+        # Oscillation sup_{s,t in [0,1]} ∠(R(s), R(t)) (grid including 0, alpha, 1)
+        Rs = [curve_R(u) for u in grid_u] + [curve_R(alpha)]
+        dtheta_osc = 0.0
+        for i in range(len(Rs)):
+            Ri = Rs[i]
+            for j in range(i + 1, len(Rs)):
+                ang = rot_angle(Ri, Rs[j])
+                if ang > dtheta_osc:
+                    dtheta_osc = ang
+        diam_f = max(math.sqrt(dot(sub(f[i], f[j]), sub(f[i], f[j]))) for i in range(3) for j in range(i + 1, 3))
+        bnd = eps_k + 1.0 * dtheta_osc * diam_f
+        if dist > bnd + 1e-12:
+            fails += 1
+        if bnd > 0:
+            max_ratio = max(max_ratio, dist / bnd)
+    print(f"  25,000 random curved segments: fails={fails}, max(dist/bound)={max_ratio:.4f}")
+
+
 def check_twist_and_sector():
     print("\n=== Section 5: Twisted quad & sector deficit ===")
     r1, r2, w, total_a = 1.0, 2.0, 0.5, math.pi / 2.0
@@ -352,4 +469,6 @@ if __name__ == "__main__":
     check_r3_rounding()
     check_r7_bagger_full_wheel()
     check_fix_a_and_b()
+    check_item2_trig_free_angle()
+    check_item1_fromcurve_oscillation()
     check_twist_and_sector()
