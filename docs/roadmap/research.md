@@ -78,6 +78,8 @@ Part of the [roadmap](../ROADMAP.md).
      Follow-ups merged: nearly parallel edges (#845), a parallel fused broad and narrow phase (#857), sub-steps in the
      broad phase (#872, 2026-11-14). #866 / #940 (the 1M-triangle ToI frame against the 20 s rule): closed 2026-11-16 as a documented limit (owner),
      serial 23.5-24.9 s and parallel 8.8-10.4 s after #945 and #977.
+     Exact-predicate follow-up (`ExactContinuousCollision`, `ExactCcdTime`, `MeshSweepCollision.ExactCertification`,
+     [design/EXACT_CCD.md](../design/EXACT_CCD.md)): zero false positives at `MinSeparation == 0` with exact algebraic first time of contact.
   3. Tetrahedral meshing as an Alpha Wrap follow-up (owner 2026-11-08; after Alpha Wrap 2.0), L: "any input ->
      alpha wrap -> FEM-quality tet mesh". `MeshAlphaWrap` already refines and carves a `Delaunay3` with exact
      predicates; the wrap is a closed, manifold, self-intersection-free surface, which makes a constrained Delaunay

@@ -214,6 +214,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [COREMATH_ATAN2_TINY_RATIO.md](COREMATH_ATAN2_TINY_RATIO.md) | Correct-rounding proof and tightness counterexamples for `CoreMath.Atan2` tiny-ratio fast exit (`x > 0`, `|y / x| <= 2^-53`, `#2371`) |
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
 | [CCD.md](CCD.md) | Continuous collision detection (`ContinuousCollision`, `MeshSweepCollision`) |
+| [EXACT_CCD.md](EXACT_CCD.md) | Exact-predicate algebraic CCD and exact first time of contact (`ExactContinuousCollision`, `MeshSweepCollision.ExactCertification`) |
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |
 | [METAMORPHIC_RELATIONS.md](METAMORPHIC_RELATIONS.md) | Metamorphic relations catalogue beyond `Similarity.All()` |
 | [CLI_MCP_UPDATE.md](CLI_MCP_UPDATE.md) | Audit of operations exposed in `g3cli` and MCP |
