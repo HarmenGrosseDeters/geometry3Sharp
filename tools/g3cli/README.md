@@ -29,6 +29,10 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `wrap` | Closed, 2-manifold alpha wrap around any mesh or triangle soup (opt-in `--snap-to-input`, `--pull-pinch-points`, `--max-estimated-triangles`) | `MeshAlphaWrap` | [Mesh](docs/mesh-commands.md#wrap) |
 | `passage_wrap` | Clearance-certified alpha wrap keeping specified test-pin bores/channels open | `PassageWrap`, `PassagePin` | [Mesh](docs/mesh-commands.md#passage_wrap) |
 | `sweep` | Exact translational swept volume (`M ⊕ polyline`) or direct unrounded subtraction (`--subtract`) | `ExactMeshSweptVolume` | [Mesh](docs/mesh-commands.md#sweep) |
+| `partition` | Exact multi-material conformal partition of 2+ closed solids | `ExactMeshPartition` | [Mesh](docs/mesh-commands.md) |
+| `tolerance_boolean` | Certified 3-valued tolerance-band boolean (`Certain`/`Uncertain`/`Possible`) | `ToleranceBandBoolean` | [Mesh](docs/mesh-commands.md) |
+| `hull3d` | Exact 3D convex hull of a mesh or point cloud with exact rational volume | `ConvexHull3` | [Analysis](docs/analysis-commands.md) |
+| `plane_cut` | Cut a mesh by a plane and optionally cap cut boundary loops | `MeshPlaneCut` | [Mesh](docs/mesh-commands.md) |
 | `quad` | Quad-dominant or opt-in `--pure-quads` remeshing (OBJ / PLY output) | `QuadRemesher`, `PolyMeshMetrics`, `PolyMeshIO` | [Mesh](docs/mesh-commands.md#quad) |
 | `tetmesh` | Tetrahedral meshing with markers & quality targets (Medit / Gmsh / VTK) | `MeshTetrahedralization`, `TetMeshMarkers`, `TetMeshWriter` | [Mesh](docs/mesh-commands.md#tetmesh) |
 | `uv` | UV atlas generation (cones/charts, BFF, packing, exact overlap check) | `UVAtlasGenerator`, `MeshDiscCut`, `ConeFlattening` | [Mesh](docs/mesh-commands.md#uv--convert) |
