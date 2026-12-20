@@ -423,45 +423,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 5 }, r.BoundaryRefs);
         }
 
-        [Fact]
-        public void Hexahedra_InAllFormats_ReturnUnsupportedFormat()
+        [Theory]
+        [InlineData(TetMeshWriter.Format.Medit, 0)]
+        [InlineData(TetMeshWriter.Format.Msh22, 5)]
+        [InlineData(TetMeshWriter.Format.Msh22, 12)]
+        [InlineData(TetMeshWriter.Format.Msh22, 17)]
+        [InlineData(TetMeshWriter.Format.Msh41, 5)]
+        [InlineData(TetMeshWriter.Format.Msh41, 12)]
+        [InlineData(TetMeshWriter.Format.Msh41, 17)]
+        [InlineData(TetMeshWriter.Format.Vtk, 11)]
+        [InlineData(TetMeshWriter.Format.Vtk, 12)]
+        [InlineData(TetMeshWriter.Format.Vtk, 25)]
+        [InlineData(TetMeshWriter.Format.Vtk, 29)]
+        public void Hexahedra_ReturnUnsupportedFormat(TetMeshWriter.Format format, int elementType)
         {
             const string hexVerts8 = "0 0 0\n1 0 0\n1 1 0\n0 1 0\n0 0 1\n1 0 1\n1 1 1\n0 1 1\n";
-
-            // Medit Hexahedra
-            string medit = "MeshVersionFormatted 2\nDimension 3\nVertices\n8\n" +
-                "0 0 0 0\n1 0 0 0\n1 1 0 0\n0 1 0 0\n0 0 1 0\n1 0 1 0\n1 1 1 0\n0 1 1 0\n" +
-                "Hexahedra\n1\n1 2 3 4 5 6 7 8 1\nEnd\n";
-            TetMeshReadResult rMedit = TetMeshReader.Read(new StringReader(medit), TetMeshWriter.Format.Medit);
-            Assert.Equal(TetMeshReadStatus.UnsupportedFormat, rMedit.Status);
-            Assert.Null(rMedit.Mesh);
-
-            // Gmsh 2.2 (type 5 = 8-node hex, type 12 = 27-node hex, type 17 = 20-node hex)
-            foreach (int hexType in new[] { 5, 12, 17 }) {
-                string msh22 = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n8\n" +
-                    "1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n5 0 0 1\n6 1 0 1\n7 1 1 1\n8 0 1 1\n" +
-                    "$EndNodes\n$Elements\n1\n1 " + hexType + " 2 1 1 1 2 3 4 5 6 7 8\n$EndElements\n";
-                TetMeshReadResult r22 = TetMeshReader.Read(new StringReader(msh22), TetMeshWriter.Format.Msh22);
-                Assert.Equal(TetMeshReadStatus.UnsupportedFormat, r22.Status);
-                Assert.Null(r22.Mesh);
+            string text;
+            switch (format) {
+                case TetMeshWriter.Format.Medit:
+                    text = "MeshVersionFormatted 2\nDimension 3\nVertices\n8\n" +
+                        "0 0 0 0\n1 0 0 0\n1 1 0 0\n0 1 0 0\n0 0 1 0\n1 0 1 0\n1 1 1 0\n0 1 1 0\n" +
+                        "Hexahedra\n1\n1 2 3 4 5 6 7 8 1\nEnd\n";
+                    break;
+                case TetMeshWriter.Format.Msh22:
+                    text = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n8\n" +
+                        "1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n5 0 0 1\n6 1 0 1\n7 1 1 1\n8 0 1 1\n" +
+                        "$EndNodes\n$Elements\n1\n1 " + elementType + " 2 1 1 1 2 3 4 5 6 7 8\n$EndElements\n";
+                    break;
+                case TetMeshWriter.Format.Msh41:
+                    text = "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$Nodes\n1 8 1 8\n3 1 0 8\n" +
+                        "1\n2\n3\n4\n5\n6\n7\n8\n" + hexVerts8 +
+                        "$EndNodes\n$Elements\n1 1 1 1\n3 1 " + elementType + " 1\n1 1 2 3 4 5 6 7 8\n$EndElements\n";
+                    break;
+                default:
+                    text = "# vtk DataFile Version 4.2\nhex\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 8 double\n" +
+                        hexVerts8 + "CELLS 1 9\n8 0 1 2 3 4 5 6 7\nCELL_TYPES 1\n" + elementType + "\n";
+                    break;
             }
-
-            // Gmsh 4.1 (non-empty hex block refused)
-            string msh41 = "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$Nodes\n1 8 1 8\n3 1 0 8\n" +
-                "1\n2\n3\n4\n5\n6\n7\n8\n" + hexVerts8 +
-                "$EndNodes\n$Elements\n1 1 1 1\n3 1 5 1\n1 1 2 3 4 5 6 7 8\n$EndElements\n";
-            TetMeshReadResult r41 = TetMeshReader.Read(new StringReader(msh41), TetMeshWriter.Format.Msh41);
-            Assert.Equal(TetMeshReadStatus.UnsupportedFormat, r41.Status);
-            Assert.Null(r41.Mesh);
-
-            // VTK 4.2 (VTK_VOXEL=11, VTK_HEXAHEDRON=12, VTK_QUADRATIC_HEXAHEDRON=25, VTK_TRIQUADRATIC_HEXAHEDRON=29)
-            foreach (int cellType in new[] { 11, 12, 25, 29 }) {
-                string vtk = "# vtk DataFile Version 4.2\nhex\nASCII\nDATASET UNSTRUCTURED_GRID\nPOINTS 8 double\n" +
-                    hexVerts8 + "CELLS 1 9\n8 0 1 2 3 4 5 6 7\nCELL_TYPES 1\n" + cellType + "\n";
-                TetMeshReadResult rVtk = TetMeshReader.Read(new StringReader(vtk), TetMeshWriter.Format.Vtk);
-                Assert.Equal(TetMeshReadStatus.UnsupportedFormat, rVtk.Status);
-                Assert.Null(rVtk.Mesh);
-            }
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(text), format);
+            Assert.Equal(TetMeshReadStatus.UnsupportedFormat, r.Status);
+            Assert.Null(r.Mesh);
         }
     }
 }
