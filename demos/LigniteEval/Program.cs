@@ -65,6 +65,20 @@ namespace LigniteEval
 
                 if (mode != "canary" && mode != "pushback" && mode != "tiles")
                     throw new ArgumentException($"Unknown mode '{mode}'. Expected canary, pushback, or tiles.");
+                if (km < 1 || km > 100)
+                    throw new ArgumentOutOfRangeException(nameof(km), $"--km {km} must be in [1, 100].");
+                if (!(cellM > 0.0))
+                    throw new ArgumentOutOfRangeException(nameof(cellM), "--cell-m must be positive.");
+                if (noiseBandM < 0.0)
+                    throw new ArgumentOutOfRangeException(nameof(noiseBandM), "--noise-band-m must be >= 0.");
+                if (!(budgetM3 > 0.0))
+                    throw new ArgumentOutOfRangeException(nameof(budgetM3), "--budget-m3 must be positive.");
+                if (!(blockCellM > 0.0) || !(benchHeightM > 0.0) || !(stripRatio > 0.0))
+                    throw new ArgumentOutOfRangeException(nameof(blockCellM), "Block cell size, bench height, and strip ratio must be positive.");
+                if (!(slopeDeg > 0.0) || !(slopeDeg < 90.0))
+                    throw new ArgumentOutOfRangeException(nameof(slopeDeg), "--slope-deg must be in (0, 90).");
+                if (exactDigCuts < 0 || exactDigFallbacks < 0 || exactDigFallbacks > exactDigCuts)
+                    throw new ArgumentOutOfRangeException(nameof(exactDigFallbacks), "Exact-dig fallback count must be in [0, --exact-dig-cuts].");
 
                 EvalCanaryCheck canary = null;
                 if (mode == "canary" || !skipCanary)
@@ -114,8 +128,9 @@ namespace LigniteEval
                 if (!string.IsNullOrWhiteSpace(maskPrefix))
                 {
                     var maskRaster = new EvalTileRaster(epochDir, maskPrefix, e0Km, n0Km, km, km);
-                    if (maskRaster.LoadedTiles > 0)
-                        maskFn = (x, y) => maskRaster.Sample(x, y) - e0Fn(x, y);
+                    if (maskRaster.LoadedTiles == 0)
+                        throw new InvalidDataException($"No '{maskPrefix}_*.f32' tiles found in {epochDir} for --mask-prefix.");
+                    maskFn = (x, y) => maskRaster.Sample(x, y) - e0Fn(x, y);
                 }
 
                 double widthM = km * DgmTileStore.TileSize;

@@ -44,9 +44,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(200_000.0, card.MassHaul.AllocatedM3, 6);
             Assert.Equal(1_400_000.0, card.MassHaul.SpoilM3, 6);
             Assert.Equal(0.0, card.MassHaul.BorrowM3, 6);
-            Assert.True(card.MassHaul.PureHaulWork > 0.0);
-            Assert.True(card.MassHaul.MeanHaulDistanceM > 200.0 && card.MassHaul.MeanHaulDistanceM < 700.0);
+            Assert.Equal(50_000_000.0, card.MassHaul.PureHaulWork, 6);
+            Assert.Equal(50_000_000.0, card.MassHaul.TotalHaulWork, 6);
+            Assert.Equal(250.0, card.MassHaul.MeanHaulDistanceM, 6);
             Assert.True(card.RuntimeMs.TotalMs >= 0.0);
+
+            // Other valid 100 m macro-block divisors (20 m, 50 m) hit the exact same analytical values; invalid divisors throw.
+            var (_, c20) = LigniteEvalRunner.RunCanary(cellM: 20.0);
+            var (_, c50) = LigniteEvalRunner.RunCanary(cellM: 50.0);
+            Assert.True(c20.Passed, c20.Detail);
+            Assert.True(c50.Passed, c50.Detail);
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.BuildCanaryScenario(cellM: 30.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.BuildCanaryScenario(cellM: 10.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.BuildCanaryScenario(cellM: 500.0));
         }
 
         [Fact]
@@ -201,6 +211,192 @@ namespace geometry3Sharp.Tests
                 Directory.CreateDirectory(tmpDir);
                 File.WriteAllBytes(Path.Combine(tmpDir, "e2_322_5637.f32"), new byte[123]);
                 Assert.Throws<InvalidDataException>(() => new EvalTileRaster(tmpDir, "e2", 322, 5637, 1, 1));
+            }
+            finally
+            {
+                if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ScaleInvariance_Pow2_PreservesAllDimensionlessAndScaledMetrics()
+        {
+            LigniteEvalScorecard RunAtScale(double s)
+            {
+                Func<double, double, double> e0 = (x, y) => 10.0 * s;
+                Func<double, double, double> dFn = (x, y) =>
+                {
+                    if (x >= 200.0 * s && x < 600.0 * s && y >= 200.0 * s && y < 600.0 * s)
+                        return 0.0;
+                    if (x >= 700.0 * s && x < 900.0 * s && y >= 200.0 * s && y < 400.0 * s)
+                        return 15.0 * s;
+                    return 10.0 * s;
+                };
+                // Add deterministic non-zero stable noise (2.0 * s) in an interior patch so Radar.Verdict is exercised.
+                Func<double, double, double> e2 = (x, y) =>
+                {
+                    double baseZ = dFn(x, y);
+                    if (x >= 100.0 * s && x < 175.0 * s && y >= 100.0 * s && y < 500.0 * s)
+                        return baseZ + 2.0 * s;
+                    return baseZ;
+                };
+                var design = DesignSurface.FromFunction(dFn, kind: DesignSurfaceKind.Mixed, existingZ: e0, name: "ScaleBox", baseEpochName: "E0", floorZ: 0.0);
+                return LigniteEvalRunner.Evaluate(e0, design, e2, new LigniteEvalOptions
+                {
+                    X0 = 0.0, Y0 = 0.0, WidthM = 1000.0 * s, HeightM = 1000.0 * s, CellM = 25.0 * s,
+                    NoiseBandM = 0.7 * s,
+                    HausdorffToleranceM = 0.05 * s,
+                    StableBorderMarginM = 50.0 * s,
+                    VegBuildingThresholdM = 1.0 * s,
+                    RadarPassMaxP95AbsM = 1.5 * s,
+                    RadarPartialMaxP95AbsM = 3.0 * s,
+                    RadarPassMaxAbsMedianM = 0.25 * s
+                });
+            }
+
+            var c1 = RunAtScale(1.0);
+            foreach (double s in new[] { 0.125, 8.0 })
+            {
+                var cs = RunAtScale(s);
+                double s3 = s * s * s;
+                double s4 = s3 * s;
+                Assert.Equal(c1.DesignVolumes.CutM3 * s3, cs.DesignVolumes.CutM3, 6);
+                Assert.Equal(c1.DesignVolumes.FillM3 * s3, cs.DesignVolumes.FillM3, 6);
+                Assert.Equal(c1.DesignVolumes.NetM3 * s3, cs.DesignVolumes.NetM3, 6);
+                Assert.Equal(c1.VsEpochB.DesignCutIoU, cs.VsEpochB.DesignCutIoU, 12);
+                Assert.Equal(c1.VsEpochB.DesignVsE2RmsM * s, cs.VsEpochB.DesignVsE2RmsM, 9);
+                Assert.Equal(c1.VsEpochB.DesignVsE2MaxAbsM * s, cs.VsEpochB.DesignVsE2MaxAbsM, 9);
+                Assert.InRange(cs.VsEpochB.HausdorffUpperM / s, c1.VsEpochB.HausdorffLowerM - 0.1, c1.VsEpochB.HausdorffUpperM + 0.1);
+                Assert.Equal(c1.Radar.AllValidP5M * s, cs.Radar.AllValidP5M, 9);
+                Assert.Equal(c1.Radar.AllValidP95M * s, cs.Radar.AllValidP95M, 9);
+                Assert.Equal(c1.Radar.StableP95AbsM * s, cs.Radar.StableP95AbsM, 9);
+                Assert.Equal(c1.Radar.Verdict, cs.Radar.Verdict);
+                Assert.Equal(c1.MassHaul.MeanHaulDistanceM * s, cs.MassHaul.MeanHaulDistanceM, 9);
+                Assert.Equal(c1.MassHaul.PureHaulWork * s4, cs.MassHaul.PureHaulWork, 4);
+            }
+        }
+
+        [Fact]
+        public void ZeroStableCells_And_DownsampledHausdorff_And_VegMask_WorkCleanly()
+        {
+            Func<double, double, double> flat = (x, y) => 10.0;
+            var design = DesignSurface.FromFunction(flat, kind: DesignSurfaceKind.Mixed, existingZ: flat, name: "Flat", baseEpochName: "E0", floorZ: 0.0);
+
+            // Narrow 100x100 m domain with default 50 m border margin -> 0 stable cells, must NOT crash.
+            var narrow = LigniteEvalRunner.Evaluate(flat, design, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 100.0, HeightM = 100.0, CellM = 25.0, StableBorderMarginM = 50.0, NoiseBandM = 0.7
+            });
+            Assert.Equal(0, narrow.Radar.StableCount);
+            Assert.Equal("NotEvaluated", narrow.Radar.Verdict);
+
+            // Uniform steep slope (> 5 deg) -> 0 stable cells, must NOT crash.
+            Func<double, double, double> steep = (x, y) => 0.25 * x; // ~14 deg
+            var steepDesign = DesignSurface.FromFunction(steep, kind: DesignSurfaceKind.Mixed, existingZ: steep, name: "Steep", baseEpochName: "E0", floorZ: -100.0);
+            var steepCard = LigniteEvalRunner.Evaluate(steep, steepDesign, steep, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 500.0, HeightM = 500.0, CellM = 25.0, MaxStableSlopeDeg = 5.0
+            });
+            Assert.Equal(0, steepCard.Radar.StableCount);
+            Assert.Equal("NotEvaluated", steepCard.Radar.Verdict);
+
+            // Downsampled Hausdorff (stride > 1) and vegetation/building masking.
+            Func<double, double, double> vegMask = (x, y) => (x >= 100.0 && x < 200.0 && y >= 100.0 && y < 200.0) ? 5.0 : 0.0;
+            var strideCard = LigniteEvalRunner.Evaluate(flat, design, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 500.0, HeightM = 500.0, CellM = 25.0,
+                HausdorffMaxGridSide = 5, VegBuildingThresholdM = 1.0
+            }, aboveGroundMask: vegMask);
+            Assert.True(strideCard.VsEpochB.HausdorffComputed);
+            Assert.Contains("stride=", strideCard.VsEpochB.HausdorffMethod);
+            Assert.Equal("bdom-above-ground", strideCard.Radar.MaskName);
+            Assert.True(strideCard.Radar.MaskedFraction > 0.0);
+
+            // IncludeHausdorff = false disables Hausdorff cleanly.
+            var noH = LigniteEvalRunner.Evaluate(flat, design, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 25.0, IncludeHausdorff = false
+            });
+            Assert.False(noH.VsEpochB.HausdorffComputed);
+            Assert.Equal("disabled", noH.VsEpochB.HausdorffMethod);
+        }
+
+        [Fact]
+        public void ComputeCellCountOverflow_And_OptionValidation_And_TileSecurity()
+        {
+            Func<double, double, double> flat = (x, y) => 0.0;
+            var okDesign = DesignSurface.FromFunction(flat, kind: DesignSurfaceKind.Mixed, existingZ: flat, name: "Ok", baseEpochName: "E0", floorZ: -10.0);
+
+            // Huge span/cell overflow (must NOT silently wrap to 1x1).
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 1e20, HeightM = 100.0, CellM = 1.0
+            }));
+            // Sub-cell span (< 1 cell).
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 5.0, HeightM = 100.0, CellM = 10.0
+            }));
+            // Unvalidated options.
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, MaxCells = (long)int.MaxValue + 1
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, HausdorffToleranceM = 0.0
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, HausdorffMaxSubdivisions = 0
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, HausdorffMaxGridSide = 1
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, MaxHaulZonesPerSide = 1
+            }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, ExactDigTotalCuts = 2, ExactDigFallbacks = 3
+            }));
+            // Conflicting healthLog + CLI counters must throw.
+            var log = new BooleanHealthLog();
+            log.Record(new BooleanHealthEntry { Source = "t", Succeeded = true, RoundingClean = true });
+            Assert.Throws<ArgumentException>(() => LigniteEvalRunner.Evaluate(flat, okDesign, flat, new LigniteEvalOptions
+            {
+                X0 = 0.0, Y0 = 0.0, WidthM = 200.0, HeightM = 200.0, CellM = 50.0, ExactDigTotalCuts = 5, ExactDigFallbacks = 1
+            }, healthLog: log));
+
+            // EvalTileRaster path traversal rejection + valid Y-flip read + non-finite Sample safety.
+            string tmpDir = Path.Combine(Path.GetTempPath(), "g3_lignite_yflip_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tmpDir);
+                Assert.Throws<ArgumentException>(() => new EvalTileRaster(tmpDir, "../evil", 322, 5637, 1, 1));
+                Assert.Throws<ArgumentException>(() => new EvalTileRaster(tmpDir, "sub/tile", 322, 5637, 1, 1));
+                Assert.Throws<ArgumentException>(() => new EvalTileRaster(tmpDir, @"sub\tile", 322, 5637, 1, 1));
+                Assert.Throws<ArgumentOutOfRangeException>(() => new EvalTileRaster(tmpDir, "e2", 322, 5637, 1000, 1000));
+
+                int n = DgmTileStore.TileSize;
+                var vals = new float[n * n];
+                // Row 0 in file is north (gy = n - 1); row n - 1 in file is south (gy = 0).
+                vals[(n - 1 - 0) * n + 7] = 42.5f;     // (gx=7, gy=0)
+                vals[(n - 1 - 13) * n + 5] = 99.25f;   // (gx=5, gy=13)
+                byte[] bytes = new byte[4 * n * n];
+                Buffer.BlockCopy(vals, 0, bytes, 0, bytes.Length);
+                File.WriteAllBytes(Path.Combine(tmpDir, "e2_322_5637.f32"), bytes);
+
+                var raster = new EvalTileRaster(tmpDir, "e2", 322, 5637, 1, 1);
+                Assert.Equal(1, raster.LoadedTiles);
+                Assert.Equal(42.5, raster.Sample(7.2, 0.9), 6);
+                Assert.Equal(99.25, raster.Sample(5.0, 13.0), 6);
+                Assert.True(double.IsNaN(raster.Sample(double.NaN, 0.0)));
+                Assert.True(double.IsNaN(raster.Sample(double.PositiveInfinity, 0.0)));
+                Assert.True(double.IsNaN(raster.Sample(-1.0, 0.0)));
+                Assert.True(double.IsNaN(raster.Sample(n, 0.0)));
             }
             finally
             {

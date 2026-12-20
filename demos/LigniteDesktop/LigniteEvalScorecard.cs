@@ -36,6 +36,11 @@ namespace LigniteDesktop
         public double MaxStableSlopeDeg { get; init; } = 5.0;
         public double StableBorderMarginM { get; init; } = 50.0;
         public double VegBuildingThresholdM { get; init; } = 1.0;
+        public double? RadarFixedThresholdM { get; init; }
+        public double RadarPassMaxP95AbsM { get; init; } = 1.5;
+        public double RadarPartialMaxP95AbsM { get; init; } = 3.0;
+        public double RadarPassMaxAbsMedianM { get; init; } = 0.25;
+        public double RadarPassMinShareWithinNoise { get; init; } = 0.75;
         public long MaxCells { get; init; } = 25_000_000L;
         public bool RequireNonCircularDesign { get; init; } = true;
 
@@ -260,9 +265,17 @@ namespace LigniteDesktop
             string dir = Path.GetDirectoryName(full);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
-            string tmp = full + ".tmp." + Environment.ProcessId;
-            File.WriteAllText(tmp, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(tmp, full, overwrite: true);
+            string tmp = $"{full}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
+            try
+            {
+                File.WriteAllText(tmp, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                File.Move(tmp, full, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw;
+            }
         }
     }
 
@@ -294,7 +307,10 @@ namespace LigniteDesktop
             @"(?<![a-z0-9])e[123](?![a-z0-9])|(?<!\d)(?:2023|2024|2025)(?!\d)|bdom|ndom",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        /// <summary> Builds the canonical 1×1 km flat terrain canary with a 400×400×10 m cut box and 200×200×5 m fill pad. </summary>
+        /// <summary>
+        /// Builds the canonical 1×1 km flat terrain canary with a 400×400×10 m cut box and 200×200×5 m fill pad.
+        /// <paramref name="cellM"/> must divide 100 m cleanly and align macro-haul blocks to 100 m (20, 25, or 50 m).
+        /// </summary>
         public static LigniteEvalCanaryScenario BuildCanaryScenario(double x0 = 0.0, double y0 = 0.0, double z0 = 100.0, double cellM = 25.0)
         {
             if (!double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(z0))
@@ -303,6 +319,17 @@ namespace LigniteDesktop
                 throw new ArgumentOutOfRangeException(nameof(cellM));
 
             const double w = 1000.0, h = 1000.0;
+            double per100 = 100.0 / cellM;
+            double per100Rounded = Math.Round(per100);
+            if (cellM > 50.0 || Math.Abs(per100 - per100Rounded) > 1e-9)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Canary cellM={cellM} must divide 100 m cleanly and be <= 50 m (e.g. 20, 25, or 50).");
+            int nxCanary = checked((int)Math.Round(w / cellM));
+            int nyCanary = checked((int)Math.Round(h / cellM));
+            int groupCells = ChooseGroupCells(nxCanary, nyCanary, 12);
+            double blockM = groupCells * cellM;
+            if (Math.Abs(blockM - 100.0) > 1e-9)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Canary cellM={cellM} produces {blockM:F2} m haul blocks; expected 100 m alignment (use 20, 25, or 50).");
+
             Func<double, double, double> e0 = (x, y) => z0;
             Func<double, double, double> target = (x, y) =>
             {
@@ -321,10 +348,12 @@ namespace LigniteDesktop
                 baseEpochName: "E0",
                 floorZ: z0 - 10.0);
 
-            // Analytical haul distance between cut box centroid (400, 400) and fill pad centroid (800, 300)
-            // when grouped as 100x100 m blocks (groupCells chosen below so centroid distance matches exact block-level oracle).
             double expectedCut = 400.0 * 400.0 * 10.0;
             double expectedFill = 200.0 * 200.0 * 5.0;
+            // Independent analytical transportation optimum for 100x100 m macro-blocks:
+            // Two closest cut blocks (550,250) and (550,350), each 100,000 m3, supply the four 50,000 m3 fill blocks
+            // at (750,250), (850,250) (distances 200 m, 300 m) and (750,350), (850,350) (distances 200 m, 300 m).
+            double expectedHaulWork = 2.0 * (50_000.0 * 200.0 + 50_000.0 * 300.0); // 50,000,000.0 (mean 250.0 m)
 
             return new LigniteEvalCanaryScenario
             {
@@ -343,16 +372,8 @@ namespace LigniteDesktop
                 ExpectedIoU = 1.0,
                 ExpectedHausdorffM = 0.0,
                 ExpectedStableP95AbsM = 0.0,
-                ExpectedPureHaulWork = ComputeCanaryExpectedHaulWork(x0, y0, z0, w, h, cellM, target)
+                ExpectedPureHaulWork = expectedHaulWork
             };
-        }
-
-        static double ComputeCanaryExpectedHaulWork(double x0, double y0, double z0, double w, double h, double cellM, Func<double, double, double> target)
-        {
-            var g = CutFillGrid.Compute((x, y) => z0, target, x0, y0, x0 + w, y0 + h, cellM, onTargetTolM: 0.0);
-            int groupCells = ChooseGroupCells(g.Nx, g.Ny, 12);
-            var mh = MassHaulBalance.FromCutFillGrid(g, groupCells: groupCells, bulkingFactor: 1.0);
-            return mh.PureHaulWork;
         }
 
         /// <summary> Evaluates the scorecard on arbitrary epoch callbacks and a rule-based <see cref="DesignSurface"/>. </summary>
@@ -372,14 +393,17 @@ namespace LigniteDesktop
             if (options == null) throw new ArgumentNullException(nameof(options));
             ValidateOptions(options);
 
+            if (healthLog != null && (options.ExactDigTotalCuts > 0 || options.ExactDigFallbacks > 0))
+                throw new ArgumentException("Pass either healthLog or non-zero ExactDigTotalCuts/ExactDigFallbacks, not both.", nameof(healthLog));
+
             bool declaredNonCircular = CheckNonCircularity(design, options.RequireNonCircularDesign);
             var swTotal = Stopwatch.StartNew();
 
             double x0 = options.X0, y0 = options.Y0;
             double x1 = x0 + options.WidthM, y1 = y0 + options.HeightM;
             double cellM = options.CellM;
-            int nx = ComputeCellCount(options.WidthM, cellM);
-            int ny = ComputeCellCount(options.HeightM, cellM);
+            int nx = ComputeCellCount(options.WidthM, cellM, options.MaxCells);
+            int ny = ComputeCellCount(options.HeightM, cellM, options.MaxCells);
             long totalCellsL = (long)nx * ny;
             if (totalCellsL > options.MaxCells)
                 throw new ArgumentOutOfRangeException(nameof(options), $"Grid {nx}×{ny} ({totalCellsL}) exceeds MaxCells ({options.MaxCells}).");
@@ -502,22 +526,41 @@ namespace LigniteDesktop
 
             // Radar p5 / p95 / p95|dz| on EpochA -> EpochB (via SurfaceChangeRadar)
             sw.Restart();
-            var radarOpts = new SurfaceChangeRadarOptions
+            SurfaceChangeRadarOptions BuildRadarOpts(double? fixedThresholdM) => new SurfaceChangeRadarOptions
             {
                 EpochAName = options.EpochAName,
                 EpochBName = options.EpochBName,
                 MaskName = aboveGroundMask != null ? "bdom-above-ground" : "none",
                 MinNoiseM = options.NoiseBandM,
-                FixedThresholdM = validShared == 0 ? options.NoiseBandM : (double?)null,
+                FixedThresholdM = fixedThresholdM,
                 MaxStableSlopeDeg = options.MaxStableSlopeDeg,
                 StableBorderMarginM = options.StableBorderMarginM,
-                VegBuildingThresholdM = options.VegBuildingThresholdM
+                VegBuildingThresholdM = options.VegBuildingThresholdM,
+                PassMaxP95AbsM = options.RadarPassMaxP95AbsM,
+                PartialMaxP95AbsM = options.RadarPartialMaxP95AbsM,
+                PassMaxAbsMedianM = options.RadarPassMaxAbsMedianM,
+                PassMinShareWithinNoise = options.RadarPassMinShareWithinNoise
             };
-            var radar = SurfaceChangeRadar.Compare(
-                e0, e2, x0, y0, options.WidthM, options.HeightM, cellM,
-                options: radarOpts,
-                aboveGroundMask: aboveGroundMask,
-                excludeFromStableMask: excludeFromStableMask);
+            double? initialFixed = options.RadarFixedThresholdM ?? (validShared == 0 ? options.NoiseBandM : (double?)null);
+            SurfaceChangeRadarResult radar;
+            try
+            {
+                radar = SurfaceChangeRadar.Compare(
+                    e0, e2, x0, y0, options.WidthM, options.HeightM, cellM,
+                    options: BuildRadarOpts(initialFixed),
+                    aboveGroundMask: aboveGroundMask,
+                    excludeFromStableMask: excludeFromStableMask);
+            }
+            catch (InvalidOperationException ex) when (initialFixed == null && ex.Message.Contains("0 valid cells", StringComparison.Ordinal))
+            {
+                // Finite domain with no qualifying stable-ground cells (e.g. narrow window or steep uniform slope):
+                // fall back to NoiseBandM so radar reports honest NotEvaluated / StableCount=0 instead of crashing.
+                radar = SurfaceChangeRadar.Compare(
+                    e0, e2, x0, y0, options.WidthM, options.HeightM, cellM,
+                    options: BuildRadarOpts(options.NoiseBandM),
+                    aboveGroundMask: aboveGroundMask,
+                    excludeFromStableMask: excludeFromStableMask);
+            }
             double radarMs = sw.Elapsed.TotalMilliseconds;
 
             // Mass haul work from design cut/fill grid
@@ -526,7 +569,7 @@ namespace LigniteDesktop
             var haul = MassHaulBalance.FromCutFillGrid(designGrid, groupCells: groupCells, bulkingFactor: options.BulkingFactor);
             double haulMs = sw.Elapsed.TotalMilliseconds;
 
-            // Exact-dig fallback accounting (either supplied health log or CLI/caller counts)
+            // Exact-dig fallback accounting (either supplied health log or CLI/caller counts, never mixed)
             int digTotal = options.ExactDigTotalCuts;
             int digFallbacks = options.ExactDigFallbacks;
             string digSource = options.ExactDigSource;
@@ -538,12 +581,9 @@ namespace LigniteDesktop
                 hClean = hs.Clean;
                 hRefused = hs.Refused;
                 hNotClean = hs.NotClean;
-                if (digTotal == 0 && digFallbacks == 0)
-                {
-                    digTotal = hs.Calls;
-                    digFallbacks = hs.Refused + hs.NotClean;
-                    digSource = "health-log";
-                }
+                digTotal = hs.Calls;
+                digFallbacks = hs.Refused + hs.NotClean;
+                digSource = "health-log";
             }
 
             double totalMs = swTotal.Elapsed.TotalMilliseconds;
@@ -759,10 +799,34 @@ namespace LigniteDesktop
                 throw new ArgumentOutOfRangeException(nameof(o.NoiseBandM));
             if (!double.IsFinite(o.BulkingFactor) || !(o.BulkingFactor > 0.0))
                 throw new ArgumentOutOfRangeException(nameof(o.BulkingFactor));
-            if (o.MaxCells <= 0)
-                throw new ArgumentOutOfRangeException(nameof(o.MaxCells));
-            if (o.ExactDigTotalCuts < 0 || o.ExactDigFallbacks < 0)
-                throw new ArgumentOutOfRangeException(nameof(o.ExactDigFallbacks));
+            if (o.MaxHaulZonesPerSide < 2)
+                throw new ArgumentOutOfRangeException(nameof(o.MaxHaulZonesPerSide));
+            if (o.HausdorffMaxGridSide < 2)
+                throw new ArgumentOutOfRangeException(nameof(o.HausdorffMaxGridSide));
+            if (!double.IsFinite(o.HausdorffToleranceM) || !(o.HausdorffToleranceM > 0.0))
+                throw new ArgumentOutOfRangeException(nameof(o.HausdorffToleranceM));
+            if (o.HausdorffMaxSubdivisions <= 0)
+                throw new ArgumentOutOfRangeException(nameof(o.HausdorffMaxSubdivisions));
+            if (!double.IsFinite(o.MaxStableSlopeDeg) || o.MaxStableSlopeDeg < 0.0 || o.MaxStableSlopeDeg >= 90.0)
+                throw new ArgumentOutOfRangeException(nameof(o.MaxStableSlopeDeg));
+            if (!double.IsFinite(o.StableBorderMarginM) || o.StableBorderMarginM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(o.StableBorderMarginM));
+            if (!double.IsFinite(o.VegBuildingThresholdM) || o.VegBuildingThresholdM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(o.VegBuildingThresholdM));
+            if (o.RadarFixedThresholdM.HasValue && (!double.IsFinite(o.RadarFixedThresholdM.Value) || o.RadarFixedThresholdM.Value < 0.0))
+                throw new ArgumentOutOfRangeException(nameof(o.RadarFixedThresholdM));
+            if (!double.IsFinite(o.RadarPassMaxP95AbsM) || o.RadarPassMaxP95AbsM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(o.RadarPassMaxP95AbsM));
+            if (!double.IsFinite(o.RadarPartialMaxP95AbsM) || o.RadarPartialMaxP95AbsM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(o.RadarPartialMaxP95AbsM));
+            if (!double.IsFinite(o.RadarPassMaxAbsMedianM) || o.RadarPassMaxAbsMedianM < 0.0)
+                throw new ArgumentOutOfRangeException(nameof(o.RadarPassMaxAbsMedianM));
+            if (!double.IsFinite(o.RadarPassMinShareWithinNoise) || o.RadarPassMinShareWithinNoise < 0.0 || o.RadarPassMinShareWithinNoise > 1.0)
+                throw new ArgumentOutOfRangeException(nameof(o.RadarPassMinShareWithinNoise));
+            if (o.MaxCells <= 0 || o.MaxCells > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(o.MaxCells), "MaxCells must be in [1, int.MaxValue].");
+            if (o.ExactDigTotalCuts < 0 || o.ExactDigFallbacks < 0 || o.ExactDigFallbacks > o.ExactDigTotalCuts)
+                throw new ArgumentOutOfRangeException(nameof(o.ExactDigFallbacks), "ExactDigFallbacks must be in [0, ExactDigTotalCuts].");
         }
 
         static bool CheckNonCircularity(DesignSurface design, bool require)
@@ -782,14 +846,20 @@ namespace LigniteDesktop
             return !bad;
         }
 
-        static int ComputeCellCount(double spanM, double cellM)
+        static int ComputeCellCount(double spanM, double cellM, long maxCells)
         {
             double q = spanM / cellM;
+            if (!double.IsFinite(q) || q < 1.0)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Domain span ({spanM}) must be at least one finite cell ({cellM}).");
+            if (q > maxCells + 1.0)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Dimension {spanM} / {cellM} exceeds MaxCells ({maxCells}).");
             double rounded = Math.Round(q);
             long n = Math.Abs(q - rounded) <= 1e-9 * Math.Max(1.0, Math.Abs(rounded))
                 ? (long)rounded
                 : (long)Math.Floor(q);
-            return checked((int)Math.Max(1L, n));
+            if (n < 1L || n > maxCells)
+                throw new ArgumentOutOfRangeException(nameof(cellM), $"Computed cell count {n} is outside [1, {maxCells}].");
+            return (int)n;
         }
 
         static int ChooseGroupCells(int nx, int ny, int maxPerSide)
@@ -878,6 +948,7 @@ namespace LigniteDesktop
     /// <summary> Minimal reader for packed 1000×1000 float32 <c>.f32</c> epoch tiles (<c>{prefix}_{eKm}_{nKm}.f32</c>). </summary>
     public sealed class EvalTileRaster
     {
+        public const int MaxTiles = 10_000;
         readonly float[][] _tiles;
         readonly int _nx, _ny;
         public int LoadedTiles { get; }
@@ -886,11 +957,17 @@ namespace LigniteDesktop
         {
             if (string.IsNullOrWhiteSpace(dir)) throw new ArgumentException("Epoch directory is empty.", nameof(dir));
             if (string.IsNullOrWhiteSpace(prefix)) throw new ArgumentException("Tile prefix is empty.", nameof(prefix));
-            if (nx < 1 || ny < 1) throw new ArgumentOutOfRangeException(nameof(nx));
+            if (prefix.Contains("..", StringComparison.Ordinal)
+                || prefix.IndexOfAny(new[] { '/', '\\', '\0' }) >= 0
+                || Path.IsPathRooted(prefix)
+                || !string.Equals(Path.GetFileName(prefix), prefix, StringComparison.Ordinal))
+                throw new ArgumentException($"Invalid tile prefix '{prefix}'. Must be a single filename segment without path separators or '..'.", nameof(prefix));
+            if (nx < 1 || ny < 1 || (long)nx * ny > MaxTiles)
+                throw new ArgumentOutOfRangeException(nameof(nx), $"Tile grid {nx}×{ny} is outside [1, {MaxTiles}].");
 
             _nx = nx;
             _ny = ny;
-            _tiles = new float[checked(nx * ny)][];
+            _tiles = new float[nx * ny][];
             int n = DgmTileStore.TileSize;
             int expectedBytes = checked(4 * n * n);
             int loaded = 0;
@@ -899,7 +976,7 @@ namespace LigniteDesktop
             {
                 for (int tx = 0; tx < nx; ++tx)
                 {
-                    string path = Path.Combine(dir, $"{prefix}_{e0Km + tx}_{n0Km + ty}.f32");
+                    string path = Path.Combine(dir, $"{prefix}_{checked(e0Km + tx)}_{checked(n0Km + ty)}.f32");
                     if (!File.Exists(path)) continue;
                     var fi = new FileInfo(path);
                     if (fi.Length != expectedBytes)
@@ -916,10 +993,15 @@ namespace LigniteDesktop
 
         public double Sample(double x, double y)
         {
-            int gx = (int)Math.Floor(x);
-            int gy = (int)Math.Floor(y);
+            if (!double.IsFinite(x) || !double.IsFinite(y)) return double.NaN;
+            double fx = Math.Floor(x);
+            double fy = Math.Floor(y);
             int n = DgmTileStore.TileSize;
-            if (gx < 0 || gy < 0 || gx >= _nx * n || gy >= _ny * n) return double.NaN;
+            long maxX = checked((long)_nx * n);
+            long maxY = checked((long)_ny * n);
+            if (fx < 0.0 || fy < 0.0 || fx >= maxX || fy >= maxY) return double.NaN;
+            int gx = (int)fx;
+            int gy = (int)fy;
             int tx = gx / n, ty = gy / n;
             var t = _tiles[ty * _nx + tx];
             return t == null ? double.NaN : t[(n - 1 - (gy - ty * n)) * n + (gx - tx * n)];
