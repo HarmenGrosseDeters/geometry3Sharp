@@ -50,6 +50,9 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `slope` | Certified cut/fill slope design from GeoJSON toes to a terrain TIN | `TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec` | [2D & Terrain](docs/2d-and-terrain.md#slope-design-input-slope) |
 | `cell_volumes` | Cut/fill volumes per regular XY lattice cell (and elevation band, `--bands`) between two terrains | `TerrainCellVolumes` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
 | `tpms` | Certified TPMS lattices (gyroid, Schwarz, Neovius, I-WP, Lidinoid) | `TpmsLattice` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
+| `deform` | Handle-based deformation (`arap` or `biharmonic`) | `ArapMeshDeformer`, `BiharmonicMeshDeformer` | [Mesh](docs/mesh-commands.md) |
+| `smooth` | Iterative surface smoothing (`uniform`, `cotan`, `mean_value`) | `MeshIterativeSmooth` | [Mesh](docs/mesh-commands.md) |
+| `svg_export` | Export 2D GeoJSON polygons/polylines to SVG | `SVGWriter` | [2D & Terrain](docs/2d-and-terrain.md) |
 
 ---
 
