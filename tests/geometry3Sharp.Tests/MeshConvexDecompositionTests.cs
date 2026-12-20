@@ -1488,6 +1488,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5, MeshConvexDecomposition.SignedVolume(pos[0]), 12);
         }
 
+        [Theory]
+        [InlineData(63, true)]  // the first searched plane is attempt 64 of the split: still allowed
+        [InlineData(64, false)] // 64 non-splitting planes use up the per-split cap before the searched planes
+        public void Compute_PerSplitAttemptCapExhausted_ReturnsCutFailed(int misses, bool expectSuccess)
+        {
+            // Review of #3091: end-to-end through Compute(). An internal hook puts `misses` planes that miss the piece
+            // (one exact-cut attempt each) in front of the searched planes of every split.
+            DMesh3 l = BuildLBracket();
+            int splits = 0;
+            var d = new MeshConvexDecomposition(l) {
+                ConcavityThreshold = 0.01,
+                MctsIterations = 40,
+                RankedPlanesTestHook = ranked => {
+                    splits++;
+                    var r = new List<MeshConvexDecomposition.CuttingPlane>();
+                    for (int k = 0; k < misses; ++k)
+                        r.Add(new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 1000.0 + k, 0.1));
+                    r.AddRange(ranked);
+                    return r;
+                }
+            };
+            bool ok = d.Compute();
+            Assert.True(splits >= 1);
+            if (expectSuccess) {
+                Assert.True(ok, d.Error);
+                Assert.Equal(ConvexDecompositionStatus.Success, d.Status);
+                Assert.Equal(2, d.Pieces.Count);
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(l, d, 0.01 * d.ReferenceScale);
+            } else {
+                Assert.False(ok);
+                Assert.Equal(ConvexDecompositionStatus.CutFailed, d.Status);
+                Assert.Contains("per-split exact-cut attempt cap (64)", d.Error);
+                Assert.Equal(1, splits);
+            }
+        }
+
         [Fact]
         public void NonFiniteOrOverThresholdLeafConcavity_ReturnsBudgetExceeded_NeverSuccess()
         {

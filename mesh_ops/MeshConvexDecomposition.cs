@@ -19,13 +19,16 @@ namespace gs
         /// <summary>Input mesh is not a clean closed manifold solid (<see cref="MeshRobustRepair.NotCleanReason"/> is non-empty); no auto-repair is performed.</summary>
         NotCleanInput = 3,
         /// <summary>
-        /// Exact plane cutting failed on all candidate planes, caller-frame cleanliness/convexity verification failed,
+        /// Exact plane cutting failed on all candidate planes (including a split that used up its cap of 64 exact-cut attempts
+        /// across the ranked planes and their offset nudges), caller-frame cleanliness/convexity verification failed,
         /// or interior hull overlap remained under <see cref="MeshConvexDecomposition.PreventHullOverlap"/> (including overlap introduced by <see cref="MeshConvexDecomposition.MaxVerticesPerHull"/>).
         /// On caller-frame verification or overlap failures, best-effort <see cref="MeshConvexDecomposition.Pieces"/> remain populated.
         /// </summary>
         CutFailed = 4,
         /// <summary>
-        /// <see cref="MeshConvexDecomposition.MaxHulls"/> or <see cref="MeshConvexDecomposition.MaxDepth"/> prevented reaching the target concavity on all pieces.
+        /// <see cref="MeshConvexDecomposition.MaxHulls"/>, <see cref="MeshConvexDecomposition.MaxDepth"/> or <see cref="MeshConvexDecomposition.MaxVerticesPerHull"/>
+        /// prevented reaching the target concavity on all pieces, or the final concavity guard found a non-finite
+        /// <see cref="MeshConvexDecomposition.MaxConcavity"/> or one above the threshold.
         /// Best-effort clean convex <see cref="MeshConvexDecomposition.Pieces"/> are still populated.
         /// </summary>
         BudgetExceeded = 5,
@@ -231,6 +234,10 @@ namespace gs
         // Internal test hook (default null; zero effect on production behavior): replaces a final leaf's work-frame
         // concavity before the caller-frame output pass, so tests can reach the non-finite MaxConcavity status guard.
         internal Func<double, double> LeafConcavityTestHook;
+
+        // Internal test hook (default null; zero effect on production behavior): replaces the ranked cutting planes of a
+        // split before the exact cut, so tests can drive the per-split exact-cut attempt cap end to end through Compute().
+        internal Func<List<CuttingPlane>, List<CuttingPlane>> RankedPlanesTestHook;
 
         bool IsCancelled()
         {
@@ -505,6 +512,8 @@ namespace gs
                     searchMs += swS.ElapsedMilliseconds;
                     if (searchCancel || IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                    if (RankedPlanesTestHook != null)
+                        ranked = RankedPlanesTestHook(ranked);
                     if (ranked.Count == 0)
                         return Fail(ConvexDecompositionStatus.CutFailed, "no valid cutting plane found for non-convex piece");
 
