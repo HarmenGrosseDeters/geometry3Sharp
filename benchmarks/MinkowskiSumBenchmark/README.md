@@ -19,7 +19,7 @@ dotnet run -c Release --project benchmarks/MinkowskiSumBenchmark -- --dir <thing
 - `--repair-open`: optional separate stratum repairing open/inverted inputs via `MeshRobustRepair` before running.
 - `--pow2-checks <N>`: number of closed models verified bit-for-bit under `2^-10` and `2^10` scaling (default `3`).
 - `--canaries-only`: run only the procedural canaries (`cube+cube`, `lshape+cube`, `icosphere320+cube`, `sphere300+ico12`, `sphere300+cube`).
-- Note: the benchmark sets `MaxPatchHulls = 20000` (above the library default `4096`) to measure the curved-mesh scaling knee beyond the default budget cap.
+- Note: the benchmark sets `MaxPatchHulls = 20000` (above the library default `3000`, lowered from `4096` because `3,528` curved patches on `129918.stl` took `19.97 s`) to measure the curved-mesh scaling knee beyond the default budget cap.
 
 ## Results (measured 2026-12-18, Release, `net10.0`, local Thingi10K STLs)
 
@@ -113,5 +113,5 @@ Command: `dotnet run --project benchmarks/MinkowskiSumBenchmark/MinkowskiSumBenc
 | `852088.stl` | 5434 | 5251 | `Success` | 30453 (95/4282/25727) | 7352 | clean | `1.42E-14` | 0/60 |
 | `1601406.stl` | 14802 | 14507 | `Cancelled` | 90052 (194/16702/0) | 0 | - | `0.00E+00` | 0/0 |
 
-The `20 s` knee sits near `~3,500` curved patches (`129918.stl`: `3,528/3,536` patches in `19.97 s`). Default `MaxPatchHulls = 4096` rejects `852088.stl` and `1601406.stl` immediately with `BudgetExceeded`.
+The `20 s` knee sits near `~3,500` curved patches (`129918.stl`: `3,528/3,536` patches in `19.97 s`). Default `MaxPatchHulls = 3000` (lowered from `4096`) rejects `129918.stl`, `852088.stl`, and `1601406.stl` immediately with `BudgetExceeded` to keep default calls below `~20 s`.
 

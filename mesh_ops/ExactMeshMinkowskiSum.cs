@@ -100,8 +100,8 @@ namespace g3
         public int SingleArrangementPatchLimit = 32;
         /// <summary>Maximum exact vertex-sum pairs evaluated on a single convex hull (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded).</summary>
         public int MaxConvexPointPairs = 2000000;
-        /// <summary>Maximum coplanar convex patches allowed in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded).</summary>
-        public int MaxPatchHulls = 4096;
+        /// <summary>Maximum coplanar convex patches allowed in <see cref="ExecutionPaths.BoundaryPatchSweep"/> (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded). Defaults to 3000 because 3,528 curved patches (<c>129918.stl</c>) took 19.97 s.</summary>
+        public int MaxPatchHulls = 3000;
         /// <summary>Optional arrangement piece cap forwarded to <see cref="ExactMeshBoolean.MaxPieces"/> (<c>0</c> = unlimited).</summary>
         public long MaxArrangementPieces = 0;
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>

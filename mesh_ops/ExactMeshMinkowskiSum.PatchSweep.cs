@@ -175,9 +175,9 @@ namespace g3
 
             // Pre-rounding exact rational volume from CertificateAssembled + ResultExactVertices.
             if (rootOp.CertificateAssembled == null || rootOp.ResultExactVertices == null)
-                throw new InvalidOperationException("ExactMeshBoolean did not retain CertificateAssembled / ResultExactVertices");
+                return fail(MinkowskiStatus.InvalidInput, "root union did not retain pre-rounding exact certificate");
             if (rootOp.CertificateAssembled.MaxVertexID > rootOp.ResultExactVertices.Length)
-                throw new InvalidOperationException("CertificateAssembled vertex ID exceeds ResultExactVertices length");
+                return fail(MinkowskiStatus.InvalidInput, "pre-rounding certificate vertex ID exceeds exact vertex table");
 
             HasSingleExactVolume = ExactInputsToUnion && unionCalls == 1;
             ExactRational preVol = ComputeExactVolumeFromPoints(rootOp.CertificateAssembled, rootOp.ResultExactVertices);

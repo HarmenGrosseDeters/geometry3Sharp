@@ -923,7 +923,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8, defaults.TreeGroupSize);
             Assert.Equal(32, defaults.SingleArrangementPatchLimit);
             Assert.Equal(2000000, defaults.MaxConvexPointPairs);
-            Assert.Equal(4096, defaults.MaxPatchHulls);
+            Assert.Equal(3000, defaults.MaxPatchHulls);
             Assert.Equal(0L, defaults.MaxArrangementPieces);
             Assert.True(defaults.SafeRounding);
             Assert.False(defaults.StrictRounding);
@@ -1245,6 +1245,72 @@ namespace geometry3Sharp.Tests
             Assert.True(opWide.Compute(), opWide.Error);
             Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, opWide.ExecutionPath);
             Assert.True(opWide.Counts["bigint_orient3d_calls"] > 0);
+        }
+
+        [Fact]
+        public void ReviewMutantKillers_EDCF()
+        {
+            // Mutant E killer (drop candidate.PlaneKeys.Contains(key) in IsExactlyConvex):
+            // Two overlapping boxes [0,2]x[0,2]x[0,1] and [1,3]x[1,3]x[0,1] appended into one DMesh3 without union.
+            // Both have convex 90-degree edges and vol6(A) = 6*(4+4) = 48 == vol6(Hull(A)) = 6*8 = 48,
+            // so ONLY the PlaneKeys boundary check rejects A as non-convex.
+            DMesh3 overlapBoxes = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 2, 1));
+            MeshEditor.Append(overlapBoxes, MakeBox(new Vector3d(1, 1, 0), new Vector3d(3, 3, 1)));
+            DMesh3 toolQuarter = MakeBox(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25));
+            var opE = new ExactMeshMinkowskiSum(overlapBoxes, toolQuarter);
+            Assert.True(opE.Compute(), opE.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, opE.ExecutionPath);
+            // Union xy-area = 2*(9/4)^2 - (5/4)^2 = 137/16; height = 5/4; exact vol = 685/64 = 10.703125
+            // (mutant E takes Path 1 ConvexConvex and yields 765/64 = 11.953125).
+            Assert.Equal(new BigInteger(685), opE.ExactVolumeNumerator);
+            Assert.Equal(new BigInteger(64), opE.ExactVolumeDenominator);
+            AssertCleanWatertightManifold(opE.Result);
+
+            // Mutant D killer (Path 2b totalShift = centerG instead of centerG + centerC):
+            // L-shape + shifted cube [3, 3.25]^3 must land at bounds [3, 5.25] x [3, 5.25] x [3, 4.25].
+            DMesh3 lshape = MakeLShape();
+            DMesh3 shiftedCube = MakeBox(new Vector3d(3, 3, 3), new Vector3d(3.25, 3.25, 3.25));
+            var opD = new ExactMeshMinkowskiSum(lshape, shiftedCube);
+            Assert.True(opD.Compute(), opD.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, opD.ExecutionPath);
+            AxisAlignedBox3d boundsD = opD.Result.CachedBounds;
+            Assert.True((boundsD.Min - new Vector3d(3, 3, 3)).Length <= 1e-12, $"unexpected min {boundsD.Min}");
+            Assert.True((boundsD.Max - new Vector3d(5.25, 5.25, 4.25)).Length <= 1e-12, $"unexpected max {boundsD.Max}");
+            Assert.Equal(new BigInteger(325), opD.ExactVolumeNumerator);
+            Assert.Equal(new BigInteger(64), opD.ExactVolumeDenominator);
+            AssertCleanWatertightManifold(opD.Result);
+
+            // Mutant C killer (drop c.a != c.b orientation check in PrepareOperand):
+            // Unit cube with ONE z=0 triangle flipped keeps every undirected edge degree == 2 (passes OpenInput)
+            // and signed vol6 > 0 (passes v6 <= 0), so only c.a != c.b catches the inconsistent orientation
+            // before dispatch (pairing with lshape also prevents ExactMeshBoolean's root union from masking it).
+            DMesh3 badCube = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
+            Index3i t0 = badCube.GetTriangle(0);
+            badCube.RemoveTriangle(0);
+            badCube.AppendTriangle(t0.a, t0.c, t0.b);
+            var opC = new ExactMeshMinkowskiSum(badCube, MakeLShape());
+            Assert.False(opC.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InconsistentOrientation, opC.Status);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.None, opC.ExecutionPath);
+            Assert.Contains("has inconsistent triangle orientation", opC.Error);
+
+            // Mutant F killer (RoundingVolumeRelativeDifference uses absolute diff instead of diff / |ExactVolume|):
+            // Scale both rotated Path 2b operands by 16 so ExactVolume > 1000 while RoundingVolumeDifference > 0.
+            DMesh3 lScaled = MakeLShape();
+            MeshTransforms.Scale(lScaled, 16.0);
+            DMesh3 lRot = TransformMesh(lScaled, Similarity.Rotated);
+            DMesh3 oScaled = MakeOctahedron(0.2 * 16.0);
+            DMesh3 oRot = TransformMesh(oScaled, Similarity.Rotated);
+            var opF = new ExactMeshMinkowskiSum(lRot, oRot) { UnionMode = ExactMeshMinkowskiSum.UnionModes.SingleArrangement };
+            Assert.True(opF.Compute(), opF.Error);
+            Assert.True(opF.ExactVolume > 1000.0, $"expected large volume, got {opF.ExactVolume}");
+            Assert.True(opF.RoundingVolumeDifference > 0.0, "expected non-zero rounding volume difference");
+            double expectedRel = opF.RoundingVolumeDifference / opF.ExactVolume;
+            Assert.True(Math.Abs(opF.RoundingVolumeRelativeDifference - expectedRel) <= 1e-12 * Math.Max(1e-30, expectedRel),
+                $"rel {opF.RoundingVolumeRelativeDifference} != diff/vol {expectedRel}");
+            Assert.True(opF.RoundingVolumeRelativeDifference < 0.01 * opF.RoundingVolumeDifference,
+                $"rel {opF.RoundingVolumeRelativeDifference} not scaled relative to diff {opF.RoundingVolumeDifference}");
+            AssertCleanWatertightManifold(opF.Result);
         }
     }
 }
