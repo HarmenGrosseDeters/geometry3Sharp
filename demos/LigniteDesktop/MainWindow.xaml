@@ -1,4 +1,4 @@
-﻿<Window x:Class="LigniteDesktop.MainWindow"
+<Window x:Class="LigniteDesktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LigniteDesktop"
@@ -152,10 +152,10 @@
                                 <Button x:Name="LanguageToggleBtn" Content="EN | de" Padding="7,2" Margin="4,0,0,0" FontSize="12" Click="LanguageToggle_Click" />
                             </StackPanel>
                         </Grid>
-                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
+                        <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · Synthetic Geology · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
                         <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="DataCreditText" TextWrapping="Wrap" FontSize="10" Foreground="#64748B"
-                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
+                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Subsurface coal seam, partings, dip, and fault are synthetic geology; planner comparison against 2025 (E2) is not a real-world mine-plan benchmark. Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
                     </StackPanel>
                 </Border>
 
