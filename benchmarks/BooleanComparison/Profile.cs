@@ -236,7 +236,22 @@ static class Profile
                     if (sd == 0 && floorRun != null && floorA != null) {
                         long isect;
                         floorRun.Counts.TryGetValue("intersecting_pairs", out isect);
-                        best["floor"] = FloorProbe.Measure(floorA, floorB, floorRun.Result, isect);
+                        var fl = FloorProbe.Measure(floorA, floorB, floorRun.Result, isect);
+                        // the pair phase without the self-join: the same boolean with both inputs certified (median of 3 runs)
+                        var pairsCert = new List<long>(); var hashCert = new HashSet<string>();
+                        for (int k = 0; k < 3; ++k) {
+                            var bc = run.Value();
+                            bc.ComputeExactVertices = exact; bc.SafeRounding = safe; bc.CountFootprint = footprintCounts;
+                            bc.CertifiedInputs = new[] { true, true };
+                            bool okc = bc.Compute();
+                            long pc; bc.PhaseMilliseconds.TryGetValue("intersections.pairs", out pc);
+                            pairsCert.Add(pc);
+                            hashCert.Add(okc ? Hash(bc.Result) : "-");
+                        }
+                        pairsCert.Sort();
+                        fl["pairs_certified_ms"] = pairsCert[1];
+                        fl["certified_hash_equal"] = hashCert.Count == 1 && hashCert.Contains(Hash(floorRun.Result));
+                        best["floor"] = fl;
                     }
                     if (ab != null) {
                         best["ab"] = ab;

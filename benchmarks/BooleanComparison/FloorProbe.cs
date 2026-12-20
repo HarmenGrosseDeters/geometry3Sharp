@@ -65,8 +65,8 @@ static class FloorProbe
             for (int c = 0; c < 3; ++c) {
                 lo[c] = Math.Min(lo[c], box[6 * k + c]); hi[c] = Math.Max(hi[c], box[6 * k + 3 + c]);
             }
-        var keys = new uint[n];
-        var order = new int[n];
+        // Morton key in the high 32 bits, the position in the low 32 bits; LSD radix sort on the 30 key bits (3 passes of 10 bits)
+        var kv = new ulong[n];
         for (int k = 0; k < n; ++k) {
             uint code = 0;
             for (int c = 0; c < 3; ++c) {
@@ -75,9 +75,19 @@ static class FloorProbe
                 uint q = ext > 0 ? (uint)Math.Min(1023f, (m - lo[c]) / ext * 1023f) : 0;
                 code |= spread(q) << (2 - c);
             }
-            keys[k] = code; order[k] = k;
+            kv[k] = ((ulong)code << 32) | (uint)k;
         }
-        Array.Sort(keys, order);
+        var tmp = new ulong[n];
+        var cnt = new int[1024];
+        for (int shift = 32; shift < 62; shift += 10) {
+            Array.Clear(cnt, 0, 1024);
+            for (int k = 0; k < n; ++k) cnt[(int)(kv[k] >> shift) & 1023]++;
+            for (int i = 0, sum = 0; i < 1024; ++i) { int c = cnt[i]; cnt[i] = sum; sum += c; }
+            for (int k = 0; k < n; ++k) tmp[cnt[(int)(kv[k] >> shift) & 1023]++] = kv[k];
+            var sw = kv; kv = tmp; tmp = sw;
+        }
+        var order = new int[n];
+        for (int k = 0; k < n; ++k) order[k] = (int)(uint)kv[k];
         int buckets = (n + Leaf - 1) / Leaf;
         var leaf = new float[6 * buckets];
         for (int i = 0; i < buckets; ++i) {
@@ -93,8 +103,10 @@ static class FloorProbe
         tree.Levels.Add(leaf);
         // keep the per-triangle boxes in Morton order, after the levels, for the leaf tests
         var sortedBox = new float[6 * n];
-        for (int k = 0; k < n; ++k)
-            Array.Copy(box, 6 * order[k], sortedBox, 6 * k, 6);
+        for (int k = 0; k < n; ++k) {
+            int o = 6 * order[k];
+            for (int c = 0; c < 6; ++c) sortedBox[6 * k + c] = box[o + c];
+        }
         while (tree.Levels[tree.Levels.Count - 1].Length > 6) {
             float[] prev = tree.Levels[tree.Levels.Count - 1];
             int m = prev.Length / 6, up = (m + 1) / 2;
