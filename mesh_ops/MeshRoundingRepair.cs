@@ -629,6 +629,8 @@ namespace g3
         /// (IsThinOrTiny): if the removal would leave nothing of a non-empty mesh, nothing is removed (#985, owner 2026-11-17)
         /// </summary>
         internal bool KeepWhenEmptied;
+        // probe only (issue 2751, lazy KeepWhenEmptied): records that the flag is needed, in the order a lazy evaluation would read it
+        bool mark_keep_read(bool v) { StepMs["keep_read"] = 1; return v; }
         /// <summary> the components kept by KeepWhenEmptied (also counted in ScaleDisparity) </summary>
         internal int KeptWhenEmptied;
 
@@ -7756,7 +7758,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool all_components_doomed(List<int> bad, List<Index2i> pairs)
         {
-            if (RemoveTinyComponents == false || FixedHard || KeepWhenEmptied || bad.Count == 0)
+            if (RemoveTinyComponents == false || FixedHard || bad.Count == 0 || mark_keep_read(KeepWhenEmptied))
                 return false;
             component_labels(Mesh, out int[] compStart, out int[] compTris);
             int numComps = compStart.Length - 1;
@@ -8070,7 +8072,7 @@ namespace g3
             // repair is not clean. Without KeepWhenEmptied a result of thin pieces only goes (the slivers of A - A',
             // owner 2026-11-16). Judged on what the rule before #1216 would remove, so that the result and its verdict are
             // those of before where that rule would have emptied the mesh
-            if (KeepWhenEmptied && before1216.Count > 0 && (DisableFastFlaggedInvertedOnThisThread || before1216Tris + invertedTris >= Mesh.TriangleCount)) {
+            if (before1216.Count > 0 && (DisableFastFlaggedInvertedOnThisThread || before1216Tris + invertedTris >= Mesh.TriangleCount) && mark_keep_read(KeepWhenEmptied)) {
                 var all = new List<int[]>(before1216);
                 if (inverted != null) {
                     oldFlagged = evalFlagged(inverted, before1216);
