@@ -8,8 +8,17 @@ using Xunit;
 
 namespace PrintPrep.Tests;
 
-public sealed class ThinDiagnosticsTests
+public sealed class ThinDiagnosticsTests : IClassFixture<ThinDiagnosticsTests.BaseRun>
 {
+    /// <summary>Shared work: the unscaled stage 2 run (with the JIT warm-up) happens once, outside the timing of the test cases.</summary>
+    public sealed class BaseRun
+    {
+        public Stage2Record Record { get; } = Stage2Runner.RunMesh("slab4", "unit", Slab(4.0), Cfg(), 1);
+    }
+
+    private readonly BaseRun baseRun;
+    public ThinDiagnosticsTests(BaseRun baseRun) { this.baseRun = baseRun; }
+
     [Theory]
     [InlineData(100.0, 1.0)]   // plate: r = 1 (known), t = 0.02 * diagonal = 2.8 > r: thin
     [InlineData(0.0, 50.0)]    // cube 100: r = 50
@@ -107,20 +116,17 @@ public sealed class ThinDiagnosticsTests
         Assert.Equal(CheckStatus.Fail, Stage2Runner.ClassifyWallCheck(false, false));
     }
 
-    private static readonly Lazy<Stage2Record> Slab5Base = new(() => Stage2Runner.RunMesh("slab5", "unit", Slab(5.0), Cfg(), 1));
-
-    // Slow: the whole stage 2 chain on one scaled input (wall, extrusion width, infill and text derive from the diagonal inside RunMesh), about 7-10 s
+    // The whole stage 2 chain on one scaled input (wall, extrusion width, infill and text derive from the diagonal inside RunMesh), about 3 s
     [Theory]
-    [Trait("Category", "Slow")]
     [InlineData(-3)]
     [InlineData(4)]
     [InlineData(10)]
     public void Stage2_PowerOfTwoScaledInput_GivesTheSameWallFractionAndCounts(int k)
     {
         // 2^k frames (CLAUDE.md invariance rule): the wall is derived from the input, so an absolute length inside RunMesh would show here
-        Stage2Record r0 = Slab5Base.Value;
+        Stage2Record r0 = baseRun.Record;
         double s = Math.Pow(2, k);
-        DMesh3 m = Slab(5.0);
+        DMesh3 m = Slab(4.0);
         foreach (int vid in m.VertexIndices()) m.SetVertex(vid, m.GetVertex(vid) * s);
         Stage2Record rk = Stage2Runner.RunMesh("slab5k", "unit", m, Cfg(), 1);
         Assert.Equal(r0.Overall, rk.Overall);
@@ -134,12 +140,12 @@ public sealed class ThinDiagnosticsTests
     [Fact]
     public void HollowWithFallback_PowerOfTwoScales_GiveTheSameFractionAndBitIdenticalShell()
     {
-        DMesh3 baseSlab = Slab(5.0);
+        DMesh3 baseSlab = Slab(4.0);
         double t0 = 0.02 * baseSlab.CachedBounds.DiagonalLength;
         var r0 = Stage2Runner.HollowWithFallback(baseSlab, t0, Cfg(), () => false, out double used0);
         Assert.True(used0 < t0);
         double s = 16;
-        DMesh3 m = Slab(5.0);
+        DMesh3 m = Slab(4.0);
         foreach (int vid in m.VertexIndices()) m.SetVertex(vid, m.GetVertex(vid) * s);
         var rk = Stage2Runner.HollowWithFallback(m, t0 * s, Cfg(), () => false, out double usedK);
         Assert.Equal(used0 * s, usedK);
@@ -159,13 +165,12 @@ public sealed class ThinDiagnosticsTests
         Assert.Equal(CheckStatus.Fail, Stage2Runner.Decide(failed, null, System.Diagnostics.Stopwatch.StartNew()).Overall);
     }
 
-    // Slow: the whole stage 2 chain (hollow, two exact booleans, reducer, toolpath, wall check) on one input takes about 10 s (JIT included)
+    // The whole stage 2 chain (hollow, two exact booleans, reducer, toolpath, wall check) on one input, about 3 s
     [Fact]
-    [Trait("Category", "Slow")]
     public void Stage2_SlabWithRoomForReducedWall_EndsAsPassReducedWall()
     {
-        // 100 x 100 x 5: r = 2.5 < t = 2.83, so a fraction of the wall fits: every stage passes, the overall status says the wall was reduced
-        var rec = Stage2Runner.RunMesh("slab5", "unit", Slab(5.0), Cfg(), 3);
+        // 100 x 100 x 4: r = 2 < t = 2.83, so a fraction of the wall fits: every stage passes, the overall status says the wall was reduced
+        var rec = Stage2Runner.RunMesh("slab5", "unit", Slab(4.0), Cfg(), 3);
         Assert.Equal(CheckStatus.PassReducedWall, rec.Overall);
         Assert.InRange(rec.HollowWallUsedOverRequested!.Value, 0.25, 0.8);
         Assert.Equal(CheckStatus.Pass, rec.DrainStatus);
