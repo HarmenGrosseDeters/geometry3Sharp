@@ -219,3 +219,17 @@ g3cli point_cloud scan.ply surface.stl --orient-normals
 - **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `input_points`, `surface_status`, `mesh`, `warnings`.
 - **Errors:** returns `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
+
+---
+
+## `svg_export`
+
+Exports 2D GeoJSON geometry (`FeatureCollection`, `Feature`, `Polygon`, `MultiPolygon`, `LineString`, `MultiLineString`) to an SVG file via `g3.SVGWriter`.
+
+```bash
+g3cli svg_export shapes.geojson shapes.svg --stroke-width 1.5 --stroke-color steelblue --fill-color "#e0f0ff"
+```
+
+- **Flags:** `input` (GeoJSON file path), `output` (`.svg` path), `--stroke-width` (default `1.0`, finite `>= 0`), `--stroke-color` (default `black`), `--fill-color` (default `none`). Color values are validated against a conservative allowlist (CSS color names, `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`, or `rgb()`/`rgba()`) to prevent SVG attribute injection.
+- **JSON fields:** `input`, `output`, `polygons`, `segments`, `warnings`.
+- **Errors:** returns `unknown_format` if output lacks `.svg`, `invalid_arguments` on invalid color or stroke width, `read_error` on invalid GeoJSON, or `empty_mesh` if no supported geometry is found.
