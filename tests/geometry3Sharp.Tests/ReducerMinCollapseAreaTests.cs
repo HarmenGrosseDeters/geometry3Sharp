@@ -82,9 +82,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Default_IsTheDegenerateAreaOfNotCleanReason()
+        public void Default_IsAutomatic()
         {
-            Assert.Equal(1e-12, new Reducer(new DMesh3()).MinCollapseTriangleAreaRelative);
+            Assert.True(double.IsNaN(new Reducer(new DMesh3()).MinCollapseTriangleAreaRelative));
+        }
+
+        [Fact]
+        public void Automatic_IsTheFloorWithSelfIntersectionPrevention_AndOffWithout()
+        {
+            DMesh3 input = Fixture(); int target = (input.TriangleCount * 3 / 4) & ~1;
+            foreach (bool psi in new[] { true, false }) {
+                var auto = new DMesh3(input); var floor = new DMesh3(input); var off = new DMesh3(input);
+                new Reducer(auto) { PreventSelfIntersections = psi, MinCollapseTriangleQuality = 0.05 }.ReduceToTriangleCount(target);
+                new Reducer(floor) { PreventSelfIntersections = psi, MinCollapseTriangleQuality = 0.05, MinCollapseTriangleAreaRelative = 1e-12 }.ReduceToTriangleCount(target);
+                new Reducer(off) { PreventSelfIntersections = psi, MinCollapseTriangleQuality = 0.05, MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(target);
+                Assert.Equal("", Invariance.Difference(auto, psi ? floor : off));
+                Assert.NotEqual("", Invariance.Difference(floor, off));   // (the fixture does change with the floor, so the two reductions differ)
+            }
         }
 
         [Fact]

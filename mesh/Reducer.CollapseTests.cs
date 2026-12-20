@@ -17,7 +17,9 @@ namespace g3
         void ensure_min_collapse_area()
         {
             MinCollapseTriangleArea = 0;
-            if (!(MinCollapseTriangleAreaRelative > 0))
+            // (NaN, the default: 1e-12 with PreventSelfIntersections, off without it)
+            double rel = double.IsNaN(MinCollapseTriangleAreaRelative) ? (PreventSelfIntersections ? 1e-12 : 0) : MinCollapseTriangleAreaRelative;
+            if (!(rel > 0))
                 return;
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             foreach (int tid in mesh.TriangleIndices()) {
@@ -28,7 +30,7 @@ namespace g3
                 return;
             double d2 = (box.Max - box.Min).LengthSquared;
             if (d2 > 0 && !double.IsInfinity(d2))
-                MinCollapseTriangleArea = MinCollapseTriangleAreaRelative * d2;
+                MinCollapseTriangleArea = rel * d2;
         }
 
         void ensure_reference_normals()
