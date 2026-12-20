@@ -66,7 +66,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (merged `#3088`); PR 2 rotation linked below |
-| [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) | Draft/gated PR 2 6-DOF rigid rotation design note: `OuterBound` vs `ChordApprox`, Theorem A (3-tet identity), Theorem B (inflated `ConvexHull3` outer bound + screw axial lag + `FromCurve` Taylor bound), halving measurements, Opus cross-check checklist |
+| [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) | Draft/gated PR 2 6-DOF rigid rotation note (R1–R8 fixed): `OuterBound` vs `ChordApprox`, Theorem A (no miss bound), Theorem B (directed outward rounding, `η`, time-matched screw & Bagger full-wheel Taylor bounds), cost estimate, reproducible checks |
+| [swept_volume_rotation_checks.py](swept_volume_rotation_checks.py) | Stdlib-only Python script reproducing all exact/numerical numbers in `SWEPT_VOLUME_ROTATION.md` (Theorem A balance, R1 slanted edge, R2 screw bound, R3 `50k` quaternion rounding check, R7 Bagger 288 full wheel, §5 twist/sector tables) |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 
 ---
