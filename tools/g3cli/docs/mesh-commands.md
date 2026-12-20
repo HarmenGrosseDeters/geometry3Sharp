@@ -390,7 +390,7 @@ g3cli remesh_quality input.stl improved.stl --relative-deviation 0.005 --crease-
 ```
 
 - **Flags:** `input`, `output`, `--reference` (optional reference mesh; defaults to input), `--relative-deviation` (default `0.005`, fraction of reference diagonal, in `(0, 1]`), `--crease-angle` (default `30.0`, in `[0, 180]`), `--self-intersections`, `--binary`.
-- **JSON fields:** `input`, `output`, `quality_status`, `min_angle_before`, `min_angle_after`, `within_band`, `max_deviation`, `mesh`, `warnings`.
+- **JSON fields:** `input`, `output`, `quality_status`, `min_angle_before`, `min_angle_after`, `within_band`, `max_deviation`, `mesh`, `warnings` (includes warnings when `quality_status` is `unchanged` or `within_band` is `false`).
 - **Errors:** returns `operation_failed` with `quality_status` when the status is neither `improved` nor `unchanged`.
 
 ---
