@@ -38,14 +38,23 @@ class Plan(unittest.TestCase):
     def test_max_tris_is_respected(self):
         self.assertTrue(all(c["tris"] <= 500 for c in self.cases(max_tris=500)))
 
+    def test_sample_csv_strata_and_doublesided(self):
+        with tempfile.TemporaryDirectory() as d:
+            sc = os.path.join(d, "s.csv")
+            with open(sc, "w") as f:
+                f.write("file_id,path,stratum\n10,raw_meshes/10.stl,clean\n20,raw_meshes/20.stl,open_or_nonmanifold\n20,raw_meshes/20.stl,open_or_nonmanifold\n30,raw_meshes/30.stl,open_or_nonmanifold\n")
+            cs = self.cases(count=2, sample_csv=sc, strata=["open_or_nonmanifold"], modes=["DoubleSided"], fractions=["0.01"])
+            self.assertEqual([c["id"] for c in cs], ["20", "30"])
+            self.assertTrue(all(c["mode"] == "DoubleSided" and c["stratum"] == "open_or_nonmanifold" for c in cs))
+
 class Summary(unittest.TestCase):
     def test_classes_and_rates(self):
         rows = [
-            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10},
-            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "oracle-fail", "status": "Success", "ms": 20, "oracle": "3 violations at 0.91d"},
-            {"case": "3-Outward-0.02", "id": "3", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "refused", "status": "Failed", "ms": 30, "error": "thin blade 12"},
+            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "canonical": True, "variant": "master", "perm": 0},
+            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "oracle-fail", "status": "Success", "ms": 25000, "oracle": "3 violations at 0.91d", "canonical": True, "variant": "master", "perm": 0},
+            {"case": "3-Outward-0.02", "id": "3", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "refused", "status": "Failed", "ms": 30, "error": "thin blade 12", "canonical": False, "variant": "master", "perm": 0},
             {"case": "4-Outward-0.02", "id": "4", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "timeout"},
-            {"case": "5-Outward-0.02", "id": "5", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "empty", "status": "Empty", "ms": 1},
+            {"case": "5-Outward-0.02", "id": "5", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "empty", "status": "Empty", "ms": 1, "canonical": True, "variant": "master", "perm": 0},
         ]
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "o.jsonl")
@@ -57,6 +66,8 @@ class Summary(unittest.TestCase):
         s = out.getvalue()
         self.assertIn("(5 cases, 5 models)", s)
         self.assertIn("| Outward | 0.02 | 5 | 1 | 1 | 1 | 1 | 1 | 25.0 | 25.0 | 25.0 |", s)    # rates over the 4 cases that are not empty
+        self.assertIn("| Outward | 0.02 | 75.0 | 2 | 25000 | 3 | 1 | 1 |", s)                   # non-refused 3/4, >=20s=2 (25000 + timeout), max=25000, canonical counts
+        self.assertIn("### Cases >= 20 s", s)
         self.assertIn("oracle-fail / Success / # violations at #d", s)                           # numbers are masked: classes group
         self.assertEqual(s.count("| 1 | 100 |"), 0)                                              # an ok case is not listed
 
@@ -75,6 +86,39 @@ class Summary(unittest.TestCase):
         self.assertIn("| B | 3 | 2 | 1 | 33.3 |", s)
         self.assertIn("| master | 3 | 1 | 2 | 66.7 |", s)
         self.assertIn("| 1 | Outward | 0.02 | 1/3 | 2/3 |", s)        # B, master (columns sorted by name)
+
+    def test_repair_failed_counted_as_refused(self):
+        rows = [
+            {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "canonical": True, "variant": "master", "perm": 0},
+            {"case": "2-Outward-0.02", "id": "2", "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "repair-failed", "rep_repair_ms": 22000, "error": "repair failed", "canonical": True, "variant": "master", "perm": 0},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "o.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("| Outward | 0.02 | 2 | 1 | 0 | 0 | 1 | 0 | 0.0 | 50.0 | 0.0 |", s)
+        self.assertIn("| Outward | 0.02 | 50.0 | 1 | 10 | 2 | 0 | 0 |", s)
+        self.assertNotIn("unknown verdict", s)
+        self.assertIn("| 2 | 100 | Outward | 0.02 | repair-failed |  | 22000 |", s)
+
+    def test_extra_bare_flag_parses(self):
+        seen = []
+        orig_run = t.run
+        orig_argv = sys.argv
+        try:
+            t.run = lambda cases, d, out, timeout, tool, extra_args=(): seen.append(list(extra_args))
+            sys.argv = ["thingi_offset.py", "run", "c.jsonl", "d", "o.jsonl", "--extra=--repair-first"]
+            t.main()
+            sys.argv = ["thingi_offset.py", "run", "c.jsonl", "d", "o.jsonl", "--extra="]
+            t.main()
+        finally:
+            t.run = orig_run
+            sys.argv = orig_argv
+        self.assertEqual(seen, [["--repair-first"], []])
 
 class Log(unittest.TestCase):
     def test_rows_are_read_from_a_job_log(self):
