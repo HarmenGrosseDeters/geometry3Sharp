@@ -792,6 +792,27 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
 
+        [Theory]
+        [InlineData("meshio-vtk42")]
+        [InlineData("meshio-vtk51")]
+        public void MutatedRealWorldVtkFiles_ReadSafely(string variant)
+        {
+            string text = variant == "meshio-vtk51"
+                ? TetMeshReaderTests.MakeVtk51OffsetsConnectivity()
+                : TetMeshReaderTests.MakeMeshioStyleVtk42();
+            byte[] valid = Encoding.UTF8.GetBytes(text);
+            Assert.Equal("", CheckTetMeshFile(valid, gs.TetMeshWriter.Format.Vtk));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + variant.Length * 313 + 7);
+                byte[] data = Mutate(valid, true, rand, out string what);
+                string failure = CheckTetMeshFile(data, gs.TetMeshWriter.Format.Vtk);
+                if (failure != "") failures.Add($"{variant} seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
 #if LIGNITE_NET10
         // ---- in-house binary glTF 2.0 loader (LigniteDesktop.MachineModelLoader.ParseGlb) ----
 

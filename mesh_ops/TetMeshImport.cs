@@ -70,7 +70,9 @@ namespace gs
     /// <summary>
     /// Clean-room ASCII readers for the four tetrahedral mesh formats written by <see cref="TetMeshWriter"/>:
     /// Medit / libMeshb <c>.mesh</c> (v2, Dimension 3), Gmsh <c>.msh</c> 2.2 and 4.1 (ASCII), and VTK legacy
-    /// <c>.vtk</c> (ASCII <c>UNSTRUCTURED_GRID</c>). Returns structured <see cref="TetMeshReadResult"/> without throwing.
+    /// <c>.vtk</c> (ASCII <c>UNSTRUCTURED_GRID</c>, including VTK 5.1 <c>OFFSETS</c>/<c>CONNECTIVITY</c> and
+    /// <c>SCALARS</c> / <c>FIELD</c> cell refs named <c>ref</c>, <c>CellEntityIds</c>, or <c>gmsh:physical</c>).
+    /// Returns structured <see cref="TetMeshReadResult"/> without throwing.
     /// Does not invoke exact orientation predicates; callers needing orientation certification should use <c>TetMeshQuality</c>.
     /// </summary>
     public static class TetMeshReader
@@ -651,6 +653,9 @@ namespace gs
             if (!string.Equals(dsTok[1], "UNSTRUCTURED_GRID", StringComparison.OrdinalIgnoreCase))
                 return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "only VTK UNSTRUCTURED_GRID is supported", fmt);
 
+            // VTK legacy ASCII data sections are free-form whitespace-separated token streams
+            // (meshio writes all POINTS on one line and one integer per line in CELLS; ParaView wraps 9 floats/line).
+            var tr = new VtkTokenReader(r, Math.Min(opt.MaxLineLength, 1024));
             var mesh = new TetMesh3();
             var rawCells = new List<int[]>();
             int[] cellTypes = null;
@@ -658,88 +663,144 @@ namespace gs
             bool sawPoints = false, sawCells = false, sawTypes = false;
 
             while (true) {
-                if (!TryNextContentLine(r, opt.MaxLineLength, false, out string line, out eof, out err))
+                if (!tr.TryRead(out string kwTok, out eof, out err))
                     return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
                 if (eof) break;
 
-                string[] tok = SplitTokens(line);
-                if (tok.Length == 0) continue;
-                string kw = tok[0].ToUpperInvariant();
+                string kw = kwTok.ToUpperInvariant();
 
                 if (kw == "POINTS") {
-                    if (tok.Length < 3 || !TryParseInt(tok[1], out int nv) || nv < 0)
+                    if (!tr.TryRead(out string nvTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS header", fmt);
+                    if (!tr.TryRead(out _, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt); // dataType
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS dataType", fmt);
+                    if (!TryParseInt(nvTok, out int nv) || nv < 0)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK POINTS header", fmt);
                     if (nv > opt.MaxVertices)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK POINTS exceeds MaxVertices", fmt);
                     mesh.Vertices = new List<Vector3d>(Math.Min(nv, 4096));
                     for (int i = 0; i < nv; ++i) {
-                        if (!TryNextContentLine(r, opt.MaxLineLength, false, out string pl, out bool peof, out err))
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                        if (peof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS", fmt);
-                        string[] pt = SplitTokens(pl);
-                        if (pt.Length < 3 || !TryParseCoord(pt[0], opt, out double x) || !TryParseCoord(pt[1], opt, out double y) || !TryParseCoord(pt[2], opt, out double z))
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK point line " + i, fmt);
+                        if (!tr.TryRead(out string xt, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS", fmt);
+                        if (!tr.TryRead(out string yt, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS", fmt);
+                        if (!tr.TryRead(out string zt, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK POINTS", fmt);
+                        if (!TryParseCoord(xt, opt, out double x) || !TryParseCoord(yt, opt, out double y) || !TryParseCoord(zt, opt, out double z))
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK point " + i, fmt);
                         mesh.Vertices.Add(new Vector3d(x, y, z));
                     }
                     sawPoints = true;
                 } else if (kw == "CELLS") {
                     if (!sawPoints) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "VTK CELLS before POINTS", fmt);
                     long maxCells = (long)opt.MaxTets + opt.MaxBoundaryTriangles;
-                    if (tok.Length < 3 || !TryParseInt(tok[1], out int nc) || nc < 0)
+                    if (!tr.TryRead(out string n1Tok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELLS header", fmt);
+                    if (!tr.TryRead(out string n2Tok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELLS header", fmt);
+                    if (!TryParseInt(n1Tok, out int n1) || !TryParseInt(n2Tok, out int n2) || n1 < 0 || n2 < 0)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK CELLS header", fmt);
-                    if (nc > maxCells)
-                        return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK CELLS exceeds limits", fmt);
-                    rawCells = new List<int[]>(Math.Min(nc, 4096));
-                    for (int i = 0; i < nc; ++i) {
-                        if (!TryNextContentLine(r, opt.MaxLineLength, false, out string cl, out bool ceof, out err))
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                        if (ceof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELLS", fmt);
-                        string[] ct = SplitTokens(cl);
-                        if (ct.Length < 1 || !TryParseInt(ct[0], out int k) || k < 0 || ct.Length < 1 + k)
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK cell line " + i, fmt);
-                        var ids = new int[k];
-                        for (int j = 0; j < k; ++j) {
-                            if (!TryParseInt(ct[1 + j], out ids[j]))
-                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK cell index on cell " + i, fmt);
+
+                    if (!tr.TryRead(out string nextTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (!eof && string.Equals(nextTok, "OFFSETS", StringComparison.OrdinalIgnoreCase)) {
+                        // VTK 5.1 layout: CELLS (numCells+1) numConnectivity, OFFSETS <type>, ..., CONNECTIVITY <type>, ...
+                        if (n1 < 1) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK 5.1 OFFSETS count", fmt);
+                        int nc51 = n1 - 1;
+                        if (nc51 > maxCells)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK CELLS exceeds limits", fmt);
+                        long maxConn = Math.Min(int.MaxValue / 4L, Math.Max(1024L, maxCells * 32L));
+                        if (n2 > maxConn)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK CONNECTIVITY size exceeds limits", fmt);
+
+                        if (!tr.TryRead(out _, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt); // offset type
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK OFFSETS type", fmt);
+                        var offsets = new List<int>(Math.Min(n1, 4096));
+                        for (int i = 0; i < n1; ++i) {
+                            if (!tr.TryRead(out string ot, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                            if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK OFFSETS", fmt);
+                            if (!TryParseInt(ot, out int off) || off < 0 || off > n2)
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK offset at " + i, fmt);
+                            if (i > 0 && off < offsets[i - 1])
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "non-monotonic VTK offsets at " + i, fmt);
+                            offsets.Add(off);
                         }
-                        rawCells.Add(ids);
+                        if (offsets[0] != 0 || offsets[n1 - 1] != n2)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "VTK OFFSETS do not span CONNECTIVITY", fmt);
+
+                        if (!tr.TryRead(out string connKw, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof || !string.Equals(connKw, "CONNECTIVITY", StringComparison.OrdinalIgnoreCase))
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "expected VTK CONNECTIVITY after OFFSETS", fmt);
+                        if (!tr.TryRead(out _, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt); // connectivity type
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CONNECTIVITY type", fmt);
+
+                        var conn = new List<int>(Math.Min(n2, 4096));
+                        for (int i = 0; i < n2; ++i) {
+                            if (!tr.TryRead(out string ct, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                            if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CONNECTIVITY", fmt);
+                            if (!TryParseInt(ct, out int cid))
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK connectivity index at " + i, fmt);
+                            conn.Add(cid);
+                        }
+
+                        rawCells = new List<int[]>(Math.Min(nc51, 4096));
+                        for (int i = 0; i < nc51; ++i) {
+                            int start = offsets[i];
+                            int len = offsets[i + 1] - start;
+                            var ids = new int[len];
+                            for (int j = 0; j < len; ++j) ids[j] = conn[start + j];
+                            rawCells.Add(ids);
+                        }
+                    } else {
+                        // VTK 1.0 - 4.2 layout: CELLS numCells totalIntCount, repeated <k> <i0> ... <i_{k-1}>
+                        if (!eof) tr.Unread(nextTok);
+                        int nc = n1;
+                        if (nc > maxCells)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK CELLS exceeds limits", fmt);
+                        rawCells = new List<int[]>(Math.Min(nc, 4096));
+                        long used = 0;
+                        for (int i = 0; i < nc; ++i) {
+                            if (!tr.TryRead(out string kt, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                            if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELLS", fmt);
+                            if (!TryParseInt(kt, out int k) || k < 0)
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK cell count on cell " + i, fmt);
+                            if (k > 65536 || used + 1 + k > n2)
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "VTK cell size exceeds CELLS header count on cell " + i, fmt);
+                            var idsList = new List<int>(Math.Min(k, 64));
+                            for (int j = 0; j < k; ++j) {
+                                if (!tr.TryRead(out string it, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                                if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELLS", fmt);
+                                if (!TryParseInt(it, out int id))
+                                    return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK cell index on cell " + i, fmt);
+                                idsList.Add(id);
+                            }
+                            used += 1 + k;
+                            rawCells.Add(idsList.ToArray());
+                        }
                     }
                     sawCells = true;
                 } else if (kw == "CELL_TYPES") {
                     if (!sawCells) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "VTK CELL_TYPES before CELLS", fmt);
-                    if (tok.Length < 2 || !TryParseInt(tok[1], out int nc) || nc != rawCells.Count)
+                    if (!tr.TryRead(out string ncTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_TYPES header", fmt);
+                    if (!TryParseInt(ncTok, out int nc) || nc != rawCells.Count)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "VTK CELL_TYPES count does not match CELLS", fmt);
                     cellTypes = new int[nc];
                     for (int i = 0; i < nc; ++i) {
-                        if (!TryNextContentLine(r, opt.MaxLineLength, false, out string tl, out bool teof, out err))
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                        if (teof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_TYPES", fmt);
-                        string[] tt = SplitTokens(tl);
-                        if (tt.Length < 1 || !TryParseInt(tt[0], out cellTypes[i]))
+                        if (!tr.TryRead(out string tt, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_TYPES", fmt);
+                        if (!TryParseInt(tt, out cellTypes[i]))
                             return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK cell type " + i, fmt);
                     }
                     sawTypes = true;
                 } else if (kw == "CELL_DATA") {
                     if (!sawTypes) return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "VTK CELL_DATA before CELL_TYPES", fmt);
-                    if (tok.Length < 2 || !TryParseInt(tok[1], out int nc) || nc != rawCells.Count)
+                    if (!tr.TryRead(out string ncTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_DATA header", fmt);
+                    if (!TryParseInt(ncTok, out int nc) || nc != rawCells.Count)
                         return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "VTK CELL_DATA count does not match CELLS", fmt);
-                    if (!TryNextContentLine(r, opt.MaxLineLength, false, out string scLine, out bool sceof, out err))
-                        return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                    if (sceof) break;
-                    string[] scTok = SplitTokens(scLine);
-                    if (scTok.Length >= 3 && string.Equals(scTok[0], "SCALARS", StringComparison.OrdinalIgnoreCase) && string.Equals(scTok[1], "ref", StringComparison.OrdinalIgnoreCase)) {
-                        if (!TryNextContentLine(r, opt.MaxLineLength, false, out string ltLine, out bool lteof, out err))
-                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                        if (lteof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK LOOKUP_TABLE", fmt);
-                        cellRefs = new int[nc];
-                        for (int i = 0; i < nc; ++i) {
-                            if (!TryNextContentLine(r, opt.MaxLineLength, false, out string rl, out bool reof, out err))
-                                return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
-                            if (reof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_DATA refs", fmt);
-                            if (!TryParseInt(rl.Trim(), out cellRefs[i]))
-                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK ref value " + i, fmt);
-                        }
-                    }
+
+                    TetMeshReadResult? cdFail = ReadVtkCellData(tr, nc, ref cellRefs, fmt);
+                    if (cdFail.HasValue) return cdFail.Value;
                 } else if (kw == "POINT_DATA") {
                     break;
                 }
@@ -781,6 +842,201 @@ namespace gs
                 BoundaryRefs = triRefs.ToArray(),
                 Format = fmt
             };
+        }
+
+        static TetMeshReadResult? ReadVtkCellData(VtkTokenReader tr, int nc, ref int[] cellRefs, TetMeshWriter.Format fmt)
+        {
+            while (true) {
+                if (!tr.TryRead(out string kwTok, out bool eof, out string err))
+                    return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                if (eof) return null;
+                string kw = kwTok.ToUpperInvariant();
+
+                if (kw == "POINT_DATA") {
+                    tr.Unread(kwTok);
+                    return null;
+                } else if (kw == "SCALARS") {
+                    if (!tr.TryRead(out string name, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK SCALARS header", fmt);
+                    if (!tr.TryRead(out string dataType, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK SCALARS type", fmt);
+
+                    int numComp = 1;
+                    if (!tr.TryRead(out string maybeComp, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK SCALARS definition", fmt);
+                    string ltKw = maybeComp;
+                    if (!string.Equals(maybeComp, "LOOKUP_TABLE", StringComparison.OrdinalIgnoreCase)) {
+                        if (!TryParseInt(maybeComp, out numComp) || numComp < 1 || numComp > 64)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK SCALARS numComp", fmt);
+                        if (!tr.TryRead(out ltKw, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "missing VTK LOOKUP_TABLE", fmt);
+                    }
+                    if (!string.Equals(ltKw, "LOOKUP_TABLE", StringComparison.OrdinalIgnoreCase))
+                        return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "expected VTK LOOKUP_TABLE", fmt);
+                    if (!tr.TryRead(out _, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt); // tableName
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "missing VTK LOOKUP_TABLE name", fmt);
+
+                    if (cellRefs == null && numComp == 1 && IsVtkCellRefName(name) && IsVtkIntType(dataType)) {
+                        cellRefs = new int[nc];
+                        for (int i = 0; i < nc; ++i) {
+                            if (!tr.TryRead(out string rv, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                            if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK CELL_DATA refs", fmt);
+                            if (!TryParseInt(rv, out cellRefs[i]))
+                                return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK ref value " + i, fmt);
+                        }
+                    } else {
+                        long skip = (long)nc * numComp;
+                        TetMeshReadResult? skipFail = SkipVtkTokens(tr, skip, fmt, "VTK SCALARS");
+                        if (skipFail.HasValue) return skipFail;
+                    }
+                } else if (kw == "FIELD") {
+                    if (!tr.TryRead(out _, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt); // fieldName
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD header", fmt);
+                    if (!tr.TryRead(out string numArrTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD count", fmt);
+                    if (!TryParseInt(numArrTok, out int numArr) || numArr < 0 || numArr > 1024)
+                        return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK FIELD array count", fmt);
+
+                    long maxSkip = Math.Max((long)nc * 16L, 4096L);
+                    for (int ai = 0; ai < numArr; ++ai) {
+                        if (!tr.TryRead(out string arrName, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD array header", fmt);
+                        if (!tr.TryRead(out string compTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD array header", fmt);
+                        if (!tr.TryRead(out string tupTok, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD array header", fmt);
+                        if (!tr.TryRead(out string arrType, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                        if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD array header", fmt);
+
+                        if (!TryParseInt(compTok, out int numComp) || !TryParseInt(tupTok, out int numTuples) || numComp < 0 || numTuples < 0)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.BadHeader, "invalid VTK FIELD array dimensions", fmt);
+                        long count = (long)numComp * numTuples;
+                        if (count > maxSkip)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "VTK FIELD array exceeds skip limit", fmt);
+
+                        if (cellRefs == null && numComp == 1 && numTuples == nc && IsVtkCellRefName(arrName) && IsVtkIntType(arrType)) {
+                            cellRefs = new int[nc];
+                            for (int i = 0; i < nc; ++i) {
+                                if (!tr.TryRead(out string rv, out eof, out err)) return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                                if (eof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK FIELD refs", fmt);
+                                if (!TryParseInt(rv, out cellRefs[i]))
+                                    return TetMeshReadResult.Fail(TetMeshReadStatus.BadValue, "invalid VTK ref value " + i, fmt);
+                            }
+                        } else {
+                            TetMeshReadResult? skipFail = SkipVtkTokens(tr, count, fmt, "VTK FIELD");
+                            if (skipFail.HasValue) return skipFail;
+                        }
+                    }
+                } else if (kw == "VECTORS" || kw == "NORMALS") {
+                    if (!tr.TryRead(out _, out eof, out err) || eof) return eof ? TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK " + kw, fmt) : TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (!tr.TryRead(out _, out eof, out err) || eof) return eof ? TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK " + kw, fmt) : TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    TetMeshReadResult? skipFail = SkipVtkTokens(tr, (long)nc * 3, fmt, "VTK " + kw);
+                    if (skipFail.HasValue) return skipFail;
+                } else if (kw == "TENSORS") {
+                    if (!tr.TryRead(out _, out eof, out err) || eof) return eof ? TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK TENSORS", fmt) : TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    if (!tr.TryRead(out _, out eof, out err) || eof) return eof ? TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated VTK TENSORS", fmt) : TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                    TetMeshReadResult? skipFail = SkipVtkTokens(tr, (long)nc * 9, fmt, "VTK TENSORS");
+                    if (skipFail.HasValue) return skipFail;
+                } else {
+                    return null;
+                }
+            }
+        }
+
+        static TetMeshReadResult? SkipVtkTokens(VtkTokenReader tr, long count, TetMeshWriter.Format fmt, string label)
+        {
+            for (long i = 0; i < count; ++i) {
+                if (!tr.TryRead(out _, out bool eof, out string err))
+                    return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
+                if (eof)
+                    return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated " + label, fmt);
+            }
+            return null;
+        }
+
+        static bool IsVtkCellRefName(string name)
+        {
+            return string.Equals(name, "ref", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "CellEntityIds", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "gmsh:physical", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static bool IsVtkIntType(string typeName)
+        {
+            switch (typeName.ToLowerInvariant()) {
+                case "int":
+                case "long":
+                case "short":
+                case "char":
+                case "unsigned_int":
+                case "unsigned_long":
+                case "unsigned_short":
+                case "unsigned_char":
+                case "vtktypeint8":
+                case "vtktypeint16":
+                case "vtktypeint32":
+                case "vtktypeint64":
+                case "vtktypeuint8":
+                case "vtktypeuint16":
+                case "vtktypeuint32":
+                case "vtktypeuint64":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        sealed class VtkTokenReader
+        {
+            readonly TextReader r;
+            readonly int maxTokenLen;
+            readonly StringBuilder sb = new StringBuilder(64);
+            string pushback;
+
+            public VtkTokenReader(TextReader reader, int maxTokenLength)
+            {
+                r = reader;
+                maxTokenLen = Math.Max(16, maxTokenLength);
+            }
+
+            public void Unread(string token) => pushback = token;
+
+            public bool TryRead(out string token, out bool eof, out string err)
+            {
+                if (pushback != null) {
+                    token = pushback;
+                    pushback = null;
+                    eof = false;
+                    err = null;
+                    return true;
+                }
+                sb.Clear();
+                eof = false;
+                err = null;
+                int ch;
+                while ((ch = r.Read()) != -1) {
+                    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                        if (sb.Length > 0) {
+                            token = sb.ToString();
+                            return true;
+                        }
+                        continue;
+                    }
+                    if (sb.Length >= maxTokenLen) {
+                        token = null;
+                        err = "VTK token exceeds maximum length (" + maxTokenLen + ")";
+                        return false;
+                    }
+                    sb.Append((char)ch);
+                }
+                if (sb.Length == 0) {
+                    token = null;
+                    eof = true;
+                    return true;
+                }
+                token = sb.ToString();
+                return true;
+            }
         }
 
         // ---------------------------------------------------------------- Helpers

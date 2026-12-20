@@ -179,5 +179,248 @@ namespace geometry3Sharp.Tests
                 CultureInfo.CurrentCulture = prev;
             }
         }
+
+        public static string MakeMeshioStyleVtk42()
+        {
+            return string.Join("\n", new[] {
+                "# vtk DataFile Version 4.2",
+                "written by meshio v5.3.5",
+                "ASCII",
+                "DATASET UNSTRUCTURED_GRID",
+                "POINTS 5 double",
+                "0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0 1.25 1.25 1.25",
+                "CELLS 3 14",
+                "4", "0", "1", "2", "3",
+                "4", "1", "3", "2", "4",
+                "3", "0", "2", "1",
+                "CELL_TYPES 3",
+                "10 10 5",
+                "CELL_DATA 3",
+                "FIELD FieldData 2",
+                "weights 1 3 double",
+                "0.5 1.5 2.5",
+                "ref 1 3 int",
+                "11 22 7",
+                ""
+            });
+        }
+
+        public static string MakeVtk51OffsetsConnectivity()
+        {
+            return string.Join("\n", new[] {
+                "# vtk DataFile Version 5.1",
+                "written by meshio v5.3.5",
+                "ASCII",
+                "DATASET UNSTRUCTURED_GRID",
+                "POINTS 5 double",
+                "0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0 1.25 1.25 1.25",
+                "CELLS 4 11",
+                "OFFSETS vtktypeint64",
+                "0", "4", "8", "11",
+                "CONNECTIVITY vtktypeint64",
+                "0", "1", "2", "3",
+                "1", "3", "2", "4",
+                "0", "2", "1",
+                "CELL_TYPES 3",
+                "10", "10", "5",
+                "CELL_DATA 3",
+                "FIELD FieldData 1",
+                "gmsh:physical 1 3 vtktypeint32",
+                "11 22 7",
+                ""
+            });
+        }
+
+        [Fact]
+        public void Vtk_MeshioSingleLinePoints_ExceedingMaxLineLength_AndFieldRefs()
+        {
+            // Build a single POINTS line well over the default MaxLineLength (4096 chars).
+            const int nPts = 260;
+            var ptsSb = new StringBuilder();
+            for (int i = 0; i < nPts; ++i) {
+                if (i > 0) ptsSb.Append(' ');
+                ptsSb.Append((i * 0.1234567890123456).ToString("G17", CultureInfo.InvariantCulture));
+                ptsSb.Append(' ');
+                ptsSb.Append((i % 7).ToString(CultureInfo.InvariantCulture));
+                ptsSb.Append(' ');
+                ptsSb.Append((i % 11).ToString(CultureInfo.InvariantCulture));
+            }
+            Assert.True(ptsSb.Length > 4096);
+
+            string vtk = string.Join("\n", new[] {
+                "# vtk DataFile Version 4.2",
+                "single-line points test",
+                "ASCII",
+                "DATASET UNSTRUCTURED_GRID",
+                "POINTS " + nPts + " double",
+                ptsSb.ToString(),
+                "CELLS 2 9",
+                "4", "0", "1", "2", "3",
+                "3", "0", "2", "1",
+                "CELL_TYPES 2",
+                "10 5",
+                "CELL_DATA 2",
+                "FIELD FieldData 2",
+                "unused_scalar 1 2 float",
+                "1.0 2.0",
+                "ref 1 2 int",
+                "11 7",
+                ""
+            });
+
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(vtk), TetMeshWriter.Format.Vtk);
+            Assert.True(r.Ok, r.Status + ": " + r.Message);
+            Assert.Equal(nPts, r.Mesh.Vertices.Count);
+            Assert.Single(r.Mesh.Tets);
+            Assert.Equal(new[] { 11 }, r.TetRefs);
+            Assert.Single(r.Mesh.BoundaryTriangles);
+            Assert.Equal(new[] { 7 }, r.BoundaryRefs);
+        }
+
+        [Fact]
+        public void Vtk_ParaViewWrappedPoints_UnevenTail_AndGmshCellEntityIds()
+        {
+            string vtk = string.Join("\n", new[] {
+                "# vtk DataFile Version 2.0",
+                "two_boxes, Created by Gmsh 5.0.0",
+                "ASCII",
+                "DATASET UNSTRUCTURED_GRID",
+                "POINTS 4 double",
+                "0 0 0 1 0 0 0 1 0",
+                "0.0 0.0 1.0e+00",
+                "CELLS 2 9",
+                "4 0 1 2 3 3 0 2 1",
+                "CELL_TYPES 2",
+                "10 5",
+                "CELL_DATA 2",
+                "SCALARS CellEntityIds int 1",
+                "LOOKUP_TABLE default",
+                "11 7",
+                ""
+            });
+
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(vtk), TetMeshWriter.Format.Vtk);
+            Assert.True(r.Ok, r.Status + ": " + r.Message);
+            Assert.Equal(4, r.Mesh.Vertices.Count);
+            Assert.Equal(1.0, r.Mesh.Vertices[3].z);
+            Assert.Equal(new[] { 11 }, r.TetRefs);
+            Assert.Equal(new[] { 7 }, r.BoundaryRefs);
+        }
+
+        [Fact]
+        public void Vtk_Version51_OffsetsAndConnectivity_PreservesRefs()
+        {
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(MakeVtk51OffsetsConnectivity()), TetMeshWriter.Format.Vtk);
+            Assert.True(r.Ok, r.Status + ": " + r.Message);
+            Assert.Equal(5, r.Mesh.Vertices.Count);
+            Assert.Equal(2, r.Mesh.Tets.Count);
+            Assert.Equal(new Index4i(0, 1, 2, 3), r.Mesh.Tets[0]);
+            Assert.Equal(new Index4i(1, 3, 2, 4), r.Mesh.Tets[1]);
+            Assert.Equal(new[] { 11, 22 }, r.TetRefs);
+            Assert.Single(r.Mesh.BoundaryTriangles);
+            Assert.Equal(new[] { 7 }, r.BoundaryRefs);
+        }
+
+        [Fact]
+        public void Vtk_Malformed51AndCellData_ReturnStructuredErrors()
+        {
+            // Non-monotonic offsets
+            string nonMono = MakeVtk51OffsetsConnectivity().Replace("0\n4\n8\n11", "0\n5\n4\n11");
+            Assert.Equal(TetMeshReadStatus.BadValue, TetMeshReader.Read(new StringReader(nonMono), TetMeshWriter.Format.Vtk).Status);
+
+            // Offsets do not span CONNECTIVITY
+            string badSpan = MakeVtk51OffsetsConnectivity().Replace("0\n4\n8\n11", "0\n4\n8\n10");
+            Assert.Equal(TetMeshReadStatus.BadValue, TetMeshReader.Read(new StringReader(badSpan), TetMeshWriter.Format.Vtk).Status);
+
+            // Huge connectivity header rejected before allocation
+            string hugeConn = MakeVtk51OffsetsConnectivity().Replace("CELLS 4 11", "CELLS 4 99999999");
+            Assert.Equal(TetMeshReadStatus.TooLarge, TetMeshReader.Read(new StringReader(hugeConn), TetMeshWriter.Format.Vtk, new TetMeshReadOptions { MaxTets = 10, MaxBoundaryTriangles = 10 }).Status);
+
+            // Huge legacy cell vertex count rejected cleanly
+            string hugeCell = MakeMeshioStyleVtk42().Replace("CELLS 3 14\n4", "CELLS 3 14\n9999999");
+            Assert.Equal(TetMeshReadStatus.BadValue, TetMeshReader.Read(new StringReader(hugeCell), TetMeshWriter.Format.Vtk).Status);
+
+            // Truncated FIELD array
+            string truncField = MakeMeshioStyleVtk42().Replace("11 22 7", "11 22");
+            Assert.Equal(TetMeshReadStatus.Truncated, TetMeshReader.Read(new StringReader(truncField), TetMeshWriter.Format.Vtk).Status);
+        }
+
+        [Fact]
+        public void Msh41_PhysicalNames_BoundingEntities_AndUnmarkedSaveAll()
+        {
+            string msh = string.Join("\n", new[] {
+                "$MeshFormat", "4.1 0 8", "$EndMeshFormat",
+                "$PhysicalNames", "2", "2 7 \"patch_a\"", "3 11 \"vol_a\"", "$EndPhysicalNames",
+                "$Entities",
+                "0 0 2 1",
+                "1 -1e-07 -1e-07 -1e-07 1.0000001 1.0000001 1e-07 1 7 0",
+                "2 -1e-07 -1e-07 -1e-07 1.0000001 1.0000001 1.0000001 0 0",
+                "1 -1e-07 -1e-07 -1e-07 1.0000001 1.0000001 1.0000001 1 11 2 1 2",
+                "$EndEntities",
+                "$Nodes",
+                "1 4 1 4",
+                "3 1 0 4",
+                "1", "2", "3", "4",
+                "0 0 0", "1 0 0", "0 1 0", "0 0 1",
+                "$EndNodes",
+                "$Elements",
+                "3 3 1 3",
+                "2 1 2 1",
+                "1 1 3 2",
+                "2 2 2 1",
+                "2 1 2 4",
+                "3 1 4 1",
+                "3 1 2 3 4",
+                "$EndElements",
+                ""
+            });
+
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(msh), TetMeshWriter.Format.Msh41);
+            Assert.True(r.Ok, r.Status + ": " + r.Message);
+            Assert.Equal(4, r.Mesh.Vertices.Count);
+            Assert.Single(r.Mesh.Tets);
+            Assert.Equal(new[] { 11 }, r.TetRefs);
+            Assert.Equal(2, r.Mesh.BoundaryTriangles.Count);
+            Assert.Equal(new[] { 7, 0 }, r.BoundaryRefs);
+        }
+
+        [Fact]
+        public void Medit_LeadingWhitespaceAndOptionalSections_ParsedCleanly()
+        {
+            string medit = string.Join("\n", new[] {
+                " MeshVersionFormatted 2",
+                " Dimension",
+                " 3",
+                " Vertices",
+                " 4",
+                "  0  0  0  1",
+                "  1  0  0  2",
+                "  0  1  0  3",
+                "  0  0  1  4",
+                " Corners",
+                " 1",
+                " 1",
+                " Edges",
+                " 1",
+                " 1 2 1",
+                " Ridges",
+                " 1",
+                " 1",
+                " Triangles",
+                " 1",
+                " 1 3 2 5",
+                " Tetrahedra",
+                " 1",
+                " 1 2 3 4 9",
+                " End",
+                ""
+            });
+
+            TetMeshReadResult r = TetMeshReader.Read(new StringReader(medit), TetMeshWriter.Format.Medit);
+            Assert.True(r.Ok, r.Status + ": " + r.Message);
+            Assert.Equal(4, r.Mesh.Vertices.Count);
+            Assert.Equal(new[] { 9 }, r.TetRefs);
+            Assert.Equal(new[] { 5 }, r.BoundaryRefs);
+        }
     }
 }
