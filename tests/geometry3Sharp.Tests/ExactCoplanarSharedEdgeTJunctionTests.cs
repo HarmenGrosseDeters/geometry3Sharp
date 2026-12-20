@@ -93,6 +93,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
         }
 
+        /// <summary> known defect, #3166: the legacy pair-based path (ArrangementLinearCoplanarPairs = false) still leaves the same T-junction for (A, B) </summary>
+        [Theory(Skip = "known defect #3166: legacy pair-based arrangement path, not fixed yet")]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Union_LegacyPath_KnownDefect(bool safeRounding)
+        {
+            var (a, b) = Inputs();
+            var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { ArrangementLinearCoplanarPairs = false, SafeRounding = safeRounding, SimplifyFlatRegions = false };
+            op.Compute();
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+        }
+
         [Fact]
         public void Union_Chained_WithoutOpenMeshes_Succeeds()
         {
