@@ -152,6 +152,29 @@ static class Program
             }
             Console.WriteLine(FormattableString.Invariant($"ms=0,{a.TriangleCount},{lastC.CandidatePairs},{ms[0]:F1},{ms[1]:F1},{ms[2]:F1},{ms[3]:F1},{lastC.EarliestTimeOfImpact:R},{lastE.EarliestTimeOfImpact:R},{lastE.EarliestNearContactTime:R},{lastC.Contacts.Count},{lastE.Contacts.Count}"));
         }
+
+        // Adversarial close-root row (~2^-1747.5 root separation, iterative Sturm stack).
+        double p2m999 = ExactPoint3.ScaleB(1.0, -999);
+        double p2m1000 = ExactPoint3.ScaleB(1.0, -1000);
+        double p2p999 = ExactPoint3.ScaleB(1.0, 999);
+        double p2p500 = ExactPoint3.ScaleB(1.0, 500);
+        Vector3d ap0 = V(0, 0.25, p2m1000), aa0 = V(0, 0, 0), ab0 = V(1, 0, -p2m999), ac0 = V(0, 1, 0);
+        Vector3d ap1 = V(p2p999, 0.25, p2p500), aa1 = V(0, 0, 0), ab1 = V(1, 0, p2p999), ac1 = V(0, 1, 0);
+        // Warm up
+        ExactContinuousCollision.VertexTriangle(ap0, aa0, ab0, ac0, ap1, aa1, ab1, ac1);
+        const int advRounds = 3;
+        var advMs = new double[advRounds];
+        ExactCcdResult advRes = default;
+        for (int r = 0; r < advRounds; ++r) {
+            var sw = Stopwatch.StartNew();
+            advRes = ExactContinuousCollision.VertexTriangle(ap0, aa0, ab0, ac0, ap1, aa1, ab1, ac1);
+            sw.Stop();
+            advMs[r] = sw.Elapsed.TotalMilliseconds;
+        }
+        Array.Sort(advMs);
+        Console.WriteLine();
+        Console.WriteLine("adversarial,sep_bits,status,median_ms,lo,hi");
+        Console.WriteLine(FormattableString.Invariant($"deep_close_roots,1747.5,{advRes.Status},{advMs[advRounds / 2]:F3},{advRes.TimeLo:R},{advRes.TimeHi:R}"));
     }
 
     // q[0..11] the four points at t = 0, q[12..23] at t = 1 (as the stage-1 probe)

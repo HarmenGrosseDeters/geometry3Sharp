@@ -89,7 +89,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
-- **Benchmark note:** On the synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-14x` the cost of conservative `ContinuousCollision`.
+- **Benchmark note:** On the synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`.
 - **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
 
 ---
