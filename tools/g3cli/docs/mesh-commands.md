@@ -322,3 +322,18 @@ g3cli sheet_extend sheet.obj workpiece.obj extended_sheet.obj --max-extension 0.
 - **Key outputs:** `extension_status`, `diagnosed`, `extended`, `max_depth_relative`, `u_relative_to_workpiece`, `witness_point`, `runs[]`, `report`, and `frame_limit_note`.
 - **Known frame-dependence limit (`#1704`):** `MeshSheetExtension` measures `max_extension` against the sheet's bounding-box diagonal and subdivides outer strip edges in the input coordinate frame, so boundary cases near the depth limit or an exit-wall obstacle (`depth_above_limit`, `outer_edge_inside`, `inverted_quad`) can depend on orientation; no accepted cut is wrong. Refusals for those statuses include this note in `message` and `frame_limit_note`.
 
+---
+
+## `mitered_offset`
+
+Feature-preserving exact mitered offset or open-sheet thickening via `gs.MeshMiteredOffset`.
+
+```bash
+g3cli mitered_offset part.stl part_offset.stl --distance 1.0 --mode outward --miter-limit 4.0
+g3cli mitered_offset sheet.obj thick.stl --distance 0.5 --mode double_sided
+```
+
+- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--outward-octree-drop` (default `false`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `mode`, `distance`, `miter_limit`, `offset_status`, `polyhedra_count`, `contacts`, `rounding_clean`, `input_mesh`, `mesh`, `warnings`.
+- **Errors:** returns `empty_mesh` (with `offset_status` and `polyhedra_count`) when an inward offset consumes the entire solid; `cancelled` on cancellation; `operation_failed` for other non-success statuses.
+
