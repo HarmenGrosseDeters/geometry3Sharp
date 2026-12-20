@@ -247,6 +247,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 `Options.QuasiNewtonHistory` (default 0, off; 1 to 32, 5 measured) replaces the Anderson acceleration by a preconditioned L-BFGS step with `QuasiNewtonHalvings` (default 4) step halvings; the energy never rises. On 56 slow-tail motions (32 Thingi10K models where the default was still more than 1 % above the best energy after 200 iterations) it reached 1e-4 of the best energy in a median 2.2 times less time (95 % CI 1.9 to 2.6; a lower bound, the default did not reach it on 27 of 56 within 2000 iterations); on easy motions the result is equal and the time was up to 1.22 times at the 90th percentile. Thingi10K only, no drag or warm start measured. [Details](../design/ARAP_DEFORMATION.md).
 
+`Options.VerifyContinuousPath` (default `false`; bit-identical when off) checks the linear vertex path from the start pose to the result with `MeshSweepCollision` (`MinSeparation == 0`, `Options.ContinuousPathParallel = true`), catching tunneling missed by discrete end-state checks (`SelfIntersectionStatus.PathIntersects` with conservative lower bound `ResultInfo.FirstContactTime`). `ComputePath(targetHandles, steps[, initialPositions])` and `SolvePath(preparation, targetHandles, steps[, initialPositions])` step incrementally with both discrete and continuous checks per step, returning `Status.StoppedAtContact` (never `Success`) if the input already intersects or any step collides.
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)
