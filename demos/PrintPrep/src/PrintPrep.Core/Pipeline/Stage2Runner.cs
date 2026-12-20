@@ -90,24 +90,16 @@ public static class Stage2Runner
 
         // Upstream: Hollow
         var hollowSw = Stopwatch.StartNew();
-        var offset = new MeshOffset(repair.Mesh, -wallT)
-        {
-            RelativeCellSize = config.Parameters.OffsetRelativeCellSize,
-            MaxGridNodes = config.Parameters.OffsetMaxGridNodes,
-            MaxStoredNodes = config.Parameters.OffsetMaxStoredNodes,
-            RefineUncertified = true,
-            FallbackToFinerCell = true,
-            UseParallel = true,
-            CancelF = TimedOut
-        };
-        offset.Compute();
+        MeshOffset offset = HollowWithFallback(repair.Mesh, wallT, config, TimedOut, out double wallUsed);
         hollowSw.Stop();
         CheckPerf(rec, "hollow", hollowSw.Elapsed.TotalSeconds, perfSec);
+        rec.HollowWallUsedOverRequested = wallUsed / wallT;
         rec.HollowOffsetStatus = offset.ResultStatus.ToString();
         rec.HollowBandCertified = offset.BandCertified;
         rec.HollowUncertifiedTriangles = offset.UncertifiedTriangles;
         rec.HollowRefineRounds = offset.RefineRounds;
         rec.HollowFinerCellUsed = offset.FinerCellUsed;
+        wallT = wallUsed;
 
         if (offset.ResultStatus == MeshOffset.Status.Empty)
         {
@@ -300,6 +292,9 @@ public static class Stage2Runner
         if (rec.HollowStatus == CheckStatus.Uncertified)
             return Finish(rec, CheckStatus.Uncertified, "hollow", "hollow:c2_band_uncertified", totalSw);
 
+        if (rec.HollowWallUsedOverRequested is < 1.0)
+            return Finish(rec, CheckStatus.PassReducedWall, "hollow", $"hollow:wall_reduced:{rec.HollowWallUsedOverRequested:0.##}", totalSw);
+
         return Finish(rec, CheckStatus.Pass, null, null, totalSw);
     }
 
@@ -310,6 +305,47 @@ public static class Stage2Runner
             rec.PerfFlags.Add($"{stage}:{seconds:F2}s");
             rec.C7Runtime = CheckStatus.Fail;
         }
+    }
+
+    /// <summary>Fractions of the requested wall tried in turn after a proven Empty at the full wall (#3126).</summary>
+    public static readonly double[] WallFallbackFractions = [0.8, 0.5, 0.25];
+
+    /// <summary>
+    /// Re-registered 2026-12-20 (#3126): a part thinner than 2 * wall cannot hold the wall (proven Empty, the refusal is
+    /// correct), so the offset is retried with the largest fitting fraction of the wall (WallFallbackFractions) and the wall
+    /// actually used is returned. If no fraction fits, the result is the Empty (or NotResolved) offset at the full wall.
+    /// </summary>
+    public static MeshOffset HollowWithFallback(DMesh3 mesh, double wall, PreregistrationConfig config, Func<bool> timedOut, out double wallUsed)
+    {
+        MeshOffset offset = ComputeHollow(mesh, wall, config, timedOut);
+        wallUsed = wall;
+        if (offset.ResultStatus != MeshOffset.Status.Empty)
+            return offset;
+        foreach (double f in WallFallbackFractions)
+        {
+            if (timedOut()) break;
+            MeshOffset tryOffset = ComputeHollow(mesh, f * wall, config, timedOut);
+            if (tryOffset.ResultStatus is MeshOffset.Status.Empty or MeshOffset.Status.NotResolved) continue;
+            wallUsed = f * wall;
+            return tryOffset;
+        }
+        return offset;
+    }
+
+    private static MeshOffset ComputeHollow(DMesh3 mesh, double wall, PreregistrationConfig config, Func<bool> timedOut)
+    {
+        var offset = new MeshOffset(mesh, -wall)
+        {
+            RelativeCellSize = config.Parameters.OffsetRelativeCellSize,
+            MaxGridNodes = config.Parameters.OffsetMaxGridNodes,
+            MaxStoredNodes = config.Parameters.OffsetMaxStoredNodes,
+            RefineUncertified = true,
+            FallbackToFinerCell = true,
+            UseParallel = true,
+            CancelF = timedOut
+        };
+        offset.Compute();
+        return offset;
     }
 
     private static Stage2Record Finish(Stage2Record rec, string overall, string? stage, string? sig, Stopwatch sw)

@@ -9,11 +9,11 @@ public sealed record ThinDiagnostics(double RLowerOverT, double RUpperOverT, str
 {
     public static readonly double[] Ks = [0.5, 0.8, 0.9, 1.0, 1.1];
 
-    public static ThinDiagnostics Measure(DMesh3 mesh, PreregistrationConfig config)
+    public static ThinDiagnostics Measure(DMesh3 mesh, PreregistrationConfig config, int maxGridCells = 250)
     {
         double diag = mesh.CachedBounds.DiagonalLength;
         double t = config.Parameters.WallThicknessRatio * diag;
-        InscribedRadius ir = InscribedRadiusProbe.Measure(mesh, Math.Max(t / 4, diag / 250));
+        InscribedRadius ir = InscribedRadiusProbe.Measure(mesh, Math.Max(t / 4, diag / maxGridCells));
         var parts = new List<string>();
         foreach (double k in Ks)
         {
