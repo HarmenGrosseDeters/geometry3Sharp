@@ -197,13 +197,16 @@ namespace gs
         }
 
         /// <summary>
-        /// Exact sign (+1, 0, -1) of det([x0, x1, x2]) for the 9th principal-axes subtet.
-        /// Uses an overflow-free power-of-two scaled floating-point filter with an exact BigInteger fallback.
+        /// Attempts to certify the sign (+1 or -1) of det([x0, x1, x2]) for the 9th principal-axes subtet using an
+        /// overflow-free power-of-two scaled floating-point filter. Returns <c>false</c> (setting <paramref name="sign"/> to 0)
+        /// whenever the scaled coordinates risk underflow or the determinant lies within the error bound.
         /// </summary>
-        static int PrincipalAxesSign(
+        internal static bool TryPrincipalAxesFilter(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
-            in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7)
+            in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7,
+            out int sign)
         {
+            sign = 0;
             double maxP = MaxAbsComp(p0);
             maxP = Math.Max(maxP, MaxAbsComp(p1));
             maxP = Math.Max(maxP, MaxAbsComp(p2));
@@ -212,7 +215,7 @@ namespace gs
             maxP = Math.Max(maxP, MaxAbsComp(p5));
             maxP = Math.Max(maxP, MaxAbsComp(p6));
             maxP = Math.Max(maxP, MaxAbsComp(p7));
-            if (!(maxP > 0.0) || !IsFinite(maxP)) return 0;
+            if (!(maxP > 0.0) || !IsFinite(maxP)) return false;
 
             int shift = -PowerScaleExp(maxP);
             Vector3d s0 = ScaleVec(p0, shift), s1 = ScaleVec(p1, shift), s2 = ScaleVec(p2, shift), s3 = ScaleVec(p3, shift);
@@ -243,11 +246,25 @@ namespace gs
                 double m2 = MaxAbsComp(x2) + delta;
                 double bound = 6.0 * delta * (m1 * m2 + m0 * m2 + m0 * m1) + 32.0 * u * m0 * m1 * m2;
                 if (IsFinite(det) && IsFinite(bound)) {
-                    if (det > bound) return 1;
-                    if (-det > bound) return -1;
+                    if (det > bound) { sign = 1; return true; }
+                    if (-det > bound) { sign = -1; return true; }
                 }
             }
 
+            return false;
+        }
+
+        /// <summary>
+        /// Exact sign (+1, 0, -1) of det([x0, x1, x2]) for the 9th principal-axes subtet.
+        /// Uses an overflow-free power-of-two scaled floating-point filter with an exact BigInteger fallback.
+        /// </summary>
+        internal static int PrincipalAxesSign(
+            in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
+            in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7)
+        {
+            int sign;
+            if (TryPrincipalAxesFilter(p0, p1, p2, p3, p4, p5, p6, p7, out sign))
+                return sign;
             return PrincipalAxesSignExact(p0, p1, p2, p3, p4, p5, p6, p7);
         }
 

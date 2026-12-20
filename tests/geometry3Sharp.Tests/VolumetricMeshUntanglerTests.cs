@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using g3;
 using gs;
 using Xunit;
@@ -683,6 +684,305 @@ namespace geometry3Sharp.Tests
             string rBowtie = HexMeshQuality.NotValidReason(bowtieVerts, bowtieHexes);
             Assert.NotNull(rBowtie);
             Assert.Contains("not a manifold", rBowtie);
+        }
+
+        [Fact]
+        public void WorkBudgetCaps_RejectExcessAndOverflow_AllowExactCap()
+        {
+            List<int> interior;
+            TetMesh3 grid = MakeTetGrid(2, out interior);
+
+            VolumetricUntangleResult overTotal = new VolumetricMeshUntangler(grid) {
+                MaxStages = 65,
+                SweepsPerStage = 64
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, overTotal.Status);
+            Assert.False(overTotal.Ok);
+
+            // Large product exceeding int32 max must be rejected safely.
+            VolumetricUntangleResult overflowProduct = new VolumetricMeshUntangler(grid) {
+                MaxStages = 100_000,
+                SweepsPerStage = 100_000
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, overflowProduct.Status);
+            Assert.False(overflowProduct.Ok);
+
+            // Product wrapping past int32 max to negative (1_000_000 * 2_148 < 0 in unchecked int32, > 4096 in int64).
+            VolumetricUntangleResult wrappedNeg = new VolumetricMeshUntangler(grid) {
+                MaxStages = 1_000_000,
+                SweepsPerStage = 2_148
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, wrappedNeg.Status);
+            Assert.False(wrappedNeg.Ok);
+
+            // Product wrapping to a small positive value in unchecked int32 (1_048_577 * 4_096 == 4_096 in int32, > 4096 in int64).
+            VolumetricUntangleResult wrappedExactCap = new VolumetricMeshUntangler(grid) {
+                MaxStages = 1_048_577,
+                SweepsPerStage = 4_096
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, wrappedExactCap.Status);
+            Assert.False(wrappedExactCap.Ok);
+
+            VolumetricUntangleResult overSweeps = new VolumetricMeshUntangler(grid) {
+                MaxStages = 0,
+                SweepsPerStage = VolumetricMeshUntangler.MaxTotalPhase1Sweeps + 1
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, overSweeps.Status);
+            Assert.False(overSweeps.Ok);
+
+            VolumetricUntangleResult overPolish = new VolumetricMeshUntangler(grid) {
+                PolishSweeps = VolumetricMeshUntangler.MaxPolishSweeps + 1
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvalidOptions, overPolish.Status);
+            Assert.False(overPolish.Ok);
+
+            // Exact upper boundary on an already-valid mesh succeeds immediately.
+            VolumetricUntangleResult exactCap = new VolumetricMeshUntangler(grid) {
+                MaxStages = 64,
+                SweepsPerStage = 64,
+                PolishSweeps = 0
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.Success, exactCap.Status);
+            Assert.True(exactCap.Ok);
+
+            VolumetricUntangleResult exactPolishCap = new VolumetricMeshUntangler(grid) {
+                MaxStages = 0,
+                SweepsPerStage = 1,
+                PolishSweeps = VolumetricMeshUntangler.MaxPolishSweeps
+            }.Compute();
+            Assert.Equal(VolumetricUntangleStatus.Success, exactPolishCap.Status);
+            Assert.True(exactPolishCap.Ok);
+        }
+
+        static int ExactPrincipalAxesOracle(IReadOnlyList<Vector3d> pts)
+        {
+            var x0 = new BigInteger[3];
+            var x1 = new BigInteger[3];
+            var x2 = new BigInteger[3];
+            for (int c = 0; c < 3; c++) {
+                var num = new BigInteger[8];
+                var exp = new int[8];
+                int minExp = int.MaxValue;
+                for (int i = 0; i < 8; i++) {
+                    double v = c == 0 ? pts[i].x : (c == 1 ? pts[i].y : pts[i].z);
+                    long bits = BitConverter.DoubleToInt64Bits(v);
+                    if ((bits & 0x7FFFFFFFFFFFFFFFL) == 0L) {
+                        num[i] = BigInteger.Zero;
+                        exp[i] = 0;
+                        continue;
+                    }
+                    bool neg = bits < 0;
+                    int rawExp = (int)((bits >> 52) & 0x7FFL);
+                    long frac = bits & ((1L << 52) - 1L);
+                    long m;
+                    int e;
+                    if (rawExp == 0) {
+                        m = frac;
+                        e = -1074;
+                    } else {
+                        m = (1L << 52) | frac;
+                        e = rawExp - 1075;
+                    }
+                    if (neg) m = -m;
+                    num[i] = new BigInteger(m);
+                    exp[i] = e;
+                    if (e < minExp) minExp = e;
+                }
+                if (minExp == int.MaxValue) return 0;
+                var q = new BigInteger[8];
+                for (int i = 0; i < 8; i++)
+                    q[i] = num[i].IsZero ? BigInteger.Zero : (num[i] << (exp[i] - minExp));
+                x0[c] = (q[1] - q[0]) + (q[2] - q[3]) + (q[5] - q[4]) + (q[6] - q[7]);
+                x1[c] = (q[3] - q[0]) + (q[2] - q[1]) + (q[7] - q[4]) + (q[6] - q[5]);
+                x2[c] = (q[4] - q[0]) + (q[5] - q[1]) + (q[6] - q[2]) + (q[7] - q[3]);
+            }
+            BigInteger det = x0[0] * (x1[1] * x2[2] - x1[2] * x2[1])
+                           - x0[1] * (x1[0] * x2[2] - x1[2] * x2[0])
+                           + x0[2] * (x1[0] * x2[1] - x1[1] * x2[0]);
+            return det.Sign;
+        }
+
+        [Fact]
+        public void HexQuality_MixedExponentNearDegenerate_FilterInconclusive_BigIntegerFallbackDecides()
+        {
+            var singleHex = new List<int[]> { new[] { 0, 1, 2, 3, 4, 5, 6, 7 } };
+            var z9 = new List<Vector3d> {
+                new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
+                new Vector3d(2, -1, -1), new Vector3d(0, 0, 0), new Vector3d(-1, 1, 3), new Vector3d(-5, 4, 5)
+            };
+            var z9s = new List<Vector3d>(8);
+            foreach (Vector3d v in z9) z9s.Add(new Vector3d(v.x, v.y * 1.052, v.z));
+
+            // (a) filterSafe == true, |det| <= bound, and naive double ScaledJacobian stays strictly positive
+            // even when the exact determinant is 0 or strictly negative.
+            double[] tinyOffsets = { ExactPoint3.ScaleB(1.0, -60), 0.0, -ExactPoint3.ScaleB(1.0, -60) };
+            int[] expectedSigns = { 1, 0, -1 };
+            for (int i = 0; i < tinyOffsets.Length; i++) {
+                var pts = new List<Vector3d>(z9s);
+                pts[1] = new Vector3d(pts[1].x, tinyOffsets[i], pts[1].z);
+
+                int filterSign;
+                bool filterDecided = HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out filterSign);
+                Assert.False(filterDecided);
+
+                int oracle = ExactPrincipalAxesOracle(pts);
+                Assert.Equal(expectedSigns[i], oracle);
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+
+                double sjFloat = HexMeshQuality.ScaledJacobian(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]);
+                Assert.True(sjFloat > 0.0);
+
+                double sj;
+                bool valid = HexMeshQuality.IsHexValid(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out sj);
+                if (oracle > 0) {
+                    Assert.True(valid);
+                    Assert.Null(HexMeshQuality.NotValidReason(pts, singleHex));
+                } else {
+                    Assert.False(valid);
+                    string reason = HexMeshQuality.NotValidReason(pts, singleHex);
+                    Assert.NotNull(reason);
+                    Assert.Contains("principal-axes", reason);
+                }
+            }
+
+            // (a2) Direct filter-det vs exact-det opposite sign: scaling z9's x-coordinates by 1.029 keeps all 8
+            // corner tets strictly positive and makes the filter's own double det strictly positive (~+1.388e-17),
+            // while p1.y = -2^-60 yields exact det < 0. Kills weakening (det > bound) to (det > 0.0).
+            var z9x = new List<Vector3d>(8);
+            foreach (Vector3d v in z9) z9x.Add(new Vector3d(v.x * 1.029, v.y, v.z));
+            double[] oppOffsets = { 0.0, -ExactPoint3.ScaleB(1.0, -60) };
+            int[] oppExpected = { 0, -1 };
+            for (int i = 0; i < oppOffsets.Length; i++) {
+                var pts = new List<Vector3d>(z9x);
+                pts[1] = new Vector3d(pts[1].x, oppOffsets[i], pts[1].z);
+
+                int filterSign;
+                Assert.False(HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out filterSign));
+                int oracle = ExactPrincipalAxesOracle(pts);
+                Assert.Equal(oppExpected[i], oracle);
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+
+                double sj;
+                Assert.False(HexMeshQuality.IsHexValid(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out sj));
+                string reason = HexMeshQuality.NotValidReason(pts, singleHex);
+                Assert.NotNull(reason);
+                Assert.Contains("principal-axes", reason);
+            }
+
+            // (b) Extreme mixed-exponent underflow (filterSafe == false via IsScaledSafe).
+            double[] underflowOffsets = { ExactPoint3.ScaleB(1.0, -900), -ExactPoint3.ScaleB(1.0, -900) };
+            int[] underflowExpected = { 1, -1 };
+            for (int i = 0; i < underflowOffsets.Length; i++) {
+                var pts = new List<Vector3d>(z9s);
+                pts[1] = new Vector3d(pts[1].x, underflowOffsets[i], pts[1].z);
+
+                int filterSign;
+                Assert.False(HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out filterSign));
+
+                int oracle = ExactPrincipalAxesOracle(pts);
+                Assert.Equal(underflowExpected[i], oracle);
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+
+                double sjFloat = HexMeshQuality.ScaledJacobian(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]);
+                Assert.True(sjFloat > 0.0);
+
+                double sj;
+                bool valid = HexMeshQuality.IsHexValid(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out sj);
+                if (oracle > 0) {
+                    Assert.True(valid);
+                    Assert.Null(HexMeshQuality.NotValidReason(pts, singleHex));
+                } else {
+                    Assert.False(valid);
+                    string reason = HexMeshQuality.NotValidReason(pts, singleHex);
+                    Assert.NotNull(reason);
+                    Assert.Contains("principal-axes", reason);
+                }
+            }
+
+            // (c) 900-exponent span: base scaled by 2^450, p1.y = ±2^-450.
+            double[] spanSigns = { 1.0, -1.0 };
+            for (int i = 0; i < spanSigns.Length; i++) {
+                var pts = new List<Vector3d>(8);
+                foreach (Vector3d v in z9)
+                    pts.Add(new Vector3d(
+                        ExactPoint3.ScaleB(v.x, 450),
+                        ExactPoint3.ScaleB(v.y, 450),
+                        ExactPoint3.ScaleB(v.z, 450)));
+                pts[1] = new Vector3d(pts[1].x, spanSigns[i] * ExactPoint3.ScaleB(1.0, -450), pts[1].z);
+
+                int filterSign;
+                Assert.False(HexMeshQuality.TryPrincipalAxesFilter(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7], out filterSign));
+
+                int oracle = ExactPrincipalAxesOracle(pts);
+                Assert.Equal(i == 0 ? 1 : -1, oracle);
+                Assert.Equal(oracle, HexMeshQuality.PrincipalAxesSign(
+                    pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[7]));
+            }
+        }
+
+        [Fact]
+        public void LargerTangledGrids_TetAndHex_UntangleToValidAndMatchSerialParallel()
+        {
+            // 6x6x6 scrambled-interior tet grid (1,296 tets, 125 free interior vertices).
+            List<int> tetInterior;
+            TetMesh3 tetGrid = MakeTetGrid(6, out tetInterior);
+            var tetRng = new Random(42);
+            foreach (int vid in tetInterior) {
+                tetGrid.Vertices[vid] = new Vector3d(
+                    0.1 + 0.8 * tetRng.NextDouble(),
+                    0.1 + 0.8 * tetRng.NextDouble(),
+                    0.1 + 0.8 * tetRng.NextDouble());
+            }
+
+            VolumetricUntangleResult tetSer = new VolumetricMeshUntangler(tetGrid) { EnableParallel = false }.Compute();
+            VolumetricUntangleResult tetPar = new VolumetricMeshUntangler(tetGrid) { EnableParallel = true }.Compute();
+            Assert.True(tetSer.Ok, tetSer.Error);
+            Assert.True(tetPar.Ok, tetPar.Error);
+            Assert.True(tetSer.InitialInvalidElements > 100);
+            Assert.Equal(0, tetSer.FinalInvalidElements);
+            Assert.Equal(0, tetPar.FinalInvalidElements);
+            Assert.Null(TetMeshQuality.NotValidReason(tetSer.TetMesh));
+            Assert.Null(TetMeshQuality.NotValidReason(tetPar.TetMesh));
+            for (int i = 0; i < tetSer.Vertices.Length; i++)
+                Assert.Equal(tetSer.Vertices[i], tetPar.Vertices[i]);
+
+            // 6x6x6 scrambled-interior hex grid (216 hexes, 125 free interior vertices).
+            List<Vector3d> hexVerts;
+            List<int[]> hexes;
+            List<int> hexInterior;
+            MakeHexGrid(6, out hexVerts, out hexes, out hexInterior);
+            var hexRng = new Random(42);
+            foreach (int vid in hexInterior) {
+                Vector3d p = hexVerts[vid];
+                hexVerts[vid] = new Vector3d(
+                    p.x + (hexRng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
+                    p.y + (hexRng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
+                    p.z + (hexRng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0));
+            }
+
+            VolumetricUntangleResult hexSer = new VolumetricMeshUntangler(hexVerts, hexes) { EnableParallel = false }.Compute();
+            VolumetricUntangleResult hexPar = new VolumetricMeshUntangler(hexVerts, hexes) { EnableParallel = true }.Compute();
+            Assert.True(hexSer.Ok, hexSer.Error);
+            Assert.True(hexPar.Ok, hexPar.Error);
+            Assert.True(hexSer.InitialInvalidElements > 10);
+            Assert.Equal(0, hexSer.FinalInvalidElements);
+            Assert.Equal(0, hexPar.FinalInvalidElements);
+            Assert.Null(HexMeshQuality.NotValidReason(hexSer.Vertices, hexes));
+            Assert.Null(HexMeshQuality.NotValidReason(hexPar.Vertices, hexes));
+            for (int i = 0; i < hexSer.Vertices.Length; i++)
+                Assert.Equal(hexSer.Vertices[i], hexPar.Vertices[i]);
         }
     }
 }

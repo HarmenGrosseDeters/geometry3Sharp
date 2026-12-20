@@ -81,11 +81,16 @@ namespace gs
         public double TargetWeight = 0.0;
         /// <summary> Blend factor theta in (0, 1] between shape term (theta) and volume term (1 - theta). </summary>
         public double ShapeWeight = 0.85;
-        /// <summary> Maximum number of Phase 1 continuation stages. </summary>
+        /// <summary> Hard upper bound on total Phase 1 sweeps (<c>(long)MaxStages * SweepsPerStage</c>) and on <see cref="SweepsPerStage"/>. </summary>
+        public const int MaxTotalPhase1Sweeps = 4096;
+        /// <summary> Hard upper bound on <see cref="PolishSweeps"/>. </summary>
+        public const int MaxPolishSweeps = 256;
+
+        /// <summary> Maximum number of Phase 1 continuation stages (product <c>(long)MaxStages * SweepsPerStage</c> must be &lt;= <see cref="MaxTotalPhase1Sweeps"/>). </summary>
         public int MaxStages = 16;
-        /// <summary> Number of Gauss-Newton sweeps per Phase 1 continuation stage. </summary>
+        /// <summary> Number of Gauss-Newton sweeps per Phase 1 continuation stage (in <c>[1, MaxTotalPhase1Sweeps]</c>). </summary>
         public int SweepsPerStage = 6;
-        /// <summary> Number of exact-guarded Phase 2 polish sweeps once all elements are valid. </summary>
+        /// <summary> Number of exact-guarded Phase 2 polish sweeps once all elements are valid (in <c>[0, MaxPolishSweeps]</c>). </summary>
         public int PolishSweeps = 4;
         /// <summary> Initial regularization parameter epsilon; 0 selects an automatic value from the worst Jacobian determinant. </summary>
         public double InitialEpsilon = 0.0;
@@ -320,10 +325,12 @@ namespace gs
                 return Fail(VolumetricUntangleStatus.InvalidOptions, "ShapeWeight must be finite and in (0, 1]");
             if (MaxStages < 0)
                 return Fail(VolumetricUntangleStatus.InvalidOptions, "MaxStages must be >= 0");
-            if (SweepsPerStage < 1)
-                return Fail(VolumetricUntangleStatus.InvalidOptions, "SweepsPerStage must be >= 1");
-            if (PolishSweeps < 0)
-                return Fail(VolumetricUntangleStatus.InvalidOptions, "PolishSweeps must be >= 0");
+            if (SweepsPerStage < 1 || SweepsPerStage > MaxTotalPhase1Sweeps)
+                return Fail(VolumetricUntangleStatus.InvalidOptions, "SweepsPerStage must be in [1, " + MaxTotalPhase1Sweeps + "]");
+            if ((long)MaxStages * SweepsPerStage > MaxTotalPhase1Sweeps)
+                return Fail(VolumetricUntangleStatus.InvalidOptions, "MaxStages * SweepsPerStage must be <= " + MaxTotalPhase1Sweeps);
+            if (PolishSweeps < 0 || PolishSweeps > MaxPolishSweeps)
+                return Fail(VolumetricUntangleStatus.InvalidOptions, "PolishSweeps must be in [0, " + MaxPolishSweeps + "]");
             if (!IsFinite(InitialEpsilon) || InitialEpsilon < 0.0)
                 return Fail(VolumetricUntangleStatus.InvalidOptions, "InitialEpsilon must be finite and >= 0");
             if (!IsFinite(MinimumEpsilon) || MinimumEpsilon <= 0.0)
