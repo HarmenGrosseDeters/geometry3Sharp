@@ -836,13 +836,25 @@ namespace VolumetricUntanglerBenchmark
             int limit = GetIntArg(args, "--limit", int.MaxValue);
 
             if (args.Contains("--canaries")) return RunCanaries(outCsv);
+            if (args.Contains("--runner-canaries")) return RunnerSingleMesh.RunRunnerCanaries(outCsv ?? "canaries.csv");
             if (args.Contains("--scaling")) return RunScaling();
+            string singleMesh = GetArg(args, "--single-mesh");
+            if (singleMesh != null) {
+                string id = GetArg(args, "--id") ?? Path.GetFileNameWithoutExtension(singleMesh);
+                string tracks = GetArg(args, "--tracks") ?? "1a,1b,2";
+                int invLimit = GetIntArg(args, "--inv-limit", 10);
+                string invState = GetArg(args, "--inv-state");
+                string out1a = GetArg(args, "--out-1a");
+                string out1b = GetArg(args, "--out-1b");
+                string out2 = GetArg(args, "--out-2");
+                return RunnerSingleMesh.RunSingleMesh(singleMesh, id, tracks, invLimit, invState, out1a, out1b, out2);
+            }
             string dir;
             if ((dir = GetArg(args, "--hexme-tet")) != null) return RunHexMeTet(dir, outCsv, skip, limit);
             if ((dir = GetArg(args, "--thingi-tet")) != null) return RunThingiTet(dir, outCsv, skip, limit);
             if ((dir = GetArg(args, "--hex-dir")) != null) return RunHexDir(dir, outCsv, skip, limit);
 
-            Console.Error.WriteLine("Usage: --canaries | --scaling | --hexme-tet <cacheDir> | --thingi-tet <cacheDir> | --hex-dir <dir> [--out <csv>] [--skip N] [--limit M]");
+            Console.Error.WriteLine("Usage: --canaries | --runner-canaries [--out <csv>] | --single-mesh <file> --id <id> [--tracks 1a,1b,2] [--inv-limit N] [--inv-state <file>] [--out-1a <csv>] [--out-1b <csv>] [--out-2 <csv>] | --scaling | --hexme-tet <cacheDir> | --thingi-tet <cacheDir> | --hex-dir <dir> [--out <csv>] [--skip N] [--limit M]");
             return 2;
         }
     }

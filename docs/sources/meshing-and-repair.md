@@ -585,4 +585,5 @@ Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.
 |---|---|
 | 3D regularized barrier untangling (`mesh_ops/VolumetricMeshUntangler.cs`) | V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM TOG 40(4), 2021 (paper only; own implementation with exact `ExactPredicates.Orient3d` certification) |
 | Hexahedral 9-subtet Scaled Jacobian & validity oracle (`mesh_ops/HexMeshQuality.cs`) | C. Stimpson, C. Ernst, P. Knupp, P. Pébay, D. Thompson, *The Verdict Geometric Quality Library*, Sandia Report SAND2007-1751, 2007 (metric definitions only; own code) |
+| Benchmark-only octree-dual hex generator inward pillowing (`benchmarks/VolumetricUntanglerBenchmark/OctreeDualGenerator/OctreeDualMesher.cs`) | M. Livesu, [mlivesu/cinolib](https://github.com/mlivesu/cinolib) (`include/cinolib/padding.cpp`, MIT License, commit `b042a267eb4d9da309e836cdad9c969cd674734d`; full MIT notice preserved in the file header) |
 

@@ -30,6 +30,8 @@ Default untangler parameters match the library defaults (`MaxStages = 16`, `Swee
 - `--hexme-tet <cacheDir>`: all HexMe `c`-variant ASCII VTK `VTK_TETRA` meshes, positively oriented, interior vertices displaced by `1.5 × localMinEdge` (`seed 42`), untangled with `RestVertices = rest.Vertices`.
 - `--thingi-tet <cacheDir>`: Thingi10K surfaces tetrahedralized with `MeshTetrahedralization` (`TargetEdgeLength = diag / 15`, `RelativeAlpha = 8`, `RelativeOffset = 200`, `30.0 s` prep cap), interior vertices displaced by `1.5 × localMinEdge` (`seed 42`), untangled with `RestVertices = rest.Vertices`.
 - `--hex-dir <dir>`: ASCII VTK `VTK_HEXAHEDRON` (`CELL_TYPES == 12`) meshes, interior vertices displaced by `1.2 × localMinEdge` (`seed 42`), untangled with `RestVertices = null` (ideal-cube reference).
+- `--runner-canaries [--out <csv>]`: runs the 6 pre-registered procedural canaries (`#3092`) with `2^k` and `serial == parallel` bit-identity checks into the 28-column runner CSV schema. Exits `0` iff all 4 known-pass canaries succeed and all 6 report zero silent exact-oracle failures, zero invariance failures, and zero boundary drift.
+- `--single-mesh <file> --id <id> [--tracks 1a,1b,2] [--inv-limit N] [--inv-state <file>] [--out-1a <csv>] [--out-1b <csv>] [--out-2 <csv>]`: runs one surface mesh through the benchmark-only `OctreeDualGenerator` (`EnableFitting = false`, MIT `cinolib` inward pillowing) and evaluates Tracks `1A` (`natural-raw-pillow`), `1B` (`natural-projected` with 2D boundary fold-over diagnostics), and `2` (`perturbed-real-hex`), appending to the requested CSVs for `.github/workflows/hex-untangler-realdata.yml`.
 
 ## Recorded Results (PR `#3109`, `1c91b40`, `4` vCPUs, `.NET 10.0.15`, `Release`)
 
