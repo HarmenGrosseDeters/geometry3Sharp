@@ -208,6 +208,57 @@ def fetch_github_scad(repo: str, sha: str, path: str, dst: pathlib.Path) -> bool
     return True
 
 
+def run_canary_check(dll: str, timeout_s: int):
+    rc, stdout, wall_ms, err = run_dotnet(["dotnet", dll, "--canary"], timeout_s)
+    passed = err is None and rc == 0 and "CANARY OVERALL: PASS" in stdout
+    return {
+        "kind": "canary",
+        "id": "canary",
+        "canary_ok": passed,
+        "canary_returncode": rc,
+        "canary_wall_ms": wall_ms,
+        "canary_error": err or (None if passed else "canary_failed"),
+        "canary_summary": stdout.strip(),
+    }
+
+
+def write_outputs(out_jsonl: str, out_md: str, sha: str, scad_ver: str, fn: int, timeout_s: int, canary: dict, results: list):
+    with open(out_jsonl, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"git_sha": sha, "openscad_version": scad_ver, **canary}) + "\n")
+        for r in results:
+            f.write(json.dumps({"git_sha": sha, "openscad_version": scad_ver, **r}) + "\n")
+
+    canary_status = "PASS" if canary["canary_ok"] else f"FAIL ({canary.get('canary_error')}, rc={canary.get('canary_returncode')})"
+    lines = [
+        f"# OpenSCAD Comparison Results",
+        "",
+        f"- **geometry3Sharp SHA:** `{sha}`",
+        f"- **OpenSCAD version:** `{scad_ver}`",
+        f"- **Shared `$fn`:** `{fn}`, **timeout:** `{timeout_s} s`",
+        f"- **Canary:** **{canary_status}** (`{canary['canary_wall_ms']} ms` wall)",
+        f"- **Timing boundaries:** `M ms` / `C ms` measure full OpenSCAD subprocess wall time (startup, `.scad` parse, evaluate, `.off` write); `g3 eval ms` measures in-process `Evaluate()` (including `leaf_i.off` reads, excluding `.NET` startup, `.csg` parse, and output/compare); `g3 wall ms` measures full `dotnet` subprocess wall time.",
+        "",
+        "## Canary Output",
+        "",
+        "```text",
+        canary["canary_summary"] or "(no output)",
+        "```",
+        "",
+        "| ID | License | Stratum | g3 status | g3 clean | M clean | C clean | Vol rel diff (M) | Hausdorff upper (M) | H conv | g3 eval ms | g3 wall ms | M ms | C ms | Unsupported |",
+        "|---|---|---|---|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|---|",
+    ]
+    for r in results:
+        unsup = ",".join(f"{k}:{v}" for k, v in (r.get("unsupported_counts") or {}).items()) or "—"
+        lines.append(
+            f"| {r['id']} | {r['license']} | {r.get('stratum','')} | {r.get('g3_status', r.get('status',''))} | "
+            f"{r.get('g3_clean','—')} | {r.get('manifold_clean','—')} | {r.get('cgal_clean','—')} | "
+            f"{r.get('manifold_vol_rel_diff','—')} | {r.get('manifold_hausdorff_upper','—')} | "
+            f"{r.get('manifold_hausdorff_converged','—')} | {r.get('g3_ms','—')} | {r.get('g3_wall_ms','—')} | "
+            f"{r.get('manifold_ms','—')} | {r.get('cgal_ms','—')} | {unsup} |"
+        )
+    pathlib.Path(out_md).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--openscad", default="openscad", help="Path to OpenSCAD binary (black box)")
@@ -224,6 +275,13 @@ def main():
     repo_root = pathlib.Path(__file__).resolve().parents[2]
     sha = get_git_sha(repo_root)
     scad_ver = get_openscad_version(args.openscad)
+
+    canary = run_canary_check(args.dll, args.timeout + 15)
+    print(f"[canary] ok={canary['canary_ok']} rc={canary['canary_returncode']} ({canary['canary_wall_ms']}ms)", flush=True)
+    if not canary["canary_ok"]:
+        write_outputs(args.out_jsonl, args.out_md, sha, scad_ver, args.fn, args.timeout, canary, [])
+        print("Canary failed; aborting comparison run.", file=sys.stderr, flush=True)
+        sys.exit(1)
 
     rows = list(csv.DictReader(open(args.manifest, newline="", encoding="utf-8")))
     results = []
@@ -365,31 +423,7 @@ def main():
             results.append(rec)
             print(f"[{idx:02d}/{len(rows)}] {mid}: g3={rec.get('g3_status')} clean={rec.get('g3_clean')} ({rec.get('g3_ms')}ms eval / {rec.get('g3_wall_ms')}ms wall) vs M={rec.get('manifold_ok')} ({rec.get('manifold_ms')}ms) vol_rel={rec.get('manifold_vol_rel_diff')}", flush=True)
 
-    with open(args.out_jsonl, "w", encoding="utf-8") as f:
-        for r in results:
-            f.write(json.dumps({"git_sha": sha, "openscad_version": scad_ver, **r}) + "\n")
-
-    lines = [
-        f"# OpenSCAD Comparison Results",
-        "",
-        f"- **geometry3Sharp SHA:** `{sha}`",
-        f"- **OpenSCAD version:** `{scad_ver}`",
-        f"- **Shared `$fn`:** `{args.fn}`, **timeout:** `{args.timeout} s`",
-        f"- **Timing boundaries:** `M ms` / `C ms` measure full OpenSCAD subprocess wall time (startup, `.scad` parse, evaluate, `.off` write); `g3 eval ms` measures in-process `Evaluate()` (including `leaf_i.off` reads, excluding `.NET` startup, `.csg` parse, and output/compare); `g3 wall ms` measures full `dotnet` subprocess wall time.",
-        "",
-        "| ID | License | Stratum | g3 status | g3 clean | M clean | C clean | Vol rel diff (M) | Hausdorff upper (M) | H conv | g3 eval ms | g3 wall ms | M ms | C ms | Unsupported |",
-        "|---|---|---|---|---:|---:|---:|---:|---:|:---:|---:|---:|---:|---:|---|",
-    ]
-    for r in results:
-        unsup = ",".join(f"{k}:{v}" for k, v in (r.get("unsupported_counts") or {}).items()) or "—"
-        lines.append(
-            f"| {r['id']} | {r['license']} | {r.get('stratum','')} | {r.get('g3_status', r.get('status',''))} | "
-            f"{r.get('g3_clean','—')} | {r.get('manifold_clean','—')} | {r.get('cgal_clean','—')} | "
-            f"{r.get('manifold_vol_rel_diff','—')} | {r.get('manifold_hausdorff_upper','—')} | "
-            f"{r.get('manifold_hausdorff_converged','—')} | {r.get('g3_ms','—')} | {r.get('g3_wall_ms','—')} | "
-            f"{r.get('manifold_ms','—')} | {r.get('cgal_ms','—')} | {unsup} |"
-        )
-    pathlib.Path(args.out_md).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_outputs(args.out_jsonl, args.out_md, sha, scad_ver, args.fn, args.timeout, canary, results)
 
 
 if __name__ == "__main__":
