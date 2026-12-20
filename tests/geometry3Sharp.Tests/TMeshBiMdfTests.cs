@@ -126,8 +126,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new ExactRat(-1, 2), new ExactRat(1, -2));
         }
 
-        [Fact]
-        public void BiMdfQuantizer_CubeLayout_ExactEvenBalanced()
+        static TMeshLayout MakeCubeLayout(double lengthScale = 1.0)
         {
             // Abstract cube: 8 verts, 12 arcs, 6 quad patches -> chi = 2
             var layout = new TMeshLayout { IsClosed = true };
@@ -142,7 +141,7 @@ namespace geometry3Sharp.Tests
                 (4,5, 2.7), (5,6, 3.2), (6,7, 2.8), (7,4, 3.3),
                 (0,4, 2.1), (1,5, 2.4), (2,6, 1.9), (3,7, 2.2)
             };
-            foreach (var (u, v, l) in defs) layout.AddArc(u, v, l, 1, 1.0, true);
+            foreach (var (u, v, l) in defs) layout.AddArc(u, v, l * lengthScale, 1, 1.0, true);
             // Cleanly specify faces by oriented vertex cycles
             var arcByDir = new Dictionary<(int, int), int>();
             for (int e = 0; e < layout.Arcs.Count; ++e) {
@@ -167,6 +166,13 @@ namespace geometry3Sharp.Tests
                 for (int s = 0; s < 4; ++s) p.LogicalSides.Add(new List<int> { s });
             }
 
+            return layout;
+        }
+
+        [Fact]
+        public void BiMdfQuantizer_CubeLayout_ExactEvenBalanced()
+        {
+            TMeshLayout layout = MakeCubeLayout();
             Assert.Null(layout.ValidateTopology());
             Assert.Equal(2, layout.EulerCharacteristic);
 
@@ -386,6 +392,28 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(QuadRemeshStatus.Success, rej.Compute());
             Assert.Null(rej.Result);
             Assert.False(rej.TMeshUsed);
+        }
+
+        [Fact]
+        public void BiMdfQuantizer_SliverPatches_GetSmallerTargets_OnlyWithKnownArea()
+        {
+            // cube with sides of ~12 edges whose patches enclose only a tenth of the area a square of that size would
+            long Total(bool aware, double area)
+            {
+                TMeshLayout l = MakeCubeLayout(4.0);
+                foreach (var pt in l.Patches) pt.Area = area;
+                var q = new BiMdfQuantizer { AreaAwareTargets = aware };
+                Assert.Equal(BiMdfStatus.Success, q.Solve(l, 1.0));
+                long sum = 0; foreach (var arc in l.Arcs) sum += arc.QuantizedCount;
+                return sum;
+            }
+            long plain = Total(false, 1.0);
+            long slivers = Total(true, 1.0);          // area 1 for sides of ~12: far below a rectangle's
+            long unknown = Total(true, double.NaN);   // no area known: nothing changes
+            long rectangle = Total(true, 12.0 * 12.0);  // sides ~12 and area ~144: a plain square, nothing changes
+            Assert.Equal(plain, unknown);
+            Assert.Equal(plain, rectangle);
+            Assert.True(slivers < plain, "slivers " + slivers + " plain " + plain);
         }
     }
 }

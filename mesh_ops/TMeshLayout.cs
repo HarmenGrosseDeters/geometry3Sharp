@@ -179,6 +179,8 @@ namespace gs
         public int[] SourceTriangles;
         /// <summary>Connected-component ID of the input surface containing this patch.</summary>
         public int ComponentId;
+        /// <summary>Optional surface area of the patch in working units squared (NaN = unknown); BiMdfQuantizer uses it to size sliver patches.</summary>
+        public double Area = double.NaN;
     }
 
     /// <summary>

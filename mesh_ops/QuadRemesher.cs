@@ -319,6 +319,7 @@ namespace gs
         /// <summary>Internal options for T-mesh / Bi-MDF iterations and benchmarks.</summary>
         internal double TMeshCreaseAngleDegrees = 35.0;
         internal double TMeshPatchScaleFactor = 6.0;
+        internal bool TMeshAreaAwareTargets = true; // size sliver patches by their area (BiMdfQuantizer step 1b)
         internal bool TMeshEnableFieldTracing = true;
         internal int TMeshSmoothingIterations = 6;
         internal bool TMeshProjectToSurface = true;
@@ -681,6 +682,12 @@ namespace gs
                 TMeshPatchCount = tr.PatchCount;
                 TMeshArcCount = tr.ArcCount;
 
+                foreach (var lp in tr.Layout.Patches) {
+                    if (lp.SourceTriangles == null) continue;
+                    double pa = 0; foreach (int t in lp.SourceTriangles) pa += tr.WorkMesh.GetTriArea(t);
+                    lp.Area = pa;
+                }
+                quant.AreaAwareTargets = TMeshAreaAwareTargets;
                 BiMdfStatus qs = quant.Solve(tr.Layout, TargetEdgeLength);
                 TMeshQuantizeSeconds += quant.SolveSeconds;
                 if (qs != BiMdfStatus.Success) {

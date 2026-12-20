@@ -39,6 +39,12 @@ namespace gs
     /// </summary>
     internal sealed class BiMdfQuantizer
     {
+        /// <summary>Scale sliver patches' arc targets by their area (see step 1b); needs TMeshPatch.Area.</summary>
+        public bool AreaAwareTargets = true;
+        /// <summary>Lower bound of the per-patch sizing scale of step 1b.</summary>
+        public double MinAreaScale = 0.4;
+        /// <summary>Compactness (16 area / perimeter^2) below which a patch counts as a sliver in step 1b.</summary>
+        public double SliverCompactness = 0.6;
         const double MaxTargetCount = 4.0e6; // x 1024 (CostScale) x 16e6 (max weight) stays far below long.MaxValue
         const int CostScale = 1024;      // exact fixed-point integer cost resolution per unit arc deviation
         const int RelaxHalfRange = 8;    // bounded step range per arc in doubled-network relaxation
@@ -113,6 +119,47 @@ namespace gs
                     int ha = has[i];
                     int e = ha >> 1;
                     if ((ha & 1) == 0) arcP0[e] = pi; else arcP1[e] = pi;
+                }
+            }
+
+            // 1b. Patch sizing: a patch whose boundary is long for its area (a sliver between two nearly parallel traced
+            //     paths) would be filled with about perimeter^2/16 quads, many times the area / edge^2 it needs. Its arc
+            //     targets are scaled by sqrt(compactness / SliverCompactness) (never below MinAreaScale, never above 1), and an arc shared
+            //     by two patches takes the geometric mean of their scales. Only patches with a known Area take part.
+            if (AreaAwareTargets) {
+                var scale = new double[P];
+                for (int pi = 0; pi < P; ++pi) {
+                    scale[pi] = 1.0;
+                    double area = layout.Patches[pi].Area;
+                    if (double.IsNaN(area) || double.IsInfinity(area) || !(area > 0)) continue;
+                    double len = 0; var has = layout.Patches[pi].HalfArcs;
+                    for (int i = 0; i < has.Count; ++i) len += layout.Arcs[has[i] >> 1].Length;
+                    if (!(len > 0)) continue;
+                    if (has.Count == 4) {
+                        // four arcs: the grid the balanced pattern fills is sqrt(a c) x sqrt(b d) quads for opposite sides (a, c) and (b, d);
+                        // a rectangle keeps scale 1, a wavy four-gon whose sides are long for its area is shrunk to its area
+                        double a0 = layout.Arcs[has[0] >> 1].Length, a1 = layout.Arcs[has[1] >> 1].Length, a2 = layout.Arcs[has[2] >> 1].Length, a3 = layout.Arcs[has[3] >> 1].Length;
+                        double est = Math.Sqrt(a0 * a2) * Math.Sqrt(a1 * a3);
+                        if (est > 0) { double f4 = Math.Sqrt(area / est); scale[pi] = f4 >= 1.0 ? 1.0 : Math.Max(MinAreaScale, f4); }
+                    } else if (has.Count >= 3) {
+                        // compactness 16 area / perimeter^2 against the regular n-gon (4 / (n tan(pi / n)) of it); only slivers (below
+                        // SliverCompactness of the regular value) are shrunk
+                        double creg = 4.0 / (has.Count * Math.Tan(Math.PI / has.Count));
+                        double c = 16.0 * area / (len * len) / creg;
+                        scale[pi] = c >= SliverCompactness ? 1.0 : Math.Max(MinAreaScale, Math.Sqrt(c / SliverCompactness));
+                    }
+                }
+                for (int e = 0; e < E; ++e) {
+                    double g = 1.0;
+                    int a0 = arcP0[e], a1 = arcP1[e];
+                    if (a0 >= 0 && a1 >= 0) g = Math.Sqrt(scale[a0] * scale[a1]);
+                    else if (a0 >= 0) g = scale[a0]; else if (a1 >= 0) g = scale[a1];
+                    if (g >= 1.0) continue;
+                    target[e] = Math.Max(minC[e], target[e] * g);
+                    int r = (int)Math.Round(target[e], MidpointRounding.AwayFromZero);
+                    if (r < minC[e]) r = minC[e];
+                    if (r > maxC[e]) r = maxC[e];
+                    x[e] = r;
                 }
             }
 
