@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using g3;
 using gs;
@@ -31,11 +32,13 @@ namespace ConvexDecompositionBenchmark
             }
             if (args[0] == "--ab")
                 return RunAbBenchmark();
+            if (args[0] == "--build-manifest")
+                return RunBuildManifest(args);
             if (args[0] == "--thingi")
                 return RunThingiBenchmark(args);
 
             Console.Error.WriteLine("Unknown argument: " + args[0]);
-            Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark [--probe-cut|--probe-partition|--probe-cut-detail|--ab|--thingi <dir> [--coacd <bin>] [--out <csv>] [--seed <int>] [--threads <int>]]");
+            Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark [--probe-cut|--probe-partition|--probe-cut-detail|--ab|--build-manifest <dir> --out <manifest.csv>|--thingi <dir> [--manifest <csv>] [--coacd-py <py> --coacd-script <script>] [--out <csv>] [--seed <int>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--resume]]");
             return 2;
         }
 
@@ -571,25 +574,227 @@ namespace ConvexDecompositionBenchmark
             }
         }
 
-        static int RunThingiBenchmark(string[] args)
+        sealed class ManifestEntry
+        {
+            public string Stratum;
+            public string Id;
+            public string Filename;
+            public int Tris;
+            public bool IsConvex;
+            public string Sha256;
+        }
+
+        sealed class BlackBoxEval
+        {
+            public int StrictCleanHulls;
+            public int ConvexCleanHulls;
+            public int WatertightHulls;
+            public int SelfIntHulls;
+            public int OverlapPairs;
+            public int InputVertsOutside;
+            public double SharedExtHbRel;
+            public double SharedRvRel;
+            public double SharedConcRel;
+            public double SumHullVol;
+            public double VolRatio;
+        }
+
+        static string ComputeSha256Hex(string path)
+        {
+            using var sha = SHA256.Create();
+            using var fs = File.OpenRead(path);
+            byte[] hash = sha.ComputeHash(fs);
+            return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+        }
+
+        static int RunBuildManifest(string[] args)
         {
             if (args.Length < 2) {
-                Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark --thingi <dir> [--coacd <bin>] [--out <csv>] [--seed <int>] [--threads <int>] [--concavity <double>]");
+                Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark --build-manifest <dir> --out <manifest.csv> [--seed <ulong>]");
                 return 2;
             }
             string dir = args[1];
+            string outCsv = null;
+            ulong seed = 3084;
+            for (int i = 2; i < args.Length; ++i) {
+                if (args[i] == "--out" && i + 1 < args.Length) outCsv = args[++i];
+                else if (args[i] == "--seed" && i + 1 < args.Length) {
+                    if (!ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out seed)) {
+                        Console.Error.WriteLine("Invalid --seed value");
+                        return 2;
+                    }
+                } else {
+                    Console.Error.WriteLine("Unknown option: " + args[i]);
+                    return 2;
+                }
+            }
+            if (string.IsNullOrEmpty(outCsv)) {
+                Console.Error.WriteLine("--out <manifest.csv> is required");
+                return 2;
+            }
+            if (!Directory.Exists(dir)) {
+                Console.Error.WriteLine("Directory not found: " + dir);
+                return 2;
+            }
+
+            var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".obj", ".stl", ".off", ".ply" };
+            var candidateFiles = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Where(f => exts.Contains(Path.GetExtension(f)))
+                .OrderBy(f => Path.GetFileName(f), StringComparer.Ordinal)
+                .ToList();
+            Shuffle(candidateFiles, seed);
+
+            var stratA = new List<ManifestEntry>();
+            var stratB = new List<ManifestEntry>();
+            var stratC = new List<ManifestEntry>();
+            var controls = new List<ManifestEntry>();
+
+            int scanned = 0, rejectedDirty = 0, rejectedOther = 0;
+            foreach (string path in candidateFiles) {
+                if (stratA.Count >= 50 && stratB.Count >= 50 && stratC.Count >= 20 && controls.Count >= 10)
+                    break;
+                scanned++;
+                DMesh3 mesh = ReadFirstMesh(path);
+                if (mesh == null || mesh.TriangleCount == 0 || mesh.TriangleCount > 30000) {
+                    rejectedOther++;
+                    continue;
+                }
+                string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
+                if (!string.IsNullOrEmpty(reason) || SignedVolume(mesh) <= 0.0) {
+                    rejectedDirty++;
+                    continue;
+                }
+
+                bool isConvex = ConvexHull3.IsClosedMeshConvex(mesh);
+                string fileName = Path.GetFileName(path);
+                string id = fileName.Split('.')[0];
+                string stratum = null;
+                if (isConvex && controls.Count < 10)
+                    stratum = "ConvexControls";
+                else if (!isConvex && mesh.TriangleCount <= 2000 && stratA.Count < 50)
+                    stratum = "A_<=2k";
+                else if (!isConvex && mesh.TriangleCount > 2000 && mesh.TriangleCount <= 10000 && stratB.Count < 50)
+                    stratum = "B_2k-10k";
+                else if (!isConvex && mesh.TriangleCount > 10000 && mesh.TriangleCount <= 30000 && stratC.Count < 20)
+                    stratum = "C_10k-30k";
+
+                if (stratum == null)
+                    continue;
+
+                var entry = new ManifestEntry {
+                    Stratum = stratum,
+                    Id = id,
+                    Filename = fileName,
+                    Tris = mesh.TriangleCount,
+                    IsConvex = isConvex,
+                    Sha256 = ComputeSha256Hex(path)
+                };
+                if (stratum == "ConvexControls") controls.Add(entry);
+                else if (stratum == "A_<=2k") stratA.Add(entry);
+                else if (stratum == "B_2k-10k") stratB.Add(entry);
+                else stratC.Add(entry);
+            }
+
+            var lines = new List<string> { "stratum,id,filename,tris,is_convex,sha256" };
+            foreach (var list in new[] { stratA, stratB, stratC, controls }) {
+                foreach (var e in list) {
+                    lines.Add(string.Format(CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3},{4},{5}",
+                        e.Stratum, e.Id, e.Filename, e.Tris, e.IsConvex ? "true" : "false", e.Sha256));
+                }
+            }
+            string outDir = Path.GetDirectoryName(Path.GetFullPath(outCsv));
+            if (!string.IsNullOrEmpty(outDir))
+                Directory.CreateDirectory(outDir);
+            File.WriteAllLines(outCsv, lines);
+
+            Console.WriteLine($"Manifest written to {outCsv} (seed={seed}, scanned={scanned}, dirty_or_nonpos={rejectedDirty}, other={rejectedOther})");
+            Console.WriteLine($"  A_<=2k: {stratA.Count}/50");
+            Console.WriteLine($"  B_2k-10k: {stratB.Count}/50");
+            Console.WriteLine($"  C_10k-30k: {stratC.Count}/20");
+            Console.WriteLine($"  ConvexControls: {controls.Count}/10");
+            return 0;
+        }
+
+        static List<ManifestEntry> ReadManifest(string path)
+        {
+            var list = new List<ManifestEntry>();
+            foreach (string raw in File.ReadLines(path)) {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#") || line.StartsWith("stratum,"))
+                    continue;
+                string[] parts = line.Split(',');
+                if (parts.Length < 6) continue;
+                list.Add(new ManifestEntry {
+                    Stratum = parts[0],
+                    Id = parts[1],
+                    Filename = parts[2],
+                    Tris = int.Parse(parts[3], CultureInfo.InvariantCulture),
+                    IsConvex = bool.Parse(parts[4]),
+                    Sha256 = parts[5]
+                });
+            }
+            return list;
+        }
+
+        static int RunThingiBenchmark(string[] args)
+        {
+            if (args.Length < 2) {
+                Console.Error.WriteLine("Usage: ConvexDecompositionBenchmark --thingi <dir> [--manifest <csv>] [--coacd-py <python> --coacd-script <script> | --coacd <bin>] [--out <csv>] [--seed <ulong>] [--threads <int>] [--concavity <double>] [--timeout-sec <int>] [--per-stratum <n>] [--limit <n>] [--resume]");
+                return 2;
+            }
+            string dir = args[1];
+            string manifestPath = null;
             string coacdBin = null;
+            string coacdPy = null;
+            string coacdScript = null;
             string outCsv = null;
             ulong seed = 3084;
             int threads = 1;
             double concavity = 0.05;
+            int timeoutSec = 60;
+            int perStratum = -1;
+            int limit = -1;
+            int maxModels = -1;
+            bool resume = false;
+
             for (int i = 2; i < args.Length; ++i) {
-                if (args[i] == "--coacd" && i + 1 < args.Length) coacdBin = args[++i];
+                if (args[i] == "--manifest" && i + 1 < args.Length) manifestPath = args[++i];
+                else if (args[i] == "--coacd" && i + 1 < args.Length) coacdBin = args[++i];
+                else if (args[i] == "--coacd-py" && i + 1 < args.Length) coacdPy = args[++i];
+                else if (args[i] == "--coacd-script" && i + 1 < args.Length) coacdScript = args[++i];
                 else if (args[i] == "--out" && i + 1 < args.Length) outCsv = args[++i];
-                else if (args[i] == "--seed" && i + 1 < args.Length) seed = ulong.Parse(args[++i], CultureInfo.InvariantCulture);
-                else if (args[i] == "--threads" && i + 1 < args.Length) threads = int.Parse(args[++i], CultureInfo.InvariantCulture);
-                else if (args[i] == "--concavity" && i + 1 < args.Length) concavity = double.Parse(args[++i], CultureInfo.InvariantCulture);
-                else {
+                else if (args[i] == "--seed" && i + 1 < args.Length) {
+                    if (!ulong.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out seed)) {
+                        Console.Error.WriteLine("Invalid --seed value"); return 2;
+                    }
+                } else if (args[i] == "--threads" && i + 1 < args.Length) {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out threads) || threads < 0) {
+                        Console.Error.WriteLine("Invalid --threads value (must be >= 0)"); return 2;
+                    }
+                } else if (args[i] == "--concavity" && i + 1 < args.Length) {
+                    if (!double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out concavity) || double.IsNaN(concavity) || double.IsInfinity(concavity) || concavity < 0.0) {
+                        Console.Error.WriteLine("Invalid --concavity value (must be finite and >= 0)"); return 2;
+                    }
+                } else if (args[i] == "--timeout-sec" && i + 1 < args.Length) {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out timeoutSec) || timeoutSec <= 0) {
+                        Console.Error.WriteLine("Invalid --timeout-sec value (must be > 0)"); return 2;
+                    }
+                } else if (args[i] == "--per-stratum" && i + 1 < args.Length) {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out perStratum) || perStratum <= 0) {
+                        Console.Error.WriteLine("Invalid --per-stratum value"); return 2;
+                    }
+                } else if (args[i] == "--limit" && i + 1 < args.Length) {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out limit) || limit <= 0) {
+                        Console.Error.WriteLine("Invalid --limit value"); return 2;
+                    }
+                } else if (args[i] == "--max-models" && i + 1 < args.Length) {
+                    if (!int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out maxModels) || maxModels <= 0) {
+                        Console.Error.WriteLine("Invalid --max-models value"); return 2;
+                    }
+                } else if (args[i] == "--resume") {
+                    resume = true;
+                } else {
                     Console.Error.WriteLine("Unknown option: " + args[i]);
                     return 2;
                 }
@@ -598,72 +803,136 @@ namespace ConvexDecompositionBenchmark
                 Console.Error.WriteLine("Thingi10K directory not found: " + dir);
                 return 2;
             }
-
-            var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".obj", ".stl", ".off", ".ply" };
-            string[] files = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
-                .Where(f => exts.Contains(Path.GetExtension(f)))
-                .OrderBy(f => f, StringComparer.Ordinal)
-                .ToArray();
-
-            var stratA = new List<(string Path, int Tris)>();
-            var stratB = new List<(string Path, int Tris)>();
-            var stratC = new List<(string Path, int Tris)>();
-            var controls = new List<(string Path, int Tris)>();
-
-            var candidateFiles = new List<string>(files);
-            Shuffle(candidateFiles, seed);
-
-            foreach (string path in candidateFiles) {
-                if (stratA.Count >= 50 && stratB.Count >= 50 && stratC.Count >= 20 && controls.Count >= 10)
-                    break;
-                DMesh3 mesh = ReadFirstMesh(path);
-                if (mesh == null || mesh.TriangleCount == 0 || mesh.TriangleCount > 30000)
-                    continue;
-                if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true)))
-                    continue;
-
-                bool isConvex = ConvexHull3.IsClosedMeshConvex(mesh);
-                if (isConvex && controls.Count < 10) {
-                    controls.Add((path, mesh.TriangleCount));
-                    continue;
-                }
-                if (mesh.TriangleCount <= 2000 && stratA.Count < 50)
-                    stratA.Add((path, mesh.TriangleCount));
-                else if (mesh.TriangleCount <= 10000 && stratB.Count < 50)
-                    stratB.Add((path, mesh.TriangleCount));
-                else if (mesh.TriangleCount <= 30000 && stratC.Count < 20)
-                    stratC.Add((path, mesh.TriangleCount));
+            bool useCoacdPy = !string.IsNullOrEmpty(coacdPy) && !string.IsNullOrEmpty(coacdScript);
+            if (!string.IsNullOrEmpty(coacdPy) != !string.IsNullOrEmpty(coacdScript)) {
+                Console.Error.WriteLine("--coacd-py and --coacd-script must be specified together");
+                return 2;
             }
 
-            var strata = new (string Name, List<(string Path, int Tris)> Items)[] {
-                ("A_<=2k", stratA),
-                ("B_2k-10k", stratB),
-                ("C_10k-30k", stratC),
-                ("ConvexControls", controls),
-            };
+            List<ManifestEntry> entries;
+            if (!string.IsNullOrEmpty(manifestPath)) {
+                entries = ReadManifest(manifestPath);
+            } else {
+                // Fallback: build in-memory stratified list from directory.
+                string tmpManifest = Path.Combine(Path.GetTempPath(), $"acd_manifest_{Guid.NewGuid():N}.csv");
+                try {
+                    if (RunBuildManifest(new[] { "--build-manifest", dir, "--out", tmpManifest, "--seed", seed.ToString(CultureInfo.InvariantCulture) }) != 0)
+                        return 2;
+                    entries = ReadManifest(tmpManifest);
+                } finally {
+                    try { if (File.Exists(tmpManifest)) File.Delete(tmpManifest); } catch { }
+                }
+            }
 
-            var csvLines = new List<string> {
-                "stratum,file,tris,g3_status,g3_hulls,g3_all_parts_clean,g3_all_hulls_clean,g3_max_rel_conc,g3_vol_ratio,g3_ms,coacd_status,coacd_hulls,coacd_clean_hulls,coacd_ms"
-            };
+            if (perStratum > 0) {
+                var taken = new Dictionary<string, int>(StringComparer.Ordinal);
+                var filtered = new List<ManifestEntry>();
+                foreach (var e in entries) {
+                    taken.TryGetValue(e.Stratum, out int cnt);
+                    if (cnt < perStratum) {
+                        filtered.Add(e);
+                        taken[e.Stratum] = cnt + 1;
+                    }
+                }
+                entries = filtered;
+            }
+            if (limit > 0 && entries.Count > limit)
+                entries = entries.Take(limit).ToList();
 
-            Console.WriteLine($"# Thingi10K Comparison (seed={seed}, threads={threads}, concavity={concavity}, timeout=60s, coacd={(coacdBin ?? "none")})");
-            Console.WriteLine();
-            int idx = 0;
-            foreach (var st in strata) {
-                int g3Ok = 0, g3Clean = 0, coacdOk = 0, coacdAllClean = 0;
-                var g3Times = new List<double>();
-                var coacdTimes = new List<double>();
-                foreach (var item in st.Items) {
-                    bool g3First = (idx++ & 1) == 0;
-                    DMesh3 mesh = ReadFirstMesh(item.Path);
+            string meshesDir = Directory.Exists(Path.Combine(dir, "meshes")) ? Path.Combine(dir, "meshes") : dir;
+
+            const string csvHeader =
+                "stratum,id,filename,tris,is_convex,ref_scale,in_vol," +
+                "g3_status,g3_hulls,g3_all_parts_clean,g3_all_hulls_strict_clean,g3_all_hulls_convex_clean,g3_overlap_pairs,g3_verts_outside," +
+                "g3_rel_vol_err,g3_max_rel_conc_cert,g3_shared_ext_hb_rel,g3_shared_rv_rel,g3_shared_conc_rel,g3_vol_ratio," +
+                "g3_ms,g3_search_ms,g3_cut_ms,g3_certify_ms,g3_merge_ms," +
+                "coacd_status,coacd_hulls,coacd_strict_clean_hulls,coacd_convex_clean_hulls,coacd_watertight_hulls,coacd_selfint_hulls," +
+                "coacd_overlap_pairs,coacd_verts_outside,coacd_shared_ext_hb_rel,coacd_shared_rv_rel,coacd_shared_conc_rel,coacd_vol_ratio,coacd_ms";
+
+            var completed = new HashSet<string>(StringComparer.Ordinal);
+            StreamWriter writer = null;
+            if (!string.IsNullOrEmpty(outCsv)) {
+                string outDir = Path.GetDirectoryName(Path.GetFullPath(outCsv));
+                if (!string.IsNullOrEmpty(outDir))
+                    Directory.CreateDirectory(outDir);
+                if (resume && File.Exists(outCsv)) {
+                    foreach (string raw in File.ReadLines(outCsv)) {
+                        string line = raw.Trim();
+                        if (line.Length == 0 || line.StartsWith("stratum,")) continue;
+                        string[] cols = line.Split(',');
+                        if (cols.Length >= 2)
+                            completed.Add(cols[1]);
+                    }
+                    writer = new StreamWriter(outCsv, append: true);
+                } else {
+                    writer = new StreamWriter(outCsv, append: false);
+                    writer.WriteLine(csvHeader);
+                    writer.Flush();
+                }
+            }
+
+            // Warm-up JIT on a small box so first real model is not skewed.
+            {
+                var wb = MakeBox(0, 0, 0, 1, 1, 1);
+                var wd = new MeshConvexDecomposition(wb) { MaxThreads = threads };
+                wd.Compute();
+            }
+
+            Console.WriteLine($"# Thingi10K Comparison (n={entries.Count}, skipped_resume={completed.Count}, seed={seed}, threads={threads}, concavity={concavity}, timeout={timeoutSec}s, coacd={(useCoacdPy ? "py:" + Path.GetFileName(coacdScript) : (coacdBin ?? "none"))})");
+            using (writer) {
+                int idx = 0;
+                int ranThisInvocation = 0;
+                foreach (var entry in entries) {
+                    if (completed.Contains(entry.Id)) {
+                        idx++;
+                        continue;
+                    }
+                    if (maxModels > 0 && ranThisInvocation >= maxModels)
+                        break;
+                    ranThisInvocation++;
+                    string path = Path.Combine(meshesDir, entry.Filename);
+                    if (!File.Exists(path)) {
+                        Console.Error.WriteLine($"Missing mesh file: {entry.Filename}");
+                        idx++;
+                        continue;
+                    }
+                    DMesh3 mesh = ReadFirstMesh(path);
+                    if (mesh == null) {
+                        Console.Error.WriteLine($"Failed to read mesh: {entry.Filename}");
+                        idx++;
+                        continue;
+                    }
+
+                    // Build shared reference data once per input solid.
+                    var rootHull = new ConvexHull3(mesh) { BuildMesh = false };
+                    if (!rootHull.Compute()) {
+                        Console.Error.WriteLine($"Root ConvexHull3 failed: {entry.Filename}");
+                        idx++;
+                        continue;
+                    }
+                    double refScale = ComputeDiameter(rootHull.HullVertices);
+                    double inVol = SignedVolume(mesh);
+                    var aabb = new DMeshAABBTree3(mesh, autoBuild: true);
+                    aabb.FastWindingNumber(Vector3d.Zero); // prebuild winding cache
+
+                    string tmpInObj = Path.Combine(Path.GetTempPath(), $"acd_in_{Guid.NewGuid():N}.obj");
+                    WriteObj(tmpInObj, mesh);
+
+                    bool g3First = (idx & 1) == 0;
+                    idx++;
+
                     string g3Status = "Skipped", coacdStatus = "Skipped";
-                    int g3Hulls = 0, coacdHulls = 0, coacdCleanHulls = 0;
-                    bool g3PartsClean = false, g3HullsClean = false;
-                    double g3MaxRel = 0, g3VolRatio = 0, g3Ms = 0, coacdMs = 0;
+                    int g3Hulls = 0, coacdHulls = 0;
+                    bool g3PartsClean = false, g3HullsStrictClean = false, g3HullsConvexClean = false;
+                    double g3RelVolErr = 0, g3MaxRelCert = 0, g3Ms = 0;
+                    long g3SearchMs = 0, g3CutMs = 0, g3CertMs = 0, g3MergeMs = 0;
+                    double coacdMs = 0;
+                    BlackBoxEval g3Eval = new BlackBoxEval();
+                    BlackBoxEval coacdEval = new BlackBoxEval();
 
                     void RunG3()
                     {
-                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
                         var d = new MeshConvexDecomposition(mesh) {
                             ConcavityThreshold = concavity,
                             MaxThreads = threads,
@@ -679,96 +948,378 @@ namespace ConvexDecompositionBenchmark
                         g3Status = d.Status.ToString();
                         g3Hulls = d.Pieces.Count;
                         g3PartsClean = d.AllPartsClean;
-                        g3HullsClean = d.AllHullsConvexAndClean;
-                        g3MaxRel = d.ReferenceScale > 0 ? d.MaxConcavity / d.ReferenceScale : 0;
-                        g3VolRatio = d.InputVolume > 0 ? d.TotalHullVolume / d.InputVolume : 0;
+                        g3HullsConvexClean = d.AllHullsConvexAndClean;
+                        g3MaxRelCert = d.ReferenceScale > 0 ? d.MaxConcavity / d.ReferenceScale : 0;
+                        g3RelVolErr = inVol > 0 ? Math.Abs(d.TotalPartVolume - inVol) / inVol : 0;
+                        d.PhaseMilliseconds.TryGetValue("search", out g3SearchMs);
+                        d.PhaseMilliseconds.TryGetValue("cut", out g3CutMs);
+                        d.PhaseMilliseconds.TryGetValue("certify", out g3CertMs);
+                        d.PhaseMilliseconds.TryGetValue("merge", out g3MergeMs);
+
+                        if (d.Hulls != null && d.Hulls.Count > 0 && d.Hulls.All(h => h != null)) {
+                            g3Eval = EvaluateHullsBlackBox(mesh, aabb, refScale, inVol, d.Hulls);
+                            g3HullsStrictClean = g3Eval.StrictCleanHulls == d.Hulls.Count;
+                        }
                     }
 
                     void RunCoacd()
                     {
-                        if (string.IsNullOrEmpty(coacdBin))
+                        if (!useCoacdPy && string.IsNullOrEmpty(coacdBin))
                             return;
-                        string tmpOut = Path.Combine(Path.GetTempPath(), $"coacd_{Guid.NewGuid():N}.obj");
+                        string tmpOut = Path.Combine(Path.GetTempPath(), $"coacd_out_{Guid.NewGuid():N}.obj");
                         try {
-                            var psi = new ProcessStartInfo(coacdBin) {
-                                UseShellExecute = false,
-                                RedirectStandardOutput = true,
-                                RedirectStandardError = true
-                            };
-                            psi.ArgumentList.Add("-i");
-                            psi.ArgumentList.Add(item.Path);
-                            psi.ArgumentList.Add("-o");
-                            psi.ArgumentList.Add(tmpOut);
-                            psi.ArgumentList.Add("-t");
-                            psi.ArgumentList.Add(concavity.ToString("R", CultureInfo.InvariantCulture));
-                            psi.ArgumentList.Add("--preprocess-mode");
-                            psi.ArgumentList.Add("off");
+                            ProcessStartInfo psi;
+                            if (useCoacdPy) {
+                                psi = new ProcessStartInfo(coacdPy) {
+                                    UseShellExecute = false,
+                                    RedirectStandardOutput = true,
+                                    RedirectStandardError = true
+                                };
+                                psi.ArgumentList.Add(coacdScript);
+                                psi.ArgumentList.Add(tmpInObj);
+                                psi.ArgumentList.Add(tmpOut);
+                                psi.ArgumentList.Add(concavity.ToString("R", CultureInfo.InvariantCulture));
+                                psi.ArgumentList.Add(seed.ToString(CultureInfo.InvariantCulture));
+                                psi.ArgumentList.Add(Math.Max(1, threads == 0 ? Environment.ProcessorCount : threads).ToString(CultureInfo.InvariantCulture));
+                            } else {
+                                psi = new ProcessStartInfo(coacdBin) {
+                                    UseShellExecute = false,
+                                    RedirectStandardOutput = true,
+                                    RedirectStandardError = true
+                                };
+                                psi.ArgumentList.Add("-i");
+                                psi.ArgumentList.Add(tmpInObj);
+                                psi.ArgumentList.Add("-o");
+                                psi.ArgumentList.Add(tmpOut);
+                                psi.ArgumentList.Add("-t");
+                                psi.ArgumentList.Add(concavity.ToString("R", CultureInfo.InvariantCulture));
+                                psi.ArgumentList.Add("--preprocess-mode");
+                                psi.ArgumentList.Add("off");
+                            }
+                            if (threads > 0)
+                                psi.Environment["OMP_NUM_THREADS"] = threads.ToString(CultureInfo.InvariantCulture);
+
                             var sw = Stopwatch.StartNew();
                             using var proc = Process.Start(psi);
                             if (proc == null) {
                                 coacdStatus = "StartFailed";
                                 return;
                             }
-                            if (!proc.WaitForExit(60000)) {
+                            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+                            var stderrTask = proc.StandardError.ReadToEndAsync();
+                            if (!proc.WaitForExit(timeoutSec * 1000)) {
                                 try { proc.Kill(entireProcessTree: true); } catch { }
                                 coacdStatus = "Timeout";
-                                coacdMs = 60000;
+                                coacdMs = timeoutSec * 1000.0;
                                 return;
                             }
                             sw.Stop();
-                            coacdMs = sw.Elapsed.TotalMilliseconds;
+                            string stdout = stdoutTask.Result;
+                            _ = stderrTask.Result;
+
+                            double wallMs = sw.Elapsed.TotalMilliseconds;
+                            foreach (string ln in stdout.Split('\n')) {
+                                string t = ln.Trim();
+                                if (t.StartsWith("COACD_MS=", StringComparison.Ordinal) &&
+                                    double.TryParse(t.Substring("COACD_MS=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedMs)) {
+                                    wallMs = parsedMs;
+                                }
+                            }
+                            coacdMs = wallMs;
+
                             if (proc.ExitCode != 0 || !File.Exists(tmpOut)) {
                                 coacdStatus = $"Exit{proc.ExitCode}";
                                 return;
                             }
-                            var builder = new DMesh3Builder();
-                            var reader = new StandardMeshReader { MeshBuilder = builder };
-                            if (reader.Read(tmpOut, ReadOptions.Defaults).code != IOCode.Ok) {
-                                coacdStatus = "ReadError";
+                            List<DMesh3> hullMeshes = ReadObjGroups(tmpOut);
+                            if (hullMeshes.Count == 0) {
+                                coacdStatus = "EmptyOutput";
                                 return;
                             }
                             coacdStatus = "Success";
-                            coacdHulls = builder.Meshes.Count;
-                            foreach (DMesh3 hm in builder.Meshes) {
-                                if (string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(hm, checkSelfIntersections: true)))
-                                    coacdCleanHulls++;
-                            }
+                            coacdHulls = hullMeshes.Count;
+                            coacdEval = EvaluateHullsBlackBox(mesh, aabb, refScale, inVol, hullMeshes);
                         } finally {
                             try { if (File.Exists(tmpOut)) File.Delete(tmpOut); } catch { }
                         }
                     }
 
-                    if (g3First) { RunG3(); RunCoacd(); }
-                    else { RunCoacd(); RunG3(); }
-
-                    if (g3Status == "Success") g3Ok++;
-                    if (g3PartsClean && g3HullsClean) g3Clean++;
-                    g3Times.Add(g3Ms);
-                    if (coacdStatus == "Success") {
-                        coacdOk++;
-                        if (coacdHulls > 0 && coacdCleanHulls == coacdHulls) coacdAllClean++;
-                        coacdTimes.Add(coacdMs);
+                    try {
+                        if (g3First) { RunG3(); RunCoacd(); }
+                        else { RunCoacd(); RunG3(); }
+                    } finally {
+                        try { if (File.Exists(tmpInObj)) File.Delete(tmpInObj); } catch { }
                     }
 
-                    csvLines.Add(string.Format(CultureInfo.InvariantCulture,
-                        "{0},{1},{2},{3},{4},{5},{6},{7:F5},{8:F4},{9:F1},{10},{11},{12},{13:F1}",
-                        st.Name, Path.GetFileName(item.Path), item.Tris,
-                        g3Status, g3Hulls, g3PartsClean, g3HullsClean, g3MaxRel, g3VolRatio, g3Ms,
-                        coacdStatus, coacdHulls, coacdCleanHulls, coacdMs));
-                }
+                    string row = string.Format(CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3},{4},{5:G9},{6:G9}," +
+                        "{7},{8},{9},{10},{11},{12},{13}," +
+                        "{14:G6},{15:F5},{16:F5},{17:F5},{18:F5},{19:F4}," +
+                        "{20:F1},{21},{22},{23},{24}," +
+                        "{25},{26},{27},{28},{29},{30}," +
+                        "{31},{32},{33:F5},{34:F5},{35:F5},{36:F4},{37:F1}",
+                        entry.Stratum, entry.Id, entry.Filename, entry.Tris, entry.IsConvex ? "true" : "false", refScale, inVol,
+                        g3Status, g3Hulls, g3PartsClean, g3HullsStrictClean, g3HullsConvexClean, g3Eval.OverlapPairs, g3Eval.InputVertsOutside,
+                        g3RelVolErr, g3MaxRelCert, g3Eval.SharedExtHbRel, g3Eval.SharedRvRel, g3Eval.SharedConcRel, g3Eval.VolRatio,
+                        g3Ms, g3SearchMs, g3CutMs, g3CertMs, g3MergeMs,
+                        coacdStatus, coacdHulls, coacdEval.StrictCleanHulls, coacdEval.ConvexCleanHulls, coacdEval.WatertightHulls, coacdEval.SelfIntHulls,
+                        coacdEval.OverlapPairs, coacdEval.InputVertsOutside, coacdEval.SharedExtHbRel, coacdEval.SharedRvRel, coacdEval.SharedConcRel, coacdEval.VolRatio, coacdMs);
 
-                g3Times.Sort();
-                coacdTimes.Sort();
-                double g3Med = g3Times.Count > 0 ? g3Times[g3Times.Count / 2] : 0;
-                double coacdMed = coacdTimes.Count > 0 ? coacdTimes[coacdTimes.Count / 2] : 0;
-                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                    "| {0} | n={1} | g3_ok={2}/{1} | g3_clean={3}/{1} | g3_med_ms={4:F1} | coacd_ok={5}/{1} | coacd_clean={6}/{1} | coacd_med_ms={7:F1} |",
-                    st.Name, st.Items.Count, g3Ok, g3Clean, g3Med, coacdOk, coacdAllClean, coacdMed));
+                    if (writer != null) {
+                        writer.WriteLine(row);
+                        writer.Flush();
+                    }
+
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "[{0}/{1}] {2} {3} ({4} tris) | g3: {5} h={6} cleanP={7} convH={8} ov={9} ext={10:F4} cert={11:F4} {12:F0}ms | coacd: {13} h={14} wt={15}/{14} strict={16}/{14} conv={17}/{14} ov={18} out={19} ext={20:F4} {21:F0}ms",
+                        idx, entries.Count, entry.Stratum, entry.Id, entry.Tris,
+                        g3Status, g3Hulls, g3PartsClean ? "Y" : "N", g3HullsConvexClean ? "Y" : "N", g3Eval.OverlapPairs, g3Eval.SharedConcRel, g3MaxRelCert, g3Ms,
+                        coacdStatus, coacdHulls, coacdEval.WatertightHulls, coacdEval.StrictCleanHulls, coacdEval.ConvexCleanHulls, coacdEval.OverlapPairs, coacdEval.InputVertsOutside, coacdEval.SharedConcRel, coacdMs));
+                }
+            }
+            return 0;
+        }
+
+        static double ComputeDiameter(Vector3d[] pts)
+        {
+            double maxSq = 0.0;
+            for (int i = 0; i < pts.Length; ++i) {
+                for (int j = i + 1; j < pts.Length; ++j) {
+                    double d2 = pts[i].DistanceSquared(pts[j]);
+                    if (d2 > maxSq) maxSq = d2;
+                }
+            }
+            return Math.Sqrt(maxSq);
+        }
+
+        static BlackBoxEval EvaluateHullsBlackBox(
+            DMesh3 input,
+            DMeshAABBTree3 inputAabb,
+            double refScale,
+            double inVol,
+            IReadOnlyList<DMesh3> hulls)
+        {
+            var res = new BlackBoxEval();
+            int n = hulls.Count;
+            if (n == 0 || refScale <= 0.0)
+                return res;
+
+            var chList = new ConvexHull3[n];
+            var chBoxes = new AxisAlignedBox3d[n];
+            double totalArea = 0.0;
+            var hullAreas = new double[n];
+
+            for (int i = 0; i < n; ++i) {
+                DMesh3 hm = hulls[i];
+                if (hm == null || hm.TriangleCount == 0)
+                    continue;
+                var defects = MeshRobustRepair.FindDefects(hm, checkSelfIntersections: true);
+                bool strictClean = defects == MeshRobustRepair.Defects.None;
+                bool watertight = (defects & ~(MeshRobustRepair.Defects.DegenerateTriangles | MeshRobustRepair.Defects.SelfIntersections)) == MeshRobustRepair.Defects.None;
+                bool hasSelfInt = (defects & MeshRobustRepair.Defects.SelfIntersections) != 0;
+                bool nonDegenClean = (defects & ~MeshRobustRepair.Defects.DegenerateTriangles) == MeshRobustRepair.Defects.None;
+                bool isConvex = nonDegenClean && ConvexHull3.IsClosedMeshConvex(hm);
+
+                if (strictClean) res.StrictCleanHulls++;
+                if (watertight) res.WatertightHulls++;
+                if (hasSelfInt) res.SelfIntHulls++;
+                if (isConvex) res.ConvexCleanHulls++;
+
+                double v = SignedVolume(hm);
+                if (v > 0.0) res.SumHullVol += v;
+
+                double area = 0.0;
+                foreach (int tid in hm.TriangleIndices())
+                    area += hm.GetTriArea(tid);
+                hullAreas[i] = area;
+                totalArea += area;
+
+                var ch = new ConvexHull3(hm) { BuildMesh = false };
+                if (ch.Compute()) {
+                    chList[i] = ch;
+                    AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+                    for (int vi = 0; vi < ch.HullVertices.Length; ++vi)
+                        b.Contain(ch.HullVertices[vi]);
+                    chBoxes[i] = b;
+                }
             }
 
-            if (!string.IsNullOrEmpty(outCsv))
-                File.WriteAllLines(outCsv, csvLines);
-            return 0;
+            // Pairwise interior overlap count at 1e-8 * refScale (matching oracle tolerance).
+            double contactTol = 1e-8 * refScale;
+            for (int i = 0; i < n; ++i) {
+                if (chList[i] == null) continue;
+                for (int j = i + 1; j < n; ++j) {
+                    if (chList[j] == null) continue;
+                    if (chBoxes[i].Max.x <= chBoxes[j].Min.x + contactTol || chBoxes[j].Max.x <= chBoxes[i].Min.x + contactTol ||
+                        chBoxes[i].Max.y <= chBoxes[j].Min.y + contactTol || chBoxes[j].Max.y <= chBoxes[i].Min.y + contactTol ||
+                        chBoxes[i].Max.z <= chBoxes[j].Min.z + contactTol || chBoxes[j].Max.z <= chBoxes[i].Min.z + contactTol)
+                        continue;
+                    if (MeshConvexDecomposition.HullsOverlapInterior(chList[i], chList[j], contactTol))
+                        res.OverlapPairs++;
+                }
+            }
+
+            // Input vertex containment: count used vertices strictly outside all hulls.
+            var seenV = new HashSet<int>();
+            foreach (int tid in input.TriangleIndices()) {
+                Index3i t = input.GetTriangle(tid);
+                for (int c = 0; c < 3; ++c) {
+                    int vid = t[c];
+                    if (!seenV.Add(vid)) continue;
+                    Vector3d p = input.GetVertex(vid);
+                    bool insideAny = false;
+                    for (int hi = 0; hi < n; ++hi) {
+                        if (chList[hi] == null) continue;
+                        AxisAlignedBox3d b = chBoxes[hi];
+                        if (p.x < b.Min.x - contactTol || p.x > b.Max.x + contactTol ||
+                            p.y < b.Min.y - contactTol || p.y > b.Max.y + contactTol ||
+                            p.z < b.Min.z - contactTol || p.z > b.Max.z + contactTol)
+                            continue;
+                        if (chList[hi].PointLocation(p) <= 0) {
+                            insideAny = true;
+                            break;
+                        }
+                    }
+                    if (!insideAny)
+                        res.InputVertsOutside++;
+                }
+            }
+
+            // Shared exterior Hausdorff lower bound: max distance from hull vertices + 2048 deterministic area-stratified surface samples outside S to ∂S.
+            double maxExtDist = 0.0;
+            void CheckPoint(Vector3d p)
+            {
+                if (inputAabb.FastWindingNumber(p) < 0.5) {
+                    inputAabb.FindNearestTriangle(p, out double dSq);
+                    double d = Math.Sqrt(Math.Max(0.0, dSq));
+                    if (d > maxExtDist) maxExtDist = d;
+                }
+            }
+
+            ulong rngState = 0xC0ACD_3084UL;
+            const int totalSamples = 2048;
+            for (int i = 0; i < n; ++i) {
+                DMesh3 hm = hulls[i];
+                if (hm == null || hm.TriangleCount == 0) continue;
+                foreach (int vid in hm.VertexIndices())
+                    CheckPoint(hm.GetVertex(vid));
+
+                if (totalArea > 0.0 && hullAreas[i] > 0.0) {
+                    int kSamples = Math.Max(4, (int)Math.Round(totalSamples * (hullAreas[i] / totalArea)));
+                    var tids = hm.TriangleIndices().OrderBy(t => t).ToList();
+                    var cdf = new double[tids.Count];
+                    double acc = 0.0;
+                    for (int ti = 0; ti < tids.Count; ++ti) {
+                        acc += hm.GetTriArea(tids[ti]);
+                        cdf[ti] = acc;
+                    }
+                    if (acc > 0.0) {
+                        for (int s = 0; s < kSamples; ++s) {
+                            double u = ((NextSplitMix64(ref rngState) >> 11) / (double)(1UL << 53)) * acc;
+                            int lo = 0, hi = cdf.Length - 1;
+                            while (lo < hi) {
+                                int mid = (lo + hi) >> 1;
+                                if (cdf[mid] < u) lo = mid + 1;
+                                else hi = mid;
+                            }
+                            Index3i tri = hm.GetTriangle(tids[lo]);
+                            double r1 = (NextSplitMix64(ref rngState) >> 11) / (double)(1UL << 53);
+                            double r2 = (NextSplitMix64(ref rngState) >> 11) / (double)(1UL << 53);
+                            double sr1 = Math.Sqrt(r1);
+                            Vector3d p = (1.0 - sr1) * hm.GetVertex(tri.a)
+                                       + (sr1 * (1.0 - r2)) * hm.GetVertex(tri.b)
+                                       + (sr1 * r2) * hm.GetVertex(tri.c);
+                            CheckPoint(p);
+                        }
+                    }
+                }
+            }
+
+            double dVol = Math.Max(0.0, res.SumHullVol - inVol);
+            double rv = MeshConvexDecomposition.DeterministicCbrt(3.0 * dVol / (4.0 * Math.PI));
+            res.SharedExtHbRel = maxExtDist / refScale;
+            res.SharedRvRel = (0.3 * rv) / refScale;
+            res.SharedConcRel = Math.Max(res.SharedExtHbRel, res.SharedRvRel);
+            res.VolRatio = inVol > 0.0 ? res.SumHullVol / inVol : 0.0;
+            return res;
+        }
+
+        static void WriteObj(string path, DMesh3 mesh)
+        {
+            using var sw = new StreamWriter(path);
+            var map = new Dictionary<int, int>(mesh.VertexCount);
+            int nextIdx = 1;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int c = 0; c < 3; ++c) {
+                    int vid = t[c];
+                    if (!map.ContainsKey(vid)) {
+                        map[vid] = nextIdx++;
+                        Vector3d v = mesh.GetVertex(vid);
+                        sw.WriteLine(string.Format(CultureInfo.InvariantCulture, "v {0:G17} {1:G17} {2:G17}", v.x, v.y, v.z));
+                    }
+                }
+            }
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                sw.WriteLine($"f {map[t.a]} {map[t.b]} {map[t.c]}");
+            }
+        }
+
+        static List<DMesh3> ReadObjGroups(string path)
+        {
+            var globalVerts = new List<Vector3d>();
+            var groups = new List<DMesh3>();
+            DMesh3 cur = null;
+            Dictionary<int, int> curMap = null;
+
+            void EnsureGroup()
+            {
+                if (cur == null) {
+                    cur = new DMesh3();
+                    curMap = new Dictionary<int, int>();
+                    groups.Add(cur);
+                }
+            }
+
+            foreach (string raw in File.ReadLines(path)) {
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                if (line.StartsWith("o ", StringComparison.Ordinal) || line.StartsWith("g ", StringComparison.Ordinal)) {
+                    if (cur != null && cur.TriangleCount > 0) {
+                        cur = null;
+                        curMap = null;
+                    }
+                } else if (line.StartsWith("v ", StringComparison.Ordinal)) {
+                    string[] p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length >= 4) {
+                        globalVerts.Add(new Vector3d(
+                            double.Parse(p[1], CultureInfo.InvariantCulture),
+                            double.Parse(p[2], CultureInfo.InvariantCulture),
+                            double.Parse(p[3], CultureInfo.InvariantCulture)));
+                    }
+                } else if (line.StartsWith("f ", StringComparison.Ordinal)) {
+                    EnsureGroup();
+                    string[] p = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length < 4) continue;
+                    var localIds = new int[p.Length - 1];
+                    for (int i = 1; i < p.Length; ++i) {
+                        string tok = p[i];
+                        int slash = tok.IndexOf('/');
+                        int gIdx = int.Parse(slash >= 0 ? tok.Substring(0, slash) : tok, CultureInfo.InvariantCulture);
+                        if (gIdx < 0) gIdx = globalVerts.Count + gIdx;
+                        else gIdx -= 1;
+                        if (!curMap.TryGetValue(gIdx, out int lId)) {
+                            lId = cur.AppendVertex(globalVerts[gIdx]);
+                            curMap[gIdx] = lId;
+                        }
+                        localIds[i - 1] = lId;
+                    }
+                    for (int i = 1; i < localIds.Length - 1; ++i)
+                        cur.AppendTriangle(localIds[0], localIds[i], localIds[i + 1]);
+                }
+            }
+            return groups.Where(m => m.TriangleCount > 0).ToList();
         }
 
         static DMesh3 ReadFirstMesh(string path)
