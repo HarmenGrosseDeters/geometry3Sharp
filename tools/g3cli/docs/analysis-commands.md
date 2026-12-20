@@ -117,3 +117,17 @@ g3cli query3d part.stl --camera "0,-300,80;0,0,40;45;640;480" --depth-output dep
 - **Input formats:** Semicolon-delimited text, `@file` (one entry per line), or JSON (`[{"origin":[x,y,z],"direction":[dx,dy,dz]}]`, `[[ox,oy,oz,dx,dy,dz]]`, `[[x,y,z]]`). Ray directions are normalized by default (`--normalize=false` reports `not_normalized` on non-unit directions).
 - **Inside methods (`--inside`):** `crossings` (exact parity on closed meshes without self-intersections), `winding_number` (any mesh), or `auto` (chooses `crossings` if closed without boundary, else `winding_number`, reported in `points.method_used`).
 - **Camera & depth output:** Fires one ray per pixel center row-by-row from top-left (`--up` defaults to `+z`, falling back to `+y`/`+x` if parallel to view). `--depth-output` writes ray-hit distance (not z-axis depth) as 16-bit ASCII `.pgm` (brighter = nearer, `0` = miss) or `.csv`; `--output` includes `pixel_x` / `pixel_y`.
+
+---
+
+## `hull3d`
+
+Computes the exact 3D convex hull of a mesh or point cloud (`g3.ConvexHull3`), returning exact rational volume (`exact_volume_num` / `exact_volume_den`) and writing the closed hull mesh.
+
+```bash
+g3cli hull3d points.ply hull.stl --merge-coplanar
+```
+
+- **Flags:** `input` (mesh or vertex-only point cloud), `output`, `--merge-coplanar` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `hull_status`, `hull_vertices`, `hull_facets`, `hull_triangles`, `volume`, `exact_volume_num`, `exact_volume_den`, `mesh`, `warnings`.
+- **Errors:** returns `empty_mesh` when the input has no vertices, or `operation_failed` with `hull_status` on failure (e.g. degenerate/coplanar input).
