@@ -130,7 +130,7 @@ namespace LigniteDesktop
     public sealed class HydroEconomicReport
     {
         public bool Certified => false;
-        public string Disclaimer => "NON-CERTIFIED / indicative order-of-magnitude hydro-economic model (not financial advice or RWE internal data).";
+        public string Disclaimer => "NON-CERTIFIED / indicative order-of-magnitude hydro-economic model (not financial advice or operator data).";
         public double PumpEfficiency { get; set; }
         public double ElectricityEurPerKWh { get; set; }
         public double PitLakeTargetZ { get; set; } = 65.0;

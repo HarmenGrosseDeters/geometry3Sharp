@@ -367,7 +367,7 @@ Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are
 | Part | Source |
 |---|---|
 | Aerial photos of untouched ground: NRW digital orthophotos (DOP, JPEG 2000, 10 cm) | Geobasis NRW / Bezirksregierung Köln, OpenGeodata.NRW, licence *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`); downsampled (~1 m/texel) into app-data cache |
-| JPEG 2000 decoding at reduced resolution | CoreJ2K 2.4.2 (NuGet, port of JJ2000, BSD-style licence); demo project only, not the library |
+| JPEG 2000 decoding at reduced resolution | CoreJ2K 2.4.2.112 (NuGet, Sjofn LLC; port of JJ2000, <https://github.com/cinderblocks/CoreJ2K>), `BSD-3-Clause` (<https://licenses.nuget.org/BSD-3-Clause>); demo project only, not the library |
 | Material colour maps for strata, dug and dumped ground | ambientCG (<https://ambientcg.com>), CC0 1.0; asset id stored next to cached file (`G3Lignite/materials/<slot>_source.txt`) |
 | Triplanar mapping with a second, larger scale against repetition | Ben Golus, *Normal Mapping for a Triplanar Shader*, 2017; implemented in the demo HLSL |
 | NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
