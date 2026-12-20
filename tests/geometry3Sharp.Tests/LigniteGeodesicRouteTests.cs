@@ -39,15 +39,16 @@ namespace geometry3Sharp.Tests
 
 
         /// <summary> grade-aware shortening: from each anchor of the A* route the farthest later anchor is sought (galloping, then bisection) whose free geodesic keeps the grade contract; the A* leg is kept where none does </summary>
-        static List<Vector2> GradeAwareShortening(DgmTileStore store, GeoGrid grid, DMesh3 mesh, IList<Vector2> route, float limit, int anchorStep, out int geodesicCalls)
+        static List<Vector2> GradeAwareShortening(DgmTileStore store, GeoGrid grid, DMesh3 mesh, IList<Vector2> route, float limit, int anchorStep, out int geodesicCalls, MeshGeodesicPath reusable = null)
         {
             int calls = 0;
+            var gp = reusable ?? new MeshGeodesicPath(mesh);
             var idx = new List<int>(); for (int i = 0; i < route.Count; i += anchorStep) idx.Add(i); if (idx[idx.Count - 1] != route.Count - 1) idx.Add(route.Count - 1);
             int Vid(int k) => Math.Clamp((int)Math.Round(route[idx[k]].Y / grid.Cell), 0, grid.Ny - 1) * grid.Nx + Math.Clamp((int)Math.Round(route[idx[k]].X / grid.Cell), 0, grid.Nx - 1);
             List<Vector2> Geo(int a, int b, out bool ok)
             {
                 ++calls;
-                var gp = new MeshGeodesicPath(mesh); var st = gp.Compute(Vid(a), Vid(b));
+                var st = gp.Compute(Vid(a), Vid(b));
                 var poly = gp.Path.Select(q => new Vector2((float)q.x, (float)q.y)).ToList();
                 // the anchors are snapped to the nearest mesh vertex (up to cell / sqrt 2 off the A* point), so the legs join at snapped points: the grade-aware numbers include this snapping artefact
                 ok = (st == GeodesicPathStatus.Success || st == GeodesicPathStatus.NotConverged) && poly.Count >= 2 && TerrainPlanner.MaxGradeDeg(store, poly) <= limit + TerrainPlanner.GradeToleranceDeg;
@@ -129,9 +130,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(cell, 1.0, 100.0); Assert.InRange(pairs, 1, 1000);
             var grid = TerrainGrid(store, cell); var mesh = grid.ToMesh();
             Console.WriteLine($"GEOD mesh {mesh.TriangleCount} triangles, cell {cell}, commit {Environment.GetEnvironmentVariable("G3_COMMIT")}");
+            var g0 = new MeshGeodesicPath(mesh);
             { // profile: is the per-call cost the setup (whole mesh) or the path length? a 20 m path against a 2 km path on the same mesh
                 int c = (grid.Ny / 2) * grid.Nx + grid.Nx / 2;
-                var g0 = new MeshGeodesicPath(mesh);
                 foreach (int far in new[] { 2, 20, 200, 2, 20, 200 }) {
                     var sw0 = Stopwatch.StartNew(); var st0 = g0.Compute(c, c + far);   // one instance, reused
                     Console.WriteLine($"GEOD profile: path of {far * grid.Cell:F0} m: {sw0.Elapsed.TotalMilliseconds:F0} ms, length {g0.Length:F1} m, {st0}");
@@ -150,26 +151,27 @@ namespace geometry3Sharp.Tests
                     ++solved;
                     var sw = Stopwatch.StartNew();
                     var ids = EdgePath(grid, route);
-                    var gp = new MeshGeodesicPath(mesh);
-                    var st = gp.Shorten(ids);
+                    var st = g0.Shorten(ids);
                     double ms = sw.Elapsed.TotalMilliseconds; maxMs = Math.Max(maxMs, ms);
                     if (st != GeodesicPathStatus.Success && st != GeodesicPathStatus.NotConverged) { Console.WriteLine($"GEOD pair {tried}: Shorten status {st}"); continue; }
-                    var poly = gp.Path.Select(p => new Vector2((float)p.x, (float)p.y)).ToList();
+                    double shortenedLen = g0.Length;
+                    var poly = g0.Path.Select(p => new Vector2((float)p.x, (float)p.y)).ToList();
                     double aL = Len(route), gL = Len(poly);
                     // lengths in 3D for both, on the same DGM (route) and the mesh (geodesic): compare 2D-plus-z on the mesh surface
                     double gGrade = TerrainPlanner.MaxGradeDeg(store, poly), aGrade = TerrainPlanner.MaxGradeDeg(store, route);
-                    var free = new MeshGeodesicPath(mesh); Assert.Equal(GeodesicPathStatus.Success, free.Compute(ids[0], ids[ids.Count - 1]));
+                    Assert.Equal(GeodesicPathStatus.Success, g0.Compute(ids[0], ids[ids.Count - 1]));
+                    double freeLen = g0.Length;
                     var sw2 = Stopwatch.StartNew();
-                    var aware = GradeAwareShortening(store, grid, mesh, route, limit, 8, out int calls);
+                    var aware = GradeAwareShortening(store, grid, mesh, route, limit, 8, out int calls, g0);
                     double awareMs = sw2.Elapsed.TotalMilliseconds, awareGrade = TerrainPlanner.MaxGradeDeg(store, aware), awareLen = SurfaceLength(grid, aware);
                     bool awareOk = awareGrade <= limit + TerrainPlanner.GradeToleranceDeg; if (awareOk) ++awareKept; awareSave.Add(1.0 - awareLen / SurfaceLength(grid, route));
                     Console.WriteLine($"GEOD limit {limit} pair {tried}: grade-aware {awareLen:F0} m grade {awareGrade:F1} {(awareOk ? "ok" : "VIOLATES")}, {calls} geodesics, {awareMs:F0} ms");
                     double aSurf = SurfaceLength(grid, route);
-                    if (gp.Length <= aSurf * 1.005 + 1.0) ++shorter;      // by definition the shortened path is not longer than the A* route on the same surface (sampling tolerance 0.5 % + 1 m)
-                    Assert.True(free.Length <= gp.Length + 1e-6, "the free geodesic is the lower bound");
-                    save.Add(1.0 - gp.Length / aSurf); lowerSave.Add(1.0 - free.Length / aSurf);
+                    if (shortenedLen <= aSurf * 1.005 + 1.0) ++shorter;      // by definition the shortened path is not longer than the A* route on the same surface (sampling tolerance 0.5 % + 1 m)
+                    Assert.True(freeLen <= shortenedLen + 1e-6, "the free geodesic is the lower bound");
+                    save.Add(1.0 - shortenedLen / aSurf); lowerSave.Add(1.0 - freeLen / aSurf);
                     bool ok = gGrade <= limit + TerrainPlanner.GradeToleranceDeg; if (ok) ++gradeOk;
-                    Console.WriteLine($"GEOD limit {limit} pair {tried}: A* {aL:F0} m (surface {aSurf:F0}) grade {aGrade:F1}; shortened {gp.Length:F0} m grade {gGrade:F1} {(ok ? "ok" : "VIOLATES")}; free geodesic {free.Length:F0} m; {ms:F0} ms");
+                    Console.WriteLine($"GEOD limit {limit} pair {tried}: A* {aL:F0} m (surface {aSurf:F0}) grade {aGrade:F1}; shortened {shortenedLen:F0} m grade {gGrade:F1} {(ok ? "ok" : "VIOLATES")}; free geodesic {freeLen:F0} m; {ms:F0} ms");
                 }
                 Assert.True(solved > 0, "A* solved no pair"); Assert.Equal(solved, shorter);
                 save.Sort(); lowerSave.Sort(); awareSave.Sort();
