@@ -432,20 +432,26 @@ namespace gs
         // CoACD §6.5 greedy pairwise merge preserving concavity <= tauWork, watertight parts,
         // and (when PreventHullOverlap) zero pairwise interior hull overlaps.
         internal int MergePass(List<WorkingPiece> leaves, double tauWork, double rootDiameterWork, out bool cancelled)
+            => MergePass(leaves, tauWork, rootDiameterWork, out cancelled, out _, out _);
+
+        internal int MergePass(
+            List<WorkingPiece> leaves, double tauWork, double rootDiameterWork,
+            out bool cancelled, out int unionAttempts, out bool unionCapHit)
         {
             cancelled = false;
+            unionAttempts = 0;
+            unionCapHit = false;
             int merges = 0;
             if (leaves.Count <= 1)
                 return 0;
 
             int maxMergeUnions = Math.Max(256, 8 * leaves.Count);
-            int unionAttempts = 0;
             var pairCache = new Dictionary<long, MergePairCache>(EdgeKeyComparer.Instance);
             double contactTol = 1e-9 * rootDiameterWork;
             double lbTol = tauWork + 1e-9 * rootDiameterWork;
 
             bool improved = true;
-            while (improved && unionAttempts < maxMergeUnions) {
+            while (improved && !unionCapHit) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return merges;
@@ -460,11 +466,11 @@ namespace gs
                 bool bestCert = false;
 
                 double pad = 0.02 * Math.Max(tauWork, 1e-4 * rootDiameterWork);
-                for (int i = 0; i < leaves.Count && unionAttempts < maxMergeUnions; ++i) {
+                for (int i = 0; i < leaves.Count && !unionCapHit; ++i) {
                     if (!leaves[i].Alive) continue;
                     AxisAlignedBox3d bi = leaves[i].Bounds;
                     bi.Expand(pad);
-                    for (int j = i + 1; j < leaves.Count && unionAttempts < maxMergeUnions; ++j) {
+                    for (int j = i + 1; j < leaves.Count && !unionCapHit; ++j) {
                         if (!leaves[j].Alive) continue;
                         if (IsCancelled()) {
                             cancelled = true;
@@ -585,6 +591,10 @@ namespace gs
                             }
                         }
 
+                        if (unionAttempts >= maxMergeUnions) {
+                            unionCapHit = true;
+                            break;
+                        }
                         unionAttempts++;
                         var ch = new ConvexHull3(chFast.HullVertices) { BuildMesh = true, MergeCoplanarFaces = true };
                         if (!ch.Compute() || ch.Result == null)

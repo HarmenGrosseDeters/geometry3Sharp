@@ -15,7 +15,7 @@ Decomposes a clean, closed, manifold 3D solid into a small set of strictly conve
 | Relative concavity scale | **2A** | Convex-hull diameter (`ReferenceScale`), rotation/translation invariant and exact under `2^k` scaling, plus `AbsoluteConcavityThreshold > 0` real-metric mode. |
 | Candidate cutting planes | **3A** | Canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus top concave-edge supporting and bisector planes. |
 | Input preprocessing | **4B** | `Off`. Accepts clean closed manifold solids only (`MeshRobustRepair.NotCleanReason == ""`). Refuses non-clean inputs with `NotCleanInput`; no silent auto-repair. |
-| Hull cap & overlap | **5A** | Outward-conservative half-space simplification for `MaxVerticesPerHull` (`P_i ⊆ H_i`) and `PreventHullOverlap = true` by default during greedy merge. |
+| Hull cap & overlap | **5A** | Outward-conservative half-space simplification for `MaxVerticesPerHull` (`P_i ⊆ H_i`) and `PreventHullOverlap = true` by default across sibling overlap resolution, greedy merge, and final caller-frame verification. |
 | Shared exact hull | `#3087` | Reuses `g3.ConvexHull3` from `comp_geom/ConvexHull3.cs` without duplicating Quickhull code. |
 
 ---
@@ -31,7 +31,7 @@ Running exact boolean cuts inside tree search is far too slow (hundreds to thous
 5. **Tier-2 exact watertight committed cutter (`K - 1` times):** Cuts only along the winning refined plane (with deterministic offset nudges / runner-up fallback if a plane grazes a face at sub-ULP precision), producing clean, closed, 2-manifold, self-intersection-free `DMesh3` halves.
 6. **Certified leaf & merge acceptance:** Before finalizing a leaf or accepting a merge, `MeshHausdorffDistance` with `CertifiedUpper = true` and `StopAboveLowerBound = tauWork` certifies `H_b(P_i, CH(P_i))`.
 7. **Post-merge & outward-conservative hull simplification:** Greedy pairwise merge keeps concavity `<= tauWork` and optionally enforces pairwise interior disjointness (`PreventHullOverlap`). `MaxVerticesPerHull >= 4` drops/merges half-space planes outward-conservatively so `P_i ⊆ H_i` always holds.
-8. **No silent success:** Hitting `MaxHulls` or `MaxDepth` before all pieces satisfy `tauWork` returns `false` with `Status = BudgetExceeded` while populating the clean, convex best-effort `Pieces`.
+8. **No silent success:** Hitting `MaxHulls` or `MaxDepth` before all pieces satisfy `tauWork` returns `false` with `Status = BudgetExceeded` while populating the clean, convex best-effort `Pieces`. Caller-frame cleanliness/convexity failures or unresolved interior hull overlaps under `PreventHullOverlap` (including overlap introduced by `MaxVerticesPerHull`) return `false` with `Status = CutFailed` and best-effort `Pieces` still populated.
 
 ---
 

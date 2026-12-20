@@ -959,6 +959,332 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, alive.Count);
             Assert.False(MeshConvexDecomposition.HullsOverlapInterior(alive[0].HullObj, alive[1].HullObj, 1e-9));
         }
+
+        [Fact]
+        public void AklToussaintPruning_SliverFacetNearPoints_KillsOrient3dAndFloatFilterMutants()
+        {
+            Vector3d[] aklDirs = {
+                new Vector3d(1, 0, 0), new Vector3d(-1, 0, 0),
+                new Vector3d(0, 1, 0), new Vector3d(0, -1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(0, 0, -1),
+                new Vector3d(1, 1, 0), new Vector3d(1, -1, 0), new Vector3d(-1, 1, 0), new Vector3d(-1, -1, 0),
+                new Vector3d(1, 0, 1), new Vector3d(1, 0, -1), new Vector3d(-1, 0, 1), new Vector3d(-1, 0, -1),
+                new Vector3d(0, 1, 1), new Vector3d(0, 1, -1), new Vector3d(0, -1, 1), new Vector3d(0, -1, -1),
+                new Vector3d(1, 1, 1), new Vector3d(1, 1, -1), new Vector3d(1, -1, 1), new Vector3d(1, -1, -1),
+                new Vector3d(-1, 1, 1), new Vector3d(-1, 1, -1), new Vector3d(-1, -1, 1), new Vector3d(-1, -1, -1)
+            };
+
+            static List<Vector3d> SortedHullVerts(ConvexHull3 h)
+            {
+                var list = new List<Vector3d>(h.HullVertices);
+                list.Sort((a, b) => {
+                    int c = a.x.CompareTo(b.x);
+                    if (c != 0) return c;
+                    c = a.y.CompareTo(b.y);
+                    if (c != 0) return c;
+                    return a.z.CompareTo(b.z);
+                });
+                return list;
+            }
+
+            static void AssertNotExtreme(Vector3d p, Vector3d[] dirs, double[] maxVals, string label)
+            {
+                for (int d = 0; d < dirs.Length; ++d) {
+                    double v = p.x * dirs[d].x + p.y * dirs[d].y + p.z * dirs[d].z;
+                    Assert.True(v < maxVals[d], $"{label} unexpectedly extreme in direction {d}: {v} >= {maxVals[d]}");
+                }
+            }
+
+            static Vector3d OutwardFacetNormal(ConvexHull3 h, int fi)
+            {
+                int[] f = h.HullFacets[fi];
+                Vector3d a = h.HullVertices[f[0]];
+                Vector3d b = h.HullVertices[f[1]];
+                Vector3d c = h.HullVertices[f[2]];
+                // ExactPredicates.Orient3d(a, b, c, d) = det([b-a, c-a, d-a]);
+                // ConvexHull3 satisfies Orient3d(a, b, c, inner) <= 0, so (b - a) x (c - a) points outward.
+                return (b - a).Cross(c - a).Normalized;
+            }
+
+            static Vector3d FacetCentroid(ConvexHull3 h, int fi)
+            {
+                int[] f = h.HullFacets[fi];
+                Vector3d sum = Vector3d.Zero;
+                for (int k = 0; k < f.Length; ++k) sum += h.HullVertices[f[k]];
+                return sum / f.Length;
+            }
+
+            // Sub-case A: 7-vertex sliver spindle (r = 8e-8, z in [-1, 1]).
+            // All 7 vertices are Akl-26 extremes and every facet has sin(angle) < 1e-6 (fWellCond[fi] == false),
+            // so keeping p12 and p9 relies strictly on ExactPredicates.Orient3d confirmation (kills M1).
+            var seed7 = new List<Vector3d> {
+                new Vector3d(0.0, 0.0, -1.0),
+                new Vector3d(0.0, 0.0,  1.0)
+            };
+            double th = 22.5 * Math.PI / 180.0;
+            double r = 8e-8;
+            double[] zs = { 0.25, -0.25, 0.12, -0.12, 0.0 };
+            for (int k = 0; k < 5; ++k) {
+                double ang = th + 2.0 * Math.PI * k / 5.0;
+                seed7.Add(new Vector3d(r * Math.Cos(ang), r * Math.Sin(ang), zs[k]));
+            }
+            var inner7 = new ConvexHull3(seed7) { BuildMesh = false, MergeCoplanarFaces = false }.LetCompute();
+            Assert.Equal(10, inner7.HullFacets.Length);
+            double[] ext7 = new double[26];
+            for (int d = 0; d < 26; ++d) {
+                double mx = double.NegativeInfinity;
+                for (int i = 0; i < seed7.Count; ++i)
+                    mx = Math.Max(mx, seed7[i].Dot(aklDirs[d]));
+                ext7[d] = mx;
+            }
+
+            // Confirm every facet is a sliver (sin(angle) <= 1e-6) so the float filter skips all 10 facets.
+            for (int fi = 0; fi < inner7.HullFacets.Length; ++fi) {
+                int[] f = inner7.HullFacets[fi];
+                Vector3d a = inner7.HullVertices[f[0]];
+                Vector3d b = inner7.HullVertices[f[1]];
+                Vector3d c = inner7.HullVertices[f[2]];
+                Vector3d e1 = b - a, e2 = c - a;
+                double sin = e1.Cross(e2).Length / (e1.Length * e2.Length);
+                Assert.True(sin <= 1e-6, $"Expected sliver facet {fi}, got sin={sin:E3}");
+            }
+
+            double diag7 = 2.0;
+            Vector3d p12 = FacetCentroid(inner7, 0) + (1e-12 * diag7) * OutwardFacetNormal(inner7, 0);
+            Vector3d p9 = FacetCentroid(inner7, 5) + (1e-9 * diag7) * OutwardFacetNormal(inner7, 5);
+            AssertNotExtreme(p12, aklDirs, ext7, "spindle-p12");
+            AssertNotExtreme(p9, aklDirs, ext7, "spindle-p9");
+
+            var verts7 = new List<Vector3d>(seed7) { p12, p9 };
+            for (int j = 0; j < 70; ++j) {
+                Vector3d baseV = seed7[j % seed7.Count];
+                verts7.Add(new Vector3d(0.2 * baseV.x, 0.2 * baseV.y, 0.2 * baseV.z + 0.002 * (j - 35)));
+            }
+            var pruned7 = MeshConvexDecomposition.PruneInteriorVerticesForHull(verts7, diag7);
+            Assert.NotNull(pruned7);
+            Assert.True(pruned7.Count < verts7.Count);
+            Assert.Contains(p12, pruned7);
+            Assert.Contains(p9, pruned7);
+
+            var full7 = new ConvexHull3(verts7) { BuildMesh = false }.LetCompute();
+            var fromPruned7 = new ConvexHull3(pruned7) { BuildMesh = false }.LetCompute();
+            Assert.Contains(p12, full7.HullVertices);
+            Assert.Contains(p9, full7.HullVertices);
+            Assert.Equal(SortedHullVerts(full7), SortedHullVerts(fromPruned7));
+
+            // Sub-case B: well-conditioned wide 7-vertex spindle (r = 0.5, min sin >= 0.47 >> 1e-6)
+            // with non-extreme points at 1e-12 and 1e-9 * diag outside oblique facets
+            // (kills M1+M10 widened float filter up to +1e-3 * diag).
+            var seedWide = new List<Vector3d> {
+                new Vector3d(0.0, 0.0, -1.0),
+                new Vector3d(0.0, 0.0,  1.0)
+            };
+            double rWide = 0.5;
+            for (int k = 0; k < 5; ++k) {
+                double ang = th + 2.0 * Math.PI * k / 5.0;
+                seedWide.Add(new Vector3d(rWide * Math.Cos(ang), rWide * Math.Sin(ang), zs[k]));
+            }
+            var innerWide = new ConvexHull3(seedWide) { BuildMesh = false, MergeCoplanarFaces = false }.LetCompute();
+            Assert.Equal(10, innerWide.HullFacets.Length);
+            double[] extWide = new double[26];
+            for (int d = 0; d < 26; ++d) {
+                double mx = double.NegativeInfinity;
+                for (int i = 0; i < seedWide.Count; ++i)
+                    mx = Math.Max(mx, seedWide[i].Dot(aklDirs[d]));
+                extWide[d] = mx;
+            }
+            double diagWide = 2.0;
+            Vector3d o12 = FacetCentroid(innerWide, 0) + (1e-12 * diagWide) * OutwardFacetNormal(innerWide, 0);
+            Vector3d o9 = FacetCentroid(innerWide, 5) + (1e-9 * diagWide) * OutwardFacetNormal(innerWide, 5);
+            AssertNotExtreme(o12, aklDirs, extWide, "wide-p12");
+            AssertNotExtreme(o9, aklDirs, extWide, "wide-p9");
+
+            var vertsWide = new List<Vector3d>(seedWide) { o12, o9 };
+            for (int j = 0; j < 70; ++j) {
+                double t = (j + 1) / 71.0;
+                vertsWide.Add(new Vector3d(
+                    0.15 * Math.Cos(j * 2.399963229728653),
+                    0.15 * Math.Sin(j * 2.399963229728653),
+                    0.2 * (2.0 * t - 1.0)));
+            }
+            var prunedWide = MeshConvexDecomposition.PruneInteriorVerticesForHull(vertsWide, diagWide);
+            Assert.NotNull(prunedWide);
+            Assert.True(prunedWide.Count < vertsWide.Count);
+            Assert.Contains(o12, prunedWide);
+            Assert.Contains(o9, prunedWide);
+
+            var fullWide = new ConvexHull3(vertsWide) { BuildMesh = false }.LetCompute();
+            var fromPrunedWide = new ConvexHull3(prunedWide) { BuildMesh = false }.LetCompute();
+            Assert.Contains(o12, fullWide.HullVertices);
+            Assert.Contains(o9, fullWide.HullVertices);
+            Assert.Equal(SortedHullVerts(fullWide), SortedHullVerts(fromPrunedWide));
+        }
+
+        [Fact]
+        public void FinalOverlapCheck_ReturnsCutFailed_AndKeepsPiecesPopulated()
+        {
+            // Sub-case A (pure public input, no test hook): two strictly disjoint unit spheres whose
+            // outward-simplified 8-vertex hulls overlap in the caller frame.
+            var sphereGen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 4 };
+            DMesh3 sA = sphereGen.Generate().MakeDMesh();
+            DMesh3 sB = sphereGen.Generate().MakeDMesh();
+            MeshTransforms.Translate(sB, new Vector3d(1.44, 1.44, 0.0));
+            MeshEditor.Append(sA, sB);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(sA, checkSelfIntersections: true)));
+
+            var dSimp = new MeshConvexDecomposition(sA) {
+                ConcavityThreshold = 0.9,
+                MaxVerticesPerHull = 8,
+                PreventHullOverlap = true,
+                MergeHulls = false,
+                CertifyConcavity = false
+            };
+            Assert.False(dSimp.Compute());
+            Assert.Equal(ConvexDecompositionStatus.CutFailed, dSimp.Status);
+            Assert.Contains("MaxVerticesPerHull", dSimp.Error);
+            Assert.Contains("overlap", dSimp.Error);
+            Assert.Equal(2, dSimp.Pieces.Count);
+            Assert.Equal(2, dSimp.Hulls.Count);
+            Assert.True(dSimp.AllPartsClean);
+            Assert.True(dSimp.AllHullsConvexAndClean);
+
+            // Sub-case B (internal TestSkipOverlapResolver hook): exercises the non-simplification
+            // final overlap CutFailed branch on an enclosing C-bracket + interior post.
+            DMesh3 back = MakeBox(0.0, 0.0, 0.0, 0.5, 3.0, 1.0);
+            DMesh3 bottom = MakeBox(0.0, 0.0, 0.0, 2.5, 0.5, 1.0);
+            DMesh3 top = MakeBox(0.0, 2.5, 0.0, 2.5, 3.0, 1.0);
+            var u1 = new ExactMeshBoolean(back, bottom, ExactMeshBoolean.Operations.Union);
+            Assert.True(u1.Compute());
+            var u2 = new ExactMeshBoolean(u1.Result, top, ExactMeshBoolean.Operations.Union);
+            Assert.True(u2.Compute());
+            DMesh3 scene = u2.Result;
+            MeshEditor.Append(scene, MakeBox(1.1, 1.0, 0.1, 1.9, 2.0, 0.9));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(scene, checkSelfIntersections: true)));
+
+            var dSkip = new MeshConvexDecomposition(scene) {
+                ConcavityThreshold = 0.5,
+                PreventHullOverlap = true,
+                MergeHulls = false,
+                MaxHulls = 16,
+                TestSkipOverlapResolver = true
+            };
+            Assert.False(dSkip.Compute());
+            Assert.Equal(ConvexDecompositionStatus.CutFailed, dSkip.Status);
+            Assert.Equal("could not eliminate interior hull overlap with PreventHullOverlap enabled", dSkip.Error);
+            Assert.Equal(2, dSkip.Pieces.Count);
+        }
+
+        static DMesh3 BuildPokedBoxAtOffset(double depth, Vector3d offset)
+        {
+            var m = new DMesh3();
+            int apex = m.AppendVertex(new Vector3d(0.5 - depth, 0.3, 0.6));
+            int a = m.AppendVertex(new Vector3d(1.5, 0.1, 0.4));
+            int b = m.AppendVertex(new Vector3d(1.5, 0.5, 0.4));
+            int c = m.AppendVertex(new Vector3d(1.5, 0.3, 0.9));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(apex, b, a);
+            m.AppendTriangle(apex, c, b);
+            m.AppendTriangle(apex, a, c);
+            MeshEditor.Append(m, MakeBox(0.0, 0.0, 0.0, 0.5, 1.0, 1.0));
+            MeshTransforms.Translate(m, offset);
+            return m;
+        }
+
+        [Fact]
+        public void CallerFrameStage2Repair_VolumeGuard_RejectsLargeDriftAndFailsCompute()
+        {
+            Vector3d farOffset = new Vector3d(1e12, 0.0, 0.0);
+            DMesh3 input = BuildPokedBoxAtOffset(0.004, farOffset);
+            Assert.False(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(input, checkSelfIntersections: true)));
+
+            // Confirm precondition: stage 1 (UlpFactor=0) stays dirty; stage 2 (UlpFactor=256) becomes clean
+            // with relative volume drift > 1e-4 so the volume guard is genuinely exercised (kills M5).
+            DMesh3 s1 = new DMesh3(input);
+            new MeshRoundingRepair(s1) {
+                SharedPositionsTouch = true,
+                UlpFactor = 0,
+                AbsoluteTolerance = 0,
+                MaxDisplacement = 1e-5,
+                DegenerateArea = 1e-12
+            }.Apply();
+            string s1Reason = MeshRobustRepair.NotCleanReason(s1, checkSelfIntersections: true);
+            Assert.False(string.IsNullOrEmpty(s1Reason));
+
+            double volBefore = MeshConvexDecomposition.SignedVolume(input);
+            DMesh3 s2 = new DMesh3(input);
+            new MeshRoundingRepair(s2) {
+                SharedPositionsTouch = true,
+                UlpFactor = 256,
+                MaxDisplacement = 1e-5,
+                DegenerateArea = 1e-12
+            }.Apply();
+            string s2Reason = MeshRobustRepair.NotCleanReason(s2, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(s2Reason), $"s2 dirty (s1={s1Reason}): {s2Reason}");
+            double volAfter = MeshConvexDecomposition.SignedVolume(s2);
+            double relVolDiff = Math.Abs(volAfter - volBefore) / volBefore;
+            Assert.True(relVolDiff > 1e-4, $"Expected stage-2 relative volume drift > 1e-4, got {relVolDiff:E3}");
+
+            // Direct helper check: volume guard rejects stage 2 and leaves the part marked failed.
+            DMesh3 part = new DMesh3(input);
+            Assert.False(MeshConvexDecomposition.TryRepairCallerFramePart(ref part));
+
+            // End-to-end Compute() via internal TestCallerPartHook returns CutFailed with populated Pieces.
+            DMesh3 cube = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+            var decomp = new MeshConvexDecomposition(cube) {
+                TestCallerPartHook = _ => BuildPokedBoxAtOffset(0.004, farOffset)
+            };
+            Assert.False(decomp.Compute());
+            Assert.Equal(ConvexDecompositionStatus.CutFailed, decomp.Status);
+            Assert.False(decomp.AllPartsClean);
+            Assert.Single(decomp.Pieces);
+
+            // Positive control: small poke at 1e10 offset fails stage 1 but passes stage 2 within <= 1e-4 volume drift.
+            DMesh3 tinyPoke = BuildPokedBoxAtOffset(5e-5, new Vector3d(1e10, 0.0, 0.0));
+            Assert.False(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(tinyPoke, checkSelfIntersections: true)));
+            Assert.True(MeshConvexDecomposition.TryRepairCallerFramePart(ref tinyPoke));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(tinyPoke, checkSelfIntersections: true)));
+        }
+
+        [Fact]
+        public void MergePass_UnionCap_RecordsCountsAndStopsAtCap()
+        {
+            DMesh3 scene = new DMesh3();
+            for (int ix = 0; ix < 4; ++ix) {
+                for (int iy = 0; iy < 3; ++iy) {
+                    for (int iz = 0; iz < 2; ++iz) {
+                        double x = ix * 0.1;
+                        double y = iy * 0.1;
+                        double z = iz * 0.1;
+                        MeshEditor.Append(scene, MakeBox(x, y, z, x + 0.02, y + 0.02, z + 0.02));
+                    }
+                }
+            }
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(scene, checkSelfIntersections: true)));
+
+            var decomp = new MeshConvexDecomposition(scene) {
+                AbsoluteConcavityThreshold = 100.0,
+                CertifyConcavity = false,
+                PreventHullOverlap = false,
+                MergeHulls = true,
+                MaxHulls = 64
+            };
+            Assert.True(decomp.Compute(), $"{decomp.Status}: {decomp.Error}");
+            Assert.Equal(ConvexDecompositionStatus.Success, decomp.Status);
+            Assert.Equal(256L, decomp.Counts["merge_union_attempts"]);
+            Assert.Equal(1L, decomp.Counts["merge_union_cap_hit"]);
+            Assert.True(decomp.AllPartsClean);
+            Assert.True(decomp.AllHullsConvexAndClean);
+
+            // Small input stays well below the cap and still records both counter keys.
+            var small = new MeshConvexDecomposition(BuildLBracket()) {
+                ConcavityThreshold = 0.01,
+                MctsIterations = 30,
+                MergeHulls = true
+            };
+            Assert.True(small.Compute(), $"{small.Status}: {small.Error}");
+            Assert.True(small.Counts.ContainsKey("merge_union_attempts"));
+            Assert.Equal(0L, small.Counts["merge_union_cap_hit"]);
+        }
     }
 
     static class ConvexHull3TestExt

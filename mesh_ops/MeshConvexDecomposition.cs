@@ -18,7 +18,11 @@ namespace gs
         InvalidInput = 2,
         /// <summary>Input mesh is not a clean closed manifold solid (<see cref="MeshRobustRepair.NotCleanReason"/> is non-empty); no auto-repair is performed.</summary>
         NotCleanInput = 3,
-        /// <summary>Exact plane cutting or final cleanliness verification failed on all candidate planes.</summary>
+        /// <summary>
+        /// Exact plane cutting failed on all candidate planes, caller-frame cleanliness/convexity verification failed,
+        /// or interior hull overlap remained under <see cref="MeshConvexDecomposition.PreventHullOverlap"/> (including overlap introduced by <see cref="MeshConvexDecomposition.MaxVerticesPerHull"/>).
+        /// On caller-frame verification or overlap failures, best-effort <see cref="MeshConvexDecomposition.Pieces"/> remain populated.
+        /// </summary>
         CutFailed = 4,
         /// <summary>
         /// <see cref="MeshConvexDecomposition.MaxHulls"/> or <see cref="MeshConvexDecomposition.MaxDepth"/> prevented reaching the target concavity on all pieces.
@@ -151,7 +155,12 @@ namespace gs
         /// <summary>When <c>true</c> (default), greedily merge adjacent piece pairs whose combined hull stays within the concavity threshold.</summary>
         public bool MergeHulls { get; set; } = true;
 
-        /// <summary>When <c>true</c> (default), reject greedy merges whose combined convex hull penetrates any third hull's interior.</summary>
+        /// <summary>
+        /// When <c>true</c> (default), resolves sibling hull interior overlaps before merging, rejects greedy merges whose combined
+        /// convex hull penetrates any third hull's interior, and re-verifies pairwise interior disjointness in the caller frame.
+        /// If overlap remains (or is introduced by <see cref="MaxVerticesPerHull"/>), returns <see cref="ConvexDecompositionStatus.CutFailed"/>
+        /// (or <see cref="ConvexDecompositionStatus.BudgetExceeded"/> if budget caps stopped resolution) with best-effort <see cref="Pieces"/> still populated.
+        /// </summary>
         public bool PreventHullOverlap { get; set; } = true;
 
         /// <summary>When <c>true</c> (default), populate <see cref="ConvexDecompositionPiece.Part"/> and <see cref="Parts"/> with clean watertight solid cut parts.</summary>
@@ -172,7 +181,7 @@ namespace gs
         /// <summary>Human-readable failure or refusal diagnostic when <see cref="Status"/> is not <see cref="ConvexDecompositionStatus.Success"/>.</summary>
         public string Error { get; private set; } = string.Empty;
 
-        /// <summary>Output decomposition pieces (populated on <see cref="ConvexDecompositionStatus.Success"/> and best-effort <see cref="ConvexDecompositionStatus.BudgetExceeded"/>).</summary>
+        /// <summary>Output decomposition pieces (populated on <see cref="ConvexDecompositionStatus.Success"/>, best-effort <see cref="ConvexDecompositionStatus.BudgetExceeded"/>, and caller-frame verification or overlap <see cref="ConvexDecompositionStatus.CutFailed"/>).</summary>
         public List<ConvexDecompositionPiece> Pieces { get; private set; } = new List<ConvexDecompositionPiece>();
 
         /// <summary>Convenience view of output convex hull meshes in caller coordinates.</summary>
@@ -215,6 +224,10 @@ namespace gs
         }
 
         readonly object cancelLock = new object();
+
+        // Internal test hooks (default off; zero effect on production behavior).
+        internal bool TestSkipOverlapResolver;
+        internal Func<DMesh3, DMesh3> TestCallerPartHook;
 
         bool IsCancelled()
         {
@@ -551,7 +564,7 @@ namespace gs
             // Enforce PreventHullOverlap across sibling leaves produced during splitting (e.g., enclosing components).
             bool overlapBudgetHit = false;
             long overlapSplits = 0;
-            if (PreventHullOverlap && !budgetHit && leaves.Count > 1) {
+            if (PreventHullOverlap && !budgetHit && !TestSkipOverlapResolver && leaves.Count > 1) {
                 var swOv = Stopwatch.StartNew();
                 ResolveHullOverlaps(leaves, tauWork, rootDiamWork, out overlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out overlapSplits);
                 swOv.Stop();
@@ -563,9 +576,11 @@ namespace gs
 
             // Post-processing greedy merge pass.
             long mergeCount = 0;
+            int mergeUnionAttempts = 0;
+            bool mergeUnionCapHit = false;
             if (MergeHulls && leaves.Count > 1) {
                 var swM = Stopwatch.StartNew();
-                mergeCount = MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel);
+                mergeCount = MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel, out mergeUnionAttempts, out mergeUnionCapHit);
                 swM.Stop();
                 PhaseMilliseconds["merge"] = swM.ElapsedMilliseconds;
                 if (mergeCancel || IsCancelled())
@@ -610,45 +625,12 @@ namespace gs
             for (int i = 0; i < finalLeaves.Count; ++i) {
                 WorkingPiece wp = finalLeaves[i];
                 DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
+                if (TestCallerPartHook != null)
+                    partOut = TestCallerPartHook(partOut);
                 bool ranCallerRepair = false;
                 bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
                 if (!partClean) {
-                    // Stage 1: exact-style touch/degenerate repair with zero ULP rounding drift.
-                    // MeshRoundingRepair.MaxDisplacement and DegenerateArea are dimensionless relative factors.
-                    DMesh3 stage1 = new DMesh3(partOut);
-                    var repair1 = new MeshRoundingRepair(stage1) {
-                        SharedPositionsTouch = true,
-                        UlpFactor = 0,
-                        AbsoluteTolerance = 0,
-                        MaxDisplacement = 1e-5,
-                        DegenerateArea = 1e-12
-                    };
-                    repair1.Apply();
-                    bool s1Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage1, checkSelfIntersections: true));
-                    if (s1Clean) {
-                        partOut = stage1;
-                        partClean = true;
-                    } else {
-                        // Stage 2: fallback ULP rounding on a fresh copy, accepting only if clean and volume-preserving.
-                        double volBefore = SignedVolume(partOut);
-                        DMesh3 stage2 = new DMesh3(partOut);
-                        var repair2 = new MeshRoundingRepair(stage2) {
-                            SharedPositionsTouch = true,
-                            UlpFactor = 256,
-                            MaxDisplacement = 1e-5,
-                            DegenerateArea = 1e-12
-                        };
-                        repair2.Apply();
-                        bool s2Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage2, checkSelfIntersections: true));
-                        double volAfter = s2Clean ? SignedVolume(stage2) : 0.0;
-                        if (s2Clean && volBefore > 0.0 && Math.Abs(volAfter - volBefore) / volBefore <= 1e-4) {
-                            partOut = stage2;
-                            partClean = true;
-                        } else {
-                            partOut = stage1;
-                            partClean = false;
-                        }
-                    }
+                    partClean = TryRepairCallerFramePart(ref partOut);
                     ranCallerRepair = true;
                 }
 
@@ -778,6 +760,8 @@ namespace gs
             Counts["cut_fallbacks"] = cutFallbacks;
             Counts["overlap_splits"] = overlapSplits;
             Counts["merges"] = mergeCount;
+            Counts["merge_union_attempts"] = mergeUnionAttempts;
+            Counts["merge_union_cap_hit"] = mergeUnionCapHit ? 1L : 0L;
             Counts["convex_early_exits"] = convexEarlyExits;
             Counts["certified_checks"] = certifiedChecks;
             Counts["hull_count"] = outPieces.Count;
@@ -814,6 +798,46 @@ namespace gs
 
             Status = ConvexDecompositionStatus.Success;
             return true;
+        }
+
+        // Stage 1: exact-style touch/degenerate repair with zero ULP rounding drift.
+        // Stage 2: fallback ULP rounding on a fresh copy, accepting only if clean and volume-preserving (<= 1e-4).
+        // MeshRoundingRepair.MaxDisplacement and DegenerateArea are dimensionless relative factors.
+        internal static bool TryRepairCallerFramePart(ref DMesh3 partOut)
+        {
+            DMesh3 stage1 = new DMesh3(partOut);
+            var repair1 = new MeshRoundingRepair(stage1) {
+                SharedPositionsTouch = true,
+                UlpFactor = 0,
+                AbsoluteTolerance = 0,
+                MaxDisplacement = 1e-5,
+                DegenerateArea = 1e-12
+            };
+            repair1.Apply();
+            bool s1Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage1, checkSelfIntersections: true));
+            if (s1Clean) {
+                partOut = stage1;
+                return true;
+            }
+
+            double volBefore = SignedVolume(partOut);
+            DMesh3 stage2 = new DMesh3(partOut);
+            var repair2 = new MeshRoundingRepair(stage2) {
+                SharedPositionsTouch = true,
+                UlpFactor = 256,
+                MaxDisplacement = 1e-5,
+                DegenerateArea = 1e-12
+            };
+            repair2.Apply();
+            bool s2Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage2, checkSelfIntersections: true));
+            double volAfter = s2Clean ? SignedVolume(stage2) : 0.0;
+            if (s2Clean && volBefore > 0.0 && Math.Abs(volAfter - volBefore) / volBefore <= 1e-4) {
+                partOut = stage2;
+                return true;
+            }
+
+            partOut = stage1;
+            return false;
         }
 
         // Deterministically split non-convex leaves whose hulls overlap a sibling hull's interior
