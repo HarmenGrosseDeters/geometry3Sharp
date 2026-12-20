@@ -1,0 +1,197 @@
+using System;
+using System.IO;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    public class GeoTiffWriterTests
+    {
+        public static HeightGrid MakeSampleGrid(int nx = 23, int ny = 19, double x0 = 100.5, double y0 = 200.25, double cellSize = 0.5, bool withGaps = true)
+        {
+            var z = new double[nx * ny];
+            var g = new HeightGrid(z, nx, ny, x0, y0, cellSize);
+            for (int j = 0; j < ny; ++j) {
+                for (int i = 0; i < nx; ++i) {
+                    if (withGaps && ((i == 0 && j == 0) || (i == nx / 2 && j == ny / 2) || (i == nx - 1 && j == ny - 1)))
+                        g[i, j] = double.NaN;
+                    else
+                        g[i, j] = 10.0 + 0.25 * i - 0.5 * j + Math.Sin(i * 0.3) * Math.Cos(j * 0.2);
+                }
+            }
+            return g;
+        }
+
+        [Theory]
+        [InlineData(GeoTiffSampleType.Float64, GeoTiffCompression.None, false, true)]
+        [InlineData(GeoTiffSampleType.Float64, GeoTiffCompression.Deflate, false, true)]
+        [InlineData(GeoTiffSampleType.Float64, GeoTiffCompression.None, true, true)]
+        [InlineData(GeoTiffSampleType.Float64, GeoTiffCompression.Deflate, true, false)]
+        [InlineData(GeoTiffSampleType.Float32, GeoTiffCompression.None, false, false)]
+        [InlineData(GeoTiffSampleType.Float32, GeoTiffCompression.Deflate, true, true)]
+        public void RoundTrip_PreservesGridAndMetadata(GeoTiffSampleType sampleType, GeoTiffCompression compression, bool tiled, bool littleEndian)
+        {
+            HeightGrid src = MakeSampleGrid();
+            var opts = new GeoTiffWriteOptions {
+                SampleType = sampleType,
+                Compression = compression,
+                Tiled = tiled,
+                TileSize = 16,
+                RowsPerStrip = 5,
+                NoDataValue = -9999.0,
+                LittleEndian = littleEndian
+            };
+
+            GeoTiffWriteResult wr = GeoTiffWriter.ToBytes(src, opts, out byte[] bytes);
+            Assert.True(wr.Ok, wr.Message);
+            Assert.NotNull(bytes);
+            Assert.Equal(littleEndian ? (byte)'I' : (byte)'M', bytes[0]);
+            Assert.Equal(littleEndian ? (byte)'I' : (byte)'M', bytes[1]);
+
+            // Determinism: encoding twice produces identical bytes.
+            GeoTiffWriteResult wr2 = GeoTiffWriter.ToBytes(src, opts, out byte[] bytes2);
+            Assert.True(wr2.Ok, wr2.Message);
+            Assert.Equal(bytes, bytes2);
+
+            HeightGridReadResult rr = GeoTiffReader.Read(bytes);
+            Assert.True(rr.Ok, rr.Status + ": " + rr.Message);
+            HeightGrid dst = rr.Grid;
+            Assert.Equal(src.NX, dst.NX);
+            Assert.Equal(src.NY, dst.NY);
+            Assert.Equal(src.X0, dst.X0, 12);
+            Assert.Equal(src.Y0, dst.Y0, 12);
+            Assert.Equal(src.CellSize, dst.CellSize, 12);
+
+            for (int j = 0; j < src.NY; ++j) {
+                for (int i = 0; i < src.NX; ++i) {
+                    double a = src[i, j];
+                    double b = dst[i, j];
+                    if (double.IsNaN(a)) {
+                        Assert.True(double.IsNaN(b));
+                    } else if (sampleType == GeoTiffSampleType.Float64) {
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(a), BitConverter.DoubleToInt64Bits(b));
+                    } else {
+                        Assert.Equal((double)(float)a, b);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void RoundTrip_NullNoData_PreservesRawNaN()
+        {
+            HeightGrid src = MakeSampleGrid(10, 8, 0, 0, 1.0, true);
+            var opts = new GeoTiffWriteOptions { NoDataValue = null, SampleType = GeoTiffSampleType.Float64 };
+            Assert.True(GeoTiffWriter.ToBytes(src, opts, out byte[] bytes).Ok);
+
+            HeightGridReadResult rr = GeoTiffReader.Read(bytes);
+            Assert.True(rr.Ok, rr.Message);
+            for (int k = 0; k < src.Z.Length; ++k) {
+                if (double.IsNaN(src.Z[k]))
+                    Assert.True(double.IsNaN(rr.Grid.Z[k]));
+                else
+                    Assert.Equal(src.Z[k], rr.Grid.Z[k]);
+            }
+        }
+
+        [Fact]
+        public void RoundTrip_SingleCellAndUtmCoordinates()
+        {
+            // 1x1 raster at UTM coordinates
+            var single = new HeightGrid(new[] { 123.4567890123 }, 1, 1, 325000.0, 5642000.0, 1.0);
+            Assert.True(GeoTiffWriter.ToBytes(single, null, out byte[] bytes).Ok);
+            HeightGridReadResult rr = GeoTiffReader.Read(bytes);
+            Assert.True(rr.Ok, rr.Message);
+            Assert.Equal(1, rr.Grid.NX);
+            Assert.Equal(1, rr.Grid.NY);
+            Assert.Equal(325000.0, rr.Grid.X0);
+            Assert.Equal(5642000.0, rr.Grid.Y0);
+            Assert.Equal(123.4567890123, rr.Grid.Z[0]);
+
+            // Larger grid at UTM coordinates
+            HeightGrid utm = MakeSampleGrid(17, 13, 325000.0, 5642000.0, 2.0, true);
+            Assert.True(GeoTiffWriter.ToBytes(utm, new GeoTiffWriteOptions { Compression = GeoTiffCompression.Deflate }, out byte[] utmBytes).Ok);
+            HeightGridReadResult rr2 = GeoTiffReader.Read(utmBytes);
+            Assert.True(rr2.Ok, rr2.Message);
+            Assert.Equal(utm.X0, rr2.Grid.X0);
+            Assert.Equal(utm.Y0, rr2.Grid.Y0);
+            Assert.Equal(utm.CellSize, rr2.Grid.CellSize);
+        }
+
+        [Fact]
+        public void WriteFileAndStreamWrapper_RoundTripViaHeightGridReader()
+        {
+            HeightGrid src = MakeSampleGrid(12, 10, 5, -3, 0.25, true);
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                string path = Path.Combine(dir, "sample.tif");
+                GeoTiffWriteResult wr = HeightGridWriter.WriteGeoTiffFile(path, src, new GeoTiffWriteOptions { Compression = GeoTiffCompression.Deflate });
+                Assert.True(wr.Ok, wr.Message);
+
+                HeightGridReadResult rr = HeightGridReader.ReadGeoTiffFile(path);
+                Assert.True(rr.Ok, rr.Message);
+                Assert.Equal(src.NX, rr.Grid.NX);
+                Assert.Equal(src.NY, rr.Grid.NY);
+
+                using (var ms = new MemoryStream()) {
+                    Assert.True(HeightGridWriter.WriteGeoTiff(ms, src).Ok);
+                    ms.Position = 0;
+                    HeightGridReadResult rrStream = HeightGridReader.ReadGeoTiff(ms);
+                    Assert.True(rrStream.Ok, rrStream.Message);
+                    Assert.Equal(src.Z.Length, rrStream.Grid.Z.Length);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void MatchesEsriAsciiRoundTripValues()
+        {
+            HeightGrid src = MakeSampleGrid(9, 7, 10, 20, 2.0, true);
+            Assert.True(GeoTiffWriter.ToBytes(src, null, out byte[] tifBytes).Ok);
+            HeightGridReadResult fromTif = GeoTiffReader.Read(tifBytes);
+            Assert.True(fromTif.Ok, fromTif.Message);
+
+            var sw = new StringWriter();
+            HeightGridWriter.WriteEsriAscii(sw, src, -9999);
+            HeightGridReadResult fromAsc = HeightGridReader.ReadEsriAscii(new StringReader(sw.ToString()));
+            Assert.True(fromAsc.Ok, fromAsc.Message);
+
+            Assert.Equal(fromAsc.Grid.NX, fromTif.Grid.NX);
+            Assert.Equal(fromAsc.Grid.NY, fromTif.Grid.NY);
+            Assert.Equal(fromAsc.Grid.X0, fromTif.Grid.X0);
+            Assert.Equal(fromAsc.Grid.Y0, fromTif.Grid.Y0);
+            Assert.Equal(fromAsc.Grid.CellSize, fromTif.Grid.CellSize);
+            for (int k = 0; k < fromAsc.Grid.Z.Length; ++k) {
+                if (double.IsNaN(fromAsc.Grid.Z[k]))
+                    Assert.True(double.IsNaN(fromTif.Grid.Z[k]));
+                else
+                    Assert.Equal(fromAsc.Grid.Z[k], fromTif.Grid.Z[k]);
+            }
+        }
+
+        [Fact]
+        public void InvalidInputs_ReturnStructuredErrors()
+        {
+            Assert.Equal(GeoTiffWriteStatus.InvalidGrid, GeoTiffWriter.ToBytes(null, null, out _).Status);
+
+            var inf = new HeightGrid(new[] { 1.0, double.PositiveInfinity }, 2, 1, 0, 0, 1);
+            Assert.Equal(GeoTiffWriteStatus.InvalidGrid, GeoTiffWriter.ToBytes(inf, null, out _).Status);
+
+            var overflowF32 = new HeightGrid(new[] { 1e300 }, 1, 1, 0, 0, 1);
+            Assert.Equal(GeoTiffWriteStatus.InvalidGrid, GeoTiffWriter.ToBytes(overflowF32, new GeoTiffWriteOptions { SampleType = GeoTiffSampleType.Float32 }, out _).Status);
+
+            var collide = new HeightGrid(new[] { -9999.0, 1.0 }, 2, 1, 0, 0, 1);
+            Assert.Equal(GeoTiffWriteStatus.NoDataCollision, GeoTiffWriter.ToBytes(collide, null, out _).Status);
+
+            var good = MakeSampleGrid(4, 4, 0, 0, 1, false);
+            Assert.Equal(GeoTiffWriteStatus.InvalidOptions, GeoTiffWriter.ToBytes(good, new GeoTiffWriteOptions { Tiled = true, TileSize = 15 }, out _).Status);
+            Assert.Equal(GeoTiffWriteStatus.InvalidOptions, GeoTiffWriter.ToBytes(good, new GeoTiffWriteOptions { RowsPerStrip = -1 }, out _).Status);
+            Assert.Equal(GeoTiffWriteStatus.InvalidOptions, GeoTiffWriter.ToBytes(good, new GeoTiffWriteOptions { NoDataValue = double.NaN }, out _).Status);
+
+            Assert.Equal(GeoTiffWriteStatus.IoError, GeoTiffWriter.WriteFile("", good).Status);
+            Assert.Equal(GeoTiffWriteStatus.IoError, GeoTiffWriter.Write(null, good).Status);
+        }
+    }
+}
