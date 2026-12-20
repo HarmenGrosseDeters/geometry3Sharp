@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <AssemblyName>lignite-eval</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <Compile Include="..\G3Demos\Demos\DigChunks.cs" Link="DigDemo\DigChunks.cs" />
+    <Compile Include="..\G3Demos\Demos\DigGame.cs" Link="DigDemo\DigGame.cs" />
+    <Compile Include="..\G3Demos\Demos\MineGame.cs" Link="DigDemo\MineGame.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelBoring.cs" Link="DigDemo\TunnelBoring.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelGeology.cs" Link="DigDemo\TunnelGeology.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelStability.cs" Link="DigDemo\TunnelStability.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelNav.cs" Link="DigDemo\TunnelNav.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelChallenge.cs" Link="DigDemo\TunnelChallenge.cs" />
+    <Compile Include="..\G3Demos\Demos\TunnelShare.cs" Link="DigDemo\TunnelShare.cs" />
+    <Compile Include="..\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
+    <Compile Include="..\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
+    <Compile Include="..\G3Demos\Demos\CorridorDemo.cs" Link="DigDemo\CorridorDemo.cs" />
+    <Compile Include="..\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
+    <Compile Include="..\LigniteDesktop\ExactDigWorld.cs" Link="LigniteDesktop\ExactDigWorld.cs" />
+    <Compile Include="..\LigniteDesktop\CutBlockPlan.cs" Link="LigniteDesktop\CutBlockPlan.cs" />
+    <Compile Include="..\LigniteDesktop\SurveyReconciliation.cs" Link="LigniteDesktop\SurveyReconciliation.cs" />
+    <Compile Include="..\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
+    <Compile Include="..\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
+    <Compile Include="..\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
+    <Compile Include="..\LigniteDesktop\PitLake.cs" Link="LigniteDesktop\PitLake.cs" />
+    <Compile Include="..\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
+    <Compile Include="..\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
+    <Compile Include="..\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
+    <Compile Include="..\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
+    <Compile Include="..\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
+    <Compile Include="..\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
+    <Compile Include="..\LigniteDesktop\ManualExcavatorController.cs" Link="LigniteDesktop\ManualExcavatorController.cs" />
+    <Compile Include="..\LigniteDesktop\ExcavatorWheelKinematics.cs" Link="LigniteDesktop\ExcavatorWheelKinematics.cs" />
+    <Compile Include="..\LigniteDesktop\EgoKinematicsEngine.cs" Link="LigniteDesktop\EgoKinematicsEngine.cs" />
+    <Compile Include="..\LigniteDesktop\SimBackgroundPlanner.cs" Link="LigniteDesktop\SimBackgroundPlanner.cs" />
+    <Compile Include="..\LigniteDesktop\SimPerfCensus.cs" Link="LigniteDesktop\SimPerfCensus.cs" />
+    <Compile Include="..\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
+    <Compile Include="..\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
+    <Compile Include="..\LigniteDesktop\MineTimeModel.cs" Link="LigniteDesktop\MineTimeModel.cs" />
+    <Compile Include="..\LigniteDesktop\BooleanHealthLog.cs" Link="LigniteDesktop\BooleanHealthLog.cs" />
+    <Compile Include="..\LigniteDesktop\CopernicusDem.cs" Link="LigniteDesktop\CopernicusDem.cs" />
+    <Compile Include="..\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
+    <Compile Include="..\LigniteDesktop\DesignSurface.cs" Link="LigniteDesktop\DesignSurface.cs" />
+    <Compile Include="..\LigniteDesktop\CutToDesignPlanner.cs" Link="LigniteDesktop\CutToDesignPlanner.cs" />
+    <Compile Include="..\LigniteDesktop\UltimatePitShell.cs" Link="LigniteDesktop\UltimatePitShell.cs" />
+    <Compile Include="..\LigniteDesktop\PushbackScheduler.cs" Link="LigniteDesktop\PushbackScheduler.cs" />
+    <Compile Include="..\LigniteDesktop\MassHaulBalance.cs" Link="LigniteDesktop\MassHaulBalance.cs" />
+    <Compile Include="..\LigniteDesktop\CorridorAlignment.cs" Link="LigniteDesktop\CorridorAlignment.cs" />
+    <Compile Include="..\LigniteDesktop\GeologyPartition.cs" Link="LigniteDesktop\GeologyPartition.cs" />
+    <Compile Include="..\LigniteDesktop\SurfaceChangeRadar.cs" Link="LigniteDesktop\SurfaceChangeRadar.cs" />
+    <Compile Include="..\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
+    <Compile Include="..\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
+    <Compile Include="..\LigniteDesktop\LigniteEvalScorecard.cs" Link="LigniteDesktop\LigniteEvalScorecard.cs" />
+  </ItemGroup>
+</Project>

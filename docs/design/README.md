@@ -249,6 +249,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
 | [LIGNITE_DRIFT_RADAR.md](LIGNITE_DRIFT_RADAR.md) | Lignite demo surface change radar: 2022 `DGM1` vs 2025 `bDOM50` comparison with non-circular vegetation/building masking, robust quantiles, and compensated cut/fill volumes (#3133) |
 | [LIGNITE_DESIGN_SURFACE.md](LIGNITE_DESIGN_SURFACE.md) | Lignite demo: rule-based `DesignSurface` (symmetric adapter + directional eccentric benches), `CutFillGrid`, `CutToDesignSchedule`, opt-in cut-to-design floor clipping, and non-circular 2025 validation rule (**synthetic geology**, `NON-CERTIFIED`) |
+| [LIGNITE_EVAL.md](LIGNITE_EVAL.md) | Headless `lignite-eval` JSON+Markdown scorecard for the Lignite demo: cut/fill/net volumes, IoU and Hausdorff vs `E2`, radar `p5`/`p95`/`p95|dz|`, mass haul work, exact-dig fallbacks, runtime, and procedural canary (**synthetic geology**, `NON-CERTIFIED`) |
 
 ---
 
