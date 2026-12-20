@@ -177,6 +177,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ScanVolume.cs" Link="LigniteDesktop\ScanVolume.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\LayeredTetMesher.cs" Link="LigniteDesktop\LayeredTetMesher.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SimulationWorker.cs" Link="LigniteDesktop\SimulationWorker.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MachineAvailability.cs" Link="LigniteDesktop\MachineAvailability.cs" />
@@ -232,6 +233,7 @@
     <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
     <Compile Remove="LigniteGeologyVolumeTests.cs" />
+    <Compile Remove="LigniteLayeredTetTests.cs" />
     <Compile Remove="LigniteGeodesicRouteTests.cs" />
     <Compile Remove="ScanVolumeTests.cs" />
     <Compile Remove="MineTimeModelTests.cs" />

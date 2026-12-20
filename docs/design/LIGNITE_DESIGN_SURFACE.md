@@ -1,6 +1,6 @@
 # Lignite demo: design surfaces and cut-to-design
 
-Status: PR 1 implemented (2026-12-20). Code: `demos/LigniteDesktop/DesignSurface.cs`, `demos/LigniteDesktop/CutToDesignPlanner.cs`, opt-in hook in `MiningPlan.cs` and `AutoMineCoordinator.cs`; tests: `DesignSurfaceTests`. All outputs are **NON-CERTIFIED**.
+Status: PR 1 implemented (2026-12-20). Code: `demos/LigniteDesktop/DesignSurface.cs`, `demos/LigniteDesktop/CutToDesignPlanner.cs`, opt-in hook in `MiningPlan.cs` and `AutoMineCoordinator.cs`; tests: `DesignSurfaceTests`. All outputs are **NON-CERTIFIED**, and the **planner comparison uses synthetic geology** (the subsurface coal seam, partings, dip, and fault are assumed/modelled rather than measured; only surface rasters come from real NRW `DGM1` / `bDOM50` data).
 
 ## 1. Motivation and prior art
 
@@ -25,9 +25,11 @@ Prior art: civil earthworks tools (Civil 3D, 12d, Trimble Business Center) compu
 - **D3 (invariance & determinism)**: whole-cell + 500 m datum shift preserves `CutFillGrid` volumes and schedule block counts; repeated runs match exactly.
 - **Non-circularity canary**: changing mock held-out E2 (2025) surfaces leaves `DesignSurface.TargetZ` bit-identical while changing `CutVolumeIoU`.
 
-## 4. Phase 2 validation rule (non-circular 2025 comparison)
+## 4. Phase 2 validation rule (non-circular 2025 comparison — synthetic geology)
 
 The design surface `D` must never read the 2025 epoch (`E2`). Validation decomposes error across three pairs: `D` vs `E2` (design/rule gap), `S` vs `D` (execution gap via `SurveyReconciliation`), and `S` vs `E2` against `E0` vs `E2` (net gain, reporting the +-0.7 m E2 noise band of `LIGNITE_STRESS_TEST.md`).
+
+**Synthetic geology label (2026-12-20)**: the planner comparison is explicitly labelled **synthetic geology**. Real terrain rasters (`DGM1 2022`, `bDOM50 2025`) validate surface earthwork volumes, drift radar, and slope/grade checks, whereas the coal seam, partings, dip, and fault in `DgmTileStore.cs` are synthetic/assumed — so spatial `IoU` against `E2` (2025) is **not** a real-world mine-plan benchmark. On `#3000`, the `Pushback_P0_272M` `IoU = 0.098` diagnosis was closed as `stopped, cause not understood` (blind review: `#3000#issuecomment-7887917411`, GD NRW survey: `#3000#issuecomment-7888199198`), with no block-value fix pre-registered. Before writing any borehole/seam-loading code, a 20-borehole sample of released (`status = 1`) Hambach logs from `bohrungen.nrw.de` / `https://www.bml3.nrw.de/service/bml?` (licence `dl-de/by-2-0`, approved by owner 2026-12-20) must confirm whether lignite seam roof/base depths can be read reliably.
 
 **Pivot threshold (owner decision, 2026-12-20)**: if `D` vs `E2` yields cut-volume IoU < 0.3 or no improvement over `E0` vs `E2`, stop tuning excavation heuristics and build an economic pit-shell step (Lerchs-Grossmann / pseudoflow) from papers and geology (never `E2`).
 
