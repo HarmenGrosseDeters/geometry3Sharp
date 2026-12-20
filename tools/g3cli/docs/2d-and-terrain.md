@@ -216,9 +216,9 @@ Estimates normals (`gs.PointCloudNormals`) and reconstructs a closed manifold su
 g3cli point_cloud scan.ply surface.stl --orient-normals
 ```
 
-- **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`), `--self-intersections`, `--binary`.
+- **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`; `false` is refused with `invalid_arguments` because `gs.PointCloudSurface` always orients normals outward), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `input_points`, `surface_status`, `mesh`, `warnings`.
-- **Errors:** returns `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
+- **Errors:** returns `invalid_arguments` for `--orient-normals false`, `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
 
 ---
 

@@ -52,9 +52,12 @@ namespace g3cli
 
                 Quaterniond q = icp.Rotation;
                 Vector3d t = icp.Translation;
+                if (!icp.Converged)
+                    warnings.Add($"ICP did not converge within max_iterations ({maxIters}); alignment error is {icp.Error.ToString("G6", System.Globalization.CultureInfo.InvariantCulture)}");
                 var o = new JsonObject() {
                     ["source"] = args.String("source"),
                     ["target"] = args.String("target"),
+                    ["converged"] = icp.Converged,
                     ["translation"] = MeshReport.Vec(t),
                     ["rotation_quaternion"] = new JsonArray(MeshReport.Num(q.x), MeshReport.Num(q.y), MeshReport.Num(q.z), MeshReport.Num(q.w)),
                     ["error"] = MeshReport.Num(icp.Error),
@@ -78,15 +81,18 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "point_cloud",
-                Description = "Estimate outward-oriented normals (gs.PointCloudNormals) and reconstruct a closed manifold surface mesh (gs.PointCloudSurface) " +
+                Description = "Reconstruct a closed manifold surface mesh (gs.PointCloudSurface, which estimates and orients normals outward via gs.PointCloudNormals) " +
                     "from a point cloud (.ply, .xyz via mesh reader) or mesh vertices.",
             };
             c.Params.Add(Input());
             c.Params.Add(Output());
-            c.Params.Add(new Param("orient_normals", ParamType.Boolean, "consistently orient estimated normals outward") { Default = true });
+            c.Params.Add(new Param("orient_normals", ParamType.Boolean, "consistently orient estimated normals outward (only true is supported by gs.PointCloudSurface)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
             c.Run = args => {
+                if (args.Has("orient_normals") && !args.Bool("orient_normals"))
+                    throw new CommandException(ResultCodes.InvalidArguments,
+                        "'orient_normals=false' is not supported by gs.PointCloudSurface (which always orients normals outward)");
                 MeshFiles.CheckWritable(args.String("output"));
                 var warnings = new List<string>();
                 DMesh3 input = MeshFiles.Read(args.String("input"), warnings, allowEmpty: true);
@@ -96,9 +102,6 @@ namespace g3cli
                 var pts = new List<Vector3d>(input.VertexCount);
                 foreach (int vid in input.VertexIndices())
                     pts.Add(input.GetVertex(vid));
-
-                var normEst = new PointCloudNormals(pts) { Orient = args.Bool("orient_normals") };
-                normEst.Compute();
 
                 var surf = new PointCloudSurface(pts);
                 if (!surf.Compute() || surf.Result == null || surf.Result.TriangleCount == 0) {
@@ -159,6 +162,10 @@ namespace g3cli
                         $"remesh_quality failed: {r.Status}" + (string.IsNullOrEmpty(r.Error) ? "" : ": " + r.Error),
                         new JsonObject() { ["quality_status"] = Snake(r.Status.ToString()) });
                 }
+                if (r.Status == RemeshQualityStatus.Unchanged)
+                    warnings.Add("remesh_quality made no changes (status: unchanged)");
+                if (!r.ResultWithinBand)
+                    warnings.Add("remesh_quality result is not certified within max_deviation (within_band: false)");
 
                 MeshFiles.Write(args.String("output"), work, args.Bool("binary"), warnings: warnings);
                 return new JsonObject() {
