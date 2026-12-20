@@ -262,6 +262,8 @@ namespace gs
                             return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, err, fmt);
                         if (seof) return TetMeshReadResult.Fail(TetMeshReadStatus.Truncated, "truncated " + kw + " section", fmt);
                     }
+                } else if (kw == "Hexahedra") {
+                    return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "Medit hexahedron elements are not supported", fmt);
                 } else if (kw == "End") {
                     break;
                 } else {
@@ -372,6 +374,8 @@ namespace gs
                                 return TetMeshReadResult.Fail(TetMeshReadStatus.InvalidTopology, "degenerate vertex indices in triangle " + i, fmt);
                             mesh.BoundaryTriangles.Add(new Index3i(a, b, c));
                             triRefs.Add(physTag);
+                        } else if (elemType == 5 || elemType == 12 || elemType == 17) { // hexahedra (8/27/20-node)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "Gmsh hexahedron elements (type " + elemType + ") are not supported", fmt);
                         }
                     }
                     if (!ExpectSectionEnd(r, opt.MaxLineLength, "$EndElements", out err))
@@ -564,6 +568,8 @@ namespace gs
                                 mesh.BoundaryTriangles.Add(new Index3i(a, b, c));
                                 triRefs.Add(refId);
                             }
+                        } else if ((elemType == 5 || elemType == 12 || elemType == 17) && countInBlock > 0) { // hexahedra (8/27/20-node)
+                            return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "Gmsh 4.1 hexahedron elements (type " + elemType + ") are not supported", fmt);
                         } else {
                             for (int i = 0; i < countInBlock; ++i) {
                                 if (!TryNextContentLine(r, opt.MaxLineLength, false, out _, out bool eeof, out err))
@@ -831,6 +837,8 @@ namespace gs
                         return TetMeshReadResult.Fail(TetMeshReadStatus.TooLarge, "triangle count exceeds MaxBoundaryTriangles", fmt);
                     mesh.BoundaryTriangles.Add(new Index3i(ids[0], ids[1], ids[2]));
                     triRefs.Add(refId);
+                } else if (cellTypes[i] == 11 || cellTypes[i] == 12 || cellTypes[i] == 25 || cellTypes[i] == 29) { // VTK_VOXEL / HEXAHEDRON / QUADRATIC / TRIQUADRATIC
+                    return TetMeshReadResult.Fail(TetMeshReadStatus.UnsupportedFormat, "VTK hexahedron cells (type " + cellTypes[i] + ") are not supported", fmt);
                 }
             }
 
