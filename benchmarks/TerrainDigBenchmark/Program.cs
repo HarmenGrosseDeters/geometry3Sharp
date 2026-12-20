@@ -2,7 +2,7 @@
 // envelope) replayed on the NRW DGM1 Hambach block. The terrain is fetched at run time by the demo's own loader (DgmTileStore.DownloadHambach1mAsync,
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
-//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--certify-chunks]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
 //     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
 //     --reactive: per-strip pullback instead of the planned cut blocks; --bottom-up: terraces bottom-to-top also without --ui
@@ -32,7 +32,8 @@ static class Program
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
         if (ExactDigWorld.ChunkCells < 2 || ExactDigWorld.ChunkCells > 1024) { Console.Error.WriteLine("--chunk must be 2..1024"); return 2; }
         Directory.CreateDirectory(outDir);
-        Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
+        ExactDigWorld.MeasureCertifiedChunks = Array.IndexOf(args, "--certify-chunks") >= 0;   // measurement of the self-join skip (issue 2751, 1a); off by default
+        Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}  certify_chunks={ExactDigWorld.MeasureCertifiedChunks}");
         if (!Canary()) return 1;
 
         // --ui: as the demo's Auto Mode runs with its defaults (same flags as PR 2901): the 10 km region the UI loads and the render loop's step (frame time
@@ -247,6 +248,7 @@ static class Program
             FormattableString.Invariant($"parallel_batches={parallelBatches}  parallel_multicut_batches={parallelMultiCutBatches}  parallel_exc_steps={parallelSteps}  overlap_fallbacks={overlapFallbacks}  exact_chunks={store.ExactWorld?.ChunkCount ?? 0}  exact_tris={store.ExactWorld?.TotalTriangles ?? 0}\n"),
             $"terrain_sha256={terrainHash}\n",
             $"cutlog_sha256={cutLogHash}\n",
+            $"certify_chunks={ExactDigWorld.MeasureCertifiedChunks}  self_joins_skipped={ExactDigWorld.SelfJoinsSkipped}\n",
             $"cutscsv_sha256={cutsCsvHash}\n",
             FormattableString.Invariant($"grid-mode removed {all.Sum(r => r.GridRemovedM3):F0} m3 (grid cuts {store.GridCuts}); refused {store.RefusedCuts}; pullback retries {store.PullbackRetries}; strips pulled back {store.PulledBackStrips}; strips skipped (ground above the reach) {store.UnreachableStrips}; overhang columns in the world {overhangColumns}\n"),
             foldLine);
