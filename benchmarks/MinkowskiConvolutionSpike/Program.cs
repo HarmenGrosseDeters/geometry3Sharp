@@ -13,37 +13,6 @@ namespace MinkowskiConvolutionSpike
 {
     static class Program
     {
-        readonly struct Int3 : IEquatable<Int3>, IComparable<Int3>
-        {
-            public readonly BigInteger X, Y, Z;
-            public Int3(BigInteger x, BigInteger y, BigInteger z) { X = x; Y = y; Z = z; }
-            public BigInteger this[int i] => i == 0 ? X : (i == 1 ? Y : Z);
-            public static Int3 operator +(Int3 a, Int3 b) => new Int3(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
-            public static Int3 operator -(Int3 a, Int3 b) => new Int3(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-            public static Int3 Cross(Int3 a, Int3 b) => new Int3(
-                a.Y * b.Z - a.Z * b.Y,
-                a.Z * b.X - a.X * b.Z,
-                a.X * b.Y - a.Y * b.X);
-            public static BigInteger Dot(Int3 a, Int3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
-            public bool IsZero => X.IsZero && Y.IsZero && Z.IsZero;
-            public bool Equals(Int3 o) => X == o.X && Y == o.Y && Z == o.Z;
-            public override bool Equals(object o) => o is Int3 t && Equals(t);
-            public override int GetHashCode()
-            {
-                unchecked {
-                    int h = X.GetHashCode();
-                    h = h * 31 + Y.GetHashCode();
-                    return h * 31 + Z.GetHashCode();
-                }
-            }
-            public int CompareTo(Int3 o)
-            {
-                int c = X.CompareTo(o.X);
-                if (c != 0) return c;
-                c = Y.CompareTo(o.Y);
-                return c != 0 ? c : Z.CompareTo(o.Z);
-            }
-        }
 
         readonly struct OrientedTriKey : IEquatable<OrientedTriKey>
         {
@@ -105,8 +74,9 @@ namespace MinkowskiConvolutionSpike
             public string Status;
             public long ConvMs, ArrMs, ClassifyMs, TotalMs;
             public int FgVcTris, VgFcTris, EgEcTris;
-            public int SupersetTris, ArrOutputTris, DedupTris;
-            public int Patches, KeptPatches, FlippedPatches, AmbiguousPatches;
+            public int PlaneGroups, PlaneFallbackCount;
+            public int SupersetTris, ArrOutputTris, DedupTris, ArrBoundaryEdges;
+            public int Patches, Cells, TinyCells, KeptPatches, FlippedPatches, AmbiguousPatches;
             public int OutTris;
             public string Clean;
             public double Volume;
@@ -162,7 +132,7 @@ namespace MinkowskiConvolutionSpike
             Console.WriteLine();
             Console.WriteLine($"## Real-data run ({loaded.Count} models <= {opt.MaxTris} triangles, tool={opt.Tool}, scale={opt.Scale})");
             Console.WriteLine();
-            Console.WriteLine("| Model | Tris | Superset (FG/VG/EG) | ArrOut | Dedup | Patches (kept/flip/amb) | Status | ms (conv/arr/cls/tot) | OutTris | Clean | Vol | SupErr | Mem |");
+            Console.WriteLine("| Model | Tris | Superset (FG/VG/EG;P/fb) | ArrOut | Dedup (bE) | Patches/Cells (kept/flip/tiny) | Status | ms (conv/arr/cls/tot) | OutTris | Clean | Vol | SupErr | Mem |");
             Console.WriteLine("|---|---:|---|---:|---:|---|---|---:|---:|---|---:|---:|---|");
 
             var totals = new List<long>();
@@ -182,7 +152,9 @@ namespace MinkowskiConvolutionSpike
                     memMisTotal += r.MemMismatch;
                     memChkTotal += r.MemChecked;
                 }
-                Console.WriteLine($"| `{item.name}` | {item.tris} | {r.SupersetTris} ({r.FgVcTris}/{r.VgFcTris}/{r.EgEcTris}) | {r.ArrOutputTris} | {r.DedupTris} | {r.Patches} ({r.KeptPatches}/{r.FlippedPatches}/{r.AmbiguousPatches}) | `{r.Status}` | {r.TotalMs} ({r.ConvMs}/{r.ArrMs}/{r.ClassifyMs}) | {r.OutTris} | {r.Clean} | {r.Volume:G10} | {r.SupErr:E2} | {r.MemMismatch}/{r.MemChecked} |");
+                Console.WriteLine($"| `{item.name}` | {item.tris} | {r.SupersetTris} ({r.FgVcTris}/{r.VgFcTris}/{r.EgEcTris};{r.PlaneGroups}/{r.PlaneFallbackCount}) | {r.ArrOutputTris} | {r.DedupTris} ({r.ArrBoundaryEdges}) | {r.Patches}/{r.Cells} ({r.KeptPatches}/{r.FlippedPatches}/{r.TinyCells}) | `{r.Status}` | {r.TotalMs} ({r.ConvMs}/{r.ArrMs}/{r.ClassifyMs}) | {r.OutTris} | {r.Clean} | {r.Volume:G10} | {r.SupErr:E2} | {r.MemMismatch}/{r.MemChecked} |");
+                if (!string.IsNullOrEmpty(r.Error))
+                    Console.WriteLine($"  Error: {r.Error}");
             }
 
             if (totals.Count > 0) {
@@ -197,7 +169,7 @@ namespace MinkowskiConvolutionSpike
         {
             Console.WriteLine("## Procedural Canaries");
             Console.WriteLine();
-            Console.WriteLine("| Canary | TrisG | ExpectedVol | Superset (FG/VG/EG) | ArrOut | Dedup | Patches (kept/flip/amb) | Status | ms (conv/arr/cls/tot) | OutTris | Clean | Vol | RelVolErr | SupErr | Mem |");
+            Console.WriteLine("| Canary | TrisG | ExpectedVol | Superset (FG/VG/EG;P/fb) | ArrOut | Dedup (bE) | Patches/Cells (kept/flip/tiny) | Status | ms (conv/arr/cls/tot) | OutTris | Clean | Vol | RelVolErr | SupErr | Mem |");
             Console.WriteLine("|---|---:|---:|---|---:|---:|---|---|---:|---:|---|---:|---:|---:|---|");
 
             bool allOk = true;
@@ -227,7 +199,7 @@ namespace MinkowskiConvolutionSpike
                     && (!expVol.HasValue || relErr <= 1e-10);
                 if (!ok) allOk = false;
                 string expStr = expVol.HasValue ? expVol.Value.ToString("G10", CultureInfo.InvariantCulture) : "n/a";
-                Console.WriteLine($"| {name} | {g.TriangleCount} | {expStr} | {r.SupersetTris} ({r.FgVcTris}/{r.VgFcTris}/{r.EgEcTris}) | {r.ArrOutputTris} | {r.DedupTris} | {r.Patches} ({r.KeptPatches}/{r.FlippedPatches}/{r.AmbiguousPatches}) | `{r.Status}` | {r.TotalMs} ({r.ConvMs}/{r.ArrMs}/{r.ClassifyMs}) | {r.OutTris} | {r.Clean} | {r.Volume:G10} | {relErr:E2} | {r.SupErr:E2} | {r.MemMismatch}/{r.MemChecked} |");
+                Console.WriteLine($"| {name} | {g.TriangleCount} | {expStr} | {r.SupersetTris} ({r.FgVcTris}/{r.VgFcTris}/{r.EgEcTris};{r.PlaneGroups}/{r.PlaneFallbackCount}) | {r.ArrOutputTris} | {r.DedupTris} ({r.ArrBoundaryEdges}) | {r.Patches}/{r.Cells} ({r.KeptPatches}/{r.FlippedPatches}/{r.TinyCells}) | `{r.Status}` | {r.TotalMs} ({r.ConvMs}/{r.ArrMs}/{r.ClassifyMs}) | {r.OutTris} | {r.Clean} | {r.Volume:G10} | {relErr:E2} | {r.SupErr:E2} | {r.MemMismatch}/{r.MemChecked} |");
                 if (!string.IsNullOrEmpty(r.Error))
                     Console.WriteLine($"  Error: {r.Error}");
             }
@@ -287,16 +259,30 @@ namespace MinkowskiConvolutionSpike
                         gTris.Add((a, b, cc, n));
                 }
 
-                // Build vertex neighbors and undirected edge adjacency on G.
+                // Build vertex neighbors, incident face normal dirs, and undirected edge adjacency on G.
                 var gNeighbors = new HashSet<int>[gUniqueList.Count];
-                for (int i = 0; i < gNeighbors.Length; ++i) gNeighbors[i] = new HashSet<int>();
+                var gVertFaceDirs = new HashSet<Int3>[gUniqueList.Count];
+                for (int i = 0; i < gNeighbors.Length; ++i) {
+                    gNeighbors[i] = new HashSet<int>();
+                    gVertFaceDirs[i] = new HashSet<Int3>();
+                }
                 var gEdgeAdj = new Dictionary<long, List<(int opp, Int3 n, int dir)>>();
+                var gPlaneGroups = new Dictionary<PlaneKey, List<int>>();
                 for (int ti = 0; ti < gTris.Count; ++ti) {
                     var t = gTris[ti];
                     AddNeighbor(gNeighbors, t.a, t.b); AddNeighbor(gNeighbors, t.b, t.c); AddNeighbor(gNeighbors, t.c, t.a);
                     AddEdgeAdj(gEdgeAdj, t.a, t.b, t.c, t.n);
                     AddEdgeAdj(gEdgeAdj, t.b, t.c, t.a, t.n);
                     AddEdgeAdj(gEdgeAdj, t.c, t.a, t.b, t.n);
+                    PlaneKey pk = PlaneKey.FromNormalAndPoint(t.n, gUniqueList[t.a]);
+                    gVertFaceDirs[t.a].Add(pk.Dir);
+                    gVertFaceDirs[t.b].Add(pk.Dir);
+                    gVertFaceDirs[t.c].Add(pk.Dir);
+                    if (!gPlaneGroups.TryGetValue(pk, out var tList)) {
+                        tList = new List<int>(4);
+                        gPlaneGroups[pk] = tList;
+                    }
+                    tList.Add(ti);
                 }
 
                 // Tool C vertices, merged facets, normals, and edges on shared grid.
@@ -318,40 +304,34 @@ namespace MinkowskiConvolutionSpike
                     }
                 }
 
-                // Collect unique output triangles in exact grid coords.
-                var supVertList = new List<Int3>();
-                var supVertMap = new Dictionary<Int3, int>();
-                var supTriSet = new HashSet<OrientedTriKey>();
-                var supTris = new List<Index3i>();
-
-                int AddSupVert(Int3 p)
+                // Collect coplanar convex polygons grouped by exact PlaneKey before 3D arrangement.
+                var outPlanes = new Dictionary<PlaneKey, (List<Int3[]> polys, bool hasOverlap)>();
+                void AddOutPoly(PlaneKey pk, Int3[] poly, bool overlap)
                 {
-                    if (!supVertMap.TryGetValue(p, out int id)) {
-                        id = supVertList.Count;
-                        supVertMap[p] = id;
-                        supVertList.Add(p);
+                    if (poly.Length < 3) return;
+                    if (!outPlanes.TryGetValue(pk, out var entry)) {
+                        entry = (new List<Int3[]>(4), overlap);
+                        outPlanes[pk] = entry;
+                    } else if (overlap && !entry.hasOverlap) {
+                        entry.hasOverlap = true;
+                        outPlanes[pk] = entry;
                     }
-                    return id;
-                }
-                void EmitTri(Int3 p0, Int3 p1, Int3 p2)
-                {
-                    if (Int3.Cross(p1 - p0, p2 - p0).IsZero) return;
-                    int a = AddSupVert(p0), b = AddSupVert(p1), cc = AddSupVert(p2);
-                    var key = new OrientedTriKey(a, b, cc);
-                    if (supTriSet.Add(key))
-                        supTris.Add(new Index3i(a, b, cc));
+                    entry.polys.Add(poly);
                 }
 
-                // (a) FG-VC: face of G translated by supporting vertex (or convex hull of face + supporting face/edge) of C.
+                // (a) FG-VC: coplanar face regions R of G translated by supporting vertex (or R+s0 plus boundary-edge hulls).
                 var supportVerts = new List<Int3>(8);
-                for (int ti = 0; ti < gTris.Count; ++ti) {
-                    var t = gTris[ti];
-                    Int3 pa = gUniqueList[t.a], pb = gUniqueList[t.b], pc = gUniqueList[t.c];
-                    BigInteger bestDot = Int3.Dot(t.n, cVerts[0]);
+                var boundaryEdges = new Dictionary<long, int>();
+                foreach (var kv in gPlaneGroups) {
+                    PlaneKey gPlane = kv.Key;
+                    List<int> triList = kv.Value;
+                    Int3 nDir = gPlane.Dir;
+
+                    BigInteger bestDot = Int3.Dot(nDir, cVerts[0]);
                     supportVerts.Clear();
                     supportVerts.Add(cVerts[0]);
                     for (int vi = 1; vi < cVerts.Length; ++vi) {
-                        BigInteger d = Int3.Dot(t.n, cVerts[vi]);
+                        BigInteger d = Int3.Dot(nDir, cVerts[vi]);
                         if (d > bestDot) {
                             bestDot = d;
                             supportVerts.Clear();
@@ -360,32 +340,64 @@ namespace MinkowskiConvolutionSpike
                             supportVerts.Add(cVerts[vi]);
                         }
                     }
+
+                    var outPlane = new PlaneKey(nDir, gPlane.D + bestDot);
                     if (supportVerts.Count == 1) {
                         Int3 sv = supportVerts[0];
-                        EmitTri(pa + sv, pb + sv, pc + sv);
-                    } else {
-                        // Project {pa,pb,pc} + supportVerts onto dominant axis of t.n and take exact 2D convex hull.
-                        var polyPts = new List<Int3>(3 * supportVerts.Count);
-                        for (int si = 0; si < supportVerts.Count; ++si) {
-                            Int3 sv = supportVerts[si];
-                            polyPts.Add(pa + sv);
-                            polyPts.Add(pb + sv);
-                            polyPts.Add(pc + sv);
+                        for (int i = 0; i < triList.Count; ++i) {
+                            var t = gTris[triList[i]];
+                            AddOutPoly(outPlane, new[] { gUniqueList[t.a] + sv, gUniqueList[t.b] + sv, gUniqueList[t.c] + sv }, overlap: false);
+                            res.FgVcTris++;
                         }
-                        List<Int3> hull2 = ExactConvexHull2D(polyPts, t.n);
-                        for (int i = 1; i < hull2.Count - 1; ++i)
-                            EmitTri(hull2[0], hull2[i], hull2[i + 1]);
+                    } else {
+                        Int3 s0 = supportVerts[0];
+                        boundaryEdges.Clear();
+                        void AddDirEdge(int u, int v)
+                        {
+                            long ek = UndirectedKey(u, v);
+                            int delta = u < v ? 1 : -1;
+                            boundaryEdges.TryGetValue(ek, out int cur);
+                            int next = cur + delta;
+                            if (next == 0) boundaryEdges.Remove(ek);
+                            else boundaryEdges[ek] = next;
+                        }
+                        for (int i = 0; i < triList.Count; ++i) {
+                            var t = gTris[triList[i]];
+                            AddOutPoly(outPlane, new[] { gUniqueList[t.a] + s0, gUniqueList[t.b] + s0, gUniqueList[t.c] + s0 }, overlap: true);
+                            res.FgVcTris++;
+                            AddDirEdge(t.a, t.b);
+                            AddDirEdge(t.b, t.c);
+                            AddDirEdge(t.c, t.a);
+                        }
+                        var polyPts = new List<Int3>(2 * supportVerts.Count);
+                        foreach (var ekv in boundaryEdges) {
+                            int lo = (int)(ekv.Key >> 32), hi = (int)(ekv.Key & 0xFFFFFFFFL);
+                            Int3 pu = ekv.Value > 0 ? gUniqueList[lo] : gUniqueList[hi];
+                            Int3 pv = ekv.Value > 0 ? gUniqueList[hi] : gUniqueList[lo];
+                            polyPts.Clear();
+                            for (int si = 0; si < supportVerts.Count; ++si) {
+                                Int3 sv = supportVerts[si];
+                                polyPts.Add(pu + sv);
+                                polyPts.Add(pv + sv);
+                            }
+                            List<Int3> hull2 = ExactConvexHull2D(polyPts, nDir);
+                            if (hull2.Count >= 3) {
+                                AddOutPoly(outPlane, hull2.ToArray(), overlap: true);
+                                res.FgVcTris += hull2.Count - 2;
+                            }
+                        }
                     }
                 }
-                res.FgVcTris = supTris.Count;
 
                 // (b) VG-FC: locally extremal vertex of G in direction n_q translated with convex facet q of C.
-                int beforeVg = supTris.Count;
+                // Skip vertices that already belong to a triangle of G with outward normal direction PrimDir(n_q).
                 for (int fi = 0; fi < cFacets.Length; ++fi) {
                     Int3 nq = cFacetNormals[fi];
+                    Int3 nqDir = Int3.PrimDir(nq);
                     int[] f = cFacets[fi];
                     for (int vi = 0; vi < gUniqueList.Count; ++vi) {
                         if (gNeighbors[vi].Count == 0) continue;
+                        if (gVertFaceDirs[vi].Contains(nqDir)) continue;
                         Int3 v = gUniqueList[vi];
                         bool localMax = true;
                         foreach (int ui in gNeighbors[vi]) {
@@ -395,22 +407,22 @@ namespace MinkowskiConvolutionSpike
                             }
                         }
                         if (!localMax) continue;
-                        Int3 p0 = v + cVerts[f[0]];
-                        for (int k = 1; k < f.Length - 1; ++k)
-                            EmitTri(p0, v + cVerts[f[k]], v + cVerts[f[k + 1]]);
+                        var poly = new Int3[f.Length];
+                        for (int k = 0; k < f.Length; ++k)
+                            poly[k] = v + cVerts[f[k]];
+                        PlaneKey pk = new PlaneKey(nqDir, Int3.Dot(nqDir, poly[0]));
+                        AddOutPoly(pk, poly, overlap: true);
+                        res.VgFcTris += f.Length - 2;
                     }
                 }
-                res.VgFcTris = supTris.Count - beforeVg;
 
                 // (c) EG-EC: strictly convex edge of G paired with edge of C whose normal cones share ±((v2-v1)x(c2-c1)).
-                int beforeEg = supTris.Count;
                 var cEdges = new List<(Int3 c1, Int3 c2, Int3 dC, Int3 m1, Int3 m2, int sC)>(cEdgeAdj.Count);
                 foreach (var kv in cEdgeAdj) {
                     if (kv.Value.Count != 2) continue;
                     int u = (int)(kv.Key >> 32), v = (int)(kv.Key & 0xFFFFFFFFL);
                     var e0 = kv.Value[0];
                     var e1 = kv.Value[1];
-                    // Ensure m1 corresponds to facet running u -> v (dir == +1) and m2 to v -> u (dir == -1).
                     Int3 m1 = e0.dir > 0 ? e0.n : e1.n;
                     Int3 m2 = e0.dir > 0 ? e1.n : e0.n;
                     Int3 dC = cVerts[v] - cVerts[u];
@@ -428,7 +440,6 @@ namespace MinkowskiConvolutionSpike
                     var fwd = e0.dir > 0 ? e0 : e1;
                     var rev = e0.dir > 0 ? e1 : e0;
                     Int3 v1 = gUniqueList[u], v2 = gUniqueList[v];
-                    // Strictly convex edge of G iff rev.opp lies strictly behind fwd triangle plane.
                     if (Int3.Dot(fwd.n, gUniqueList[rev.opp] - v1).Sign >= 0)
                         continue;
                     Int3 dG = v2 - v1;
@@ -441,45 +452,66 @@ namespace MinkowskiConvolutionSpike
                         Int3 n = Int3.Cross(dG, ce.dC);
                         if (n.IsZero) continue;
                         if (InPositiveCone(n, n1, n2, dG, sG) && InPositiveCone(n, ce.m1, ce.m2, ce.dC, ce.sC)) {
-                            EmitTri(v1 + ce.c1, v2 + ce.c1, v2 + ce.c2);
-                            EmitTri(v1 + ce.c1, v2 + ce.c2, v1 + ce.c2);
+                            Int3 p0 = v1 + ce.c1;
+                            PlaneKey pk = PlaneKey.FromNormalAndPoint(n, p0);
+                            AddOutPoly(pk, new[] { p0, v2 + ce.c1, v2 + ce.c2, v1 + ce.c2 }, overlap: true);
+                            res.EgEcTris += 2;
                         } else {
                             Int3 negN = new Int3(-n.X, -n.Y, -n.Z);
                             if (InPositiveCone(negN, n1, n2, dG, sG) && InPositiveCone(negN, ce.m1, ce.m2, ce.dC, ce.sC)) {
-                                EmitTri(v1 + ce.c1, v2 + ce.c2, v2 + ce.c1);
-                                EmitTri(v1 + ce.c1, v1 + ce.c2, v2 + ce.c2);
+                                Int3 p0 = v1 + ce.c1;
+                                PlaneKey pk = PlaneKey.FromNormalAndPoint(negN, p0);
+                                AddOutPoly(pk, new[] { p0, v1 + ce.c2, v2 + ce.c2, v2 + ce.c1 }, overlap: true);
+                                res.EgEcTris += 2;
                             }
                         }
                     }
                 }
-                res.EgEcTris = supTris.Count - beforeEg;
-                res.SupersetTris = supTris.Count;
 
-                // Build supMesh as a triangle-soup DMesh3 so shared edges across FG-VC / VG-FC / EG-EC are never dropped.
+                // Resolve coplanar overlaps per exact PlaneKey into a non-overlapping triangle soup.
                 // ExactMeshArrangement welds identical exact positions automatically.
+                res.PlaneGroups = outPlanes.Count;
                 var supMesh = new DMesh3();
-                for (int i = 0; i < supTris.Count; ++i) {
-                    Index3i t = supTris[i];
-                    Int3 p0 = supVertList[t.a], p1 = supVertList[t.b], p2 = supVertList[t.c];
-                    int v0 = supMesh.AppendVertex(new Vector3d(
-                        ExactPoint3.ToDouble(p0.X, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p0.Y, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p0.Z, BigInteger.One, eMin)));
-                    int v1 = supMesh.AppendVertex(new Vector3d(
-                        ExactPoint3.ToDouble(p1.X, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p1.Y, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p1.Z, BigInteger.One, eMin)));
-                    int v2 = supMesh.AppendVertex(new Vector3d(
-                        ExactPoint3.ToDouble(p2.X, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p2.Y, BigInteger.One, eMin),
-                        ExactPoint3.ToDouble(p2.Z, BigInteger.One, eMin)));
-                    supMesh.AppendTriangle(v0, v1, v2);
+                foreach (var kv in outPlanes) {
+                    if (!kv.Value.hasOverlap) {
+                        List<Int3[]> polys = kv.Value.polys;
+                        for (int i = 0; i < polys.Count; ++i) {
+                            Int3[] p = polys[i];
+                            Vector3d v0 = new Vector3d(
+                                ExactPoint3.ToDouble(p[0].X, BigInteger.One, eMin),
+                                ExactPoint3.ToDouble(p[0].Y, BigInteger.One, eMin),
+                                ExactPoint3.ToDouble(p[0].Z, BigInteger.One, eMin));
+                            for (int k = 1; k < p.Length - 1; ++k) {
+                                int a = supMesh.AppendVertex(v0);
+                                int b = supMesh.AppendVertex(new Vector3d(
+                                    ExactPoint3.ToDouble(p[k].X, BigInteger.One, eMin),
+                                    ExactPoint3.ToDouble(p[k].Y, BigInteger.One, eMin),
+                                    ExactPoint3.ToDouble(p[k].Z, BigInteger.One, eMin)));
+                                int cc = supMesh.AppendVertex(new Vector3d(
+                                    ExactPoint3.ToDouble(p[k + 1].X, BigInteger.One, eMin),
+                                    ExactPoint3.ToDouble(p[k + 1].Y, BigInteger.One, eMin),
+                                    ExactPoint3.ToDouble(p[k + 1].Z, BigInteger.One, eMin)));
+                                supMesh.AppendTriangle(a, b, cc);
+                            }
+                        }
+                    } else {
+                        PlanarUnion2D.EmitUnionTriangles(kv.Key, kv.Value.polys, eMin, supMesh, out bool fellBack);
+                        if (fellBack) res.PlaneFallbackCount++;
+                    }
                 }
+                res.SupersetTris = supMesh.TriangleCount;
                 res.ConvMs = sw.ElapsedMilliseconds;
                 sw.Restart();
 
+                if (supMesh.TriangleCount == 0) {
+                    res.Status = "Success";
+                    res.Clean = "empty";
+                    res.TotalMs = swTot.ElapsedMilliseconds;
+                    return res;
+                }
+
                 // 3. Single ExactMeshArrangement (SelfIntersections = true, RegionClipping = false) via reflection (no library/csproj edit).
-                RunSelfArrangement(supMesh, out int arrOutputCount, out List<Index3i> arrMeshTris, out List<Vector3d> arrVerts);
+                RunSelfArrangement(supMesh, out int arrOutputCount, out List<Index3i> arrMeshTris, out List<Vector3d> arrVerts, out List<ExactPoint3> arrExactPts);
                 res.ArrOutputTris = arrOutputCount;
                 res.DedupTris = arrMeshTris.Count;
                 res.ArrMs = sw.ElapsedMilliseconds;
@@ -493,6 +525,12 @@ namespace MinkowskiConvolutionSpike
                     AddArrEdge(edgeRefs, f.b, f.c, ti);
                     AddArrEdge(edgeRefs, f.c, f.a, ti);
                 }
+                int arrBoundaryEdges = 0;
+                foreach (var kv in edgeRefs) {
+                    if (kv.Value.Count == 1) arrBoundaryEdges++;
+                }
+                res.ArrBoundaryEdges = arrBoundaryEdges;
+
                 var patchOf = new int[arrMeshTris.Count];
                 Array.Fill(patchOf, -1);
                 var patches = new List<List<int>>();
@@ -515,7 +553,199 @@ namespace MinkowskiConvolutionSpike
                 }
                 res.Patches = patches.Count;
 
-                // 5. Classify each patch using ray-bounded interior offset + exact membership oracle (x ± d*n - C) ∩ G != ∅.
+                // 4b. Iterative dangling-patch pruning before UnionFind so degree-1 interior flaps cannot merge
+                //     interior and exterior cells. Abort if pruning would remove > 75% of triangles.
+                if (arrBoundaryEdges > 0 && patches.Count > 0) {
+                    var edgeActive = new Dictionary<long, int>(edgeRefs.Count);
+                    foreach (var kv in edgeRefs)
+                        edgeActive[kv.Key] = kv.Value.Count;
+
+                    var patchPruned = new bool[patches.Count];
+                    var patchQueued = new bool[patches.Count];
+                    var pq = new Queue<int>();
+                    foreach (var kv in edgeRefs) {
+                        if (kv.Value.Count == 1) {
+                            int pid = patchOf[kv.Value[0].triIdx];
+                            if (!patchQueued[pid]) {
+                                patchQueued[pid] = true;
+                                pq.Enqueue(pid);
+                            }
+                        }
+                    }
+
+                    int prunedTris = 0;
+                    while (pq.Count > 0) {
+                        int pid = pq.Dequeue();
+                        if (patchPruned[pid]) continue;
+                        patchPruned[pid] = true;
+                        List<int> pTris = patches[pid];
+                        prunedTris += pTris.Count;
+                        for (int i = 0; i < pTris.Count; ++i) {
+                            Index3i f = arrMeshTris[pTris[i]];
+                            void decEdge(int ea, int eb)
+                            {
+                                if (ea == eb) return;
+                                long ek = UndirectedKey(ea, eb);
+                                int deg = edgeActive[ek] - 1;
+                                edgeActive[ek] = deg;
+                                if (deg == 1) {
+                                    var er = edgeRefs[ek];
+                                    for (int j = 0; j < er.Count; ++j) {
+                                        int np = patchOf[er[j].triIdx];
+                                        if (!patchPruned[np] && !patchQueued[np]) {
+                                            patchQueued[np] = true;
+                                            pq.Enqueue(np);
+                                        }
+                                    }
+                                }
+                            }
+                            decEdge(f.a, f.b);
+                            decEdge(f.b, f.c);
+                            decEdge(f.c, f.a);
+                        }
+                    }
+
+                    if (prunedTris > 0 && prunedTris * 4 <= arrMeshTris.Count * 3) {
+                        var keptArrTris = new List<Index3i>(arrMeshTris.Count - prunedTris);
+                        for (int ti = 0; ti < arrMeshTris.Count; ++ti) {
+                            if (!patchPruned[patchOf[ti]])
+                                keptArrTris.Add(arrMeshTris[ti]);
+                        }
+                        arrMeshTris = keptArrTris;
+
+                        edgeRefs.Clear();
+                        for (int ti = 0; ti < arrMeshTris.Count; ++ti) {
+                            Index3i f = arrMeshTris[ti];
+                            AddArrEdge(edgeRefs, f.a, f.b, ti);
+                            AddArrEdge(edgeRefs, f.b, f.c, ti);
+                            AddArrEdge(edgeRefs, f.c, f.a, ti);
+                        }
+                        arrBoundaryEdges = 0;
+                        foreach (var kv in edgeRefs) {
+                            if (kv.Value.Count == 1) arrBoundaryEdges++;
+                        }
+                        res.ArrBoundaryEdges = arrBoundaryEdges;
+
+                        patchOf = new int[arrMeshTris.Count];
+                        Array.Fill(patchOf, -1);
+                        patches.Clear();
+                        q.Clear();
+                        for (int start = 0; start < arrMeshTris.Count; ++start) {
+                            if (patchOf[start] >= 0) continue;
+                            int pid = patches.Count;
+                            var list = new List<int>();
+                            patchOf[start] = pid;
+                            q.Enqueue(start);
+                            while (q.Count > 0) {
+                                int cur = q.Dequeue();
+                                list.Add(cur);
+                                Index3i f = arrMeshTris[cur];
+                                TryEnqueueCompat(edgeRefs, f.a, f.b, cur, pid, patchOf, q);
+                                TryEnqueueCompat(edgeRefs, f.b, f.c, cur, pid, patchOf, q);
+                                TryEnqueueCompat(edgeRefs, f.c, f.a, cur, pid, patchOf, q);
+                            }
+                            patches.Add(list);
+                        }
+                        res.Patches = patches.Count;
+                    }
+                }
+
+                // 5. Exact 3D cell-graph classification:
+                //    Union patch-sides (2*p = front/+1, 2*p+1 = back/-1) into 3D arrangement cells via exact
+                //    Orient3d radial ordering around every seam edge, then classify each cell ONCE at its
+                //    maximum-clearance interior sample point.
+                var uf = new UnionFind(patches.Count * 2);
+                int SideId(int pid, int side) => side > 0 ? (pid << 1) : ((pid << 1) | 1);
+                int OppositeVertex(Index3i f, int u, int v)
+                {
+                    if (f.a != u && f.a != v) return f.a;
+                    if (f.b != u && f.b != v) return f.b;
+                    return f.c;
+                }
+
+                var fanItems = new List<(int triIdx, int dir, int oppVid, int bucket)>(8);
+                foreach (var kv in edgeRefs) {
+                    var lst = kv.Value;
+                    if (lst.Count < 2) continue;
+                    if (lst.Count == 2) {
+                        var e0 = lst[0];
+                        var e1 = lst[1];
+                        int p0 = patchOf[e0.triIdx], p1 = patchOf[e1.triIdx];
+                        if (e0.dir != e1.dir) {
+                            uf.Union(SideId(p0, +1), SideId(p1, +1));
+                            uf.Union(SideId(p0, -1), SideId(p1, -1));
+                        } else {
+                            uf.Union(SideId(p0, +1), SideId(p1, -1));
+                            uf.Union(SideId(p0, -1), SideId(p1, +1));
+                        }
+                        continue;
+                    }
+
+                    int u = (int)(kv.Key >> 32), v = (int)(kv.Key & 0xFFFFFFFFL);
+                    ExactPoint3 eu = arrExactPts[u], ev = arrExactPts[v];
+                    fanItems.Clear();
+                    int refOpp = -1;
+                    for (int i = 0; i < lst.Count; ++i) {
+                        int ti = lst[i].triIdx;
+                        int opp = OppositeVertex(arrMeshTris[ti], u, v);
+                        if (refOpp < 0) refOpp = opp;
+                        fanItems.Add((ti, lst[i].dir, opp, 0));
+                    }
+                    ExactPoint3 eRef = arrExactPts[refOpp];
+                    int write = 0;
+                    for (int i = 0; i < fanItems.Count; ++i) {
+                        var it = fanItems[i];
+                        ExactPoint3 ew = arrExactPts[it.oppVid];
+                        int o = ExactOrient3dSign(eu, ev, eRef, ew);
+                        int bucket;
+                        if (o > 0) bucket = 1;
+                        else if (o < 0) bucket = 3;
+                        else {
+                            int hd = ExactHalfPlaneDotSign(eu, ev, eRef, ew);
+                            if (hd == 0) continue; // collinear degenerate triangle
+                            bucket = hd > 0 ? 0 : 2;
+                        }
+                        fanItems[write++] = (it.triIdx, it.dir, it.oppVid, bucket);
+                    }
+                    if (write < 2) continue;
+                    if (write < fanItems.Count)
+                        fanItems.RemoveRange(write, fanItems.Count - write);
+
+                    fanItems.Sort((a, b) => {
+                        if (a.bucket != b.bucket) return a.bucket.CompareTo(b.bucket);
+                        if (a.bucket == 1 || a.bucket == 3) {
+                            int cmp = ExactOrient3dSign(eu, ev, arrExactPts[a.oppVid], arrExactPts[b.oppVid]);
+                            if (cmp != 0) return -cmp; // Orient3d > 0 means a is CCW before b
+                        }
+                        return a.triIdx.CompareTo(b.triIdx);
+                    });
+
+                    int k = fanItems.Count;
+                    for (int i = 0; i < k; ++i) {
+                        var cur = fanItems[i];
+                        var nxt = fanItems[(i + 1) % k];
+                        int sideCur = cur.dir > 0 ? +1 : -1;
+                        int sideNxt = nxt.dir > 0 ? -1 : +1;
+                        uf.Union(SideId(patchOf[cur.triIdx], sideCur), SideId(patchOf[nxt.triIdx], sideNxt));
+                    }
+                }
+
+                // Group (triIdx, side) candidates by cell root.
+                var cellTris = new Dictionary<int, List<(int triIdx, int side)>>();
+                for (int pid = 0; pid < patches.Count; ++pid) {
+                    int posRoot = uf.Find(SideId(pid, +1));
+                    int negRoot = uf.Find(SideId(pid, -1));
+                    if (!cellTris.TryGetValue(posRoot, out var posList)) { posList = new List<(int, int)>(4); cellTris[posRoot] = posList; }
+                    if (!cellTris.TryGetValue(negRoot, out var negList)) { negList = new List<(int, int)>(4); cellTris[negRoot] = negList; }
+                    List<int> pTris = patches[pid];
+                    for (int i = 0; i < pTris.Count; ++i) {
+                        int tid = pTris[i];
+                        posList.Add((tid, +1));
+                        negList.Add((tid, -1));
+                    }
+                }
+                res.Cells = cellTris.Count;
+
                 // Build arrRayMesh as a triangle soup so non-manifold intersection seams never drop triangles during raycasts.
                 var arrRayMesh = new DMesh3();
                 for (int ti = 0; ti < arrMeshTris.Count; ++ti) {
@@ -540,35 +770,87 @@ namespace MinkowskiConvolutionSpike
                 double toolDiag = c.GetBounds().Diagonal.Length;
                 double maxStep = 0.01 * toolDiag;
                 double minNudge = Math.Max(1e-12 * meshDiag, 1e-14);
+                double rayFar = meshDiag * 2.0;
 
-                var keptTris = new List<Index3i>(arrMeshTris.Count);
-                for (int pid = 0; pid < patches.Count; ++pid) {
-                    List<int> pTris = patches[pid];
-                    // Rank triangles by double area descending, try up to 3 samples if degenerate/ambiguous.
-                    pTris.Sort((x, y) => TriArea2(arrVerts, arrMeshTris[y]).CompareTo(TriArea2(arrVerts, arrMeshTris[x])));
-                    int decision = 0; // +1 keep, -1 flip, 2 discard (same both sides)
-                    int tries = Math.Min(3, pTris.Count);
-                    for (int k = 0; k < tries; ++k) {
-                        int tid = pTris[k];
+                var cellInSum = new Dictionary<int, bool>(cellTris.Count);
+                foreach (var kv in cellTris) {
+                    int cRoot = kv.Key;
+                    List<(int triIdx, int side)> cands = kv.Value;
+                    cands.Sort((x, y) => TriArea2(arrVerts, arrMeshTris[y.triIdx]).CompareTo(TriArea2(arrVerts, arrMeshTris[x.triIdx])));
+
+                    double bestHit = -1.0;
+                    Vector3d bestM = Vector3d.Zero;
+                    Vector3d bestDir = Vector3d.Zero;
+                    int tries = Math.Min(12, cands.Count);
+                    for (int i = 0; i < tries; ++i) {
+                        var (tid, side) = cands[i];
                         Index3i f = arrMeshTris[tid];
                         Vector3d va = arrVerts[f.a], vb = arrVerts[f.b], vc = arrVerts[f.c];
                         Vector3d cross = (vb - va).Cross(vc - va);
                         double len = cross.Length;
                         if (len <= 0) continue;
-                        Vector3d nHat = cross / len;
+                        Vector3d dir = (side > 0 ? 1.0 : -1.0) * (cross / len);
                         Vector3d m = (va + vb + vc) / 3.0;
+                        double tHit = RayDistIgnoring(arrTree, m, dir, tid, rayFar, minNudge);
+                        if (tHit > bestHit) {
+                            bestHit = tHit;
+                            bestM = m;
+                            bestDir = dir;
+                            if (arrBoundaryEdges == 0 && bestHit >= meshDiag * 1.99)
+                                break;
+                        }
+                    }
 
-                        double tPos = RayDistIgnoring(arrTree, m, nHat, tid, meshDiag * 2.0, minNudge);
-                        double tNeg = RayDistIgnoring(arrTree, m, -nHat, tid, meshDiag * 2.0, minNudge);
-                        double dPos = Math.Min(0.25 * tPos, maxStep);
-                        double dNeg = Math.Min(0.25 * tNeg, maxStep);
-                        if (dPos < minNudge || dNeg < minNudge) continue;
+                    bool inside;
+                    if (bestHit < 0) {
+                        inside = false;
+                        res.AmbiguousPatches++;
+                    } else if (arrBoundaryEdges == 0 && bestHit >= meshDiag * 1.99) {
+                        inside = false; // provably unbounded exterior cell
+                    } else {
+                        if (bestHit < minNudge) res.TinyCells++;
+                        double step = bestHit < minNudge ? minNudge : Math.Min(0.25 * bestHit, maxStep);
+                        inside = IsInMinkowskiSum(bestM + step * bestDir, gTree, cTree, cAnyV, gCompVerts);
+                    }
+                    cellInSum[cRoot] = inside;
+                }
 
-                        bool inPos = IsInMinkowskiSum(m + dPos * nHat, gTree, cTree, cAnyV, gCompVerts);
-                        bool inNeg = IsInMinkowskiSum(m - dNeg * nHat, gTree, cTree, cAnyV, gCompVerts);
-                        if (inNeg && !inPos) { decision = 1; break; }
-                        if (inPos && !inNeg) { decision = -1; break; }
-                        decision = 2;
+                var keptTris = new List<Index3i>(arrMeshTris.Count);
+                for (int pid = 0; pid < patches.Count; ++pid) {
+                    int posRoot = uf.Find(SideId(pid, +1));
+                    int negRoot = uf.Find(SideId(pid, -1));
+                    List<int> pTris = patches[pid];
+                    int decision = 0; // +1 keep, -1 flip, 0 discard
+                    if (posRoot != negRoot) {
+                        bool inPos = cellInSum[posRoot];
+                        bool inNeg = cellInSum[negRoot];
+                        if (inNeg && !inPos) decision = 1;
+                        else if (inPos && !inNeg) decision = -1;
+                    } else {
+                        // Patch sides leaked together via a dangling/open arrangement seam; classify patch directly.
+                        pTris.Sort((x, y) => TriArea2(arrVerts, arrMeshTris[y]).CompareTo(TriArea2(arrVerts, arrMeshTris[x])));
+                        int tries = Math.Min(5, pTris.Count);
+                        for (int k = 0; k < tries; ++k) {
+                            int tid = pTris[k];
+                            Index3i f = arrMeshTris[tid];
+                            Vector3d va = arrVerts[f.a], vb = arrVerts[f.b], vc = arrVerts[f.c];
+                            Vector3d cross = (vb - va).Cross(vc - va);
+                            double len = cross.Length;
+                            if (len <= 0) continue;
+                            Vector3d nHat = cross / len;
+                            Vector3d m = (va + vb + vc) / 3.0;
+                            double tPos = RayDistIgnoring(arrTree, m, nHat, tid, rayFar, minNudge);
+                            double tNeg = RayDistIgnoring(arrTree, m, -nHat, tid, rayFar, minNudge);
+                            double dPos = Math.Min(0.25 * tPos, maxStep);
+                            double dNeg = Math.Min(0.25 * tNeg, maxStep);
+                            if (dPos < minNudge || dNeg < minNudge) continue;
+                            bool inPos = IsInMinkowskiSum(m + dPos * nHat, gTree, cTree, cAnyV, gCompVerts);
+                            bool inNeg = IsInMinkowskiSum(m - dNeg * nHat, gTree, cTree, cAnyV, gCompVerts);
+                            if (inNeg && !inPos) { decision = 1; break; }
+                            if (inPos && !inNeg) { decision = -1; break; }
+                            decision = 0;
+                            break;
+                        }
                     }
 
                     if (decision == 1) {
@@ -582,8 +864,6 @@ namespace MinkowskiConvolutionSpike
                             Index3i f = arrMeshTris[pTris[i]];
                             keptTris.Add(new Index3i(f.a, f.c, f.b));
                         }
-                    } else if (decision == 0) {
-                        res.AmbiguousPatches++;
                     }
                 }
 
@@ -671,7 +951,7 @@ namespace MinkowskiConvolutionSpike
         static readonly System.Reflection.MethodInfo ArrExactMethod = ArrType.GetMethod("Exact", new[] { typeof(int) });
         static readonly System.Reflection.MethodInfo ArrToInputVecMethod = ArrType.GetMethod("ToInputVector", new[] { typeof(ExactPoint3) });
 
-        static void RunSelfArrangement(DMesh3 supMesh, out int outputCount, out List<Index3i> dedupTris, out List<Vector3d> verts)
+        static void RunSelfArrangement(DMesh3 supMesh, out int outputCount, out List<Index3i> dedupTris, out List<Vector3d> verts, out List<ExactPoint3> exactPts)
         {
             object arr = Activator.CreateInstance(ArrType, new List<DMesh3> { supMesh });
             ArrSelfIntField?.SetValue(arr, true);
@@ -723,6 +1003,7 @@ namespace MinkowskiConvolutionSpike
             var ptToVid = new Dictionary<int, int>();
             dedupTris = new List<Index3i>(outputCount);
             var vList = new List<Vector3d>();
+            var epList = new List<ExactPoint3>();
 
             int MapPt(int pid)
             {
@@ -731,6 +1012,7 @@ namespace MinkowskiConvolutionSpike
                     var v = (Vector3d)ArrToInputVecMethod.Invoke(arr, new object[] { ep });
                     vid = vList.Count;
                     vList.Add(v);
+                    epList.Add(ep);
                     ptToVid[pid] = vid;
                 }
                 return vid;
@@ -769,6 +1051,61 @@ namespace MinkowskiConvolutionSpike
                     dedupTris.Add(new Index3i(MapPt(a), MapPt(b), MapPt(c)));
             }
             verts = vList;
+            exactPts = epList;
+        }
+
+        sealed class UnionFind
+        {
+            readonly int[] parent;
+            readonly byte[] rank;
+            public UnionFind(int n)
+            {
+                parent = new int[n];
+                rank = new byte[n];
+                for (int i = 0; i < n; ++i) parent[i] = i;
+            }
+            public int Find(int x)
+            {
+                int r = x;
+                while (parent[r] != r) r = parent[r];
+                while (parent[x] != r) { int p = parent[x]; parent[x] = r; x = p; }
+                return r;
+            }
+            public void Union(int a, int b)
+            {
+                int ra = Find(a), rb = Find(b);
+                if (ra == rb) return;
+                if (rank[ra] < rank[rb]) parent[ra] = rb;
+                else if (rank[ra] > rank[rb]) parent[rb] = ra;
+                else { parent[rb] = ra; rank[ra]++; }
+            }
+        }
+
+        static int ExactOrient3dSign(in ExactPoint3 a, in ExactPoint3 b, in ExactPoint3 c, in ExactPoint3 d)
+        {
+            // sign(det([b-a, c-a, d-a])) over exact homogeneous points.
+            BigInteger dx1 = b.X * a.W - a.X * b.W, dy1 = b.Y * a.W - a.Y * b.W, dz1 = b.Z * a.W - a.Z * b.W;
+            BigInteger dx2 = c.X * a.W - a.X * c.W, dy2 = c.Y * a.W - a.Y * c.W, dz2 = c.Z * a.W - a.Z * c.W;
+            BigInteger dx3 = d.X * a.W - a.X * d.W, dy3 = d.Y * a.W - a.Y * d.W, dz3 = d.Z * a.W - a.Z * d.W;
+            BigInteger det = dx1 * (dy2 * dz3 - dz2 * dy3)
+                           - dy1 * (dx2 * dz3 - dz2 * dx3)
+                           + dz1 * (dx2 * dy3 - dy2 * dx3);
+            int ws = a.W.Sign * b.W.Sign * c.W.Sign * d.W.Sign;
+            return det.Sign * ws;
+        }
+
+        static int ExactHalfPlaneDotSign(in ExactPoint3 u, in ExactPoint3 v, in ExactPoint3 wRef, in ExactPoint3 w)
+        {
+            // sign(((v-u) x (wRef-u)) · ((v-u) x (w-u))) — positive iff w lies in same half-plane as wRef around edge u->v.
+            // Positive denominators squared cancel, leaving exact integer sign (assuming u.W^2 * v.W^2 * wRef.W * w.W > 0).
+            BigInteger ex = v.X * u.W - u.X * v.W, ey = v.Y * u.W - u.Y * v.W, ez = v.Z * u.W - u.Z * v.W;
+            BigInteger r0x = wRef.X * u.W - u.X * wRef.W, r0y = wRef.Y * u.W - u.Y * wRef.W, r0z = wRef.Z * u.W - u.Z * wRef.W;
+            BigInteger r1x = w.X * u.W - u.X * w.W, r1y = w.Y * u.W - u.Y * w.W, r1z = w.Z * u.W - u.Z * w.W;
+            BigInteger n0x = ey * r0z - ez * r0y, n0y = ez * r0x - ex * r0z, n0z = ex * r0y - ey * r0x;
+            BigInteger n1x = ey * r1z - ez * r1y, n1y = ez * r1x - ex * r1z, n1z = ex * r1y - ey * r1x;
+            BigInteger dot = n0x * n1x + n0y * n1y + n0z * n1z;
+            int ws = wRef.W.Sign * w.W.Sign;
+            return dot.Sign * ws;
         }
 
         static void GetProjectedAxes(int dropAxis, out int u, out int v)
