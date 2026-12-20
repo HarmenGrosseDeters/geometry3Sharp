@@ -229,7 +229,7 @@ static class Profile
                         best = everyRunS[sd].OrderBy(kv => kv.Key).ElementAt(everyRunS[sd].Count / 2).Value;
                     if (median && ab == null && probeA != null && opOf.ContainsKey(run.Key))
                     {
-                        var u = UntouchedProbe.Measure(probeA, probeB, opOf[run.Key], safe, repeat);
+                        var u = UntouchedProbe.Measure(probeA, probeB, opOf[run.Key], safe, repeat, 100);
                         // (the known-gain case and its negative control, once per process, on the first pair's union: procedural spheres)
                         if (run.Key == "union" && Path.GetFileName(c.TrimEnd('/', '\\')).StartsWith("p0000_")) {
                             u["canary_spheres"] = UntouchedProbe.Measure(UntouchedProbe.Sphere(166, 0), UntouchedProbe.Sphere(166, 1.999), opOf[run.Key], safe, repeat);
@@ -434,10 +434,21 @@ static class UntouchedProbe
         return m;
     }
 
-    public static Dictionary<string, object> Measure(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int repeat)
+    static readonly string[] TopPhases = { "input", "setup", "intersections", "merge", "triangulation", "classification", "assembly", "rounding" };
+    static long PhaseSum(Dictionary<string, long> ph) { long t = 0; foreach (string k in TopPhases) { long v; if (ph.TryGetValue(k, out v)) t += v; } return t; }
+
+    // gate: the probe runs only where a first base run has a phase sum of at least gateMs (A1b); gateMs 0: always
+    public static Dictionary<string, object> Measure(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int repeat, long gateMs = 0)
     {
         var row = new Dictionary<string, object>();
         try {
+            if (gateMs > 0) {
+                var first = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, SafeRounding = safe };
+                first.Compute();
+                long ps = PhaseSum(first.PhaseMilliseconds);
+                row["gate_phase_sum_ms"] = ps;
+                if (ps < gateMs) { row["skipped"] = "phase sum below " + gateMs + " ms"; return row; }
+            }
             // census: the arrangement as ExactMeshBoolean configures it
             var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true, LocalFilters = true, CandidateBatchSize = 1 << 24 };
             arr.Compute();
@@ -445,11 +456,45 @@ static class UntouchedProbe
             row["input_triangles"] = input; row["a_triangles"] = a.TriangleCount; row["touched_triangles"] = touched;
             row["untouched_triangles"] = input - touched; row["untouched_share"] = Math.Round((input - touched) / (double)Math.Max(1, input), 6);
             row["arr_pieces"] = arr.Output.Count; row["arr_intersecting_pairs"] = arr.IntersectingPairs; row["arr_self_pairs"] = arr.SelfIntersectingPairs;
-            arr = null;
-            row["base"] = Phases(a, b, op, safe, repeat, out string baseHash);
-            row["base_hash"] = baseHash;
+            // pass-through floor: the untouched triangles = sources with exactly one output piece
+            var pieceCount = new int[arr.Triangles.Count];
+            foreach (var ot in arr.Output) pieceCount[ot.Source]++;
+            var untouchedList = new List<KeyValuePair<int, int>>();   // (mesh, tid)
+            for (int ti = 0; ti < arr.Triangles.Count; ++ti)
+                if (pieceCount[ti] == 1) untouchedList.Add(new KeyValuePair<int, int>(arr.Triangles[ti].Mesh, arr.Triangles[ti].Tid));
+            row["one_piece_triangles"] = untouchedList.Count;
+            var meshes = new[] { a, b };
+            var copyMs = new List<double>(); var scanMs = new List<double>();
+            for (int r = 0; r < Math.Max(1, repeat); ++r) {
+                var sw = Stopwatch.StartNew();
+                var dst = new DMesh3();
+                var remap = new int[2][] { new int[a.MaxVertexID], new int[b.MaxVertexID] };
+                for (int k = 0; k < 2; ++k) System.Array.Fill(remap[k], -1);
+                foreach (var kv in untouchedList) {
+                    Index3i t = meshes[kv.Key].GetTriangle(kv.Value);
+                    int[] rm = remap[kv.Key];
+                    for (int c = 0; c < 3; ++c)
+                        if (rm[t[c]] < 0) rm[t[c]] = dst.AppendVertex(meshes[kv.Key].GetVertex(t[c]));
+                    dst.AppendTriangle(rm[t.a], rm[t.b], rm[t.c]);
+                }
+                copyMs.Add(sw.Elapsed.TotalMilliseconds);
+                sw.Restart();
+                double acc = 0; int bad = 0;
+                foreach (var kv in untouchedList) {
+                    Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero; meshes[kv.Key].GetTriVertices(kv.Value, ref v0, ref v1, ref v2);
+                    double area2 = (v1 - v0).Cross(v2 - v0).LengthSquared;
+                    acc += area2; if (area2 <= 1e-300) bad++;
+                }
+                scanMs.Add(sw.Elapsed.TotalMilliseconds);
+                GC.KeepAlive(dst); if (acc < 0 || bad < 0) throw new InvalidOperationException();
+            }
+            copyMs.Sort(); scanMs.Sort();
+            row["pass_copy_ms"] = Math.Round(copyMs[copyMs.Count / 2], 3); row["pass_scan_ms"] = Math.Round(scanMs[scanMs.Count / 2], 3);
+            arr = null; pieceCount = null; untouchedList = null;
+            // configurations, run round-robin inside every repeat (interleaved): 0 = base, then the padded ones
             AxisAlignedBox3d box = a.GetBounds(); box.Contain(b.GetBounds());
             double step = 2.5 * Math.Max(box.Width, Math.Max(box.Height, box.Depth)) + 1.0;
+            var cfgA = new List<DMesh3> { a }; var names = new List<string> { "base" };
             foreach (int m in Copies) {
                 DMesh3 padded = new DMesh3(a);
                 for (int k = 1; k <= m; ++k) {
@@ -457,9 +502,27 @@ static class UntouchedProbe
                     MeshTransforms.Translate(copy, new Vector3d(k * step, 0, 0));
                     MeshEditor.Append(padded, copy);
                 }
-                row["m" + m] = Phases(padded, b, op, safe, repeat, out string h);
-                row["m" + m + "_hash"] = h;
-                padded = null;
+                cfgA.Add(padded); names.Add("m" + m);
+            }
+            var runs = new List<KeyValuePair<long, ExactMeshBoolean>>[cfgA.Count];
+            for (int c = 0; c < cfgA.Count; ++c) runs[c] = new List<KeyValuePair<long, ExactMeshBoolean>>();
+            for (int r = 0; r < Math.Max(1, repeat); ++r)
+                for (int c = 0; c < cfgA.Count; ++c) {
+                    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                    var boolean = new ExactMeshBoolean(cfgA[c], b, op) { AllowOpenMeshes = true, SafeRounding = safe };
+                    var sw = Stopwatch.StartNew();
+                    bool ok = boolean.Compute();
+                    long ms = sw.ElapsedMilliseconds;
+                    if (ok == false) throw new InvalidOperationException("boolean failed: " + boolean.Status);
+                    runs[c].Add(new KeyValuePair<long, ExactMeshBoolean>(ms, boolean));
+                }
+            for (int c = 0; c < cfgA.Count; ++c) {
+                var med = runs[c].OrderBy(kv => kv.Key).ElementAt(runs[c].Count / 2);
+                var res = new Dictionary<string, object> { ["ms"] = med.Key, ["all_ms"] = runs[c].Select(kv => kv.Key).ToList(), ["input_triangles"] = cfgA[c].TriangleCount + b.TriangleCount,
+                    ["result_triangles"] = med.Value.Result.TriangleCount, ["phases_ms"] = med.Value.PhaseMilliseconds,
+                    ["pieces"] = med.Value.Counts.ContainsKey("pieces") ? med.Value.Counts["pieces"] : -1 };
+                row[names[c]] = res;
+                row[names[c] + "_hash"] = Profile.Hash(med.Value.Result);
             }
         } catch (Exception e) {
             row["error"] = e.GetType().Name + ": " + e.Message;
