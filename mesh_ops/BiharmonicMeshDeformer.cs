@@ -1274,6 +1274,11 @@ namespace g3
             return true;
         }
 
+        static IEnumerable<int> NeighbourIndices(DMesh3 mesh, List<int> ids, Dictionary<int, int> lookup, int g)
+        {
+            foreach (int id in mesh.VtxVerticesItr(ids[g])) yield return lookup[id];
+        }
+
         sealed class KeyComparer : IComparer<int>
         {
             readonly int[] keys;
@@ -1287,10 +1292,15 @@ namespace g3
         static int[] BuildTopologicalCanonicalOrder(List<int> compVerts, bool[] fixedV,
             Dictionary<int, double>[] rowsExact, int[] canonicalRank)
         {
+            return BuildTopologicalCanonicalOrder(compVerts, fixedV, rowsExact.Length, g => rowsExact[g].Keys, canonicalRank);
+        }
+
+        static int[] BuildTopologicalCanonicalOrder(List<int> compVerts, bool[] fixedV, int n,
+            Func<int, IEnumerable<int>> neighbours, int[] canonicalRank)
+        {
             int m = compVerts.Count;
             if (m <= 1) return compVerts.ToArray();
 
-            int n = rowsExact.Length;
             var globalOf = new int[m];
             var localOf = new int[n];
             for (int i = 0; i < n; ++i) localOf[i] = -1;
@@ -1305,8 +1315,8 @@ namespace g3
             // Build symmetrized, deduplicated undirected CSR adjacency in local [0, m) indices (retaining cot==0 edges).
             var rawCount = new int[m];
             for (int li = 0; li < m; ++li) {
-                foreach (var kv in rowsExact[globalOf[li]]) {
-                    int lu = localOf[kv.Key];
+                foreach (int key in neighbours(globalOf[li])) {
+                    int lu = localOf[key];
                     if (lu >= 0 && lu != li) { rawCount[li]++; rawCount[lu]++; }
                 }
             }
@@ -1315,8 +1325,8 @@ namespace g3
             var rawWrite = (int[])rawPtr.Clone();
             var adjIdx = new int[rawPtr[m]];
             for (int li = 0; li < m; ++li) {
-                foreach (var kv in rowsExact[globalOf[li]]) {
-                    int lu = localOf[kv.Key];
+                foreach (int key in neighbours(globalOf[li])) {
+                    int lu = localOf[key];
                     if (lu >= 0 && lu != li) {
                         adjIdx[rawWrite[li]++] = lu;
                         adjIdx[rawWrite[lu]++] = li;
@@ -2010,15 +2020,66 @@ namespace g3
                 result.Mesh = allFixed; result.Status = Status.Success;
                 return result;
             }
+            int[] coordRank;
+            // Number the vertices canonically (1-WL refinement of the mesh graph, ties broken by coordinates) so that
+            // every sum and every tie-break below runs in an order that the caller's vertex and triangle numbering does
+            // not change: the fast path and its escalation gates read rounded sums (#2829, #2841).
+            {
+                var allVerts = new List<int>(n);
+                for (int i = 0; i < n; ++i) allVerts.Add(i);
+                var everyone = new bool[n];
+                for (int i = 0; i < n; ++i) everyone[i] = true;
+                coordRank = BuildCanonicalRank(original, fixedV, everyone);
+                var idsNow = ids;
+                var lookupNow = lookup;
+                int[] order = BuildTopologicalCanonicalOrder(allVerts, fixedV, n,
+                    g => NeighbourIndices(Mesh, idsNow, lookupNow, g), coordRank);
+                var ids2 = new List<int>(n); var original2 = new Vector3d[n]; var fixed2 = new bool[n];
+                lookup.Clear();
+                for (int k = 0; k < n; ++k) {
+                    int g = order[k];
+                    ids2.Add(ids[g]); original2[k] = original[g]; fixed2[k] = fixedV[g];
+                    lookup.Add(ids[g], k);
+                }
+                var coordRank2 = new int[n];
+                for (int k = 0; k < n; ++k) coordRank2[k] = coordRank[order[k]];
+                coordRank = coordRank2;
+                ids = ids2; original = original2; fixedV = fixed2;
+            }
+            // Triangles in canonical order too, each rotated to start at its smallest vertex (keeps the winding).
+            int[] triOrder; int[] triCorners;
+            {
+                var tids = new List<int>(Mesh.TriangleIndices());
+                int nt = tids.Count;
+                triCorners = new int[3 * nt];
+                for (int t = 0; t < nt; ++t) {
+                    Index3i tri = Mesh.GetTriangle(tids[t]);
+                    int a = lookup[tri.a], b = lookup[tri.b], c = lookup[tri.c];
+                    int r = (a <= b && a <= c) ? 0 : (b <= c ? 1 : 2);
+                    int[] abc = { a, b, c };
+                    triCorners[3 * t] = abc[r]; triCorners[3 * t + 1] = abc[(r + 1) % 3]; triCorners[3 * t + 2] = abc[(r + 2) % 3];
+                }
+                triOrder = new int[nt];
+                for (int t = 0; t < nt; ++t) triOrder[t] = t;
+                var corners = triCorners;
+                Array.Sort(triOrder, (x, y) => {
+                    int c0 = corners[3 * x].CompareTo(corners[3 * y]);
+                    if (c0 != 0) return c0;
+                    int c1 = corners[3 * x + 1].CompareTo(corners[3 * y + 1]);
+                    if (c1 != 0) return c1;
+                    int c2 = corners[3 * x + 2].CompareTo(corners[3 * y + 2]);
+                    return c2 != 0 ? c2 : x.CompareTo(y);
+                });
+            }
             // Normalize each component independently to preserve scale invariance and avoid
             // interactions between distant or differently sized components.
             var visited = new bool[n]; var active = new bool[n]; var componentRoot = new int[n];
             var activeComponents = new List<ComponentList>();
             var queue = new Queue<int>();
-            for (int root = 0; root < n; ++root) {
-                if (visited[root]) continue;
+            for (int seed = 0; seed < n; ++seed) {
+                if (visited[seed]) continue;
                 var component = new List<int>(); bool anchored = false, hasFree = false;
-                visited[root] = true; queue.Enqueue(root);
+                visited[seed] = true; queue.Enqueue(seed);
                 while (queue.Count > 0) {
                     int v = queue.Dequeue(); component.Add(v); anchored |= fixedV[v]; hasFree |= !fixedV[v];
                     foreach (int id in Mesh.VtxVerticesItr(ids[v])) {
@@ -2026,6 +2087,15 @@ namespace g3
                     }
                 }
                 if (!anchored) { result.Status = Status.UnanchoredComponent; return result; }
+                // The component's origin is its vertex nearest to the coordinate origin (ties by coordinate rank), not its
+                // first id: the finest ulp, and the rounding of the normalised coordinates does not depend on the numbering.
+                int firstCoord = component[0];
+                double bestNorm = original[firstCoord].LengthSquared;
+                foreach (int v in component) {
+                    double nv = original[v].LengthSquared;
+                    if (nv < bestNorm || (nv == bestNorm && coordRank[v] < coordRank[firstCoord])) { firstCoord = v; bestNorm = nv; }
+                }
+                int root = firstCoord;
                 if (!hasFree) { foreach (int v in component) componentRoot[v] = root; continue; }
                 Vector3d o = original[root]; double s = 0;
                 foreach (int v in component) {
@@ -2051,8 +2121,8 @@ namespace g3
             }
             var rows = new Dictionary<int, double>[n]; var mass = new double[n];
             for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
-            foreach (int tid in Mesh.TriangleIndices()) {
-                Index3i tri = Mesh.GetTriangle(tid); int a = lookup[tri.a], b = lookup[tri.b], c = lookup[tri.c];
+            foreach (int t in triOrder) {
+                int a = triCorners[3 * t], b = triCorners[3 * t + 1], c = triCorners[3 * t + 2];
                 if (!active[a]) {
                     if (!Area(original[a], original[b], original[c])) { result.Status = Status.DegenerateTriangle; return result; }
                     continue;
